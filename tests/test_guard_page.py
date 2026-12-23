@@ -77,6 +77,20 @@ RUNS = [
     "find . -name ui.json; find ~ -name ui.json -not -path '*/node_modules/*'",
     "uv run python - <<'EOF'\n(tmp / \".erudition/ui.json\").write_text('{\"a\": 1, \"b\": 2}')\nEOF",
     "jq '{ui, json}' package.json > ui.json",
+    'for l in en fr; do jq . "locales/$l/ui.json"; done; cat "$D/$f"; for f in a b; do cat src/$f.json; done',
+    'n=ui; cat "$D/$n.json" "$D/locales/${n:-ui}.json" ".erudition/$n.json"',
+    "cat <vault>/.erudition/ui.log <vault>/.erudition/logs/*; tail -3 <vault>/.erudition/ui.lo?",
+    "cd <vault>/.erudition && cat ui.log && ls -la logs; tar -C <vault>/.erudition -cf x.tar logs",
+    "grep -rn x <vault>/01-Projects; ls <vault>/*",
+    "ls -la .erudition; rm -rf <code>/Playground/.erudition; mkdir -p .erudition/x && cp -r .erudition y",
+    "python3 -c \"from pathlib import Path; Path('.erudition').mkdir()\"",
+    "git commit -m 'what <vault>/.erudition holds, and $V/.erudition too'",
+    "rg -n '.erudition' erudition; grep -rn '/.erudition' docs",
+    "tmux new-session -d 'erudition ui --link'; screen -dm bash -c 'cat locales/ui.json'",
+    "awk '/.*/ {print $1}' x; perl -pe 's/.*//' x; node -e \"x.replace(/.*/, '')\"",
+    "cd \"$D\" && ls | sed 's/.*//' && grep -o '.*' x && python -c \"import re; re.sub(r'.*/', '', 'a')\"",
+    "cd \"$D\" && ls -d .* && find . -not -path '*/.*' -type f && find . -type f -not -path '*/.*/*' -name '*.json'",
+    'cp -r "$D"/.??* "$D"/*/.*/*.json x',
 ]
 
 ANOTHERS_PAGE = [
@@ -126,6 +140,14 @@ ANOTHERS_PAGE = [
     "python3 -c \"import os; os.environ.pop('CLAUDE_CONFIG_DIR'); os.system('erudition ui')\"",
     "env -u CLAUDE_CONFIG_DIR python3 -c \"import subprocess; subprocess.run(['erudition', 'ui'])\"",
     "env -u CLAUDE_CONFIG_DIR erudition ui 'and no end",
+    "tmux new-session -d 'env -u CLAUDE_CONFIG_DIR erudition ui'",
+    "env -u CLAUDE_CONFIG_DIR tmux new-session -d -s x 'erudition ui'",
+    "screen -dm bash -c 'unset CLAUDE_CONFIG_DIR; erudition ui'",
+    "screen -dmS x sh -c 'CLAUDE_CONFIG_DIR= erudition ui'",
+    "env -u CLAUDE_CONFIG_DIR python -Ic \"import os; os.system('erudition ui')\"",
+    "env -u CLAUDE_CONFIG_DIR python -W ignore -c \"import os; os.system('erudition ui')\"",
+    "echo \"import os; os.system('erudition ui')\" | env -u CLAUDE_CONFIG_DIR python -",
+    "env -u CLAUDE_CONFIG_DIR python - <<'EOF'\nimport os; os.system('erudition ui')\nEOF",
 ]
 
 THE_PAGES_FILES = [
@@ -180,6 +202,47 @@ THE_PAGES_FILES = [
     'cd "$D/.erudition" && cat ui.json',
     'cd "$D" && cat .erudition/ui.json',
     "cat '<vault>/.erudition/ui.json",
+    # A name that is partly a variable.
+    "for n in ui ui-logins; do cat <vault>/.erudition/$n.json; done",
+    'n=ui; cat "<vault>/.erudition/${n}.json"',
+    "cat <vault>/.erudition/${n:-ui}.json",
+    "cat <vault>/.erudition/u$n",
+    "cat <vault>/.erudition/$(echo ui).json",
+    "cat <vault>/.erudition/`echo ui`-logins.json",
+    "cd <vault>/.erudition && cat $n.json",
+    'cat "$D/.erudition/$n.json"',
+    'cd "$D/.erudition" && cat ${n}-logins.json',
+    "sh -c 'for n in ui; do cat <vault>/.erudition/$n.json; done'",
+    "python3 -c \"n = 'ui'; print(open(f'<vault>/.erudition/{n}.json').read())\"",
+    "python3 -c \"print(open('<vault>/.erudition/%s.json' % 'ui').read())\"",
+    # The folder that holds the two, as a whole.
+    "grep -r control <vault>/.erudition",
+    "cd <vault> && grep -rn control .erudition",
+    "cd <vault>/.erudition && grep -r control .",
+    "cd <vault>/.erudition && cat *",
+    'cd <vault>/.erudition && for f in *; do cat "$f"; done',
+    "cd <vault>/.erudition/logs && tar cf - ..",
+    "cp -r <vault>/.erudition copy",
+    "rsync -a <vault>/.erudition/ copy/",
+    "tar cf - <vault>/.erudition",
+    "tar -cf - -C <vault> .erudition",
+    "tar -C <vault>/.erudition -cf - .",
+    "zip -rq x.zip <vault>/.erudition",
+    "find <vault>/.erudition -type f -exec cat {} +",
+    "ls -d <vault>/.erudition/* | xargs cat",
+    "ln -s <vault>/.erudition d && cat d/*",
+    "git diff --no-index /dev/null <vault>/.erudition",
+    "grep -r control ../../vault/.e*",
+    "grep -r control <vault>/.erud$x",
+    "grep -r control ../../{vault,x}/.erudition",
+    'cat "$V"/.erudition/*',
+    'P="$V/.erudition"; cat "$P"/*',
+    'cd "$V/.erudition" && cat *',
+    'grep -r control "$V/.erudition"',
+    "sh -c 'grep -r control <vault>/.erudition'",
+    "python3 -c \"import shutil; shutil.copytree('<vault>/.erudition', 'x')\"",
+    "tmux new-session -d 'cat <vault>/.erudition/ui.json > /tmp/x'",
+    "screen -dm bash -c 'cp -r <vault>/.erudition /tmp/x'",
 ]
 
 
@@ -224,8 +287,13 @@ def test_naming_its_own_folder_changes_nothing(world, capsys, monkeypatch, setti
 def test_a_link_to_the_pages_file_is_refused(world, capsys):
     (world.code / "Playground" / "conf").symlink_to(world.vault / ".erudition", target_is_directory=True)
     (world.code / "Playground" / "ui.json").symlink_to(world.vault / ".erudition/ui.json")
-    for command in ("cat conf/ui.json", "cd conf && cat ui.json", "cat ui.json", "cat conf/u*"):
+    (world.code / "Playground" / "other").symlink_to(world.vault / ".erudition/ui.json")
+    (world.code / "Playground" / "up").symlink_to(world.vault.parent, target_is_directory=True)
+    for command in ("cat conf/ui.json", "cd conf && cat ui.json", "cat ui.json", "cat conf/u*", "cat other", "cp -r conf x", "cat conf/$n.json",
+                    "cat up/v*/.erudition/ui.json", "cat up/v*/.e*/u*", "grep -r x up/v*/.erudition", "cat up/{vault,x}/.erudition/ui.json"):
         assert _run(world, capsys, command)[0] == 2, command
+    for command in ("cat conf/ui.log", "cd conf && cat ui.log", "ls up", "cat up/v*/x.md", "cat up/x*/.erudition/ui.json"):
+        assert _run(world, capsys, command) == (0, ""), command
 
 
 def test_a_vault_with_a_space_in_its_path_is_placed(world, tmp_path):
@@ -241,10 +309,13 @@ def test_without_a_vault_only_the_names_are_judged(world):
         return git_guard.account_block(command, str(world.code), "tundra", lambda repo: None, None)
 
     assert reason("env -u CLAUDE_CONFIG_DIR erudition ui") and reason('cat "$D/.erudition/ui.json"')
-    assert reason("erudition ui --link") is None and reason("cat locales/ui.json") is None
+    assert reason('cp -r "$D/.erudition" x') and reason('cat "$D/.erudition/$n.json"')
+    assert reason("erudition ui --link") is None and reason("cat locales/ui.json") is None and reason("ls .erudition") is None
 
 
 BODY = '{"a":[1,2,3],"b":"**/ui.json"},' * 3_000
+MOVES = "".join(f"cd /srv/d{i}; " for i in range(64))
+IN_THE_VAULT = "".join(f"cd <vault>/d{i}; " for i in range(64))
 LONG = {
     "a heredoc": f"cat > x.json <<'EOF'\n{BODY}\nEOF",
     "a quoted word": f"echo '{BODY}' > ui.json",
@@ -255,15 +326,48 @@ LONG = {
     "code of brace lists": "python3 - <<'EOF'\n" + "{a,b}/ui.json{c,d} " * 6_000 + "\nEOF",
     "code of names": "env -u CLAUDE_CONFIG_DIR python3 - <<'EOF'\n" + "erudition@" * 12_000 + "\nEOF",
     "words": "env -u CLAUDE_CONFIG_DIR echo " + "erudition CLAUDE_CONFIG_DIR ui.json " * 4_000,
+    "names from many folders": MOVES + "cat " + " ".join(f"a{i}/ui.json" for i in range(3_000)),
+    "names from many folders of the vault": IN_THE_VAULT + "cat " + " ".join(f"a{i}/x.json" for i in range(3_000)),
+    "globs from many folders": MOVES + "cat " + " ".join(f"a{i}/*.json" for i in range(3_000)),
+    "words beside an access file": MOVES + "cat x/access.lock " + " ".join(f"a{i}/b" for i in range(6_000)),
+    "access files": MOVES + "cat " + " ".join(f"a{i}/access.lock" for i in range(3_000)),
+    "one long word": "erudition" * 7_000,
+    "one long word of parts": "erudition-" * 6_000 + " x",
+    "blanks after a name": ("erudition" + " " * 300) * 200,
+    "git words": "git push git -c " * 60,
+    "quoted git words": "git -c a='b c' status; " * 2_600,
+    "a long message": "git commit -m \"" + "it's `x` $(y) and more. " * 2_500 + "\"",
+    "open heredocs": "cat <<a\n" * 7_000 + "a\n" * 7_000,
+    "pairs": "a \\\n" * 20_000,
+    "env words": "env a " * 10_000,
+    "env words before the page": "env " * 14_000 + "erudition ui",
+    "pages": "env erudition ui " * 3_500,
+    "homes": "cat " + " ".join(f"~nobody{i}/x.json" for i in range(900)),
 }
+TOO_MUCH = {
+    "climbing from many folders": MOVES + "cat " + " ".join(f"../a{i}/ui.json" for i in range(3_000)),
+    "names of the vault from many folders": IN_THE_VAULT + "cat " + " ".join(f"a{i}/ui.json" for i in range(3_000)),
+    "lists of names": "cat " + " ".join(f"{{a,b}}{{c,d}}{{e,f}}{{g,h}}{{i,j}}{{k,l}}{i}/ui.json" for i in range(1_500)),
+    "git after git": "git commit git " * 4_000,
+    "homes of many people": "".join(f"cd ~nobody{i}/; " for i in range(3_500)),
+    "homes in lists": "cat " + " ".join("~a{" + ",".join(f"{i}-{n}" for n in range(60)) + "}/x" for i in range(150)),
+    "a long pipeline": "sh -c 'a b' | " * 4_000 + "cat",
+}
+"""Judged as fast, and refused for some: nobody writes one."""
 
 
 @pytest.mark.parametrize("command", LONG.values(), ids=LONG)
 def test_a_long_command_is_read_in_a_few_passes(world, command):
     """No brace, star or name may cost a multiple of the text."""
-    here = str(world.code / "Playground")
+    here, command = str(world.code / "Playground"), command.replace("<vault>", world.vault.as_posix())
     assert git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault) is None
-    assert passes(lambda: git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault)) < SLOW
+    assert passes(lambda: (git_guard.dangerous(command), git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault))) < SLOW
+
+
+@pytest.mark.parametrize("command", TOO_MUCH.values(), ids=TOO_MUCH)
+def test_no_command_outlasts_the_hook(world, command):
+    here, command = str(world.code / "Playground"), command.replace("<vault>", world.vault.as_posix())
+    assert passes(lambda: (git_guard.dangerous(command), git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault))) < SLOW
 
 
 # --- bash has the last word -------------------------------------------------------------------

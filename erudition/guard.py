@@ -50,15 +50,17 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import posixpath
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from itertools import accumulate, chain, dropwhile, zip_longest
+from functools import lru_cache
+from itertools import accumulate, chain, dropwhile, islice
 from pathlib import Path, PureWindowsPath
 
 from erudition import access, shellread
-from erudition.manifest import folded
+from erudition.manifest import folded, same_path_key
 from erudition.shellread import LIVE, Command, Pipeline
 
 BLOCK = 2
@@ -69,7 +71,7 @@ _JOINERS = re.compile(r"([;&|\n]+)")
 _STRIP = re.compile(r"[\"'`()$]")
 _QUOTING = re.compile(r"[\"'\\]")
 _SPACE = re.compile(r"\s")
-_MOST_ARGUMENTS = 1_000_000
+_MOST_ARGUMENTS = 300_000
 
 
 def check(hook_input: dict) -> tuple[int, str]:
@@ -102,10 +104,9 @@ _MOST_ENDLESS = 8
 def _scan(text: str, at: int = 0, closer: str = "") -> Iterator[tuple[str, int, int]]:
     """The pieces of `text` from `at` as bash reads them, each its kind (""
     for most), start and end, up to the one that closes `closer`, which is an
-    "end". A heredoc with no end counts as commands."""
+    "end"."""
     levels = [closer]
-    waiting: list[tuple[str, bool, bool]] = []
-    endless: set[str] = set()
+    heredocs = _Heredocs(text)
     last = "\n"
     while at < len(text):
         piece = (_PIECE_IN_QUOTES if levels[-1] == '"' else _PIECE).match(text, at)
@@ -119,8 +120,7 @@ def _scan(text: str, at: int = 0, closer: str = "") -> Iterator[tuple[str, int, 
         elif kind == "opens":
             levels.append(_CLOSED_BY[found])
         elif kind == "heredoc":
-            end = piece.group("end")
-            waiting.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+            heredocs.opened(piece)
         elif kind == "comment" and levels[-1] != "}" and last in " \t\n;&|()`":
             stop = text.find("\n", at)
             stop = len(text) if stop < 0 else stop
@@ -129,28 +129,48 @@ def _scan(text: str, at: int = 0, closer: str = "") -> Iterator[tuple[str, int, 
         yield kind, start, at
         last = last if kind == "pair" else text[at - 1]
         if kind == "newline":
-            for delimiter, quoted, tabs in waiting:
-                if delimiter in endless or len(endless) == _MOST_ENDLESS:
-                    continue
-                closed = _heredoc_end(text, at, delimiter, quoted, tabs)
-                if closed is None:
-                    endless.add(delimiter)
-                else:
-                    yield "quoted body" if quoted else "body", at, closed
-                    at = closed
-            waiting = []
+            for start, end, quoted in heredocs.bodies(at):
+                yield "quoted body" if quoted else "body", start, end
+                at = end
 
 
-def _heredoc_end(text: str, at: int, delimiter: str, quoted: bool, tabs: bool) -> int | None:
-    """Where the heredoc from `at` ends, its last line included; None for one that isn't closed."""
-    while at < len(text):
-        found = (_LINE if quoted else _LOGICAL_LINE).match(text, at)
-        assert found is not None
-        at = found.end()
-        line = (found.group() if quoted else _UNESCAPED_PAIR.sub(r"\1", found.group())).rstrip("\r\n")
-        if (line.lstrip("\t") if tabs else line) == delimiter:
-            return at
-    return None
+class _Heredocs:
+    """The heredocs of `text` whose bodies start with the next line. One with
+    no end counts as commands, and after a few of those no other is looked for."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._waiting: list[tuple[str, bool, bool]] = []
+        self._endless: set[str] = set()
+
+    def opened(self, piece: re.Match[str]) -> None:
+        end = piece.group("end")
+        delimiter = re.sub(r"""\\(.)|['"]""", r"\1", end)
+        self._waiting.append((delimiter, _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+
+    def bodies(self, at: int) -> Iterator[tuple[int, int, bool]]:
+        """Where each waiting one starts, from `at` on, and ends, its last line
+        included, and whether its delimiter is quoted."""
+        waiting, self._waiting = self._waiting, []
+        for delimiter, quoted, tabs in waiting:
+            if delimiter in self._endless or len(self._endless) == _MOST_ENDLESS:
+                continue
+            end = self._end(at, delimiter, quoted, tabs)
+            if end is None:
+                self._endless.add(delimiter)
+            else:
+                yield at, end, quoted
+                at = end
+
+    def _end(self, at: int, delimiter: str, quoted: bool, tabs: bool) -> int | None:
+        while at < len(self.text):
+            found = (_LINE if quoted else _LOGICAL_LINE).match(self.text, at)
+            assert found is not None
+            at = found.end()
+            line = (found.group() if quoted else _UNESCAPED_PAIR.sub(r"\1", found.group())).rstrip("\r\n")
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                return at
+        return None
 
 
 def joined(command: str, code: bool = False) -> str:
@@ -210,7 +230,7 @@ def _parts(text: str) -> Iterator[_Part]:
     part, begun, at = _Part([], []), 0, 0
     word: str | None = None
     skipped = False
-    bodies: list[tuple[str, bool, bool]] = []
+    heredocs = _Heredocs(text)
 
     def ended() -> None:
         nonlocal word, skipped
@@ -228,13 +248,9 @@ def _parts(text: str) -> Iterator[_Part]:
         elif kind == "joiner":
             ended()
             if piece.group() == "\n":
-                for delimiter, quoted, tabs in bodies:
-                    closed = _heredoc_end(text, at, delimiter, quoted, tabs)
-                    if closed is None:
-                        break
-                    part.texts.append(text[at:closed])
-                    at = closed
-                bodies = []
+                for opened, end, _ in heredocs.bodies(at):
+                    part.texts.append(text[opened:end])
+                    at = end
             if part.words or part.texts:
                 part.raw, part.joiner = text[begun:start], piece.group()
                 yield part
@@ -246,8 +262,7 @@ def _parts(text: str) -> Iterator[_Part]:
             at = len(text) if stop < 0 else stop
         elif kind == "heredoc":
             ended()
-            end = piece.group("end")
-            bodies.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+            heredocs.opened(piece)
         elif kind == "redirect":
             word = None if word is not None and word.isdigit() else word
             ended()
@@ -387,14 +402,21 @@ _PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
 _GLOB = re.compile(r"[*?\[]")
 _INTERPRETER = re.compile(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
-    r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu", re.IGNORECASE)
+    r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu|tmux|screen", re.IGNORECASE)
 _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
+_HOME = re.compile(r"~[^\s/~]+")
+_MOST_HOMES = 1_000
+_LONGEST_PATH = 4096
 _MOST_FOLDERS = 64
+_MOST_LOOKUPS = 5_000
+_MOST_LISTED = 50_000
+_MOST_PIPED = 100
 _ADMIN = re.compile(
-    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
+    r"(?<![\w.-])([\w.-]++)\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
 )
+_ADMIN_PROGRAM = re.compile(r"\berudition", re.IGNORECASE)
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
@@ -406,7 +428,8 @@ _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", 
 _REDIRECT_KEYS = ("remote", "url.", "include")
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
-_ENV_CHDIR = re.compile(r"\benv\b[^;&|\n]*\s(?:-C|--chdir)\b")
+_ENV = re.compile(r"\benv\b")
+_CHDIR = re.compile(r"\s(?:-C|--chdir)\b")
 
 RepoCheck = Callable[[Path], "str | None"]
 
@@ -446,7 +469,7 @@ def _place(base: Path | None, target: str) -> Path | None:
     unknown), else None when the guard can't tell. A backslash makes any path
     unplaceable: quotes are gone by now, so an escape (`\\.` is `.` to the
     shell) and a literal backslash look the same."""
-    if _dynamic(target) or "\\" in target:
+    if _dynamic(target) or "\\" in target or len(target) > _LONGEST_PATH:
         return None
     if sys.platform == "win32":
         # platform: Git Bash spells D: as /d/ (Cygwin /cygdrive/d/), which pathlib puts on the cwd's drive
@@ -458,10 +481,36 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
-    path = Path(target).expanduser()
-    if path.is_absolute():
+    path = _from_home(target) if target.startswith("~") else Path(target)
+    if path is not None and path.is_absolute():
         return Path(os.path.normpath(path))
-    return None if base is None else Path(os.path.normpath(base / path))
+    return None if base is None or path is None else Path(os.path.normpath(base / path))
+
+
+def _from_home(path: str) -> Path | None:
+    """Where a `path` that starts with `~` or `~name` leads, None when nobody has that name."""
+    whose, _, rest = path.partition("/")
+    home = _home_of(whose, os.path.expanduser("~"))
+    return None if home is None else Path(home, rest.lstrip("/"))
+
+
+@lru_cache(maxsize=None)
+def _home_of(whose: str, own: str) -> str | None:
+    """The home that `whose` (`~`, `~name`) stands for, `own` being this account's."""
+    if whose == "~":
+        return own
+    try:
+        home = os.path.expanduser(whose) if _HOME.fullmatch(whose) else whose
+    except ValueError:
+        return None
+    return None if home.startswith("~") else home
+
+
+def _bound_homes(command: str) -> None:
+    """Looking up a person's home asks the system, so a command may name only so many."""
+    names = set(_HOME.findall(command))
+    if sum(_MOST_SPELLINGS if "{" in name else 1 for name in names) > _MOST_HOMES:
+        raise TooMuchError("it names the homes of too many people")
 
 
 def _moved(here: Path | None, target: str | None) -> Path | None:
@@ -484,42 +533,140 @@ class _Folders:
     def after(self, target: str) -> _Folders:
         if target == "-" or LIVE in target or len(self.known) > _MOST_FOLDERS:
             return _Folders(self.known, True)
-        places = [_place_quietly(folder, _slashed(target)) for folder in self.known or (None,)]
+        places = [_place(folder, _slashed(target)) for folder in self.known or (None,)]
         return _Folders(self.known | {p for p in places if p is not None}, self.unknown or None in places)
 
-    def place(self, path: str) -> list[Path] | None:
-        """Everywhere a relative or full `path` may point, else None when one
-        of the places can't be told."""
+    def can_place(self, path: str) -> bool:
+        """Whether every place `path` may point to can be told. The folder
+        nearest to the root answers for all: a path that stays below the
+        root from there does from every other."""
         path = _slashed(path)
-        full = None if LIVE in path else _place_quietly(None, path)
-        if full is not None:
-            return [full]
-        places = [None if LIVE in path else _place_quietly(folder, path) for folder in self.known]
-        return None if self.unknown or not places or None in places else [p for p in places if p is not None]
+        if LIVE in path:
+            return False
+        nearest = min(self.known, key=lambda folder: len(folder.parts), default=None)
+        return _full(path) is not None or (not self.unknown and nearest is not None and _place(nearest, path) is not None)
 
 
 def _slashed(path: str) -> str:
     return path.replace("\\", "/") if sys.platform == "win32" else path
 
 
-def _place_quietly(base: Path | None, path: str) -> Path | None:
+def _full(path: str) -> Path | None:
+    """Where a `path` that doesn't depend on the folder leads, else None."""
+    return _place(None, path) if path[:1] in ("/", "~") or sys.platform == "win32" else None
+
+
+class TooMuchError(ValueError):
+    """A command that would take the guard longer than its hook has. It is
+    refused where the guard has to be sure, since nobody writes one."""
+
+
+class _Places:
+    """Where the paths of one command lead, links followed. A relative path
+    may start in every folder the command may be in. From one where its first
+    part doesn't exist it leads nowhere but below that folder, so it isn't
+    followed there. Each path is followed and each folder listed once, and
+    after `_MOST_LOOKUPS` the command is too much."""
+
+    def __init__(self, folders: _Folders, vault: Path | None) -> None:
+        self.folders = folders
+        self.vault = None if vault is None else _real_parts(vault)
+        self.page = None if vault is None else _real_parts(vault / _PAGE_FOLDER)
+        self.starts = {folder: _real_parts(folder) for folder in folders.known}
+        self._above_the_page = {folder for folder, start in self.starts.items() if _leads_to(start, self.page)}
+        self._in_the_vault = self.vault is not None and any(_leads_to(self.vault, start) for start in self.starts.values())
+        self._followed: dict[str, list[tuple[str, ...]]] = {}
+        self._listed: dict[Path, frozenset[str] | None] = {}
+        self._lookups = 0
+
+    def follow(self, path: str) -> list[tuple[str, ...]]:
+        """The parts of each real path that `path` leads to."""
+        if path not in self._followed:
+            self._followed[path] = [parts for place in self._candidates(_slashed(path)) if (parts := self._look_up(place))]
+        return self._followed[path]
+
+    def _candidates(self, path: str) -> Iterator[Path]:
+        full = _full(path)
+        if full is not None:
+            yield full
+            return
+        first = folded(path.partition("/")[0])
+        for folder in self.starts:
+            if first in ("", ".", "..") or folder in self._above_the_page or self._holds(folder, first):
+                place = _place(folder, path)
+                if place is not None:
+                    yield place
+
+    def _holds(self, folder: Path, name: str) -> bool:
+        if folder not in self._listed:
+            self._listed[folder] = _listing(folder)
+        names = self._listed[folder]
+        return names is None or name in names
+
+    def _look_up(self, place: Path) -> tuple[str, ...]:
+        self._lookups += 1
+        if self._lookups > _MOST_LOOKUPS:
+            raise TooMuchError("its paths may lead to too many places")
+        return _real_parts(place)
+
+    def in_the_vault(self, path: str) -> bool:
+        """Whether `path` may lead to the vault or into it."""
+        if self.vault is None:
+            return False
+        if self._in_the_vault and _full(_slashed(path)) is None and ".." not in _slashed(path).split("/"):
+            return _place(next(iter(self.starts)), _slashed(path)) is not None
+        return any(_leads_to(self.vault, parts) for parts in self.follow(path))
+
+    def above_the_vault(self, path: str) -> bool:
+        return any(_leads_to(parts, self.vault) for parts in self.follow(path))
+
+
+def _real_parts(place: Path) -> tuple[str, ...]:
+    """The parts of `place` with its links followed, as `same_path_key`
+    compares them; none when it can be no file."""
     try:
-        return _place(base, path)
-    except RuntimeError:
+        return tuple(same_path_key(part) for part in place.expanduser().resolve().parts)
+    except (OSError, RuntimeError, ValueError):
+        return ()
+
+
+def _leads_to(above: tuple[str, ...], below: tuple[str, ...] | None) -> bool:
+    return bool(above) and below is not None and below[: len(above)] == above
+
+
+def _listing(folder: Path) -> frozenset[str] | None:
+    """The names in `folder`, none for a folder that isn't there, None for one that can't be read whole."""
+    try:
+        with os.scandir(folder) as entries:
+            names = frozenset(folded(entry.name) for entry in islice(entries, _MOST_LISTED))
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return frozenset()
+    except OSError:
         return None
+    return names if len(names) < _MOST_LISTED else None
+
+
+def _targets_at(command: Command) -> dict[int, str]:
+    """What each `cd` and each folder option of `command` is given, by the position of the word that holds it."""
+    found = {}
+    words = command.words
+    for at, word in enumerate(words):
+        if word in ("cd", "pushd", "chdir"):
+            to = next((n for n in range(at + 1, len(words)) if words[n] == "-" or words[n][:1] != "-"), None)
+            if to is None:
+                found[at] = "~"
+            else:
+                found.setdefault(to, words[to])
+        elif word in _FOLDER_OPTIONS:
+            found[at + 1] = words[at + 1] if at + 1 < len(words) else ""
+        elif word.startswith(_FOLDER_OPTIONS):
+            found[at] = word.partition("=")[2] if "=" in word else word[2:]
+    return found
 
 
 def _folder_targets(pipelines: list[Pipeline]) -> Iterator[str]:
-    """What each `cd` and each folder option of the command is given."""
     for command in (c for p in pipelines for c in p.commands):
-        for word, following in zip_longest(command.words, command.words[1:]):
-            if word in ("cd", "pushd", "chdir"):
-                targets = [w for w in command.words[command.words.index(word) + 1 :] if w == "-" or w[:1] != "-"]
-                yield targets[0] if targets else "~"
-            elif word in _FOLDER_OPTIONS:
-                yield following or ""
-            elif word.startswith(_FOLDER_OPTIONS):
-                yield word.partition("=")[2] if "=" in word else word[2:]
+        yield from _targets_at(command).values()
 
 
 def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
@@ -546,18 +693,18 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
     pipelines = shellread.read(command) if vault is not None else None
     if vault is None or pipelines is None or _in_code(pipelines):
         return found.group(0)
-    folders = _folders(pipelines, cwd)
-    words = [w for p in pipelines for c in p.commands for w in c.words]
+    places = _Places(_folders(pipelines, cwd), vault)
+    words = list(dict.fromkeys(w for p in pipelines for c in p.commands for w in c.words))
     named = [w for w in words if _access_file(w)]
-    if any(_opens_the_vaults(w, folders, vault) for w in named):
+    if any(_opens_the_vaults(w, places) for w in named):
         return found.group(0)
-    if named and any(_covers_the_vault(part, folders, vault) for w in words
-                     for part in ([w] if _SPACE.search(w) else _FRAGMENT.split(w))):
+    parts = dict.fromkeys(part for w in words for part in ([w] if _SPACE.search(w) else _FRAGMENT.split(w)))
+    if named and any(_covers_the_vault(part, places) for part in parts):
         return found.group(0)
-    return found.group(0) if _beside_an_unknown_path(pipelines, folders, vault) else None
+    return found.group(0) if _beside_an_unknown_path(pipelines, places) else None
 
 
-def _beside_an_unknown_path(pipelines: list[Pipeline], folders: _Folders, vault: Path) -> bool:
+def _beside_an_unknown_path(pipelines: list[Pipeline], places: _Places) -> bool:
     """True when an access file is named as a word of its own and the shell
     may join it to a folder only it knows: a variable in the same command
     (`cp <file> "$D"`), or a path with one anywhere (`rm "$D/$f"`)."""
@@ -568,7 +715,7 @@ def _beside_an_unknown_path(pipelines: list[Pipeline], folders: _Folders, vault:
         named = any(_is_access_file(w) and not _SPACE.search(w) for w in command.words)
         for word in command.words:
             before, live, _ = word.partition(LIVE)
-            if live and (named or ("/" in word and (not before or _covers_the_vault(before, folders, vault)))):
+            if live and (named or ("/" in word and (not before or _covers_the_vault(before, places)))):
                 return True
     return False
 
@@ -577,26 +724,26 @@ def _is_access_file(path: str) -> bool:
     return folded(path).endswith(_ACCESS_FILES)
 
 
-def _opens_the_vaults(word: str, folders: _Folders, vault: Path) -> bool:
-    parts = [p for p in (word, *_FRAGMENT.split(word)) if _is_access_file(p)]
+def _opens_the_vaults(word: str, places: _Places) -> bool:
+    parts = dict.fromkeys(p for p in (word, *_FRAGMENT.split(word)) if _is_access_file(p))
     for part in parts:
         glob = _GLOB.search(part)
         if glob:
             above = part[: glob.start()].rpartition("/")
-            if _covers_the_vault(above[0] + above[1] or ".", folders, vault):
+            if _covers_the_vault(above[0] + above[1] or ".", places):
                 return True
-        places = folders.place(part) or [p for f in folders.known if (p := _place_quietly(f, _slashed(part)))]
-        if any(access.inside(p, vault) or access.inside(p.parent, vault) for p in places):
+        folder, slash, _ = _slashed(part).rpartition("/")
+        if places.in_the_vault(part) or places.in_the_vault(folder + slash or "."):
             return True
     if not _is_access_file(word):
         return False
     last = word.split()[-1]
-    return "{" in last or folders.place(_FRAGMENT.split(word)[-1]) is None or (LIVE in word and "/" in last)
+    return "{" in last or not places.folders.can_place(_FRAGMENT.split(word)[-1]) or (LIVE in word and "/" in last)
 
 
-def _covers_the_vault(part: str, folders: _Folders, vault: Path) -> bool:
+def _covers_the_vault(part: str, places: _Places) -> bool:
     """True for a path to the vault, into it, or to a folder above it."""
-    return part != "" and any(access.inside(p, vault) or access.inside(vault, p) for p in folders.place(part) or [])
+    return part != "" and places.folders.can_place(part) and (places.in_the_vault(part) or places.above_the_vault(part))
 
 
 def _in_code(pipelines: list[Pipeline]) -> bool:
@@ -625,8 +772,10 @@ class _Interpreter:
     given: list[Command]
 
     def code(self) -> list[str]:
-        """What it may run: each text fed to it, each word that is more than a name or a path."""
-        return [_code_joined(text) for c in self.given for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
+        """What it may run: each text fed to it, each word that is more than
+        a name or a path."""
+        return [_code_joined(text) for c in self.given
+                for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
 
 
 def _interpreters(pipelines: list[Pipeline]) -> Iterator[_Interpreter]:
@@ -636,6 +785,8 @@ def _interpreters(pipelines: list[Pipeline]) -> Iterator[_Interpreter]:
                        if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), None)
             if at is None:
                 continue
+            if i > _MOST_PIPED:
+                raise TooMuchError("its pipeline is too long")
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
                 inner for p in feeding.inner for q in p.walk() for inner in q.commands))]
             yield _Interpreter(command.words, at, i > 0, given)
@@ -671,11 +822,13 @@ def _starts_anothers_page(command: str, pipelines: list[Pipeline] | None) -> boo
     commands = [c for p in pipelines for c in p.commands]
     shell_left = any(_shell_leaves_the_account(c.words, named) for c in commands)
     spelled = {part.lower() for c in commands for w in c.words if len(w) <= 200 for part in _FRAGMENT.split(w)}
-    if any(_is_the_page(program, what, spelled) and (shell_left or _runs_as_another(c.words[:at], named))
-           for c in commands for at, (program, what) in enumerate(zip(c.words, c.words[1:], strict=False))):
-        return True
+    for c in commands:
+        another_from = 0 if shell_left else _another_from(c.words, named)
+        if any(at >= another_from and _is_the_page(program, what, spelled)
+               for at, (program, what) in enumerate(zip(c.words, c.words[1:], strict=False))):
+            return True
     return any(_PAGE_IN_CODE.search(text)
-               and (shell_left or _runs_as_another(run.words[: run.at], named) or _code_leaves_the_account(text))
+               and (shell_left or run.at >= _another_from(run.words, named) or _code_leaves_the_account(text))
                for run in _interpreters(pipelines) for text in run.code())
 
 
@@ -687,20 +840,20 @@ def _is_the_page(program: str, what: str, spelled: set[str]) -> bool:
     return _PAGE_PROGRAM.fullmatch(name) is not None and (what == "ui" or (LIVE in what and "ui" in spelled))
 
 
-def _runs_as_another(before: list[str], named: bool) -> bool:
-    """Whether the words before a program take the account's
-    CLAUDE_CONFIG_DIR from it, or give it another."""
-    for at, word in enumerate(before):
+def _another_from(words: list[str], named: bool) -> int:
+    """From which of a command's words on a program runs without the
+    account's CLAUDE_CONFIG_DIR or with another: past the last for none."""
+    after_env = False
+    for at, word in enumerate(words):
         if _names_another(word) or _program(word) in _OTHER_USER:
-            return True
-        if _program(word) != "env":
-            continue
-        for option, given in zip(before[at:], before[at + 1 :], strict=False):
-            name = given if given.startswith("-") else _set_name(given)
-            if (_ACCOUNT_FOLDER in name or _NO_ENVIRONMENT.fullmatch(given)
-                    or (LIVE in name and (named or option in ("-u", "--unset")))):
-                return True
-    return False
+            return at + 1
+        if after_env:
+            name = word if word.startswith("-") else _set_name(word)
+            if (_ACCOUNT_FOLDER in name or _NO_ENVIRONMENT.fullmatch(word)
+                    or (LIVE in name and (named or words[at - 1] in ("-u", "--unset")))):
+                return at + 1
+        after_env = after_env or _program(word) == "env"
+    return len(words) + 1
 
 
 def _shell_leaves_the_account(words: list[str], named: bool) -> bool:
@@ -720,7 +873,7 @@ def _names_another(word: str) -> bool:
     if "=" not in word or name.rstrip("+") != _ACCOUNT_FOLDER:
         return False
     own = access.env_config_dir()
-    given = None if LIVE in folder or name != _ACCOUNT_FOLDER else _place_quietly(None, _slashed(folder))
+    given = None if LIVE in folder or name != _ACCOUNT_FOLDER else _place(None, _slashed(folder))
     return own is None or given is None or not access.same_folder(given, own)
 
 
@@ -737,36 +890,43 @@ _PAGE_FOLDER = ".erudition"
 _PAGE_FILES = ("ui.json", "ui-logins.json")
 _BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 _MOST_SPELLINGS = 64
-_LONGEST_PATH = 4096
+_MOST_SPELLED = 10_000
+_LEAVES_OUT = re.compile(r"--?(?:exclude|ignore|skip)[\w-]*")
 _UNKNOWN_FROM = re.compile(rf"[{LIVE}*?\[{{]")
-_FILLED_IN = re.compile(r"[$`{%]")
+_VARIABLE = re.compile(rf"{LIVE}(?:\{{[^}}]*\}}|\w+|[@*#?!$-])?")
+_VARIABLE_IN_CODE = re.compile(r"\$?\{[^{},]*\}|\$\w+|%[sd]")
+_UNTOLD = re.compile(r"\[[^\]]*\]|[^a-z]")
+_FILLED_IN = re.compile(rf"[$`{{%{LIVE}]")
 
 
 @dataclass(frozen=True)
 class _PageFiles:
     """Finds the word of a command that opens the vault's `ui.json` or
-    `ui-logins.json`, which hold the page's logins. Such a name is common in
-    other folders, so a path is refused only when it is the vault's own as
-    far as the guard can place it, globs, braces and links followed; when it
-    can't be placed and ends in `.erudition/` and the name; or when a path
-    into the vault stands beside the bare name (`find <vault> -name ui.json`)."""
+    `ui-logins.json`, which hold the page's logins, or the folder of the two
+    as a whole. Such a name is common in other folders, so a path is refused
+    only when it is the vault's own as far as the guard can place it, globs,
+    braces and links followed and a variable counting as every name it could
+    be; when it can't be placed and ends in `.erudition/` and the name, or in
+    `.erudition`; or when a path into the vault stands beside the bare name
+    (`find <vault> -name ui.json`)."""
 
-    folders: _Folders
-    vault: Path | None
+    places: _Places
     targets: list[str]
 
     def opened_by(self, pipelines: list[Pipeline]) -> bool:
-        words = [spelling for p in pipelines for c in p.commands for w in dict.fromkeys(c.words) for spelling in _spellings(w)]
-        code = [text for run in _interpreters(pipelines) for text in run.code()]
-        paths = list(dict.fromkeys(part for w in words if not _SPACE.search(w) for part in (w, *_FRAGMENT.split(w))))
-        texts = [w for w in words if _SPACE.search(w)]
-        mentioned = dict.fromkeys(part for w in texts for part in _FRAGMENT.split(w))
-        coded = _parts_of_code(code)
-        return (any(self._is_one(part) or self._ends_like_one(part) for part in paths)
-                or any(self._is_one(w) or (LIVE in w and self._ends_like_one(w)) for w in texts)
-                or any(self._is_one(part) for part in mentioned)
+        given = dict.fromkeys((_VARIABLE.sub(LIVE, w), at not in only_named) for p in pipelines for c in p.commands
+                              for only_named in [_named_as_no_file(c)] for at, w in enumerate(c.words))
+        words = dict.fromkeys((spelling, whole) for whole in (True, False)
+                              for spelling in _spelled(w for w, as_file in given if as_file is whole))
+        paths = dict.fromkeys((part, whole) for w, whole in words if not _SPACE.search(w) for part in (w, *_FRAGMENT.split(w)))
+        texts = [(w, whole) for w, whole in words if _SPACE.search(w)]
+        mentioned = dict.fromkeys(part for w, _ in texts for part in _FRAGMENT.split(w))
+        coded = _parts_of_code([text for run in _interpreters(pipelines) for text in run.code()])
+        return (any(self._is_one(part, whole) or self._ends_like_one(part, whole) for part, whole in paths)
+                or any(self._is_one(w, whole) or (LIVE in w and self._ends_like_one(w, whole)) for w, whole in texts)
+                or any(self._is_one(part, whole=False) for part in mentioned)
                 or any(self._is_one(part) or self._ends_like_one(part, in_code=True) for part in coded)
-                or self._stands_beside_the_vault(paths, coded))
+                or self._stands_beside_the_vault([part for part, _ in paths], coded))
 
     def in_unread(self, command: str) -> bool:
         """The same for a command that can't be read into words."""
@@ -774,33 +934,49 @@ class _PageFiles:
         return (any(self._is_one(part) or self._ends_like_one(part, in_code=True) for part in parts)
                 or self._stands_beside_the_vault([], parts))
 
-    def _is_one(self, path: str) -> bool:
-        """Whether a place `path` may point to is one of the vault's two."""
-        if self.vault is None or not _may_name_one(path):
+    def _is_one(self, path: str, whole: bool = True) -> bool:
+        """Whether `path` may lead to one of the vault's two or, with `whole`, to their folder."""
+        page = self.places.page
+        if page is None or not path or len(path) > _LONGEST_PATH:
             return False
-        placed = self.folders.place(path) or [p for f in self.folders.known if (p := _place_quietly(f, _slashed(path)))]
-        folder = self.vault / _PAGE_FOLDER
-        files = [Path(os.path.realpath(start), *rest, name) for start, rest in ((self.vault, [_PAGE_FOLDER]), (folder, []))
-                 for name in _PAGE_FILES]
-        return any(access.inside(place, folder) or (_names_one(place.name) and access.inside(place.parent, folder))
-                   or any(_glob_opens(place, file) for file in files) for place in placed)
+        parts = _slashed(path).split("/")
+        glob = next((n for n, part in enumerate(parts) if _UNKNOWN_FROM.search(part)), None)
+        if glob is None:
+            found = self.places.follow(path)
+            if (whole and page in found) or any((*page, name) in found for name in _PAGE_FILES):
+                return True
+            return _names_one(path) and page in self.places.follow("/".join(parts[:-1]) or ("/" if len(parts) > 1 else "."))
+        if not whole and not _may_name_one(path):
+            return False
+        wanted = [part for part in posixpath.normpath("/".join(parts[glob:])).split("/") if part != "."]
+        starts = self.places.follow("/".join(parts[:glob]) + "/") if glob else self.places.starts.values()
+        whole = whole and wanted[-1:] != [LIVE]
+        return any((whole and _glob_fits(wanted, below)) or any(_glob_fits(wanted, (*below, name)) for name in _PAGE_FILES)
+                   for start in dict.fromkeys(starts) if _leads_to(start, page) for below in [page[len(start) :]])
 
-    def _ends_like_one(self, path: str, in_code: bool = False) -> bool:
+    def _ends_like_one(self, path: str, whole: bool = True, in_code: bool = False) -> bool:
         """Whether a `path` that can't be placed ends in `.erudition/` and
-        the name. In code a path may be joined to one the guard doesn't see:
-        there one that starts at `/.erudition`, holds a gap to fill in, or
-        ends like the vault's own path can't be placed either."""
-        if not _may_name_one(path):
+        the name or, with `whole`, in `.erudition`. A glob has to spell some
+        of it: `.*` is any hidden name, or a pattern's. In code a path may be
+        joined to one the guard doesn't see: there one that starts at
+        `/.erudition`, holds a gap to fill in, or ends like the vault's own
+        path can't be placed either."""
+        if not path or len(path) > _LONGEST_PATH:
             return False
-        *above, folder, _ = ["", *folded(_slashed(path)).split("/")]
-        if not _fits(_PAGE_FOLDER, folder):
-            return folder in ("", ".") and any(
+        parts = ["", *(folded(_slashed(path)).rstrip("/") or "/").split("/")]
+        if whole and _is_the_page_folder(parts[-1]) and _tells(parts[-1]):
+            above, folder = parts[:-1], path
+        elif _may_name_one(path) and _is_the_page_folder(parts[-2]) and (_tells(parts[-2]) or _tells(parts[-1])):
+            above, folder = parts[:-2], _slashed(path).rpartition("/")[0]
+        else:
+            return parts[-2] in ("", ".") and ((whole and parts[-1] == ".") or _may_name_one(path)) and any(
                 LIVE in target and folded(_slashed(target)).rstrip("/").endswith(f"/{_PAGE_FOLDER}") for target in self.targets)
+        known = self.places.folders.can_place("/".join(above[1:] + [_PAGE_FOLDER]))
         from_nowhere = above == ["", ""]
         if not in_code:
-            return self.folders.place(path) is None and not from_nowhere
-        own = [folded(part) for part in self.vault.parts[1:]] if self.vault else []
-        return (self.folders.place(path) is None or from_nowhere or _FILLED_IN.search(path) is not None
+            return not known and not from_nowhere
+        own = [folded(part) for part in (self.places.vault or ())[1:]]
+        return (not known or from_nowhere or _FILLED_IN.search(folder) is not None
                 or (len(above) > 1 and not path.startswith("/") and own[-len(above[1:]) :] == above[1:]))
 
     def _stands_beside_the_vault(self, paths: list[str], coded: list[str]) -> bool:
@@ -815,25 +991,30 @@ class _PageFiles:
         telling = any(name.endswith((_PAGE_FILES[1], f"{_PAGE_FOLDER}/{_PAGE_FILES[0]}")) for name in named)
         if any(LIVE in part and _PAGE_FOLDER in folded(_slashed(part)).split("/") for part in paths):
             return True
-        return self.vault is not None and (
-            any(self._leads_into(part, self.vault) for part in (*paths, *coded))
-            or (telling and any(self._leads_above(part, self.vault) for part in paths)))
+        known = (path for path in map(_known_start, (*paths, *coded)) if path and self.places.folders.can_place(path))
+        if any(self.places.in_the_vault(path) for path in known):
+            return True
+        return telling and any(path and self.places.folders.can_place(path) and self.places.above_the_vault(path)
+                               for path in map(_known_start, paths))
 
-    def _known_places(self, path: str) -> list[Path]:
-        known = _UNKNOWN_FROM.split(path, maxsplit=1)[0]
-        return self.folders.place(known) or [] if known and len(known) <= _LONGEST_PATH else []
 
-    def _leads_into(self, path: str, vault: Path) -> bool:
-        return any(access.inside(place, vault) for place in self._known_places(path))
-
-    def _leads_above(self, path: str, vault: Path) -> bool:
-        return any(access.inside(vault, place) for place in self._known_places(path))
+def _known_start(path: str) -> str:
+    """`path` up to its first variable, glob or list."""
+    known = _UNKNOWN_FROM.split(path, maxsplit=1)[0]
+    return known if len(known) <= _LONGEST_PATH else ""
 
 
 def _parts_of_code(texts: list[str]) -> list[str]:
     """What may be a path in `texts`, brace lists written out."""
     pieces = dict.fromkeys(piece for text in texts for piece in text.split())
-    return list(dict.fromkeys(part for piece in pieces for spelling in _spellings(piece) for part in _FRAGMENT.split(spelling)))
+    return list(dict.fromkeys(part for spelling in _spelled(_VARIABLE_IN_CODE.sub(LIVE, piece) for piece in pieces)
+                              for part in _FRAGMENT.split(spelling)))
+
+
+def _named_as_no_file(command: Command) -> set[int]:
+    """Which words of `command` only move it to a folder, or name what it leaves out."""
+    left_out = {at + ("=" not in word) for at, word in enumerate(command.words) if _LEAVES_OUT.match(word)}
+    return left_out | _targets_at(command).keys()
 
 
 def _names_one(path: str) -> bool:
@@ -841,32 +1022,58 @@ def _names_one(path: str) -> bool:
 
 
 def _may_name_one(path: str) -> bool:
-    """Whether the last part of `path` is one of the two names, or a glob that may match one."""
+    """Whether the last part of `path` is one of the two names, or a glob or a variable that may stand for one."""
     if len(path) > _LONGEST_PATH:
         return False
     last = folded(_slashed(path)).rpartition("/")[2]
     return any(_fits(name, last) for name in _PAGE_FILES)
 
 
+def _is_the_page_folder(part: str) -> bool:
+    """Whether a path's `part` is `.erudition`, or a glob or partly a variable
+    that may stand for it: one that is a variable alone may be any folder."""
+    return part != LIVE and _fits(_PAGE_FOLDER, part)
+
+
+def _tells(part: str) -> bool:
+    """Whether a path's `part`, which fits one of the names, spells a letter of it."""
+    return _UNTOLD.sub("", part.removesuffix(".json")) != ""
+
+
 def _fits(name: str, pattern: str) -> bool:
-    """Whether bash's glob `pattern` matches `name`, whose leading dot has to be written."""
-    return name == pattern or (_GLOB.search(pattern) is not None and (name[:1] != "." or pattern[:1] == ".")
-                               and fnmatch.fnmatchcase(name, pattern.replace("[^", "[!")))
+    """Whether bash's glob `pattern` matches `name`, whose leading dot has to
+    be written. `LIVE` in it matches any text, that dot too."""
+    if name == pattern:
+        return True
+    if _GLOB.search(pattern) is None and LIVE not in pattern:
+        return False
+    return (name[:1] != "." or pattern[:1] in (".", LIVE)) and fnmatch.fnmatchcase(name, pattern.replace("[^", "[!").replace(LIVE, "*"))
 
 
-def _glob_opens(pattern: Path, file: Path) -> bool:
-    """Whether the path `pattern`, a plain one included, may open `file`. The
-    folders before its first glob are read with their links followed."""
-    plain = next((n for n, part in enumerate(pattern.parts) if _GLOB.search(part)), len(pattern.parts))
-    start = Path(os.path.realpath(Path(*pattern.parts[:plain])))
-    names = [folded(part) for part in file.parts]
+def _glob_fits(wanted: list[str], parts: tuple[str, ...]) -> bool:
+    """Whether the parts of a path fit those of a glob. Its last may be a
+    variable alone; any other that is one may be any folder."""
+    names = [folded(part) for part in parts]
     reached = {0}
-    for wanted in (folded(part) for part in (*start.parts, *pattern.parts[plain:])):
-        if wanted == "**":
-            reached = {n for at in reached for n in range(at, len(names) + 1) if not any(x[:1] == "." for x in names[at:n])}
+    for n, part in enumerate(folded(want) for want in wanted):
+        if part == "**":
+            reached = {end for at in reached for end in range(at, len(names) + 1) if not any(x[:1] == "." for x in names[at:end])}
+        elif part == LIVE and n < len(wanted) - 1:
+            return False
         else:
-            reached = {at + 1 for at in reached if at < len(names) and _fits(names[at], wanted)}
+            reached = {at + 1 for at in reached if at < len(names) and _fits(names[at], part)}
     return len(names) in reached
+
+
+def _spelled(words: Iterable[str]) -> Iterator[str]:
+    """The `_spellings` of all `words`, too much once the lists in them give very many."""
+    more = 0
+    for word in words:
+        found = _spellings(word)
+        more += len(found) - 1
+        if more > _MOST_SPELLED:
+            raise TooMuchError("its lists in braces give too many names")
+        yield from found
 
 
 def _spellings(word: str) -> list[str]:
@@ -887,12 +1094,12 @@ def _page_refusal(command: str, cwd: str | None, account: str, vault: Path | Non
         return (f"{account} can't start the page as another account: run `erudition ui --link` with {_ACCOUNT_FOLDER} "
                 "as it is. To write text about it, use a file tool")
     if pipelines is None:
-        opened = _PageFiles(_Folders(frozenset(), True), vault, []).in_unread(command)
+        opened = _PageFiles(_Places(_Folders(frozenset(), True), vault), []).in_unread(command)
     else:
-        opened = _PageFiles(_folders(pipelines, cwd), vault, list(_folder_targets(pipelines))).opened_by(pipelines)
+        opened = _PageFiles(_Places(_folders(pipelines, cwd), vault), list(_folder_targets(pipelines))).opened_by(pipelines)
     if opened:
-        return (f"{account} can't open the vault's {_PAGE_FILES[0]} or {_PAGE_FILES[1]}: they hold the page's logins. "
-                "`erudition ui --link` opens this account's own page; to write text about them, use a file tool")
+        return (f"{account} can't open the vault's {_PAGE_FILES[0]} or {_PAGE_FILES[1]}, nor {_PAGE_FOLDER} as a whole: they hold the "
+                "page's logins. `erudition ui --link` opens this account's own page; to write text about them, use a file tool")
     return None
 
 
@@ -901,7 +1108,16 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     """Why `account` may not run `command`, else None. `can_write(repo)` is
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
-    `vault`, any mention of an access file is refused."""
+    `vault`, any mention of an access file is refused. So is a command that
+    can't be judged within the hook's time."""
+    try:
+        return _account_reason(command, cwd, account, can_write, vault)
+    except TooMuchError as exc:
+        return f"{account}'s command is too much to judge ({exc}): split it into smaller ones"
+
+
+def _account_reason(command: str, cwd: str | None, account: str, can_write: RepoCheck, vault: Path | None) -> str | None:
+    _bound_homes(command)
     as_bash_joins = joined(command)
     found = _vaults_access_file(as_bash_joins, cwd, vault)
     if found:
@@ -911,9 +1127,9 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     if page:
         return page
     unsplit = joined(command, code=True)
-    admin = _ADMIN.search(_STRIP.sub(" ", unsplit))
+    admin = next((found for found in _ADMIN.finditer(_STRIP.sub(" ", unsplit)) if _ADMIN_PROGRAM.search(found.group(1))), None)
     if admin:
-        what = " ".join(admin.group(1).split())
+        what = " ".join(admin.group(2).split())
         return f"{account} can't run `erudition {what}`: only the personal account changes access"
     code = _ADMIN_CODE.search(unsplit) if _PYTHON.search(unsplit) else None
     if code:
@@ -955,9 +1171,10 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
     split over lines is walked as the one it is.
 
     Read twice, as `dangerous` reads it: the calls with every quote a blank,
-    then those that the shell's own words give otherwise. Raises ValueError
-    for a command with so many calls that judging them would outlast the
-    hook."""
+    then those that the shell's own words give otherwise. Raises
+    TooMuchError for a command with so many that judging them would outlast
+    the hook."""
+    _bound_homes(command)
     command = joined(command, code=True)
     redirected = bool(_GIT_ENV.search(command))
     start = None if redirected or not cwd else Path(cwd)
@@ -969,7 +1186,7 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
     for call in chain.from_iterable(readings):
         arguments += len(call.args) if call.program else 0
         if arguments > _MOST_ARGUMENTS:
-            raise ValueError("it names git too often")
+            raise TooMuchError("it names git too often")
         what = (call.program, call.here, *call.args) if call.program else None
         if what is None or what not in given:
             given.add(what)
@@ -985,7 +1202,7 @@ def _walk_unquoted(command: str, here: Path | None, redirected: bool) -> Iterato
             here = _moved(here, words[1] if len(words) > 1 else None)
             changed_folder = True
         elif words:
-            if _ENV_CHDIR.search(raw):
+            if _env_moves(raw):
                 here = None
             moves = any(word in _CD_WORDS for word in words)
             yield Call("", words, None if moves else here, redirected, raw)
@@ -999,6 +1216,12 @@ def _walk_unquoted(command: str, here: Path | None, redirected: bool) -> Iterato
                     here = None
         if changed_folder and joiner.strip() != "&&":
             here = None
+
+
+def _env_moves(raw: str) -> bool:
+    """Whether `raw` holds an `env -C <folder>`."""
+    env = _ENV.search(raw)
+    return env is not None and _CHDIR.search(raw, env.end()) is not None
 
 
 def _unquoted_words(raw: str) -> list[str]:
@@ -1015,7 +1238,7 @@ def _walk_as_the_shell(text: str, here: Path | None, redirected: bool, depth: in
             here = _moved(here, part.words[1] if len(part.words) > 1 else None)
             changed_folder = True
         else:
-            if _ENV_CHDIR.search(part.raw):
+            if _env_moves(part.raw):
                 here = None
             after_git = False
             for i, word in enumerate(part.words):
