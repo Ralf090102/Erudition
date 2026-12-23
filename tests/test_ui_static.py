@@ -105,3 +105,25 @@ def test_a_script_sets_no_style_attribute_and_imports_only_served_files(name):
     assert len(imported) == len(re.findall(r"^import\b|\bimport\(", script, re.MULTILINE))
     assert {path.removeprefix("./") for path in imported} <= set(SCRIPTS)
     assert all(path.startswith("./") for path in imported)
+
+
+def _dead_exports(scripts: dict[str, str]) -> list[str]:
+    """`<script> <name>` for each exported name that its own script never
+    uses and no other script imports from it or reads off its namespace."""
+    named = {(source, name.split(" as ")[0].strip()) for text in scripts.values()
+             for names, source in re.findall(r'import (?:\w+, )?\{([^}]*)\} from "\./([\w.]+)"', text) for name in names.split(",")}
+    return [f"{file} {name}" for file, text in scripts.items()
+            for name in re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", text, re.MULTILINE)
+            if len(re.findall(rf"\b{name}\b", text)) == 1 and (file, name) not in named
+            and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
+
+
+LEFT_OVER = {"health.js healthPanel"}
+"""Known and not removed yet: `health.js` is outside v21/05's files."""
+
+
+def test_no_script_exports_what_nothing_uses():
+    """A part of a view that moved to another script leaves nothing behind
+    (`log.js` kept Home's old story for two releases)."""
+    dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
+    assert set(dead) <= LEFT_OVER, dead
