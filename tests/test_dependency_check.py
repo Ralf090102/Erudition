@@ -395,3 +395,318 @@ def test_this_repo_s_own_lock_is_one_the_check_reads(iniconfig):
     assert verdict == "wait"
     assert comment.splitlines()[2:] == [
         "- `newcomer` 1.0.0: new to the lock, so no version before it to compare its publisher with"]
+
+
+CHECKOUT_431 = "34e114876b0b11c390a56381ad16ebd13914f8d5"
+WORKFLOW = ".github/workflows/tests.yml"
+
+
+def workflow(*pins: str) -> str:
+    return "jobs:\n  test:\n    steps:\n" + "".join(f"      - uses: {pin}\n" for pin in pins) + "      - run: pytest\n"
+
+
+@pytest.fixture
+def actions(pr, tmp_path, monkeypatch):
+    """github.com as a folder: `actions.tag(repo, name)` tags a new commit there and returns the commit."""
+    host = tmp_path / "github"
+    monkeypatch.setattr(pr.dc, "GITHUB", str(host))
+
+    def tag(repository: str, name: str, annotated: bool = False) -> str:
+        folder = host / repository
+        if not folder.exists():
+            folder.mkdir(parents=True)
+            git(folder, "init", "-q", "-b", "main")
+        git(folder, "commit", "-q", "--allow-empty", "-m", name)
+        git(folder, "tag", *(["-a", "-m", name] if annotated else []), name)
+        return git(folder, "rev-parse", "HEAD")
+
+    pr.tag = tag
+    return pr
+
+
+def repinned(pr, before: str, after: str) -> tuple[str, str]:
+    pr.start({WORKFLOW: workflow(before), "uv.lock": lock(INICONFIG[0])})
+    pr.push({WORKFLOW: workflow(after)})
+    return pr.judge()
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+@pytest.mark.parametrize("path", ["", "/sub"])
+def test_an_update_of_github_s_own_action_merges(actions, annotated, path):
+    new = actions.tag("actions/checkout", "v4.4.0", annotated)
+    verdict = repinned(actions, f"actions/checkout{path}@{CHECKOUT_431} # v4.3.1", f"actions/checkout{path}@{new} # v4.4.0")
+    assert verdict == ("merge", "")
+    assert f"yes: `actions/checkout{path}` 4.3.1 → 4.4.0: a minor update of GitHub's own action" in actions.log
+
+
+def test_an_update_of_someone_else_s_action_waits(actions):
+    new = actions.tag("astral-sh/setup-uv", "v10.4.3")
+    verdict, comment = repinned(actions, f"astral-sh/setup-uv@{'a' * 40} # v10.4.2", f"astral-sh/setup-uv@{new} # v10.4.3")
+    assert verdict == "wait"
+    assert "- `astral-sh/setup-uv` 10.4.2 → 10.4.3: an action that isn't GitHub's own" in comment
+
+
+def test_a_major_update_of_github_s_own_action_waits(actions):
+    new = actions.tag("actions/checkout", "v5.0.0")
+    verdict, comment = repinned(actions, f"actions/checkout@{CHECKOUT_431} # v4.3.1", f"actions/checkout@{new} # v5.0.0")
+    assert verdict == "wait"
+    assert "- `actions/checkout` 4.3.1 → 5.0.0: a major update" in comment
+
+
+def test_a_pin_that_isnt_the_commit_of_its_tag_waits(actions):
+    """GitHub serves a fork's commit under the parent's name, so the comment beside a pin proves nothing."""
+    actions.tag("actions/checkout", "v4.4.0")
+    verdict, comment = repinned(actions, f"actions/checkout@{CHECKOUT_431} # v4.3.1", f"actions/checkout@{'b' * 40} # v4.4.0")
+    assert verdict == "wait"
+    assert "- `actions/checkout` 4.3.1 → 4.4.0: the pin isn't the commit that `v4.4.0` names" in comment
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_a_tag_that_cant_be_looked_up_waits(actions, tagged):
+    if tagged:
+        actions.tag("actions/checkout", "v4.3.1")
+    verdict, comment = repinned(actions, f"actions/checkout@{CHECKOUT_431} # v4.3.1", f"actions/checkout@{'b' * 40} # v4.4.0")
+    assert verdict == "wait"
+    assert ("the pin isn't the commit that `v4.4.0` names" if tagged else "its tags can't be looked up") in comment
+
+
+def test_an_action_used_in_several_places_is_judged_once(actions):
+    new = actions.tag("actions/checkout", "v4.4.0")
+    old_pin, new_pin = f"actions/checkout@{CHECKOUT_431} # v4.3.1", f"actions/checkout@{new} # v4.4.0"
+    other = ".github/workflows/release.yml"
+    actions.start({WORKFLOW: workflow(old_pin, old_pin), other: workflow(old_pin)})
+    actions.push({WORKFLOW: workflow(new_pin, new_pin), other: workflow(new_pin)})
+    assert actions.judge() == ("merge", "")
+    assert actions.log.count("`actions/checkout`") == 1
+
+
+PIN = f"      - uses: actions/checkout@{CHECKOUT_431} # v4.3.1\n"
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: text + "      - run: curl example.com\n",
+    lambda text: text.replace("run: pytest", "run: true"),
+    lambda text: text.replace("      - run: pytest\n", ""),
+    lambda text: text.replace(PIN, PIN.replace(CHECKOUT_431, "v4.4.0")),
+    lambda text: text.replace(PIN, PIN.replace(" # v4.3.1", "")),
+    lambda text: text.replace(PIN, PIN.replace("# v4.3.1", "# v4")),
+    lambda text: text.replace(PIN, PIN.replace("actions/checkout", "actions/cache")),
+    lambda text: text.replace(PIN, PIN.replace(CHECKOUT_431, "b" * 40).replace("# v4.3.1", "# v4.4.0\r        run: x")),
+    lambda text: text.replace(PIN, PIN.replace("uses", "Uses")),
+    lambda text: text.replace(PIN, "  " + PIN.replace(CHECKOUT_431, "b" * 40)),
+])
+def test_a_workflow_change_beyond_the_pins_waits(actions, change):
+    text = workflow(f"actions/checkout@{CHECKOUT_431} # v4.3.1")
+    actions.start({WORKFLOW: text})
+    actions.push({WORKFLOW: change(text)})
+    verdict, comment = actions.judge()
+    assert verdict == "wait"
+    assert f"- `{WORKFLOW}`: more than the pins of its actions changed" in comment
+
+
+def test_a_pin_whose_version_stays_waits(actions):
+    verdict, comment = repinned(actions, f"actions/checkout@{CHECKOUT_431} # v4.3.1", f"actions/checkout@{'b' * 40} # v4.3.1")
+    assert verdict == "wait"
+    assert "- `actions/checkout` 4.3.1 → 4.3.1: not a newer version" in comment
+
+
+@pytest.mark.parametrize("path, shown", [
+    ("pyproject.toml", "`pyproject.toml`"), ("erudition/server.py", "`erudition/server.py`"), ("sub/uv.lock", "`sub/uv.lock`"),
+    (".github/dependabot.yml", "`.github/dependabot.yml`"), (".github/workflows/run.sh", "`.github/workflows/run.sh`"),
+    (".github/workflows/sub/tests.yml", "`.github/workflows/sub/tests.yml`"),
+    ("a @someone.py", "a file with an unusual name"),
+])
+def test_a_change_of_any_other_file_waits(iniconfig, path, shown):
+    iniconfig.start({"uv.lock": lock(INICONFIG[0]), path: "one\n"})
+    iniconfig.push({"uv.lock": lock(INICONFIG[1]), path: "two\n"})
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert f"- {shown}: only `uv.lock` and the pins in the workflows may change" in comment
+    assert "@someone" not in comment
+
+
+@pytest.mark.parametrize("path", ["uv.lock", WORKFLOW, "new.py"])
+@pytest.mark.parametrize("was, now", [(None, "one\n"), ("one\n", None)])
+def test_a_file_that_comes_or_goes_waits(iniconfig, path, was, now):
+    iniconfig.start({"README.md": "x\n"} | ({path: was} if was else {}))
+    iniconfig.push({path: now})
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert f"- `{path}`: " in comment
+
+
+def test_a_file_that_changes_its_kind_waits(iniconfig):
+    before, after = INICONFIG
+    iniconfig.start({"uv.lock": lock(before)})
+    (iniconfig.folder / "uv.lock").write_text(lock(after), encoding="utf-8", newline="\n")
+    git(iniconfig.folder, "add", "-A")
+    git(iniconfig.folder, "update-index", "--chmod=+x", "uv.lock")
+    git(iniconfig.folder, "commit", "-q", "-m", "mode")
+    (iniconfig.folder / "uv.lock").chmod(0o755)
+    iniconfig.push({})
+    iniconfig.commits.insert(0, dict(iniconfig.commits[0], sha=git(iniconfig.folder, "rev-parse", "HEAD~1")))
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert "- `uv.lock`: added, removed or no longer a plain file" in comment
+
+
+def test_a_pr_that_changes_nothing_waits(iniconfig):
+    iniconfig.start({"uv.lock": lock(INICONFIG[0])})
+    iniconfig.push({})
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert "- the PR: it changes no file" in comment
+
+
+def test_what_main_gained_since_the_pr_was_opened_isnt_the_pr_s_change(iniconfig):
+    iniconfig.start({"uv.lock": lock(INICONFIG[0])})
+    iniconfig.push({"uv.lock": lock(INICONFIG[1])})
+    git(iniconfig.folder, "switch", "-q", "main")
+    iniconfig.write({"erudition/server.py": "x\n"})
+    git(iniconfig.folder, "commit", "-q", "-m", "on main")
+    iniconfig.base = git(iniconfig.folder, "rev-parse", "HEAD")
+    assert iniconfig.judge() == ("merge", "")
+
+
+def test_commits_the_clone_doesnt_hold_wait(iniconfig):
+    iniconfig.start({"uv.lock": lock(INICONFIG[0])})
+    iniconfig.push({"uv.lock": lock(INICONFIG[1])})
+    iniconfig.base = "f" * 40
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert "- the PR: `git merge-base` failed on its commits" in comment
+
+
+def opened(pr) -> None:
+    pr.start({"uv.lock": lock(INICONFIG[0])})
+    pr.push({"uv.lock": lock(INICONFIG[1])})
+
+
+@pytest.mark.parametrize("commit", [
+    {"author": "someone", "author_id": 1, "committer": "someone"},
+    {"author": "someone", "author_id": 1},
+    {"committer": "someone"},
+    {"verified": False},
+    {"author_id": 1},
+])
+def test_a_commit_that_isnt_dependabot_s_waits(iniconfig, commit):
+    """Anyone who can push may write Dependabot's name as a commit's author; GitHub's own signature is
+    what they can't add. The same rule holds before and after auto-merge was turned on: each head is judged."""
+    opened(iniconfig)
+    assert iniconfig.judge() == ("merge", "")
+    iniconfig.push({"uv.lock": lock(INICONFIG[1]) + "\n"}, **commit)
+    iniconfig.pull["head"]["sha"] = iniconfig.head
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert f"- commit {iniconfig.head[:12]}: not one that Dependabot made and GitHub signed" in comment
+    assert "someone" not in comment
+
+
+def without_author(pr):
+    pr.commits[0]["author"] = None
+
+
+def without_the_last_commit(pr):
+    pr.commits.pop()
+
+
+def with_another_head(pr):
+    pr.pull["head"]["sha"] = "f" * 40
+
+
+def by_someone_else(pr):
+    pr.pull["user"] = {"login": "someone", "id": 1, "type": "User"}
+
+
+def from_a_fork(pr):
+    pr.pull["head"]["repo"]["full_name"] = "someone/r"
+
+
+def from_a_deleted_fork(pr):
+    pr.pull["head"]["repo"] = None
+
+
+def onto_another_branch(pr):
+    pr.pull["base"]["ref"] = "other"
+
+
+def as_an_error(pr):
+    pr.pull = {"message": "Not Found", "head": {"sha": None}}
+
+
+def commits_as_an_error(pr):
+    pr.commits = {"message": "Not Found"}
+
+
+@pytest.mark.parametrize("change, shown", [
+    (without_author, "not one that Dependabot made and GitHub signed"),
+    (without_the_last_commit, "GitHub lists other commits than the clone holds"),
+    (with_another_head, "its head moved while it was checked"),
+    (by_someone_else, "it isn't Dependabot's"),
+    (from_a_fork, "its branch isn't in this repository"),
+    (from_a_deleted_fork, "GitHub's answer about it can't be read"),
+    (onto_another_branch, "it doesn't go into `main`"),
+    (as_an_error, "GitHub's answer about it can't be read"),
+    (commits_as_an_error, "GitHub's answer about its commits can't be read"),
+])
+def test_a_pr_that_isnt_plainly_dependabot_s_waits(iniconfig, change, shown):
+    opened(iniconfig)
+    change(iniconfig)
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert shown in comment
+    assert iniconfig.pypi.asked == []
+
+
+def test_a_fact_that_was_never_fetched_waits(iniconfig, tmp_path):
+    opened(iniconfig)
+    iniconfig.judge()
+    (tmp_path / "facts" / "commits.json").write_text("", encoding="utf-8")
+    assert iniconfig.dc.main(["--base", iniconfig.base, "--head", iniconfig.head, "--facts", str(tmp_path / "facts")],
+                             opener=iniconfig.pypi) == 0
+    assert iniconfig.outputs.read_text(encoding="utf-8").count("verdict=wait") == 1
+
+
+def required_by_a_ruleset(pr, contexts):
+    pr.branch = {"protected": True, "protection": {"enabled": False, "required_status_checks": {
+        "enforcement_level": "off", "contexts": [], "checks": []}}}
+    pr.rules = [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {
+        "required_status_checks": [{"context": context} for context in contexts]}}]
+
+
+def test_checks_that_a_ruleset_requires_count(iniconfig):
+    opened(iniconfig)
+    required_by_a_ruleset(iniconfig, REQUIRED)
+    assert iniconfig.judge() == ("merge", "")
+
+
+@pytest.mark.parametrize("missing", REQUIRED)
+def test_a_check_that_main_doesnt_require_waits(iniconfig, missing):
+    """`gh pr merge --auto` merges at once when nothing is left to wait for."""
+    opened(iniconfig)
+    required_by_a_ruleset(iniconfig, [name for name in REQUIRED if name != missing])
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert f"- `main`: it doesn't require `{missing}`, so nothing would hold the merge until that check is green" in comment
+
+
+@pytest.mark.parametrize("branch, rules", [
+    ({"message": "Not Found"}, []), ({}, {"message": "Not Found"}), ([], []),
+    ({"protected": False, "protection": {"enabled": False, "required_status_checks": {
+        "enforcement_level": "off", "contexts": REQUIRED}}}, []),
+])
+def test_a_main_that_requires_nothing_or_cant_be_read_waits(iniconfig, branch, rules):
+    opened(iniconfig)
+    iniconfig.branch, iniconfig.rules = branch, rules
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert "- `main`: " in comment
+
+
+def test_a_long_list_of_reasons_is_cut_in_the_comment_and_whole_in_the_log(iniconfig):
+    newcomers = [entry(f"newcomer-{number}", "1.0.0") for number in range(100)]
+    verdict, comment = updated(iniconfig, INICONFIG[0], "\n".join([INICONFIG[1], *newcomers]))
+    assert verdict == "wait"
+    assert comment.count("- `newcomer-") == 40
+    assert comment.endswith("- and 60 more, in the log of the run")
+    assert iniconfig.log.count("no: `newcomer-") == 100

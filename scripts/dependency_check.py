@@ -25,18 +25,31 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 PYPI = "https://pypi.org"
+GITHUB = "https://github.com"
 REGISTRY = {"registry": f"{PYPI}/simple"}
 TIMEOUT = 30
 LOOKUPS_AT_ONCE = 8
+REASONS_SHOWN = 40
 LOCK = "uv.lock"
-PACKAGE_KEYS = {"name", "version", "source", "resolution-markers", "dependencies", "optional-dependencies", "sdist", "wheels"}
+DEPENDABOT = ("dependabot[bot]", 49699333)
+REQUIRED_CHECKS = (
+    "lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary",
+)
+PACKAGE_KEYS = {
+    "name", "version", "source", "resolution-markers", "dependencies", "optional-dependencies", "sdist", "wheels",
+}
 FILE_KEYS = {"url", "hash", "size", "upload-time"}
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 VERSION = re.compile(r"[0-9A-Za-z.!+_-]{1,80}")
 PLAIN_VERSION = re.compile(r"[0-9]{1,18}(\.[0-9]{1,18}){0,5}")
+USES = re.compile(
+    r"(?P<lead> *(- +)?uses: +)(?P<action>[A-Za-z0-9-]{1,40}/[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,5})"
+    r"@(?P<commit>[0-9a-f]{40}) # v(?P<version>[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})")
+WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9._-]+\.ya?ml")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 KIND = re.compile(r"[A-Za-z]{1,40}")
 REPOSITORY = re.compile(r"[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){1,5}")
 
@@ -54,7 +67,7 @@ class Finding(NamedTuple):
 class Package(NamedTuple):
     name: str
     version: str
-    source: object
+    source: Any
     files: dict[str, str]
     entry: dict
 
@@ -62,6 +75,21 @@ class Package(NamedTuple):
 class Publisher(NamedTuple):
     kind: str
     repository: str
+
+
+class Pin(NamedTuple):
+    action: str
+    commit: str
+    version: str
+
+
+class Change(NamedTuple):
+    path: str
+    old_mode: str
+    new_mode: str
+    old_blob: str
+    new_blob: str
+    status: str
 
 
 def titled(package: Package) -> str:
@@ -73,9 +101,10 @@ def say(message: str) -> None:
 
 
 def git(*args: str) -> bytes:
-    result = subprocess.run(["git", *args], capture_output=True, timeout=TIMEOUT, check=False)
-    if result.returncode != 0:
-        raise Unsure(f"`git {args[0]}` failed on the PR's commits")
+    try:
+        result = subprocess.run(["git", *args], capture_output=True, timeout=TIMEOUT, check=True)
+    except subprocess.SubprocessError as error:
+        raise Unsure(f"`git {args[0]}` failed on its commits") from error
     return result.stdout
 
 
@@ -130,7 +159,7 @@ def step(old: str, new: str) -> str:
     return "minor"
 
 
-def ask_pypi(path: str, about: str, opener) -> object | None:
+def ask_pypi(path: str, about: str, opener) -> Any:
     """PyPI's JSON answer, or None for a 404."""
     try:
         with opener(f"{PYPI}/{path}", timeout=TIMEOUT) as response:
@@ -229,14 +258,164 @@ def judge_lock(before: bytes, after: bytes, opener) -> list[Finding]:
     return findings
 
 
+def changed_pins(before: bytes, after: bytes) -> set[tuple[Pin, Pin]]:
+    """The pins that changed, when nothing else in the workflow did."""
+    old, new = (data.decode("utf-8", "replace").split("\n") for data in (before, after))
+    pins = set()
+    for was, now in zip(old, new, strict=False):
+        if was != now:
+            left, right = USES.fullmatch(was), USES.fullmatch(now)
+            if not left or not right or left["lead"] != right["lead"] or left["action"] != right["action"]:
+                raise Unsure("more than the pins of its actions changed")
+            pins.add((Pin(left["action"], left["commit"], left["version"]),
+                      Pin(right["action"], right["commit"], right["version"])))
+    if len(old) != len(new):
+        raise Unsure("more than the pins of its actions changed")
+    return pins
+
+
+def commit_of_tag(repository: str, tag: str) -> str | None:
+    """The commit a tag names in the action's own repository, peeled when the tag is annotated."""
+    ref = f"refs/tags/{tag}"
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", f"{GITHUB}/{repository}", ref, f"{ref}^{{}}"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired as error:
+        raise Unsure("its tags can't be looked up") from error
+    if result.returncode != 0:
+        raise Unsure("its tags can't be looked up")
+    found = {name: commit for commit, _, name in (line.partition("\t") for line in result.stdout.splitlines())}
+    return found.get(f"{ref}^{{}}") or found.get(ref)
+
+
+def judge_pin(old: Pin, new: Pin) -> Finding:
+    what = f"`{new.action}` {old.version} → {new.version}"
+    owner, name = new.action.split("/")[:2]
+    try:
+        if owner != "actions":
+            raise Unsure("an action that isn't GitHub's own")
+        size = step(old.version, new.version)
+        if commit_of_tag(f"{owner}/{name}", f"v{new.version}") != new.commit:
+            raise Unsure(f"the pin isn't the commit that `v{new.version}` names")
+    except Unsure as reason:
+        return Finding(False, what, str(reason))
+    return Finding(True, what, f"a {size} update of GitHub's own action")
+
+
+def changes(base: str, head: str) -> list[Change]:
+    """What the PR changes since it left `base`, as `git diff --raw` lists it."""
+    since = git("merge-base", base, head).decode().strip()
+    fields = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", since, head).decode("utf-8", "replace").split("\0")
+    return [Change(path, *raw.removeprefix(":").split(" ")) for raw, path in zip(fields[::2], fields[1::2], strict=False)]
+
+
+def judge_file(change: Change, opener) -> tuple[list[Finding], set[tuple[Pin, Pin]]]:
+    """The findings of one changed file, and the pins it changes (judged once for all files)."""
+    shown = f"`{change.path}`" if PLAIN_PATH.fullmatch(change.path) else "a file with an unusual name"
+    try:
+        if change.path != LOCK and not WORKFLOW.fullmatch(change.path):
+            raise Unsure(f"only `{LOCK}` and the pins in the workflows may change")
+        if (change.status, change.old_mode, change.new_mode) != ("M", "100644", "100644"):
+            raise Unsure("added, removed or no longer a plain file")
+        before, after = (git("cat-file", "blob", blob) for blob in (change.old_blob, change.new_blob))
+        if change.path == LOCK:
+            return judge_lock(before, after, opener), set()
+        return [], changed_pins(before, after)
+    except Unsure as reason:
+        return [Finding(False, shown, str(reason))], set()
+
+
+def judge_files(base: str, head: str, opener) -> list[Finding]:
+    findings, pins = [], set()
+    changed = changes(base, head)
+    if not changed:
+        raise Unsure("it changes no file")
+    for change in changed:
+        found, repinned = judge_file(change, opener)
+        findings += found
+        pins |= repinned
+    return findings + [judge_pin(old, new) for old, new in sorted(pins)]
+
+
+def fact(folder: Path, name: str, about: str) -> Any:
+    """One of GitHub's answers, as the workflow saved it; a failed fetch left an empty file."""
+    try:
+        return json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise Unsure(f"GitHub's answer about {about} can't be read") from error
+
+
+def judge_pull(pull: Any, head: str) -> None:
+    try:
+        user, into, branch = pull["user"], pull["base"], pull["head"]
+        dependabot = (user["login"], user["id"]) == DEPENDABOT
+        same_repository = branch["repo"]["full_name"] == into["repo"]["full_name"]
+        target, tip = into["ref"], branch["sha"]
+    except (KeyError, TypeError) as error:
+        raise Unsure("GitHub's answer about it can't be read") from error
+    if not dependabot:
+        raise Unsure("it isn't Dependabot's")
+    if not same_repository:
+        raise Unsure("its branch isn't in this repository")
+    if target != "main":
+        raise Unsure("it doesn't go into `main`")
+    if tip != head:
+        raise Unsure("its head moved while it was checked")
+
+
+def is_dependabot_s(commit: dict) -> bool:
+    """Made by Dependabot and signed by GitHub. The author's name alone is text that a pusher writes."""
+    author, committer = commit["author"], commit["committer"]
+    return bool(author and committer and (author["login"], author["id"]) == DEPENDABOT
+                and committer["login"] == "web-flow" and commit["commit"]["verification"]["verified"] is True)
+
+
+def judge_commits(commits: Any, base: str, head: str) -> list[Finding]:
+    since = git("merge-base", base, head).decode().strip()
+    held = git("rev-list", f"{since}..{head}").decode().split()
+    try:
+        made = {commit["sha"]: is_dependabot_s(commit) for commit in commits}
+    except (KeyError, TypeError) as error:
+        raise Unsure("GitHub's answer about its commits can't be read") from error
+    if made.keys() != set(held):
+        raise Unsure("GitHub lists other commits than the clone holds")
+    return [Finding(False, f"commit {sha[:12]}", "not one that Dependabot made and GitHub signed")
+            for sha in held if not made[sha]]
+
+
+def judge_main(branch: Any, rules: Any) -> list[Finding]:
+    """`gh pr merge --auto` merges at once when no required check is pending, so main must require them."""
+    try:
+        classic = branch["protection"]["required_status_checks"] if branch["protected"] else {}
+        required = set(classic["contexts"]) if classic.get("enforcement_level", "off") != "off" else set()
+        for rule in rules:
+            if rule["type"] == "required_status_checks":
+                required |= {check["context"] for check in rule["parameters"]["required_status_checks"]}
+    except (KeyError, TypeError, AttributeError):
+        return [Finding(False, "`main`", "GitHub's answer about the checks it requires can't be read")]
+    why = "it doesn't require `{}`, so nothing would hold the merge until that check is green"
+    return [Finding(False, "`main`", why.format(name)) for name in REQUIRED_CHECKS if name not in required]
+
+
 def judge(args: argparse.Namespace, opener) -> list[Finding]:
-    before, after = (git("cat-file", "blob", f"{sha}:{LOCK}") for sha in (args.base, args.head))
-    return judge_lock(before, after, opener)
+    try:
+        judge_pull(fact(args.facts, "pull", "it"), args.head)
+        strangers = judge_commits(fact(args.facts, "commits", "its commits"), args.base, args.head)
+        if strangers:
+            return strangers
+        main = judge_main(fact(args.facts, "branch", "`main`"), fact(args.facts, "rules", "the rules of `main`"))
+        return main + judge_files(args.base, args.head, opener)
+    except Unsure as reason:
+        return [Finding(False, "the PR", str(reason))]
 
 
 def comment_on(head: str, refused: list[Finding]) -> str:
     """The comment on a PR that waits. It names the commit, since the next one is judged anew."""
-    lines = [f"- {finding.what}: {finding.why}" for finding in refused]
+    lines = [f"- {finding.what}: {finding.why}" for finding in refused[:REASONS_SHOWN]]
+    if len(refused) > REASONS_SHOWN:
+        lines.append(f"- and {len(refused) - REASONS_SHOWN} more, in the log of the run")
     return "\n".join([f"Checked at {head[:12]}: this update doesn't merge by itself and waits for a person.", "", *lines])
 
 
