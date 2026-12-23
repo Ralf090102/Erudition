@@ -19,8 +19,9 @@ written fresh, without the comments it held. A change reaches a
 non-personal account only after `access approve` writes `System/access.lock`.
 
 Sharing a zone (`zone add shared/…`, `zone grant` on a `shared/*` zone)
-first scans what it would share for personal content; with hits the command
-asks, and without a terminal it needs `--yes`.
+first scans what it would share for personal content; with hits, or files it
+couldn't read (named one by one), the command asks, and without a terminal it
+needs `--yes`.
 
 `approve` (for the zones its diff widens), `zone grant` (with `read`) and
 `access suggest` offer the files a zone's notes link to that its readers
@@ -37,12 +38,13 @@ import dataclasses
 import datetime as dt
 import itertools
 import json
+import os
 import re
 import shutil
 import sys
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
@@ -408,8 +410,9 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
-        below = (p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
-        for candidate in [path] if path.is_file() else sorted(below):
+        inside = path.rglob("*") if os.path.isdir(path) else ()
+        below = (p for p in inside if os.path.isfile(p) and not p.name.startswith(".git"))
+        for candidate in [path] if os.path.isfile(path) else sorted(below):
             try:
                 real = candidate.resolve().relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -435,38 +438,89 @@ def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]])
     return hits
 
 
-def _read_small(path: Path) -> str | None:
+_NOT_SCANNED = ": not scanned: "
+
+
+@dataclasses.dataclass(frozen=True)
+class Prescan:
+    """What `prescan` found: a `path:line: kind: text` line per hit, and a
+    `path: not scanned: why` line per file or folder it couldn't judge."""
+
+    hits: list[str] = dataclasses.field(default_factory=list)
+    unread: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def lines(self) -> list[str]:
+        return [*self.hits, *self.unread]
+
+    def __str__(self) -> str:
+        counts = [(self.hits, f"{len(self.hits)} hit(s)"), (self.unread, f"{len(self.unread)} file(s) not scanned")]
+        return " and ".join(text for lines, text in counts if lines)
+
+    def add_file(self, label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> None:
+        if _SECRET_NAME_RE.match(path.name):
+            self.hits.append(f"{label}:0: secret file: {path.name}")
+        try:
+            data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
+        except OSError as exc:
+            self.unread.append(f"{label}{_NOT_SCANNED}{_unreadable(exc)}")
+            return
+        if data is None:
+            self.unread.append(f"{label}{_NOT_SCANNED}larger than 1 MB")
+        elif b"\x00" in data[:8192]:
+            self.unread.append(f"{label}{_NOT_SCANNED}not text")
+        else:
+            self.hits.extend(_scan_text(label, data.decode("utf-8", errors="replace"), checks))
+
+
+def _unreadable(exc: OSError) -> str:
+    return f"can't be read ({exc.__class__.__name__})"
+
+
+def _closed(folder: str | Path) -> OSError | None:
+    """Why `folder` can't be listed or entered, None for one that can or isn't there."""
     try:
-        if path.stat().st_size > 1_000_000:
-            return None
-        data = path.read_bytes()
-    except OSError:
+        os.scandir(folder).close()
+        os.stat(os.path.join(folder, os.curdir))
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    if b"\x00" in data[:8192]:
-        return None
-    return data.decode("utf-8", errors="replace")
+    except OSError as exc:
+        return exc
+    return None
 
 
-def _file_hits(label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> list[str]:
-    hits = [f"{label}:0: secret file: {path.name}"] if _SECRET_NAME_RE.match(path.name) else []
-    text = _read_small(path)
-    return hits if text is None else hits + _scan_text(label, text, checks)
+def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[str]:
+    """A line for each folder that hides something from the scan: the first
+    closed one on the way to an entry or to the `projects` notes, whose names
+    are looked for, and each one under an entry."""
+    failed: list[OSError] = []
+    for way in (*(PurePosixPath(entry).parents for entry in entries), (PurePosixPath(projects), *PurePosixPath(projects).parents)):
+        failed += [exc for folder in reversed(way) if (exc := _closed(vault / folder))][:1]
+    for entry in entries:
+        for folder, _, _ in os.walk(vault / entry, onerror=failed.append) if os.path.isdir(vault / entry) else ():
+            failed += filter(None, [_closed(folder)])
+    return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
+
+
+def _personal_notes(vault: Path, projects: str) -> list[Path]:
+    """`access.personal_notes`, with those of the projects only when their folder can be read."""
+    return access.personal_notes(vault, projects if _closed(vault / projects) is None else os.devnull)
 
 
 def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
     return kind, re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, words)) + r")(?![\w-])", re.IGNORECASE)
 
 
-def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[str] = ()) -> list[str]:
+def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[str] = ()) -> Prescan:
     """Every hit of personal content in what sharing `zone_id` would expose:
     its notes, and each repo it claims (tracked files, last 50 commit
-    messages). One `path:line: kind: text` line per hit. The zone's own
-    notes, its repo names and the account IDs (`touched_by`, Log tags) are
-    never personal terms."""
+    messages); and every file and folder it couldn't read. The zone's own notes,
+    its repo names and the account IDs (`touched_by`, Log tags) are never
+    personal terms."""
     zone = table.zones[zone_id]
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in access.personal_notes(vault, root)
+    shared_notes = [n for n in _personal_notes(vault, root)
                     if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
     visible = repo_names | {account.casefold() for account in table.accounts}
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
@@ -475,50 +529,55 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    hits: list[str] = []
+    found = Prescan(unread=_closed_folders(vault, zone.notes, root))
     for path in _files_under(vault, zone.notes):
-        hits += _file_hits(path.relative_to(vault).as_posix(), path, checks)
+        found.add_file(path.relative_to(vault).as_posix(), path, checks)
     projects_root = table.projects_root(host_key())
     for name in zone.repos:
         repo = projects_root / name if projects_root else None
         if repo is None or not repo.is_dir():
-            hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
+            found.hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
             continue
         tracked = git_output(repo, "ls-files", "-z")
         if tracked is None:
-            hits.append(f"{name}:0: repo: not a git repository; not scanned")
+            found.hits.append(f"{name}:0: repo: not a git repository; not scanned")
             continue
         for rel in sorted(filter(None, tracked.split("\0"))):
-            hits += _file_hits(f"{name}/{rel}", repo / rel, checks)
+            found.add_file(f"{name}/{rel}", repo / rel, checks)
         log = git_output(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
         for record in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
             sha, _, message = record.partition("\0")
-            hits += _scan_text(f"{name}@{sha}", message, checks)
-    return hits
+            found.hits.extend(_scan_text(f"{name}@{sha}", message, checks))
+    return found
 
 
 def _write_shared(vault: Path, text: str, zone_id: str, yes: bool, ask: Ask) -> AccessTable:
     """Write manifest `text` and return its table. When `zone_id` is a shared
-    zone it is scanned first, and hits need a yes."""
+    zone it is scanned first; hits, and files that couldn't be read, need a
+    yes."""
     table = _checked_table(text)
     if table.zones[zone_id].kind == "shared":
-        hits = prescan(vault, table, zone_id, Vault(vault).manifest.automation.deny_terms)
-        if hits:
-            _say(*hits)
-            if not _confirm(f"{len(hits)} hit(s) in what {zone_id} would share. Share anyway?", yes, ask):
-                raise AccessCliError(f"Not shared: {len(hits)} hit(s); nothing changed.")
+        found = prescan(vault, table, zone_id, Vault(vault).manifest.automation.deny_terms)
+        if found.lines:
+            _say(*found.lines)
+            if not _confirm(f"{found} in what {zone_id} would share. Share anyway?", yes, ask):
+                raise AccessCliError(f"Not shared: {found}; nothing changed.")
     _write_manifest(vault, text)
     return table
 
 
-def _target_hits(vault: Path, table: AccessTable, zone_id: str, target: str) -> list[str]:
-    """`prescan`'s hits in personal file `target` alone, judged as if it had
-    joined `zone_id`: the zone's own notes are no personal terms there."""
+def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) -> Prescan:
+    """What `prescan` finds in personal file `target` alone, judged as if it
+    had joined `zone_id`: the zone's own notes are no personal terms there.
+    A folder above it that can't be read counts too, and the projects', whose
+    names it is searched for."""
     zone = table.zones[zone_id]
     widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
     probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
-    hits = prescan(vault, probe, zone_id, Vault(vault).manifest.automation.deny_terms)
-    return [hit for hit in hits if hit.startswith(f"{target}:")]
+    found = prescan(vault, probe, zone_id, Vault(vault).manifest.automation.deny_terms)
+    return Prescan([line for line in found.hits if line.startswith(f"{target}:")],
+                   [line for line in found.unread for where in [line.partition(_NOT_SCANNED)[0]]
+                    if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
 
 
 def _offer_line(offer: suggest.Offer) -> str:
@@ -578,10 +637,10 @@ def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: As
             continue
         answer = _offered("\n".join(_offer_question(vault, table, live)), yes, ask)
         if answer and isinstance(live, suggest.PersonalOffer):
-            hits = _target_hits(vault, table, live.source_zone, live.target)
-            if hits:
-                _say(*hits)
-                answer = _offered(f"{len(hits)} hit(s) in {live.target}. Share it anyway?", yes, ask)
+            found_there = _prescan_target(vault, table, live.source_zone, live.target)
+            if found_there.lines:
+                _say(*found_there.lines)
+                answer = _offered(f"{found_there} in {live.target}. Share it anyway?", yes, ask)
         if answer is None:
             _say("Suggestions (not applied, needs an interactive run):", *map(_offer_line, offers[index:]))
             break

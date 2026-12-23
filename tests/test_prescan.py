@@ -51,24 +51,31 @@ def test_hits_with_yes_are_written(world):
     assert "shared/kestrel" in load_manifest(world.vault).access.zones
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
-def test_hits_declined_at_the_prompt_exit_1(world):
+def _answered(world, answer: bytes) -> tuple[int, str]:
+    """The exit code and output of adding the zone at a terminal, with
+    `answer` typed at its question."""
     import pty
     import subprocess
 
     from access_world import env
 
-    _dirty(world)
-    before = world.manifest.read_bytes()
     leader, follower = pty.openpty()
     proc = subprocess.Popen([sys.executable, "-m", "erudition", *ADD_KESTREL, "--vault", str(world.vault)],
                             stdin=follower, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env(world))
     os.close(follower)
-    os.write(leader, b"n\n")
+    os.write(leader, answer)
     out, _ = proc.communicate(timeout=120)
     os.close(leader)
-    assert proc.returncode == 1, out
-    assert b"Not shared: 2 hit(s); nothing changed." in out
+    return proc.returncode, out.decode("utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
+def test_hits_declined_at_the_prompt_exit_1(world):
+    _dirty(world)
+    before = world.manifest.read_bytes()
+    code, out = _answered(world, b"n\n")
+    assert code == 1, out
+    assert "Not shared: 2 hit(s); nothing changed." in out
     assert world.manifest.read_bytes() == before
 
 
@@ -91,16 +98,93 @@ def test_grant_on_a_professional_zone_is_not_scanned(world):
 def _scan(world, terms=("Exampleco",)) -> list[str]:
     text = WITHOUT_KESTREL.format(code=world.code.as_posix()) + '\n[zones."shared/kestrel"]\nnotes = ["01-Projects/Kestrel"]\nrepos = ["Kestrel"]\n'
     table = access_cli.table_of(text)
-    return access_cli.prescan(world.vault, table, "shared/kestrel", terms)
+    return access_cli.prescan(world.vault, table, "shared/kestrel", terms).lines
 
 
 def test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms(world):
     assert _scan(world) == []
     kestrel = world.vault / "01-Projects/Kestrel"
     (kestrel / "build.md").write_text("Build 12345678 done.\n", encoding="utf-8")
-    (kestrel / "big.md").write_text("someone@example.com\n" + "x\n" * 500_001, encoding="utf-8")
-    (kestrel / "blob.md").write_bytes(b"\x00 someone@example.com\n")
     assert _scan(world) == []
+
+
+def _unreadable_files(world) -> list[str]:
+    """Adds files the scan can't judge (too large, not text, tracked in the
+    repo but gone from its folder) and gives the line each should get."""
+    kestrel, repo = world.vault / "01-Projects/Kestrel", world.code / "Kestrel"
+    (kestrel / "big.md").write_text("someone@example.com\n" + "x\n" * 500_001, encoding="utf-8")
+    (repo / "gone.md").write_text("plain\n", encoding="utf-8")
+    (repo / "logo.png").write_bytes(b"\x89PNG\x00\x00")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "files")
+    (repo / "gone.md").unlink()
+    return ["01-Projects/Kestrel/big.md: not scanned: larger than 1 MB",
+            "Kestrel/gone.md: not scanned: can't be read (FileNotFoundError)",
+            "Kestrel/logo.png: not scanned: not text"]
+
+
+def test_files_the_scan_couldnt_read_are_named_and_need_a_yes(world):
+    """Nothing is known of them, so a share without a single hit still asks."""
+    unread, before = _unreadable_files(world), world.manifest.read_bytes()
+    assert _scan(world) == unread
+    result = cli(world, *ADD_KESTREL)
+    assert result.returncode == 2 and "rerun with --yes" in result.stdout, result.stdout
+    assert set(unread) <= set(result.stdout.splitlines()), result.stdout
+    assert world.manifest.read_bytes() == before
+    result = cli(world, *ADD_KESTREL, "--yes")
+    assert result.returncode == 0, result.stdout
+    assert set(unread) <= set(result.stdout.splitlines()), result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
+def test_the_question_counts_unread_files_apart_from_hits(world):
+    _unreadable_files(world)
+    _dirty(world)
+    code, out = _answered(world, b"n\n")
+    assert code == 1, out
+    assert "2 hit(s) and 3 file(s) not scanned in what shared/kestrel would share. Share anyway?" in out
+    assert "Not shared: 2 hit(s) and 3 file(s) not scanned; nothing changed." in out
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a file its own user can't read")
+def test_a_note_and_a_folder_that_cant_be_opened_are_named(world):
+    kestrel = world.vault / "01-Projects/Kestrel"
+    closed, locked = kestrel / "closed", kestrel / "locked.md"
+    closed.mkdir()
+    for note in (closed / "inside.md", locked):
+        note.write_text("someone@example.com\n", encoding="utf-8")
+    try:
+        closed.chmod(0)
+        locked.chmod(0)
+        assert _scan(world) == ["01-Projects/Kestrel/closed: not scanned: can't be read (PermissionError)",
+                                "01-Projects/Kestrel/locked.md: not scanned: can't be read (PermissionError)"]
+    finally:
+        closed.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its own user can't read")
+@pytest.mark.parametrize("mode", [0, 0o444, 0o111], ids=["closed", "listed only", "entered only"])
+@pytest.mark.parametrize("folder", ["01-Projects", "01-Projects/Kestrel"])
+def test_a_folder_that_cant_be_opened_is_named_itself(world, folder, mode):
+    """The one the zone's notes are in too, and the repo is scanned all the
+    same. Before Python 3.14 `access.notes_under` raises on a folder inside it
+    that can only be listed, and nothing is shared."""
+    repo = world.code / "Kestrel"
+    (repo / "docs.md").write_text("Write to someone@example.com\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "docs")
+    try:
+        (world.vault / folder).chmod(mode)
+        if (folder, mode) == ("01-Projects/Kestrel", 0o444) and sys.version_info < (3, 14):
+            with pytest.raises(PermissionError):
+                _scan(world)
+            return
+        said = _scan(world)
+    finally:
+        (world.vault / folder).chmod(0o700)
+    assert f"{folder}: not scanned: can't be read (PermissionError)" in said
+    assert len({line for line in said if ": not scanned: " in line and line.startswith("01-Projects")}) == 1, said
+    assert any(line.startswith("Kestrel/docs.md:1: email") for line in said), said
 
 
 def test_repo_commit_messages_are_scanned(world):

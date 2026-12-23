@@ -10,8 +10,8 @@ import {plain, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
-const MAX_BESIDE = 3;
-const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: []};
+const MAX_BESIDE = 3, ANSWER_MS = 5_000;
+const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false, parting: false};
 
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
@@ -85,6 +85,7 @@ export function bulkBar(drafts) {
 /* What is typed goes out with an approval, for the draft as it was when the
    typing began or as it was shown since. The edit comes back with the draft. */
 function act(verb, items) {
+  if (D.closed) return notify("Signing out: this draft waits here.");
   const ids = items.map(item => item.id), next = D.listed[D.listed.findIndex(item => item.id === ids.at(-1)) + 1];
   const texts = verb === "approve" ? items.map(item => editOf(item.id)).filter(Boolean) : [], empty = texts.find(edit => !edit.now.what.trim());
   if (empty) {
@@ -113,9 +114,13 @@ function undo(action) {
   S.focus = editOf(id) ? `what draft ${id}` : `${action.verb} ${id}`;
   draw();
 }
-async function send(action, leaving = false) {
+function send(action, leaving = false) {
   clearTimeout(action.timer);
   action.sent = true;
+  action.arrived = deliver(action, leaving);
+}
+/* Whether every draft of the action is handled now, here or elsewhere. */
+async function deliver(action, leaving) {
   toasts();
   const ids = action.items.map(item => item.id);
   const said = await call("/api/drafts", {approve: action.verb === "approve" ? ids : [], discard: action.verb === "discard" ? ids : [],
@@ -136,11 +141,54 @@ async function send(action, leaving = false) {
     said.warnings.forEach(text => notify(text));
   }
   drawSoon();
-  if (!S.gone) reload();
+  if (!S.gone && !D.parting) reload();
+  return !said.error && !said.changed.length && !said.failed.length;
 }
 /* Drafts approved or discarded here that the server hasn't counted yet:
    the tab's title leaves them out, as Waiting on you does. */
 export const held = () => D.waiting.reduce((sum, action) => sum + action.items.length, 0);
+/* For signing out: sends what is held and waits for the answers. `kept` is ""
+   once everything arrived, and then nothing more is approved or discarded, as
+   the key it would go out with is about to end (`reopen` when it isn't). Else
+   it says why the page should stay. A draft said to be without an answer isn't
+   waited for again; `late` is what `kept` becomes once its answer is there.
+   Until it is known that the page stays nothing is read again: that would
+   be refused when the key ends first. */
+export async function allArrived() {
+  D.parting = true;
+  const {kept, late} = await arrival();
+  if (kept) stay();
+  else D.closed = true;
+  return {kept, late};
+}
+function stay() {
+  D.closed = D.parting = false;
+  if (!S.gone) reload();
+}
+async function arrival() {
+  let arrived = true;
+  for (let on; (on = D.waiting.filter(action => !action.givenUp)).length;) {
+    on.filter(action => !action.sent).forEach(action => send(action));
+    const late = new Promise(done => setTimeout(done, ANSWER_MS, null));
+    const answers = await Promise.race([Promise.all(on.map(action => action.arrived)), late]);
+    if (!answers) {
+      const silent = on.filter(action => D.waiting.includes(action));
+      silent.forEach(action => { action.givenUp = true; });
+      const answered = await Promise.all(on.filter(action => !silent.includes(action)).map(action => action.arrived));
+      const refused = arrived && answered.every(Boolean) ? "" : UNSAVED;
+      return {kept: `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds. ${refused}`.trim(),
+        late: Promise.all(silent.map(action => action.arrived)).then(all => all.every(Boolean) ? refused : UNSAVED)};
+    }
+    arrived &&= answers.every(Boolean);
+  }
+  return {kept: arrived ? "" : UNSAVED};
+}
+const UNSAVED = "A draft wasn't saved. It is back on Home, with the reason.";
+const drafts = actions => {
+  const count = actions.reduce((sum, action) => sum + action.items.length, 0);
+  return count > 1 ? `${count} drafts weren't` : "A draft wasn't";
+};
+export const reopen = stay;
 export const sendWaiting = () => D.waiting.filter(action => !action.sent).forEach(action => send(action, true));
 
 alsoShow(() => D.waiting.map(action => {

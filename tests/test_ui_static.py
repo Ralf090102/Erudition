@@ -147,3 +147,25 @@ def test_no_field_is_forgotten_when_the_page_reloads_for_a_new_version():
                 key = re.search(r'"data-k": (`[^`]*`|"[^"]*"|\w+)', rest)
                 found.add((name, key[1] if key else ""))
     assert found == set(TEXT_OF)
+
+
+def _dead_exports(scripts: dict[str, str]) -> list[str]:
+    """`<script> <name>` for each exported name that its own script never
+    uses and no other script imports from it or reads off its namespace."""
+    named = {(source, name.split(" as ")[0].strip()) for text in scripts.values()
+             for names, source in re.findall(r'import (?:\w+, )?\{([^}]*)\} from "\./([\w.]+)"', text) for name in names.split(",")}
+    return [f"{file} {name}" for file, text in scripts.items()
+            for name in re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", text, re.MULTILINE)
+            if len(re.findall(rf"\b{name}\b", text)) == 1 and (file, name) not in named
+            and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
+
+
+LEFT_OVER = {"health.js healthPanel"}
+"""Known and not removed yet: `health.js` is outside v21/05's files."""
+
+
+def test_no_script_exports_what_nothing_uses():
+    """A part of a view that moved to another script leaves nothing behind
+    (`log.js` kept Home's old story for two releases)."""
+    dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
+    assert set(dead) <= LEFT_OVER, dead

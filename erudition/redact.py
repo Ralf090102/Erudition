@@ -7,6 +7,11 @@ secret can't leak it. Patterns are ordered most specific first, so a GitHub
 token inside an env assignment is named `github-token`, not
 `secret-assignment`.
 
+A rule that reads a run of characters from any of them (a name before `=`, an
+address before `@`) takes the run whole and once, with what must follow it as
+an optional `rest`: a run without its `rest` is left as it is and not read
+again from its next character, which took minutes for a long unbroken line.
+
 Deliberately not here: entropy detection of unlabeled strings (commit shas
 and ids are legitimate in Log lines) and people's names (no reliable regex;
 the summariser prompt forbids them and every session line is reviewed).
@@ -32,7 +37,8 @@ _SECRET_WORDS = {
     "credential", "credentials", "auth", "passphrase", "privatekey",
 }
 _ASSIGN_RE = re.compile(
-    r"""(?P<name>["']?[A-Za-z_][A-Za-z0-9_.-]*["']?)(?P<sep>\s*[:=]\s*)(?P<q>["']?)(?P<value>[^\s"',;)}\]]{8,})"""
+    r"""(?P<name>["']?[A-Za-z_][A-Za-z0-9_.-]*+)"""
+    r"""(?P<rest>(?P<sep>["']?\s*[:=]\s*)(?P<q>["']?)(?P<value>[^\s"',;)}\]]{8,}))?"""
 )
 _PLACEHOLDER_RE = re.compile(
     r"""^(?:<.*>|\$\{?.*|%.*%|x{3,}.*|\*{3,}.*|\.{3}.*|your[-_].*|.*[-_]here|changeme|example.*|placeholder.*|dummy.*|none|null|true|false|undefined|\[REDACTED.*)$""",
@@ -48,9 +54,13 @@ def _is_secret_name(name: str) -> bool:
     return bool(words & _SECRET_WORDS)
 
 
+def _with_rest(rule: str) -> Callable[[re.Match[str]], str | None]:
+    return lambda m: _MARK.format(rule) if m.group("rest") else None
+
+
 def _assignment(m: re.Match[str]) -> str | None:
     value = m.group("value")
-    if not _is_secret_name(m.group("name")):
+    if value is None or not _is_secret_name(m.group("name")):
         return None
     if _PLACEHOLDER_RE.match(value) or value.isdigit():
         return None
@@ -70,6 +80,16 @@ def _phone(m: re.Match[str]) -> str | None:
     return _MARK.format("phone")
 
 
+_UNDERSCORE_KEY_RE = re.compile(
+    r"(?<![A-Za-z0-9])[sr]k_(?:(?:live|test)_[A-Za-z0-9]{24,}|(?:[a-z]+_)?(?=[A-Za-z]*\d+[A-Za-z])[A-Za-z0-9]{20,})"
+)
+"""A key by its shape, since `sk_` also begins ordinary names: after `sk_` or
+`rk_` and at most one word (`live_`), 20 letters and digits without a break,
+with a letter somewhere after a digit. A name breaks at its underscores, and a
+year or version ends it. After `live_` or `test_`, 24 without a break are
+enough: a random key may hold no digit."""
+
+
 _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] | None]] = [
     (
         "private-key",
@@ -84,19 +104,23 @@ _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] |
     ("slack-token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), None),
     (
         "jwt",
-        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), None),
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}+(?P<rest>\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})?"), _with_rest("jwt")),
     ("bearer", re.compile(r"(\b[Bb]earer\s+)(?!\[REDACTED)[A-Za-z0-9._~+/=-]{20,}"), lambda m: m.group(1) + _MARK.format("bearer")),
     (
         "url-credentials",
-        re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@\[]+:[^/\s@]+@"),
-        lambda m: f"{m.group(1)}{_MARK.format('url-credentials')}@",
+        re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*+)(?P<rest>://[^/\s:@\[]+:[^/\s@]+@)?"),
+        lambda m: f"{m.group(1)}://{_MARK.format('url-credentials')}@" if m.group("rest") else None,
     ),
     ("secret-assignment", _ASSIGN_RE, _assignment),
     (
         "email",
-        re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"), None),
+        re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]++(?P<rest>@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)?"),
+        _with_rest("email")),
     ("phone", _PHONE_RE, _phone),
 ]
+_LAST_RULE = ("stripe-key", _UNDERSCORE_KEY_RE, None)
+"""Runs after every other rule, the deny terms too: a key's shape may be the
+start of a longer secret, which the other rules mask to its end."""
 
 
 def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:
@@ -108,6 +132,7 @@ def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:
     if terms:
         alternation = "|".join(re.escape(t) for t in terms)
         rules.append(("deny-term", re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", re.IGNORECASE), None))
+    rules.append(_LAST_RULE)
     for name, pattern, replace in rules:
 
         def sub(m: re.Match[str], name=name, replace=replace) -> str:

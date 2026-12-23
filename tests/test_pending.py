@@ -181,6 +181,21 @@ def test_crlf_preserved(vault, interface):
     assert raw == b"# x\r\n\r\n## Log\r\n- [[Alpha]] a (manual)\r\n- [[Alpha]] Fixed login \xe2\x86\x92 tests pass (auto:session@win) ^aaaaaaaaaaaa\r\n\r\n## Notes\r\n"
 
 
+@pytest.mark.parametrize(("end", "newline"), [("\n", "\n"), ("\r\n", "\r\n"), ("", "\n"), ("\n\n", "\n")])
+@pytest.mark.parametrize("verb", ["approve", "discard"])
+def test_emptying_a_section_at_the_files_end_keeps_the_trailing_newline(vault, interface, end, newline, verb):
+    """A file that ended without one gets none (v21/05)."""
+    logged = "- [[Alpha]] a (manual)"
+    waiting = "- [[Alpha]] b (auto:session@win) ^b2"
+    before = f"# x\n\n## Log\n{logged}\n\n## Log (pending)\n{waiting}".replace("\n", newline) + end
+    _write(vault, DAILY, "")
+    (vault / DAILY).write_bytes(before.encode())
+    pending.resolve_pending(vault, interface, **{verb: ["b2"]}, today=TODAY)
+    log = f"{logged}\n{waiting}" if verb == "approve" else logged
+    after = f"# x\n\n## Log\n{log}".replace("\n", newline) + (newline if end else "")
+    assert (vault / DAILY).read_bytes().decode() == after
+
+
 def test_find_heading_is_exact():
     assert find_heading(["## Log (pending)", "## Log"], "Log") == 1
 
@@ -291,7 +306,7 @@ def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named
         "- [[Alpha]] hand-edited, no source ^a1\n"
         "- [[Beta]] moved project (auto:session@win, tundra) ^b2\n"
         "- [[Alpha]] third (auto:session@win) ^c3\n"
-        "- [[Alpha]] fourth, edited (auto:session@win, tundra) ^d4"
+        "- [[Alpha]] fourth, edited (auto:session@win, tundra) ^d4\n"
     )
 
 

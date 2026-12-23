@@ -14,6 +14,7 @@ import {plural, moment} from "./format.js";
 import {call, bye, startOver} from "./server.js";
 import * as look from "./look.js";
 import {allArrived} from "./capture.js";
+import * as drafts from "./drafts.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
 
@@ -244,13 +245,37 @@ function aboutTab(doc) {
       btn("Sign out of this page", signOut, "sign out")),
   ];
 }
-/* Waits for the lines on their way to the inbox, and stays when one didn't
-   arrive. Then it says goodbye and ends the key on the server, and forgets
-   it: with no key the page asks nothing, and its next load shows the
-   signed-out words once (server.js reads `parting`). */
+/* Waits for the drafts that are held and the lines on their way to the
+   inbox, and stays when one didn't arrive. What it says of a draft follows
+   the answer that comes after all. Then it says goodbye and ends the
+   key on the server, and forgets it: with no key the page asks nothing, and
+   its next load shows the signed-out words once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+let signingOut = false;
 async function signOut() {
-  if (!await allArrived()) return;
+  if (signingOut) return;
+  signingOut = true;
+  try {
+    await sendAndLeave();
+  } finally {
+    signingOut = S.key === null;
+  }
+}
+async function sendAndLeave() {
+  delete V.said.sign_out;
+  draw();
+  const {kept, late} = await drafts.allArrived();
+  if (kept) {
+    const told = staying(kept);
+    late?.then(text => {
+      if (V.said.sign_out !== told) return;
+      if (text) staying(text);
+      else delete V.said.sign_out;
+      drawSoon();
+    });
+    return draw();
+  }
+  if (!await allArrived()) return drafts.reopen();
   await bye(true);
   try {
     sessionStorage.removeItem("key");
@@ -258,6 +283,12 @@ async function signOut() {
   } catch { /* Blocked storage: the key goes with this page. */ }
   S.key = null;
   startOver();
+}
+
+function staying(why) {
+  const told = V.said.sign_out = {text: `${why} Sign out again to leave anyway.`, bad: true};
+  say(told.text);
+  return told;
 }
 
 /* --- the view --- */

@@ -694,7 +694,8 @@ def test_a_user_config_without_vault_path_keeps_its_other_keys(setup, capsys):
     _run(setup, capsys)
 
     assert config.read_text(encoding="utf-8") == f"vault_path = '{setup['vault'].as_posix()}'\nauto_commit = true\n"
-    for value in ("it's", 'C:\\Users\\o\'brien "x"'):
+    every_control = "".join(map(chr, [*range(32), 127]))
+    for value in ("it's", 'C:\\Users\\o\'brien "x"', "a\tb", "a\r\nb", f"it's {every_control}", *every_control):
         assert tomllib.loads(f"v = {bootstrap._toml_string(value)}")["v"] == value
 
 
