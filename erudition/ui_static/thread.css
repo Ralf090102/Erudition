@@ -27,6 +27,9 @@
   .sheet > .thread-side { grid-area: side; }
 }
 
+/* The story's end: the way to its routine commands, and what became of asking. */
+.thread .routine { display: grid; justify-items: start; gap: 6px; }
+
 /* The panel: the share full, the bar and its legend, how it grew, compacting. */
 .thread-panel { background: var(--panel); color: var(--panel-text); border-radius: var(--rounded-card); padding: var(--spacing-lg); display: grid;
   grid-template-columns: minmax(0, 1fr); gap: var(--spacing-md); }

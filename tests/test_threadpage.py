@@ -236,16 +236,19 @@ def test_an_account_is_told_of_the_notes_it_may_know_of_and_of_no_other(vault, a
 
 def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):
     """Through a link in the account's own repo, or with `..`: the account
-    may not read it, so nothing tells of it."""
+    may not read it, so nothing tells of it. Nor is one with a prefix
+    of Windows' a file outside, for anyone."""
     repo = tmp_path / "code/Shop-Site"
     ui_world.link(repo / "docs", vault / "01-Projects/Garden")
     log = page_world.Transcript(BAKERY, repo)
     ran(log, 1, "cat docs/Beds.md")
     ran(log, 2, "cat ../../my-vault/01-Projects/Garden/Garden.md")
+    ran(log, 3, f"//?/{vault}/01-Projects/Garden/Shed.md", name="Read", key="file_path")
     log.save(tmp_path / "home/.claude-acme")
     assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
-    assert notes_read(page(vault, "thread-bakery")["story"]) == [
-        ("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
+    told = notes_read(page(vault, "thread-bakery")["story"])
+    assert told[-2:] == [("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
+    assert not [folder for _, folder, _ in told if folder]
 
 
 def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, acme, tmp_path):
