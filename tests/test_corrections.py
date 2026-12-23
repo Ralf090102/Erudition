@@ -158,6 +158,16 @@ def _opened_during(run) -> set[str]:
     return opened
 
 
+def test_a_secret_in_a_quoted_passage_is_masked(account, pick):
+    known = secrets.token_hex(6)
+    quote = json.dumps([{"citation": {"text": f"password={known}", "comment": "no, wrong one"}}])
+    session(account, "s1", user(f"<assistant_citations>{quote}</assistant_citations>"))
+    text = pick()
+    assert "no, wrong one" in text
+    assert "[quoted]" in text
+    assert known not in text
+
+
 def test_another_accounts_session_is_never_opened(account, pick, tmp_path):
     own = session(account, "own", user("no, the button"))
     session(tmp_path / "other", "theirs", user("no, the other account's button"))
@@ -202,6 +212,27 @@ def test_nothing_is_written_inside_a_git_repository(script, account, tmp_path):
     with pytest.raises(SystemExit, match="repository"):
         script.main(["pick", str(account), "--out", str(out)])
     assert not out.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a privilege on Windows")
+def test_a_link_into_a_git_repository_is_refused_too(script, account, tmp_path):
+    session(account, "s1", user("no, the button"))
+    inside = tmp_path / "repo" / "out"
+    inside.mkdir(parents=True)
+    (tmp_path / "repo" / ".git").mkdir()
+    (tmp_path / "link").symlink_to(inside, target_is_directory=True)
+    with pytest.raises(SystemExit, match="repository"):
+        script.main(["pick", str(account), "--out", str(tmp_path / "link")])
+    assert not list(inside.iterdir())
+
+
+@pytest.mark.parametrize("rows", [
+    [("a1", "2026-12-08", "wrong place"), ("a1", "2026-12-9", "too slow")],
+    [("a1", "2026-12-08", "wrong place"), ("a1", "2026-12-09", "too slow")],
+], ids=["not-a-day", "two-days-for-one-prompt"])
+def test_a_mistyped_day_is_refused_since_the_days_decide(script, tmp_path, rows):
+    with pytest.raises(SystemExit, match="a1"):
+        script.main(["count", judged(tmp_path / "j.tsv", *rows)])
 
 
 def judged(path: Path, *rows: tuple[str, str, str]) -> str:

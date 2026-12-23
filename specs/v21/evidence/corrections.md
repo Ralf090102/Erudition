@@ -75,7 +75,22 @@ Counted by the same script in a thread of the personal account, which handed bac
 | unclear wording or an unexplained term | a prose rule | 8, 8 | 6, 9 | 10, 17 |
 | reopened something already settled | for merges | 5, 11 | 2, 2 | 6, 13 |
 | finished work broken or not as asked | for this repo's page | 4, 6 | 1, 1 | 5, 7 |
+| skipped a step its instructions name | a skill | 2, 3 | none | 2, 3 |
+| sent back a draft design | a skill | 2, 11 | none | 2, 11 |
+| asked questions late or one by one | a skill | 2, 2 | none | 2, 2 |
+| missed the point of a question | no | 1, 2 | 1, 1 | 2, 3 |
+| asked a question that did not matter | no | 1, 1 | none | 1, 1 |
+| left an open item out | no | 1, 1 | none | 1, 1 |
+| waited for a word it did not need | not looked up | none | 2, 3 | 2, 3 |
+| went beyond what was asked | not looked up | none | 2, 3 | 2, 3 |
+| misread what the person had said | not looked up | none | 2, 2 | 2, 2 |
+| overlooked what the notes already record | not looked up | none | 1, 3 | 1, 3 |
+| stated something wrong as fact | not looked up | none | 1, 3 | 1, 3 |
+| ran steps in a poor order | not looked up | none | 1, 1 | 1, 1 |
 
-Six causes came up in the personal account only, each on one or two days: waited for a word it didn't need; went beyond what was asked; misread what the person had said; overlooked what the notes record; stated something wrong as fact; ran steps in a poor order.
+- The rows of an account add up to one or two more than its corrections (72 and 43), since a prompt with two corrections counts for both causes.
+- What covers a cause was looked up for every cause of three days or more, in the instructions, the skills, the repo's rules, the lints, the guard and the shared notes on writing and working style.
+- No prompt is counted twice because a session was continued under a new id: the 429 typed prompts have 429 different record ids. The personal account's weren't checked for this; copies could raise its counts, never its days.
+- No text of a prompt is in this file: `corrections.py leaks` finds 0 runs of eight words shared with the work account's candidates and the 100 others.
 
-**What it says for 17.** The causes are few and the same in both accounts, so what they need is a handful of rules, once. Three of the seven that recur have a rule already and come back all the same, so a rule alone is no proof that a correction is dealt with.
+**What it says for 17.** The four causes that pass the bar come up in both accounts, so a rule for them is needed once. Three of the seven that recur have a rule already and come back all the same: a rule alone is no proof that a correction is dealt with.

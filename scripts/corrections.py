@@ -63,6 +63,7 @@ _QUOTES = re.compile(r"<assistant_citations>[^\[]*(\[[\s\S]*?\])\s*</assistant_c
 _TEMP = re.compile(r"(?:/private)?/(?:tmp|var/folders)/|.*[\\/]AppData[\\/]Local[\\/]Temp[\\/]", re.IGNORECASE)
 # platform: keys come in shapes `redact` has no rule for; ids and commit shas are masked with them, which loses nothing.
 _LONG_TOKEN = re.compile(r"\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{32,}")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIRST_DAY = "2026-11-06"
 SECOND_READER = 40
 UNPICKED = 100
@@ -257,6 +258,10 @@ def count(path: Path) -> None:
     too_long = [prompt_id for prompt_id, _, cause in rows if len(cause.split()) > LONGEST_CAUSE]
     if too_long:
         raise SystemExit(f"a cause has at most {LONGEST_CAUSE} words; longer: {', '.join(too_long)}")
+    day_of = {prompt_id: day for prompt_id, day, _ in rows}
+    mistyped = sorted({prompt_id for prompt_id, day, _ in rows if not _DAY.fullmatch(day) or day_of[prompt_id] != day})
+    if mistyped:
+        raise SystemExit(f"a prompt has one day, written 2026-12-08; look at: {', '.join(mistyped)}")
     days, prompts = defaultdict(set), defaultdict(set)
     for prompt_id, day, cause in rows:
         kind = cause if cause in ("", NO_CORRECTION) else "correction"
