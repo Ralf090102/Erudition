@@ -150,11 +150,12 @@ class Dated:
         monkeypatch.setattr(os, "stat", stat)
 
 
-@pytest.mark.parametrize("tick, waits", [(2.0, 2.1), (0.0156, 0.06)])
-def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, tick, waits):
-    """A file system whose times move in steps of 2 s (FAT) or 15.6 ms (Windows)."""
-    step = int(tick * 1e9)
-    Dated(monkeypatch, vault, lambda name, at: at // step * step)
+@pytest.mark.parametrize("tick, behind, waits", [(2.0, 0, 2.1), (2.0, 0.0156, 2.1), (0.0156, 0, 0.06)])
+def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, tick, behind, waits):
+    """A file system whose times move in steps of 2 s (FAT) or 15.6 ms
+    (Windows), by a clock that is a little `behind` Python's."""
+    step, late = int(tick * 1e9), int(behind * 1e9)
+    Dated(monkeypatch, vault, lambda name, at: (at - late) // step * step)
     kept, n, until = vaultscan.Kept(vault), 0, time.monotonic() + 2 * tick
     while n < 20 or time.monotonic() < until:
         n += 1
