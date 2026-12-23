@@ -112,7 +112,7 @@ class Disk:
         return _stamp(path, self.at("file place", path))
 
     def _folder(self, path: str) -> Listing:
-        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if entry.is_symlink() else ""))
+        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if _is_link(entry) else ""))
 
     def _names(self, path: str) -> Listing:
         return self._list(path, _is_folder)
@@ -128,7 +128,7 @@ class Disk:
         """Not asked of the disk as a whole path: a look asks for hundreds,
         and most share their folder."""
         folder, name = os.path.split(path)
-        if not folder or name in ("", ".", "..") or os.path.islink(path):
+        if not folder or name in ("", ".", "..") or _leads_on(path):
             return self._folder_place(path)
         return os.path.join(self.at("folder place", folder), name)
 
@@ -415,6 +415,16 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
         # platform: a junction is no symlink on Windows, and `os.walk` goes into it.
         return entry.is_symlink() or bool(entry.stat(follow_symlinks=False).st_reparse_tag)
     return entry.is_symlink()
+
+
+def _leads_on(path: str) -> bool:
+    """`_is_link` for a path no folder was listed for."""
+    if sys.platform == "win32":
+        try:
+            return bool(os.lstat(path).st_reparse_tag)
+        except (OSError, ValueError):
+            return False
+    return os.path.islink(path)
 
 
 class _Read(NamedTuple):

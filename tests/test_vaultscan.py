@@ -97,7 +97,8 @@ class Steps:
 
     def take(self) -> str:
         step = self.random.choice([self.write, self.write, self.rename, self.delete, self.edit_same_size, self.edit_same_size, self.move_folder, self.link])
-        with contextlib.suppress(FileExistsError, IsADirectoryError):
+        # Windows says "permission denied" of a file that would take a folder's place.
+        with contextlib.suppress(FileExistsError, IsADirectoryError, *([PermissionError] if sys.platform == "win32" else [])):
             step()
         return step.__name__
 
@@ -189,8 +190,8 @@ def test_a_change_is_seen_though_the_clock_didnt_move_since_the_last_walk(vault,
     """Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12)."""
     monkeypatch.setattr(time, "monotonic", lambda: 5.0)
     kept = vaultscan.Kept(vault)
-    for text in ("one", "two"):
-        settled(write(vault, "a.md", text))
+    for text, seconds_ago in (("one", 60), ("two", 50)):
+        settled(write(vault, "a.md", text), seconds_ago)
         assert kept.scan().notes["a.md"].text == text
     assert (kept.scan(max_age=1), kept.walks) == (kept.scan(max_age=1), 2)
 
