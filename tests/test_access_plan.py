@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from test_access_runs import (
-    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, played, wider,
+    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, wider,
 )
 
 from erudition import access, access_cli, access_plan, denyrules, suggest
@@ -302,10 +302,52 @@ def test_one_apply_ends_in_the_files_of_the_commands(tmp_path, monkeypatch, comm
                     assert played(world, run, patch)["exit"] == 0
         else:
             _both(how(world))
-        trees.append({rel: data.replace(json.dumps(str(world.vault.parent))[1:-1].encode(), b"<tmp>")
-                      .replace(str(world.vault.parent).encode(), b"<tmp>").replace(world.vault.parent.as_posix().encode(), b"<tmp>")
-                      for rel, data in world.tree().items() if not rel.startswith("<vault>/.erudition/deny-")})
+        trees.append({rel: placed(world, data.decode("utf-8")) for rel, data in world.tree().items()
+                      if not rel.startswith("<vault>/.erudition/deny-")})
     assert trees[0] == trees[1]
+
+
+MANIFEST_CHANGED = "The manifest changed meanwhile; look again."
+QUESTIONS: dict[str, tuple[Callable[[World], None], Callable[..., str], int, str]] = {
+    "zone add, at its hits": (
+        LINKED_HIT, lambda v, ask: access_cli.zone_add(v, "shared/letters", notes=["Notes"], ask=ask), 1, MANIFEST_CHANGED),
+    "zone grant, at its hits": (
+        HITS, lambda v, ask: access_cli.zone_grant(v, "acme", "shared/alpha", "read", ask=ask), 1, MANIFEST_CHANGED),
+    "zone grant, at its last offer": (
+        lambda _w: None, lambda v, ask: access_cli.zone_grant(v, "acme", "shared/alpha", "read", ask=ask), 2,
+        "Granted read on shared/alpha to acme. Run `erudition access approve` to apply it.\n"
+        f"The accepted suggestions were not written: {MANIFEST_CHANGED}"),
+    "access suggest, at its first offer": (
+        wider, lambda v, ask: access_cli.suggest_zone(v, "shared/alpha", ask=ask), 1, MANIFEST_CHANGED),
+    "access approve, at an offer": (wider, lambda v, ask: access_cli.approve(v, ask=ask), 1, MANIFEST_CHANGED),
+    "access approve, at the end": (
+        wider, lambda v, ask: access_cli.approve(v, ask=ask), 3,
+        "The manifest changed meanwhile; look again. Manifest updated with 2 suggestion(s); the lock was not written. "
+        "Run `erudition access approve` again to apply it."),
+}
+
+
+@pytest.mark.parametrize("question", QUESTIONS)
+def test_a_change_made_while_a_question_stands_is_kept(world, monkeypatch, question):
+    """Every question is answered yes; before one of them someone else saves
+    the manifest."""
+    edit, command, at, said = QUESTIONS[question]
+    edit(world)
+    monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
+    asked: list[str] = []
+    saved: list[tuple[bytes, bytes]] = []
+
+    def ask(words: str) -> str:
+        asked.append(words)
+        if len(asked) == at:
+            world.manifest.write_bytes(world.manifest.read_bytes() + b"\n# Someone's own line\n")
+            saved.append((world.manifest.read_bytes(), world.lock.read_bytes()))
+        return "y"
+
+    with pytest.raises(AccessCliError) as caught:
+        command(world.vault, ask)
+    assert str(caught.value) == said and caught.value.code == 1
+    assert [(world.manifest.read_bytes(), world.lock.read_bytes())] == saved
 
 
 # After the lock

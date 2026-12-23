@@ -9,7 +9,6 @@ import itertools
 import multiprocessing
 import os
 import queue
-import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -217,26 +216,30 @@ def _files(world_: World) -> dict[str, bytes]:
     return {rel: data for rel, data in world_.tree().items() if "/.erudition/.write-" not in rel}
 
 
-def _put_back(world_: World, kept: Path) -> None:
-    for folder in (world_.vault, world_.home):
-        shutil.rmtree(folder)
-        shutil.copytree(kept / folder.name, folder, symlinks=True)
+def _put_back(world_: World, files: dict[str, bytes]) -> None:
+    def path(rel: str) -> Path:
+        root, _, inside = rel.partition("/")
+        return {"<vault>": world_.vault, "<home>": world_.home}[root] / inside
+
+    for rel in _files(world_).keys() - files.keys():
+        path(rel).unlink()
+    for rel, data in files.items():
+        path(rel).write_bytes(data)
+    assert _files(world_) == files
 
 
 @pytest.mark.parametrize("renamed", [False, True], ids=["before its rename", "after its rename"])
 @pytest.mark.parametrize("at", range(1, WRITES + 1))
-def test_killed_at_any_write_the_next_approval_finishes(world, tmp_path, monkeypatch, at, renamed):
+def test_killed_at_any_write_the_next_approval_finishes(world, monkeypatch, at, renamed):
     another_table(world)
     begun = _files(world)
-    for folder in (world.vault, world.home):
-        shutil.copytree(folder, tmp_path / "kept" / folder.name, symlinks=True)
     replace, renames = os.replace, []
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", lambda source, target: (renames.append(target), replace(source, target)))
         access_plan.apply(_planned(world), approve=True, now=NOW)
     unbroken = _files(world)
     assert len(renames) == WRITES and len(set(renames)) == WRITES, renames
-    _put_back(world, tmp_path / "kept")
+    _put_back(world, begun)
 
     process = SPAWN.Process(target=_dying, args=(world, at, renamed), daemon=True)
     process.start()

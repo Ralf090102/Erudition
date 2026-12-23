@@ -379,7 +379,7 @@ def _lines(text: str) -> list[str]:
     return text.splitlines(keepends=True)
 
 
-def _placed(world: World, text: str) -> str:
+def placed(world: World, text: str) -> str:
     """`text` with the temp folder's paths, in every spelling, by name."""
     for name, root in (("<vault>", world.vault), ("<home>", world.home)):
         text = text.replace(vault_rule(root), f"/{name}")
@@ -418,7 +418,7 @@ def played(world: World, run: Run, monkeypatch) -> dict:
     writes: list[str] = []
 
     def noted(vault: Path, target: Path, data: bytes) -> None:
-        writes.append(_placed(world, Path(os.path.realpath(target)).as_posix()))
+        writes.append(placed(world, Path(os.path.realpath(target)).as_posix()))
         write(vault, target, data)
 
     monkeypatch.setattr(access, "write_lock", lambda vault, table, host=None, now=None: write_lock(vault, table, host, NOW))
@@ -435,15 +435,15 @@ def played(world: World, run: Run, monkeypatch) -> dict:
         text = data.decode("utf-8", errors="surrogateescape")
         for stamp, name in stamps.items():
             text = text.replace(stamp, name)
-        return _lines(_placed(world, text))
+        return _lines(placed(world, text))
 
     return {
         "command": run.command,
         "account": run.account or "personal",
         "answers": None if run.answers is None else list(run.answers),
         "exit": code,
-        "stdout": _lines(_placed(world, out.getvalue())),
-        "stderr": _lines(_placed(world, err.getvalue())),
+        "stdout": _lines(placed(world, out.getvalue())),
+        "stderr": _lines(placed(world, err.getvalue())),
         "writes": writes,
         "files": {rel: content(after[rel]) if rel in after else None
                   for rel in sorted(before.keys() | after.keys()) if before.get(rel) != after.get(rel)},
