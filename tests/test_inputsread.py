@@ -981,6 +981,22 @@ def test_a_folder_that_becomes_a_worktree_of_the_repo_is_placed_again(world, com
     assert said is not None and said["of"] == 1
 
 
+def test_a_folder_that_comes_to_lead_into_the_vault_is_the_repos_no_more(world, comparison):
+    """By its path it is in the repo all the while."""
+    declare(world, "always: `specs/board.md`")
+    drafts = world / "code/Shop-Site/drafts"
+    drafts.mkdir()
+    session = Session(world, "code/Shop-Site/drafts")
+    session.reads(str(world / "code/Shop-Site/specs/board.md"))
+    session.ends(days_ago=1)
+    written_a_while_ago(world)
+    said = [told(comparison, None)]
+    drafts.rmdir()
+    ui_world.link(drafts, world / "my-vault/01-Projects/Garden")
+    said.append(told(comparison, None))
+    assert [isinstance(one, dict) and one["of"] for one in said] == [1, 0] and said[1] == told_anew(world, None)
+
+
 def test_a_session_leaves_the_count_when_it_is_thirty_days_old(world, comparison, monkeypatch):
     """By the clock alone, in the course of one day."""
     now = dt.datetime.now().astimezone().replace(hour=12, minute=0)
@@ -1121,6 +1137,21 @@ def test_a_session_that_comes_to_lead_to_another_accounts_counts_no_more(world, 
         ui_world.link(own.parent, target.parent)
     said = answer(comparison, acme(world))
     assert said is not None and (said["of"], reads_of(said)) == (0, [0, 0]) and said == told_anew(world, acme(world))
+
+
+def test_a_session_counts_no_more_when_its_accounts_folder_comes_to_lead_past_it(world, comparison):
+    """The session's file stays where it was, and acme's folder leads
+    there no longer: only a link in it does."""
+    declare(world, "always: `specs/board.md`")
+    folder, store = read_the_board(world, "acme", days_ago=1).parents[2], world / "store"
+    folder.rename(store)
+    ui_world.link(folder, store)
+    said = [told(comparison, acme(world))]
+    folder.rmdir() if os.name == "nt" else folder.unlink()
+    folder.mkdir()
+    ui_world.link(folder / "projects", store / "projects")
+    said.append(told(comparison, acme(world)))
+    assert [isinstance(one, dict) and one["of"] for one in said] == [1, 0] and said[1] == told_anew(world, acme(world))
 
 
 def test_the_repo_is_said_to_be_here_or_away_when_nothing_else_tells(world, comparison):
