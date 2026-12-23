@@ -23,7 +23,7 @@ import ui_world
 from erudition import access, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import BAKERY, GARDEN
-from test_ui_server import Ui
+from test_ui_server import Ui, keeps_a_port_of_its_own
 
 LINK = re.compile(r"http://127\.0\.0\.1:(\d+)/#login=([\w-]+)")
 OPEN, ASK, REOPEN = "Open it once, before you answer", "If the user asks you to open Erudition", "Call the T3 Code tool `preview_status` once"
@@ -135,6 +135,7 @@ class Thread:
 @pytest.fixture
 def thread(tmp_path, monkeypatch):
     vault = page_world.build(tmp_path, monkeypatch)
+    keeps_a_port_of_its_own(vault)
     made = Thread(tmp_path, vault)
     yield made
     made.end()

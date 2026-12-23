@@ -275,6 +275,8 @@ def test_a_tab_stays_logged_in_when_the_server_starts_again(start_as, vault, end
 
 
 def test_the_disk_holds_no_key_and_only_its_owner_reads_the_logins(start_as, vault):
+    """Nor does what the server prints, which a server in the background
+    writes to a log file."""
     server = start_as("").login()
     tabs = [server, tab(server, vault, "acme"), tab(server, vault, "acme", "t-1")]
     entries = {entry["hash"]: entry for entry in kept(vault)}
@@ -289,20 +291,38 @@ def test_the_disk_holds_no_key_and_only_its_owner_reads_the_logins(start_as, vau
         if path.is_file():
             written = path.read_bytes()
             assert not any(page.key.encode() in written for page in tabs), path
+    server.home()
+    server.ask("POST", "/api/bye", {"page": "a", "sign_out": True})
+    quits(server, vault)
+    assert server.process.stdout is not None
+    printed = "".join([*server.said, server.process.stdout.read()])
+    assert server.link in printed and not any(page.key in printed for page in tabs)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
-def test_the_logins_are_private_from_their_first_byte(tmp_path, monkeypatch):
-    """Looked at just before the rename, when the text is on disk."""
-    modes, replace = [], os.replace
-    monkeypatch.setattr(ui.os, "replace", lambda a, b: (modes.append(Path(a).stat().st_mode & 0o777), replace(a, b)))
-    old = os.umask(0)
+def test_the_logins_are_private_from_their_first_byte(tmp_path):
+    """Looked at after every step of the program, so that a file which is
+    open to all when it is made and private before it gets its name fails."""
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    seen: dict[str, set[int]] = {}
+
+    def look(frame: object, event: str, arg: object):
+        for path in folder.iterdir():
+            seen.setdefault(path.name, set()).add(path.stat().st_mode & 0o777)
+        return look
+
+    session = ui.Session(ui.Limits(), file=ui.LoginFile(folder / "ui-logins.json"))
+    token = session.new_token("personal")
+    old, before = os.umask(0), sys.gettrace()
+    sys.settrace(look)
     try:
-        session = ui.Session(ui.Limits(), file=ui.LoginFile(tmp_path / "ui-logins.json"))
-        session.log_in(session.new_token("personal"))
+        session.log_in(token)
     finally:
+        sys.settrace(before)
         os.umask(old)
-    assert modes == [0o600]
+    assert len(seen) == 2 and "ui-logins.json" in seen, "it was not seen before it had its name"
+    assert set().union(*seen.values()) == {0o600}
 
 
 def test_a_login_is_good_for_seven_days_and_no_longer(tmp_path):

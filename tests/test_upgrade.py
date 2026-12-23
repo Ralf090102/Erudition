@@ -28,6 +28,7 @@ from conftest import approve
 from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
+from test_ui_server import keeps_a_port_of_its_own
 
 INSTALLED = "0.11.0"
 PIN = "0.11.1"
@@ -1238,6 +1239,7 @@ def page(world, monkeypatch):
     does, from a process that ends, and gives the bin dir a shim that can
     start it too."""
     _shim(world, PAGE_SHIM.format(python=sys.executable, doctor=world["tmp"] / "scripts" / "fake_doctor.py"))
+    keeps_a_port_of_its_own(world["vault"])
 
     def start(account: str) -> dict:
         env = {"CLAUDE_CONFIG_DIR": str(world["home"] / ".claude-work" / ".claude")} if account == "acme" else {}

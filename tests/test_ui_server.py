@@ -6,6 +6,7 @@ does with its login, reloads and closed tabs is checked in scripts/ui_check.py."
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import http.client
 import json
 import os
@@ -54,10 +55,66 @@ sys.exit(1)
 """
 
 
-FIRST_PORT = 22_000 + 100 * int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
-OWN_PORTS = (FIRST_PORT, FIRST_PORT + 100)
-"""Where this worker's servers look for a port: a hundred of its own, so no
-test beside it takes the port that a stopped server is to come back on."""
+class Taken:
+    """Other programs that listen on `ports` of `host`."""
+
+    def __init__(self, *ports: int, host: str = "127.0.0.1"):
+        self.sockets = [socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) for _ in ports]
+        try:
+            for listener, port in zip(self.sockets, ports, strict=True):
+                if sys.platform != "win32":
+                    # platform: only Windows lets SO_REUSEADDR take a port somebody listens on
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if listener.family == socket.AF_INET6:
+                    # platform: a listener on :: takes IPv4 connections too unless told not to, which is Windows' default
+                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                listener.bind((host, port))
+                listener.listen()
+        except OSError:
+            self.__exit__()
+            raise
+
+    def __enter__(self) -> Taken:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for listener in self.sockets:
+            listener.close()
+
+
+def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
+    """One of the `blocks` of ports, for this process alone while it runs: it
+    listens on the lock port that goes with the block, so a test worker beside
+    it, of this run or of another on the same machine, finds that one taken and
+    goes on to the next. A block that some other program listens in is left out."""
+    for turn in range(len(blocks)):
+        at = (os.getpid() + turn) % len(blocks)
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", locks[at]))
+            lock.listen()
+            with Taken(*blocks[at]):
+                return lock, blocks[at]
+        except OSError:
+            lock.close()
+    raise RuntimeError("every block of ports is taken")
+
+
+_CLAIM, _OWN = claimed([range(first, first + 25) for first in range(31_000, 32_400, 25)], range(32_400, 32_500))
+OWN_PORTS = (_OWN.start, _OWN.stop)
+"""Where this process's servers look for a port, so that no test beside it
+takes the one that a stopped server is to come back on."""
+
+
+@functools.cache
+def _own_real_port() -> tuple[socket.socket, range]:
+    return claimed([range(port, port + 1) for port in ui.PORTS], range(32_500, 32_600))
+
+
+def keeps_a_port_of_its_own(vault: Path) -> None:
+    """For a server that a hook or a command starts as a user's: it looks in
+    the real range, first at a port that no other test's vault is given."""
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": _own_real_port()[1].start}))
 
 
 class Ui:
@@ -376,9 +433,10 @@ def test_a_killed_server_is_replaced(start, vault):
     assert state(vault)["pid"] != dead.process.pid
 
 
-@pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 1}])
+@pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 3}])
 def test_a_server_of_another_version_is_replaced(start, vault, theirs):
-    """0.13.0 wrote no protocol, and its version string can equal this one's."""
+    """0.13.0 wrote no protocol and 0.20.0, the last release, wrote 3, and
+    their version string can equal this one's."""
     old = start().login()
     path = vault / ".erudition/ui.json"
     written = {name: value for name, value in {**state(vault), **theirs}.items() if value is not None}
@@ -401,29 +459,6 @@ def quits(server: Ui, vault: Path) -> None:
     """Told to stop, as an upgrade tells it, and gone."""
     ui._ask(state(vault), "stop", 5, {})
     assert server.ends() == 0
-
-
-class Taken:
-    """Other programs that listen on `ports` of `host`."""
-
-    def __init__(self, *ports: int, host: str = "127.0.0.1"):
-        self.sockets = [socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) for _ in ports]
-        for listener, port in zip(self.sockets, ports, strict=True):
-            if sys.platform != "win32":
-                # platform: only Windows lets SO_REUSEADDR take a port somebody listens on
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if listener.family == socket.AF_INET6:
-                # platform: a listener on :: takes IPv4 connections too unless told not to, which is Windows' default
-                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-            listener.bind((host, port))
-            listener.listen()
-
-    def __enter__(self) -> Taken:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        for listener in self.sockets:
-            listener.close()
 
 
 def test_the_real_range_is_below_every_systems_outgoing_ports():
