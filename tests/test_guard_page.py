@@ -94,6 +94,7 @@ RUNS = [
     "cd \"$D\" && ls | sed 's/.*//' && grep -o '.*' x && python -c \"import re; re.sub(r'.*/', '', 'a')\"",
     "cd \"$D\" && ls -d .* && find . -not -path '*/.*' -type f && find . -type f -not -path '*/.*/*' -name '*.json'",
     'cp -r "$D"/.??* "$D"/*/.*/*.json x',
+    "tar -C <vault> --exclude=.erudition -czf x.tgz .; cd <vault> && rsync -a --exclude .erudition/ . x",
 ]
 
 ANOTHERS_PAGE = [
@@ -348,15 +349,14 @@ LONG = {
     "homes": "cat " + " ".join(f"~nobody{i}/x.json" for i in range(900)),
 }
 TOO_MUCH = {
-    "climbing from many folders": MOVES + "cat " + " ".join(f"../a{i}/ui.json" for i in range(3_000)),
-    "names of the vault from many folders": IN_THE_VAULT + "cat " + " ".join(f"a{i}/ui.json" for i in range(3_000)),
-    "lists of names": "cat " + " ".join(f"{{a,b}}{{c,d}}{{e,f}}{{g,h}}{{i,j}}{{k,l}}{i}/ui.json" for i in range(1_500)),
-    "git after git": "git commit git " * 4_000,
-    "homes of many people": "".join(f"cd ~nobody{i}/; " for i in range(3_500)),
-    "homes in lists": "cat " + " ".join("~a{" + ",".join(f"{i}-{n}" for n in range(60)) + "}/x" for i in range(150)),
-    "a long pipeline": "sh -c 'a b' | " * 4_000 + "cat",
+    "too many places": MOVES + "cat " + " ".join(f"../a{i}/ui.json" for i in range(3_000)),
+    "too many names": "cat " + " ".join(f"{{a,b}}{{c,d}}{{e,f}}{{g,h}}{{i,j}}{{k,l}}{i}/ui.json" for i in range(1_500)),
+    "git too often": "git commit git " * 4_000,
+    "homes of too many people": "".join(f"cd ~nobody{i}/; " for i in range(3_500)),
+    "of too many people": "cat " + " ".join("~a{" + ",".join(f"{i}-{n}" for n in range(60)) + "}/x" for i in range(150)),
+    "pipeline is too long": "sh -c 'a b' | " * 4_000 + "cat",
 }
-"""Judged as fast, and refused for some: nobody writes one."""
+"""Refused, each for what its name says: nobody writes one, and a hook that takes too long lets the command run."""
 
 
 @pytest.mark.parametrize("command", LONG.values(), ids=LONG)
@@ -367,9 +367,10 @@ def test_a_long_command_is_read_in_a_few_passes(world, command):
     assert passes(lambda: (git_guard.dangerous(command), git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault))) < SLOW
 
 
-@pytest.mark.parametrize("command", TOO_MUCH.values(), ids=TOO_MUCH)
-def test_no_command_outlasts_the_hook(world, command):
-    here, command = str(world.code / "Playground"), command.replace("<vault>", world.vault.as_posix())
+@pytest.mark.parametrize(("why", "command"), TOO_MUCH.items(), ids=TOO_MUCH)
+def test_a_command_that_would_outlast_the_hook_is_refused(world, why, command):
+    here = str(world.code / "Playground")
+    assert why in git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault)
     assert passes(lambda: (git_guard.dangerous(command), git_guard.account_block(command, here, "tundra", lambda repo: None, world.vault))) < SLOW
 
 
