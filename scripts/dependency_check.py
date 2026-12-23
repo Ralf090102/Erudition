@@ -92,6 +92,7 @@ class Publisher(NamedTuple):
 class Release(NamedTuple):
     publisher: Publisher
     complete: datetime
+    withdrawn: bool
 
 
 class Pin(NamedTuple):
@@ -153,7 +154,10 @@ def read_package(entry: dict) -> Package:
             raise ValueError(entry)
     if not (NAME.fullmatch(name) and VERSION.fullmatch(version)):
         raise ValueError(entry)
-    return Package(name, version, source, dict(read_file(file) for file in files), entry)
+    hashes = dict(read_file(file) for file in files)
+    if len(hashes) != len(files):
+        raise ValueError(entry)
+    return Package(name, version, source, hashes, entry)
 
 
 def read_lock(data: bytes) -> tuple[dict, dict[str, list[Package]]]:
@@ -202,15 +206,15 @@ def ask_pypi(path: str, about: str, opener) -> Any:
         raise Unsure(f"PyPI's answer about {about} can't be read") from error
 
 
-def files_on_pypi(package: Package, opener) -> dict[str, tuple[str, datetime]]:
-    """The hash of each file of the version, and when PyPI got it."""
+def files_on_pypi(package: Package, opener) -> dict[str, tuple[str, datetime, bool]]:
+    """The hash of each file of the version, when PyPI got it, and whether its makers withdrew ("yanked") it since."""
     answer = ask_pypi(f"pypi/{package.name}/{package.version}/json", package.version, opener)
     if answer is None:
         raise Unsure(f"PyPI has no {package.version}")
     try:
-        files = {file["url"]: (file["digests"]["sha256"], datetime.fromisoformat(file["upload_time_iso_8601"]))
-                 for file in answer["urls"]}
-        if any(uploaded.tzinfo is None for _, uploaded in files.values()):
+        files = {file["url"]: (file["digests"]["sha256"], datetime.fromisoformat(file["upload_time_iso_8601"]),
+                               file["yanked"] is not False) for file in answer["urls"]}
+        if any(uploaded.tzinfo is None for _, uploaded, _ in files.values()):
             raise ValueError(answer)
     except (KeyError, TypeError, ValueError) as error:
         raise Unsure(f"PyPI's answer about {package.version} can't be read") from error
@@ -243,7 +247,7 @@ def release(package: Package, opener) -> Release:
         found = set().union(*pool.map(lambda url: file_publishers(package, url, opener), package.files))
     if len(found) > 1:
         raise Unsure(f"the files of {package.version} come from more than one repository")
-    return Release(found.pop(), max(listed[url][1] for url in package.files))
+    return Release(found.pop(), max(listed[url][1] for url in package.files), any(listed[url][2] for url in package.files))
 
 
 def judge_update(old: Package, new: Package, now: datetime, opener) -> Finding:
@@ -252,7 +256,9 @@ def judge_update(old: Package, new: Package, now: datetime, opener) -> Finding:
         if new.source != REGISTRY or old.source != REGISTRY:
             raise Unsure("its source isn't PyPI")
         size = step(old.version, new.version)
-        (to, complete), (was, _) = release(new, opener), release(old, opener)
+        (to, complete, withdrawn), (was, _, _) = release(new, opener), release(old, opener)
+        if withdrawn:
+            raise Unsure(f"{new.version} was withdrawn from PyPI")
         if to != was:
             kinds = (f" ({to.kind})", f" ({was.kind})") if to.kind != was.kind else ("", "")
             raise Unsure(f"{new.version} was published by `{to.repository}`{kinds[0]}, "
@@ -265,18 +271,21 @@ def judge_update(old: Package, new: Package, now: datetime, opener) -> Finding:
     return Finding(True, what, f"a {size} update, published by `{to.repository}` as before")
 
 
-def judge_package(name: str, gone: list[Package], came: list[Package], now: datetime, opener) -> list[Finding]:
+def judge_package(old: list[Package], new: list[Package], now: datetime, opener) -> list[Finding]:
+    """One name's entries before and after."""
+    gone, came = [one for one in old if one not in new], [one for one in new if one not in old]
+    if gone and not came and new:
+        return [Finding(False, titled(one), "gone from the lock, and another version of it stays") for one in gone]
     if not came:
         return [Finding(True, titled(one), "gone from the lock, nothing of it is installed") for one in gone]
     if not gone:
         why = "new to the lock, so no version before it to compare its publisher with"
         return [Finding(False, titled(one), why) for one in came]
     if len(gone) > 1 or len(came) > 1:
-        return [Finding(False, f"`{name}`", "several of its versions change at once")]
-    old, new = gone[0], came[0]
-    if old.version == new.version:
-        return [Finding(False, titled(new), "its entry changed and its version didn't")]
-    return [judge_update(old, new, now, opener)]
+        return [Finding(False, f"`{gone[0].name}`", "several of its versions change at once")]
+    if gone[0].version == came[0].version:
+        return [Finding(False, titled(came[0]), "its entry changed and its version didn't")]
+    return [judge_update(gone[0], came[0], now, opener)]
 
 
 def judge_lock(before: bytes, after: bytes, now: datetime, opener) -> list[Finding]:
@@ -288,9 +297,7 @@ def judge_lock(before: bytes, after: bytes, now: datetime, opener) -> list[Findi
         return [Finding(False, f"`{LOCK}`", str(reason))]
     findings = []
     for name in sorted(old.keys() | new.keys()):
-        gone = [package for package in old.get(name, []) if package not in new.get(name, [])]
-        came = [package for package in new.get(name, []) if package not in old.get(name, [])]
-        findings += judge_package(name, gone, came, now, opener)
+        findings += judge_package(old.get(name, []), new.get(name, []), now, opener)
     return findings or [Finding(False, f"`{LOCK}`", "it changed and none of its packages did")]
 
 

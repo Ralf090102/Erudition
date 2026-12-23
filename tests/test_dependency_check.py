@@ -93,7 +93,7 @@ class PyPI:
         self.answers[f"https://pypi.org/pypi/{name}/{version}/json"] = {
             "info": {"name": name, "version": version},
             "urls": [{"filename": names[url], "url": url, "digests": {"sha256": digest},
-                      "upload_time_iso_8601": uploaded} for url, digest in files.items()]}
+                      "upload_time_iso_8601": uploaded, "yanked": False} for url, digest in files.items()]}
         for filename in names.values() if repository else ():
             self.answers[f"https://pypi.org/integrity/{name}/{version}/{filename}/provenance"] = {
                 "version": 1,
@@ -360,6 +360,31 @@ def test_a_file_that_isnt_the_one_pypi_lists_waits(iniconfig, version, files):
     assert f"a file of {version} isn't one PyPI lists for it" in comment
 
 
+@pytest.mark.parametrize("file", [0, 1])
+def test_a_version_its_makers_withdrew_waits(iniconfig, file):
+    """A security update opens on the version's first day, and what is wrong with it may show in the seven after it."""
+    iniconfig.pypi.answers["https://pypi.org/pypi/iniconfig/2.3.1/json"]["urls"][file]["yanked"] = True
+    verdict, comment = updated(iniconfig, *INICONFIG)
+    assert verdict == "wait"
+    assert "- `iniconfig` 2.3.0 → 2.3.1: 2.3.1 was withdrawn from PyPI" in comment
+
+
+def test_an_update_away_from_a_withdrawn_version_merges(iniconfig):
+    for file in iniconfig.pypi.answers["https://pypi.org/pypi/iniconfig/2.3.0/json"]["urls"]:
+        file["yanked"] = True
+    assert updated(iniconfig, *INICONFIG) == ("merge", "")
+
+
+def test_a_file_listed_twice_waits(iniconfig):
+    """Which of the two hashes holds is the installer's choice."""
+    wheel = "    { url = " + INICONFIG[1].split("    { url = ")[1].split("\n")[0] + "\n"
+    twice = INICONFIG[1].replace(wheel, wheel.replace("9121e2c1", "0000e2c1") + wheel)
+    assert twice.count("0000e2c1") == 1
+    verdict, comment = updated(iniconfig, INICONFIG[0], twice)
+    assert verdict == "wait"
+    assert "- `uv.lock`: the check can't read it" in comment
+
+
 @pytest.mark.parametrize("old, new, why", [
     ("1.0.0", "2.0.0", "a major update"),
     ("2026.7.22", "2027.1.2", "a major update"),
@@ -423,6 +448,14 @@ def test_a_package_locked_in_several_versions_waits(iniconfig):
     verdict, comment = updated(iniconfig, before, INICONFIG[1] + "\n" + entry("iniconfig", "2.0.0"))
     assert verdict == "wait"
     assert "- `iniconfig`: several of its versions change at once" in comment
+
+
+def test_one_of_two_locked_versions_that_leaves_waits(iniconfig):
+    """What was installed in its place may be the older one."""
+    older = entry("iniconfig", "1.1.0")
+    verdict, comment = updated(iniconfig, INICONFIG[0] + "\n" + older, older)
+    assert verdict == "wait"
+    assert "- `iniconfig` 2.3.0: gone from the lock, and another version of it stays" in comment
 
 
 @pytest.mark.parametrize("source", [
@@ -703,6 +736,16 @@ def test_a_commit_that_isnt_dependabot_s_waits(iniconfig, commit):
     assert verdict == "wait"
     assert comment.splitlines()[2:] == [f"- commit {iniconfig.head[:12]}: not one that Dependabot made and GitHub signed"]
     assert iniconfig.pypi.asked == []
+
+
+def test_someone_s_commit_below_dependabot_s_own_waits(iniconfig):
+    opened(iniconfig)
+    iniconfig.push({"uv.lock": lock(INICONFIG[1]) + "\n"}, author="someone", author_id=1, committer="someone")
+    theirs = iniconfig.head[:12]
+    iniconfig.push({"uv.lock": lock(INICONFIG[1])})
+    verdict, comment = iniconfig.run()
+    assert verdict == "wait"
+    assert comment.splitlines()[2:] == [f"- commit {theirs}: not one that Dependabot made and GitHub signed"]
 
 
 def without_author(github):
