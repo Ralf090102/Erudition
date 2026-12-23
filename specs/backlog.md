@@ -322,3 +322,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **A guard for `rm -r`, SQL and cloud commands** (Q20): still waits for a real near-miss.
 - **Inputs in area notes:** after the look of 2026-12-30.
 - **A relayed message as the thread's title, unlinking a machine, `ui_check.py` in parallel parts, the cancelled macOS job, a `manifest_path` of its own, a pin that a pull brings:** no one asked for them this time; as described above.
+
+**Found while building v21:**
+
+- **`transcript.py` takes notices that T3 Code writes into a thread for typed prompts** (a delegate's report, a pull request's state, "continue where you left off"; 335 of them against 429 typed ones on one account, 2026-12-23, found by v21/16). They have no line that marks them as relayed. `scripts/corrections.py` holds the pattern that tells them apart. It matters for Story's "Your prompt", a thread's title and the digest.

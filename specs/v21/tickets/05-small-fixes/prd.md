@@ -16,6 +16,7 @@ Known faults with a known fix, one commit each.
 10. **The ticket gate sorts `v11.1`** between `v11` and `v12`.
 11. **A work account's MCP server takes no `erudition.toml` from the working folder**, as its hooks and the page do: a session can write that file. The personal account's still does. The README's resolution order says so (06).
 12. **A work account's shell can't take another account's page by the plain ways.** git-guard refuses it `erudition ui` (also as `python -m erudition ui`) with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`: a word that is one of the two, placed as the guard places paths, or one that ends in `.erudition/` and its name and can't be placed. A mention in a search pattern, a commit message or a repo's file passes. `erudition ui` as itself works as before. This stops accidents; a script that hides it does get through, as the README says of every shell command.
+13. **`redact` knows keys that begin with `sk_` or `rk_`**, judged by the shape of what follows, so that a snake_case name stays readable.
 
 ## Non-goals
 

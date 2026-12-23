@@ -115,3 +115,6 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
 ## Amendments
+
+- 2026-12-23, during wave 1: 05 gets a thirteenth fix, keys that begin with `sk_` or `rk_`, which `redact` didn't know (found by 16 in a real prompt).
+- 2026-12-23: a wave is merged on a branch of its own (`v21/wave-N`), checked there whole and brought to `main` as one PR.
