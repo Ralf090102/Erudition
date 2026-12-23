@@ -32,6 +32,7 @@ Facts measured that day, on this repo's work account and the running page:
 | 03 page-speed | The project page and Inputs, and a check of the speed targets | 0.21.0 |
 | 04 story-reads | Story shows what the shell read, and hides routine commands | 0.21.0 |
 | 05 small-fixes | Known small bugs with a known fix | 0.21.0 |
+| 28 guard-reader | git-guard reads commands as the shell does and refuses a work account what it can't read | 0.21.0 or 0.22.0 |
 | 06 release-21 | Docs, sweep, 0.21.0 | 0.21.0 |
 | 07 install-facts | Spike: how versions can sit side by side on Windows and macOS | 0.22.0 |
 | 08 pins | A pins file, `erudition pin`, who published a version | 0.22.0 |
@@ -125,3 +126,6 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-23, wave 1: 05's one red run (`test_no_link_is_kept_anywhere`, connection refused) came from another builder's script that ended every page server of any test vault. Ending the server between the link and its opening gives the same failure at the same line. Hence the new rule on ending processes.
 - 2026-12-23, 01's first review failed it: a tab that closed or reloaded before it noticed the stop gave its key to whatever held the port. Now a login counts only at the port it was made at, and a leaving tab sends a value that is good for its goodbye alone. It beat logging a tab out whenever it is reloaded while the server is stopped, which would undo D4.
 - 2026-12-23, 05's first review failed it: a line break got its new page rule past, and older rules too, so 05 gets 14 (split commands), 15 (no command slow enough to outlast the hook) and 16 (a quoted value hid the git command after it; two of the coordinator's own commits passed that way). All three make the guard stricter and change nothing an account may do.
+- 2026-12-23, on the user's word after two failed reviews of 05: its guard part (12, 14, 15, 16) becomes **28 guard-reader**, with another approach: today's checks stay untouched, one real reader stands beside them, and what it can't read is refused for a work account. That covers the class; chasing single forms had grown to 830 lines and didn't end. The other twelve fixes ship in wave 1.
+- 2026-12-23, on the user's word: a work account's shell may not read the vault as a whole (28 rule 7).
+- 2026-12-23, on the user's word: 01 gets a third round for six small findings, fixed by the coordinator and reviewed by a fresh critic for those only.

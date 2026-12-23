@@ -35,11 +35,15 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - `redact` also masks keys that begin with `sk_` or `rk_`, after every other rule.
 - A work account's MCP server ignores an `erudition.toml` in the working folder; the personal account's still reads it.
 - A repo's origin is read without its own `include`, `includeIf` and `insteadOf`; your global rewrites still apply.
-- `git-guard` refuses a work account `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole. Its other files, named one by one, stay readable. This stops accidents; a script that hides it gets through.
-- A command split over lines is judged as the one it is, and a quoted value hides no git command. A command too big to judge in time is refused for a work account.
 
 **CLAUDE.md**
 
 - Whoever judges a repo by its origin asks `denyrules.origin_of`, never git directly.
 - A work account's MCP server takes its config from `from_machine`; only the personal account's reads the working folder.
-- A new guard rule reads the joined command (`guard.joined`), takes git's words from `walk`, places paths through `_Places`, and judges 60 KB in under a second (`LONG` and `TOO_MUCH` in `tests/test_guard_page.py`).
+
+## 28 guard-reader (only when it ships in this release; its builder returns the final words)
+
+**README**
+
+- `git-guard` refuses a work account `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole. Its other files, named one by one, stay readable. This stops accidents; a script that hides it gets through.
+- A command split over lines is judged as the one it is, and a quoted value hides no git command. A command too big to judge in time is refused for a work account.

@@ -18,8 +18,8 @@ A guard for `rm -r`, SQL or cloud commands; an "ask" answer; a commit made outsi
 ## Files
 
 **May touch:** `erudition/guard.py`, `erudition/hook_guard.py`, `erudition/redact.py` (naming a form), `tests/test_guard*.py`, `test_redact.py`, `test_hooks*.py`.
-**Must not touch:** `lint.py`, `access*.py`, `ui.py`, `ui_static/`, `shellread.py`.
+**Must not touch:** `lint.py`, `access*.py`, `ui.py`, `ui_static/`.
 
 ## Depends on
 
-19 (`guard.py`).
+19 and 28 (`guard.py`).

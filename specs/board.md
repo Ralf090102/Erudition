@@ -298,6 +298,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 25 | 4 |
 | 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
 | 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | – | 1 |
+| 28 | [guard-reader](v21/tickets/28-guard-reader/prd.md) | ready (split from 05; 0.21.0 if it passes in time, else 0.22.0) | 05 | beside 2 to 4 |
 | 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05, 25 | 5 |
 | 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | done: every question answered by a command on both systems, in scratch folders; the real installs are the same before and after by a listing of every file. Relocatable folders, renamed once checked; a shell script as the launcher on the Mac (4 to 10 ms a hook), a launcher stub on Windows (39 to 41 ms); a pointer replaced by rename, with a second try on Windows; nothing to close on either, for the first move by a bridge in the old install on Windows. 09, 26 and 12 amended: [evidence/install.md](v21/evidence/install.md). orchestrated · claude-opus-5-6 · read by the coordinator · pass · 0 | – | 1 |
 | 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 6 |
@@ -316,6 +317,6 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 12 |
 | 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 13 |
 | 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 22 | 13 |
-| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19 | 13 |
+| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19, 28 | 13 |
 | 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 21, 22, 27; 20 on the user's word | 14 |
 | 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | the last release that was made | 15 |
