@@ -383,3 +383,12 @@ def test_a_name_in_other_case_is_the_same_name_where_case_doesnt_count(tmp_path,
     assert (tmp_path / other).exists() or sys.platform.startswith("linux")
     monkeypatch.setattr(manifest_module.sys, "platform", platform)
     assert same_path_key(one) == same_path_key(other)
+
+
+@pytest.mark.parametrize("one,other", [("Stra\u00dfe", "Strasse"), ("\u212a2", "k2"), ("\u2126", "\u03c9"), ("\u017fet", "set"),
+                                       ("\u13a0\u13a1", "\uab70\uab71"), ("\u1c90", "\u10d0"), ("\U00010400", "\U00010428"),
+                                       ("Caf\u00e9", "Cafe\u0301")])
+def test_names_that_ntfs_keeps_apart_are_two_names_on_windows(monkeypatch, one, other):
+    """NTFS pairs letter with letter by a table older than Python's."""
+    monkeypatch.setattr(manifest_module.sys, "platform", "win32")
+    assert same_path_key(one) != same_path_key(other)
