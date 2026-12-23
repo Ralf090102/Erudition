@@ -18,6 +18,14 @@ export function keep(name, value) {
     value ? sessionStorage.setItem(name, value) : sessionStorage.removeItem(name);
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
+/* Out of the storage with the key, and with what is named by it: look.js
+   keeps a login's look so. */
+function dropKey() {
+  try {
+    for (const name of Array.from(sessionStorage, (_, at) => sessionStorage.key(at)))
+      if (name === "key" || name.includes(S.key)) sessionStorage.removeItem(name);
+  } catch { /* Blocked storage holds nothing. */ }
+}
 export function recall() {
   S.key ??= kept("key");
   S.thread ??= kept("thread");
@@ -117,7 +125,7 @@ async function hello() {
   const right = await says(nonce), leaving = await says("leaving");
   if (S.out || S.key !== key) return false;
   if (said?.proof !== right) {
-    keep("key", null);
+    dropKey();
     if (said && said.proof === null) leave(ENDED());
     else setGone(OTHER());
     return false;
@@ -160,7 +168,7 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
     const {reason} = await answer.clone().json().catch(() => ({}));
     if (reason === "access") return leave("This account no longer has access."), null;
     if (reason === "login") {
-      keep("key", null);
+      dropKey();
       return leave(ENDED()), null;
     }
   }

@@ -5,6 +5,8 @@ Run by scripts/ui_check.py, which gives every name used here."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import http.client
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -118,12 +120,13 @@ def check_a_hidden_tab_asks_for_its_server_less_often(site: Callable[..., Site])
 
 class StandIn:
     """Another program at the address the server had. It answers by itself,
-    or, with the server `behind` it at another port, passes on what it is
-    asked with the Host and Origin that one wants, or `hangs_up` on every
-    question and only serves its page."""
+    with nonsense or with the proof that a server which `knows` the key gives
+    for another address; or, with the server `behind` it at another port,
+    passes on what it is asked with the Host and Origin that one wants; or it
+    `hangs_up` on every question and only serves its page."""
 
-    def __init__(self, port: int, behind: int | None = None, hangs_up: bool = False):
-        self.behind, self.hangs_up = behind, hangs_up
+    def __init__(self, port: int, behind: int | None = None, hangs_up: bool = False, knows: str = ""):
+        self.behind, self.hangs_up, self.knows = behind, hangs_up, knows
         self.asked: list[tuple[str, bool]] = []
         self.goodbyes: list[tuple[str, str]] = []
         self.passed_on: list[dict] = []
@@ -150,7 +153,11 @@ class StandIn:
             return
         kind, said = "text/html", b"<!doctype html><title>Theirs</title><p id=theirs>Another program"
         if handler.path.startswith("/api/"):
-            kind, said = "application/json", json.dumps({"version": ui.erudition.__version__, "proof": "0" * 64}).encode()
+            proof = "0" * 64
+            if self.knows and handler.path == "/api/hello":
+                asked = f"{json.loads(body)['nonce']} http://127.0.0.1:1".encode()
+                proof = hmac.new(hashlib.sha256(self.knows.encode()).digest(), asked, hashlib.sha256).hexdigest()
+            kind, said = "application/json", json.dumps({"version": ui.erudition.__version__, "proof": proof}).encode()
         if self.behind and handler.path == "/api/hello":
             host = f"127.0.0.1:{self.behind}"
             onward = http.client.HTTPConnection(host, timeout=5)
@@ -172,28 +179,31 @@ class StandIn:
         self.server.server_close()
 
 
+def stored(page: Page, key: str) -> list[str]:
+    """What the browser's storage holds the key in, by its name's first word:
+    all that a page of another program at the same address could read there."""
+    return page.evaluate("""key => [sessionStorage, localStorage].flatMap(store => Array.from(store, (_, at) => store.key(at))
+        .filter(name => `${name} ${store.getItem(name)}`.includes(key))).map(name => name.split(' ')[0])""", key)
+
+
 def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., Site], shots: Path) -> None:
-    """One that answers by itself, then one that passes the question on to the
-    real server. A tab that wasn't reloaded still comes back."""
+    """One that answers nonsense, then one with the proof of another address.
+    A tab that wasn't reloaded still comes back."""
     s = site(shop, page_world)
     port = int(s.origin.rsplit(":", 1)[1])
     stays = s.beside(SHOP)
     s.page.close()
-    key = "sessionStorage.getItem('key')"
-    held = stays.evaluate(key)
-    for passes_on in (False, True):
+    held = stays.evaluate("sessionStorage.getItem('key')")
+    for knows in (False, True):
         page = s.beside(SHOP)
         mark(stays)
-        assert page.evaluate(key) and stays.evaluate(key) == held
+        own = page.evaluate("sessionStorage.getItem('key')")
+        assert own and "key" in stored(stays, held)
         s.kill()
-        theirs = StandIn(port)
-        if passes_on:
-            s.start()
-            theirs.behind = int(s.link.split("/")[2].rsplit(":", 1)[1])
-            assert theirs.behind != port
-        for tab in (page, stays):
+        theirs = StandIn(port, knows=own if knows else "")
+        for tab, key in ((page, own), (stays, held)):
             bar(tab, OTHER).wait_for(timeout=7_000)
-            assert tab.evaluate(key) is None
+            assert stored(tab, key) == []
         assert not theirs.got_a_key(), theirs.asked
         said = page.evaluate("""() => { window.told = 0;
             new MutationObserver(() => { window.told++; }).observe(document.getElementById('gone'), {childList: true, characterData: true, subtree: true});
@@ -206,17 +216,34 @@ def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., 
         page.reload()
         page.locator("#theirs").wait_for()
         page.wait_for_timeout(300)
-        assert page.evaluate(key) is None and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
-        if passes_on:
-            assert all(answer["proof"] for answer in theirs.passed_on) and theirs.passed_on, "the server didn't know the login"
+        assert stored(page, own) == [] and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
         page.close()
         theirs.close()
-        if passes_on:
-            s.kill()
-            (s.vault / ".erudition/ui-address.json").write_text(json.dumps({"port": port}), encoding="utf-8")
         s.start()
         stays.locator("#gone").wait_for(state="hidden", timeout=6_000)
-        assert stays.evaluate(key) == held and is_marked(stays)
+        assert stays.evaluate("sessionStorage.getItem('key')") == held and is_marked(stays)
+    without_a_server(s)
+
+
+def check_a_program_that_passes_the_question_on_gets_nothing(site: Callable[..., Site]) -> None:
+    """The server runs at another port then, where the tab's login counts no
+    more: the tab is told that it ended, and its key is gone with it."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    page = s.beside(SHOP)
+    s.page.close()
+    key = page.evaluate("sessionStorage.getItem('key')")
+    s.kill()
+    theirs = StandIn(port)
+    s.start()
+    theirs.behind = int(s.link.split("/")[2].rsplit(":", 1)[1])
+    assert theirs.behind != port
+    page.locator("#theirs").wait_for(timeout=12_000)
+    page.wait_for_timeout(300)
+    assert [answer["proof"] for answer in theirs.passed_on] == [None]
+    assert stored(page, key) == [] and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
+    assert page.evaluate("sessionStorage.getItem('parting')").startswith("This tab's login has ended.")
+    theirs.close()
     without_a_server(s)
 
 
