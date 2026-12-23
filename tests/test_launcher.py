@@ -362,23 +362,17 @@ def test_a_start_that_began_with_uvs_program_reads_the_launcher_as_python(tmp_pa
 
 
 @windows_only
-@pytest.mark.parametrize("ended", ["the launcher", "its parent"])
-def test_a_launcher_that_is_ended_leaves_no_version_running(tmp_path, ended):
-    """The page's server and the digest start theirs away from the job, as
-    `test_versions.py` shows with the program as it is released."""
+def test_a_launcher_that_is_ended_leaves_no_version_running(tmp_path):
+    """The page's server is started away from the job, as `test_versions.py`
+    shows with the program as it is released."""
     from erudition.logline import _pid_alive
 
     machine = Machine(tmp_path, "windows", "0.22.0")
-    argv = [*machine.command, "wait", "120"]
-    if ended == "its parent":
-        argv = [sys.executable, "-c", "import subprocess, sys; subprocess.run(sys.argv[1:])", *argv]
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, cwd=machine.repo) as started:
+    with subprocess.Popen([*machine.command, "wait", "120"], stdout=subprocess.PIPE, cwd=machine.repo) as started:
         assert started.stdout is not None
         pid = json.loads(started.stdout.readline())["pid"]
         assert _pid_alive(pid)
         started.kill()
-    if ended == "its parent":
-        return
     until = time.monotonic() + 30
     while _pid_alive(pid):
         assert time.monotonic() < until, "the version runs on without its launcher"

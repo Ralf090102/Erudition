@@ -53,10 +53,11 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not smoke'"
+addopts = "-m 'not smoke and not wheels'"
 markers = [
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
+    "wheels: three releases built from this repo, each upgraded to the next (tests/test_versions.py), needs the network; pytest -m wheels",
 ]
 
 # The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
@@ -67,7 +68,7 @@ markers = [
 source_paths = ["erudition/"]
 also_copy = ["scripts", "README.md", ".github", "pyproject.toml", "erudition.example.toml"]
 pytest_add_cli_args = [
-    "-m", "not stress and not smoke",
+    "-m", "not stress and not smoke and not wheels",
     "--deselect", "tests/test_model_concurrency.py",
     "--deselect", "tests/test_code_rules.py",
     "--deselect", "tests/test_canary.py::test_tools_over_stdio_never_output_a_canary",

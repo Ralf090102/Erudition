@@ -12,19 +12,29 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
+import re
 import shutil
+import statistics
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import anyio
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from erudition import doctor, launch, launcher, pins, upgrade, versions
 from erudition.versions import State, Versions
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
+from test_ui_server import keeps_a_port_of_its_own
 from test_upgrade import (  # noqa: F401  (elsewhere, real and world are fixtures)
     REAL_UV, _command, _index, _set_pin, _tree, elsewhere, made_wheel, posix_only, real, world,
 )
@@ -114,7 +124,8 @@ class Machine:
         self.versions.folders.mkdir(parents=True)
         self.pages: list[tuple[list[str], upgrade.Page]] = []
         self.log = world["tmp"] / "stand-in.jsonl"
-        for path in (self.home, Path.home(), Path(os.environ["UV_CACHE_DIR"])):
+        for path in (self.home, self.shelf, Path.home(), *(os.environ[name] for name in (
+                "XDG_CONFIG_HOME", "XDG_DATA_HOME", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR", "ERUDITION_HOME"))):
             assert "pytest-of" in str(path)
 
     def release(self, version: str, **how) -> bytes:
@@ -237,6 +248,7 @@ def test_a_file_that_windows_keeps_open_is_replaced_once_it_is_free(tmp_path, mo
         replace(source, target)
 
     monkeypatch.setattr(versions, "WINDOWS", True)
+    monkeypatch.setattr(versions, "HELD_SECONDS", 0)
     monkeypatch.setattr(versions, "REPLACE_PAUSE", 0)
     monkeypatch.setattr(versions.os, "replace", busy)
     if written:
@@ -969,3 +981,262 @@ def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch,
     assert code == 0, out
     [made] = [argv for argv in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if argv[0] == "venv"]
     assert made[1:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
+
+
+# --- on Windows alone ------------------------------------------------------
+
+
+def held(path: Path, sharing: bool) -> None:
+    """The file is open in another way than Python opens one, as a virus
+    scanner or an editor has it, and let go of after half a second."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.CreateFileW.restype, kernel32.CloseHandle.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    read, share_read_and_write, open_existing = 0x80000000, 3, 3
+    handle = kernel32.CreateFileW(str(path), read, share_read_and_write if sharing else 0, None, open_existing, 0, None)
+    assert handle not in (None, ctypes.c_void_p(-1).value), ctypes.get_last_error()  # type: ignore[attr-defined]
+    threading.Timer(0.5, kernel32.CloseHandle, [handle]).start()
+
+
+@windows_only
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("sharing", [True, False], ids=["shared", "not shared"])
+@pytest.mark.parametrize("step, file", [
+    ("locked", "versions/.new-0.8.0-1a2b3c4d/x"), ("swept", "state.json"), ("checked", "versions/.new-0.11.1-????????/Lib/site-packages/erudition/cli.py"),
+    ("renamed", "current"), ("page started", "state.json"), ("told", "versions/0.9.0/Lib/site-packages/erudition/cli.py"),
+    ("set aside", "versions/.old-0.9.0-????????/Lib/site-packages/erudition/cli.py")])
+def test_files_that_are_held_for_a_moment_stop_no_upgrade(machine, capsys, step, file, sharing):
+    """One of the old or of the new version at each rename and delete. A
+    file that is shared can be opened, and still neither renamed nor deleted."""
+    machine.install("0.9.0", "0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.10.5", OLD, previous="0.10.5"))
+    (machine.versions.folders / ".new-0.8.0-1a2b3c4d").mkdir()
+    (machine.versions.folders / ".new-0.8.0-1a2b3c4d" / "x").write_text("", encoding="utf-8")
+    machine.release(NEW)
+    holds: list[Path] = []
+
+    def hold(name: str) -> None:
+        if name == step and not holds:
+            holds.extend(machine.home.glob(file))
+            held(holds[0], sharing)
+
+    code, out = machine.upgrade(capsys, step=hold)
+
+    assert (code, len(holds)) == (0, 1) and not any("couldn't" in line for line in out), out
+    assert (machine.names(), machine.says()) == (["0.10.5", OLD, NEW], f"erudition {NEW}")
+
+
+@windows_only
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("way", ["a junction", "a short name"])
+def test_an_install_that_is_reached_another_way_with_a_session_running(machine, capsys, way):
+    machine.install("0.9.0")
+    if way == "a junction":
+        home = machine.world["tmp"] / "another way"
+        linked(home, machine.home)
+    else:
+        import ctypes
+
+        short = ctypes.create_unicode_buffer(1024)
+        ctypes.WinDLL("kernel32").GetShortPathNameW(str(machine.home), short, 1024)  # type: ignore[attr-defined]
+        home = Path(short.value)
+        if home == machine.home:
+            pytest.skip("this volume has no short names")
+    with started(machine) as session:
+        machine.install("0.10.0", "0.10.5", OLD)
+        machine.release(NEW)
+        code, out = machine.upgrade(capsys, prefix=home / "versions" / OLD)
+        assert (code, machine.names()) == (0, ["0.10.5", OLD, NEW, "0.9.0"]), out
+        session.stdin.close()
+    assert machine.says() == f"erudition {NEW}"
+
+
+# --- three releases of this repo -------------------------------------------
+
+RELEASES = FIRST, SECOND, THIRD = "0.90.1", "0.90.4", "0.90.5"
+REPO = Path(__file__).resolve().parent.parent
+BY_THE_VERSION_IN_USE = """
+import sys
+from erudition import pins, upgrade
+pins.PYPI, pins.SCHEME = sys.argv[1], "http://"
+sys.exit(upgrade.run(sys.argv[2:]))
+"""
+SHELLS = {"cmd": ["/d", "/c"], "powershell": ["-NoProfile", "-Command"]} if WINDOWS else {"sh": ["-c"], "bash": ["-c"], "zsh": ["-c"]}
+
+
+@pytest.fixture(scope="session")
+def built(tmp_path_factory) -> dict[str, bytes]:
+    """This repo as three releases: a copy of what the package is made of,
+    with another version number in each."""
+    if REAL_UV is None:
+        pytest.skip("uv isn't on the PATH")
+    made = {}
+    for version in RELEASES:
+        tree = tmp_path_factory.mktemp(f"release-{version}")
+        for name in ("pyproject.toml", "README.md", "LICENSE"):
+            shutil.copy(REPO / name, tree / name)
+        shutil.copytree(REPO / "erudition", tree / "erudition", ignore=shutil.ignore_patterns("__pycache__"))
+        init = tree / "erudition" / "__init__.py"
+        text, changed = re.subn(r'^__version__ = ".*"$', f'__version__ = "{version}"', init.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        init.write_text(text, encoding="utf-8")
+        done = subprocess.run([REAL_UV, "build", "--wheel", "--no-config", "--python", sys.executable, "-o", str(tree / "dist"), str(tree)],
+                              capture_output=True, text=True, encoding="utf-8", timeout=300)
+        if done.returncode and "CI" not in os.environ and re.search("error sending request|dns error|Failed to fetch", done.stderr):
+            pytest.skip("needs the network")
+        assert (changed, done.returncode) == (1, 0), done.stderr
+        [wheel] = (tree / "dist").glob("*.whl")
+        made[version] = wheel.read_bytes()
+    return made
+
+
+@pytest.fixture
+def released(real, shelf, built, monkeypatch):  # noqa: F811
+    """A machine with the first of them; all are on the stand-in for PyPI,
+    and what they depend on comes from the real one. The programs on the
+    PATH are git, uv and the system's: the doctors find no `claude`."""
+    machine, folder = Machine(real, shelf), real["tmp"] / "programs"
+    folder.mkdir()
+    shutil.copy(REAL_UV, folder)
+    git = Path(shutil.which("git") or pytest.fail("no git")).parent
+    system = [r"C:\Windows\System32", r"C:\Windows\System32\WindowsPowerShell\v1.0", r"C:\Windows"] if WINDOWS else ["/usr/bin", "/bin"]
+    if shutil.which("claude", path=str(git)):
+        (folder / "git").symlink_to(git / "git")
+        git = folder
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (machine.bin, folder, git, *system))))
+    monkeypatch.setenv("UV_CACHE_DIR", str(shelf / "uv-cache"))
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    monkeypatch.setattr(upgrade, "PYPI_INDEX", "https://pypi.org/simple")
+    assert shutil.which("claude") is None and Path(shutil.which("uv") or "").parent == folder
+    for version, wheel in built.items():
+        release_of(real["pypi"], version, wheel)
+    with pytest.MonkeyPatch.context() as unchecked:
+        unchecked.setattr(versions, "check", lambda *args: None)
+        machine.versions.take(pins.judged(FIRST), REAL_UV, [], None, ())
+    machine.versions.switch(FIRST)
+    machine.versions.put_launcher(machine.program)
+    keeps_a_port_of_its_own(real["vault"])
+    yield machine
+    upgrade.stop_page(real["vault"])
+
+
+def upgraded(machine: Machine, version: str) -> list[str]:
+    """`erudition upgrade --to <version>` by the version in use, in a process of its own."""
+    python = versions.command(machine.versions.folder(machine.versions.current()))[0]
+    asked = ["--to", version, "--vault", str(machine.world["vault"])]
+    done = subprocess.run([python, "-P", "-c", BY_THE_VERSION_IN_USE, machine.world["pypi"].url, *asked],
+                          capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=machine.world["tmp"])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert machine.versions.current() == version
+    nothing_is_there_that_nobody_compared(machine, done.stdout.splitlines())
+    return done.stdout.splitlines()
+
+
+async def a_session(machine: Machine, during: Callable[[ClientSession], Awaitable[None]]) -> None:
+    """An MCP client that starts the `erudition` on the PATH."""
+    server = StdioServerParameters(command=str(machine.program), args=[], cwd=machine.world["tmp"],
+                                   env=os.environ | {"ERUDITION_VAULT_PATH": str(machine.world["vault"])})
+    async with stdio_client(server, errlog=sys.__stderr__) as (reads, writes), ClientSession(reads, writes) as session:
+        await session.initialize()
+        await during(session)
+
+
+async def asks(session: ClientSession) -> None:
+    answer = await session.call_tool("scope_info", {})
+    assert not answer.isError and answer.content
+
+
+def everything_works(machine: Machine, version: str) -> None:
+    """What a session needs of the `erudition` on the PATH."""
+    assert machine.says() == f"erudition {version}"
+    for shell, options in SHELLS.items():
+        if found := shutil.which(shell):
+            done = subprocess.run([found, *options, "erudition --version"], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            assert (done.returncode, done.stdout.strip()) == (0, f"erudition {version}"), (shell, done)
+    hook = json.dumps({"hook_event_name": "Stop", "session_id": "s", "padding": "x" * 200 * 1024}).encode()
+    for args, sent, code in ((["hook", "stop"], hook, 0), (["doctor", "--vault", str(machine.world["tmp"] / "no vault")], b"", 1), (["quokka"], b"", 2)):
+        done = subprocess.run([str(machine.program), *args], input=sent, capture_output=True, timeout=120, cwd=machine.world["tmp"],
+                              env=os.environ | {"ERUDITION_VAULT_PATH": str(machine.world["vault"])})
+        assert done.returncode == code and b"Traceback" not in done.stderr, (args, done)
+    anyio.run(a_session, machine, asks)
+
+
+def page_says(machine: Machine) -> tuple[str, int]:
+    """The version that the vault's page server answers with, and its port."""
+    port = json.loads((machine.world["vault"] / ".erudition/ui.json").read_text(encoding="utf-8"))["port"]
+    asked = urllib.request.Request(f"http://127.0.0.1:{port}/api/hello", json.dumps({"id": "a" * 16, "nonce": "a" * 32}).encode(),
+                                   {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(asked, timeout=30) as answer:
+        return json.loads(answer.read())["version"], port
+
+
+@pytest.mark.wheels
+@pytest.mark.timeout(900)
+@pytest.mark.xdist_group("wheels")
+class TestReleases:
+    """The program as it is released, upgraded by the version in use."""
+
+    def test_an_install_and_two_upgrades_each_leave_a_working_erudition(self, released):
+        everything_works(released, FIRST)
+        for before, version in itertools.pairwise(RELEASES):
+            out = upgraded(released, version)
+            assert out[-2:] == [f"✅ upgrade: {version} installed; a session that is open keeps {before} until it ends", upgrade.NEXT], out
+            everything_works(released, version)
+        assert released.names() == list(RELEASES)
+
+    def test_a_running_server_answers_through_the_upgrades_and_keeps_its_folder(self, released):
+        """Two small versions lie between, so that its own is soon too old to be kept."""
+        released.install("0.90.2", "0.90.3")
+        released.versions.switch(FIRST)
+        released.release("0.90.6")
+        during: list[int] = []
+
+        async def through_two_upgrades(session: ClientSession) -> None:
+            await asks(session)
+            for version in (SECOND, THIRD):
+                during.append(0)
+                async with anyio.create_task_group() as group:
+                    async def upgrades(version: str = version) -> None:
+                        await anyio.to_thread.run_sync(upgraded, released, version)
+                        group.cancel_scope.cancel()
+
+                    group.start_soon(upgrades)
+                    while True:
+                        with anyio.CancelScope(shield=True):
+                            await asks(session)
+                        during[-1] += 1
+                        await anyio.sleep(0.05)
+                await asks(session)
+            assert released.names() == [FIRST, "0.90.3", SECOND, THIRD], "it runs from the first, and 0.90.2 is gone"
+
+        anyio.run(a_session, released, through_two_upgrades)
+
+        assert min(during) >= 5, during
+        upgraded(released, "0.90.6")
+        assert released.names() == [SECOND, THIRD, "0.90.6"]
+
+    def test_the_page_server_is_the_new_versions_at_the_same_address(self, released):
+        done = subprocess.run([str(released.program), "ui", "--link"], capture_output=True, text=True, encoding="utf-8", timeout=120,
+                              cwd=released.world["tmp"], env=os.environ | {"ERUDITION_VAULT_PATH": str(released.world["vault"])})
+        assert done.returncode == 0, done
+        version, port = page_says(released)
+        assert version == FIRST and released.versions.is_in_use(FIRST)
+
+        upgraded(released, SECOND)
+
+        assert page_says(released) == (SECOND, port)
+        assert released.versions.is_in_use(SECOND) and not released.versions.is_in_use(FIRST)
+
+    def test_what_the_launcher_adds_to_a_start(self, released, capsys):
+        """The median of 30. A machine of CI's is held to nothing."""
+        ways = {"through the launcher": [str(released.program)], "its version alone": versions.command(released.versions.folder(FIRST))}
+        took: dict[str, list[float]] = {way: [] for way in ways}
+        for _ in range(30):
+            for way, argv in ways.items():
+                begun = time.perf_counter()
+                subprocess.run([*argv, "--version"], check=True, capture_output=True, timeout=60)
+                took[way].append((time.perf_counter() - begun) * 1000)
+        through, alone = (statistics.median(times) for times in took.values())
+        with capsys.disabled():
+            print(f"\n--version: {through:.1f} ms through the launcher, {alone:.1f} ms without, {through - alone:.1f} ms added")
+        assert through - alone <= (80 if WINDOWS else 40) or "CI" in os.environ

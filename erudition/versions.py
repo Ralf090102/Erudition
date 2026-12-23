@@ -24,6 +24,7 @@ ends. That is why a folder is deleted only once no process runs from it.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -147,13 +148,14 @@ def put(path: Path, data: bytes, mode: int = 0o644) -> None:
             file.flush()
             os.fsync(file.fileno())
         temp.chmod(mode)
-        for left in reversed(range(REPLACE_TRIES)):
+        until = time.monotonic() + HELD_SECONDS
+        for tried in itertools.count(1):
             try:
                 os.replace(temp, path)
                 return
             except PermissionError:
                 # platform: Windows refuses to replace a file that a reader has open; elsewhere it is no use to try again.
-                if not left or not WINDOWS:
+                if not WINDOWS or (tried >= REPLACE_TRIES and time.monotonic() >= until):
                     raise
                 time.sleep(REPLACE_PAUSE)
     finally:

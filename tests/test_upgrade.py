@@ -1503,7 +1503,9 @@ def real(world, monkeypatch):
     for name in [name for name in os.environ if name.startswith("UV_")]:
         monkeypatch.delenv(name)
     for name, folder in (("UV_TOOL_DIR", world["tools"]), ("UV_TOOL_BIN_DIR", world["bin"]), ("UV_CACHE_DIR", world["tmp"] / "uv-cache"),
-                         ("XDG_CONFIG_HOME", world["home"] / ".config"), ("APPDATA", world["home"] / "appdata")):
+                         ("XDG_CONFIG_HOME", world["home"] / ".config"), ("XDG_DATA_HOME", world["home"] / "data"),
+                         ("APPDATA", world["home"] / "appdata"), ("LOCALAPPDATA", world["home"] / "localappdata"),
+                         ("ERUDITION_HOME", world["tmp"] / "share" / "erudition")):
         monkeypatch.setenv(name, str(folder))
         assert "pytest-of" in os.environ[name]
     monkeypatch.setenv("UV_PYTHON", sys.executable)
