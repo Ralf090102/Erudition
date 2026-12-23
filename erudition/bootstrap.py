@@ -813,7 +813,7 @@ class Scope:
         if not found:
             return found
         taken = {stem for rel, stem in access._notes(self.vault_path) if not _under_any(rel, self.notes)}
-        return [name for name in found if name.casefold() not in taken]
+        return [name for name in found if access.folded(name) not in taken]
 
 
 def _under_any(rel: str, entries: tuple[str, ...]) -> bool:
