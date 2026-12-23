@@ -11,7 +11,7 @@ import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
 const MAX_BESIDE = 3, ANSWER_MS = 5_000;
-const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false};
+const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false, parting: false};
 
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
@@ -141,7 +141,7 @@ async function deliver(action, leaving) {
     said.warnings.forEach(text => notify(text));
   }
   drawSoon();
-  if (!S.gone) reload();
+  if (!S.gone && !D.parting) reload();
   return !said.error && !said.changed.length && !said.failed.length;
 }
 /* Drafts approved or discarded here that the server hasn't counted yet:
@@ -151,8 +151,21 @@ export const held = () => D.waiting.reduce((sum, action) => sum + action.items.l
    once everything arrived, and then nothing more is approved or discarded, as
    the key it would go out with is about to end (`reopen` when it isn't). Else
    it says why the page should stay. A draft said to be without an answer isn't
-   waited for again; `late` is what `kept` becomes once its answer is there. */
+   waited for again; `late` is what `kept` becomes once its answer is there.
+   Until it is known that the page stays nothing is read again: that would
+   be refused when the key ends first. */
 export async function allArrived() {
+  D.parting = true;
+  const {kept, late} = await arrival();
+  if (kept) stay();
+  else D.closed = true;
+  return {kept, late};
+}
+function stay() {
+  D.closed = D.parting = false;
+  if (!S.gone) reload();
+}
+async function arrival() {
   let arrived = true;
   for (let on; (on = D.waiting.filter(action => !action.givenUp)).length;) {
     on.filter(action => !action.sent).forEach(action => send(action));
@@ -161,21 +174,21 @@ export async function allArrived() {
     if (!answers) {
       const silent = on.filter(action => D.waiting.includes(action));
       silent.forEach(action => { action.givenUp = true; });
-      return {kept: `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds.`,
-        late: Promise.all(silent.map(action => action.arrived)).then(all => all.every(Boolean) ? "" : UNSAVED)};
+      const answered = await Promise.all(on.filter(action => !silent.includes(action)).map(action => action.arrived));
+      const refused = arrived && answered.every(Boolean) ? "" : UNSAVED;
+      return {kept: `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds. ${refused}`.trim(),
+        late: Promise.all(silent.map(action => action.arrived)).then(all => all.every(Boolean) ? refused : UNSAVED)};
     }
     arrived &&= answers.every(Boolean);
   }
-  if (!arrived) return {kept: UNSAVED};
-  D.closed = true;
-  return {kept: ""};
+  return {kept: arrived ? "" : UNSAVED};
 }
 const UNSAVED = "A draft wasn't saved. It is back on Home, with the reason.";
 const drafts = actions => {
   const count = actions.reduce((sum, action) => sum + action.items.length, 0);
   return count > 1 ? `${count} drafts weren't` : "A draft wasn't";
 };
-export const reopen = () => { D.closed = false; };
+export const reopen = stay;
 export const sendWaiting = () => D.waiting.filter(action => !action.sent).forEach(action => send(action, true));
 
 alsoShow(() => D.waiting.map(action => {

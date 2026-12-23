@@ -665,6 +665,35 @@ def check_a_late_refusal_says_where_the_draft_is(site: Callable[..., Site]) -> N
     expected_trouble(s, "503")
 
 
+def check_a_refused_draft_is_named_beside_a_silent_one(site: Callable[..., Site]) -> None:
+    """Two are held, one is refused and the other gets no answer: the page
+    says both, and still says the first when the second was saved after all."""
+    s = reviewing(site)
+    page, slow = s.page, []
+
+    def answer(route: Route) -> None:
+        if "Planned" in (route.request.post_data or ""):
+            route.fulfill(**ANSWER_503)
+        else:
+            slow.append(route)
+
+    page.route("**/api/drafts", answer)
+    for words in ("Planned", "Labelled"):
+        draft(s, words).get_by_role("button", name="Approve").click()
+    go(page, "#/settings/about")
+    page.get_by_role("button", name="Sign out of this page").click()
+    soon(page, lambda: len(slow) == 1)
+    page.clock.fast_forward(NO_ANSWER_MS + 500)
+    told = page.locator("#set-sign_out .bad")
+    told.get_by_text("A draft wasn't sent", exact=False).wait_for()
+    assert "A draft wasn't saved. It is back on Home" in told.inner_text()
+    slow[0].continue_()
+    soon(page, lambda: "wasn't sent" not in told.inner_text())
+    assert "A draft wasn't saved. It is back on Home" in told.inner_text() and has_key(page)
+    assert D1 in waiting_in(s, MARCH_5) and D2 in log_of(s, MARCH_10)
+    expected_trouble(s, "503")
+
+
 def check_clicking_sign_out_again_and_again_says_goodbye_once(site: Callable[..., Site]) -> None:
     s, page, sign_out = approved_then_about(site)
     slow: list[Route] = []
@@ -674,9 +703,12 @@ def check_clicking_sign_out_again_and_again_says_goodbye_once(site: Callable[...
     sign_out.click(click_count=3)
     soon(page, lambda: len(slow) == 1)
     sign_out.click()
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url.split("/", 3)[3]) if request.headers.get("x-erudition-key") else None)
     slow[0].continue_()
     page.get_by_text("You signed out of this page.", exact=False).wait_for()
     assert len(goodbyes) == 1, goodbyes
+    assert asked == ["api/bye"], "it asked for more while its login ended"
     assert D2 in log_of(s, MARCH_10)
 
 
