@@ -353,7 +353,7 @@ LONG = {
     "git words": "git push git -c " * 4_000,
     "one word": "erudition" * 6_600,
     "one word of parts": "erudition-" * 6_000 + " x",
-    "one word of hosts": "git push " + "a." * 30_000 + " x",
+    "one word of hosts": "git push " + "a." * 30_000 + "/x y",
     "nested quotes": "bash -c \"" + "'\\\"" * 20_000 + "\"",
     "substitutions": "echo " + "$(" * 20_000 + ")" * 20_000,
     "env words": "env a " * 10_000 + "erudition ui",
