@@ -132,6 +132,21 @@ def test_done_version_allows_polish_to_existing_files(machine, capsys):
     assert _gate(capsys, project / "app.py") == (0, "")
 
 
+@pytest.mark.parametrize(("plans", "latest"), [
+    ({"v11": "done", "v11.1": "done", "v12": "planning"}, "v12 is still planning"),
+    ({"v11": "done", "v11.1": "planning"}, "v11.1 is still planning"),
+    ({"v11.9": "done", "v11.10": "planning"}, "v11.10 is still planning"),
+    ({"v2": "done", "v10": "planning"}, "v10 is still planning"),
+])
+def test_the_latest_version_is_judged_part_by_part(machine, capsys, plans, latest):
+    """v21/05: `v11.1` lies between `v11` and `v12`, not after `v12` as 111."""
+    project = _project(machine, "App", plans)
+
+    exit_code, err = _gate(capsys, project / "app.py", tool="Write")
+
+    assert exit_code == 2 and f"App {latest}." in err
+
+
 def test_done_version_blocks_new_files(machine, capsys):
     project = _project(machine, "App", {"v1": "done"})
 
