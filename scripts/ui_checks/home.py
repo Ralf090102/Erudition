@@ -244,7 +244,7 @@ def check_compact_sits_beside_what_it_frees_and_is_plain(site: Callable[..., Sit
     assert min(abs(f["x"] - (b["x"] + b["width"])), abs(b["x"] - (f["x"] + f["width"]))) <= 24, (b, f)
     assert "main" not in (button.get_attribute("class") or "")
     fill = s.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent-fill')")
-    assert button.evaluate("el => getComputedStyle(el).backgroundColor") != s.page.evaluate(
+    assert style(button, "backgroundColor") != s.page.evaluate(
         "fill => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = fill;"
         " const got = getComputedStyle(probe).color; probe.remove(); return got; }", fill)
 
@@ -1140,7 +1140,7 @@ def check_a_waiting_cards_index_is_muted_and_its_kind_keeps_its_colour(site: Cal
     muted, accent = role_color(page, "--text-muted"), role_color(page, "--accent")
     numbers = page.locator(".item .kind .n").evaluate_all("all => all.map(n => getComputedStyle(n).color)")
     assert numbers and set(numbers) == {muted}, (numbers, muted)
-    assert page.locator(".item.question .kind").first.evaluate("el => getComputedStyle(el).color") == accent
+    assert style(page.locator(".item.question .kind").first, "color") == accent
 
 
 def check_an_account_tag_sits_on_the_neutral_surface(site: Callable[..., Site]) -> None:

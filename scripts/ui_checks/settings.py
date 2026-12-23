@@ -26,7 +26,7 @@ def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None
             colours = themes.palette(themes.BUILT_IN[theme], scheme)  # type: ignore[arg-type]
             assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(colours["canvas"]), theme
             for part, role in ((".system", "panelContextSystem"), (".conversation", "panelContextConversation"), (".memory", "panelContextMemory")):
-                drawn = page.locator(f".thread-panel .bar > {part}").first.evaluate("el => getComputedStyle(el).backgroundColor")
+                drawn = style(page.locator(f".thread-panel .bar > {part}").first, "backgroundColor")
                 assert drawn == rgb(colours[role]), (theme, scheme, part, drawn)
             for view in ("thread", "home"):
                 if view == "home":
@@ -576,8 +576,8 @@ def check_the_kept_tabs_say_where_their_settings_live(site: Callable[..., Site])
         assert page.locator(".settings-tab").get_by_text(KEPT_LINE).count() == int(kept), tab
     version = page.locator("#bar .counts > div").last
     assert version.locator("dt").text_content() == "Version"
-    face = version.locator("dd").evaluate("el => getComputedStyle(el).fontFamily")
-    assert face == page.locator("#bar .counts dd").first.evaluate("el => getComputedStyle(el).fontFamily"), face
+    face = style(version.locator("dd"), "fontFamily")
+    assert face == style(page.locator("#bar .counts dd").first, "fontFamily"), face
 
 
 

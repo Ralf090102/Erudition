@@ -1494,10 +1494,10 @@ def check_the_rails_counts_are_muted_and_health_carries_a_dot(site: Callable[...
         muted = role_color(page, "--text-muted")
         counts = page.locator("#rail .places .count")
         for n in range(counts.count()):
-            assert counts.nth(n).evaluate("el => getComputedStyle(el).color") == muted, (at, counts.nth(n).inner_text())
+            assert style(counts.nth(n), "color") == muted, (at, counts.nth(n).inner_text())
         health = page.locator("#rail .places a", has_text="Health")
         assert health.locator(".count .dot.accent[aria-hidden=true]").count() == 1, (at, health.inner_html())
-        assert health.locator(".count .dot.accent").evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--accent")
+        assert style(health.locator(".count .dot.accent"), "backgroundColor") == role_color(page, "--accent")
     rail["counts"]["health_to_fix"] = 0
     poll(page)
     page.locator("#rail .places a", has_text="Health").locator(".count").wait_for(state="detached")
@@ -1513,7 +1513,7 @@ def check_new_in_the_log_is_in_the_text_colour(site: Callable[..., Site]) -> Non
     page = s.beside(SHOP, at="#/log")
     new = page.locator("#app .new").first
     new.wait_for()
-    assert new.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text")
+    assert style(new, "color") == role_color(page, "--text")
 
 
 # --- v18/05: red only where DIRECTION.md lets it be ---------------------------

@@ -208,6 +208,16 @@ def inner_texts(rows: Locator) -> list[str]:
     raise AssertionError(f"the page never stopped replacing {rows}")
 
 
+def style(one: Locator, name: str) -> str:
+    """The computed style `name` of `one`. An element the page replaced
+    between being found and being read has none, so it is then found again."""
+    for _ in range(50):
+        read = one.evaluate("(el, name) => el.isConnected ? getComputedStyle(el)[name] : null", name)
+        if read is not None:
+            return read
+    raise AssertionError(f"the page never stopped replacing {one}")
+
+
 def says(site: Site, panel: str, *wanted: object) -> None:
     text = squeeze(site.page.locator(f"#{panel}").text_content())
     for want in wanted:

@@ -38,7 +38,7 @@ def check_the_panel_says_how_full(site: Callable[..., Site]) -> None:
         assert all(after[2] - before[3] >= 1.9 for before, after in zip(drawn, drawn[1:], strict=False)), drawn
         used = (drawn[4][3] - drawn[0][2]) / (drawn[-1][3] - drawn[0][2])
         assert abs(used - 56_500 / 200_000) < 0.02, f"{used:.0%} of the bar is filled"
-        ground = luminance(panel.evaluate("el => getComputedStyle(el).backgroundColor"))
+        ground = luminance(style(panel, "backgroundColor"))
         lights = [luminance(color) for name, color, *_ in drawn[:5]]
         assert all(contrast(light, ground) >= 3 for light in lights), lights
         for width in WIDTHS:
@@ -748,7 +748,7 @@ def check_a_thread_that_stopped_to_ask_shows_the_question_first(site: Callable[.
         button = card.get_by_role("link", name="Open in T3 Code")
         assert button.get_attribute("href") == link
         fill = themes.palette(themes.BUILT_IN["ridge"], scheme)["accentFill"]  # type: ignore[arg-type]
-        assert button.evaluate("el => getComputedStyle(el).backgroundColor") == rgb(fill)
+        assert style(button, "backgroundColor") == rgb(fill)
         assert squeeze(page.locator(".thread-top .doing").inner_text()) == "WAITING ON YOUR ANSWER"
         no_findings(page)
         shots_at(page, shots, f"thread-waiting-{scheme}", (400,))
@@ -1210,7 +1210,7 @@ def check_a_pressed_setting_is_on_the_neutral_surface(site: Callable[..., Site])
         s, page = opened_setup(site, scheme)
         tidy = control(page, "tidy, skill")
         on = tidy.locator("[aria-pressed=true]")
-        assert on.evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--code-bg"), scheme
+        assert style(on, "backgroundColor") == role_color(page, "--code-bg"), scheme
         assert [use for use in red_uses(page) if "segmented" in use["at"]] == [], scheme
         s.close()
 

@@ -555,7 +555,7 @@ def check_a_hovered_node_is_marked_but_not_as_focused(site: Callable[..., Site])
     page.mouse.move(0, 0)
     nodes_of(page).first.focus()
     page.keyboard.press("ArrowRight")
-    ring = graph_of(page).locator(".node-link:focus").evaluate("el => getComputedStyle(el).outlineColor")
+    ring = style(graph_of(page).locator(".node-link:focus"), "outlineColor")
     assert width != "0px" and hovered == text, (hovered, width, text)
     assert hovered != ring, (hovered, ring)
 
