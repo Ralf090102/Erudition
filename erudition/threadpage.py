@@ -823,9 +823,10 @@ class Threads:
         if bound is None or record is None:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), self._outside(bound, record, view, sources))
+        outside = self._outside(bound, record, view, sources)
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
-        return {"events": told[:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
+        return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, self.vault, view, outside), "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
                 "routine": len(routine)}
 

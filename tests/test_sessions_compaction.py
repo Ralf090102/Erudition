@@ -61,7 +61,8 @@ class Session(Log):
 
 def counts(record: sessions.Record, vault: Path) -> list[int | None]:
     """What each compaction's event says; None when it says nothing."""
-    return [event.get("unnamed") for event in story(record, vault, outside=posixpath.dirname) if event["kind"] == "compacted"]
+    told = sessions.with_unnamed(story(record, vault, outside=posixpath.dirname), record, vault, outside=posixpath.dirname)
+    return [event.get("unnamed") for event in told if event["kind"] == "compacted"]
 
 
 def lists(record: sessions.Record, vault: Path) -> list[list[tuple]]:

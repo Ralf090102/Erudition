@@ -472,9 +472,6 @@ def story(
     log to (`projects_root` is the vault's projects folder); a command is
     said by its known words only, see `commands`, and has `routine` when it is.
 
-    A compaction has `unnamed` once its summary has come: how many files and
-    notes the summary doesn't name (`unnamed`).
-
     A `.md` file read outside the vault keeps its path and gets the `folder`
     that `outside` gives for it; it is absent when that is None, as it is
     for one the viewer may not know of. Any other file outside is absent,
@@ -485,10 +482,8 @@ def story(
     for event in itertools.chain.from_iterable(map(_with_its_reads, record.events)):
         if "unanswered" in event or "reached" in event and not leads_to(event["reached"], event["path"]):
             continue
-        event = _without(event, "reached")
-        if "held" in event:
-            told.append({**_without(event, "held"), "unnamed": len(_not_named(event["held"], place, view, outside))})
-        elif "path" in event:
+        event = {key: value for key, value in event.items() if key not in ("reached", "held")}
+        if "path" in event:
             rel = place.relative(event["path"])
             if rel and (view is None or view.may(rel, "read")):
                 told.append({**event, "path": rel})
@@ -505,6 +500,19 @@ def story(
     return told
 
 
+def with_unnamed(
+    events: list[Event], record: Record, vault: Path, view: AccountView | None = None, outside: Callable[[str], str | None] | None = None,
+) -> list[Event]:
+    """Those `events` of the record's `story`, where a compaction whose
+    summary has come has `unnamed`: how many files and notes the summary
+    doesn't name. It is apart from `story`, which tells of every compaction:
+    a page counts for the few it shows."""
+    place = _Vault(vault)
+    held = {event["at"]: event["held"] for event in reversed(record.events) if "held" in event}
+    return [{**event, "unnamed": len(_not_named(held[event["at"]], place, view, outside))}
+            if event["kind"] == "compacted" and event["at"] in held else event for event in events]
+
+
 def unnamed(
     record: Record, vault: Path, at: str, view: AccountView | None = None, outside: Callable[[str], str | None] | None = None,
 ) -> list[dict[str, Any]]:
@@ -516,13 +524,13 @@ def unnamed(
     a file that nobody can tell the place of. None is listed before the
     summary has come."""
     place = _Vault(vault)
-    here = next((n for n, event in enumerate(record.events) if event["kind"] == "compacted" and event["at"] == at), None)
+    here = next((n for n, event in enumerate(record.events) if "held" in event and event["at"] == at), None)
     if here is None:
         return []
     since = {_same_file(path, place) for event in record.events[here + 1:] for path in _brought_by(event)}
     return [{"path": one.path, **({} if one.folder is None else {"folder": one.folder}), "tokens": max(1, round(one.chars / CHARS_A_TOKEN)),
              "times": one.times, "again": key in since}
-            for key, one in _not_named(record.events[here].get("held", ()), place, view, outside)]
+            for key, one in _not_named(record.events[here]["held"], place, view, outside)]
 
 
 @dataclass
@@ -540,13 +548,18 @@ class _File:
 
 
 def _not_named(
-    held: Iterable[Held], place: _Vault, view: AccountView | None, outside: Callable[[str], str | None] | None,
+    held: tuple[Held, ...], place: _Vault, view: AccountView | None, outside: Callable[[str], str | None] | None,
 ) -> list[tuple[str, _File]]:
     """Those of `held` that are gone and that the summary doesn't name, by
     `_same_file`, the largest first. Where two of the files the viewer may
-    know of share a name, that alone says neither."""
+    know of share a name, that alone says neither. One with a name of its
+    own that stays or is named is on no list, whatever a shell command says
+    of it: that is asked for the others only."""
+    alike = collections.Counter(_name_of(one.path) for one in held)
     files: dict[str, _File] = {}
     for one in held:
+        if (one.stays or one.named) and alike[_name_of(one.path)] == 1:
+            continue
         came = [time.chars for time in one.came if time.shell is None or one.path in time.shell.brought]
         if not came:
             continue
@@ -600,17 +613,22 @@ class _Summary:
     name has a hyphen or a digit. "The plan" names no `plan.md`."""
 
     _MARKED = re.compile(r"\[\[([^\[\]\n]+)\]\]|\[([^\[\]\n]+)\]\(([^()\n]*)\)|`([^`\n]+)`")
+    _WORD = re.compile(r"[^\W_]+")
 
     def __init__(self, text: str) -> None:
         self.text = folded(text).replace("\\", "/")
         self.marked = "\n".join(itertools.chain.from_iterable(self._MARKED.findall(self.text)))
+        self.words = set(self._WORD.findall(self.text))
 
-    def of(self, held: Held) -> Held:
-        parts = folded(held.path).replace("\\", "/").split("/")
-        return replace(held, named=self._names(parts[-1]), named_in_folder=len(parts) > 1 and self._names("/".join(parts[-2:])))
+    def of(self, path: str, came: list[Came], stays: bool) -> Held:
+        parts = folded(path).replace("\\", "/").split("/")
+        named = self._names(parts[-1])
+        return Held(path, tuple(came), stays, named, named and len(parts) > 1 and self._names("/".join(parts[-2:])))
 
     def _names(self, name: str) -> bool:
         note = name.removesuffix(".md")
+        if not self.words.issuperset(self._WORD.findall(note)):
+            return False
         if self._stands(name, self.text, "_"):
             return True
         is_plain = re.search(r"[-\d]", note.rpartition("/")[2]) is None
@@ -1233,7 +1251,7 @@ class _ClaudeLog:
         self.names = _Names()
         self.brought: list[_Brought] = []
         self.loaded: set[str] = set()
-        self.summed_up: tuple[int, list[Held]] | None = None
+        self.summed_up: tuple[int, dict[str, list[Came]], set[str]] | None = None
 
     @property
     def title(self) -> str:
@@ -1726,15 +1744,15 @@ class _ClaudeLog:
         self.brought = [one for one in self.brought if one.record in kept]
         stays = {one.path for one in self.brought}
         largest = sorted(came, key=lambda path: (path not in stays, -sum(time.chars for time in came[path])))[:HELD_KEPT]
-        self.summed_up = len(self.record.events) - 1, [Held(path, tuple(came[path]), path in stays) for path in largest]
+        self.summed_up = len(self.record.events) - 1, {path: came[path] for path in largest}, stays
 
     def _summed_up_as(self, text: str) -> None:
         if self.summed_up is None:
             return
-        (at, held), self.summed_up = self.summed_up, None
+        (at, largest, stays), self.summed_up = self.summed_up, None
         summary = _Summary(text)
         self.record.events[at] = {**self.record.events[at], "held": tuple(
-            summary.of(replace(one, stays=one.stays or one.path in self.loaded)) for one in held)}
+            summary.of(path, came, path in stays or path in self.loaded) for path, came in largest.items())}
 
 
 class ClaudeReader:
