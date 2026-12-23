@@ -23,7 +23,7 @@ import pytest
 import erudition
 import page_world
 import ui_world
-from erudition import doctor, ui
+from erudition import doctor, home, ui
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
@@ -894,14 +894,13 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self, view, visit=True):
+    def slow(self, sources, view):
         inside.set()
         release.wait(5)
         return {}
 
-    monkeypatch.setattr(ui.Server, "document", slow)
+    monkeypatch.setattr(ui.Server, "_home", slow)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
-    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view, ran_at_build: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     key, _ = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
@@ -1062,14 +1061,14 @@ def test_a_run_that_ends_while_the_document_is_built_keeps_the_page_waiting(vaul
     `ended_during` stands in for the doctor thread finishing mid-build, which
     under load happened in CI (windows, 3.15) and in 7 of 180 local runs."""
     server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
-    built = ui.Server.document
+    built = home.build
 
-    def ended_during(self, view, visit=True):
-        document = built(self, view, visit)
-        self.doctor.running = False
+    def ended_during(*args, **kwargs):
+        document = built(*args, **kwargs)
+        server.doctor.running = False
         return document
 
-    monkeypatch.setattr(ui.Server, "document", ended_during)
+    monkeypatch.setattr(home, "build", ended_during)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
     monkeypatch.setattr(ui.Doctor, "start_if_failed", lambda self, document: None)
     server.doctor.running = True

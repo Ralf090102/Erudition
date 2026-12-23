@@ -14,20 +14,23 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import functools
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, capture, dailynote, doctor, health, lint, logline, pending, refusals, render
+from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, refusals, render, roadmap
+from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
 from erudition.manifest import Manifest, host_key
 from erudition.vault import Vault
+from erudition.vaultscan import Kept, Scan
 
 SCHEMA = 2
 _SEEN_SCHEMA = 1
@@ -45,6 +48,8 @@ _OWN_TIME = re.compile(r"\d{1,2}:\d\d\s+(?=\S)")
 _COMMITS = re.compile(r"(\d+) commits?")
 _LINE_TIME = re.compile(r"- (?:\[\[[^\]]+\]\] )?([01]?\d|2[0-3]):([0-5]\d)\b")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
+_BEFORE_ANY_RESULT = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+_AFTER = dt.timedelta(milliseconds=1)
 
 
 class PanelOff(Exception):
@@ -75,12 +80,13 @@ class Live:
 
 
 def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None = None,
-          live: Live | Callable[[], Live] | None = None) -> dict[str, Any]:
+          live: Live | Callable[[], Live] | None = None, sources: Sources | None = None) -> dict[str, Any]:
     """The page's document: the personal account's, or with `view` that
     account's, which names it as `viewer`. `now` is this machine's local
     time, with its timezone. `live` may be how to get it: it is then got
-    inside the panels that read it, so its failure is theirs."""
-    home = _page_of(config, now, seen, view)
+    inside the panels that read it, so its failure is theirs. What it is
+    made of, whoever gives it names on `sources`."""
+    home = _page_of(config, now, seen, view, sources)
     kept: list[Live] = []
 
     def got() -> Live:
@@ -106,14 +112,16 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
     }
 
 
-def drafts(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None = None) -> list[dict[str, Any]]:
+def drafts(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None = None,
+           sources: Sources | None = None) -> list[dict[str, Any]]:
     """The drafts that wait for the viewer, as `needs_you` lists them."""
     seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
-    return list(_page_of(config, now, seen, view)._drafts())
+    return list(_page_of(config, now, seen, view, sources)._drafts())
 
 
-def _page_of(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None) -> _Home:
-    return _AccountHome(config, now, seen, view) if view else _Home(config, now, seen)
+def _page_of(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None,
+             sources: Sources | None = None) -> _Home:
+    return _AccountHome(config, now, seen, view, sources) if view else _Home(config, now, seen, sources)
 
 
 def note_link(vault: Path, rel: str) -> dict[str, str]:
@@ -130,11 +138,13 @@ class _Home:
     """One build: what several panels read is loaded once."""
 
     account: str = access.PERSONAL
+    view: access.AccountView | None = None
     lint_state: str | None = None
 
-    def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore):
+    def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore, sources: Sources | None = None):
         self.vault, self.manifest_path = config.vault_path, config.manifest_path
-        self.declared = Vault.of(config)
+        self.sources = sources or Sources()
+        self.declared = self.sources.scan.setup.declared if self.sources.scan else Vault.of(config)
         self.now, self.today, self.seen = now, now.date(), seen
 
     def panel(self, build_panel: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -143,6 +153,7 @@ class _Home:
         except PanelOff as exc:
             return {"state": "off", "message": self.off(exc), "fix": None}
         except Exception as exc:  # noqa: BLE001
+            self.sources.part_failed()
             return {"state": "error", "message": self.reason(exc), "fix": None}
 
     def off(self, exc: PanelOff) -> str:
@@ -163,12 +174,29 @@ class _Home:
         return interface
 
     @cached_property
-    def scan(self) -> lint.VaultScan:
-        return lint.scan_vault(self.vault)
+    def scan(self) -> Scan:
+        return self.sources.scan or Kept(self.vault, self.manifest_path).scan()
+
+    @cached_property
+    def lock(self) -> access.AccessTable | access.LockProblem:
+        return self.sources.lock or access.load_lock(self.vault)
 
     @cached_property
     def model(self) -> render.VaultModel:
-        return render.build_model(self.vault, self.interface, self.manifest, self.scan)
+        return self.scan.derived.once("model", self._boards(), lambda: render.build_model(
+            self.vault, self.interface, self.manifest, self.scan))
+
+    def _boards(self) -> list[Stamp | None]:
+        """Each project's `specs/board.md` in its repo, which the model reads."""
+        code = (self.manifest.current_host()[1] or {}).get("projects_root")
+        repos = {render._text(note.frontmatter.get("repo")) for note in self.scan.notes.values()
+                 if note.frontmatter.get("type") == "project"}
+
+        def board(repo: str) -> Stamp | None:
+            folder = roadmap.repo_folder(repo, code)
+            return changes.stamp(folder / "specs/board.md") if folder else None
+
+        return [self.sources.value(("board", code, repo), functools.partial(board, repo)) for repo in sorted(repos - {""})]
 
     @cached_property
     def machines(self) -> list[health.MachineHealth]:
@@ -178,7 +206,21 @@ class _Home:
         """Empty for a vault with no manifest, which doctor doesn't check."""
         if not self.has_manifest:
             return []
-        return health.read_all(self.vault, self.manifest, self.manifest_path, self.now)
+        accounts = self.lock.accounts if isinstance(self.lock, access.AccessTable) else ()
+        results = [self.sources.file(doctor.cache_path(self.vault, name)) for name in {access.PERSONAL: 0, **dict.fromkeys(accounts)}]
+        found = self.sources.parts.once("machines", (self.scan.version, results), lambda: health.read_all(
+            self.vault, self.manifest, self.manifest_path, _BEFORE_ANY_RESULT))
+        return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
+                for machine in found]
+
+    def _is_silent(self, results: Collection[health.AccountHealth]) -> bool:
+        """Whether the newest of a machine's results is older than
+        `health.SILENT_AFTER`, by this page's moment."""
+        newest = max((_utc(entry.checked_at) for entry in results), default=None)
+        if newest is None:
+            return False
+        self.sources.changes_at(newest + health.SILENT_AFTER + _AFTER)
+        return self.now - newest > health.SILENT_AFTER
 
     @property
     def has_manifest(self) -> bool:
@@ -191,12 +233,16 @@ class _Home:
     def project_entries(self) -> list[render.Entry]:
         return self.model.projects
 
+    @cached_property
+    def log(self) -> list[logline.LogEntry]:
+        return self.log_entries()
+
     def log_entries(self) -> list[logline.LogEntry]:
-        return logline.read_log_lines(self.vault, self.interface, None, ACTIVITY_DAYS, today=self.today)
+        return logline.read_log_lines(self.vault, self.interface, None, ACTIVITY_DAYS, today=self.today, scan=self.sources.scan)
 
     def waiting_drafts(self) -> tuple[list[pending.Pending], list[str]]:
         """The drafts, and a warning for what couldn't be read."""
-        return pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today)
+        return pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today, self.sources.scan)
 
     def need_sources(self) -> list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]]:
         return [("doctor's results", self._failed_checks), ("the access change", self._access_change),
@@ -213,6 +259,7 @@ class _Home:
             except PanelOff:
                 continue
             except Exception as exc:  # noqa: BLE001
+                self.sources.part_failed()
                 items.append(_item("error", f"Couldn't read {name}", self.reason(exc)))
         return {"items": items}
 
@@ -246,10 +293,9 @@ class _Home:
                            "detail": check.get("detail"), "fix": check.get("fix"), "checked_at": doc["generated_at"]}
 
     def _access_change(self) -> Iterator[dict[str, Any]]:
-        line = access.approval_line(self.vault, self.manifest)
+        line = access.approval_line(self.vault, self.manifest, self.lock)
         if line:
-            lock = access.load_lock(self.vault)
-            detail = "\n".join(self._access_diff(lock)) if isinstance(lock, access.AccessTable) else line
+            detail = "\n".join(self._access_diff(self.lock)) if isinstance(self.lock, access.AccessTable) else line
             yield _item("access", "An access change waits for your approval", detail, command=APPROVE)
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
@@ -288,7 +334,7 @@ class _Home:
     def activity(self) -> dict[str, Any]:
         """The Log by day and project: `auto:git` lines fold into a commit
         count, every other line is listed and never merged (D9)."""
-        entries = self.log_entries()
+        entries = self.log
         days: dict[dt.date, dict[str, dict[str, Any]]] = {}
         keys: dict[str, str] = {}
         listed: set[tuple[dt.date, str]] = set()
@@ -313,6 +359,8 @@ class _Home:
                 "outcome": parsed.outcome if parsed else "", "source": parsed.source if parsed else "",
                 "account": parsed.account if parsed else "", "at": at})
 
+        if not self.seen.record:
+            self.sources.value(self.seen.source, self.seen.last_visit)
         visit = self.seen.visit(keys, self.now)
         new_count = 0
         shown = [day for day in days if visit.since and day >= visit.since]
@@ -335,11 +383,12 @@ class _Home:
 
     def _unread_dailies(self) -> list[str]:
         unread = []
+        scan = self.sources.scan
         for back in range(ACTIVITY_DAYS + 1):
             rel = self.interface.daily_path(self.today - dt.timedelta(days=back))
-            if (self.vault / rel).is_file():
+            if rel in scan.files if scan else (self.vault / rel).is_file():
                 try:
-                    dailynote.read(self.vault / rel)
+                    _ = scan.text(rel) if scan else dailynote.read(self.vault / rel)
                 except (OSError, UnicodeDecodeError):
                     unread.append(rel)
         return unread
@@ -353,7 +402,7 @@ class _Home:
         return {
             "machines": [self._machine(machine) for machine in self.machines],
             "problems": [*self._problems(here, "fail"), *self._problems(here, "warn")],
-            "doctor_age_hours": self._hours_since(_utc(own.checked_at)) if own else None,
+            "doctor_checked_at": own.checked_at if own else None,
             "lint": self._lint_counts(),
             "pin": self.manifest.erudition_version,
             "installed": erudition.__version__,
@@ -367,20 +416,17 @@ class _Home:
         return doc
 
     def _lint_counts(self) -> dict[str, Any] | None:
-        """The last lint run's counts; None when there was none."""
+        """The last lint run's counts and its time; None when there was none."""
+        path = lint._state_path(self.vault, self.lint_state)
+        self.sources.file(path)
         state = lint.read_state(self.vault, self.lint_state)
         if state is None:
             return None
-        written = lint._state_path(self.vault, self.lint_state).stat().st_mtime
-        return {"errors": state["errors"], "warnings": state["warnings"],
-                "age_hours": self._hours_since(dt.datetime.fromtimestamp(written, dt.timezone.utc))}
-
-    def _hours_since(self, then: dt.datetime) -> float:
-        return round(max((self.now - then).total_seconds(), 0) / 3600, 1)
+        written = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
+        return {"errors": state["errors"], "warnings": state["warnings"], "checked_at": written.strftime(doctor.CACHE_TIME)}
 
     def access_panel(self) -> dict[str, Any]:
-        line = access.approval_line(self.vault, self.manifest)
-        lock = access.load_lock(self.vault)
+        line, lock = access.approval_line(self.vault, self.manifest, self.lock), self.lock
         if isinstance(lock, access.LockProblem):
             if line is None:
                 raise PanelOff("one account, nothing to show")
@@ -423,13 +469,10 @@ class _Home:
                           "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
                          for machine in self.machines],
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
-            "capture": self.may_capture(),
+            "capture": self.sources.value("inbox", functools.partial(
+                capture.has_inbox, self.vault, self.view and dataclasses.replace(self.view, scan=None))),
             "problems": live.problems,
         }
-
-    def may_capture(self) -> bool:
-        """Does the viewer have an inbox the page may add to?"""
-        return capture.has_inbox(self.vault, None)
 
     def reads(self) -> int | None:
         """How many zones the viewer reads; None for the personal account, which reads everything."""
@@ -449,7 +492,7 @@ class _Home:
     def _log_today(self) -> int | None:
         """Today's Log lines; None where the vault has no Log to count."""
         try:
-            return sum(1 for entry in self.log_entries() if entry.date == self.today)
+            return sum(1 for entry in self.log if entry.date == self.today)
         except PanelOff:
             return None
 
@@ -471,6 +514,8 @@ class _Home:
         """What came since the viewer's mark, newest first (`new_since`)."""
         since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
         found = [item for item in (_new_memory(memory, self.now.tzinfo) for memory in live.memories) if _after(item["at"], since)]
+        for item in found if live.marked is None else ():
+            self.sources.changes_at(_moment(item["at"]) + dt.timedelta(days=NEW_DAYS))
         found += [item for item in self._decisions()
                   if item["at"] >= since.date().isoformat() and (live.decided is None or item["at"] > live.decided.isoformat())]
         return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
@@ -501,14 +546,14 @@ class _Home:
 class _AccountHome(_Home):
     """The page of an account that isn't personal."""
 
-    def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView):
-        super().__init__(config, now, seen)
+    view: access.AccountView
+
+    def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView,
+                 sources: Sources | None = None):
+        super().__init__(config, now, seen, sources)
         self.view, self.account = view, view.account
         self.lint_state = f"lint-{view.account}"
         self.advice = f"Run `{_doctor_command(view.account)}` from the personal account."
-
-    def may_capture(self) -> bool:
-        return capture.has_inbox(self.vault, self.view)
 
     def off(self, exc: PanelOff) -> str:
         return "This vault doesn't set this part up."
@@ -527,7 +572,8 @@ class _AccountHome(_Home):
     def log_entries(self) -> list[logline.LogEntry]:
         """The lines `recent_log` shows the account."""
         projects = set(self.view.projects(self.interface.folders.projects))
-        return logline.read_log_lines(self.vault, self.interface, projects, ACTIVITY_DAYS, today=self.today)
+        return logline.read_log_lines(self.vault, self.interface, projects, ACTIVITY_DAYS, today=self.today,
+                                      scan=self.sources.scan)
 
     def waiting_drafts(self) -> tuple[list[pending.Pending], list[str]]:
         found, unread = super().waiting_drafts()
@@ -552,7 +598,7 @@ class _AccountHome(_Home):
         return own
 
     def _state(self, entry: health.AccountHealth) -> health.State:
-        if self.now - _utc(entry.checked_at) > health.SILENT_AFTER:
+        if self._is_silent([entry]):
             return "silent"
         return "failed" if entry.failed else "warn" if entry.warned else "ok"
 
@@ -586,7 +632,8 @@ MARK_STORE = "ui-marked.json"
 _DATED = re.compile(r"\s*[-*] (\d{4}-\d\d-\d\d)\b[:\s]*(.+)")
 
 
-def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None, live: Live) -> dict[str, Any]:
+def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None, live: Live,
+              sources: Sources | None = None) -> dict[str, Any]:
     """What is new since the viewer's mark (D17), or in the last `NEW_DAYS`
     without one: memories it may read whose `created` (else the file's time)
     is after the mark, and dated Decisions of project notes it may read on or
@@ -594,7 +641,7 @@ def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountVie
     are new since (None: the last `days`), and `days`, `NEW_DAYS`, with a
     panel's `state`: what can't be read leaves no items and says why."""
     seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
-    page = _page_of(config, now, seen, view)
+    page = _page_of(config, now, seen, view, sources)
 
     def found() -> dict[str, Any]:
         items = page.new_items(live)
@@ -633,9 +680,13 @@ def _day_end(day: str, zone: dt.tzinfo | None) -> str:
 
 
 def _after(at: str, since: dt.datetime) -> bool:
+    return _moment(at) > since
+
+
+def _moment(at: str) -> dt.datetime:
     """A time without a zone is UTC."""
     when = dt.datetime.fromisoformat(at)
-    return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)) > since
+    return when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)
 
 
 def _dated(lines: list[str], rel: str, project: str) -> Iterator[dict[str, Any]]:
@@ -750,23 +801,40 @@ class SeenStore:
     `.erudition/ui-seen.json`, or `ui-seen-<account>.json` for an account
     that isn't personal. `baseline` holds what earlier visits showed,
     `shown` adds this one's. A store that can't be read or written makes
-    nothing new. One that doesn't `record` answers each visit as the
-    stored one would and writes nothing: the rail's poll is no visit."""
+    nothing new. One that doesn't `record` answers as the last visit left
+    it and writes nothing, whatever time has passed: a poll and a kept
+    document are no visit. `shown` is then what it was asked about."""
 
     def __init__(self, vault: Path, account: str = access.PERSONAL, record: bool = True):
         self.vault, self.record = vault, record
         name = SEEN_STORE if account == access.PERSONAL else f"ui-seen-{account}.json"
         self.path = vault / dailynote.WORKDIR / name
+        self.source = "seen", account
+        """What a document's `Sources` calls `last_visit`."""
+        self.shown: dict[str, str] | None = None
+        self._left: tuple[Stamp | None, tuple[dict[str, str], str] | None] | None = None
 
     def visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         """Record that the page shows `keys` (line key to its day, ISO)."""
+        self.shown = keys
         try:
             if not self.record:
-                return self._visit(keys, now)
+                known, since = self.last_visit() or (keys, now.date().isoformat())
+                return Visit(keys.keys() - known.keys(), dt.date.fromisoformat(since))
             with logline.file_lock(self.path.with_suffix(".lock")):
                 return self._visit(keys, now)
         except (OSError, ValueError):
             return Visit(set(), None)
+
+    def last_visit(self) -> tuple[dict[str, str], str] | None:
+        """What the visits before the last one had shown, and the day of the
+        one before it; None before the first. The file is read when it
+        changed."""
+        found = changes.stamp(self.path)
+        if self._left is None or self._left[0] != found:
+            store = self._read()
+            self._left = found, (store["baseline"], store["previous_visit"]) if store else None
+        return self._left[1]
 
     def _visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         today = now.date().isoformat()
@@ -779,8 +847,7 @@ class SeenStore:
         store |= {"schema": _SEEN_SCHEMA, "last_build": now.isoformat(),
                   "baseline": {key: day for key, day in store["baseline"].items() if day >= oldest},
                   "shown": {key: day for key, day in (store["shown"] | keys).items() if day >= oldest}}
-        if self.record:
-            dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
+        dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
         return Visit(new, dt.date.fromisoformat(store["previous_visit"]))
 
     def _read(self) -> dict[str, Any] | None:

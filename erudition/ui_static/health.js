@@ -71,7 +71,9 @@ function problemRow(problem, at) {
   return h("p", {class: "problem"}, h("b", {}, `${problem.name}${problem.status === "fail" ? " failed" : ", warning"}`),
     tag(problem.account), problem.detail ? [": ", withCode(problem.detail, key)] : null, problem.fix ? [" → ", fixOf(problem.fix, `fix ${key}`)] : null);
 }
-const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(panel.lint.age_hours)}.`
+const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
+
+const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(hoursSince(panel.lint.checked_at))}.`
   : "Notes haven't been checked on this machine.";
 export function healthPanel(panel, running, open = "health") {
   if (panel.state !== "ok") return below("health", "Health", foldState(panel), stateText(panel, "health"), open);

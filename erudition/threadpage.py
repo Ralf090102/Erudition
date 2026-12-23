@@ -35,10 +35,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from erudition import access, contextsettings, dailynote, home, hook_account, lint, logline, objectives, projectnote, sessions, summarise, themes, threads
+from erudition import (
+    access, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
+    summarise, themes, threads,
+)
 from erudition.access import AccountView
+from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
-from erudition.manifest import folded, host_key
+from erudition.manifest import ManifestError, folded, host_key
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
@@ -145,13 +149,14 @@ def bind(vault: Path, thread: str, transcript: str) -> None:
                 path.unlink()
 
 
-def lookup(vault: Path, thread: str, view: AccountView | None = None) -> Bound | None:
+def lookup(vault: Path, thread: str, view: AccountView | None = None, lock: access.AccessTable | access.LockProblem | None = None) -> Bound | None:
     """The session bound to `thread`, if the viewer may see it. None also for
     a file that doesn't hold together or names no session of an account.
     `~/.claude` is personal whatever the lock records, and a folder two
-    accounts share is nobody's but the personal account's to see."""
+    accounts share is nobody's but the personal account's to see. `lock`:
+    the vault's, when the caller has read it."""
     record = dailynote.read_json(_file(vault, thread, ".json"))
-    return _bound(record, _folders(vault, view), view) if record.get("thread") == thread else None
+    return _bound(record, _folders(vault, view, lock), view) if record.get("thread") == thread else None
 
 
 def _bound(record: dict[str, Any], folders: dict[str, Path], view: AccountView | None) -> Bound | None:
@@ -174,10 +179,10 @@ def _is_session(transcript: Path) -> bool:
         return False
 
 
-def _folders(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
+def _folders(vault: Path, view: AccountView | None = None, lock: access.AccessTable | access.LockProblem | None = None) -> dict[str, Path]:
     """Every account's Claude config folder on this machine, the personal
     one last."""
-    table = view.table if view else access.load_lock(vault)
+    table = view.table if view else lock or access.load_lock(vault)
     found: dict[str, Path] = {}
     if isinstance(table, access.AccessTable):
         for name in table.accounts:
@@ -190,11 +195,11 @@ def _folders(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
     return {**found, access.PERSONAL: recorded or access.personal_config_dir()}
 
 
-def config_dirs(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
+def config_dirs(vault: Path, view: AccountView | None = None, lock: access.AccessTable | access.LockProblem | None = None) -> dict[str, Path]:
     """The config folders the viewer may see sessions and memories of: all
     for the personal account, for any other its own, if it shares it with
     none."""
-    folders = _folders(vault, view)
+    folders = _folders(vault, view, lock)
     if view is None:
         return folders
     own = folders.get(view.account)
@@ -290,6 +295,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
+_AFTER = dt.timedelta(milliseconds=1)
 _SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
 
 
@@ -365,6 +371,10 @@ def thread_state(said: T3Said | None, last_write: dt.datetime, now: dt.datetime)
     return ("working" if said.status in T3_WORKING else "idle"), True
 
 
+def _time_of(stamp: Stamp) -> dt.datetime:
+    return dt.datetime.fromtimestamp(stamp.mtime / 1e9, dt.timezone.utc)
+
+
 Sent = Literal["sent", "answered", "not sent", "unsure"]
 
 
@@ -407,13 +417,15 @@ class Threads:
         self._lock = threading.Lock()
 
     def document(self, thread: str, view: AccountView | None, now: dt.datetime, said: T3Said | None = None,
-                 kept: dict[str, Setting] | None = None) -> dict[str, Any]:
+                 kept: dict[str, Setting] | None = None, sources: Sources | None = None) -> dict[str, Any]:
         """One thread's page. A part that can't be built is empty and named
         in `problems`, with a fixed sentence for an account. `said` is what
         the background refresh kept of T3 Code's word on the thread, `kept`
-        the viewer's settings."""
-        bound = lookup(self.vault, thread, view)
-        record = self._record(bound)
+        the viewer's settings. The caller names both on `sources`."""
+        sources = sources or Sources()
+        bound = self._lookup(thread, view, sources)
+        sources.to_load = bound is not None
+        record = self._record(bound, sources)
         problems: list[dict[str, str]] = []
         nothing: list[dict[str, Any]] = []
 
@@ -424,80 +436,94 @@ class Threads:
                 return empty
             except Exception as exc:  # noqa: BLE001
                 problems.append({"part": name, "message": self._reason(exc, view)})
+                sources.part_failed()
                 return empty
 
         shown = record if record is not None and record.started else None
         last = sessions._timestamp(shown.updated) if shown else None
         said = said if bound else None
         state, known = thread_state(said, last, now) if last else (None, False)
-        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"])),
+        if last and not known:
+            sources.changes_at(last + WORKING_WRITE)
+        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"]), sources),
                      None) if bound and shown else None
         return {
             "thread": thread,
-            "state": self._state(bound, record),
+            "state": self._state(bound, record, sources),
             "thread_state": state, "waiting_known": known, "link": said.link if said and bound else None,
             "waiting": {"question": _question(shown, said)} if state == "waiting" else None,
             **{key: fills[key] if fills else None for key in ("near", "frees", "turns_left")},
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
             "title": bare_title(shown.title) or None if shown else None,
-            "context": part("context", lambda: self._context(bound, shown, view), None),
-            "project": part("project", lambda: self._project(shown, view), None),
-            "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
-            "story": part("story", lambda: self._story(bound, shown, view), NO_STORY),
+            "context": part("context", lambda: self._context(bound, shown, view, sources), None),
+            "project": part("project", lambda: self._project(shown, view, sources), None),
+            "drafts": part("drafts", lambda: home.drafts(self.config, now, view, sources), nothing),
+            "story": part("story", lambda: self._story(bound, shown, view, sources), NO_STORY),
             "problems": problems,
         }
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
-               said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+               said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None,
+               sources: Sources | None = None) -> list[dict[str, Any]]:
         """The viewer's threads that are working, waiting, or idle for less
         than `idle_hours`, fullest first and those whose share isn't known
         last, by last write. Only sessions bound to a T3 Code thread on this
         machine. `said` is what the background refresh kept of T3 Code's
         word; nothing here asks T3 Code or the program. A row whose project
         can't be found has none, and the failure goes to `problems` once,
-        with a fixed sentence for an account."""
+        with a fixed sentence for an account. The caller names `kept` and
+        each word of `said` on `sources`."""
+        sources = sources or Sources()
         problems = [] if problems is None else problems
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
-        for bound in self._bound(view):
-            if not busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
+        for bound in self._bound(view, sources):
+            word, written = said(bound.thread), sources.file(bound.transcript)
+            if not busy(word) and not _written_since(bound.transcript, now - idle_for):
                 continue
-            record = self._record(bound)
+            record = self._record(bound, sources)
             last = sessions._timestamp(record.updated) if record else None
             if record is None or last is None:
                 continue
-            state, known = thread_state(said(bound.thread), last, now)
+            state, known = thread_state(word, last, now)
             if state == "idle" and now - last >= idle_for:
                 continue
-            rows.append(self._row(bound, record, view, said(bound.thread), state, known, int(kept["near_limit"]), problems))
+            if not busy(word):
+                sources.changes_at(last + idle_for)
+                if written:
+                    sources.changes_at(_time_of(written) + idle_for + _AFTER)
+            if not known:
+                sources.changes_at(last + WORKING_WRITE)
+            rows.append(self._row(bound, record, view, word, state, known, int(kept["near_limit"]), problems, sources))
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
         return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
 
     def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
-             known: bool, near_limit: int, problems: list[dict[str, str]]) -> dict[str, Any]:
+             known: bool, near_limit: int, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any]:
         try:
-            note = project_of(self.config, record.cwd, view) if record.cwd else None
+            note = self._project_note(record, view, sources) if record.cwd else None
         except Exception as exc:  # noqa: BLE001
             note = None
+            sources.part_failed()
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
         project = _project_row(note, view)
-        fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
+        fills = self._fills(bound, record, Shown(self.vault, view), near_limit, sources)
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
             "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
         }
 
-    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int) -> dict[str, Any]:
+    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, sources: Sources) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
         split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
         marked; the caller keeps it for one thread."""
-        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        provider, cache = self._cached(bound, record, sources)
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
         split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
@@ -517,10 +543,11 @@ class Threads:
             "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
         }
 
-    def question(self, thread: str, view: AccountView | None, said: T3Said | None) -> str | None:
+    def question(self, thread: str, view: AccountView | None, said: T3Said | None, sources: Sources | None = None) -> str | None:
         """The open question's text of the viewer's thread (`_question`)."""
-        bound = lookup(self.vault, thread, view)
-        return _question(self._record(bound), said) if bound else None
+        sources = sources or Sources()
+        bound = self._lookup(thread, view, sources)
+        return _question(self._record(bound, sources), said) if bound else None
 
     def to_watch(self, seconds: float, busy: set[str]) -> list[Bound]:
         """Every bound thread on this machine, of any account, whose
@@ -528,12 +555,38 @@ class Threads:
         since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
         return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
 
-    def _bound(self, view: AccountView | None) -> list[Bound]:
+    def _bound(self, view: AccountView | None, sources: Sources | None = None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound."""
-        folders = _folders(self.vault, view)
-        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
-        found = sorted((bound for record in records if (bound := _bound(record, folders, view))), key=lambda bound: bound.at)
-        return list({bound.transcript: bound for bound in found}.values())
+        sources = sources or Sources()
+        bindings = self.vault / dailynote.WORKDIR / FOLDER
+        folders = self._config_folders(view, sources)
+
+        def read() -> list[Bound]:
+            records = [dailynote.read_json(path) for path in bindings.glob("*.json")]
+            found = sorted((bound for record in records if (bound := _bound(record, folders[0], view))), key=lambda bound: bound.at)
+            return list({bound.transcript: bound for bound in found}.values())
+
+        return sources.parts.once("bound threads", (sources.folder(bindings), folders), read)
+
+    def _lookup(self, thread: str, view: AccountView | None, sources: Sources) -> Bound | None:
+        """`lookup`, with what it reads named on `sources`."""
+        self._config_folders(view, sources)
+        sources.file(_file(self.vault, thread, ".json"))
+        return lookup(self.vault, thread, view, sources.lock)
+
+    def _config_folders(self, view: AccountView | None, sources: Sources) -> tuple[dict[str, Path], tuple[str, ...]]:
+        """Every account's config folder, and where each one's sessions
+        really lie: a link can come to lead elsewhere."""
+        folders = _folders(self.vault, view, sources.lock)
+        places = [folder / "projects" for folder in (access.personal_config_dir(), *folders.values())]
+        return folders, sources.value(("sessions of", tuple(places)), lambda: tuple(map(os.path.realpath, places)))
+
+    def _project_note(self, record: sessions.Record, view: AccountView | None, sources: Sources) -> lint.Note | None:
+        """The note of the project the session works on (`project_of`)."""
+        if sources.scan:
+            manifest, cwd = sources.scan.setup.declared.manifest, record.cwd
+            sources.value(("repo of", cwd), lambda: projectnote.repo_of(manifest, cwd))
+        return project_of(self.config, record.cwd, view, sources.scan)
 
     def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
         """What fills the thread's context, asked of its program if it isn't
@@ -556,16 +609,38 @@ class Threads:
         provider = sessions.PROVIDERS[bound.provider]
         return KeptSession(bound, provider, record, sessions.kept_split(provider, record, bound.account, self._cache()))
 
-    def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
+    def context_settings(self, thread: str, view: AccountView | None, sources: Sources | None = None) -> dict[str, Any]:
         """`settings`: what the thread's account's `settings.json` says
         (`contextsettings.state`) with `live`, as changes reach each running
         thread from its next turn; None for a thread that isn't the viewer's
         account's, with `refused` when the account's settings can't be read."""
-        try:
+        sources = sources or Sources()
+        self._name_settings(thread, view, sources)
+
+        def read() -> dict[str, Any]:
             acct = self._own_account(thread, view)
             return {"settings": None if acct is None else {**contextsettings.state(acct), "live": True}}
+
+        try:
+            document = sources.parts.once("settings", sources.found(), read)
         except contextsettings.Refused as exc:
+            sources.part_failed()
             return {"settings": None, "refused": exc.reason}
+        sources.to_load = document["settings"] is not None
+        return document
+
+    def _name_settings(self, thread: str, view: AccountView | None, sources: Sources) -> None:
+        """What the settings of the thread's account are read from, beside
+        the vault's own files (`contextsettings.account` and `state`)."""
+        bound = self._lookup(thread, view, sources)
+        if bound is None or sources.scan is None:
+            return
+        for path in (denyrules.record_path(self.vault, bound.account), bound.config_dir / "settings.json"):
+            sources.file(path)
+        sources.folder(self.vault / contextsettings.CHANGES / bound.account)
+        with contextlib.suppress(ManifestError):
+            skills = sources.scan.setup.declared.manifest.bootstrap.skills_dir
+            sources.names(self.vault / (skills or "."))
 
     def change_setting(self, thread: str, kind: str, key: str, to: str, view: AccountView | None) -> dict[str, Any]:
         """Turn a server or skill of the thread's account to `to`; `change` is
@@ -634,11 +709,22 @@ class Threads:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
         return self.cache
 
-    def _record(self, bound: Bound | None) -> sessions.Record | None:
+    def _cached(self, bound: Bound, record: sessions.Record, sources: Sources) -> tuple[sessions.Provider, Path]:
+        """The session's program and the folder that keeps what it said, the
+        files there about this session named on `sources`."""
+        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        for what, key in (("limit", f"{bound.account}\n{record.model}"), ("window", record.model),
+                          ("split", f"{bound.account}\n{record.session}")):
+            sources.file(sessions._cache_file(cache, what, provider, key))
+        return provider, cache
+
+    def _record(self, bound: Bound | None, sources: Sources | None = None) -> sessions.Record | None:
         """None for a thread without a session, or on a program without an
         adapter. The session may have written nothing yet."""
         if bound is None or bound.provider not in sessions.PROVIDERS:
             return None
+        if sources:
+            sources.file(bound.transcript)
         with self._lock:
             reader = self._readers.pop(bound.transcript, None) or sessions.PROVIDERS[bound.provider].open(bound.transcript)
             self._readers[bound.transcript] = reader
@@ -646,7 +732,7 @@ class Threads:
                 del self._readers[oldest]
         return reader.read()
 
-    def _state(self, bound: Bound | None, record: sessions.Record | None) -> str:
+    def _state(self, bound: Bound | None, record: sessions.Record | None, sources: Sources) -> str:
         """`waiting`: the session has just started and wrote nothing yet.
         `unreadable`: its transcript is gone or holds nothing readable."""
         if bound is None or record is None:
@@ -654,10 +740,12 @@ class Threads:
         if record.started:
             return "ok"
         started = sessions._timestamp(bound.at)
-        young = started is not None and dt.datetime.now(dt.timezone.utc) - started < JUST_STARTED
-        return "waiting" if young else "unreadable"
+        if started is None or sources.now - started >= JUST_STARTED:
+            return "unreadable"
+        sources.changes_at(started + JUST_STARTED)
+        return "waiting"
 
-    def _context(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
+    def _context(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any] | None:
         """How full the context is and, item by item, what fills it, as
         `view` may see it (`Shown`). Every list of items is `items` with
         `more`, how many were cut beyond `ITEMS_KEPT`; `top` is the
@@ -667,7 +755,7 @@ class Threads:
         compaction here, its own account's thread in T3 Code."""
         if bound is None or record is None:
             return None
-        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        provider, cache = self._cached(bound, record, sources)
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, bound.account, cache)
         shown = Shown(self.vault, view)
@@ -688,10 +776,11 @@ class Threads:
             "never_used": _listed([_switchable(shown.item(item)) if item["kind"] == "server" else shown.item(item)
                                    for item in sessions.never_used(record, split)]),
             "top": _top(setup, messages, notes),
-            "compact": bound.account == (view.account if view else access.PERSONAL) and _t3(bound.thread) is not None,
+            "compact": bound.account == (view.account if view else access.PERSONAL)
+            and sources.value(("t3 command", bound.thread), lambda: _t3(bound.thread)) is not None,
         }
 
-    def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
+    def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any]:
         """The session's events and the setting changes made from this
         thread's page, newest first, and apart from them its commands. What
         has no time is left out."""
@@ -702,24 +791,25 @@ class Threads:
         def when(event: dict[str, Any]) -> dt.datetime:
             return sessions._timestamp(event["at"]) or never
 
-        found = [*sessions.story(record, self.vault, view, self._projects_root()), *setting_events(self.vault, bound)]
+        sources.folder(self.vault / contextsettings.CHANGES / bound.account)
+        found = [*sessions.story(record, self.vault, view, self._projects_root(sources)), *setting_events(self.vault, bound)]
         dated = sorted((event for event in found if when(event) > never), key=when)
         commands = [event for event in dated if event["kind"] == "command"]
         told = [event for event in dated if event["kind"] != "command"]
         return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
                 "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
 
-    def _projects_root(self) -> str:
-        interface = Vault.of(self.config).interface
+    def _projects_root(self, sources: Sources | None = None) -> str:
+        interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
         return interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
 
-    def _project(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
-        note = project_of(self.config, record.cwd, view) if record else None
+    def _project(self, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any] | None:
+        note = self._project_note(record, view, sources) if record else None
         if note is None:
             return None
         return {
             "name": Path(note.rel).stem, "note": home.note_link(self.vault, note.rel), "state": _first_paragraph(note),
-            "objectives": objectives.read(self.vault, note.rel, view), "decision": _last_decision(note),
+            "objectives": objectives.read(self.vault, note.rel, view, sources.scan), "decision": _last_decision(note),
         }
 
     def _reason(self, exc: Exception, view: AccountView | None) -> str:

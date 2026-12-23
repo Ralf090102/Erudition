@@ -87,12 +87,25 @@ class Setup:
 @dataclass
 class Scan(lint.VaultScan):
     """`data`: each note's bytes. `setup` stays the same while only notes
-    change. `version` is another number for every state of the vault."""
+    change. `version` is another number for every state of the vault. `made`
+    is what `each` made for the versions of the notes, over all the scans."""
 
     data: dict[str, bytes]
     setup: Setup
     version: int
+    made: dict[str, dict[str, tuple[lint.Note, Any]]]
     derived: Derived = field(default_factory=Derived)
+
+    def each(self, name: str, make: Callable[[lint.Note], T]) -> dict[str, T]:
+        """What `make` gives for each note, made once for a version of it."""
+        def all_made() -> dict[str, T]:
+            before = self.made.get(name, {})
+            now = {rel: kept if (kept := before.get(rel)) and kept[0] is note else (note, make(note))
+                   for rel, note in self.notes.items()}
+            self.made[name] = now
+            return {rel: made for rel, (_, made) in now.items()}
+
+        return self.derived.once(("each", name), None, all_made)
 
     def text(self, rel: str) -> str:
         """The note as `dailynote.read` gives it: OSError when it isn't there
@@ -155,7 +168,7 @@ class Kept:
             resolver=before.resolver if before and files.keys() == before.files.keys() else lint.Resolver(files),
             data={rel: one.data for rel, one in read.items()},
             setup=before.setup if before and same_setup else Setup(Vault(self.vault, self.manifest_path)),
-            version=before.version + 1 if before else 1)
+            version=before.version + 1 if before else 1, made=before.made if before else {})
 
     def _note(self, rel: str, full: str, stamp: Stamp) -> _Read | None:
         """The note of now, opened only when its stamp changed; None when it
