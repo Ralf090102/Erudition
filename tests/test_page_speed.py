@@ -22,7 +22,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import changes, inputsread, lint, project, sessions, ui, vaultscan
+from erudition import changes, inputsread, project, sessions, ui, vaultscan
 from test_page_data import Page
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "page_speed.py"
@@ -33,8 +33,8 @@ _spec.loader.exec_module(page_speed)
 
 BAKERY = "01-Projects/Bakery/Bakery.md"
 REFERENCE_PASS, REFERENCE_WALK = 0.09, 0.006
-"""`pace.a_pass()`, and a bare walk of such a vault, on the Mac whose times
-the targets are."""
+"""`pace.a_pass()`, and a bare walk of such a vault as the page's server goes
+through it, on the Mac whose times the targets are."""
 OLD_DECISIONS = "".join(f"- 2025-{1 + n // 28:02}-{1 + n % 28:02}: {'the old way of it, told at length; ' * 14}number {n}.\n" for n in range(120))
 CLI = ("import sys\nfrom erudition import launch\nlaunch.launch_server = lambda vault: None\n"
        "from erudition import cli\nsys.exit(cli.main(sys.argv[1:]))\n")
@@ -85,8 +85,12 @@ def server(built) -> Iterator[ui.Server]:
 
 def slower() -> float:
     """How many times as long as that Mac this machine takes, by what is
-    slower here: its processor or its file system."""
-    walk = pace.seconds(lambda: lint.file_mtimes(Path(os.environ["ERUDITION_VAULT_PATH"])))
+    slower here: its processor or its file system. The walk is the server's
+    own: `lint`'s asks each file, which takes Python 3.11 on Windows so long
+    that a limit held to it let pass a page that reads every note again."""
+    vault, looks = Path(os.environ["ERUDITION_VAULT_PATH"]), vaultscan._Files()
+    looks.look()
+    walk = pace.seconds(lambda: vaultscan._Walk(vault, looks.look()))
     return max(pace.a_pass() / REFERENCE_PASS, walk / REFERENCE_WALK)
 
 
