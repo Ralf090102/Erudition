@@ -704,12 +704,17 @@ def test_only_the_goodbye_made_here_for_a_living_login_is_taken(start_as, vault)
 
 
 def test_a_closing_tab_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
-    """Another account's session began in its thread while no server ran."""
+    """Another account's session began in its thread while no server ran, and
+    the server starts while nobody can tell whose thread that is."""
     server = start_as("").login()
     beside, theirs = tab(server, vault, "personal", "t-1"), tab(server, vault, "acme")
+    lock = (vault / access.LOCK_PATH).read_bytes()
     quits(server, vault)
     session_starts(tmp_path, vault, ".claude-acme", "t-1")
+    ui_world.break_lock(vault)
     again = start_as("").ready()
+    assert leaves(again, beside.key, "/api/capture", CAPTURED)[0] == 503
+    (vault / access.LOCK_PATH).write_bytes(lock)
     assert leaves(again, beside.key, "/api/capture", CAPTURED)[1]["reason"] == "login"
     approved_without_acme(vault)
     assert leaves(again, theirs.key, "/api/capture", CAPTURED)[1]["reason"] == "access"

@@ -767,7 +767,7 @@ def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault,
     ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
     started: list[Path] = []
     monkeypatch.setattr(ui.launch, "launch_server", started.append)
-    monkeypatch.setattr(ui.Limits, "link_wait", 0.1)
+    monkeypatch.setattr(ui, "Limits", functools.partial(ui.Limits, link_wait=0.1))
     assert ui.thread_is_open(vault, "acme", "t-1") is False and started == []
     ui.LoginFile(vault / ".erudition/ui-logins.json").write({"a" * 64: ui.KeptLogin(ui.Login("acme", "t-1"), time.time() + 60, 21650)})
     assert ui.thread_is_open(vault, "acme", "t-1") is False and started == [vault], "for a live one it does"
