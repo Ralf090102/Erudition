@@ -56,7 +56,7 @@ def session(tmp: Path, folder: str, n: int) -> Path:
 @pytest.fixture
 def built(tmp_path, monkeypatch) -> Path:
     """`page_world`'s vault with 960 more notes, forty projects and 120 old
-    decisions of the Bakery, 57 KB of them. Its sessions were in the repo's
+    decisions of the Bakery, 62 KB of them. Its sessions were in the repo's
     folder and in worktrees that are gone."""
     vault = page_world.build(tmp_path, monkeypatch)
     assert "pytest-of" in str(Path.home())
