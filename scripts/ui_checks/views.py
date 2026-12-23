@@ -72,7 +72,7 @@ def check_a_note_reads_well(site: Callable[..., Site]) -> None:
     assert not page.locator("details").first.evaluate("el => el.open")
     assert page.locator(".task input:checked").count() == 1 and page.locator(".note input:enabled").count() == 0
     assert page.get_by_role("link", name="https://example.com/oven").get_attribute("rel") == "noopener noreferrer"
-    assert page.locator("#linked a").all_inner_texts() == ["Bakery"]
+    assert inner_texts(page.locator("#linked a")) == ["Bakery"]
     page.evaluate("scrollTo(0, document.body.scrollHeight)")
     page.wait_for_timeout(100)
     top = page.evaluate("scrollY")
@@ -125,7 +125,7 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     page.keyboard.type("oven")
     page.locator(".hit").first.wait_for()
     assert page.url.endswith("#/search/oven") and page.evaluate("document.activeElement.id") == "q"
-    names = page.locator(".hit a").all_inner_texts()
+    names = inner_texts(page.locator(".hit a"))
     assert names[0] == "Oven" and "Deploying the shop" in names and page.locator(".hit mark").first.inner_text().lower() == "oven", names
     assert "Old oven" not in names
     page.get_by_label("Include archive").check()
@@ -200,7 +200,7 @@ def check_memories_are_corrected_and_deleted(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
     page = s.beside(SHOP, at="#/memories")
-    assert page.locator(".card:not(#new) h2").all_inner_texts()[0] == "In your notes"
+    assert inner_texts(page.locator(".card:not(#new) h2"))[0] == "In your notes"
     only, text = page.get_by_label("Show only memories with this text"), page.get_by_label("The text of Garden tools")
     only.press_sequentially("shed")
     assert page.locator(".memory").count() == 1 and only.input_value() == "shed"
@@ -509,7 +509,7 @@ def check_a_long_note_has_a_contents_list(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP, at=f"#/note/{READING}")
     contents = page.get_by_role("navigation", name="Contents")
     contents.wait_for()
-    names = contents.get_by_role("link").all_inner_texts()
+    names = inner_texts(contents.get_by_role("link"))
     assert names[:3] == ["Part 1", "Notes on part 1", "Part 2"] and names[-2:] == ["Times", "The end"], names
     contents.get_by_role("link", name="Part 3", exact=True).click()
     page.wait_for_timeout(200)
@@ -570,7 +570,7 @@ def check_no_snippet_shows_a_backtick_or_ends_inside_a_word(site: Callable[..., 
     source = reading_text()
     page = s.beside(SHOP, at=f"#/search/{FAR}")
     page.locator(".hit").first.wait_for()
-    snippets = page.locator(".hit .snippet").all_inner_texts()
+    snippets = inner_texts(page.locator(".hit .snippet"))
     assert snippets and not any("`" in text or "|" in text or "**" in text for text in snippets), snippets
     words = set(re.findall(r"\w+", source))
     for text in snippets:
@@ -625,7 +625,7 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     new = page.locator("#new")
     new.locator("li").first.wait_for()
     assert squeeze(new.locator("h2").text_content()) == "New in the last 7 days", new.locator("h2").text_content()
-    rows = [squeeze(text).lower() for text in new.locator("li").all_inner_texts()]
+    rows = [squeeze(text).lower() for text in inner_texts(new.locator("li"))]
     assert len(rows) == 4 and rows[0].startswith("decision") and "prices in one table." in rows[0] and "bakery" in rows[0], rows
     assert new.get_by_role("link", name="prices in one table.").get_attribute("href") == f"#/project/{BAKERY}"
     page.locator("#rail .places a", has_text="4 new").wait_for()
@@ -690,7 +690,7 @@ def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[...
     page.locator("#new").wait_for(state="detached")
     come_back(page)
     page.wait_for_timeout(500)
-    assert page.locator("#new li", has_text="Day only").count() == 0, page.locator("#new").all_inner_texts()
+    assert page.locator("#new li", has_text="Day only").count() == 0, inner_texts(page.locator("#new"))
 
 
 def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_new(site: Callable[..., Site]) -> None:
@@ -725,7 +725,7 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
     answers(s.context, "/api/memories", lambda said: said.update(new={"items": items, "total": 3}))
     page = s.beside(SHOP, at="#/memories")
     page.locator("#new li").first.wait_for()
-    titles = page.locator("#new li .title").all_inner_texts()
+    titles = inner_texts(page.locator("#new li .title"))
     assert titles == ["Newest", "Middle", "Oldest"], titles
     page.get_by_role("link", name="Middle").click()
     soon(page, lambda: "open=m1" in page.url)
@@ -747,10 +747,10 @@ def check_memories_group_by_project(site: Callable[..., Site]) -> None:
     answers(s.context, "/api/memories", change)
     page = s.beside(SHOP, at="#/memories")
     page.locator(".memory").first.wait_for()
-    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    places = [squeeze(text) for text in inner_texts(page.locator("#app section.card > h2"))]
     assert [place.split(" ")[0] for place in places] == ["Bakery", "code-loose"], places
     assert page.locator("section.card", has=page.locator("h2", has_text="Bakery")).locator(".memory").count() == 2
-    copies = [squeeze(text) for text in page.locator(".memory summary", has_text="Prices").all_inner_texts()]
+    copies = [squeeze(text) for text in inner_texts(page.locator(".memory summary", has_text="Prices"))]
     assert sorted("also in Bakery" in text for text in copies) == [False, True], copies
     assert any("also in code-loose" in text for text in copies), copies
     s.context.unroute_all(behavior="ignoreErrors")
@@ -774,9 +774,9 @@ def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., S
     page.locator(".memory").first.wait_for()
     assert memory(page, "Feedback no trailers").count() == 1 and page.get_by_text("feedback_no_trailers").count() == 0
     assert memory(page, "follow-up-plan").count() == 1, "a hyphenated name stays as written"
-    copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
+    copies = [squeeze(text) for text in inner_texts(memory(page, copied[0]).locator("summary"))]
     assert len(copies) == 2 and all("also in" in text for text in copies), copies
-    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    places = [squeeze(text) for text in inner_texts(page.locator("#app section.card > h2"))]
     assert "code-garden" in places and not [place for place in places if place.startswith("-")], places
     assert any("also in code-elsewhere" in text for text in copies), copies
     s.context.unroute_all(behavior="ignoreErrors")
@@ -1092,7 +1092,7 @@ def check_a_project_notes_objectives_are_read_in_a_peek(site: Callable[..., Site
     page.locator("#story li", has_text="Read Bakery").first.get_by_role("link", name="Bakery").first.click()
     peek = peek_of(page)
     peek.get_by_text("Holiday menu page").wait_for()
-    assert peek.locator("input").count() == 0 and peek.get_by_role("button").all_inner_texts() == ["\u2715"], peek.inner_html()
+    assert peek.locator("input").count() == 0 and inner_texts(peek.get_by_role("button")) == ["\u2715"], peek.inner_html()
     struck = peek.locator("li div").evaluate_all("all => all.map(el => [el.textContent, getComputedStyle(el).textDecorationLine])")
     assert [squeeze(words) for words, line in struck if line == "line-through"] == ["Done: Order form \u2705 2026-03-10"], struck
     assert "Flour" in [squeeze(words) for words, _ in struck]
@@ -1119,7 +1119,7 @@ def check_a_short_bullet_and_a_later_number_are_drawn_whole(site: Callable[..., 
     page.locator("#story li", has_text="Read Bakery").first.get_by_role("link", name="Bakery").first.click()
     for text in (peek_of(page), page.locator("#app .note")):
         text.get_by_text("Print it").first.wait_for()
-        drawn = [squeeze(item) for item in text.locator("li").all_inner_texts()]
+        drawn = [squeeze(item) for item in inner_texts(text.locator("li"))]
         for item in ("plan the menu", "pi", "p and q", "Ship the menu", "Print it"):
             assert drawn.count(item) == 2, (item, drawn)
         assert text.locator("ol").evaluate_all("all => all.map(el => el.start)") == [3, 3], text.inner_html()
@@ -1214,7 +1214,7 @@ def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> No
     page.route("**/api/note", asked.append)
     page.locator(".hit a", has_text="Oven").first.click()
     peek.get_by_text("Loading").wait_for()
-    assert page.get_by_role("dialog", name="Oven").count() == 1 and peek.get_by_role("link").all_inner_texts() == ["Open note"]
+    assert page.get_by_role("dialog", name="Oven").count() == 1 and inner_texts(peek.get_by_role("link")) == ["Open note"]
     asked.pop().fulfill(status=500, json={"error": "The disk is full."})
     peek.get_by_text("This note couldn't be loaded.").wait_for()
     again = peek.get_by_role("button", name="Try again")
@@ -1225,7 +1225,7 @@ def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> No
         route.continue_()
     peek.get_by_text("It stays hot for an hour.").wait_for()
     page.wait_for_timeout(200)
-    assert peek.locator(".peek-head").get_by_role("link").all_inner_texts() == ["Open note", "Open in Obsidian"]
+    assert inner_texts(peek.locator(".peek-head").get_by_role("link")) == ["Open note", "Open in Obsidian"]
     assert page.evaluate("document.activeElement.id") == "peek", "the focus went with the button"
     page.keyboard.press("Escape")
     page.locator(".hit a", has_text="Oven").first.click()

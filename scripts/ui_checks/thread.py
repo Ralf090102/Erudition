@@ -93,7 +93,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".change").wait_for()
-    rows = [squeeze(text) for text in page.locator("#story .story > li").all_inner_texts()]
+    rows = [squeeze(text) for text in inner_texts(page.locator("#story .story > li"))]
     for row, words in zip(rows, ("Bakery Logged: Fixed the order form → Live", "Read Bakery", "Changed Oven", "Compacted From 100% to 14%",
                                  "Read 4 notes", "The thread started"), strict=True):
         assert row.split(" ", 1)[1].startswith(words), rows
@@ -102,7 +102,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     change.get_by_role("button", name="Show all 2 changes").click()
     assert change.locator("ins").count() == 2
     page.locator("summary", has_text="Read 4 notes").click()
-    assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
+    assert inner_texts(page.locator("#story details a")) == ["Beds", "Garden", "Oven", "Bakery"]
     many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
             for i in range(70)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True, "commands": [], "commands_more": 0}))
@@ -130,16 +130,16 @@ def check_the_storys_commands(site: Callable[..., Site], shots: Path) -> None:
     rows = page.locator("#story .story > li")
 
     def told() -> list[str]:
-        return [squeeze(text).split(" ", 1)[1] for text in rows.all_inner_texts()]
+        return [squeeze(text).split(" ", 1)[1] for text in inner_texts(rows)]
 
     toggle.wait_for(timeout=8_000)
     closed = told()
     assert closed[0].startswith("Read 2 notes") and not [row for row in closed if "make" in row or "open.sh" in row], closed
     toggle.click()
     assert told() == ["./open.sh --now failed", "Read Oven", "make build…", "Read Bakery", *closed[1:]], told()
-    times = page.locator("#story .story > li > .at").all_inner_texts()
+    times = inner_texts(page.locator("#story .story > li > .at"))
     assert times == sorted(times, reverse=True), times
-    assert rows.locator("code").all_inner_texts() == ["./open.sh --now", "make build…"]
+    assert inner_texts(rows.locator("code")) == ["./open.sh --now", "make build…"]
     colour = "el => getComputedStyle(el).color"
     assert rows.get_by_text("failed", exact=True).evaluate(colour) == rows.locator(".at").first.evaluate(colour)
     for scheme in ("light", "dark"):
@@ -175,20 +175,20 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
     answers(page, "/api/thread", lambda said: said.update(story=story))
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     rows, codes = page.locator("#story .story > li"), page.locator("#story code")
-    shown = rows.all_inner_texts()
+    shown = inner_texts(rows)
     page.get_by_role("button", name="Show commands").click()
-    assert [row for row in rows.all_inner_texts() if "make" not in row] == shown and len(shown) == 30
-    assert codes.all_inner_texts() == ["make newest", "make near"] and page.get_by_text("earlier commands").count() == 0
+    assert [row for row in inner_texts(rows) if "make" not in row] == shown and len(shown) == 30
+    assert inner_texts(codes) == ["make newest", "make near"] and page.get_by_text("earlier commands").count() == 0
     page.get_by_role("button", name="Show more").click()
-    assert codes.all_inner_texts() == ["make newest", "make near", "make older"]
+    assert inner_texts(codes) == ["make newest", "make near", "make older"]
     page.get_by_role("button", name="Show more").click()
-    assert codes.all_inner_texts() == [one["said"] for one in ran] and rows.count() == 74
+    assert inner_texts(codes) == [one["said"] for one in ran] and rows.count() == 74
     assert page.locator("#story > *").last.inner_text() == "50 earlier commands"
     page.get_by_role("button", name="Hide commands").click()
     assert page.get_by_text("earlier commands").count() == 0 and rows.count() == 70
     page.get_by_role("button", name="Show commands").click()
     story.update(events=[], commands=ran[:1], commands_more=0)
-    soon(page, lambda: codes.all_inner_texts() == ["make newest"] and rows.count() == 1)
+    soon(page, lambda: inner_texts(codes) == ["make newest"] and rows.count() == 1)
     page.get_by_role("button", name="Hide commands").click()
     assert rows.count() == 0 and page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
 
@@ -211,7 +211,7 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".objective").first.wait_for()
-    assert page.locator(".objective label:visible").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour"]
+    assert inner_texts(page.locator(".objective label:visible")) == ["Holiday menu page", "Ask for prices", "Flour"]
     objective(page, "Holiday menu").get_by_role("checkbox").check()
     page.locator(".toast", has_text="Ticked.").wait_for()
     assert f"- [x] Holiday menu page ✅ {ui_world.NOW.date().isoformat()}" in note_of(s)
@@ -221,7 +221,7 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     title(page, "Bakery")
     assert page.url.endswith(f"#/project/{BAKERY}"), page.url
     objective(page, "Order form").wait_for()
-    assert page.locator(".objective label").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
+    assert inner_texts(page.locator(".objective label")) == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
     assert page.get_by_role("heading", name="Objectives").count() == 1 and page.get_by_text("Holiday menu page").count() == 1
     objective(page, "Order form").get_by_role("checkbox").uncheck()
     page.get_by_text("Unticked.").wait_for()
@@ -530,7 +530,7 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "groups": groups}
     answers(page, "/api/thread", lambda said: said["context"].update(now))
     soon(page, lambda: page.locator(".thread-panel .numeral").inner_text() == "100%")
-    shares = [int(text.rstrip("%")) for text in page.locator(".thread-panel .legend-row .share").all_inner_texts()]
+    shares = [int(text.rstrip("%")) for text in inner_texts(page.locator(".thread-panel .legend-row .share"))]
     free = page.locator("#fills .free .line")
     assert sum(shares) in (99, 100, 101) and free.get_attribute("data-tokens") == "0" and "0%" in free.inner_text(), shares
     now.update(limit=None, share=None, tokens=370_000)
@@ -555,7 +555,7 @@ def check_the_legend_and_the_list_give_each_group_one_share(site: Callable[..., 
     free = page.locator("#fills .groups > li.free > .line")
     assert free.get_attribute("data-tokens") == str(167_000 - 56_500) and free.locator(".share").inner_text() == "66%"
     assert free.locator(".swatch").count() == 0
-    labels = [squeeze(text) for text in page.locator("#fills .groups > li[data-group] > .line .name").all_inner_texts()]
+    labels = [squeeze(text) for text in inner_texts(page.locator("#fills .groups > li[data-group] > .line .name"))]
     assert set(labels) == {"Conversation", "Tool results", "Connected servers", "Memory and notes", "System"}, labels
 
 
@@ -776,7 +776,7 @@ def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> 
         page = s.beside(GARDEN)
         page.locator(KNOWN).wait_for(timeout=12_000)
         page.locator("#fills .free").wait_for(timeout=12_000)
-        shown = page.locator("#fills .groups > li > .line .twisty[aria-expanded=true] .name").all_inner_texts()
+        shown = inner_texts(page.locator("#fills .groups > li > .line .twisty[aria-expanded=true] .name"))
         assert shown == opened, (said, shown)
         if opened:
             opens(page, opened[0])
@@ -1352,12 +1352,12 @@ def told_rows(page: Page, turn: int = 0) -> list[tuple[str, str]]:
     came in, and what stands under it."""
     named = """line => [line.querySelector('.name').title || line.querySelector('.name').textContent, line.querySelector('.times')?.textContent]
         .filter(Boolean).join(' ')"""
-    return [(item.locator(":scope > .line").evaluate(named), squeeze(" ".join(item.locator(":scope > .why").all_inner_texts())))
+    return [(item.locator(":scope > .line").evaluate(named), squeeze(" ".join(inner_texts(item.locator(":scope > .why")))))
             for item in page.locator(".how .turn").nth(turn).locator(":scope > .tree > li").all()]
 
 
 def turn_heads(page: Page) -> list[str]:
-    return [squeeze(text) for text in page.locator(".how .turn > .line").all_inner_texts()]
+    return [squeeze(text) for text in inner_texts(page.locator(".how .turn > .line"))]
 
 
 def opened(page: Page, name: str) -> None:
@@ -1397,7 +1397,7 @@ def check_how_it_got_here(site: Callable[..., Site]) -> None:
         assert sum(parts) == int(turn.locator(":scope > .line").get_attribute("data-tokens") or 0) > 0, parts
     page.locator(".how .twisty", has_text="grep").click()
     files = page.locator(".how li", has=page.locator(".twisty", has_text="grep")).last.locator(":scope > .tree .name")
-    assert [Path(name).name for name in files.all_inner_texts()] == ["menu.py", "form.py", "cakes.py"], files.all_inner_texts()
+    assert [Path(name).name for name in inner_texts(files)] == ["menu.py", "form.py", "cakes.py"], inner_texts(files)
     opened(page, "And the photos")
     assert told(0) == [] and told(1) == FIRST, "a turn a person folded stays folded"
     said = squeeze(page.locator(".how .key").inner_text())

@@ -178,6 +178,18 @@ def squeeze(text: object) -> str:
     return " ".join(str(text).split())
 
 
+def inner_texts(rows: Locator) -> list[str]:
+    """The text of each of `rows` as the page draws it. Playwright finds the
+    elements first and reads them after: one the page replaced in between
+    gives its text without the spaces between its parts, so they are then
+    found again."""
+    for _ in range(50):
+        read = rows.evaluate_all("found => found.every(el => el.isConnected) ? found.map(el => el.innerText) : null")
+        if read is not None:
+            return read
+    raise AssertionError(f"the page never stopped replacing {rows}")
+
+
 def says(site: Site, panel: str, *wanted: object) -> None:
     text = squeeze(site.page.locator(f"#{panel}").text_content())
     for want in wanted:
@@ -545,7 +557,7 @@ def filled_in(site: Callable[..., Site], scheme: str = "light", before: Callable
 
 def rows(page: Page, within: str = "#fills .groups") -> list[str]:
     """The names on one level of the list, in order."""
-    return page.locator(f"{within} > li > .line .name").all_inner_texts()
+    return inner_texts(page.locator(f"{within} > li > .line .name"))
 
 
 def opens(page: Page, name: str) -> None:
@@ -610,7 +622,7 @@ def server_off_and_on(s: Site, page: Page, shots: Path, scheme: str) -> None:
     weather = switch(page, "weather")
     assert checked(weather)
     tidy = control(page, "tidy, skill")
-    assert tidy.get_by_role("button").all_inner_texts() == ["On", "Name only", "Off"] and pressed(tidy) == ["On"]
+    assert inner_texts(tidy.get_by_role("button")) == ["On", "Name only", "Off"] and pressed(tidy) == ["On"]
     weather.click()
     said = toast(page, f"Off {LIVE}")
     assert not checked(weather)

@@ -60,7 +60,7 @@ def check_the_look_changes_at_once_and_is_kept(site: Callable[..., Site]) -> Non
     body = "getComputedStyle(document.body).backgroundColor"
     dusk = themes.theme_from("vault/Dusky", json.loads(DUSKY))
     theme = page.get_by_label("Theme", exact=True)
-    assert theme.locator("option").all_inner_texts() == ["Ridge", "Dusky"], theme.locator("option").all_inner_texts()
+    assert inner_texts(theme.locator("option")) == ["Ridge", "Dusky"], inner_texts(theme.locator("option"))
     with page.expect_response("**/api/settings"):
         theme.select_option(label="Dusky")
     until(lambda: page.evaluate(body) == rgb(themes.palette(dusk, "light")["canvas"]))
@@ -149,9 +149,9 @@ def check_a_broken_theme_file_is_named_and_the_page_goes_on(site: Callable[..., 
 
     s = site(broken, page_world)
     theme = appearance_tab(s).get_by_label("Theme", exact=True)
-    assert theme.locator("option:not([disabled])").all_inner_texts() == ["Ridge", "Mine"]
+    assert inner_texts(theme.locator("option:not([disabled])")) == ["Ridge", "Mine"]
     half = theme.locator("option[disabled]")
-    assert half.all_inner_texts() == ["Half (can't be used)"], half.all_inner_texts()
+    assert inner_texts(half) == ["Half (can't be used)"], inner_texts(half)
     s.page.locator("#set-theme").get_by_text("Half.json can't be used: isn't JSON (line 1).").wait_for()
     assert half.is_disabled()
     try:
@@ -197,7 +197,7 @@ def check_each_settings_tab_has_its_own_address(site: Callable[..., Site]) -> No
     s = site(shop, page_world)
     page = s.page
     go(page, "#/settings")
-    assert settings_tabs(page).get_by_role("link").all_inner_texts() == list(TABS.values())
+    assert inner_texts(settings_tabs(page).get_by_role("link")) == list(TABS.values())
     assert current_tab(page) == "Appearance"
     for slug, name in TABS.items():
         settings_tabs(page).get_by_role("link", name=name, exact=True).click()

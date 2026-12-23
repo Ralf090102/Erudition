@@ -1209,7 +1209,7 @@ def check_the_inputs_show_what_the_sessions_read(site: Callable[..., Site]) -> N
     assert [row.lower() for row in said(inputs_of(page).locator(".undeclared li"))] == ["docs/ovens.md in 4 sessions ≈2k tokens"]
     inputs_of(page).get_by_text(CLOSING, exact=True).wait_for()
     links = inputs_of(page).get_by_role("link")
-    assert links.all_inner_texts() == ["the oven"]
+    assert inner_texts(links) == ["the oven"]
     peeks(page, links.first, "Oven", "how the oven behaves in winter")
 
 
