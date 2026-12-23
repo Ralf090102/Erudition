@@ -10,7 +10,7 @@ Run 2026-12-23 in a personal-account thread, which reported "ok", counts and ver
 |---|---|
 | The declared-inputs text in the vault's note interface, with a row for L16; the proposal deleted | ok. Two other notes still link to the proposal, and lint's L7 now names both. The interface's rule table never had rows for L14 and L15; left as it is |
 | The pin set to 0.20.0, committed and pushed | ok |
-| `erudition upgrade` | 0.19.0 → 0.20.0. Exit 1, "installed, but a doctor failed": the new prompt hook wasn't registered yet, which the next step does, as the README says |
+| `erudition upgrade` | 0.19.0 → 0.20.0. Exit 1, "installed, but a doctor failed": the work account lacked the new prompt hook, which the next step adds. The README said doctor only warns until then; it says now that a work account's fails |
 | `erudition bootstrap --yes`, and `--scope` for the one work account | ok; both accounts' settings hold `erudition hook prompt` under `UserPromptSubmit` |
 | `erudition doctor` for each | exit 0 for both. The work account keeps the two warnings it had under 0.19.0, `vault_hooks` and `identity` |
 | `erudition lint`, L16 on the three notes with inputs | none. Lint as a whole exits 1 for one L3 finding (a note's size) that has nothing to do with this version |
@@ -81,4 +81,8 @@ The script and its scheduled task are deleted.
 
 ## What the smoke run found
 
-Nothing in 0.20.0. One fault in the page's own checks, seen when they ran in five parts at once: Playwright's `all_inner_texts` finds the rows and then reads them, and a row the page replaced in between gives its text without spaces ("08:16BakeryLogged:"). On a page that redraws without a pause 53 of 300 readings were wrong. The checks now read rows only while all of them are on the page (0 of 300), and the whole set passes on the released code: 317 checks, 0 failed.
+No fault in 0.20.0's code. One sentence of its README was wrong (step 1, the upgrade). And one fault in the page's own checks, seen when they ran in five parts at once: Playwright's `all_inner_texts` finds the rows and then reads them, and a row the page replaced in between gives its text without spaces ("08:16BakeryLogged:"). On a page that redraws without a pause 53 of 300 readings were wrong. The checks now read rows only while all of them are on the page (0 of 300), and the whole set passes on the released code: 317 checks, 0 failed.
+
+## The look in two weeks
+
+An objective in the project's note, dated 2027-01-06, names what to measure (the table in step 2, and the 20% of D11); one dated 2026-12-30 is the week's look before more notes declare inputs (D12).

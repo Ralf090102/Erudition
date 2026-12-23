@@ -87,7 +87,7 @@ erudition upgrade
 - `erudition --version` prints the installed version.
 - An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; `erudition doctor` says when one is missing.
 
-**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt. Until it is done, `erudition doctor` warns and a work account's sessions say so when they start; everything else works as before.
+**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt. Until it is done, `erudition doctor` warns for the personal account and fails for a work account, whose sessions also say so when they start. On macOS and Linux an `erudition upgrade` with a work account therefore ends with `❌ upgrade: 0.20.0 installed, but a doctor failed`: the install is good, and `bootstrap` settles it. Everything else works as before.
 
 **Coming from 0.17:** nothing else to run. The page changed; see [what changed for you](#coming-from-017).
 
