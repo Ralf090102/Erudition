@@ -38,7 +38,7 @@ import sys
 import time
 import traceback
 from collections.abc import Callable, Iterator, Sequence
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +81,15 @@ def ends_in_order() -> Iterator[None]:
     finally:
         for one, was in before.items():
             signal.signal(one, was)
+
+
+def to_its_end(step: Callable[[], object]) -> None:
+    """A step on the way out: done again when the first signal cut it short."""
+    try:
+        step()
+    except Ended:
+        step()
+        raise
 
 
 def erudition_says(program: Sequence[str], asked: str) -> str:
@@ -143,8 +152,10 @@ class Page:
         return [topic for topic, tag in tags.items() if now[topic] != tag]
 
     def sign_out(self) -> None:
-        if self.key:
-            self.ask("/api/bye", {"page": self.id, "thread": None, "sign_out": True}, SIGNED_OUT_WITHIN)
+        """A server that doesn't answer keeps nobody waiting."""
+        with contextlib.suppress(CantMeasure):
+            if self.key:
+                self.ask("/api/bye", {"page": self.id, "thread": None, "sign_out": True}, SIGNED_OUT_WITHIN)
 
 
 class Speed:
@@ -253,7 +264,7 @@ class Speed:
                 raise CantMeasure("the server doesn't read the vault that --built names")
             yield lambda: one_line_more(note)
         finally:
-            put_back(note, whole)
+            to_its_end(partial(put_back, note, whole))
 
 
 def one_line_more(note: Path) -> None:
@@ -313,8 +324,7 @@ def measured(args: argparse.Namespace, program: Sequence[str], clock: Callable[[
             met.append(is_met is not False)
             print(f"{'' if is_met is None else 'met' if is_met else 'missed':<7} {said}", flush=True)
     finally:
-        with contextlib.suppress(CantMeasure):
-            page.sign_out()
+        to_its_end(page.sign_out)
     return met
 
 
