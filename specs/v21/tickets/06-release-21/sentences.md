@@ -42,9 +42,45 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - Whoever judges a repo by its origin asks `denyrules.origin_of`, never git directly.
 - A work account's MCP server takes its config from `from_machine`; only the personal account's reads the working folder.
 
-## 28 guard-reader (only when it ships in this release; its builder returns the final words)
+## 02 changes
 
 **README**
 
-- `git-guard` refuses a work account `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole. Its other files, named one by one, stay readable. This stops accidents; a script that hides it gets through.
-- A command split over lines is judged as the one it is, and a quoted value hides no git command. A command too big to judge in time is refused for a work account.
+- The page's server keeps what it has read of the vault and reads only the files that changed, so open tabs cost next to nothing.
+
+**CLAUDE.md**
+
+- `vaultscan.py` keeps the vault for the page's process: a reader takes the `scan` it is given and never changes a note in it. Hooks and commands read for themselves.
+- `changes.py` keeps the page's documents by viewer and topic. A builder names on `changes.Sources` what it reads before it reads it: a file or folder by its path, everything else by `value`, which is kept per viewer, and every moment its document gets old by the clock. A part that is kept goes through `made`. A builder that catches a part's error reports it with `part_failed`, so the document isn't kept. `tests/test_changes.py` fails on a file that isn't named.
+- No document holds an age: it holds the time, and the page says how long ago that was.
+
+## 25 live-page
+
+**README**, in "The page", after "Every view sits in one frame…"
+
+- A page you leave open stays current by itself. Home, a thread and a project show a new thread, a question, a Log line, a ticked box or a server switched off in a terminal within about two seconds. Once a second the tab asks whether anything changed, and loads only what did. Nothing moves while you type, have text selected, hold a button or have a list open; it is drawn when you let go. A tab in the background doesn't ask, and catches up when you come back to it. The Log, Memories, Health, Settings, search, a note and a project's roadmap are read when you open them.
+
+**DESIGN**, in "Motion & Micro-interaction"
+
+- What changes by itself never moves under a person: while one types, has text selected, holds a button or has a drop-down's list open, the redraw waits until they let go. A person's own click draws at once.
+
+**CLAUDE.md**
+
+- `live.js` is the one place where the page asks whether anything changed; no view gets a refresh timer. A view that stays current names its documents in `follows(route)` (`name`, `held`, `load`, `lost`) and loads them through `loading(name, read(…))`. `read` is for a document that is only looked at; `call` is for what a person did, and holds back the reload for another version until it is answered.
+- A page check that changes an answer on an open page calls `poll(page)` after it.
+
+## 28 guard-reader (only when it ships in this release)
+
+**README**, work accounts, after the access files
+
+- It reads a command as the shell does, including code handed to `bash -c`, `eval`, a heredoc or `tmux`, three levels deep. Code it can't read there (a variable, a substitution, what a program in a pipe makes of it, a quote that doesn't close) is refused when it names something a rule is about; write it without nesting, or as separate commands. It also refuses `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, a command that opens the vault's `ui.json` or `ui-logins.json` or its `.erudition` folder as a whole, and one that reads the vault as a whole (`grep -r x <vault>`, `cp -r`, `rg` while standing in it). `cd`, `git -C` and erudition's own commands may name the vault. A command that takes more than about a second to judge is refused. What gets through: a script a command writes and then runs, a copied program, a path or command put together from pieces (`$cmd`, `$P/ui.json`), `xargs erudition` with its words from a pipe, and another language's own environment.
+
+**README**, where the guard is described
+
+- It judges the raw text and the command as the shell composes it, so quotes, a line break or `bash -c '…'` don't hide one. For the personal account the checks on the raw text always run to their end; when the second reading takes too long, the command runs, with a line on stderr.
+
+**CLAUDE.md**
+
+- `shellread.scripts` is the one reader of shell commands: a guard rule takes its commands from `guard.composed_calls` or `shellread.commands` and never parses one itself. The checks on the raw text stay as they are; a new reading goes behind `composed=True`, which the hook asks for only when the raw text shows nothing, so it can only add a refusal.
+- `git-guard`'s time limit is held from outside by `hook_guard._in_time`, whatever a rule is doing. A question to git or the disk goes through `guard.asked` (once a judgement, its waiting counted), and a regular expression over a command has to be linear, since nothing can interrupt one: add what it repeats to `REPEATED` in `tests/test_guard_reader.py`.
+- A test that runs generated commands in real bash runs them through `in_a_cage` of `tests/test_guard_files.py` (`specs/v21/evidence/cage.sb`), with stand-ins for every program that matters.
