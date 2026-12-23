@@ -455,8 +455,8 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     row = rows.filter(has_text="menu.py")
     muted, plain = style(page.locator("#story .story .at").first, "color"), style(row, "color")
     assert muted != plain and [style(row.get_by_text(text), "color") for text in ("Shop-Site", "2k", "\u2248")] == [muted, plain, muted]
-    edges = rows.locator(".mark").evaluate_all("marks => marks.map(mark => Math.round(mark.getBoundingClientRect().right))")
-    assert len(set(edges)) == 1, edges
+    edges = page.locator("#story .unnamed, #story .unnamed .line, #story .unnamed .mark").evaluate_all("all => all.map(one => Math.round(one.getBoundingClientRect().right))")
+    assert len(edges) == 11 and len(set(edges)) == 1, edges
     every_look(page, "unnamed", shots)
     peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
     page.wait_for_timeout(6_000)
