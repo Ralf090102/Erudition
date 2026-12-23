@@ -619,9 +619,10 @@ class Page:
 @dataclass
 class Session:
     """Who may use the server at `port`, which pages are open, and when to
-    stop. With a `file`, the logins are kept there too. A server in the `background` ends
-    `unused` seconds after its last use, whatever page closed; one that was
-    started in a terminal ends soon after its last page, and gives it back."""
+    stop. With a `file`, the logins are kept there too. A server in the
+    `background` ends `unused` seconds after its last use, whatever page
+    closed; one that was started in a terminal ends soon after its last page,
+    and gives it back."""
 
     limits: Limits
     file: LoginFile | None = None

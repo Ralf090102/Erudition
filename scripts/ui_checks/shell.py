@@ -254,6 +254,12 @@ def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[...
         assert not theirs.got_a_key(), (how, theirs.asked)
         assert {path for path, _ in theirs.goodbyes} == {"/api/bye", "/api/capture", "/api/drafts"}, (how, theirs.asked)
         [value] = {value for _, value in theirs.goodbyes}
+        theirs.close()
+        s.start()
+        assert s.link.startswith(f"{s.origin}/") and answer_at(s.origin, "POST", "/api/bye", X_Erudition_Leaving=value) == 200
+        assert answer_at(s.origin, "GET", "/api/home", X_Erudition_Leaving=value) == 403
+        s.kill()
+        theirs = StandIn(port)
         s.start()
         elsewhere = s.link.partition("/#")[0]
         assert elsewhere != s.origin and answer_at(elsewhere, "POST", "/api/bye", X_Erudition_Leaving=value) == 403
