@@ -1,0 +1,12 @@
+{
+ "command": "zone revoke acme shared/alpha",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "<vault>/System/machines.toml: [scopes] is the 0.6.x format, which erudition 0.12 no longer reads. Install erudition-mcp==0.11.0, run its access migrate command, then upgrade.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

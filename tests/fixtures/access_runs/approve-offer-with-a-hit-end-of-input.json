@@ -1,0 +1,29 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": [
+  "n",
+  "y"
+ ],
+ "exit": 2,
+ "stdout": [
+  "+ grant acme shared/alpha read\n",
+  "shared/beta (2 file(s)) holds linked Shared/Beta/One.md\n",
+  "  linked from Shared/Alpha/Alpha.md\n",
+  "Grant read on shared/beta to acme? [y/N] <n>\n",
+  "⚠ widens into personal: Notes/Linked.md\n",
+  "  granted on shared/alpha: acme (read)\n",
+  "  access export shared/alpha will carry this file\n",
+  "  linked from Shared/Alpha/Alpha.md\n",
+  "Add Notes/Linked.md to shared/alpha? [y/N] <y>\n",
+  "Notes/Linked.md:3: personal note: Rowing\n",
+  "1 hit(s) in Notes/Linked.md. Share it anyway? [y/N] <end of input>\n",
+  "Suggestions (not applied, needs an interactive run):\n",
+  "  ⚠ widens into personal: Notes/Linked.md into shared/alpha (linked from Shared/Alpha/Alpha.md)\n",
+  "Approve these changes? [y/N] <end of input>\n",
+  "rerun with --yes\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

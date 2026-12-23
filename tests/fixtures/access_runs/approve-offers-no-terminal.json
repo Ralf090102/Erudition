@@ -1,0 +1,16 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": null,
+ "exit": 2,
+ "stdout": [
+  "+ grant acme shared/alpha read\n",
+  "Suggestions (not applied, needs an interactive run):\n",
+  "  read on shared/beta for acme (links Shared/Beta/One.md; from Shared/Alpha/Alpha.md)\n",
+  "  ⚠ widens into personal: Notes/Linked.md into shared/alpha (linked from Shared/Alpha/Alpha.md)\n",
+  "rerun with --yes\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

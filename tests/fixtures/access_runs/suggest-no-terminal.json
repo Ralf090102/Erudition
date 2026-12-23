@@ -1,0 +1,15 @@
+{
+ "command": "access suggest shared/alpha",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "Suggestions (not applied, needs an interactive run):\n",
+  "  read on shared/beta for acme (links Shared/Beta/One.md; from Shared/Alpha/Alpha.md)\n",
+  "  ⚠ widens into personal: Notes/Linked.md into shared/alpha (linked from Shared/Alpha/Alpha.md)\n",
+  "No suggestion accepted; nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

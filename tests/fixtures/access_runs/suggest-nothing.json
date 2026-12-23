@@ -1,0 +1,14 @@
+{
+ "command": "access suggest shared/beta",
+ "account": "personal",
+ "answers": [
+  "y"
+ ],
+ "exit": 0,
+ "stdout": [
+  "No suggestions for shared/beta.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

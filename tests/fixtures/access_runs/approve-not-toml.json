@@ -1,0 +1,12 @@
+{
+ "command": "access approve --yes",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Nothing approved: Can't read the machine manifest <vault>/System/machines.toml: <tomllib>\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

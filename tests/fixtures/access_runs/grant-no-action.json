@@ -1,0 +1,12 @@
+{
+ "command": "zone grant acme shared/alpha read,delete",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Actions are a comma-separated list of read, write, log; got 'read,delete'.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

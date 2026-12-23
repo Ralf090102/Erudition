@@ -1,0 +1,16 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": [
+  "n"
+ ],
+ "exit": 1,
+ "stdout": [
+  "first approval\n",
+  "Approve these changes? [y/N] <n>\n",
+  "Not approved; nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

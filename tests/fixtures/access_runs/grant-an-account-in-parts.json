@@ -1,0 +1,12 @@
+{
+ "command": "zone grant zed shared/alpha read",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "[accounts.zed] isn't one plain table in System/machines.toml (sub-tables, an inline table or dotted keys); edit it by hand, then run `erudition access approve`.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

@@ -1,0 +1,20 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": [
+  ""
+ ],
+ "exit": 1,
+ "stdout": [
+  "~ projects_root testbox ~/Code -> ~/Work\n",
+  "- zone shared/garden\n",
+  "~ deny acme none -> 01-Projects/Acme/Contracts\n",
+  "+ account yew\n",
+  "+ grant yew shared/beta log\n",
+  "Approve these changes? [y/N] <>\n",
+  "Not approved; nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

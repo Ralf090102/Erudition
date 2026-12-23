@@ -1,0 +1,12 @@
+{
+ "command": "zone revoke acme professional/acme all",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Actions are a comma-separated list of read, write, log; got 'all'.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

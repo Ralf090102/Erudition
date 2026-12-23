@@ -1,0 +1,12 @@
+{
+ "command": "zone grant acme shared/alpha read --yes",
+ "account": "acme",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Refused: only the personal account can change access (this is acme).\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

@@ -1,0 +1,14 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": [],
+ "exit": 2,
+ "stdout": [
+  "first approval\n",
+  "Approve these changes? [y/N] <end of input>\n",
+  "rerun with --yes\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

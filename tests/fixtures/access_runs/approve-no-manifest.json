@@ -1,0 +1,33 @@
+{
+ "command": "access approve --yes",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "first approval\n",
+  "Approved: wrote System/access.lock (sha256 99465877a79f).\n",
+  "Other machines pick it up on their next git pull.\n"
+ ],
+ "stderr": [],
+ "writes": [
+  "<vault>/System/access.lock"
+ ],
+ "files": {
+  "<vault>/.erudition/.gitignore": [
+   "# Derived, per machine: never commit.\n",
+   "*\n"
+  ],
+  "<vault>/System/access.lock": [
+   "schema = 2\n",
+   "approved_at = \"2026-12-24T09:30:00Z\"\n",
+   "approved_on = \"testbox\"\n",
+   "sha256 = \"99465877a79f113aa14e94c9816c41aca8f95bbb077e443a9fd85ca3bc4677e9\"\n",
+   "\n",
+   "[access]\n",
+   "schema = 2\n",
+   "\n",
+   "[accounts.\"personal\"]\n",
+   "github = []\n"
+  ]
+ }
+}

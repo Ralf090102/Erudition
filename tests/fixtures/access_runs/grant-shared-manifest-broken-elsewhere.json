@@ -1,0 +1,12 @@
+{
+ "command": "zone grant acme shared/alpha read",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "automation.deny_terms must be a list of strings\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

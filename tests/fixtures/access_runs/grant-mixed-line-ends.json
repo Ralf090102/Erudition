@@ -1,0 +1,60 @@
+{
+ "command": "zone grant acme professional/acme log",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "Granted log on professional/acme to acme. Run `erudition access approve` to apply it.\n"
+ ],
+ "stderr": [],
+ "writes": [
+  "<vault>/System/machines.toml"
+ ],
+ "files": {
+  "<vault>/System/machines.toml": [
+   "# One CRLF\r\n",
+   "# Machine manifest: this comment stays.\r\n",
+   "[notes]\r\n",
+   "interface = \"System/note-interface.toml\"   # so does this one\r\n",
+   "\r\n",
+   "[hosts.testbox]\r\n",
+   "projects_root = \"~/Code\"\r\n",
+   "\r\n",
+   "[automation]\r\n",
+   "deny_terms = [\"Exampleco\"]\r\n",
+   "\r\n",
+   "[access]\r\n",
+   "schema = 2\r\n",
+   "\r\n",
+   "[accounts.personal]\r\n",
+   "github = [\"someone\"]\r\n",
+   "\r\n",
+   "# acme's table loses this comment only when it is rewritten\r\n",
+   "[accounts.acme]\r\n",
+   "config_dir = \"~/.claude-acme/.claude\"\r\n",
+   "claude_md = \"System/Claude/CLAUDE.scope.md\"\r\n",
+   "grants = [{ zone = \"professional/acme\", allow = [\"read\", \"write\", \"log\"] }]\r\n",
+   "\r\n",
+   "[accounts.zed]\r\n",
+   "config_dir = \"~/.claude-zed/.claude\"\r\n",
+   "grants = [{ zone = \"professional/zed\", allow = [\"read\", \"write\", \"log\"] }]\r\n",
+   "\r\n",
+   "[zones.\"professional/acme\"]\r\n",
+   "notes = [\"01-Projects/Acme\"]\r\n",
+   "remotes = [\"github.com/acme-corp\"]\r\n",
+   "\r\n",
+   "[zones.\"professional/zed\"]\r\n",
+   "notes = [\"01-Projects/Zed\"]\r\n",
+   "\r\n",
+   "[zones.\"shared/alpha\"]\r\n",
+   "notes = [\"Shared/Alpha\"]   # the shared notes\r\n",
+   "\r\n",
+   "[zones.\"shared/beta\"]\r\n",
+   "notes = [\"Shared/Beta\"]\r\n",
+   "\r\n",
+   "[zones.\"shared/garden\"]\r\n",
+   "notes = [\"01-Projects/Garden\"]\r\n",
+   "repos = [\"Garden\"]\r\n"
+  ]
+ }
+}
