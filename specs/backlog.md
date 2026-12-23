@@ -290,3 +290,8 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **Inputs in area notes**: "areas after" (user, 2026-12-21), once the project notes have shown the format holds.
 - **The walk test reads the comparison's numbers** (`inputsread.compare`): the function is there from v20/05; the test isn't built.
 - **A relayed message as the thread's title**: what v20/01 left of the item from the v19 review.
+
+## From v20's smoke run (2026-12-23)
+
+- **An agent can't upgrade the Windows machine it runs on**: `erudition upgrade` refuses while its own session's MCP server runs. A one-off scheduled script that waited for the session to end did it. `erudition upgrade --when-idle` could be that script.
+- **`scripts/ui_check.py` in parallel parts**: every check has its own vault and server, and five parts at once ran all 317 in 3.9 minutes.

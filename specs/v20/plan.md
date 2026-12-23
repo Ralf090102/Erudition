@@ -1,6 +1,6 @@
 ---
 version: v20
-status: building
+status: done
 build: orchestrated
 ---
 
@@ -85,3 +85,4 @@ Between waves 1 and 2 the coordinator commits the seam below. Wave 2's tickets t
 - 2026-12-23, on the release PR, whose macOS jobs run nowhere else: the test of a 50 MB transcript is measured against the machine's own JSON parsing in place of 2 seconds, which one runner missed by 0.06 (PR 173); a macOS job may take 30 minutes, since one was cancelled at 20 with its tests still passing (PR 174); and a flaky test of v15 was right: a sync that ended while the page read its result was told by the one before it, so held access files went unsaid until the page asked again. Fixed with a failing test.
 - 2026-12-23, before the release PR's next round, what a review of those three and the suite at six times this machine's cores found: the JSON limit is 5, since CI already measured 3.6, and a first read in a new process has one too; a sync that starts while the page reads the last result is now told as well; 05 could read one session whole before it had placed the rest, so a page that asked between the two said too few sessions until that read ended. Fixed with failing tests. Eight tests that gave another process three seconds or less to answer now wait for it, give it more, or need no other process. The tests of what a session's start says allow the page's server more than the 5 s of a real start. That limit has its own tests, and one more holds the server's start to 8 times what importing it takes (1.7 to 2.4 here).
 - 2026-12-23, the release PR's fourth round: 01's test of a long text took 2.03 s of processor time on an Intel Mac, limit 2, where this machine takes 0.02. Every time limit in the tests was then compared with what CI's Macs had measured. Six tests of hostile texts and the two of the page's answer are held to passes over a megabyte of text (`tests/pace.py`), and three more got a wider limit. Each still fails on a broken reader.
+- 2026-12-23 (07, smoke run, and the close): 0.20.0 runs on both machines. The counts on the project's page that day are the baseline for D11's look (`evidence/smoke.md`), not the spike's: the declared words differ from those the spike matched. Of the three notes with inputs one has no `repo:`, so its lines are never hinted. A hint names the files of the checkout the session is in, so a checkout that is behind is sent to an older version's plan. Doctor isn't green on Windows, for two required skills missing there since before v20.
