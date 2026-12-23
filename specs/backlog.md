@@ -359,3 +359,4 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **R7 knows the usual ways to write a start, not all** (v21/29's review): a lambda, `from os import system` and `os.spawnlp` get past it. None is in the package.
 - **The lint at a turn's end compares file times only** (v21/22's run on Windows): two saves within one step of the disk's clock look like none. The size beside the time would tell most of them apart, as the page's once-a-second look does.
 - **A work account's lint follows links note by note** (v21/22): about half its time goes into asking the disk where each note really lies (`access.py`, `_resolved`); once per folder would do, with the notes that are links themselves apart.
+- **`bootstrap` still writes a new machine into the manifest without comparing** (`step_host`; v21/19): a change of access saved in the same moment can be lost. The function 19 made for such writes is there for it.
