@@ -36,6 +36,7 @@ import dataclasses
 import json
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -301,38 +302,59 @@ class Resolver:
         return target.lower()
 
 
-def _walk(vault: Path) -> Iterator[tuple[str, str, os.stat_result]]:
-    """Every file outside dot folders as (vault-relative path, full path,
-    stat), folder by folder, each in name order."""
+def is_junction(path: str) -> bool:
+    """Whether a folder is a junction, Windows' other link to a folder. A
+    folder that a cloud drive keeps is marked much like one, and is none."""
+    if sys.platform != "win32":
+        return False
+    try:
+        # platform: `os.path.islink` and `os.walk` take a junction for a plain folder in every Python, and `os.path.isjunction` came with 3.12.
+        return os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except (OSError, ValueError):
+        return False
+
+
+def names_by_folder(vault: Path) -> Iterator[tuple[str, str, list[str]]]:
+    """Each folder a walk of the vault goes into, as (vault-relative path
+    with a `/` at its end, "" for the vault; full path; the names of its
+    files), all in name order. No walk goes into a dot folder or through a
+    link, which can lead in a circle."""
     for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        rel_dir = Path(dirpath).relative_to(vault).as_posix()
-        for name in sorted(filenames):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not is_junction(os.path.join(dirpath, d)))
+        rel = Path(dirpath).relative_to(vault).as_posix()
+        yield "" if rel == "." else f"{rel}/", dirpath, sorted(filenames)
+
+
+def _walk(vault: Path) -> Iterator[tuple[str, str, os.stat_result]]:
+    """Every file of `names_by_folder` that can be looked at, as
+    (vault-relative path, full path, stat)."""
+    for folder, dirpath, names in names_by_folder(vault):
+        for name in names:
             full = os.path.join(dirpath, name)
             try:
-                stat = os.stat(full)
+                found = os.stat(full)
             except OSError:
                 continue
-            yield name if rel_dir == "." else f"{rel_dir}/{name}", full, stat
+            yield f"{folder}{name}", full, found
 
 
 def file_mtimes(vault: Path) -> dict[str, float]:
     """Every file's mtime, skipping dot folders: a stat-only walk."""
-    return {rel: stat.st_mtime for rel, _, stat in _walk(Path(vault))}
+    return {rel: found.st_mtime for rel, _, found in _walk(Path(vault))}
 
 
 def scan_vault(vault: Path) -> VaultScan:
     """Read every file in the vault once, skipping dot folders."""
     files: dict[str, float] = {}
     notes: dict[str, Note] = {}
-    for rel, full, stat in _walk(Path(vault)):
-        files[rel] = stat.st_mtime
+    for rel, full, found in _walk(Path(vault)):
+        files[rel] = found.st_mtime
         if rel.endswith(".md"):
             try:
                 text = Path(full).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            notes[rel] = parse_note(rel, text, stat.st_size)
+            notes[rel] = parse_note(rel, text, found.st_size)
     return VaultScan(files=files, notes=notes, resolver=Resolver(files))
 
 
