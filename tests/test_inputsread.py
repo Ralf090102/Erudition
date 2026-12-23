@@ -1165,6 +1165,46 @@ def test_a_transcript_that_grew_as_it_was_read_and_was_then_edited_is_read_again
     assert reads_of(answer(comparison)) == [0, 1]
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_session_written_to_as_it_is_read_is_read_on(world, comparison, provider, monkeypatch, when):
+    """A long one that runs is written to in most of its readings. Read from
+    its start each time, one of 50 MB took seconds at every question."""
+    declare(world, "always: `README.md`")
+    path, real = read_the_board(world, days_ago=1), sessions.ClaudeReader.read
+
+    def reads(self):
+        if when == "after":
+            record = real(self)
+        grow(path, world, "README.md")
+        return real(self) if when == "before" else record
+
+    monkeypatch.setattr(sessions.ClaudeReader, "read", reads)
+    for turn in range(4):
+        os.utime(path, (time.time() - 60 + turn, time.time() - 60 + turn))
+        assert reads_of(answer(comparison)) == [int(when == "before" or turn > 0)]
+    assert provider.from_the_start == [path]
+
+
+def test_a_transcript_edited_as_it_is_read_is_read_again(world, comparison, monkeypatch):
+    """Right after its last line was read, so this answer still has it as it was."""
+    declare(world, "always: `docs/first-one.md`, `docs/other-one.md`")
+    session = Session(world, "code/Shop-Site")
+    session.reads("docs/first-one.md", *(f"docs/page-{n}.md" for n in range(20)))
+    path, real, edited = session.ends(days_ago=1), sessions.ClaudeReader.read, []
+
+    def reads(self):
+        record = real(self)
+        if not edited:
+            edited.append(True)
+            path.write_text(path.read_text(encoding="utf-8").replace("first-one", "other-one"), encoding="utf-8", newline="\n")
+        return record
+
+    monkeypatch.setattr(sessions.ClaudeReader, "read", reads)
+    assert reads_of(answer(comparison)) == [1, 0] and edited
+    os.utime(path, (time.time() - 60, time.time() - 60))
+    assert reads_of(answer(comparison)) == [0, 1]
+
+
 def not_the_projects(world: Path) -> dict[str, Path]:
     """A session of another repo, one in no repo, and one that a program ran,
     which is none that counts."""

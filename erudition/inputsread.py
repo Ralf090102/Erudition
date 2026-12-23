@@ -219,13 +219,23 @@ class _Sum(NamedTuple):
                     begun = whole
         return begun, whole
 
+    def and_more(self, path: Path) -> _Sum:
+        """With what the file has after these bytes."""
+        whole = self
+        with path.open("rb") as file:
+            file.seek(self.size)
+            while part := file.read(_PART):
+                whole = _Sum(whole.size + len(part), zlib.crc32(part, whole.sum))
+        return whole
+
 
 class _Readers:
     """Reads sessions whole, the `READ_ON` written last on from where they
     ended. A file is read on only while its bytes up to there are the ones
     that were read, by their sum: one that was changed in place is read from
-    its start, however it ends. A file that changed under the reading is
-    read from its start the next time."""
+    its start, however it ends. The sum is taken before the reading, so that
+    a change under it shows the next time; what was added meanwhile joins it
+    afterwards, and a session that runs is read on all the same."""
 
     def __init__(self) -> None:
         self._kept: dict[tuple[Path, Path], tuple[int, _Sum, sessions.Reader]] = {}
@@ -240,13 +250,12 @@ class _Readers:
             if session is None or start != was:
                 session = transcript.provider.open(transcript.listed_as)
             record = session.read()
-            _, after = _Sum.of(transcript.listed_as, 0)
+            whole = whole.and_more(transcript.listed_as)
         except OSError:
             return None
         if not record.cwds:
             return None
-        if after == whole:
-            self._kept[name] = transcript.stamp.mtime, whole, session
+        self._kept[name] = transcript.stamp.mtime, whole, session
         while len(self._kept) > READ_ON:
             del self._kept[min(self._kept, key=lambda one: self._kept[one][0])]
         return record
