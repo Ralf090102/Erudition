@@ -123,6 +123,7 @@ class StandIn:
     def __init__(self, port: int, behind: int | None = None):
         self.behind = behind
         self.asked: list[tuple[str, bool]] = []
+        self.goodbyes: list[tuple[str, str]] = []
         self.passed_on: list[dict] = []
         stand_in = self
 
@@ -140,6 +141,8 @@ class StandIn:
 
     def answer(self, handler: BaseHTTPRequestHandler, body: bytes) -> None:
         self.asked.append((handler.path, "X-Erudition-Key" in handler.headers))
+        if "X-Erudition-Leaving" in handler.headers:
+            self.goodbyes.append((handler.path, handler.headers["X-Erudition-Leaving"]))
         kind, said = "text/html", b"<!doctype html><title>Theirs</title><p id=theirs>Another program"
         if handler.path.startswith("/api/"):
             kind, said = "application/json", json.dumps({"version": ui.erudition.__version__, "proof": "0" * 64}).encode()
@@ -209,6 +212,70 @@ def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., 
         stays.locator("#gone").wait_for(state="hidden", timeout=6_000)
         assert stays.evaluate(key) == held and is_marked(stays)
     without_a_server(s)
+
+
+def answer_at(origin: str, method: str, path: str, **headers: str) -> int:
+    """The status a server gives a request with `headers`, made as its own page would."""
+    asking = http.client.HTTPConnection(origin.removeprefix("http://"), timeout=5)
+    asking.request(method, path, None if method == "GET" else '{"page": "a", "id": "a", "text": "Theirs"}', {
+        "Origin": origin, "Content-Type": "application/json", **{name.replace("_", "-"): value for name, value in headers.items()}})
+    try:
+        return asking.getresponse().status
+    finally:
+        asking.close()
+
+
+def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[..., Site]) -> None:
+    """Another program has the address, and the tab hasn't asked since. What
+    it sends instead of its key opens nothing but what it sends it for."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    s.page.close()
+    ways = {"reload": lambda page: page.reload(wait_until="commit"), "close": lambda page: page.close(),
+            "another link": lambda page: page.evaluate("location.hash = '#login=another'")}
+    for how, leave in ways.items():
+        page = s.beside(SHOP, at="#/")
+        page.locator("#needs .item").first.wait_for()
+        page.locator("#capture-text").fill("Buy string")
+        page.locator("#capture-text").press("Enter")
+        page.locator("#needs .item").get_by_role("button", name="Discard").first.click()
+        s.kill()
+        theirs = StandIn(port)
+        assert not page.locator("#gone").is_visible() and not theirs.asked, "the tab asked already: this checks nothing"
+        leave(page)
+        until(lambda theirs=theirs: time.sleep(0.05) or len(theirs.goodbyes) == 3, 5)
+        time.sleep(0.5)
+        assert not theirs.got_a_key(), (how, theirs.asked)
+        assert {path for path, _ in theirs.goodbyes} == {"/api/bye", "/api/capture", "/api/drafts"}, (how, theirs.asked)
+        [value] = {value for _, value in theirs.goodbyes}
+        s.start()
+        elsewhere = s.link.partition("/#")[0]
+        assert elsewhere != s.origin and answer_at(elsewhere, "POST", "/api/bye", X_Erudition_Leaving=value) == 403
+        s.kill()
+        theirs.close()
+        (s.vault / ".erudition/ui-address.json").write_text(json.dumps({"port": port}), encoding="utf-8")
+        s.start()
+        if not page.is_closed():
+            page.close()
+    without_a_server(s)
+
+
+def check_a_tab_that_never_had_a_proof_sends_nothing_as_it_closes(site: Callable[..., Site]) -> None:
+    """Its server took the link and ended before it proved itself."""
+    s = site(shop, page_world)
+    s.page.close()
+    s.context.route("**/api/hello", lambda route: None)
+    page = s.context.new_page()
+    with page.expect_request("**/api/hello"):
+        page.goto(s.new_link())
+    assert page.evaluate("sessionStorage.getItem('key')")
+    s.kill()
+    theirs = StandIn(int(s.origin.rsplit(":", 1)[1]))
+    page.reload()
+    page.locator("#theirs").wait_for()
+    page.wait_for_timeout(500)
+    assert [path for path, _ in theirs.asked if path.startswith("/api/")] == [] and not theirs.got_a_key()
+    theirs.close()
 
 
 def check_a_server_that_does_not_know_the_login_ends_it(site: Callable[..., Site]) -> None:

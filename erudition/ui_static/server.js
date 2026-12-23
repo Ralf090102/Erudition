@@ -1,7 +1,8 @@
 /* Asking the server. The login belongs to this tab: the link's token buys a
    key that only this tab's storage holds, with the thread it was made for.
    The key goes out only to a server that has just proved it knows its hash:
-   once ours has stopped, any program can take the address. */
+   once ours has stopped, any program can take the address. A tab that closes
+   or reloads has no time to ask, so what it sends goes without the key. */
 
 import {S, $, edits} from "./state.js";
 import {time} from "./format.js";
@@ -84,7 +85,10 @@ export function parting() {
 
 /* --- the proof --- */
 
-let proving = null, updated = null, returned = () => {}, isUnsaved = () => false;
+/* `farewell` is what a tab that closes or reloads says instead of its key. It
+   is made at a right proof, for this address, and the server takes it for the
+   goodbye, a line for the inbox and drafts only. */
+let proving = null, updated = null, farewell = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
@@ -98,18 +102,19 @@ const isOurs = () => proving ??= hello().finally(() => { proving = null; });
    storage holds to the page of that program. */
 async function hello() {
   const key = S.key, text = new TextEncoder(), hash = await crypto.subtle.digest("SHA-256", text.encode(key));
-  const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const id = hex(hash).slice(0, 16), nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
   let answer;
   try {
     answer = await fetch("/api/hello", {method: "POST", headers: {"Content-Type": "application/json"}, redirect: "manual",
-      body: JSON.stringify({id: hex(hash).slice(0, 16), nonce}), signal: AbortSignal.timeout(HELLO_MS)});
+      body: JSON.stringify({id, nonce}), signal: AbortSignal.timeout(HELLO_MS)});
   } catch {
     if (!S.out) setGone(STOPPED());
     return false;
   }
   const said = answer.ok ? await answer.json().catch(() => null) : null;
   const secret = await crypto.subtle.importKey("raw", hash, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
-  const right = hex(await crypto.subtle.sign("HMAC", secret, text.encode(`${nonce} ${location.origin}`)));
+  const says = async word => hex(await crypto.subtle.sign("HMAC", secret, text.encode(`${word} ${location.origin}`)));
+  const right = await says(nonce), leaving = await says("leaving");
   if (S.out || S.key !== key) return false;
   if (said?.proof !== right) {
     keep("key", null);
@@ -117,6 +122,7 @@ async function hello() {
     else setGone(OTHER());
     return false;
   }
+  farewell = `${id} ${leaving}`;
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
   if (said.version !== VERSION) updated ??= setInterval(renew, SAVED_MS);
@@ -134,16 +140,16 @@ function renew() {
 }
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
-/* The answer, or null when there is none and the page says why. A page that
-   is `leaving` can't wait for a proof: what it sends goes out unless the
-   server is known to be gone. */
+/* The answer, or null when there is none and the page says why. What a page
+   that is `leaving` sends goes out at once, with its farewell, unless the
+   server is known to be gone or never proved itself. */
 export async function ask(path, body, keepalive = false, leaving = keepalive) {
   const login = path === "/api/login";
   if ((!S.key || S.out) && !login) return null;
-  if (!login && (leaving ? S.gone : !await isOurs() || !S.key || S.out)) return null;
+  if (!login && (leaving ? S.gone || !farewell : !await isOurs() || !S.key || S.out)) return null;
+  const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
   let answer;
   try {
-    const headers = login ? {} : {"X-Erudition-Key": S.key};
     answer = await fetch(path, body === undefined ? {headers}
       : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
   } catch {
