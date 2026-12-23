@@ -805,10 +805,13 @@ class Session:
         return max([self.deadline, *(until for until, login in self.tokens.values() if login.thread)])
 
     def wait(self) -> None:
-        """Until told to stop or no page is left. A jump of the wall clock
-        means the machine slept, so the pages had no chance to ask."""
+        """Until told to stop or no page is left, looked at every `tick`. A jump
+        of the wall clock means the machine slept, so the pages had no chance
+        to ask."""
         wall = time.time()
-        while not self.stopped.wait(self.limits.tick):
+        # platform: a Ctrl-C that comes while Event.wait lets go of its lock or takes it back leaves it as RuntimeError("release unlocked lock"); time.sleep has no lock, and on Windows a Ctrl-C ends it at once.
+        while not self.stopped.is_set():
+            time.sleep(self.limits.tick)
             now = time.time()
             with self.lock:
                 if now - wall > self.limits.clock_jump:
