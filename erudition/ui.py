@@ -73,6 +73,7 @@ PROTOCOL = 4
 _VERSION_META = b'<meta name="version" content="%s">'
 CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
+LEAVING_HEADER = "X-Erudition-Leaving"
 STATIC_TYPES = {
     "html": "text/html; charset=utf-8",
     "js": "text/javascript; charset=utf-8",
@@ -104,6 +105,8 @@ _WHOSE_THREAD = "The list of accounts can't be read, so whose thread this is can
 _NOTE_TYPES = ("project", "area")
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
+ID_DIGITS = 16
+"""How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
 
 
@@ -539,6 +542,11 @@ def _hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def _proof(hash: str, word: str, origin: str) -> str:
+    """What only a holder of the key, or of its `hash`, can say to `word` at `origin`."""
+    return hmac.new(bytes.fromhex(hash), f"{word} {origin}".encode(), hashlib.sha256).hexdigest()
+
+
 class LoginFile:
     """`ui-logins.json`: every login by its key's hash, so that they outlive
     the server that made them. A key is 256 random bits, so its hash opens
@@ -672,24 +680,36 @@ class Session:
         now = self.clock()
         self._keep(lambda hash, kept: now < kept.until)
 
-    def kept(self, key: str | None) -> KeptLogin | None:
-        """None for a key that no server of this vault gave, or whose login ended."""
+    def kept(self, hash: str | None) -> KeptLogin | None:
+        """None for the hash of a key that no server of this vault gave, or whose login ended."""
         with self.lock:
             self._end_old_ones()
-            return self.logins.get(_hash(key or ""))
+            return self.logins.get(hash or "")
 
     def login_of(self, key: str | None) -> Login | None:
         """What a key was given for."""
-        kept = self.kept(key)
+        kept = self.kept(_hash(key or ""))
         return kept.login if kept else None
+
+    def _known(self, id: str) -> str | None:
+        """The whole hash of the living login that a tab named by its `id`."""
+        with self.lock:
+            self._end_old_ones()
+            return next((hash for hash in self.logins if hash[:ID_DIGITS] == id), None)
 
     def proof(self, id: str, nonce: str, origin: str) -> str | None:
         """What only a server that knows the login can answer to `nonce`, and
         only for the address it is at; None for a login it doesn't know."""
-        with self.lock:
-            self._end_old_ones()
-            known = next((hash for hash in self.logins if hash.startswith(id)), None)
-        return hmac.new(bytes.fromhex(known), f"{nonce} {origin}".encode(), hashlib.sha256).hexdigest() if known else None
+        known = self._known(id)
+        return _proof(known, nonce, origin) if known else None
+
+    def leaving(self, said: str, origin: str) -> str | None:
+        """The hash of the login whose tab closes or reloads. It can't wait
+        for a proof then, so it says its id and a value that it made for this
+        address, and never its key."""
+        id, _, value = said.partition(" ")
+        known = self._known(id)
+        return known if known and _same(value, _proof(known, "leaving", origin)) else None
 
     def bound(self, account: str, thread: str) -> None:
         """`account` works in `thread` now: its agent shares that thread's
@@ -711,8 +731,11 @@ class Session:
 
     def sign_out(self, key: str | None) -> None:
         """The key opens nothing more; a reload's goodbye keeps it."""
+        self.end(_hash(key or ""))
+
+    def end(self, ended: str) -> None:
         with self.lock:
-            self._keep(lambda hash, kept: hash != _hash(key or ""))
+            self._keep(lambda hash, kept: hash != ended)
 
     def closed(self, page: str, login: Login | None = None) -> None:
         with self.lock:
@@ -833,24 +856,25 @@ class Server(ThreadingHTTPServer):
             return False
         return True if isinstance(access.load_lock(vault), access.AccessTable) else None
 
-    def login_of(self, key: str | None) -> Login | None:
-        """What a key was given for. One an earlier server gave is judged at
-        each request: this server heard of no session that started before it."""
-        kept = self.session.kept(key)
+    def login_of(self, hash: str | None) -> Login | None:
+        """What the key with that hash was given for. One an earlier server
+        gave is judged at each request: this server heard of no session that
+        started before it."""
+        kept = self.session.kept(hash)
         if kept is None or not kept.restored:
             return kept.login if kept else None
         taken = self._is_anothers_thread(kept.login)
         if taken is None:
             raise Refused(503, _WHOSE_THREAD)
         if taken:
-            self.session.sign_out(key)
+            self.session.end(hash or "")
             return None
         return kept.login
 
     def hello(self, body: dict[str, Any]) -> dict[str, Any]:
         """The proof a tab asks for before it sends its key."""
         id, nonce = (_text(body, name, _ID_CHARS) for name in ("id", "nonce"))
-        if not re.fullmatch(r"[0-9a-f]{16}", id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        if not re.fullmatch(rf"[0-9a-f]{{{ID_DIGITS}}}", id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
             raise Refused(400, "id is 16 and nonce 32 hex digits.")
         return {"version": erudition.__version__, "proof": self.session.proof(id, nonce, self.origin)}
 
@@ -1329,6 +1353,8 @@ _ROUTES: dict[str, _Route] = {
     "/api/compact": Server.compact, "/api/capture": Server.capture,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
+_LEAVING = ("/api/bye", "/api/capture", "/api/drafts")
+"""What a tab still sends as it closes or reloads, without its key."""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1458,7 +1484,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._login(self._document())
         if path == "/api/hello":
             return self._json(self.server.hello(self._document()))
-        view = self._viewer()
+        view = self._viewer(may_leave=path in _LEAVING)
         body = self._document()
         if path == "/api/refresh":
             session.seen()
@@ -1479,6 +1505,8 @@ class Handler(BaseHTTPRequestHandler):
         sign_out = body.get("sign_out", False)
         if path == "/api/bye" and not isinstance(sign_out, bool):
             raise Refused(400, "sign_out is true or false.")
+        if sign_out and self.headers.get(KEY_HEADER) is None:
+            raise Refused(403, "Only the key signs out.")
         assert self.login is not None
         (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
         if path == "/api/bye":
@@ -1509,9 +1537,15 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "Not a JSON object.")
         return document
 
-    def _viewer(self) -> AccountView | None:
-        """What the request's key may see, None for personal."""
-        self.login = self.server.login_of(self.headers.get(KEY_HEADER))
+    def _viewer(self, may_leave: bool = False) -> AccountView | None:
+        """What the request's login may see, None for personal: that of its
+        key, or, where a tab `may_leave`, of what it says instead."""
+        key, session = self.headers.get(KEY_HEADER), self.server.session
+        if key is None and may_leave:
+            hash = session.leaving(self.headers.get(LEAVING_HEADER) or "", self.server.origin)
+        else:
+            hash = _hash(key or "")
+        self.login = self.server.login_of(hash)
         if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
         view = self.server.view_of(self.login.account)

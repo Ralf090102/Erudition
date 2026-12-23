@@ -570,3 +570,74 @@ def test_hello_is_no_use_of_the_server(start):
             break
         time.sleep(0.05)
     assert server.ends() == 0 and time.monotonic() - begun < 10
+
+
+# --- what a closing or reloading tab sends instead of its key (v21/01) ------------------------
+
+CAPTURED = {"id": "aaaaaaaa-2222-4333-8444-555555555555", "text": "Buy string"}
+
+
+def leaves(server: Ui, key: str, path: str, body: dict | None = None, value: str | None = None, method: str = "POST") -> tuple[int, dict]:
+    """What `key`'s tab sends as it closes: never the key itself."""
+    said = value if value is not None else f"{id_of(key)} {proof_for(key, f'http://127.0.0.1:{server.port}', 'leaving')}"
+    status, text, _ = server.ask(method, path, {} if body is None and method == "POST" else body, X_Erudition_Key=None, X_Erudition_Leaving=said)
+    return status, json.loads(text)
+
+
+def test_a_closing_tab_says_goodbye_and_sends_what_it_held(start_as, vault):
+    """As the login it has, which goes on: the tab may only be reloading."""
+    draft_today(vault)
+    server = start_as("").login()
+    acme = tab(server, vault, "acme")
+    assert leaves(server, server.key, "/api/capture", CAPTURED)[1]["state"] == "done"
+    assert leaves(server, acme.key, "/api/capture", CAPTURED) == (403, json.loads(acme.ask("POST", "/api/capture", CAPTURED)[1]))
+    status, said = leaves(server, acme.key, "/api/drafts", {"approve": ["b1", "g1x"], "expected": DRAFTS})
+    assert status == 200 and said == answer(approved=["b1"], gone=["g1x"]), "it may do more than its account"
+    assert leaves(server, acme.key, "/api/bye", {"page": "a"}) == (200, {"ok": True})
+    assert answers(acme) == answers(server) == (200, None)
+
+
+def test_the_goodbye_of_a_closing_tab_opens_nothing_else(start_as, vault):
+    server = start_as("").login()
+    asked = [("GET", "/api/home", None), ("GET", "/api/image?path=x.png", None), ("GET", "/api/context-settings", None),
+             ("POST", "/api/refresh", {}), ("POST", "/api/ping", {"page": "a"}), ("POST", "/api/nothing", {}),
+             *(("POST", path, {}) for path in ui._ROUTES if path not in ("/api/capture", "/api/drafts"))]
+    assert len(asked) > 20
+    for method, path, body in asked:
+        status, said = leaves(server, server.key, path, body, method=method)
+        assert status == 403 and set(said) == {"error", "reason"}, path
+    status, said = leaves(server, server.key, "/api/bye", {"page": "a", "sign_out": True})
+    assert status == 403 and answers(server) == (200, None), "it ended the login"
+
+
+def test_only_the_goodbye_made_here_for_a_living_login_is_taken(start_as, vault):
+    server = start_as("").login()
+    acme, gone = tab(server, vault, "acme"), tab(server, vault, "personal")
+    gone.ask("POST", "/api/bye", {"page": "a", "sign_out": True})
+    here = f"http://127.0.0.1:{server.port}"
+    right, proof = f"{id_of(server.key)} {proof_for(server.key, here, 'leaving')}", hello(server, id_of(server.key))[1]["proof"]
+    wrong = {
+        "another address": f"{id_of(server.key)} {proof_for(server.key, 'http://127.0.0.1:1', 'leaving')}",
+        "another login": f"{id_of(server.key)} {proof_for(acme.key, here, 'leaving')}",
+        "signed out": f"{id_of(gone.key)} {proof_for(gone.key, here, 'leaving')}", "nobody's": f"{'a' * 16} {'0' * 64}",
+        "the server's own proof": f"{id_of(server.key)} {proof}", "the key": server.key,
+        "no id": f" {proof_for(server.key, here, 'leaving')}", "a short id": right[1:], "no proof": f"{id_of(server.key)} ", "nothing": "",
+        "more": f"{right} x", "not ASCII": f"{id_of(server.key)} \u00e9"}
+    for name, value in wrong.items():
+        status, said = leaves(server, server.key, "/api/capture", CAPTURED, value)
+        assert (status, said.get("reason")) == (403, "login"), name
+    assert not [path for path in vault.rglob("*.md") if "Buy string" in path.read_text(encoding="utf-8")]
+    assert leaves(server, server.key, "/api/capture", CAPTURED, right)[0] == 200
+    assert hello(server, id_of(server.key), "leaving")[0] == 400, "anyone can ask the server for it"
+
+
+def test_a_closing_tab_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
+    """Another account's session began in its thread while no server ran."""
+    server = start_as("").login()
+    beside, theirs = tab(server, vault, "personal", "t-1"), tab(server, vault, "acme")
+    quits(server, vault)
+    session_starts(tmp_path, vault, ".claude-acme", "t-1")
+    again = start_as("").ready()
+    assert leaves(again, beside.key, "/api/capture", CAPTURED)[1]["reason"] == "login"
+    approved_without_acme(vault)
+    assert leaves(again, theirs.key, "/api/capture", CAPTURED)[1]["reason"] == "access"
