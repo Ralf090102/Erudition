@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from test_ui_server import CHILD, vault  # noqa: F401  (fixture)
+from test_ui_server import CHILD, OWN_PORTS, vault  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the console interrupt is Windows'")
 
@@ -42,7 +42,7 @@ def test_ctrl_c_in_its_console_stops_it_and_leaves_no_state(vault, tmp_path):
         [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05}), json.dumps([sys.executable, "-c", "print('{}')"]),
          json.dumps(["--no-open"])],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=tmp_path,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)
+        env={**os.environ, "UI_PORTS": json.dumps(OWN_PORTS), "PYTHONIOENCODING": "utf-8"}, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)
     try:
         assert server.stdout is not None
         said: list[str] = []

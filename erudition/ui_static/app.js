@@ -1,12 +1,12 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, routeOf, onDraw} from "./state.js";
+import {S, $, address, edits, isChanged, routeOf, onDraw} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
-import {sendWaiting} from "./drafts.js";
+import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
 import * as objectives from "./objectives.js";
 import home from "./home.js";
@@ -55,7 +55,7 @@ const left = new Map();
 
 /* --- drawing --- */
 
-const TEXT = "textarea, input:not([type=checkbox])", DAY_MS = 10_000;
+const TEXT = "textarea, input:not([type=checkbox])", FIELD = `${TEXT}:not([type=radio])`, DAY_MS = 10_000, SAVED_MS = 1_000;
 const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
 let pressed = false, composing = false, waits = null;
 
@@ -226,6 +226,21 @@ async function begin() {
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
+/* A field keeps what is typed in it until it is left, and is saved a moment
+   later, or marked when that is refused. The search field's text is in the address. */
+let leftAt = -Infinity, typedIn = null;
+addEventListener("input", event => { typedIn = event.target; }, true);
+addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
+function isTyping() {
+  const at = document.activeElement;
+  return at !== $("q") && at === typedIn && !!at?.matches(FIELD) && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+}
+/* A message with a button offers to undo what isn't sent yet, or was just done. */
+onReturn(() => {
+  ping();
+  load();
+  rail.refresh();
+}, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button") || isTyping());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

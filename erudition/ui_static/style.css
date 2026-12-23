@@ -148,6 +148,7 @@ td:first-child { min-width: 88px; }
 #page { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100vh; }
 #main { min-width: 0; display: flex; flex-direction: column; }
 #gone { background: var(--error); color: var(--canvas); padding: 8px 20px; text-align: center; position: sticky; top: 0; z-index: 4; font-weight: 600; }
+#gone.calm { background: var(--panel); color: var(--panel-text); }
 
 #rail { flex-direction: column; background: var(--canvas); border-right: 1px solid var(--border); display: none; }
 #rail-body { display: flex; flex-direction: column; flex: 1; }

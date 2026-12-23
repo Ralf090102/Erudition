@@ -4,20 +4,614 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import hmac
+import http.client
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
 from ui_check import *  # noqa: F403
 from ui_checks.views import read_on
 
 
-def check_a_stopped_server_is_said(site: Callable[..., Site]) -> None:
+def check_a_stopped_server_is_said(site: Callable[..., Site], shots: Path) -> None:
     s = site(normal)
     s.process.send_signal(signal.SIGINT)
     assert s.ended(10)
-    bar = s.page.get_by_role("alert").filter(has_text="Erudition has stopped. Run `erudition ui` again. This page is from 09:")
-    bar.wait_for(timeout=35_000)
+    s.page.get_by_role("alert").filter(has_text=STOPPED).wait_for(timeout=35_000)
     assert s.page.locator("#needs .item").count() == 9
-    s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
+    s.page.screenshot(path=shots / "stopped.png")
+    without_a_server(s)
+
+
+STOPPED = re.compile(r"^Erudition has stopped\. This page is from 09:\d\d and comes back by itself\.$")
+OTHER = "Another program uses Erudition's address. Ask the agent in this thread to open Erudition again."
+UPDATED = "Erudition was updated. This page reloads once your text is saved."
+SOWING = "44444444-2222-4333-8444-555555555555"
+
+
+def without_a_server(site: Site) -> None:
+    """The browser logs each request that found none; this check had some."""
+    site.trouble[:] = [text for text in site.trouble if not re.search("ERR_(CONNECTION|EMPTY|SOCKET)_", text)]
+
+
+def bar(page: Page, text: str | re.Pattern[str]) -> Locator:
+    return page.locator("#gone").filter(has_text=text)
+
+
+def mark(page: Page) -> None:
+    """`is_marked` says later whether the document is still this one."""
+    page.evaluate("() => { window.before = true; }")
+
+
+def is_marked(page: Page) -> bool:
+    return page.evaluate("window.before === true")
+
+
+def check_a_tab_comes_back_by_itself_with_its_server(site: Callable[..., Site], shots: Path) -> None:
+    """The server is killed under two open tabs and started again at the same
+    address, with a thread that began in between."""
+    s = site(shop, page_world)
+    home, thread = s.beside(SHOP, at="#/"), s.beside(SHOP)
+    home.set_viewport_size({"width": 1280, "height": 400})
+    home.locator("#capture-text").fill("half a line")
+    home.evaluate("() => { scrollTo(0, 150); document.getElementById('capture-text').setSelectionRange(5, 6); }")
+    thread.get_by_role("button", name="Add an objective").click()
+    thread.keyboard.type("Write this down")
+    thread.evaluate("document.activeElement.setSelectionRange(6, 10)")
+    mark(home), mark(thread)
+    s.kill()
+    bar(home, STOPPED).wait_for(timeout=6_000)
+    bar(thread, STOPPED).wait_for(timeout=6_000)
+    log = page_world.Transcript(SOWING, s.vault.parent / "code" / "Garden")
+    log.prompt("Sow the winter seeds")
+    threadpage.bind(s.vault, "thread-sowing", str(log.save(s.vault.parent / "home" / ".claude")))
+    s.start()
+    assert s.link.startswith(s.origin), "another address"
+    home.locator("#gone").wait_for(state="hidden", timeout=6_000)
+    thread.locator("#gone").wait_for(state="hidden", timeout=6_000)
+    home.get_by_role("link", name="Sow the winter seeds").first.wait_for(timeout=2_000)
+    assert is_marked(home) and is_marked(thread), "it reloaded"
+    chosen = "() => { const at = document.activeElement; return [at.value, at.selectionStart, at.selectionEnd]; }"
+    assert home.evaluate(chosen) == ["half a line", 5, 6] and home.evaluate("scrollY") == 150
+    assert thread.evaluate(chosen) == ["Write this down", 6, 10]
+    thread.keyboard.press("Enter")
+    until(lambda: "Write this down" in note_of(s))
+    without_a_server(s)
+
+
+def check_a_hidden_tab_asks_for_its_server_less_often(site: Callable[..., Site]) -> None:
+    """Every 5 s while it is visible, every 30 s hidden, at once when shown."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    s.page.close()
+    s.kill()
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url.removeprefix(s.origin)))
+    come_back(page)
+    bar(page, "Erudition has stopped.").wait_for(timeout=2_000)
+
+    def be(state: str) -> None:
+        page.evaluate("""state => { for (const [name, value] of [['visibilityState', state], ['hidden', state === 'hidden']])
+            Object.defineProperty(document, name, {value, configurable: true}); }""", state)
+        asked.clear()
+
+    def asks_in_a_minute(state: str) -> int:
+        be(state)
+        for _ in range(12):
+            s.context.clock.run_for(5_000)
+            page.wait_for_timeout(60)
+        return asked.count("/api/hello")
+
+    assert 1 <= asks_in_a_minute("hidden") <= 3
+    assert asks_in_a_minute("visible") >= 12
+    assert set(asked) == {"/api/hello"}, "it asked for more than a proof"
+    be("hidden")
+    s.start()
+    page.wait_for_timeout(1_000)
+    assert page.locator("#gone").is_visible(), "a hidden tab asked before its time"
+    be("visible")
+    come_back(page)
+    page.locator("#gone").wait_for(state="hidden", timeout=1_500)
+    without_a_server(s)
+
+
+class StandIn:
+    """Another program at the address the server had. It answers by itself,
+    with nonsense or with the proof that a server which `knows` the key gives
+    for another address; or, with the server `behind` it at another port,
+    passes on what it is asked with the Host and Origin that one wants; or it
+    `hangs_up` on every question and only serves its page."""
+
+    def __init__(self, port: int, behind: int | None = None, hangs_up: bool = False, knows: str = ""):
+        self.behind, self.hangs_up, self.knows = behind, hangs_up, knows
+        self.asked: list[tuple[str, bool]] = []
+        self.goodbyes: list[tuple[str, str]] = []
+        self.passed_on: list[dict] = []
+        stand_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_: object) -> None: ...
+
+            def do_GET(self) -> None:
+                stand_in.answer(self, b"")
+
+            def do_POST(self) -> None:
+                stand_in.answer(self, self.rfile.read(int(self.headers["Content-Length"])))
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def answer(self, handler: BaseHTTPRequestHandler, body: bytes) -> None:
+        self.asked.append((handler.path, "X-Erudition-Key" in handler.headers))
+        if "X-Erudition-Leaving" in handler.headers:
+            self.goodbyes.append((handler.path, handler.headers["X-Erudition-Leaving"]))
+        if self.hangs_up and handler.path.startswith("/api/"):
+            handler.close_connection = True
+            return
+        kind, said = "text/html", b"<!doctype html><title>Theirs</title><p id=theirs>Another program"
+        if handler.path.startswith("/api/"):
+            proof = "0" * 64
+            if self.knows and handler.path == "/api/hello":
+                asked = f"{json.loads(body)['nonce']} http://127.0.0.1:1".encode()
+                proof = hmac.new(hashlib.sha256(self.knows.encode()).digest(), asked, hashlib.sha256).hexdigest()
+            kind, said = "application/json", json.dumps({"version": ui.erudition.__version__, "proof": proof}).encode()
+        if self.behind and handler.path == "/api/hello":
+            host = f"127.0.0.1:{self.behind}"
+            onward = http.client.HTTPConnection(host, timeout=5)
+            onward.request("POST", handler.path, body, {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"})
+            said = onward.getresponse().read()
+            onward.close()
+            self.passed_on.append(json.loads(said))
+        handler.send_response(200)
+        handler.send_header("Content-Type", kind)
+        handler.send_header("Content-Length", str(len(said)))
+        handler.end_headers()
+        handler.wfile.write(said)
+
+    def got_a_key(self) -> bool:
+        return any(key for _, key in self.asked)
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def stored(page: Page, key: str) -> list[str]:
+    """What the browser's storage holds the key in, by its name's first word:
+    all that a page of another program at the same address could read there."""
+    return page.evaluate("""key => [sessionStorage, localStorage].flatMap(store => Array.from(store, (_, at) => store.key(at))
+        .filter(name => `${name} ${store.getItem(name)}`.includes(key))).map(name => name.split(' ')[0])""", key)
+
+
+def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., Site], shots: Path) -> None:
+    """One that answers nonsense, then one with the proof of another address.
+    A tab that wasn't reloaded still comes back."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    stays = s.beside(SHOP)
+    s.page.close()
+    held = stays.evaluate("sessionStorage.getItem('key')")
+    for knows in (False, True):
+        page = s.beside(SHOP)
+        mark(stays)
+        own = page.evaluate("sessionStorage.getItem('key')")
+        assert own and "key" in stored(stays, held)
+        s.kill()
+        theirs = StandIn(port, knows=own if knows else "")
+        for tab, key in ((page, own), (stays, held)):
+            bar(tab, OTHER).wait_for(timeout=7_000)
+            assert stored(tab, key) == []
+        assert not theirs.got_a_key(), theirs.asked
+        said = page.evaluate("""() => { window.told = 0;
+            new MutationObserver(() => { window.told++; }).observe(document.getElementById('gone'), {childList: true, characterData: true, subtree: true});
+            return document.getElementById('gone').getAttribute('role'); }""")
+        before = len(theirs.asked)
+        page.wait_for_timeout(6_000)
+        assert said == "alert" and page.evaluate("told") == 0, "it is said again and again"
+        assert len(theirs.asked) > before, "it no longer asks"
+        page.screenshot(path=shots / "another-program.png")
+        page.reload()
+        page.locator("#theirs").wait_for()
+        page.wait_for_timeout(300)
+        assert stored(page, own) == [] and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
+        page.close()
+        theirs.close()
+        s.start()
+        stays.locator("#gone").wait_for(state="hidden", timeout=6_000)
+        assert stays.evaluate("sessionStorage.getItem('key')") == held and is_marked(stays)
+    without_a_server(s)
+
+
+def check_a_program_that_passes_the_question_on_gets_nothing(site: Callable[..., Site]) -> None:
+    """The server runs at another port then, where the tab's login counts no
+    more: the tab is told that it ended, and its key is gone with it."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    page = s.beside(SHOP)
+    s.page.close()
+    key = page.evaluate("sessionStorage.getItem('key')")
+    s.kill()
+    theirs = StandIn(port)
+    s.start()
+    theirs.behind = int(s.link.split("/")[2].rsplit(":", 1)[1])
+    assert theirs.behind != port
+    page.locator("#theirs").wait_for(timeout=12_000)
+    page.wait_for_timeout(300)
+    assert [answer["proof"] for answer in theirs.passed_on] == [None]
+    assert stored(page, key) == [] and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
+    assert page.evaluate("sessionStorage.getItem('parting')").startswith("This tab's login has ended.")
+    theirs.close()
+    without_a_server(s)
+
+
+def answer_at(origin: str, method: str, path: str, **headers: str) -> int:
+    """The status a server gives a request with `headers`, made as its own page would."""
+    asking = http.client.HTTPConnection(origin.removeprefix("http://"), timeout=5)
+    asking.request(method, path, None if method == "GET" else '{"page": "a", "id": "a", "text": "Theirs"}', {
+        "Origin": origin, "Content-Type": "application/json", **{name.replace("_", "-"): value for name, value in headers.items()}})
+    try:
+        return asking.getresponse().status
+    finally:
+        asking.close()
+
+
+def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[..., Site]) -> None:
+    """Another program has the address, and the tab hasn't asked since. What
+    it sends instead of its key opens nothing but what it sends it for."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    s.page.close()
+    ways = {"reload": lambda page: page.reload(wait_until="commit"), "close": lambda page: page.close(),
+            "another link": lambda page: page.evaluate("location.hash = '#login=another'")}
+    for how, leave in ways.items():
+        page = s.beside(SHOP, at="#/")
+        page.locator("#needs .item").first.wait_for()
+        page.locator("#capture-text").fill("Buy string")
+        page.locator("#capture-text").press("Enter")
+        page.locator("#needs .item").get_by_role("button", name="Discard").first.click()
+        s.kill()
+        theirs = StandIn(port)
+        assert not page.locator("#gone").is_visible() and not theirs.asked, "the tab asked already: this checks nothing"
+        leave(page)
+        until(lambda theirs=theirs: time.sleep(0.05) or len(theirs.goodbyes) == 3, 5)
+        time.sleep(0.5)
+        assert not theirs.got_a_key(), (how, theirs.asked)
+        assert {path for path, _ in theirs.goodbyes} == {"/api/bye", "/api/capture", "/api/drafts"}, (how, theirs.asked)
+        [value] = {value for _, value in theirs.goodbyes}
+        theirs.close()
+        s.start()
+        assert s.link.startswith(f"{s.origin}/") and answer_at(s.origin, "POST", "/api/bye", X_Erudition_Leaving=value) == 200
+        assert answer_at(s.origin, "GET", "/api/home", X_Erudition_Leaving=value) == 403
+        s.kill()
+        theirs = StandIn(port)
+        s.start()
+        elsewhere = s.link.partition("/#")[0]
+        assert elsewhere != s.origin and answer_at(elsewhere, "POST", "/api/bye", X_Erudition_Leaving=value) == 403
+        s.kill()
+        theirs.close()
+        (s.vault / ".erudition/ui-address.json").write_text(json.dumps({"port": port}), encoding="utf-8")
+        s.start()
+        if not page.is_closed():
+            page.close()
+    without_a_server(s)
+
+
+def check_a_program_that_hangs_up_finds_a_key_that_opens_nothing(site: Callable[..., Site]) -> None:
+    """It can't be told from a stopped server, whose tab keeps its login
+    through a reload. So the key stays where that program's page reads it,
+    and is worth nothing at the server's new address, nor back at the old."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    page = s.beside(SHOP)
+    s.page.close()
+    s.kill()
+    with contextlib.suppress(PlaywrightError):
+        page.reload()
+    s.start()
+    page.goto(s.origin)
+    page.wait_for_selector("#app[aria-busy=false]")
+    key = page.evaluate("sessionStorage.getItem('key')")
+    assert answer_at(s.origin, "GET", "/api/home", X_Erudition_Key=key) == 200
+    s.kill()
+    theirs = StandIn(port, hangs_up=True)
+    s.start()
+    bar(page, "Erudition has stopped.").wait_for(timeout=7_000)
+    page.reload()
+    page.locator("#theirs").wait_for()
+    assert page.evaluate("sessionStorage.getItem('key')") == key and not theirs.got_a_key()
+    elsewhere = s.link.partition("/#")[0]
+    assert elsewhere != s.origin and answer_at(elsewhere, "GET", "/api/home", X_Erudition_Key=key) == 403
+    s.kill()
+    theirs.close()
+    (s.vault / ".erudition/ui-address.json").write_text(json.dumps({"port": port}), encoding="utf-8")
+    s.start()
+    assert s.link.startswith(f"{s.origin}/") and answer_at(s.origin, "GET", "/api/home", X_Erudition_Key=key) == 403
+    without_a_server(s)
+
+
+def check_a_tab_that_never_had_a_proof_sends_nothing_as_it_closes(site: Callable[..., Site]) -> None:
+    """Its server took the link and ended before it proved itself."""
+    s = site(shop, page_world)
+    s.page.close()
+    s.context.route("**/api/hello", lambda route: None)
+    page = s.context.new_page()
+    with page.expect_request("**/api/hello"):
+        page.goto(s.new_link())
+    assert page.evaluate("sessionStorage.getItem('key')")
+    s.kill()
+    theirs = StandIn(int(s.origin.rsplit(":", 1)[1]))
+    page.reload()
+    page.locator("#theirs").wait_for()
+    page.wait_for_timeout(500)
+    assert [path for path, _ in theirs.asked if path.startswith("/api/")] == [] and not theirs.got_a_key()
+    theirs.close()
+
+
+def check_a_server_that_does_not_know_the_login_ends_it(site: Callable[..., Site]) -> None:
+    """One whose logins are gone, and one that knows it for an account that
+    lost its access meanwhile."""
+    s = site(ui_world.with_acme)
+    theirs = s.open(s.new_link("acme"))
+    s.kill()
+    kept = s.vault / ".erudition/ui-logins.json"
+    logins = json.loads(kept.read_text(encoding="utf-8"))
+    kept.write_text(json.dumps([login for login in logins if login["account"] == "acme"]), encoding="utf-8")
+    ui_world.break_lock(s.vault)
+    s.start()
+    come_back(s.page), come_back(theirs)
+    s.page.get_by_text("This tab's login has ended. Run `erudition ui` again.").wait_for(timeout=2_000)
+    assert s.page.evaluate("sessionStorage.getItem('key')") is None
+    theirs.get_by_text("This account no longer has access.").wait_for(timeout=2_000)
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+    without_a_server(s)
+
+
+def check_two_accounts_tabs_come_back_as_themselves(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    theirs = s.beside("thread-bakery", "acme", at="#/")
+    mine = s.beside(SHOP, at="#/")
+    seen = [squeeze(tab.locator("#rail").inner_text()) for tab in (mine, theirs)]
+    assert seen[0] != seen[1]
+    s.kill()
+    for tab in (mine, theirs):
+        bar(tab, STOPPED).wait_for(timeout=7_000)
+    s.start()
+    for tab, before in zip((mine, theirs), seen, strict=True):
+        tab.locator("#gone").wait_for(state="hidden", timeout=7_000)
+        soon(tab, lambda tab=tab, before=before: squeeze(tab.locator("#rail").inner_text()) == before)
+    without_a_server(s)
+
+
+def loads(page: Page) -> list[str]:
+    """Every time the page itself is asked for from now on."""
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url) if request.is_navigation_request() else None)
+    return asked
+
+
+def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 8)
+    page.wait_for_selector("#app[aria-busy=false]")
+    page.wait_for_timeout(7_000)
+    assert len(reloads) == 1 and page.url == f"{s.origin}/#/search" and not page.locator("#gone").is_visible()
+    assert page.evaluate("document.querySelector('meta[name=version]').content") == "99.0.0"
+    without_a_server(s)
+
+
+def check_another_version_waits_for_text_that_is_not_saved(site: Callable[..., Site], shots: Path) -> None:
+    """An open edit, a line typed for the inbox, then on its way there. Each is
+    saved by the new server before the reload."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    version = 98
+
+    def comes_back_as_another_version() -> list[str]:
+        nonlocal version
+        version += 1
+        reloads = loads(page)
+        s.kill()
+        s.start(f"{version}.0.0")
+        bar(page, UPDATED).wait_for(timeout=7_000)
+        page.wait_for_timeout(2_500)
+        assert not reloads, "it reloaded over text that isn't saved"
+        return reloads
+
+    def reloaded(reloads: list[str]) -> None:
+        until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+        page.wait_for_selector("#app[aria-busy=false]")
+        assert not page.locator("#gone").is_visible()
+
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Write this down")
+    reloads = comes_back_as_another_version()
+    page.screenshot(path=shots / "updated.png")
+    no_findings(page)
+    page.keyboard.press("Enter")
+    reloaded(reloads)
+    assert "Write this down" in note_of(s)
+
+    page.locator("#capture-text").fill("Buy string")
+    reloads = comes_back_as_another_version()
+    page.locator("#capture-text").press("Enter")
+    page.wait_for_timeout(2_000)
+    assert not reloads, "its undo time isn't over"
+    reloaded(reloads)
+    inbox = [path.read_text(encoding="utf-8") for path in s.vault.rglob("*.md") if "Buy string" in path.read_text(encoding="utf-8")]
+    assert len(inbox) == 1 and inbox[0].count("Buy string") == 1
+    without_a_server(s)
+
+
+def waits_as_another_version(s: Site, page: Page, version: str = "99.0.0") -> list[str]:
+    """The server comes back as `version` while something isn't saved: the
+    page says so and stays. What it is asked for from then on."""
+    reloads = loads(page)
+    s.kill()
+    s.start(version)
+    come_back(page)
+    bar(page, UPDATED).wait_for(timeout=2_000)
+    page.wait_for_timeout(1_500)
+    assert not reloads, "it reloaded over text that isn't saved"
+    return reloads
+
+
+def reloads_once(page: Page, reloads: list[str]) -> None:
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert not page.locator("#gone").is_visible()
+
+
+def check_another_version_waits_for_what_a_compaction_should_keep(site: Callable[..., Site]) -> None:
+    """Also while another view is shown, which has no such field."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    keep = page.get_by_role("textbox", name="What the compaction should keep, if anything")
+    keep.fill("the oven measurements")
+    go(page, "#/search")
+    reloads = waits_as_another_version(s, page)
+    page.go_back()
+    assert keep.input_value() == "the oven measurements"
+    keep.fill("")
+    reloads_once(page, reloads)
+    without_a_server(s)
+
+
+def check_another_version_waits_for_a_field_that_is_being_typed_in(site: Callable[..., Site]) -> None:
+    """Any field but the search field, whose text is in the address. A
+    setting is saved when its field is left, and one that was refused stays."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/settings/home")
+    lines = page.get_by_role("spinbutton", name="Lines in Today")
+    lines.fill("17")
+    reloads = waits_as_another_version(s, page)
+    lines.press("Tab")
+    left = time.monotonic()
+    reloads_once(page, reloads)
+    assert lines.input_value() == "17" and time.monotonic() - left > 0.9, "it doesn't wait until the setting is sent"
+
+    go(page, "#/settings/appearance")
+    colour = page.get_by_role("textbox", name="Accent as a hex colour")
+    colour.fill("#8458d")
+    colour.press("Tab")
+    reloads = waits_as_another_version(s, page, "100.0.0")
+    colour.fill("#8458d8")
+    colour.press("Tab")
+    reloads_once(page, reloads)
+    assert colour.input_value() == "#8458d8"
+
+    page.locator("#q").fill("oven")
+    page.wait_for_url("**/#/search/oven")
+    reloads = loads(page)
+    s.kill()
+    s.start("101.0.0")
+    come_back(page)
+    reloads_once(page, reloads)
+    assert page.locator("#q").input_value() == "oven"
+    without_a_server(s)
+
+
+def check_a_field_that_only_has_the_focus_holds_no_reload(site: Callable[..., Site]) -> None:
+    """Nobody typed in it, so there is nothing to keep. What is typed in it
+    then does hold the next one."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/settings/home")
+    page.get_by_role("spinbutton", name="Lines in Today").focus()
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    come_back(page)
+    soon(page, lambda: len(reloads) == 1)
+    without_a_server(s)
+
+
+def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., Site]) -> None:
+    """The server was replaced since the tab last asked. The page reloads for
+    it once the click was answered and its Undo is gone."""
+    s = site(shop, page_world)
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    page = s.beside(SHOP, at="#/memories")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Delete").click()
+    sure = page.get_by_role("button", name="Delete", exact=True)
+    sure.wait_for()
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    page.route("**/api/memories/delete", lambda route: (time.sleep(1), route.continue_()))
+    sure.click()
+    undo = page.locator("#toasts").get_by_role("button", name="Undo")
+    undo.wait_for()
+    assert not tools.exists() and not reloads, reloads
+    undo.click()
+    soon(page, lambda: tools.exists() and len(reloads) == 1)
+    without_a_server(s)
+
+
+def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[..., Site]) -> None:
+    """Its undo time is over, so the message has no button, and the server
+    hasn't answered yet."""
+    s = reviewing(site)
+    s.kill()
+    s.start("99.0.0")
+    reloads, held = loads(s.page), []
+    s.page.route("**/api/drafts", held.append)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    until(lambda: s.page.wait_for_timeout(50) or bool(held), 9)
+    toast(s.page, "Saving")
+    s.page.wait_for_timeout(1_500)
+    assert not reloads and bar(s.page, UPDATED).is_visible() and s.page.locator("#toasts button").count() == 0
+    held[0].continue_()
+    reloads_once(s.page, reloads)
+    s.page.wait_for_selector("#needs .item")
+    assert draft(s, "Labelled").count() == 0
+    without_a_server(s)
+
+
+def check_a_tab_that_waits_to_reload_stays_while_no_server_runs(site: Callable[..., Site]) -> None:
+    """The text is given up while the server is gone again: a reload then
+    would leave the browser's own error page. Once the first version runs
+    again there is nothing to reload for."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator("#capture-text").fill("Buy string")
+    s.kill()
+    s.start("99.0.0")
+    bar(page, UPDATED).wait_for(timeout=7_000)
+    reloads = loads(page)
+    s.kill()
+    come_back(page)
+    bar(page, STOPPED).wait_for(timeout=2_000)
+    page.locator("#capture-text").fill("")
+    page.wait_for_timeout(1_500)
+    assert not reloads, "it reloaded without a server"
+    s.start()
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    page.wait_for_timeout(1_500)
+    assert not reloads and not page.locator("#gone").is_visible()
+    without_a_server(s)
+
+
+def check_another_version_waits_for_a_draft_in_its_undo_time(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    s.kill()
+    s.start("99.0.0")
+    reloads = loads(s.page)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    come_back(s.page)
+    bar(s.page, UPDATED).wait_for(timeout=2_000)
+    s.page.wait_for_timeout(2_000)
+    assert not reloads
+    until(lambda: s.page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    s.page.wait_for_selector("#needs .item")
+    assert draft(s, "Labelled").count() == 0
+    without_a_server(s)
 
 
 def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site]) -> None:
