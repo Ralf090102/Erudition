@@ -18,6 +18,7 @@ second reading would come.
 from __future__ import annotations
 
 import errno
+import functools
 import io
 import itertools
 import os
@@ -43,6 +44,9 @@ _FINE_TICK, _COARSE_TICK = _SECOND // 20, 2 * _SECOND
 _LOOKS = itertools.count(1)
 # platform: only Windows refuses to open a file while another program replaces it, and only briefly.
 _REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
+# platform: Windows' list of a folder comes with each file's time and size, and asking the file for them takes many times as long, most of all in Python 3.11, which opens it.
+_LISTS_TELL = sys.platform == "win32"
+_ASK_EACH_EVERY = 15.0
 
 
 class Stamp(NamedTuple):
@@ -79,6 +83,49 @@ def isnt_there(exc: BaseException) -> bool:
         isinstance(exc, OSError) and exc.errno in (errno.ELOOP, errno.EINVAL, errno.ENAMETOOLONG))
 
 
+Ask = Callable[[os.DirEntry[str], bool], os.stat_result]
+"""A file's time and size by its entry in a list; with True, whatever the
+entry says, as the file itself has them. Raises OSError as `os.stat` does."""
+
+
+class _Files:
+    """How the files of some folders are looked at, from one look to the next:
+    by the lists of the folders where those tell a file's time and size, else
+    each for itself.
+
+    A list can be behind: for a file that a program still has open, and for
+    one that was changed under a second hard link. So every `_ASK_EACH_EVERY`
+    seconds each file is asked, and one whose entry was behind then is asked
+    at each look until the next such time."""
+
+    def __init__(self) -> None:
+        self._each_asked = float("-inf")
+        self._behind: set[str] = set()
+
+    def look(self) -> Ask:
+        if not _LISTS_TELL:
+            return lambda entry, itself: os.stat(entry.path)
+        now = time.monotonic()
+        if now - self._each_asked < _ASK_EACH_EVERY:
+            known = self._behind
+            return lambda entry, itself: os.stat(entry.path) if itself or entry.path in known else entry.stat()
+        self._each_asked, self._behind = now, set()
+        return functools.partial(_asked_beside_its_entry, self._behind)
+
+
+def _asked_beside_its_entry(behind: set[str], entry: os.DirEntry[str], itself: bool) -> os.stat_result:
+    found = os.stat(entry.path)
+    if not itself:
+        told = entry.stat()
+        if (told.st_mtime_ns, told.st_size, told.st_ctime_ns) != (found.st_mtime_ns, found.st_size, found.st_ctime_ns):
+            behind.add(entry.path)
+    return found
+
+
+_FOLDERS: dict[str, _Files] = {}
+"""How each folder that `Disk` listed with stamps is looked at."""
+
+
 class Listing(NamedTuple):
     """A folder where it really lies, and what is right in it, by name: each
     one's stamp, or whether it is a folder. One that isn't there holds
@@ -111,10 +158,18 @@ class Disk:
         return self._found[name]
 
     def _file(self, path: str) -> Stamp | None:
-        return _stamp(path, self.at("file place", path))
+        return _stamp(lambda: os.stat(path), self.at("file place", path), time.time_ns())
 
     def _folder(self, path: str) -> Listing:
-        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if _is_link(entry) else ""))
+        ask, before = _FOLDERS.setdefault(path, _Files()).look(), time.time_ns()
+
+        def say(entry: os.DirEntry[str]) -> Stamp | None:
+            is_link = _is_link(entry)
+            # platform: Windows brings a file's entry up to date when it is closed, and nobody closes a folder.
+            itself = is_link or _is_folder(entry)
+            return _stamp(lambda: ask(entry, itself), os.path.realpath(entry.path) if is_link else "", before)
+
+        return self._list(path, say)
 
     def _names(self, path: str) -> Listing:
         return self._list(path, _is_folder)
@@ -146,10 +201,9 @@ _LOOK: dict[What, Callable[[Disk, str], Any]] = {
     "folder place": Disk._folder_place, "opens": lambda disk, path: None}
 
 
-def _stamp(path: str, place: str) -> Stamp | None:
-    before = time.time_ns()
+def _stamp(ask: Callable[[], os.stat_result], place: str, before: int) -> Stamp | None:
     try:
-        found = os.stat(path)
+        found = ask()
     except (OSError, ValueError) as exc:
         return None if isnt_there(exc) else _unknown()
     return stamp_of(found, before, time.time_ns(), place)
@@ -374,9 +428,10 @@ def _parsed(rel: str, data: bytes) -> lint.Note:
 class _Walk:
     """The vault's folders as `lint._walk` goes through them, with what it
     leaves out by name. `stamps` and `mtimes` have each file, folder by
-    folder, each in name order."""
+    folder, each in name order. `ask`: how this look learns of each."""
 
-    def __init__(self, vault: Path):
+    def __init__(self, vault: Path, ask: Ask):
+        self._ask = ask
         self.folders: dict[str, Folder] = {}
         self.links = {"": os.path.realpath(vault)}
         self.mtimes: dict[str, float] = {}
@@ -388,6 +443,7 @@ class _Walk:
 
     def _through(self, folder: str, path: str) -> Iterable[tuple[str, str]]:
         """Look at the folder's files; the folders in it to go on with."""
+        before = time.time_ns()
         try:
             entries = _entries(path)
         except OSError:
@@ -403,13 +459,12 @@ class _Walk:
                     yield rel, entry.path
             else:
                 files.append(entry.name)
-                self._file(rel, entry.path)
+                self._file(rel, entry, is_link, before)
         self.folders[folder] = Folder(tuple(folders), tuple(files))
 
-    def _file(self, rel: str, path: str) -> None:
-        before = time.time_ns()
+    def _file(self, rel: str, entry: os.DirEntry[str], is_link: bool, before: int) -> None:
         try:
-            found = os.stat(path)
+            found = self._ask(entry, is_link)
         except OSError:
             self.nowhere.append(rel)
             return
@@ -455,6 +510,7 @@ class Kept:
         self._others: dict[str, Stamp] = {}
         self._wait_until = 0.0
         self._in_use: set[str] = set()
+        self._files = _Files()
         self._scan: Scan | None = None
 
     def scan(self, max_age: float = 0) -> Scan:
@@ -471,7 +527,7 @@ class Kept:
 
     def _walk(self, before: Scan | None) -> Scan:
         self.walks += 1
-        disk, walk = Disk(), _Walk(self.vault)
+        disk, walk = Disk(), _Walk(self.vault, self._files.look())
         self._wait_until = time.monotonic() + _REPLACED_WITHIN
         self._in_use &= walk.stamps.keys()
         others = {rel: stamp for rel, stamp in walk.stamps.items() if not rel.endswith(".md")}

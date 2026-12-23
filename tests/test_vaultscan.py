@@ -8,6 +8,7 @@ import dataclasses
 import os
 import random
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -239,24 +240,212 @@ def test_only_what_changed_is_opened_and_an_unchanged_vault_is_the_same_scan(vau
 class Dated:
     """A file system that dates the files of a folder with `time_of(path,
     the real time)`, in nanoseconds, and has no time of the last change of
-    any kind (Windows' is the file's creation)."""
+    any kind (Windows' is the file's creation). The list of the folder says
+    the same."""
 
     def __init__(self, monkeypatch, folder: Path, time_of: Callable[[str, int], int]):
         real = os.stat
 
-        def stat(path, *args, **kwargs):
-            found = real(path, *args, **kwargs)
-            if not isinstance(path, str | os.PathLike) or Path(path).parent != folder or not S_ISREG(found.st_mode):
+        def dated(path: str | os.PathLike[str], found: os.stat_result) -> os.stat_result:
+            if Path(path).parent != folder or not S_ISREG(found.st_mode):
                 return found
             at = time_of(os.path.basename(path), found.st_mtime_ns)
             return os.stat_result(tuple(found)[:7] + (0, at // 10**9, 0), {
                 "st_atime": 0.0, "st_mtime": at / 1e9, "st_ctime": 0.0, "st_atime_ns": 0, "st_mtime_ns": at, "st_ctime_ns": 0})
 
+        def stat(path, *args, **kwargs):
+            found = real(path, *args, **kwargs)
+            return dated(path, found) if isinstance(path, str | os.PathLike) else found
+
         monkeypatch.setattr(os, "stat", stat)
+        Listed(monkeypatch, lambda entry, follows, found: dated(entry.path, found) if follows else found)
+
+
+# --- by the list of a folder ---------------------------------------------------------------------
+
+
+@pytest.fixture(params=["asks each file", "goes by the list"])
+def lists_tell(request, monkeypatch) -> bool:
+    """Whether a look takes a file's time and size from the list of its
+    folder, as on Windows, or asks each file, as elsewhere: both work on
+    every system."""
+    tell = request.param == "goes by the list"
+    monkeypatch.setattr(vaultscan, "_LISTS_TELL", tell)
+    return tell
+
+
+class Clock:
+    """`time.monotonic()`, run on from now and moved by a test."""
+
+    def __init__(self, monkeypatch):
+        real, self.ahead = time.monotonic, 0.0
+        monkeypatch.setattr(time, "monotonic", lambda: real() + self.ahead)
+
+
+def in_folder(folder: Path) -> dict[str, tuple[int, int]]:
+    """Each file's time and size as a document's look finds them now."""
+    return {name: (stamp.mtime, stamp.size) for name, stamp in vaultscan.Disk().at("folder", str(folder)).entries}
+
+
+def on_disk(folder: Path) -> dict[str, tuple[int, int]]:
+    return {path.name: (path.stat().st_mtime_ns, path.stat().st_size) for path in sorted(folder.iterdir())}
+
+
+def renamed_over(path: Path, n: int) -> None:
+    beside = path.parent.parent / "beside.md"
+    beside.write_bytes(b"%04d" % n)
+    os.replace(beside, path)
+
+
+WRITES: dict[str, Callable[[Path, int], object]] = {
+    "another file renamed over it": renamed_over,
+    "written in place, longer": lambda path, n: path.write_bytes(b"x" * (n + 5)),
+    "written in place, the same size": lambda path, n: path.write_bytes(b"%04d" % n),
+    "dated anew": lambda path, n: settled(path, 1000 + n),
+    "deleted and written": lambda path, n: (path.unlink(), path.write_bytes(b"%04d" % n)),
+}
+
+
+@pytest.mark.parametrize("how", list(WRITES))
+def test_a_change_of_any_kind_is_seen_at_the_very_next_look(vault, lists_tell, how):
+    note = settled(write(vault, "a.md", "0000"))
+    kept = vaultscan.Kept(vault)
+    for n in range(30):
+        assert told(kept.scan()) == told(lint.scan_vault(vault)) and in_folder(vault) == on_disk(vault), n
+        WRITES[how](note, n)
+    assert told(kept.scan()) == told(lint.scan_vault(vault)) and in_folder(vault) == on_disk(vault)
+
+
+def test_a_folder_in_a_folder_is_as_new_as_what_was_last_put_into_it(vault, monkeypatch, lists_tell):
+    """Nobody closes a folder, so Windows' list can keep an old entry of it:
+    here it always does."""
+    (vault / "A").mkdir()
+    old = settled(vault / "A").stat()
+    Listed(monkeypatch, lambda entry, follows, found: old if follows and entry.name == "A" else found)
+    for n in range(3):
+        assert in_folder(vault) == on_disk(vault), n
+        write(vault, f"A/{n}.md", "# a\n")
+    assert in_folder(vault) == on_disk(vault)
+
+
+def test_what_another_program_wrote_is_seen_once_it_closed_the_file(vault, lists_tell):
+    note = settled(write(vault, "a.md", "One.\n"))
+    kept = vaultscan.Kept(vault)
+    kept.scan(), in_folder(vault)
+    program = ("import sys\nwith open(sys.argv[1], 'ab') as note:\n note.write(b'Two.\\n')\n note.flush()\n print('wrote', flush=True)\n"
+               " sys.stdin.readline()\nprint('closed', flush=True)\nsys.stdin.readline()\n")
+    with subprocess.Popen([sys.executable, "-c", program, str(note)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+        assert other.stdin and other.stdout and other.stdout.readline() == "wrote\n"
+        kept.scan(), in_folder(vault)
+        other.stdin.write("\n")
+        other.stdin.flush()
+        assert other.stdout.readline() == "closed\n"
+        assert kept.scan().text("a.md") == "One.\nTwo.\n" and in_folder(vault) == on_disk(vault)
+        other.communicate("\n", timeout=20)
+
+
+def test_a_note_changed_under_its_second_name_is_seen_after_fifteen_seconds(vault, tmp_path, monkeypatch, lists_tell):
+    """Windows brings only the entry of the name it was changed by up to
+    date, and says no word of the other one's."""
+    clock, note = Clock(monkeypatch), settled(write(vault, "a.md", "One.\n"))
+    os.link(note, tmp_path / "second-name.md")
+    kept = vaultscan.Kept(vault)
+    kept.scan(), in_folder(vault)
+    for n in range(5):
+        (tmp_path / "second-name.md").write_bytes(b"Another.\n" * (n + 1))
+        clock.ahead += 15
+        assert kept.scan().text("a.md") == "Another.\n" * (n + 1) and in_folder(vault) == on_disk(vault)
+
+
+@pytest.mark.parametrize("of", ["the vault", "a folder"])
+def test_a_list_that_stays_behind_misleads_for_fifteen_seconds_and_once(vault, monkeypatch, of):
+    """The list is made to be behind here, whatever the system's own says.
+    A file found to be newer than its entry is asked at each look from then
+    on: else the next one would find the old state again."""
+    monkeypatch.setattr(vaultscan, "_LISTS_TELL", True)
+    clock, note, behind = Clock(monkeypatch), settled(write(vault, "a.md", "One.\n")), []
+    Listed(monkeypatch, lambda entry, follows, found: behind[0] if behind and entry.name == "a.md" else found)
+    kept = vaultscan.Kept(vault)
+
+    def looks() -> object:
+        return kept.scan().version if of == "the vault" else in_folder(vault)
+
+    first = looks()
+    behind.append(note.stat())
+    settled(write(vault, "a.md", "Another.\n"), 50)
+    clock.ahead = 14.5
+    assert looks() == first
+    clock.ahead = 15.5
+    second = looks()
+    assert second != first and [looks() for _ in range(3)] == [second] * 3
+    settled(write(vault, "a.md", "A third.\n"), 40)
+    third = looks()
+    assert third != second and looks() == third
+    clock.ahead = 31
+    assert looks() == third
+    behind.clear()
+    assert looks() == third
+    clock.ahead = 47
+    assert looks() == third and looks() == third
+
+
+@pytest.mark.parametrize("of", ["the vault", "a folder"])
+def test_a_second_write_in_the_same_tick_is_seen_though_the_first_look_was_slow(vault, monkeypatch, of):
+    """`z.md` is written just before its folder is listed, and the look comes
+    to it long after. The second write leaves it the same time and size."""
+    monkeypatch.setattr(vaultscan, "_LISTS_TELL", True)
+    slow, kept = [False], vaultscan.Kept(vault)
+
+    def said(entry: os.DirEntry[str], follows: bool, found: os.stat_result) -> os.stat_result:
+        if slow[0] and entry.name == "a.md" and follows:
+            slow[0] = bool(time.sleep(0.12))
+        return found
+
+    def look() -> object:
+        return kept.scan().notes["z.md"].text if of == "the vault" else dict(vaultscan.Disk().at("folder", str(vault)).entries)["z.md"]
+
+    Listed(monkeypatch, said)
+    for name in ("a", "z"):
+        settled(write(vault, f"{name}.md", "one"))
+    look()
+    at = write(vault, "z.md", "two").stat().st_mtime_ns
+    slow[0] = True
+    first = look()
+    os.utime(write(vault, "z.md", "six"), ns=(at, at))
+    assert not slow[0] and look() != first
+
+
+def test_a_look_asks_no_file_the_list_tells_of_but_links_and_every_fifteen_seconds_all(vault, monkeypatch):
+    """Asking each of a thousand takes Windows 30 ms in Python 3.11, and
+    their lists 1."""
+    monkeypatch.setattr(vaultscan, "_LISTS_TELL", True)
+    for rel in ("a.md", "A/b.md", "A/plan.txt"):
+        settled(write(vault, rel, "One.\n"))
+    linked = "A/linked.md"
+    if sys.platform == "win32":
+        write(vault, linked, "One.\n")
+        Listed(monkeypatch, lambda entry, follows, found: found if follows or entry.name != "linked.md" else os.stat_result(
+            tuple(found)[:10], {"st_reparse_tag": 0x9000001A}))
+    else:
+        ui_world.link(vault / linked, vault / "a.md")
+    clock, asked, real = Clock(monkeypatch), [], os.stat
+
+    def stat(path, *args, **kwargs):
+        if isinstance(path, str) and path.startswith(str(vault)):
+            asked.append(Path(path).relative_to(vault).as_posix())
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    kept, every = vaultscan.Kept(vault), [linked, "A/b.md", "A/plan.txt", "a.md"]
+    for ahead, those in ((0, every), (1, [linked]), (14, [linked]), (15.5, every), (16, [linked]), (31, every)):
+        clock.ahead = ahead
+        asked.clear()
+        kept.scan()
+        assert sorted(asked) == sorted(those), ahead
 
 
 @pytest.mark.parametrize("tick, waits", [(2.0, 2.1), (0.0156, 0.06)])
-def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, tick, waits):
+def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, lists_tell, tick, waits):
     """A file system whose times move in steps of 2 s (FAT) or 15.6 ms (Windows)."""
     step = int(tick * 1e9)
     Dated(monkeypatch, vault, lambda name, at: at // step * step)
@@ -271,7 +460,7 @@ def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeyp
     assert kept.scan().notes["a.md"].text == f"{n:06}" and kept.files_read == read
 
 
-def test_a_second_write_in_the_same_tick_is_seen_after_a_long_walk(vault, monkeypatch):
+def test_a_second_write_in_the_same_tick_is_seen_after_a_long_walk(vault, monkeypatch, lists_tell):
     """The walk comes to `z.md` long after it began, just as that is
     written, and the next write has the same time and size."""
     times: dict[str, int] = {}
