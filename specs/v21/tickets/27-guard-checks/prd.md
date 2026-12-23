@@ -1,0 +1,25 @@
+# 27 guard-checks
+
+git-guard stops a commit that holds a token of a known form, and stops refusing harmless reads (D17).
+
+## Behaviour
+
+1. **Secrets in a commit.** The guard runs before the command, so it judges what the command would commit, in the repo that `cd` or `-C` names: what is staged, plus what the command itself would add (`git add <paths>`, `-A`, `-u`, `.`, `git commit -a`, `git commit <paths>`). What it can't work out (a path from a variable, `git add -p`, an alias) counts as every change in the working tree, new files that aren't ignored included.
+   - A line it would add that holds a token of a known form is refused, with the file, the line and the form, never the token. Known forms are `redact`'s with a prefix of their own: cloud keys, GitHub, PyPI, Slack, private-key blocks; none by randomness alone. Both accounts.
+   - A line that ends in `erudition: not a secret` passes.
+   - The first 2 MB are read, and the answer says so when there was more. After 1 s the commit is allowed, with a line on stderr.
+2. **Needless refusals.** A work account may name an access file in a command that only reads and that opens no such file: a search pattern, an `awk` pattern without `system`, `getline`, a pipe or a redirect, a commit message, a file of a repo. What opens, writes or could run code on one is refused as before, and what can't be read is refused.
+3. A refusal says what to do instead: "write such text with a file tool", or the marker for a line that is no secret.
+
+## Non-goals
+
+A guard for `rm -r`, SQL or cloud commands; an "ask" answer; a commit made outside Claude Code.
+
+## Files
+
+**May touch:** `erudition/guard.py`, `erudition/hook_guard.py`, `erudition/redact.py` (naming a form), `tests/test_guard*.py`, `test_redact.py`, `test_hooks*.py`.
+**Must not touch:** `lint.py`, `access*.py`, `ui.py`, `ui_static/`, `shellread.py`.
+
+## Depends on
+
+19 (`guard.py`).

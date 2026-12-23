@@ -1,0 +1,117 @@
+---
+version: v21
+status: building
+build: orchestrated
+---
+
+# v21: Live page, hands-off releases, deeper context, access from the page (Erudition 0.21.0 to 0.24.0)
+
+## Goal
+
+The page is always there and always current, a release reaches both machines without hand work, a thread shows what it lost and what its subagents read, and access can be changed from the page.
+
+## Where it comes from
+
+The user, 2026-12-23: "a huge ticket where it should tackle as much as we can to take advantage of the holidays", after a thread they had just started didn't show in an open page. Three rounds of grilling the same day, every recommendation accepted (Q1 to Q21).
+
+Facts measured that day, on this repo's work account and the running page:
+
+- The last 13 threads of the work account each got a page server on a port of its own, within nine hours. The server of the newest listed the thread as working; a tab opened before it talked to a server that had stopped.
+- `/api/home` takes 180 ms at each 30 s poll and reads the whole vault each time. `/api/thread` sends 43 to 101 KB every 5 s, whatever changed. `/api/project` is 94 KB, 57 KB of it old decisions. Inputs answer in 2.5 s first, then 650 ms.
+- On 1,000 built notes, finding out whether any changed takes 3 ms and reading them all 153 ms.
+- In the last 60 sessions, 466 shell commands read a `.md` file and about 90 calls of the read tools did. Story shows only the second kind. 63% of the 5,681 commands are routine.
+- PyPI tells which repository, workflow and environment published each file of a release (its integrity API, asked for 0.18.3 and 0.20.0).
+
+## In scope
+
+| Ticket | What | Release |
+|---|---|---|
+| 01 address | One address, tabs that reconnect and stay logged in | 0.21.0 |
+| 02 changes | "Has anything changed?" for a few milliseconds; the vault is read once for every tab | 0.21.0 |
+| 25 live-page | Every open tab follows within 2 seconds | 0.21.0 |
+| 03 page-speed | The project page and Inputs, and a check of the speed targets | 0.21.0 |
+| 04 story-reads | Story shows what the shell read, and hides routine commands | 0.21.0 |
+| 05 small-fixes | Known small bugs with a known fix | 0.21.0 |
+| 06 release-21 | Docs, sweep, 0.21.0 | 0.21.0 |
+| 07 install-facts | Spike: how versions can sit side by side on Windows and macOS | 0.22.0 |
+| 08 pins | A pins file, `erudition pin`, who published a version | 0.22.0 |
+| 09 versions | Each version in its own folder, a launcher, a check | 0.22.0 |
+| 26 move-and-back | The move from today's install, and a way back | 0.22.0 |
+| 10 update-button | The page says a version is ready and installs it at a click | 0.22.0 |
+| 11 dependencies | Small dependency updates merge on green | 0.22.0 |
+| 12 release-22 | Docs, sweep, 0.22.0 | 0.22.0 |
+| 13 compaction | What a compaction's summary no longer names | 0.23.0 |
+| 14 subagents | A subagent's window and what it read | 0.23.0 |
+| 15 memory-hygiene | Memories that say the same, or that no thread opens | 0.23.0 |
+| 16 correction-count | Do corrections repeat? Counted before anything is built | 0.23.0 |
+| 17 promotion | Only if 16 passes its bar; planned with the user then | 0.23.0 |
+| 18 release-23 | Docs, sweep, 0.23.0 | 0.23.0 |
+| 19 access-plan | Approve, grant and revoke split into a plan and an apply | 0.24.0 |
+| 20 access-page | The same three from Settings | 0.24.0 |
+| 21 rule-checks | Unenforced rules get a check or the words "prose only" | 0.24.0 |
+| 27 guard-checks | No commit with a token in it; no refusal of a harmless read | 0.24.0 |
+| 22 scoped-lint | A work account lints its own notes | 0.24.0 |
+| 23 release-24 | Docs, sweep, 0.24.0 | 0.24.0 |
+| 24 smoke-run | Both machines, both accounts, and the two outside checks | last |
+
+## Order and cut line
+
+- Releases in this order. A release takes what is merged on `main`; only a ticket that is done and reviewed is merged, so a release may carry a finished ticket of the next one.
+- **No ticket starts after 2027-01-03** (Q3). What hasn't started then goes to `specs/backlog.md`, the last release first. 24 runs whatever was built.
+- If the personal account's part of 12 can't happen early, 18 goes before 12 (Q5). Versions are numbered in the order they go out, since a release can't be lower than the one before.
+- 25, 26 and 27 were split from 02, 09 and 21 after the spec critic; their numbers say nothing of the order.
+- 05, 07 and 16 run beside 01; 07 and 16 change no product code. 16 is done before 2027-01-04: transcripts of early December may expire then on an account that keeps them 30 days.
+
+## Decisions
+
+| # | Decision | Why | Beat |
+|---|---|---|---|
+| D1 | One plan, four releases (Q1) | the live page arrives first, and a part that sticks doesn't hold the rest | one release at the end |
+| D2 | Built, merged and released without asking, but for two stops: 20 before its merge, and anything that lets a work account see or write more (Q4). 22 is agreed as written (Q21) | the user is away; access is the riskiest write | asking at each release |
+| D3 | The page's server keeps one address and stops after 8 hours without use (Q7) | a tab must find the server that comes back; 65 MB of memory is the cost | always on; 10 minutes as today |
+| D4 | A login lasts 7 days or until signing out; only its hash is on disk (Q8) | a restart must not end every tab | the key on disk; a new login after each restart |
+| D5 | Home, the sidebar, the open thread and the open project follow within 2 seconds. Health and the roadmap are read when opened. No sound, no pop-up, nothing moves while typing or selecting (Q9) | what the user looks at while working | everything live |
+| D6 | The page asks "anything new?" once a second. No open stream | `EventSource` can't send the login's header, an open stream holds the server's shutdown and outlives a revoked account; a question costs a few ms | server-sent events |
+| D7 | Speed targets, checked on the real vault (Q12): nothing changed → no vault read and no page data; Home under 50 ms; the project page under 45 KB; Inputs asked again under 200 ms. No compression | the answers stay on this machine, so repeated work is the cost, not size | gzip |
+| D8 | Story says "Read plan.md · specs/v20", "Searched …" for a search; a vault note opens the peek, a repo file is only named (Q10) | many files share a name; a search brings in only the lines it found | names alone |
+| D9 | Routine commands are a fixed list in the code, counted in one line that opens (Q11). Commands that can destroy work (`rm`, `kill`, `git reset`, `restore`, `stash`, `rebase`) are never routine | nothing disappears without a word | a setting; a blacklist by first word, which hid `git commit` behind `git add` |
+| D10 | A version may be installed only if Erudition's own release workflow published it, and never an older one but by going back (Q13). Asked of PyPI at `pin` and again at each install | the pins file isn't held for the owner's approval, so the file alone isn't trusted | trusting the file |
+| D11 | Alerts and one-click install for Erudition only (Q14) | it has to work here for a few releases first | every non-work project now |
+| D12 | After a compaction Story lists what the summary doesn't name; nothing is loaded again by itself (Q15). The words are "not named in the summary" | what a model still knows can't be proved | "forgotten" |
+| D13 | A subagent's reads are counted apart from the session's own (Q16) | the look of 2027-01-06 compares with a baseline that had none | one number |
+| D14 | Memory hygiene flags near-duplicates and what no thread opened in 60 days; the person decides (Q17) | contradictions need a model and would often be wrong | automatic merges |
+| D15 | Promotion is built only if at least three corrections each recur on three days and no rule or skill covers them yet (Q18) | December's count found two, both fixed by hand | building first |
+| D16 | From the page: approve, grant, revoke, by a personal login on a server the personal account started; the exact effect is shown first and a change in between refuses it (Q19). Zones are made in the terminal | the riskiest write | the whole of `erudition access` |
+| D17 | Every "No" row of the rule audit gets a check or is marked prose only; new must/never lines without either are linted. The guard stops refusing harmless reads. No guard on `rm -r` and the like until there is a real near-miss (Q20) | prose failed each time it mattered | guarding everything |
+| D18 | A work account's lint says "can't be checked" of a link it can't follow, whether the note is hidden or missing (Q21) | the answer must not tell that a personal note exists | "points at no note" |
+| D19 | Outside checks (Q6): a thread that starts appears in a tab that was open before it, without a reload, ten times out of ten; and a release after 0.22.0 reaches both machines with no pin edited by hand and no script written for Windows | judged by what happens, not by Claude | the test suite |
+| D20 | The words L17 looks for are in a file in each account's config folder, not in the vault | the vault must not hold what the rule forbids; versions before 0.24.0 fail on an unknown key of a zone; an account can't test for another's words | `client_terms` in the machine manifest |
+| D21 | The steps a work account is refused are done in personal-account threads that the coordinator starts: those listed under "Needed from the user", and no others. The grant's exact commands are shown to the user first | each release would wait for the user otherwise | the user runs them by hand |
+| D22 | Changing access from the page is held by what holds `erudition access`: the guard refuses a work agent's plain attempts, and the README says that a hidden one gets through | the terminal has the same limit today; a separate OS user is the real boundary | a one-time word from the terminal |
+| D23 | A work login may click Install, which takes only the pinned version that Erudition's workflow published. "Go back" is the personal login's | going back puts both accounts on an older version | both for both |
+
+## Non-goals
+
+Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot; embeddings; a second-model reviewer (no Codex login yet); inputs in area notes (after the look of 2026-12-30); contradictions between memories; creating zones on the page; closing the race between "Compact now" and a question that opens at that moment (T3 Code's `thread send` can't refuse). Changing how hints work before the look of 2027-01-06.
+
+## Dates that aren't tickets
+
+- 2026-12-30: the hints on real prompts (v20 D12).
+- 2027-01-02: whether digest drafts may be approved by themselves (the vault's four-week readout).
+- 2027-01-06: hints against the baseline in `v20/evidence/smoke.md` (v20 D11), with the session's own reads only (D13).
+
+## Needed from the user
+
+- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word (given 2026-12-23, D21): 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2. In no other case does a ticket use that account.
+- **Windows:** reachable from T3 Code on 2026-12-23. 07 and 24 need no Claude session open there but their own.
+- **20:** a look at the built page before it is merged.
+
+## Rules for every ticket
+
+- What shows vault data or another account's work asks `AccountView` and joins the sweep in `tests/test_canary_v6.py`.
+- The shared test files (the canary sweep, `test_ui_routes.py`, `page_world.py`, `ui_world.py`, the recorded fixtures) may be touched by any ticket: each adds its own functions at a file's end, and the coordinator resolves the merge and records the fixtures again.
+- `README.md`, `DESIGN.md`, `DIRECTION.md` and `CLAUDE.md` are changed by the release tickets only; a builder returns the sentences it needs there.
+- A time limit in a test is held to the machine's own pace (`tests/pace.py`).
+- The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
+
+## Amendments

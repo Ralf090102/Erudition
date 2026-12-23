@@ -296,3 +296,29 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **An agent can't upgrade the Windows machine it runs on**: `erudition upgrade` refuses while its own session's MCP server runs. A one-off scheduled script that waited for the session to end did it. `erudition upgrade --when-idle` could be that script.
 - **`scripts/ui_check.py` in parallel parts**: every check has its own vault and server, and five parts at once ran all 317 in 3.9 minutes.
 - **What to do with a macOS job that lost its runner.** On 0.20.0's release PR (run 51196534176, attempt 1, Python 3.15, shard 1) one was cancelled at its 30-minute limit and was rerun on the same commit, which passed in 15 minutes. Its later steps never ran, it ended 5 minutes after the limit and GitHub has no log of it, while a hanging test ends after 5 minutes with its name (`--timeout`): so probably the runner, not a test, but nothing proves it. `tests.yml` allows a rerun only for a job with 0 steps, and this one had begun pytest. Decide whether "cancelled, and no log" joins that exception.
+
+## From v21 planning (2026-12-23)
+
+**Taken into v21** (what its cut line leaves comes back here):
+
+- 01, 02, 25: a page that finds its server again and follows what happens (asked by the user the same day).
+- 03: the project page's size and the second answer of Inputs.
+- 05: signing out drops an approval, `redact`'s quadratic time, a repo that lies about its origin, `storyPart`, a work account's server reads `erudition.toml` (v19); setting records never pruned (v16); `_toml_string`, `resolve_pending`'s newline, the prescan's silent skips (v11); versions sorted by digits (v12); the expected `identity` warning.
+- 07 to 10, 26: hash-pinned installs in their new shape (who published it, D10), upgrading the Windows machine from a session on it (v20), an install that doesn't touch the running one (v8).
+- 11: dependency updates that merge on green (user, 2026-12-21).
+- 13: what a compaction dropped (v17, v20). 14: a subagent's own window (v16, v17, v20). 15: memory hygiene (v17).
+- 16, and 17 on its condition: correction → skill promotion (2026-12-05, v18).
+- 19, 20: editing access from the page (v13, v15, v17, v19), without zones.
+- 27: the guard's refusal of read-only commands (UI/1.0 council). 21: the rule audit's open rows. 22: scoped lint.
+
+**Left out, and why:**
+
+- **Closing the race between "Compact now" and a question that opens at that moment:** T3 Code's `thread send` can't refuse when a question is open. Take it up when it can.
+- **Contradictions between memories:** needs a model and would often be wrong (Q17). Revisit if 15's near-duplicates turn out to be useful.
+- **Making a zone from the page:** rare, and the largest change to access (Q19).
+- **Alerts and one-click install for other projects** (Q14): after Erudition's own have worked for a few releases.
+- **Sounds, pop-ups and live Health and roadmap** (Q9): what the user looks at while working comes first.
+- **A setting for the routine commands** (Q11): only if the fixed list keeps hiding something that matters.
+- **A guard for `rm -r`, SQL and cloud commands** (Q20): still waits for a real near-miss.
+- **Inputs in area notes:** after the look of 2026-12-30.
+- **A relayed message as the thread's title, unlinking a machine, `ui_check.py` in parallel parts, the cancelled macOS job, a `manifest_path` of its own, a pin that a pull brings:** no one asked for them this time; as described above.
