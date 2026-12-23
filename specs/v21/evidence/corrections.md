@@ -2,21 +2,21 @@
 
 Counted on 2026-12-23 with `scripts/corrections.py`. Causes in general words, days and counts only: what was typed stays on the machine.
 
-**Answer, from the work account alone: the bar is met.** Four causes that nothing covers came up on three days or more; the bar asks for three. It is provisional until the second reader has agreed on 80% (below).
+**Answer: the bar is met.** Four causes that nothing covers came up on three days or more, in the work account alone and in both accounts together; the bar asks for three. A second reader agreed on 35 of 40 (87%).
 
 ## What was read
 
 | | Work account | Personal account |
 |---|---|---|
-| Transcripts reach back to | 2026-12-07 (251 sessions) | _to fill in_ |
-| `cleanupPeriodDays` | 365 | _to fill in_ |
-| Prompts a person typed since 2026-11-06 | 429, on 16 days | _to fill in_ |
-| Candidates by the word list, all read | 207 | _to fill in_ |
-| Corrections | 72, on 15 days | _to fill in_ |
-| Missed by the word list | 3 of 100 random others | _to fill in_ |
+| Transcripts reach back to | 2026-12-07 (251 sessions) | 2026-12-07 (120 sessions) |
+| `cleanupPeriodDays` | 365 | 365 |
+| Prompts a person typed since 2026-11-06 | 429, on 16 days | 327 |
+| Candidates by the word list, all read | 207 | 156 |
+| Corrections | 72, on 15 days | 43, on 10 days |
+| Missed by the word list | 3 of 100 random others | 4 of 100 random others |
 
 - **One machine:** each machine keeps its own transcripts, and only one was read. Sessions of the work account on another machine are not in these numbers.
-- **The deadline of early January** doesn't touch the work account: its oldest transcript would expire in December 2027.
+- **The deadline of early January** touches neither account: both keep transcripts for 365 days, so the oldest would expire in December 2027.
 - **A correction** is a prompt that says or shows that something the agent did, said, proposed or left out was not as wanted or as settled, and that it could have done otherwise. Answers, go-aheads, new wishes and facts only the person had are none.
 - **Prompts typed while the agent worked** (21 of the 429) are recorded apart, and `transcript.py` doesn't see them. The script counts them.
 - **Not typed by a person,** though `transcript.py` takes them for prompts: 335 notices T3 Code wrote into a thread (a delegate's report, a pull request's state) and 59 trial prompts of scripts in temp folders. The script leaves them out. A few test briefs that an agent wrote for a thread of its own can't be told apart and are among the 429; none was judged a correction.
@@ -60,8 +60,22 @@ A prompt with two corrections counts for both causes, so the rows add up to 73.
 
 ## Agreement of a second reader
 
-**Open.** 40 random candidates with the definitions of the causes are ready for a second agent. Under 80% the same, the definitions are made better and the reading starts again, and the answer above with it.
+40 random candidates of the work account, judged by a second agent that saw only the definitions and the prompts: 35 the same (87%, the limit is 80%). Whether a prompt is a correction at all was judged alike in 37. Of the five that differ, none moves a cause of the four below three days. The personal account's were judged by one reader.
 
-## Causes, personal account
+## Both accounts
 
-_To fill in from the thread of that account: the table `count` prints, and for each cause whether a rule, skill, lint or guard covers it. Without it before 2027-01-04 the bar stays judged on the work account alone._
+Counted by the same script in a thread of the personal account, which handed back causes, days and numbers only. A day on which a cause came up in both accounts counts once.
+
+| Cause | Covered today | Work: days, corrections | Personal: days, corrections | Both: days, corrections |
+|---|---|---|---|---|
+| handed over work it could do itself | no | 7, 11 | 4, 5 | 9, 16 |
+| gave a step that failed when tried | no | 6, 7 | 5, 9 | 8, 16 |
+| long run without an estimate or update | no | 4, 7 | 1, 1 | 5, 8 |
+| solution tied to one case of today | no | 3, 3 | 2, 2 | 4, 5 |
+| unclear wording or an unexplained term | a prose rule | 8, 8 | 6, 9 | 10, 17 |
+| reopened something already settled | for merges | 5, 11 | 2, 2 | 6, 13 |
+| finished work broken or not as asked | for this repo's page | 4, 6 | 1, 1 | 5, 7 |
+
+Six causes came up in the personal account only, each on one or two days: waited for a word it didn't need; went beyond what was asked; misread what the person had said; overlooked what the notes record; stated something wrong as fact; ran steps in a poor order.
+
+**What it says for 17.** The causes are few and the same in both accounts, so what they need is a handful of rules, once. Three of the seven that recur have a rule already and come back all the same, so a rule alone is no proof that a correction is dealt with.
