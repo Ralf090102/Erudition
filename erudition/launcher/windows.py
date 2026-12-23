@@ -134,7 +134,7 @@ def start(argv: list[str]) -> int:
     # platform: Ctrl-C reaches every process of the console; the version decides what it does, and this one waits for it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     put_into_job = ends_with_this_process()
-    child = subprocess.Popen(argv, executable=argv[0], close_fds=False)
+    child = subprocess.Popen(argv, executable=argv[0], stdin=None, close_fds=False)
     put_into_job(child)
     return child.wait()
 
@@ -176,7 +176,7 @@ def ends_with_this_process() -> Callable[[Any], object]:
     return lambda child: kernel32.AssignProcessToJobObject(job, int(child._handle))
 
 
-def run(home: str, args: list[str]) -> int:
+def run_version(home: str, args: list[str]) -> int:
     version = choose(home)
     if version is None:
         say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
@@ -189,7 +189,7 @@ def run(home: str, args: list[str]) -> int:
 def main() -> None:
     args = sys.argv[1:]
     try:
-        code = run(HOME, args)
+        code = run_version(HOME, args)
     except Exception as exc:  # noqa: BLE001
         say(f"the launcher failed ({type(exc).__name__}: {exc})")
         code = code_for_nothing(args)

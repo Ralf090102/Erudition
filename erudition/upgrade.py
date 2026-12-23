@@ -680,6 +680,13 @@ def launch_child(argv: list[str], log_root: Path) -> None:
     launch.launch_detached(argv, log_root)
 
 
+def find_program(name: str) -> str | None:
+    """The full path of a program on the PATH."""
+    from erudition import programs
+
+    return programs.find(name)
+
+
 @dataclass
 class Host:
     """What `upgrade` reads from or does to this machine, so tests can swap
@@ -688,7 +695,7 @@ class Host:
     platform: str = sys.platform
     prefix: Path = Path(sys.prefix)
     executable: str = sys.executable
-    which: Callable[[str], str | None] = shutil.which
+    which: Callable[[str], str | None] = find_program
     processes: Callable[[], list[Proc]] = windows_processes
     pid: int = os.getpid()
     launch: Callable[[list[str], Path], None] = launch_child

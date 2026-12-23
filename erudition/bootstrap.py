@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from erudition import access, review, threads
+from erudition import access, programs, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
 from erudition.vault import Vault
@@ -96,9 +96,9 @@ def replace_text(path: Path, text: str) -> None:
 
 
 def capture(argv: Sequence[str], env: dict[str, str] | None = None, timeout: float = 60, cwd: Path | None = None):
-    """Run a command to its end, its output captured as UTF-8 text."""
+    """Run a command to its end with an empty stdin, its output captured as UTF-8 text."""
     return subprocess.run(
-        argv, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, timeout=timeout,
+        argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, timeout=timeout,
     )
 
 
@@ -122,7 +122,7 @@ def _read(path: Path) -> str | None:
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
-    missing = [(cmd, hint) for cmd, hint in manifest.check_commands.items() if not shutil.which(cmd)]
+    missing = [(cmd, hint) for cmd, hint in manifest.check_commands.items() if not programs.find(cmd)]
     if not manifest.check_commands:
         run.same("prerequisites", "none listed")
     elif missing:
@@ -299,7 +299,7 @@ def step_mcp(run: Run, folder: Path, env: dict[str, str], name: str) -> None:
     if mcp_ok(entry, env):
         run.same("mcp", same)
         return
-    claude = shutil.which("claude")
+    claude = programs.find("claude")
     if claude is None:
         run.fail("mcp", "claude not found", retry)
         return
@@ -709,7 +709,7 @@ def _make_link(link: Path, target: Path) -> None:
     """
     if os.name == "nt":
         try:
-            result = capture(["cmd", "/c", "mklink", "/J", str(link), str(target)], timeout=30)
+            result = capture([programs.require("cmd", programs.of_windows()), "/c", "mklink", "/J", str(link), str(target)], timeout=30)
         except subprocess.TimeoutExpired as exc:
             raise OSError(f"mklink /J timed out after {exc.timeout:.0f}s") from exc
         if result.returncode != 0:
@@ -813,7 +813,7 @@ class Scope:
         if not found:
             return found
         taken = {stem for rel, stem in access._notes(self.vault_path) if not _under_any(rel, self.notes)}
-        return [name for name in found if name.casefold() not in taken]
+        return [name for name in found if access.folded(name) not in taken]
 
 
 def _under_any(rel: str, entries: tuple[str, ...]) -> bool:

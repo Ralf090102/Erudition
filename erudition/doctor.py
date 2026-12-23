@@ -20,7 +20,6 @@ import functools
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -29,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, refusals, summarise, versions
+from erudition import access, bootstrap, programs, refusals, summarise, versions
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
@@ -189,7 +188,7 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
     except ValueError:
         r.fail("summarizer", "can't parse [automation] summarizer", "fix [automation] summarizer")
         return
-    exe = shutil.which(argv[0])
+    exe = programs.find(argv[0])
     if exe is None:
         r.fail("summarizer", f"{argv[0]} not found", "install Claude Code, or set [automation] summarizer")
         return
@@ -271,7 +270,7 @@ def check_host(r: Report, manifest: Manifest) -> None:
 
 
 def check_mcp(r: Report, name: str) -> None:
-    claude = shutil.which("claude")
+    claude = programs.find("claude")
     if claude is None:
         r.fail("mcp", "claude not found", "install Claude Code")
         return
@@ -288,7 +287,7 @@ def check_mcp(r: Report, name: str) -> None:
     scope, command = fields.get("scope", ""), fields.get("command", "")
     if not scope.lower().startswith("user"):
         r.fail("mcp", f"{name} comes from {scope or 'an unknown scope'}, not user scope", BOOTSTRAP)
-    elif not command or not shutil.which(command):
+    elif not command or not programs.find(command):
         r.fail("mcp", f"its command {command or '(none)'} is not on PATH", BOOTSTRAP)
     else:
         r.ok("mcp", f"{name} runs {command} (user scope)")
@@ -395,7 +394,7 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
     if not paths:
         r.ok("untracked", "none listed")
         return
-    if shutil.which("git") is None:
+    if programs.find("git") is None:
         r.fail("untracked", "git not found", "install git")
         return
     try:
@@ -526,7 +525,7 @@ def gh_active_login(status: str) -> str | None:
 
 
 def _gh_login(env: dict[str, str]) -> str | None:
-    gh = shutil.which("gh", path=env.get("PATH"))
+    gh = programs.find("gh", path=env.get("PATH"))
     if gh is None:
         return None
     try:
@@ -724,7 +723,7 @@ def _filtered(r: Report, vault: Path, name: str, config_dir: Path, call: dict) -
     """What the installed filter prints for `call` as the account's session
     would run it: the marker's own text when it leaves the answer as it is.
     None when it can't run."""
-    command = shutil.which("erudition")
+    command = programs.find("erudition")
     if command is None:
         return None
     env = {**bootstrap.claude_env(r.home if r.home_overridden else None, config_dir), "ERUDITION_VAULT_PATH": str(vault)}
@@ -756,7 +755,7 @@ def _say_other_accounts(r: Report, vault: Path) -> None:
 
 
 def _login(config_dir: Path) -> str:
-    claude = shutil.which("claude")
+    claude = programs.find("claude")
     if claude is None:
         return "claude not found"
     try:
@@ -815,7 +814,7 @@ def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None]
 
 def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     setup = manifest.bootstrap
-    check_listed(r, "commands", manifest.check_commands, shutil.which, "install it: ")
+    check_listed(r, "commands", manifest.check_commands, programs.find, "install it: ")
     check_summarizer(r, manifest)
     check_version(r, Vault.with_manifest(vault, manifest).pin)
     check_user_config(r, vault)

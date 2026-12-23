@@ -57,6 +57,13 @@ def document(config: EruditionConfig, rel: str, view: AccountView | None, now: d
     return _Project(config, rel, view, now, live, sources or Sources()).document(page)
 
 
+def decisions(config: EruditionConfig, rel: str, view: AccountView | None, sources: Sources | None = None) -> dict[str, Any]:
+    """All decisions of the project note at `rel`, of which `document` gives
+    the newest. Raises as that does."""
+    sources = sources or Sources()
+    return {"items": _Project(config, rel, view, sources.now, home.Live(), sources).decisions or []}
+
+
 class _Project:
     """One request's project: what several parts read is read once."""
 
@@ -90,8 +97,7 @@ class _Project:
                        "last_touched": newest[0]["at"] if newest else None},
             "why": _paragraph(self.note, "Why"),
             "state": self.state(),
-            "decisions": None if decisions is None else {
-                "items": decisions[:DECISIONS_SHOWN], "all": decisions, "total": len(decisions)},
+            "decisions": None if decisions is None else {"items": decisions[:DECISIONS_SHOWN], "total": len(decisions)},
             "waiting": waiting,
             "objectives": goals,
             "threads": threads,

@@ -18,7 +18,7 @@ What `git` itself runs (its own config and hooks); the programs of the user's sh
 
 ## Files
 
-**May touch:** `erudition/programs.py` (new), `git_utils.py`, `summarise.py`, `installed.py`, `doctor.py`, `bootstrap.py`, `sessions.py`, `threads.py`, `threadpage.py`, `launch.py`, and any other module where a start by a bare name is found, each by the lines that start something and no others; `upgrade.py` by the one line that looks for `uv`; `tests/test_programs.py` (new), `tests/test_code_rules.py`, and tests whose stand-ins relied on the old search.
+**May touch:** `erudition/programs.py` (new), `hook_digest.py` (where the digest's settings come from, added by its review), `git_utils.py`, `summarise.py`, `installed.py`, `doctor.py`, `bootstrap.py`, `sessions.py`, `threads.py`, `threadpage.py`, `launch.py`, and any other module where a start by a bare name is found, each by the lines that start something and no others; `upgrade.py` by the one line that looks for `uv`; `tests/test_programs.py` (new), `tests/test_code_rules.py`, and tests whose stand-ins relied on the old search.
 **Must not touch:** `pins.py`, `access.py`, `guard.py`, `ui_static/`.
 
 ## Depends on

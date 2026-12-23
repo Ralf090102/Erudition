@@ -2,7 +2,7 @@
 the Erudition version it wants.
 
 The one place that calls the two files' loaders and asks the manifest for its
-version; R6 and R7 in `tests/test_code_rules.py` refuse both anywhere else.
+version; R6 and R9 in `tests/test_code_rules.py` refuse both anywhere else.
 """
 
 from __future__ import annotations

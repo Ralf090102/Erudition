@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from erudition import programs
+
 
 # platform: git gives its hooks GIT_DIR and the rest of `git rev-parse --local-env-vars`; they beat `-C`.
 # platform: GIT_CONFIG_COUNT, also on that list, is never set by git itself and names no repo, so it stays.
@@ -56,28 +58,31 @@ def _environment(given: Mapping[str, str] | None) -> dict[str, str]:
 def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] | None = None,
             input: str | None = None, grace: float = 0, encoding: str = "utf-8") -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
-    process's environment when given and `input` on stdin. The one place
-    Erudition runs git. Always `repo`'s git: the variables that name another
-    repo (REPO_VARIABLES) are dropped, also from `env`. git's messages are in
-    English whatever the user's language, since callers read them.
+    process's environment when given and `input` on stdin, which is empty
+    without it: what waits on this process's own is for the MCP server. The
+    one place Erudition runs git. Always `repo`'s git: the variables that
+    name another repo (REPO_VARIABLES) are dropped, also from `env`. git's
+    messages are in English whatever the user's language, since callers read
+    them.
     With `grace`, a git past its `timeout` is first asked to end, with that
     many seconds to remove its lock files, and only then killed.
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
     reads the return code."""
     clean = _environment(env)
+    git = programs.require("git", clean.get("PATH"))
     if grace:
         from erudition import summarise
 
-        return summarise.run(["git", "-C", str(repo), *args], input or "", timeout, None, clean, grace)
+        return summarise.run([git, "-C", str(repo), *args], input or "", timeout, None, clean, grace)
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [git, "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding=encoding,  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
         errors="replace",
         timeout=timeout,
         env=clean,
-        input=input,
+        input=input or "",
     )
 
 
