@@ -86,6 +86,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 **CLAUDE.md**
 
 - `scripts/page_speed.py` measures the page's four speed targets; `tests/test_page_speed.py` holds them on a built vault. What `inputsread.py` keeps goes through `changes.Documents`, by viewer.
+- What a kept document takes from the disk, an account's rights among it, is asked through `changes.Sources`, so that the next look asks again.
 
 ## 04 story-reads
 
