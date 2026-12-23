@@ -201,9 +201,13 @@ def same_path_key(rel: str) -> str:
 
 @functools.cache
 def _small_letters() -> dict[int, str]:
-    """Each capital letter's small one, where that one's capital is the same letter again."""
-    # platform: NTFS pairs one letter with one, so `ß` is no `ss` and the Kelvin sign no `k`, and none past U+FFFF.
-    return {ord(big): small for big in map(chr, range(0x10000)) if (small := big.lower()) != big and small.upper() == big}
+    """Each capital letter's small one, where that one's capital is the same
+    letter again. Letters newer than Unicode 3.2 are left alone, though NTFS
+    knows some of them: a grant is then narrower than the disk, never wider."""
+    # platform: NTFS pairs one letter with one (`ß` is no `ss`), none past U+FFFF, by a table older than Python's.
+    known = unicodedata.ucd_3_2_0.category
+    return {ord(big): small for big in map(chr, range(0x10000))
+            if (small := big.lower()) != big and small.upper() == big and "Cn" not in (known(big), known(small))}
 
 
 def folded(name: str) -> str:
