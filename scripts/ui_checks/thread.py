@@ -455,8 +455,9 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     row = rows.filter(has_text="menu.py")
     muted, plain = style(page.locator("#story .story .at").first, "color"), style(row, "color")
     assert muted != plain and [style(row.get_by_text(text), "color") for text in ("Shop-Site", "2k", "\u2248")] == [muted, plain, muted]
-    edges = page.locator("#story .unnamed, #story .unnamed .line, #story .unnamed .mark").evaluate_all("all => all.map(one => Math.round(one.getBoundingClientRect().right))")
-    assert len(edges) == 11 and len(set(edges)) == 1, edges
+    ends = page.locator("#story .unnamed, #story .unnamed .line, #story .unnamed .mark")
+    right = "all => all.map(one => Math.round(one.getBoundingClientRect().right))"
+    assert ends.count() == 11 and len(set(ends.evaluate_all(right))) == 1, ends.evaluate_all(right)
     every_look(page, "unnamed", shots)
     peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
     page.wait_for_timeout(6_000)
@@ -480,6 +481,7 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     page.get_by_text("1 note or file isn't named in the summary", exact=True).wait_for(timeout=8_000)
     line.click()
     page.get_by_text("7 more not listed").wait_for()
+    assert ends.count() == 3 and len(set(ends.evaluate_all(right))) == 1, "a list of short names stands apart from the edge"
     page.locator("#story").screenshot(path=shots / "unnamed-more.png")
     said["unnamed"] = 0
     line.wait_for(state="detached", timeout=8_000)
