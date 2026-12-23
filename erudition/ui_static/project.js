@@ -29,7 +29,7 @@ const WEB = /^https?:\/\//i;
    first that were opened; `ticking`, the ticks sent and not yet read back;
    `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
    until answered; `decisions`, every one of a project whose list was opened,
-   `{asked, isAsking, items, error}`, `items` null until answered;
+   `{items, error, isAsking}`, `items` null until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links. */
 const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map()};
 const pathOf = route => route.arg;
@@ -121,7 +121,8 @@ async function readInputs(path) {
 /* The project brings its newest decisions; the others are asked for when a
    person opens the list, and again with each project that comes while it is
    open. What is listed stays until the answer is there, also when that is
-   a refusal. */
+   a refusal. Each question has an entry of its own in `P`: an answer that
+   comes after the list was closed, or asked for again, finds another there. */
 const decisionsKey = path => `decisions ${path}`;
 function toggleDecisions(path) {
   const kept = P.decisions.get(path);
@@ -136,12 +137,12 @@ function toggleDecisions(path) {
   }
 }
 async function readDecisions(path) {
-  const kept = P.decisions.get(path) ?? {asked: 0, isAsking: false, items: null, error: null}, turn = ++kept.asked;
-  P.decisions.set(path, Object.assign(kept, {isAsking: true, error: kept.items ? kept.error : null}));
+  const {items = null, error = null} = P.decisions.get(path) ?? {}, asked = {items, error: items ? error : null, isAsking: true};
+  P.decisions.set(path, asked);
   const said = await call("/api/decisions", {path});
-  if (P.decisions.get(path) !== kept || turn !== kept.asked) return;
-  Object.assign(kept, {isAsking: false, error: said.error ?? null, items: said.error ? kept.items : said.items});
-  if (!kept.items) S.open.delete(decisionsKey(path));
+  if (P.decisions.get(path) !== asked) return;
+  P.decisions.set(path, {items: said.error ? items : said.items, error: said.error ?? null, isAsking: false});
+  if (said.error && !items) S.open.delete(decisionsKey(path));
   drawSoon();
 }
 const versionKey = (path, name) => `roadmap ${path} ${name}`;
@@ -192,6 +193,10 @@ function when(at) {
   return day === today() ? clock ?? "Today" : shortDay(day);
 }
 const head = (name, ...aside) => h("div", {class: "head"}, h("h2", {class: "section-label"}, name), h("div", {class: "aside"}, aside));
+/* A part that couldn't be read, told to a screen reader as other views tell
+   theirs, and the way to ask for it again. */
+const unread = (part, error, again, key) => [h("p", {class: "bad small", role: "alert"}, `The ${part} couldn't be read: ${sentence(error)}`),
+  again ? h("p", {}, btn("Try again", again, key)) : null];
 const noteAt = (path, heading) => address("note", path, heading ? {at: heading} : {});
 const openNote = path => h("a", {class: "mono muted", href: noteAt(path), "data-k": `open note ${path}`}, "Open the note");
 
@@ -211,7 +216,7 @@ function decisions(path, given) {
       h("p", {}, plain(item.decision ?? item.line)),
       item.why || item.beat ? h("p", {class: "small muted"}, [item.why, item.beat ? `Beat: ${item.beat}` : null].filter(Boolean).map(plain).join(" ")) : null)))
       : muted("None recorded yet."),
-    error ? bad(`The decisions couldn't be read: ${sentence(error)}`) : null);
+    error ? unread("decisions", error) : null);
 }
 /* "Open the note" sits on the first block there is. */
 function facts(doc) {
@@ -284,7 +289,7 @@ function roadmap(path) {
   if (!given && !error) return null;
   const versions = given?.versions ?? [];
   return h("section", {class: "roadmap", "aria-label": "Roadmap"}, head("Roadmap", versions.length ? h("span", {class: "mono muted"}, plural(versions.length, "version")) : null),
-    error ? [bad(`The roadmap couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readRoadmap(path), `roadmap again ${path}`))] : null,
+    error ? unread("roadmap", error, () => readRoadmap(path), `roadmap again ${path}`) : null,
     given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
     versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: /^building$/i.test(version.status) ? "now" : null}, aVersion(path, version))))
       : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
@@ -319,7 +324,7 @@ function inputs(path) {
   if (!error && (!given || !isReady && !given.inputs.length)) return null;
   const aside = given && (isReady ? `Last ${given.days} days, ${plural(given.sessions, "session")}` : `Reading sessions: ${given.done} of ${given.of}`);
   return h("section", {class: "inputs", "aria-label": "Inputs"}, head("Inputs", aside ? h("span", {class: "mono muted"}, aside) : null),
-    error ? [bad(`The inputs couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readInputs(path), `inputs again ${path}`))] : null,
+    error ? unread("inputs", error, () => readInputs(path), `inputs again ${path}`) : null,
     given ? [given.repo === "away" ? h("p", {class: "muted"}, "The repo isn't on this machine.") : null,
       given.inputs.length ? h("ul", {class: "bare declared"}, given.inputs.map((one, at) => anInput(one, given, `${path} ${at}`))) : h("p", {class: "muted"}, "This note declares no inputs."),
       isReady && given.undeclared.length ? h("div", {}, h("h3", {class: "mono muted"}, "Read often, not declared"),
@@ -349,7 +354,7 @@ function activity(doc) {
     all.length ? h("ol", {class: "timeline"}, all.map(item => h("li", {}, h("span", {class: "at mono muted"}, when(item.at)),
       h("div", {}, h("p", {}, (LINE[item.kind] ?? plain)(plain(item.text))), item.outcome ? h("p", {class: "small muted"}, plain(item.outcome)) : null))))
       : h("p", {class: "muted"}, "Nothing has happened here yet."),
-    kept?.error ? bad(`The earlier lines couldn't be read: ${sentence(kept.error)}`) : null,
+    kept?.error ? unread("earlier lines", kept.error) : null,
     left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path, doc), `earlier ${doc.path}`, "text mono")) : null);
 }
 function linkTo(node, nodes) {

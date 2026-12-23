@@ -416,6 +416,63 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
     s.trouble.clear()
 
 
+def check_an_answer_that_comes_late_changes_no_list_of_decisions(site: Callable[..., Site]) -> None:
+    """After the list was closed, whether it is an answer or a refusal; and
+    after a newer one."""
+    s = site(decided, page_world)
+    page = s.page
+    go(page, PROJECT)
+    note, asked, total = s.vault / BAKERY, list[Route](), 82
+
+    def decide() -> None:
+        nonlocal total
+        before, total = len(asked), total + 1
+        text = note.read_text(encoding="utf-8")
+        note.write_text(text.replace("## Decisions\n", f"## Decisions\n- 2026-03-10: way number {total}.\n"), encoding="utf-8")
+        poll(page)
+        soon(page, lambda: len(asked) == before + 1)
+
+    def opens() -> None:
+        page.unroute("**/api/decisions")
+        decisions_of(page).get_by_role("button", name=f"All {total}").click()
+        soon(page, lambda: decisions_say(page) == (total, ["Close"]))
+        page.route("**/api/decisions", asked.append)
+
+    for late in (lambda route: route.continue_(), lambda route: route.fulfill(status=503, json={"error": "The vault is busy."})):
+        opens()
+        decide()
+        decisions_of(page).get_by_role("button", name="Close").click()
+        soon(page, lambda: decisions_say(page) == (3, [f"All {total}"]))
+        late(asked.pop())
+        page.wait_for_timeout(300)
+        assert decisions_say(page) == (3, [f"All {total}"]) and decisions_of(page).get_by_text("couldn't be read").count() == 0
+    opens()
+    decide()
+    decide()
+    asked.pop().continue_()
+    soon(page, lambda: decisions_say(page) == (total, ["Close"]))
+    asked.pop().fulfill(json={"items": []})
+    page.wait_for_timeout(300)
+    assert decisions_say(page) == (total, ["Close"])
+    s.trouble.clear()
+
+
+def check_what_the_project_view_couldnt_read_is_told_to_a_screen_reader(site: Callable[..., Site]) -> None:
+    s = site(decided, page_world)
+    page = s.page
+    busy = {"status": 503, "json": {"error": "The vault is busy."}}
+    for part in ("decisions", "roadmap", "inputs"):
+        page.route(f"**/api/{part}", lambda route: route.fulfill(**busy))
+    page.route("**/api/project", lambda route: route.fulfill(**busy) if "page" in route.request.post_data_json else route.continue_())
+    go(page, PROJECT)
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    view_of(page).get_by_role("button", name="66 earlier").click()
+    told = view_of(page).get_by_role("alert")
+    soon(page, lambda: sorted(map(squeeze, inner_texts(told))) == [
+        f"The {part} couldn't be read: The vault is busy." for part in ("decisions", "earlier lines", "inputs", "roadmap")])
+    s.trouble.clear()
+
+
 def check_the_decisions_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
     """The three newest, all of them, and the words of a refusal."""
     for scheme, name in (("dark", "night"), ("light", "day")):
