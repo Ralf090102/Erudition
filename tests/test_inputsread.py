@@ -831,14 +831,30 @@ def refusing(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(Path, "open", opens)
 
 
-def test_a_session_that_went_on_and_cant_be_opened_for_now_is_read_the_next_time(world, comparison, monkeypatch):
+@pytest.mark.parametrize("held", ["all along", "from its reading on", "until it was read"])
+def test_a_session_that_went_on_and_cant_be_opened_for_now_is_read_the_next_time(world, comparison, monkeypatch, held):
+    """Its reader then says what it knew before."""
     declare(world, "always: `README.md`")
     path = read_the_board(world, days_ago=1)
     assert reads_of(answer(comparison)) == [0]
     grow(path, world, "README.md")
     os.utime(path, (time.time() - 60, time.time() - 60))
-    with monkeypatch.context() as while_held:
-        refusing(while_held, path)
+    opens, reads, is_held = Path.open, sessions.ClaudeReader.read, [held != "from its reading on"]
+
+    def refused(self, *args, **kwargs):
+        if self == path and is_held[0]:
+            raise PermissionError(13, "Permission denied")
+        return opens(self, *args, **kwargs)
+
+    def read(self) -> sessions.Record:
+        is_held[0] = True
+        said = reads(self)
+        is_held[0] = held != "until it was read"
+        return said
+
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(Path, "open", refused)
+        meanwhile.setattr(sessions.ClaudeReader, "read", read)
         assert answer(comparison)["of"] == 0  # type: ignore[index]
     assert reads_of(answer(comparison)) == [1]
 
