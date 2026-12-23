@@ -26,6 +26,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import errno
+import functools
 import hashlib
 import hmac
 import html
@@ -53,14 +54,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, syncing, themes, threadpage
+from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
 from erudition.git_utils import commit_write
 from erudition.manifest import host_key
 from erudition.vault import Vault
-from erudition.vaultscan import Scan
+from erudition.vaultscan import Scan, Stamp
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
@@ -111,6 +112,9 @@ _THREAD_CHARS = 1024
 ID_DIGITS = 16
 """How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
+T3_TRIES = 3
+"""How often T3 Code is asked about what a transcript shows and its word
+doesn't, before that is left to the round."""
 TOPICS_A_QUESTION = 8
 TAG_HEADER = "X-Erudition-Tag"
 # platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
@@ -141,10 +145,13 @@ class Limits:
     probe: float = 2
     doctor_fresh: float = 24 * 3600
     doctor_recheck: float = 60
+    doctor_look: float = 60
     doctor_timeout: float = 120
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
+    t3_again: float = 2
+    t3_hold: float = 0.8
     split_after: float = 0
     split_again: float = 600
     body: int = 64 * 1024
@@ -184,15 +191,31 @@ class Doctor:
         self.running = False
         self.problem: str | None = None
         self.last_start: float | None = None
+        self.found_at_start: str | None = None
+        self.looked = float("-inf")
+
+    def look(self) -> None:
+        """`start_if_old`, for a page that asks every second: at most once in
+        `doctor_look` seconds."""
+        with self.lock:
+            if time.monotonic() - self.looked < self.limits.doctor_look:
+                return
+            self.looked = time.monotonic()
+        self.start_if_old()
 
     def start_if_old(self) -> None:
         """Run when the personal result is missing or over a day old. A run
         that left no result isn't tried again until `start_if_failed`."""
-        if self.last_start is not None and time.monotonic() - self.last_start < self.limits.doctor_fresh:
+        made = self._result_from()
+        if made is not None and _age(made) <= self.limits.doctor_fresh:
             return
-        cached = doctor.read_cached(self.config.vault_path, host_key(), access.PERSONAL)
-        if not isinstance(cached, dict) or _age(cached["generated_at"]) > self.limits.doctor_fresh:
+        left_none = self.last_start is not None and made == self.found_at_start
+        if self.last_start is None or not left_none or time.monotonic() - self.last_start >= self.limits.doctor_fresh:
             self._start()
+
+    def _result_from(self) -> str | None:
+        cached = doctor.read_cached(self.config.vault_path, host_key(), access.PERSONAL)
+        return cached["generated_at"] if isinstance(cached, dict) else None
 
     def start_if_failed(self, document: dict[str, Any]) -> None:
         """Run when the page shows a failed check of this machine that isn't
@@ -208,7 +231,7 @@ class Doctor:
         with self.lock:
             if self.running:
                 return
-            self.running, self.last_start = True, time.monotonic()
+            self.running, self.last_start, self.found_at_start = True, time.monotonic(), self._result_from()
         threading.Thread(target=self._run_all, name="doctor", daemon=True).start()
 
     def _run_all(self) -> None:
@@ -242,6 +265,77 @@ class Doctor:
         return f"erudition doctor gave no result ({why})"
 
 
+@dataclass(frozen=True)
+class _Shows:
+    """What a transcript shows that T3 Code knows too: the ids of the open
+    questions, and the record that ended the last turn, None while one runs."""
+
+    asking: frozenset[str]
+    ended: str | None
+
+    def is_news(self, said: threadpage.T3Said | None) -> bool:
+        """`said`, T3 Code's word, is from before this, or there is none."""
+        if said is None:
+            return bool(self.asking or self.ended)
+        if self.asking:
+            return said.pending == 0 or any(id not in " ".join(said.questions) for id in self.asking)
+        return bool(said.questions) or self.ended is not None and threadpage.busy(said)
+
+
+@dataclass
+class _Followed:
+    """A listed thread, as its transcript was last seen: `tries` asks at once
+    about what it `shows`, the last one at `asked`."""
+
+    account: str
+    written: tuple[int, int, int]
+    shows: _Shows
+    asked: float = float("-inf")
+    tries: int = 0
+    answered: threading.Event = field(default_factory=threading.Event)
+
+
+_TAIL = 64 * 1024
+# platform: Claude Code writes `stop_reason` on an answer's last record, None or `tool_use` while the turn goes on, and a `system` record once the turn's Stop hooks ran.
+_GOES_ON = (None, "tool_use", "pause_turn")
+_TURN_OVER = ("stop_hook_summary", "turn_duration")
+_INTERRUPTED = "[Request interrupted by user"
+
+
+def _end_of_turn(transcript: Path) -> str | None:
+    """Which record ended the last turn, by its id or its time. None while a
+    turn runs, or when the end of the file doesn't tell."""
+    try:
+        with transcript.open("rb") as file:
+            begin = max(file.seek(0, os.SEEK_END) - _TAIL, 0)
+            file.seek(begin)
+            lines = file.read().split(b"\n")[1 if begin else 0:]
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("isSidechain"):
+            continue
+        kind, message = record.get("type"), record.get("message")
+        is_over = kind == "system" and record.get("subtype") in _TURN_OVER
+        if kind in ("user", "assistant"):
+            message = message if isinstance(message, dict) else {}
+            is_over = message.get("stop_reason") not in _GOES_ON if kind == "assistant" else _is_interruption(message.get("content"))
+        if is_over:
+            return str(record.get("uuid") or record.get("timestamp"))
+        if kind in ("user", "assistant"):
+            return None
+    return None
+
+
+def _is_interruption(content: object) -> bool:
+    texts = [block.get("text") for block in content if isinstance(block, dict)] if isinstance(content, list) else [content]
+    return any(isinstance(text, str) and text.startswith(_INTERRUPTED) for text in texts)
+
+
 class T3Watch:
     """T3 Code's word on this machine's bound threads, asked beside the
     server, never while a request waits: every `t3_every` seconds while a
@@ -250,7 +344,12 @@ class T3Watch:
     transcript was written in the last `t3_written` seconds are asked about,
     and those whose last word was that they work or wait, which write
     nothing while they wait on a question. `T3_ASKS_AT_ONCE` asks run at a
-    time, the threads of accounts whose pages asked lately first."""
+    time, the threads of accounts whose pages asked lately first.
+
+    Beside that round a listed thread is asked about at once when its
+    transcript shows what the kept word doesn't know of: a question opened or
+    answered, or a turn ended. T3 Code can learn of it a moment later than the
+    transcript, so it is asked `T3_TRIES` times, `t3_again` seconds apart."""
 
     def __init__(self, threads: threadpage.Threads, limits: Limits,
                  ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
@@ -265,6 +364,7 @@ class T3Watch:
         self.askers: list[threading.Thread] = []
         self.asked_at = 0.0
         self.refreshed_at = float("-inf")
+        self.followed: dict[str, _Followed] = {}
 
     def said(self, thread: str) -> threadpage.T3Said | None:
         found = self.kept.get(thread)
@@ -280,6 +380,40 @@ class T3Watch:
                 self.worker.start()
         if time.monotonic() - self.refreshed_at > self.limits.t3_every:
             self.wake.set()
+
+    def follow(self, bound: threadpage.Bound, stamp: Stamp, read: Callable[[], sessions.Record | None]) -> None:
+        """A listed thread's transcript was found as `stamp` says. It is
+        `read` when it was written since it was followed last."""
+        written, before = (stamp.mtime, stamp.size, stamp.changed), self.followed.get(bound.thread)
+        if before is not None and before.written == written:
+            return
+        record = read()
+        shows = _Shows(frozenset(record.asking if record else ()), _end_of_turn(bound.transcript))
+        with self.lock:
+            if before is not None and before.shows == shows:
+                before.written = written
+            else:
+                self.followed[bound.thread] = _Followed(bound.account, written, shows, before.asked if before else float("-inf"))
+
+    def ask_at_once(self, account: str | None) -> list[tuple[str, threading.Event]]:
+        """Ask about the followed threads of `account` (None: of each) whose
+        transcript shows news. Gives every such ask that is under way, with
+        what says that its answer is there."""
+        now, under_way = time.monotonic(), []
+        with self.lock:
+            for thread, one in self.followed.items():
+                if account not in (None, one.account):
+                    continue
+                if thread not in self.asking and one.tries < T3_TRIES and now - one.asked >= self.limits.t3_again and one.shows.is_news(self.said(thread)):
+                    one.asked, one.answered = now, threading.Event()
+                    one.tries += 1
+                    self.asking.add(thread)
+                    self.queue.put((thread, one.answered))
+                if thread in self.asking and one.tries:
+                    under_way.append((thread, one.answered))
+        if under_way:
+            self._start_askers()
+        return under_way
 
     def rest(self) -> None:
         """The last page closed: ask nothing until one asks for something."""
@@ -970,8 +1104,23 @@ class Server(ThreadingHTTPServer):
         for topic in have:
             self._builder(topic, view)
         self.tally(questions=1)
+        if view is None:
+            self.doctor.look()
         look = self.documents.look(self.limits.look_every)
-        return {"tags": {topic: self._tag(topic, view, look) for topic in have}}
+        tags = {topic: self._tag(topic, view, look) for topic in have}
+        again = self._after_t3(view)
+        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags}
+
+    def _after_t3(self, view: AccountView | None) -> changes.Look | None:
+        """The world with T3 Code's word on what a transcript just showed; None
+        when nothing is asked, or no answer came in `t3_hold` seconds. The page
+        loads a document that changed once in 2 s: told of the transcript
+        first, it would show T3 Code's word that much later."""
+        until, told = time.monotonic() + self.limits.t3_hold, None
+        for thread, answered in self.t3.ask_at_once(view.account if view else None):
+            if answered.wait(max(until - time.monotonic(), 0)):
+                told = self.documents.look_again(("t3 code on", thread))
+        return told
 
     def _tag(self, topic: str, view: AccountView | None, look: changes.Look) -> str:
         """A document that can't be built has the tag of its error, as its
@@ -1059,6 +1208,10 @@ class Server(ThreadingHTTPServer):
               problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
         rows = self.threads.active(view, self._settings(view, sources), sources.now, self._word(sources), problems, sources)
         sources.beside["rows"] = rows
+        listed = {row["thread"] for row in rows}
+        for bound in self.threads._bound(view, sources):
+            if bound.thread in listed and (stamp := sources.file(bound.transcript)):
+                self.t3.follow(bound, stamp, functools.partial(self.threads._record, bound, sources))
         return rows
 
     def _questions(self, rows: list[dict[str, Any]], view: AccountView | None, sources: changes.Sources) -> dict[str, str | None]:
