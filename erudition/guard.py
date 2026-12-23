@@ -10,10 +10,12 @@ It reads each git invocation in the command (global options such as
   or a `:branch` deletion. A plain push only fast-forwards, so it goes through.
 - `reset --hard`, `clean -f…`, `branch -D`, `checkout .`, `restore .`.
 
-Quotes are ignored and every `git` word is checked, so `sh -c "git push -f"`
-is caught; the cost is that a commit message quoting a blocked command is
-blocked too (write such text with a file tool instead). Started as a port of
-mattpocock/skills' git-guardrails-claude-code script, which blocks every push.
+A command split over lines with backslashes is judged as the one bash makes
+of it (`joined`). Quotes are ignored and every `git` word is checked, so
+`sh -c "git push -f"` is caught; the cost is that a commit message quoting a
+blocked command is blocked too (write such text with a file tool instead).
+Started as a port of mattpocock/skills' git-guardrails-claude-code script,
+which blocks every push.
 
 For a non-personal account, `account_block` also judges where a command
 writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
@@ -80,9 +82,98 @@ def check(hook_input: dict) -> tuple[int, str]:
     return ALLOW, ""
 
 
+_PAIR = re.compile(r"\\\r?\n")
+_UNESCAPED_PAIR = re.compile(r"(?<!\\)((?:\\\\)*+)\\\r?\n")
+_MAY_COMMENT = re.compile(r"(?:^|[\s;&|()\"'`])#")
+_PIECE = re.compile(
+    r"""(?P<pair>\\\r?\n) | \\[\s\S]? | (?P<quoted>'[^']*'?) | \$'(?:[^'\\]+|\\[\s\S])*+'?
+    | (?P<heredoc><<(?P<tabs>-?)(?!<)(?:[ \t]|\\\r?\n)*(?P<end>(?:'[^']*'|"[^"]*"|\\[^\r\n]|[^\s;&|<>()'"\\])+))
+    | <+ | (?P<opens>\$\{|[("`]) | (?P<closes>[)}]) | (?P<comment>\#) | (?P<newline>\n) | \$ | [^\\'"`$()}\#<\n]+""", re.VERBOSE)
+_PIECE_IN_QUOTES = re.compile(r"""(?P<pair>\\\r?\n) | \\[\s\S]? | (?P<opens>\$\(|`) | (?P<closes>") | \$ | [^\\"`$]+""", re.VERBOSE)
+_CLOSED_BY = {"${": "}", "(": ")", "$(": ")", '"': '"', "`": "`"}
+_LINE = re.compile(r"[^\n]*\n?")
+_LOGICAL_LINE = re.compile(r"(?:[^\\\n]+|\\(?:\r\n|[\s\S])?)*+\n?")
+_MOST_ENDLESS = 8
+
+
+def joined(command: str, code: bool = False) -> str:
+    """`command` without each backslash and line break that bash takes out:
+    outside quotes, in double quotes and in a heredoc, but not in single
+    quotes, a comment, a heredoc whose delimiter is quoted, or behind
+    another backslash. With `code` a text in single quotes or such a heredoc
+    is joined too (`_code_joined`), for a rule that reads a quoted text as
+    commands. A heredoc with no end counts as commands."""
+    if _PAIR.search(command) is None:
+        return command
+    done: list[str] = []
+    levels = [""]
+    waiting: list[tuple[str, bool, bool]] = []
+    endless: set[str] = set()
+    at = 0
+    while at < len(command):
+        piece = (_PIECE_IN_QUOTES if levels[-1] == '"' else _PIECE).match(command, at)
+        assert piece is not None
+        text, kind, at = piece.group(), piece.lastgroup, piece.end()
+        if kind == "pair":
+            continue
+        if text == levels[-1]:
+            levels.pop()
+        elif kind == "opens":
+            levels.append(_CLOSED_BY[text])
+        elif kind == "quoted" and code:
+            text = _code_joined(text)
+        elif kind == "heredoc":
+            text, end = _PAIR.sub("", text), piece.group("end")
+            waiting.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+        elif kind == "comment" and levels[-1] != "}" and (not done or done[-1][-1] in " \t\n;&|()`"):
+            stop = command.find("\n", at)
+            stop = len(command) if stop < 0 else stop
+            if levels[-1] == "`" and (closing := command.find("`", at, stop)) >= 0:
+                stop = closing
+            text, at = text + command[at:stop], stop
+        elif kind == "newline":
+            for delimiter, quoted, tabs in waiting:
+                if delimiter in endless or len(endless) == _MOST_ENDLESS:
+                    continue
+                body, after = _heredoc_body(command, at, delimiter, quoted, tabs)
+                if body is None:
+                    endless.add(delimiter)
+                else:
+                    text, at = text + (_code_joined(body) if code else body), after
+            waiting = []
+        done.append(text)
+    return "".join(done)
+
+
+def _heredoc_body(command: str, at: int, delimiter: str, quoted: bool, tabs: bool) -> tuple[str | None, int]:
+    """The heredoc from `at` to its closing line, joined unless `quoted`, and
+    where it ends; None for one that isn't closed."""
+    lines = []
+    while at < len(command):
+        found = (_LINE if quoted else _LOGICAL_LINE).match(command, at)
+        assert found is not None
+        at = found.end()
+        lines.append(found.group() if quoted else _UNESCAPED_PAIR.sub(r"\1", found.group()))
+        line = lines[-1].rstrip("\r\n")
+        if (line.lstrip("\t") if tabs else line) == delimiter:
+            return "".join(lines), at
+    return None, at
+
+
+def _code_joined(text: str) -> str:
+    """`text` that some program may run, with every line break behind a
+    backslash taken out. Where the line may hold a comment, which no
+    backslash carries over, a space stays."""
+    def between(pair: re.Match[str]) -> str:
+        line = text[text.rfind("\n", 0, pair.start()) + 1 : pair.start()]
+        return pair.group(1) + (" " if _MAY_COMMENT.search(line) else "")
+
+    return _UNESCAPED_PAIR.sub(between, text)
+
+
 def dangerous(command: str) -> str | None:
     """The blocked pattern the command matches, e.g. "git push --force", else None."""
-    for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]:
+    for segment in _JOINERS.split(_STRIP.sub(" ", joined(command, code=True)))[::2]:
         words = segment.split()
         for i, word in enumerate(words):
             reason = _judge(words[i + 1 :]) if _is_git(word) else None
@@ -299,7 +390,7 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
     or a pipe into one), beside a path to the vault or a folder above it
     (`find ~ -name access.lock`), in a command that can't be read, or with no
     vault to compare with."""
-    found = _access_file(_QUOTING.sub("", command))
+    found = _access_file(_QUOTING.sub("", _code_joined(command)))
     if found is None:
         return None
     pipelines = shellread.read(command) if vault is not None else None
@@ -362,11 +453,11 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
     """True when code given to an interpreter names an access file: in a
     heredoc, here-string or pipe into it, or beside its inline-code option."""
     for run in _interpreters(pipelines):
-        if any(_access_file(text) for c in run.given for text in c.texts):
+        if any(_access_file(_code_joined(text)) for c in run.given for text in c.texts):
             return True
         inline = _program(run.words[run.at]) == "eval" or any(_INLINE_CODE.fullmatch(word) for word in run.words[run.at + 1 :])
         everyone = [c for p in pipelines for c in p.commands] if run.piped else run.given
-        named = [w for c in everyone for w in c.words if _access_file(w)]
+        named = [w for c in everyone for w in c.words if _access_file(_code_joined(w))]
         if any(inline or not _PLAIN_WORD.fullmatch(w) for w in named):
             return True
     return False
@@ -385,7 +476,7 @@ class _Interpreter:
 
     def code(self) -> list[str]:
         """What it may run: each text fed to it, each word that is more than a name or a path."""
-        return [text for c in self.given for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
+        return [_code_joined(text) for c in self.given for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
 
 
 def _interpreters(pipelines: list[Pipeline]) -> Iterator[_Interpreter]:
@@ -423,7 +514,7 @@ def _starts_anothers_page(command: str, pipelines: list[Pipeline] | None) -> boo
     it runs in (`unset`, `export`), or in code given to an interpreter. A
     variable counts as `ui`, `erudition` or the name when the command spells
     that somewhere else."""
-    unquoted = _QUOTING.sub("", command)
+    unquoted = _QUOTING.sub("", _code_joined(command))
     named = _ACCOUNT_FOLDER in unquoted
     if pipelines is None:
         return bool(_PAGE_IN_CODE.search(unquoted)) and _code_leaves_the_account(unquoted)
@@ -529,7 +620,7 @@ class _PageFiles:
 
     def in_unread(self, command: str) -> bool:
         """The same for a command that can't be read into words."""
-        parts = _parts_of_code([command, _QUOTING.sub("", command)])
+        parts = _parts_of_code([text := _code_joined(command), _QUOTING.sub("", text)])
         return (any(self._is_one(part) or self._ends_like_one(part, in_code=True) for part in parts)
                 or self._stands_beside_the_vault([], parts))
 
@@ -661,18 +752,20 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
-    found = _vaults_access_file(command, cwd, vault)
+    as_bash_joins = joined(command)
+    found = _vaults_access_file(as_bash_joins, cwd, vault)
     if found:
         return (f"{account} can't touch {found}: the access files are the personal account's. To name one, give its "
                 "full path outside the vault; to write text about it, use a file tool")
-    page = _page_refusal(command, cwd, account, vault)
+    page = _page_refusal(as_bash_joins, cwd, account, vault)
     if page:
         return page
-    admin = _ADMIN.search(_STRIP.sub(" ", command))
+    unsplit = joined(command, code=True)
+    admin = _ADMIN.search(_STRIP.sub(" ", unsplit))
     if admin:
         what = " ".join(admin.group(1).split())
         return f"{account} can't run `erudition {what}`: only the personal account changes access"
-    code = _ADMIN_CODE.search(command) if _PYTHON.search(command) else None
+    code = _ADMIN_CODE.search(unsplit) if _PYTHON.search(unsplit) else None
     if code:
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
     for call in walk(command, cwd):
@@ -701,7 +794,9 @@ class Call:
 def walk(command: str, cwd: str | None) -> Iterator[Call]:
     """Every segment of `command` and every `git` and `gh` word in it, with
     the folder each runs in. The working repo follows a plain `cd` or
-    `pushd` that starts a segment and carries only across `&&`."""
+    `pushd` that starts a segment and carries only across `&&`. A command
+    split over lines is walked as the one it is."""
+    command = joined(command, code=True)
     redirected = bool(_GIT_ENV.search(command))
     here: Path | None = None if redirected else (Path(cwd) if cwd else None)
     changed_folder = False

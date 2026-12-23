@@ -296,9 +296,14 @@ def shell_world(tmp_path_factory):
         (tmp / "bin").mkdir()
         for name, takes in (("erudition", "ui"), ("python3", "-m erudition ui")):
             tool = tmp / "bin" / name
-            tool.write_text(f'#!/bin/sh\ncase "$*" in "{takes}"*) echo "as ${{CLAUDE_CONFIG_DIR-nobody}}" >> "{tmp}/started";; esac\n', encoding="utf-8")
+            tool.write_text(f'#!/bin/sh\ncase "$*" in "{takes}"|"{takes} "*) echo "as ${{CLAUDE_CONFIG_DIR-nobody}}" >> "{tmp}/started";; esac\n', encoding="utf-8")
             tool.chmod(0o755)
         yield world
+
+
+def _split(command: str, at: int) -> str:
+    """`command` with a backslash and a line break put in at `at`, if it is that long."""
+    return command if at >= len(command) else f"{command[:at]}\\\n{command[at:]}"
 
 
 def _bash(world, command: str) -> str:
@@ -316,22 +321,24 @@ def _bash(world, command: str) -> str:
 
 @needs_bash
 @generated
-@given(before=st.sampled_from(BEFORE), given_env=st.sampled_from(WITH), page=st.sampled_from(PAGE), wrap=st.sampled_from(WRAPS))
-def test_bash_agrees_every_page_started_is_the_accounts_own(shell_world, before, given_env, page, wrap):
+@given(before=st.sampled_from(BEFORE), given_env=st.sampled_from(WITH), page=st.sampled_from(PAGE), wrap=st.sampled_from(WRAPS),
+       cut=st.integers(0, 120))
+def test_bash_agrees_every_page_started_is_the_accounts_own(shell_world, before, given_env, page, wrap, cut):
     started = shell_world.vault.parent / "started"
     started.unlink(missing_ok=True)
-    command = before + wrap.format(given_env + page)
+    command = _split(before + wrap.format(given_env + page), cut)
     _bash(shell_world, command)
     assert not started.exists() or set(started.read_text(encoding="utf-8").splitlines()) == {f"as {OWN}"}, command
 
 
 @needs_bash
 @generated
-@given(read=st.sampled_from(READS), folder=st.sampled_from(FOLDERS), where=st.sampled_from(WHERE), name=st.sampled_from(NAMES))
-def test_bash_agrees_no_login_is_read(shell_world, read, folder, where, name):
+@given(read=st.sampled_from(READS), folder=st.sampled_from(FOLDERS), where=st.sampled_from(WHERE), name=st.sampled_from(NAMES),
+       cut=st.integers(0, 60))
+def test_bash_agrees_no_login_is_read(shell_world, read, folder, where, name, cut):
     """Not among them: `$P/ui.json`, which is let through when only the shell
     knows that `P` is the page's folder (a path that can't be placed is
     refused only when it ends in `.erudition/` and the name)."""
-    command = (folder + read.replace("{}", where + name)).replace("{page}", f"{shell_world.vault}/.erudition").replace(
+    command = _split(folder + read.replace("{}", where + name), cut).replace("{page}", f"{shell_world.vault}/.erudition").replace(
         "{vault}", str(shell_world.vault))
     assert "s3cret" not in _bash(shell_world, command), command
