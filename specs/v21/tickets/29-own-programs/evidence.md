@@ -27,7 +27,7 @@ Measured 2026-12-24 on Windows 11 with Python 3.11.16 and 3.15.0rc1, inside pyte
 - `taskkill` and `cmd` lie in a folder that Windows searches without the PATH, but after the current one: a `taskkill.exe` in the current folder ran.
 - A quoted entry of the PATH (`"C:\bin"`) is read by neither.
 - A `.cmd` started by its full path runs in Windows' own `cmd.exe`, also with a `cmd.exe` in the current folder and without `ComSpec`.
-- That `cmd.exe` looks for what the script names in the current folder first: a `t3.cmd` that says `node` ran the `node.exe` there. With the variable set for it, it didn't. See "Open".
+- That `cmd.exe` looks for what the script names in the current folder first: a `t3.cmd` that says `node` ran the `node.exe` there. With the variable set for it, it didn't. See section 8.
 
 ## 2. Before and after
 
@@ -41,7 +41,7 @@ Measured 2026-12-24 on Windows 11 with Python 3.11.16 and 3.15.0rc1, inside pyte
 | `/context` of a session | `claude.EXE`; with a `claude.cmd` it failed to start | none |
 | T3 Code, for the page and for a hook | `t3.EXE`, `t3.cmd` | none |
 | the end of a slow program | `taskkill.exe` | none |
-| `ssh -G` (`access.py`) | `ssh.exe` | **`ssh.exe`**, see "Open" |
+| `ssh -G` (`access.py`) | `ssh.exe` | none |
 
 | Real entry point, in a folder of stand-ins | Before | After |
 |---|---|---|
@@ -62,7 +62,7 @@ There is no command `sync`; `repo-stop` and `stop` are the syncs.
 
 ## 3. The code rule
 
-R7 on the old package names 20 places: 16 `shutil.which`, and starts of `git` (2), `cmd` and `taskkill` by a bare name. On the new one it names none but `ssh` in `access.py`, which it is told to leave alone; a test fails when that is no longer needed.
+R7 on the old package names 20 places: 16 `shutil.which`, and starts of `git` (2), `cmd` and `taskkill` by a bare name. `ssh` in `access.py` was the 21st, at first left as an exception. On the new one it names none and has no exception.
 
 ## 4. A missing program
 
@@ -84,6 +84,15 @@ Each hook 12 times per package, old and new in turns, on an idle machine. Median
 | `session-start`, work account | 739 (685 to 863) | 736 (681 to 928) | 689 (666 to 792) | 681 (661 to 706) |
 
 With 68 entries on the PATH, `find("git")` took 0.6 ms the first time and under 0.1 ms after that; a program that isn't there took 23 to 29 ms, each time it is looked for.
+
+Again with sections 8 and 9 built, the package of `v21/wave-3` against that one, 12 times each:
+
+| Hook | 3.11 before | 3.11 after | 3.15 before | 3.15 after |
+|---|---|---|---|---|
+| `git-guard`, personal | 259 (218 to 279) | 265 (225 to 290) | 214 (193 to 248) | 219 (189 to 241) |
+| `git-guard`, work account | 287 (249 to 320) | 288 (258 to 325) | 240 (218 to 291) | 238 (218 to 289) |
+| `session-start`, personal | 929 (776 to 1022) | 896 (764 to 965) | 807 (736 to 954) | 805 (745 to 950) |
+| `session-start`, work account | 783 (681 to 878) | 762 (678 to 870) | 707 (640 to 813) | 709 (629 to 795) |
 
 ## 6. Broken variants
 
@@ -111,9 +120,25 @@ Each was put into the package and `tests/test_programs.py` run on 3.11; every on
 
 Two of them (any entry with a root, `taskkill` from the PATH) passed at first; the tests were made stricter.
 
+Of what sections 8 and 9 say, each red as well:
+
+| Broken | Tests that fail |
+|---|---|
+| nothing sets the variable | 8: five scripts, session start, the commands, the MCP server |
+| the browser is opened by Erudition's own process | 1 |
+| the browser gets Erudition's environment | 1 |
+| the browser is opened in the current folder | 1 |
+| the variable is taken from a person who set it | 1 |
+| git inherits stdin | 2 |
+| git never gets a text | 3 |
+| `ssh`, `claude` and `gh`, `taskkill` inherit stdin | 1 each |
+| `ssh` by its bare name | 2 |
+| a missing `ssh` raises | 1 |
+| a PATH that begins with an empty entry is left as it is | 1 |
+
 ## 7. The whole suite on Windows
 
-In five parts, once on each Python. 3.11: 19 failed, 5330 passed, 103 skipped, 1 xfailed. 3.15: 18 failed, 5331 passed, 103 skipped, 1 xfailed. One failure came from this change: a test of `bootstrap` patched the old search; it now empties the PATH and passes. The other 18 tests fail on the unchanged package too:
+In five parts, once on each Python, before sections 8 and 9 were built. 3.11: 19 failed, 5330 passed, 103 skipped, 1 xfailed. 3.15: 18 failed, 5331 passed, 103 skipped, 1 xfailed. One failure came from this change: a test of `bootstrap` patched the old search; it now empties the PATH and passes. The other 18 tests fail on the unchanged package too:
 
 | Tests | Why |
 |---|---|
@@ -123,9 +148,42 @@ In five parts, once on each Python. 3.11: 19 failed, 5330 passed, 103 skipped, 1
 | `test_memory_mirror.py`, six | the temp path is too long; with a short one they pass, on both packages |
 | `test_guard_files.py`, three, and `test_denyrules.py`, one | no right to make symlinks (WinError 1314) |
 
+Again on 3.11 with sections 8 and 9 built, in eight parts: 19 failed, 5345 passed, 103 skipped. 18 are the ones above. The other is `test_changes.py::test_home_after_one_notes_change_costs_a_walk_and_little_else[personal]`: its first question to the page, over a thousand new notes, got no answer in the client's 30 seconds. Another session's test runs shared the machine then. That question took 2.9 to 3.5 s on the quiet machine and 3.6 to 14.4 s with every core busy, the same on the unchanged package (3.1 to 3.5 s, 6.8 and 14.4 s) as with the change (2.9 to 3.2 s, 3.6 and 9.0 s); the 30 s themselves were not reached again. One part was cut off by a time limit of the shell that ran it and was run again whole: 309 passed.
+
+After that run came the two lines about a PATH that begins with an empty entry (section 8). The files with the changed tests, and those of the CLI and of `bootstrap --scope`, then ran on both Pythons: 311 passed, 4 skipped on each.
+
+## 8. What a started program starts in turn
+
+An npm-made `claude.cmd` or `t3.cmd` names `node` and leaves the search to `cmd.exe`. Every command, every hook and the MCP server now begin by setting `NoDefaultCurrentDirectoryInExePath=1` for their own process, on Windows alone, so everything below them has it.
+
+| Caller, with a `node.exe` in the folder its script runs in | Before | After |
+|---|---|---|
+| a command's version, in the current folder | `node.exe` | none |
+| `/context`, in the session's folder | `node.exe` | none |
+| the summarizer, in its own folder | `node.exe` | none |
+| T3 Code's command, for the page and for a hook | `node.exe` | none |
+| `hook session-start`, `bootstrap`, `doctor` (in the home folder), `doctor --scope` | `node.exe` | none |
+
+What the variable reaches, and what changes there:
+
+- **It changes one thing:** `cmd.exe`, and a start by a bare name, no longer find `name` in the current folder. `.\name`, a full path and the PATH work as before. PowerShell never looked there.
+- **git's hooks and aliases** run in git's own shell, which never looks in the current folder: `helper.cmd` and `plain` weren't found with or without the variable. Only a hook that says `cmd /c helper` for a file in the repo's top folder stops finding it, when Erudition makes the commit; `cmd /c .\helper` works.
+- **A session's `claude -p`** gets it. By the first point, an MCP server or a hook that the user set up as `cmd /c name`, for a file in the project's folder, wouldn't start in that run; no real `claude` was started to see it. The shell of the session this was measured in had the variable already, and neither the user's nor the machine's settings had it, so what starts sessions sets it; hooks and the MCP server of such a session have it anyway.
+- **The page's server** gets it from the hook or command that starts it, and starts nothing that the rest of Erudition doesn't.
+- **A PATH that begins with an empty entry** (as `set PATH=%NOT_SET%;%PATH%` leaves it): with the variable set, `cmd.exe` then finds nothing at all, not even what is on the PATH, so a `claude.cmd` that worked would stop. An empty entry anywhere else, a quoted one or a blank does no harm. What sets the variable therefore takes such a beginning off the process's PATH.
+- **The browser** is the one that speaks against it: a program opened with `os.startfile` saw the variable. A browser that `erudition ui` is the first to start would keep it until it is closed and hand it to what is opened from it, an editor and its terminal for one, where `build` for a `build.cmd` would no longer work. So on Windows the browser is opened by a short process of its own that gets the environment Erudition was given, and works in Windows' own folder: Python's fallback, `firefox` by its bare name, ran a `firefox.exe` of the current folder. A person who set the variable keeps it.
+
+## 9. What a started program reads
+
+`run_git` without a text, `ssh -G`, `bootstrap.capture` (`claude`, `gh`, `mklink`), `taskkill` and macOS' `scutil` inherited stdin. Below the MCP server that is the client's next request. Now each finds its end at once; `summarise.run` (the summarizer, `/context`, T3 Code), the version check, `uv` and the detached starts already did.
+
+| | Before | After |
+|---|---|---|
+| a line on Erudition's stdin, then git, `ssh`, `claude`, `taskkill` | they read "for the server", and nothing was left | they read nothing, and the line is left |
+| a write through the MCP server on Windows, with `auto_commit` | "auto-commit skipped: git command timed out (possible lock contention)" | committed |
+
+`scutil` was changed without a test: it needs macOS, and `--get` reads nothing.
+
 ## Open
 
-- **`ssh`.** `access.py` starts `ssh -G` by its bare name, and that file is not this ticket's: an `ssh.exe` in the current folder still runs. `test_ssh_is_not_started_from_the_current_folder` is a strict xfail, so it turns red when this is mended and the mark can go, together with the entry in `BARE_STARTS_LEFT`.
-- **What a `.cmd` starts in turn.** The `claude.cmd` or `t3.cmd` that npm makes runs in `cmd.exe`, which looks for `node` in the current folder first. `NoDefaultCurrentDirectoryInExePath=1` in the environment of what is started prevented it when measured.
-- **The page's `webbrowser.open`** is Python's own and was not measured.
-- **Older, seen on the way:** on Windows a write through the MCP server isn't committed ("auto-commit skipped: git command timed out"), before and after: `run_git` without `input` lets git inherit the server's stdin. With `stdin=subprocess.DEVNULL` in a scratch copy the write took 0.3 s in place of 10 and gave no warning.
+- **A `.` on the PATH.** `find` skips it, but `cmd.exe` doesn't: with `.` before the folder of the real one, a script's `node` is still the one in the current folder. Whoever has it there asked for that.
