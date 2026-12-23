@@ -7,11 +7,11 @@
 import {S, $, address, drawSoon} from "./state.js";
 import {h} from "./dom.js";
 import {plural} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
+import {loading} from "./live.js";
 import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
-const POLL_MS = 30_000;
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
 const R = {asked: 0, drawn: 0, doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
@@ -36,20 +36,19 @@ export function heard(doc, turn) {
    they are polls. */
 export async function refresh(visit = false) {
   if (!S.key || S.out || !S.entry) return;
-  const turn = asking(), said = await call(visit ? "/api/home" : "/api/home?poll=1");
+  const turn = asking(), said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1"));
   if (turn < R.drawn || S.out) return;
   R.drawn = turn;
   if (said.error) R.failed = said.error;
   else [R.doc, R.failed] = [said, null];
   news();
 }
+/* app.js draws the rail with it, once nothing would move under a person. */
 function news() {
-  drawRail();
   document.title = tabTitle(R.part);
   dispatchEvent(new Event("home-changed"));
 }
-setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+export const followed = {name: "home", held: homeDoc, load: () => refresh(), lost() {}};
 
 const rail = () => R.doc?.rail ?? null;
 const counts = () => rail()?.counts ?? {};

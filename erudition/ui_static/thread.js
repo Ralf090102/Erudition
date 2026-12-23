@@ -1,12 +1,12 @@
 /* A thread's page, drawn for 400 px beside a chat first: its state and
    title, the panel of how full it is, what fills it, its story, then its
-   project and drafts. It asks again every few seconds while it is seen
-   and redraws on a change. */
+   project and drafts. */
 
 import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
-import {call, ask, keep, kept as stored} from "./server.js";
+import {call, read, keep, kept as stored} from "./server.js";
+import {loading} from "./live.js";
 import {panel, breakdown} from "./context.js";
 import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
@@ -17,7 +17,7 @@ import {block, feed, mark} from "./objectives.js";
 import {syncLine, isTrouble, watch} from "./sync.js";
 import {seen} from "./compact.js";
 
-const POLL_MS = 5_000, STEP = 30;
+const TREE_MS = 5_000, STEP = 30;
 const kept = new Map();
 let commands = !!stored("commands"), how = !!stored("how");
 
@@ -25,47 +25,48 @@ const id = () => S.route.arg || S.thread;
 function current() {
   if (!kept.has(id())) {
     kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
-      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
+      settings: undefined, refused: null, settingsDoc: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
       tree: {}});
   }
   return kept.get(id());
 }
 
-async function load() {
-  const thread = id();
-  if (!thread) return draw();
-  const t = current(), turn = ++t.asked, from = mark();
-  const answer = await ask("/api/thread", {thread});
-  if (turn < t.drawn) return;
-  if (!answer) {
-    if (t.doc || S.out) return;
-    t.error = "Erudition has stopped";
-    return drawSoon();
-  }
-  const text = await answer.text().catch(() => "");
-  if (turn < t.drawn) return;
+function load() {
+  if (!id()) return draw();
+  loadThread(id(), current());
+  askSettings(id(), current());
+}
+async function loadThread(thread, t) {
+  const turn = ++t.asked, from = mark();
+  const doc = await loading(`thread:${thread}`, read("/api/thread", {thread}));
+  if (turn < t.drawn || doc.error && !doc.status && (t.doc || S.out)) return;
   t.drawn = turn;
-  if (!answer.ok) {
-    t.error = said(text);
+  if (doc.error) {
+    t.error = doc.error;
     return drawSoon();
   }
-  const news = text !== t.text || t.error;
-  t.error = null;
-  if (news) {
-    const doc = JSON.parse(text), project = doc.project;
-    if (project && !feed(project.note.path, project.objectives, from)) return;
-    [t.doc, t.text] = [doc, text];
-    keepSplit(t);
-    seen(thread, t.doc.context?.compactions);
-    drawSoon();
-    watch(doc.sync);
-  }
+  const project = doc.project;
+  if (project && !feed(project.note.path, project.objectives, from)) return;
+  const text = JSON.stringify(doc), news = text !== t.text || t.error;
+  [t.doc, t.text, t.error] = [doc, text, null];
+  keepSplit(t);
+  seen(thread, doc.context?.compactions);
+  if (news) drawSoon();
+  watch(doc.sync);
   askSplit(thread, t);
-  askSettings(thread, t);
   askTree(thread, t);
 }
-function said(text) {
-  try { return JSON.parse(text).error; } catch { return "no answer"; }
+function follows() {
+  const thread = id(), t = thread && current();
+  return thread ? [
+    {name: `thread:${thread}`, held: () => t.doc, load: () => loadThread(thread, t), lost: () => {
+      Object.assign(t, {doc: null, text: "", error: "It isn't known here any more"});
+      drawSoon();
+    }},
+    {name: `settings:${thread}`, held: () => t.settingsDoc, load: () => askSettings(thread, t), lost: () => {
+      Object.assign(t, {settings: null, refused: null, settingsDoc: null});
+      drawSoon();
+    }}] : [];
 }
 
 /* The split holds until a compaction; while a newer one is asked for, the
@@ -90,18 +91,18 @@ async function askSplit(thread, t) {
     t.doc.context = {...t.doc.context, split, stale: false};
   }
   drawSoon();
-  if (split && (context.limit == null || !context.groups)) load();
+  askSplit(thread, t);
 }
 
 /* How the context came to hold it: asked only while that shows, once for
    each change of the thread (its size, a compaction, the agent starting or
-   ending) and at most every `POLL_MS`; `again` is a person's second try. */
+   ending) and at most every `TREE_MS`; `again` is a person's second try. */
 async function askTree(thread, t, again = false) {
   const context = t.doc?.context, tree = t.tree;
   if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
   const at = `${context.tokens} ${context.compactions} ${t.doc.thread_state}`;
   if (tree.at === at && !again) return;
-  const early = again ? 0 : (tree.askedAt ?? 0) + POLL_MS - Date.now();
+  const early = again ? 0 : (tree.askedAt ?? 0) + TREE_MS - Date.now();
   if (early > 0) {
     tree.wait ??= setTimeout(() => { tree.wait = null; askTree(thread, t); }, early);
     return;
@@ -114,17 +115,15 @@ async function askTree(thread, t, again = false) {
   askTree(thread, t);
 }
 
-/* What the thread's account's settings say. Asked at each poll and after
-   each change, so a change made in a terminal shows too. */
+/* What the thread's account's settings say. Asked after each change too. */
 async function askSettings(thread, t) {
   const turn = ++t.settingsAsked;
-  const said = await call(`/api/context-settings?thread=${encodeURIComponent(thread)}`);
+  const said = await loading(`settings:${thread}`, read(`/api/context-settings?thread=${encodeURIComponent(thread)}`));
   if (turn < t.settingsDrawn || said.error) return;
   t.settingsDrawn = turn;
-  const text = JSON.stringify(said);
-  if (text === t.settingsText) return;
-  [t.settings, t.refused, t.settingsText] = [said.settings ?? null, said.refused ?? null, text];
-  drawSoon();
+  const news = !t.settingsDoc || JSON.stringify(said) !== JSON.stringify(t.settingsDoc);
+  [t.settings, t.refused, t.settingsDoc] = [said.settings ?? null, said.refused ?? null, said];
+  if (news) drawSoon();
 }
 const WHEN = live => live ? "from each thread's next turn" : "from its next thread";
 const STATE_SAID = {off: "Off", on: "On", "name-only": "Name only"};
@@ -275,9 +274,6 @@ function band() {
 }
 
 export default {
-  load, view, band, enter: () => load(), ready: () => !id() || !!(current().doc || current().error),
+  load, follows, view, band, enter: () => load(), ready: () => !id() || !!(current().doc || current().error),
   title: () => id() && current().doc?.title || "This thread",
 };
-setInterval(() => {
-  if (S.route.name === "thread" && document.visibilityState === "visible" && !S.gone && !S.out && S.key) load();
-}, POLL_MS);

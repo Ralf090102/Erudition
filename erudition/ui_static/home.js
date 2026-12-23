@@ -8,15 +8,16 @@
 import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
+import {loading} from "./live.js";
 import {bar, legend, ridge, threadCard} from "./ridge.js";
 import {compactControl, seen} from "./compact.js";
 import {waitingPart, total, asked, openInT3} from "./waiting.js";
 import {syncLine, watch} from "./sync.js";
-import {heard, asking, homeDoc} from "./rail.js";
+import {heard, asking, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
-const DOCTOR_MS = 5_000, ACTIVE_AGAIN_MS = 10_000, YESTERDAY_LINES = 3;
-const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeError: null, activeAsked: 0, activeAt: 0};
+const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
+const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeAsked: 0};
 
 function load(refresh) {
   loadHome(refresh === true);
@@ -24,7 +25,7 @@ function load(refresh) {
 }
 async function loadHome(refresh = false) {
   const turn = ++H.asked, railTurn = asking();
-  const home = await call(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined);
+  const home = await loading("home", read(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined));
   if (turn < H.drawn) return;
   H.drawn = turn;
   H.error = home.error ?? null;
@@ -40,27 +41,24 @@ async function loadHome(refresh = false) {
 /* What fails here leaves the rows drawn before, marked as not up to date. */
 async function loadActive() {
   const turn = ++H.activeAsked;
-  H.activeAt = Date.now();
-  const said = await call("/api/active", {});
+  const said = await loading("active", read("/api/active", {}));
   if (turn !== H.activeAsked) return;
   H.activeError = said.error ?? null;
   if (!said.error) {
-    H.active = said.threads ?? [];
+    [H.active, H.activeDoc] = [said.threads ?? [], said];
     H.active.filter(row => row.ridge).forEach(row => seen(row.thread, compactions(row)));
   }
   drawSoon();
 }
-/* The rail's poll brings a newer `/api/home`; the threads are asked again
-   with it. A poll records no visit, so Home draws first from its own load,
-   and when that load failed, a poll the server answered asks it again. */
+/* What changes comes with the rail's poll. That records no visit, so Home
+   draws first from its own load, and asks for that again when it failed. */
+const follows = () => [
+  {name: "home", held: () => S.home, load: () => S.home ? poll() : loadHome(), lost() {}},
+  {name: "active", held: () => H.activeDoc, load: loadActive, lost() {}},
+];
 addEventListener("home-changed", () => {
-  if (S.route.name !== "home" || !homeDoc()) return;
-  if (!S.home) {
-    if (H.error) loadHome();
-    return;
-  }
-  S.home = homeDoc();
-  if (Date.now() - H.activeAt > ACTIVE_AGAIN_MS) loadActive();
+  if (S.route.name !== "home" || !S.home) return;
+  [S.home, H.error] = [homeDoc(), homeFailed()];
   drawSoon();
 });
 
@@ -198,7 +196,7 @@ function view() {
     h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip, !panelFilled), today(home))), foot(home)];
 }
 export default {
-  load, view, band, enter: () => load(),
+  load, follows, view, band, enter: () => load(),
   ready: () => (H.drawn > 0 || !!H.error) && !!(H.active || H.activeError),
   title: () => "",
 };

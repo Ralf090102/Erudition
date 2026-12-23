@@ -10,7 +10,8 @@
 import {S, $, address, draw, drawSoon, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
-import {call} from "./server.js";
+import {call, read} from "./server.js";
+import {loading} from "./live.js";
 import {notify} from "./toasts.js";
 import {threadCard} from "./ridge.js";
 import {asked, openInT3} from "./waiting.js";
@@ -25,12 +26,13 @@ const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", chec
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
 
-/* `docs` and `failures` by path; `earlier`, the Activity pages after the
+/* `docs` and `failures` by path; `host`, the machine the cards were drawn
+   for; `earlier`, the Activity pages after the
    first that were opened; `ticking`, the ticks sent and not yet read back;
    `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
    until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map()};
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map(), host: null};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -43,8 +45,7 @@ const shown = route => P.docs.get(pathOf(route));
 export async function load(route = S.route) {
   if (route.name !== "project") return;
   const path = pathOf(route), turn = ++P.asked, from = S.changes;
-  const said = await call("/api/project", {path});
-  const goals = said.objectives ? await call("/api/objectives", {path}) : null;
+  const [said, goals] = await both(path);
   if (turn !== P.asked || from !== S.changes) return;
   if (said.error) {
     P.failures.set(path, said);
@@ -59,6 +60,17 @@ export async function load(route = S.route) {
   }
   drawSoon();
 }
+function both(path) {
+  const project = read("/api/project", {path});
+  const goals = project.then(said => said.objectives ? read("/api/objectives", {path}) : null);
+  return loading(topicOf(path), goals.then(() => project)).then(async said => [said, await goals]);
+}
+const topicOf = path => `project:${path}`;
+export const follows = route => [{name: topicOf(pathOf(route)), held: () => shown(route), load: () => load(route), lost: () => {
+  P.failures.set(pathOf(route), {error: "This note isn't there any more", status: 404});
+  P.docs.delete(pathOf(route));
+  drawSoon();
+}}];
 const sameActivity = (one, other) => one.total === other.total && JSON.stringify(one.items) === JSON.stringify(other.items);
 /* A new line on top moves every later line down a page: the earlier pages
    already open are read again, so none is lost or shown twice. */
@@ -128,7 +140,8 @@ async function earlier(path, doc) {
   else Object.assign(kept, {items: [...kept.items, ...said.activity.items], page: kept.page + 1});
   if (doc === P.docs.get(path)) drawSoon();
 }
-addEventListener("home-changed", () => { if (S.route.name === "project") load(); });
+addEventListener("home-changed", () => { if (S.route.name === "project" && P.host !== hostNow()) drawSoon(); });
+const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
@@ -197,6 +210,7 @@ function facts(doc) {
 /* --- the work: what waits, the objectives, the threads --- */
 
 function waitingCard(doc) {
+  P.host = hostNow();
   const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [];
   if (!items.length) return null;
   const [first] = items, more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);

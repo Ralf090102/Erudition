@@ -15,6 +15,7 @@ import note, {headingAt} from "./note.js";
 import search, {listen, leave as leaveSearch} from "./search.js";
 import memories from "./memories.js";
 import * as look from "./look.js";
+import * as live from "./live.js";
 import * as rail from "./rail.js";
 import * as log from "./log.js";
 import * as health from "./health.js";
@@ -25,7 +26,8 @@ import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
    `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
-   `title(route)` and `band(route)` (rail.js says what a band holds). One
+   `title(route)` and `band(route)` (rail.js says what a band holds), and
+   `follows(route)`, the documents live.js loads again when they change. One
    without `view` yet says so. */
 const NAMES = {log: "Log", health: "Health", waiting: "Waiting on you", objectives: "Objectives", settings: "Settings", project: "Project"};
 function mounted(name, module) {
@@ -38,6 +40,7 @@ function mounted(name, module) {
       else el.append(h("p", {class: "muted"}, "Not built yet."));
       return [...el.childNodes];
     },
+    follows: module.follows && (() => module.follows(S.route)),
     ready: () => module.ready?.(S.route) ?? true,
     title: () => module.title?.(S.route) ?? NAMES[name],
     band: () => module.band?.(S.route) ?? {back: [["Home", address("home")]], name: NAMES[name]},
@@ -56,8 +59,12 @@ const left = new Map();
 /* --- drawing --- */
 
 const TEXT = "textarea, input:not([type=checkbox])", FIELD = `${TEXT}:not([type=radio])`, DAY_MS = 10_000, SAVED_MS = 1_000;
+/* A drop-down's list that is down, of which no event says when it closes. A
+   browser that can't tell says so of the drop-down with the focus. */
+const DOWN = CSS.supports("selector(select:open)") ? "select:open" : "select", CLOSED_MS = 200;
+const isDown = () => !!$("app").querySelector(DOWN)?.matches(":focus");
 const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
-let pressed = false, composing = false, waits = null;
+let pressed = false, composing = false, waits = null, looking = 0;
 
 /* A button that is held down or a word an input method is composing would be
    lost with its element, so a drawing waits for the end of both. */
@@ -99,15 +106,21 @@ function refocus(wanted, had, order, caret) {
 }
 function isReading() {
   const at = document.activeElement, chosen = getSelection();
-  return $("app").contains(at) && at.matches(TEXT) || !chosen.isCollapsed && $("app").contains(chosen.anchorNode);
+  return $("app").contains(at) && at.matches(TEXT) || isDown()
+    || !chosen.isCollapsed && ["app", "bar", "rail-body"].some(id => $(id).contains(chosen.anchorNode));
 }
 function drawSoon() {
-  if (isReading() && $("app").getAttribute("aria-busy") === "false") waits ??= "soon";
+  if (isReading() && $("app").getAttribute("aria-busy") === "false") wait();
   else draw();
 }
-/* After the click or the input that ends the wait. */
+/* What waits is drawn after the click or the input that ends the wait. */
+function wait() {
+  waits ??= "soon";
+  clearTimeout(looking);
+  if (isDown()) looking = setTimeout(drawWaiting, CLOSED_MS);
+}
 function drawWaiting() {
-  if (waits) setTimeout(() => { if (waits && !pressed && !composing && (waits === "now" || !isReading())) draw(); });
+  if (waits) setTimeout(() => { if (waits && !pressed && !composing && (waits === "now" || !isReading())) draw(); else if (waits) wait(); });
 }
 const press = down => { pressed = down; drawWaiting(); };
 addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press(true); }, true);
@@ -117,14 +130,30 @@ addEventListener("pointermove", event => { if (pressed && !event.buttons) press(
 addEventListener("compositionstart", () => { composing = true; }, true);
 addEventListener("compositionend", () => { composing = false; drawWaiting(); }, true);
 for (const end of ["focusout", "selectionchange"]) document.addEventListener(end, drawWaiting);
+/* The rail's news waits as the view's does. */
+addEventListener("home-changed", () => {
+  if (pressed || composing || isReading()) wait();
+  else rail.drawRail();
+});
 
+/* What the page shows: Home's document, which the rail reads too, and what
+   the view follows. */
+live.follow(() => {
+  const own = VIEWS[S.route.name].follows?.() ?? [];
+  return own.some(topic => topic.name === rail.followed.name) ? own : [rail.followed, ...own];
+});
+/* A view that follows nothing is read again when its tab is shown again, when
+   its server is back and when a day ends. */
+function readAgain() {
+  if (!VIEWS[S.route.name].follows) load();
+}
 /* "Today" becomes "Yesterday" at midnight without any news. */
 let day = dayOf(new Date());
 setInterval(() => {
   if (day === dayOf(new Date())) return;
   day = dayOf(new Date());
   drawSoon();
-  if (document.visibilityState === "visible") load();
+  if (document.visibilityState === "visible") readAgain();
 }, DAY_MS);
 
 /* The first time a view has its content: back to where one was, or at the
@@ -241,14 +270,13 @@ function isTyping() {
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
-  ping();
-  load();
-  rail.refresh();
+  readAgain();
+  live.askNow();
 }, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button") || isTyping());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));
-addEventListener("pageshow", event => { if (event.persisted) { ping(); load(); } });
+addEventListener("pageshow", event => { if (event.persisted) shownAgain(); });
 addEventListener("pagehide", () => {
   if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
   sendWaiting();
@@ -256,5 +284,11 @@ addEventListener("pagehide", () => {
   bye();
 });
 addEventListener("resize", fit);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { ping(); load(); } });
+/* Home gone back to is a visit, which its own load records. */
+function shownAgain() {
+  if (S.route.name === "home") load();
+  else readAgain();
+  live.askNow();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shownAgain(); });
 start();
