@@ -2,9 +2,10 @@
 calls the folder one lies in.
 
 The Story names the notes a session read there, and "How it got here" each
-file. An account may know of one only by where it lies; the personal account
-may know of each. A path in the vault is the caller's to judge, however it is
-spelled: it is a note's.
+file. An account may know of one only by where it lies, as its path is written
+and with the links on it followed; the personal account may know of each. A
+path in the vault is the caller's to judge, however it is spelled: it is a
+note's.
 """
 
 from __future__ import annotations
@@ -19,15 +20,16 @@ from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple, TypeVar
 
-from erudition import projectnote, roadmap, sessionrepo
+from erudition import changes, projectnote, roadmap, sessionrepo
 from erudition.access import AccountView
 from erudition.changes import Sources
 from erudition.config import EruditionConfig
 from erudition.interface import InterfaceError
-from erudition.manifest import ManifestError
-from erudition.sessions import Record
+from erudition.manifest import ManifestError, folded
+from erudition.sessions import Record, followed
 from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
+from erudition.vaultscan import Stamp, _entries, _is_link
 
 FOLDER_LIMIT = 40
 UNREADABLE = (ManifestError, InterfaceError, OSError, UnicodeDecodeError)
@@ -67,26 +69,90 @@ def of(config: EruditionConfig, record: Record, view: AccountView | None, config
     return FileSight(declared, view, str(config_dir), repo.roots, repo.name, sources)
 
 
+class _Folder:
+    """Where a folder leads and where each link in it does. It is seen at
+    each look, and listed again only once something came or went in it."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self._listed: tuple[Stamp | None, tuple[str, ...] | None] | None = None
+
+    def seen(self) -> tuple[Stamp | None, str, tuple[tuple[str, str], ...] | None]:
+        """Its stamp, its real path, and each link's name, in the form names
+        are compared in, with its target; None for a folder that can't be listed."""
+        stamp = changes.stamp(Path(self.path))
+        if self._listed is None or self._listed[0] != stamp:
+            self._listed = stamp, self._links() if stamp else ()
+        links = self._listed[1]
+        return stamp, stamp.place if stamp else followed(self.path), None if links is None else tuple(
+            (folded(name), followed(os.path.join(self.path, name))) for name in links)
+
+    def _links(self) -> tuple[str, ...] | None:
+        try:
+            return tuple(entry.name for entry in _entries(self.path) if _is_link(entry))
+        except (OSError, ValueError):
+            return None
+
+
 class FileSight:
     """What one viewer sees of the files outside the vault: an account those
     under `roots`, where the session's own `repo` lies, those in its config
-    folder, and those in a repo of a zone it may read."""
+    folder, and those in a repo of a zone it may read. All it looks at is
+    named on `sources`, by folder and by repo: a thread has read a thousand
+    files, and a kept document asks at each look."""
 
     def __init__(self, declared: Vault, view: AccountView | None, config_dir: str, roots: tuple[str, ...], repo: str = "",
                  sources: Sources | None = None) -> None:
         self.declared, self.view, self.config_dir = declared, view, config_dir
         self.own, self.sources = _Repo(repo, roots), sources or Sources()
         self._repos: dict[str, _Repo] = {}
+        self._places: dict[str, tuple[str, dict[str, str] | None]] = {}
+        self._open: dict[str, bool] = {}
 
     def may_see(self, path: str) -> bool:
         if self.view is None:
             return True
         if ".." in re.split(r"[\\/]", path):
             return False
-        if sessionrepo.repo_path(path, self.own.roots) or _inside(path, self.config_dir):
-            return True
-        repo = self._repo_of(os.path.dirname(path))
-        return repo is not _NO_REPO and self._may_read(repo.name, self.view)
+        real = self.real(path)
+        return real is not None and self._is_open(os.path.dirname(path), self.view) and self._is_open(os.path.dirname(real), self.view)
+
+    def real(self, path: str) -> str | None:
+        """Where a file really lies, None when its folder can't be listed."""
+        folder, name = os.path.split(path)
+        if not os.path.isabs(path):
+            return path
+        if folder not in self._places:
+            seen = self.sources.parts.once(("folder", folder), None, lambda: _Folder(folder)).seen
+            _, place, links = self.sources.value(("links in", folder), seen)
+            self._places[folder] = place, None if links is None else dict(links)
+        place, targets = self._places[folder]
+        return None if targets is None else targets.get(folded(name)) or os.path.join(place, name)
+
+    def _is_open(self, folder: str, view: AccountView) -> bool:
+        """Whether the account may know of the files right in this folder."""
+        if folder not in self._open:
+            own = [spelling for root in (*self.own.roots, self.config_dir) for spelling in (root, self._leads_to(root))]
+            self._open[folder] = any(_inside(folder, root) is not None for root in own) or self._is_in_a_repo_of(folder, view)
+        return self._open[folder]
+
+    def _is_in_a_repo_of(self, folder: str, view: AccountView) -> bool:
+        repo = self._repo_of(self._from_the_projects_root(folder))
+        return repo is not _NO_REPO and self._may_read(repo.name, view)
+
+    def _from_the_projects_root(self, folder: str) -> str:
+        """A real path below what the projects_root leads to, as the manifest
+        spells it."""
+        def spell() -> str:
+            named = (self.declared.manifest.current_host()[1] or {}).get("projects_root")
+            root = str(Path(named).expanduser()) if named else ""
+            below = _inside(folder, self._leads_to(root)) if root else None
+            return folder if below is None else os.path.join(root, *below)
+
+        return self._readable(spell, folder)
+
+    def _leads_to(self, path: str) -> str:
+        return self.sources.value(("leads to", path), partial(followed, path))
 
     def folder(self, path: str) -> str:
         """The folder of a file `may_see` lets through: below its repo, the
@@ -134,24 +200,29 @@ def _version(sources: Sources) -> int | None:
 
 
 def _above(folder: str, sources: Sources) -> tuple[str, str]:
-    """All on the disk that says which repo `folder` is in, named on
-    `sources`: the nearest `.git` above it. `projectnote.repo_of` takes ten
-    times as long, and a kept document asks at each look."""
-    return sources.value(("git above", folder), partial(_git_above, folder))
-
-
-def _git_above(folder: str) -> tuple[str, str]:
-    """The folder of the nearest `.git`, and what a linked worktree's says."""
+    """All on the disk that says which repo `folder` is in: the folder of
+    the nearest `.git` above it, and what a linked worktree's says. Each
+    folder on the way is named on `sources` for itself, since most share it.
+    `projectnote.repo_of` takes ten times as long, and a kept document asks
+    at each look."""
     here, above = "", folder
     while here != above:
         here, above = above, os.path.dirname(above)
-        dotgit = os.path.join(here, ".git")
-        try:
-            is_link = stat.S_ISREG(os.stat(dotgit).st_mode)
-            return here, Path(dotgit).read_text(encoding="utf-8", errors="replace") if is_link else ""
-        except (OSError, ValueError):
-            continue
+        said = sources.value(("git in", here), partial(_git_in, here))
+        if said is not None:
+            return here, said
     return "", ""
+
+
+def _git_in(folder: str) -> str | None:
+    """What the `.git` file in a folder says, "" for a `.git` folder, None
+    without either."""
+    dotgit = os.path.join(folder, ".git")
+    try:
+        is_file = stat.S_ISREG(os.stat(dotgit).st_mode)
+        return Path(dotgit).read_text(encoding="utf-8", errors="replace") if is_file else ""
+    except (OSError, ValueError):
+        return None
 
 
 def _settle_the_origin(repo: Path) -> list[Path]:

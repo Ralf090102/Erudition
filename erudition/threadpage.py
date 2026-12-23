@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
@@ -46,6 +46,9 @@ from erudition.config import EruditionConfig
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
+
+if TYPE_CHECKING:
+    from erudition.filesight import FileSight
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -65,6 +68,7 @@ LARGEST_STEPS = 20
 STEP_ITEMS = 5
 TOP_ITEMS = 10
 HIDDEN_NOTE = "a vault note"
+HIDDEN_FILE = "a file"
 OPEN_SECONDS = 5.0
 NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
@@ -446,7 +450,7 @@ class Threads:
         state, known = thread_state(said, last, now) if last else (None, False)
         if last and not known:
             sources.changes_at(last + WORKING_WRITE)
-        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"]), sources),
+        fills = part("context", lambda: self._fills(bound, shown, self._shown(bound, shown, view, sources), int((kept or DEFAULTS)["near_limit"]), sources),
                      None) if bound and shown else None
         return {
             "thread": thread,
@@ -512,7 +516,7 @@ class Threads:
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
         project = _project_row(note, view)
-        fills = self._fills(bound, record, Shown(self.vault, view), near_limit, sources)
+        fills = self._fills(bound, record, self._shown(bound, record, view, sources), near_limit, sources)
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
@@ -621,7 +625,7 @@ class Threads:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.account, folder, self._cache(), vault=self.vault)
-        return _split_json(split, Shown(self.vault, view)) if split else None
+        return _split_json(split, self._shown(bound, record, view)) if split else None
 
     def session(self, thread: str, view: AccountView | None) -> KeptSession | None:
         """The thread's session as its transcript has it, with the split
@@ -789,7 +793,7 @@ class Threads:
         provider, cache, _ = self._cached(bound, record, sources)
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, bound.account, cache)
-        shown = Shown(self.vault, view)
+        shown = self._shown(bound, record, view, sources)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
         messages = _merged([{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])])
@@ -832,17 +836,24 @@ class Threads:
         _, _, routine = _by_time(sessions.story(record, self.vault, view) if record else [])
         return {"commands": routine[:COMMANDS_LIMIT], "more": max(0, len(routine) - COMMANDS_LIMIT)}
 
+    def _shown(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources | None = None) -> Shown:
+        """How the thread's items are said to the viewer. The caller names
+        nothing for it: what it looks at is named on `sources`."""
+        from erudition import filesight
+
+        return Shown(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, sources) if view else None)
+
     def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> Callable[[str], str | None]:
         """The folder a file outside the vault is named with, None for one
         the viewer may not know of and for a note of the vault that only a
         link or another spelling leads to."""
         from erudition import filesight
 
-        shown, sight = Shown(self.vault, view), filesight.of(self.config, record, view, bound.config_dir, sources)
+        sight = filesight.of(self.config, record, view, bound.config_dir, sources)
+        shown = Shown(self.vault, view, sight)
 
         @functools.cache
         def folder(path: str) -> str | None:
-            sources.place(Path(path))
             return sight.folder(path) if shown._relative(path) is None and sight.may_see(path) else None
 
         return folder
@@ -915,14 +926,15 @@ def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
 class Shown:
     """Items as one viewer may see them. A path in the vault is its vault
     path, or `HIDDEN_NOTE` when the viewer may not read it; a path outside
-    the vault is as it was given: it is the thread's own account's. A text
+    the vault is as it was given, or `HIDDEN_FILE` to an account that
+    `sight`, or its absence, doesn't let know of the file. A text
     target (a Grep pattern, a prompt's first line) is shown to the personal
     account only. A path counts as in the vault however it is spelled:
     with either separator, `..`, another letter case or Unicode form, or
     through a link; a relative path is a vault path."""
 
-    def __init__(self, vault: Path, view: AccountView | None) -> None:
-        self.view = view
+    def __init__(self, vault: Path, view: AccountView | None, sight: FileSight | None = None) -> None:
+        self.view, self.sight = view, sight
         self.roots = [_folded_parts(str(vault)), _folded_parts(os.path.realpath(vault))]
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -946,7 +958,7 @@ class Shown:
     def path(self, path: str) -> str:
         rel = self._relative(path)
         if rel is None:
-            return path
+            return path if self.view is None or self.sight and self.sight.may_see(path) else HIDDEN_FILE
         if self.view is None:
             return rel or path
         return rel if rel and self.view.may(rel, "read") else HIDDEN_NOTE
@@ -959,7 +971,8 @@ class Shown:
         slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
-        for spelling in (slashed, Path(sessions.followed(slashed)).as_posix()):
+        real = self.sight.real(slashed) if self.sight else None
+        for spelling in (slashed, Path(real or sessions.followed(slashed)).as_posix()):
             parts = _parts(spelling)
             for root in self.roots:
                 if [folded(part) for part in parts[: len(root)]] == root:

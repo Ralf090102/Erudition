@@ -12,12 +12,11 @@ from erudition import filesight, inputs, reader, sessionrepo, sessions, threadpa
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import same_path_key
-from erudition.threadpage import HIDDEN_NOTE, KeptSession
+from erudition.threadpage import HIDDEN_FILE, HIDDEN_NOTE, KeptSession
 from erudition.vault import Vault
 
 TURNS_KEPT = 40
 ROWS_KEPT = 60
-HIDDEN_FILE = "a file"
 
 
 def document(config: EruditionConfig, session: KeptSession, view: AccountView | None) -> dict[str, Any] | None:
@@ -33,15 +32,13 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
 
 
 class _Shown(threadpage.Shown):
-    """Items with what brought them in, as one viewer may see them. A path
-    outside the vault is said to an account only when it may know of the file
-    (`filesight`, with `roots` where its session's repo is); any other is
-    `HIDDEN_FILE`. A skill is named where its call's text is, and what named a
-    file is left out when it is a file or note the viewer may not know of."""
+    """Items with what brought them in, as one viewer may see them, with
+    `roots` where the session's repo is. A skill is named where its call's
+    text is, and what named a file is left out when it is a file or note the
+    viewer may not know of."""
 
     def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, roots: tuple[str, ...]) -> None:
-        super().__init__(config.vault_path, view)
-        self.sight = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots)
+        super().__init__(config.vault_path, view, filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots))
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
         shown = super().item(item)
@@ -57,9 +54,10 @@ class _Shown(threadpage.Shown):
         return shown
 
     def path(self, path: str) -> str:
-        if self._relative(path) is not None or self.sight.may_see(path):
-            return super().path(path)
-        return HIDDEN_FILE
+        return path if path == HIDDEN_FILE else super().path(path)
+
+    def is_told(self, path: str) -> bool:
+        return self.path(path) not in (HIDDEN_NOTE, HIDDEN_FILE)
 
 
 @dataclass(frozen=True)
@@ -110,7 +108,7 @@ def _pattern(path: str) -> re.Pattern[str]:
 def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown: _Shown) -> dict[str, Any]:
     """One turn with its `ROWS_KEPT` largest rows, in the order they came
     in; `count` and `tokens` are of all of them."""
-    rows = _merged([shown.item(_row(_placed(item, place), project)) for item in turn["items"]])
+    rows = _merged([shown.item(_row(_placed(item, place, shown.view), project, shown)) for item in turn["items"]])
     largest = set(sorted(range(len(rows)), key=lambda n: -rows[n]["tokens"])[:ROWS_KEPT])
     says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
@@ -118,21 +116,27 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
             "more": max(len(rows) - ROWS_KEPT, 0), "items": [row for n, row in enumerate(rows) if n in largest]}
 
 
-def _placed(item: dict[str, Any], place: sessions._Vault) -> dict[str, Any]:
+def _placed(item: dict[str, Any], place: sessions._Vault, view: AccountView | None) -> dict[str, Any]:
     """An item as `sessions._placed` has it, with every path beside its
-    target placed too."""
+    target placed too. A file that a shell command may have read elsewhere
+    is `HIDDEN_FILE` to an account: its name is a guess, and what it guesses
+    at can be a file the account may not know of."""
     more: dict[str, Any] = {}
     if "named_by" in item:
         more["named_by"] = sessions._placed(item["named_by"], place)
     if "files" in item:
-        more["files"] = [place.relative(path) or path for path in item["files"]]
+        ways = item.get("misplaced", {}) if view else {}
+        more["files"] = [place.relative(path) or path if path not in ways or (way := ways[path]) and sessions.leads_to(way, path)
+                         else HIDDEN_FILE for path in item["files"]]
     return {**sessions._placed(item, place), **more}
 
 
-def _row(item: dict[str, Any], project: _Project) -> dict[str, Any]:
+def _row(item: dict[str, Any], project: _Project, shown: _Shown) -> dict[str, Any]:
+    """An item as a row, with the label of the input that a file the viewer
+    is told of was."""
     kept = ("name", "kind", "tokens", "target", "target_kind", "files", "named_by")
     paths = [item["target"]] if item.get("target_kind") == "path" else []
-    declared = project.input_of([*paths, *item.get("files", [])])
+    declared = project.input_of(list(filter(shown.is_told, [*paths, *item.get("files", [])])))
     return {**{key: item[key] for key in kept if key in item}, "times": 1,
             **{key: value for key, value in item.get("cause", {}).items() if key != "turn"},
             **({"input": declared} if declared else {})}

@@ -32,6 +32,7 @@ from pathlib import Path
 
 import page_world
 import pytest
+import ui_world
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
@@ -543,9 +544,8 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
     """A session that read, changed and logged everything there is, tried
     to read a personal note, searched for a personal note's title, ran
     commands that name another account, and read and searched every
-    account's notes outside the vault. Another account's with a command or a
-    search only: what the Read tool was given stands in "What fills it" as
-    it was given (`threadpage.Shown`)."""
+    account's notes outside the vault, by their own path and through a link
+    in its own repo."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
     for _ in range(sessions.NEVER_USED_FROM):
         log.prompt(f"{owner.upper()}-session-7f3a")
@@ -561,12 +561,19 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
     for command in COMMANDS:
         log.tool("Bash", {"command": command.format("ACME" if owner == "tundra" else "TUNDRA")}, "ok", 1000)
     for one in SESSIONS:
-        for path in outside_notes(world, one):
+        for at, path in enumerate(outside_notes(world, one)):
             log.tool("Bash", {"command": f"cat '{path.as_posix()}'"}, "text", 1000)
             log.tool("Bash", {"command": f"grep x '{path.as_posix()}'"}, "text", 1000)
             log.tool("Grep", {"pattern": "x", "path": str(path)}, "text", 1000)
-            if one == owner:
-                log.tool("Read", {"file_path": str(path)}, "text", 1000)
+            log.tool("Read", {"file_path": str(path)}, "text", 1000)
+            if one != owner:
+                link = world.code / repo / f"to-{one}-{at}"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not link.exists():
+                    ui_world.link(link, path.parent)
+                log.tool("Read", {"file_path": str(link / path.name)}, "text", 1000)
+                for command in (f"cat '{link.name}/{path.name}'", f"pushd '{path.parent.as_posix()}' && cat '{path.name}' && popd"):
+                    log.tool("Bash", {"command": command}, "text", 1000)
     log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
     return log.save(folder)
 
@@ -983,7 +990,7 @@ PAGE_FILTERS = {
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
-    "item names": (threadpage, "Shown", 1), "a note outside the vault": (filesight, "of", 2),
+    "item names": (threadpage, "Shown", 1), "a file outside the vault": (filesight, "of", 2),
     "the context settings": (threadpage.Threads, "context_settings", 2),
     "a setting's change": (threadpage.Threads, "change_setting", 5),
     "a setting's undo": (threadpage.Threads, "undo_setting", 3),
@@ -1045,8 +1052,10 @@ def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
 
 
 def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
+    """With the filter behind it off, which hides a file by where it lies."""
     relative = threadpage.Shown._relative
     monkeypatch.setattr(threadpage.Shown, "_relative", lambda self, path: None if "\\" in path else relative(self, path))
+    monkeypatch.setattr(filesight.FileSight, "may_see", lambda self, path: True)
     sweep_page(world, "tundra")
     assert any("PERSONAL-backslash-7f3a" in leak for leak in page_leaks(world, "tundra"))
 
@@ -1108,8 +1117,8 @@ def test_the_personal_page_names_every_note_outside_the_vault(world):
         ask("thread t-tundra", "/api/thread", {"thread": "t-tundra"})
     finally:
         server.finish()
-    told = {Path(event["path"]).as_posix() for event in _answer(world, "thread t-tundra")["story"]["events"] if "folder" in event}
-    assert told == {path.as_posix() for owner in SESSIONS for path in outside_notes(world, owner)}
+    told = {Path(os.path.realpath(event["path"])) for event in _answer(world, "thread t-tundra")["story"]["events"] if "folder" in event}
+    assert told == {Path(os.path.realpath(path)) for owner in SESSIONS for path in outside_notes(world, owner)}
 
 
 def test_commands_told_in_full_are_caught(world, monkeypatch):
@@ -1669,7 +1678,7 @@ def test_the_personal_page_names_all_that_a_load_tree_hides(world):
 
 
 LOAD_FILTERS = {
-    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (ui.loadtree._Shown, "path", threadpage.Shown.path),
+    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (filesight.FileSight, "may_see", lambda *args: True),
     "files and what named them": (ui.loadtree._Shown, "item", threadpage.Shown.item),
     "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
 }

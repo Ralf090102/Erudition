@@ -234,6 +234,30 @@ def test_an_account_is_told_of_the_notes_it_may_know_of_and_of_no_other(vault, a
         (others[0], "docs", False), *notes_read(alone["story"])]
 
 
+@pytest.mark.parametrize("tool, given, read", [
+    ("Bash", "pushd ../Garden && cat x.md && popd", "code/Garden/x.md"), ("Bash", "pushd ~; cat x.md", "home/x.md"),
+    ("Bash", "builtin cd ../Garden && cat x.md", "code/Garden/x.md"), ("Bash", "CDPATH= cd ../Garden && cat x.md", "code/Garden/x.md"),
+    ("Bash", "env -C ../Garden cat x.md", "code/Garden/x.md"), ("Bash", "cat to-garden/x.md", "code/Shop-Site/to-garden/x.md"),
+    ("Bash", "cd ../Garden && (cd ../Shop-Site && ls); cat x.md", "code/Garden/x.md"),
+    ("Bash", "cat to-home/x.md", "code/Shop-Site/to-home/x.md"), ("Bash", "cd to-garden && cat ../x.md", None),
+    ("Bash", "cd to-garden && git show HEAD:x.md", None),
+    ("Read", "to-garden/x.md", "code/Shop-Site/to-garden/x.md"), ("Grep", "to-home/x.md", "code/Shop-Site/to-home/x.md"),
+])
+def test_no_way_to_a_hidden_note_tells_an_account_of_it(vault, acme, tmp_path, tool, given, read):
+    """Not under its own name, and not under one of the account's own files:
+    `Shop-Site/x.md` is there, and wasn't read."""
+    repo = tmp_path / "code/Shop-Site"
+    ui_world.link(repo / "to-garden", tmp_path / "code/Garden")
+    ui_world.link(repo / "to-home", tmp_path / "home")
+    for folder in (repo, tmp_path / "code/Garden", tmp_path / "home"):
+        ui_world.write(folder, "x.md", "x\n")
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, given, name=tool, key={"Bash": "command", "Read": "file_path", "Grep": "path"}[tool])
+    log.save(tmp_path / "home/.claude-acme")
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
+    assert [Path(path) for path, _, _ in notes_read(page(vault, "thread-bakery")["story"])] == ([tmp_path / read] if read else [])
+
+
 def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):
     """Through a link in the account's own repo, or with `..`: the account
     may not read it, so nothing tells of it. Nor is one with a prefix
@@ -388,6 +412,31 @@ def test_the_context_names_what_fills_it_item_by_item(vault):
     assert len(top) == 10 and [item["tokens"] for item in top] == sorted((item["tokens"] for item in top), reverse=True)
     assert {item["group"] for item in top} >= {"Messages", "Memory files"}
     assert all("source" in item for item in [*top, *items, *found["notes"]["items"], *found["never_used"]["items"]])
+
+
+def test_an_account_reads_in_what_fills_it_only_the_names_of_files_it_may_know_of(vault, acme, tmp_path):
+    """A file outside its repos is "a file", as in "How it got here"."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    ui_world.link(code / "Shop-Site/to-garden", code / "Garden")
+    mine = [str(code / "Shop-Site/menu.py"), str(home / ".claude-acme/CLAUDE.md"), str(code / "Shop-Site/gone/menu.py")]
+    others = [str(code / "Garden/plan.py"), str(home / "notes.txt"), str(code / "Shop-Site/to-garden/plan.py"), str(home / ".claude/CLAUDE.md"),
+              str(code / "Shop-Site/../Garden/shed.py")]
+    log = page_world.Transcript(BAKERY, code / "Shop-Site")
+    log.prompt("Look")
+    for n, path in enumerate(("main.py", *mine, *others, others[0], "main.py")):
+        log.tool("Read", {"file_path": str(code / "Shop-Site" / path)}, "text", 10_000 + 1000 * n)
+    log.save(home / ".claude-acme")
+
+    def files(view: AccountView | None) -> tuple[list, list, list]:
+        found = context(vault, "thread-bakery", view)["messages"]
+        steps = [item["target"] for step in found["steps"] for item in step["items"] if item["kind"] == "file"]
+        repeats = [item["target"] for item in context(vault, "thread-bakery", view)["repeats"]["items"]]
+        return sorted((item["target"], item["times"]) for item in found["items"] if item["kind"] == "file" and "main" not in item["target"]), steps, repeats
+
+    seen, whole = files(acme), files(None)
+    assert seen[0] == sorted([*((path, 1) for path in mine), ("a file", 6)]) and seen[2] == ["a file"]
+    assert {*mine, "a file"} <= set(seen[1]) and not set(others) & set(seen[1])
+    assert whole[0] == sorted((path, 2 if path == others[0] else 1) for path in (*mine, *others)) and whole[2] == [others[0]]
 
 
 def test_a_server_whose_name_holds_a_double_underscore_is_marked_not_switchable(vault):

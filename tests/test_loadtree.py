@@ -274,6 +274,45 @@ def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world,
     assert everything == [str(world / name) for name in [*may, *may_not]]
 
 
+@pytest.mark.parametrize("command, taken_for", [
+    ("pushd ../Garden && cat specs/board.md && popd", "code/Shop-Site/specs/board.md"),
+    ("builtin cd ../Garden && cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("env -C ../Garden cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("(cd ../Garden && ls); cat specs/board.md", "code/Garden/specs/board.md"),
+    ("cd ../Garden && (cd ../Shop-Site && ls); cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cd ../Garden 2>/dev/null; cd ../Shop-Site 2>/dev/null; cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cat to-garden/specs/board.md", "code/Shop-Site/to-garden/specs/board.md"),
+    ("cat to-garden/../specs/board.md", "code/Shop-Site/specs/board.md"),
+])
+def test_a_command_whose_file_may_lie_elsewhere_names_an_account_none(world, acme, command, taken_for):
+    """The personal account is told what it always was, a guess that can be
+    wrong. For an account the guess could be a hidden file's name, and the
+    label of an input would say as much."""
+    (world / "code/Garden/deep").mkdir()
+    ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden/deep")
+    log = shop(world)
+    log.tool("Bash", {"command": command}, "x" * 40)
+    assert rows(tree(world, log), "files") == [{"files": [str(world / taken_for)]}]
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": ["a file"]}]
+
+
+@pytest.mark.parametrize("command", [
+    "cat specs/board.md", "cd specs && cat board.md", "cat ../Shop-Site/specs/board.md", "cd ../Garden; cd ../Shop-Site; cat specs/board.md",
+    "if [ -f specs/board.md ]; then cat specs/board.md; fi", "(cd ../Garden && ls); cat /{world}/code/Shop-Site/specs/board.md",
+])
+def test_a_command_whose_file_surely_lies_in_its_repo_names_it(world, acme, command):
+    log = shop(world)
+    log.tool("Bash", {"command": command.replace("/{world}", world.as_posix())}, "x" * 40)
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": [str(world / "code/Shop-Site/specs/board.md")], "input": PLANNING}]
+
+
+def test_a_file_read_through_a_link_to_a_hidden_one_is_only_a_file_to_an_account(world, acme):
+    ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden")
+    log = shop(world)
+    reads(world, log, "code/Shop-Site/to-garden/plan.md", "code/Shop-Site/menu.py")
+    assert [row["target"] for row in rows(tree(world, log, acme))] == ["a file", str(world / "code/Shop-Site/menu.py")]
+
+
 def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
     log = Log(cwd=str(world / "elsewhere"))
     reads(world, log, "code/Shop-Site/menu.py", "code/Garden/plan.md")

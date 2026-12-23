@@ -4,6 +4,9 @@ acme may read the zone of `code/Shop-Site`, and not `code/Garden`."""
 
 from __future__ import annotations
 
+import os
+import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,6 +53,64 @@ def test_an_account_may_know_of_a_file_by_where_it_lies(world, acme, path, may):
     may read. That the session went to a folder gives no right to it."""
     assert sight(world, acme, *SHOP).may_see(str(world / path)) is may
     assert sight(world, None, *SHOP).may_see(str(world / path)) is True
+
+
+@pytest.mark.parametrize("path, may", [
+    ("code/Shop-Site/to-specs/v2/plan.md", True), ("code/Shop-Site/to-config/CLAUDE.md", True), ("home/.claude-acme/to-shop/a.md", True),
+    ("code/Shop-Site/to-garden/a.md", False), ("code/Shop-Site/to-garden/not/there/a.md", False), ("code/Shop-Site/TO-GARDEN/a.md", None),
+    ("code/Shop-Site/to-home/notes.md", False), ("code/Shop-Site/to-home/.claude/CLAUDE.md", False),
+    ("code/Shop-Site/to-elsewhere/a.md", False), ("home/.claude-acme/to-personal/CLAUDE.md", False),
+    ("code/Garden/to-shop/a.md", False), ("code/Bridge/a.md", False), ("elsewhere/to-shop/a.md", False),
+])
+def test_an_account_may_know_of_a_file_only_where_its_links_lead_too(world, acme, path, may):
+    """As its path is written and as the links on it lead, both have to pass.
+    On a disk that tells letter case apart, a name in the wrong one is no link."""
+    shop, home = world / "code/Shop-Site", world / "home"
+    for link, target in {
+        shop / "to-specs": shop / "specs", shop / "to-config": home / ".claude-acme", home / ".claude-acme/to-shop": shop,
+        shop / "to-garden": world / "code/Garden", shop / "to-home": home, shop / "to-elsewhere": world / "elsewhere",
+        home / ".claude-acme/to-personal": home / ".claude", world / "code/Garden/to-shop": shop,
+        world / "code/Bridge": world / "code/Garden", world / "elsewhere/to-shop": shop,
+    }.items():
+        target.mkdir(parents=True, exist_ok=True)
+        ui_world.link(link, target)
+    if may is None:
+        may = not (world / path).parent.exists()
+    assert sight(world, acme, *SHOP).may_see(str(world / path)) is may
+    assert sight(world, None, *SHOP).may_see(str(world / path)) is True
+
+
+def test_a_file_that_is_a_link_is_judged_by_where_it_leads(world, acme):
+    shop = world / "code/Shop-Site"
+    for name, target in {"hidden.md": world / "code/Garden/plan.md", "Größe.md": world / "home/notes.md", "own.md": shop / "a.md"}.items():
+        target.write_text("x", encoding="utf-8")
+        ui_world.link(shop / name, target)
+    seen = sight(world, acme, *SHOP)
+    assert [name for name in ("hidden.md", "Größe.md", "Gro\u0308ße.md", "own.md", "a.md") if seen.may_see(str(shop / name))] == ["own.md", "a.md"]
+
+
+def test_a_repo_is_the_accounts_also_where_its_folder_is_reached_by_a_link(world, acme):
+    """The projects folder lies on another disk, and a link leads there."""
+    (world / "code").rename(world / "disk")
+    ui_world.link(world / "code", world / "disk")
+    ui_world.link(world / "disk/Shop-Site/to-garden", world / "disk/Garden")
+    for session in ("code/Shop-Site", "elsewhere"):
+        seen = sight(world, acme, session)
+        assert [name for name in ("Shop-Site/a.md", "Garden/a.md", "Shop-Site/to-garden/a.md") if seen.may_see(str(world / "code" / name))] == [
+            "Shop-Site/a.md"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that can't be listed")
+def test_a_folder_that_cant_be_listed_opens_no_file(world, acme):
+    """A file in it could be a link to anywhere."""
+    folder = world / "code/Shop-Site/closed"
+    folder.mkdir()
+    assert sight(world, acme, *SHOP).may_see(str(folder / "a.md"))
+    folder.chmod(0o300)
+    try:
+        assert not sight(world, acme, *SHOP).may_see(str(folder / "a.md"))
+    finally:
+        folder.chmod(0o700)
 
 
 def test_a_worktree_that_is_gone_is_open_to_a_session_of_its_repo_alone(world, acme):
@@ -131,7 +192,29 @@ def forget_the_project(world: Path) -> None:
     (world / "my-vault/01-Projects/Bakery/Bakery.md").unlink()
 
 
+def unlink(link: Path) -> None:
+    link.rmdir() if sys.platform == "win32" else link.unlink()
+
+
+def lead_elsewhere(world: Path) -> None:
+    unlink(world / "code/Shop-Site/to-specs")
+    ui_world.link(world / "code/Shop-Site/to-specs", world / "code/Garden")
+
+
+def put_a_link_for_a_folder(world: Path) -> None:
+    (world / "code/Shop-Site/docs").rmdir()
+    ui_world.link(world / "code/Shop-Site/docs", world / "code/Garden")
+
+
+def put_a_link_for_a_file(world: Path) -> None:
+    (world / "code/Shop-Site/README.md").unlink(missing_ok=True)
+    ui_world.link(world / "code/Shop-Site/README.md", world / "code/Garden/README.md")
+
+
 @pytest.mark.parametrize("change, session, path", [
+    (lead_elsewhere, GONE, "code/Shop-Site/to-specs/a.md"),
+    (put_a_link_for_a_folder, GONE, "code/Shop-Site/docs/a.md"),
+    (put_a_link_for_a_file, GONE, "code/Shop-Site/README.md"),
     (set_origin, "elsewhere", "code/Shop-Site/a.md"),
     (set_the_persons, "elsewhere", "code/Shop-Site/a.md"),
     (give_the_worktree_to_another_repo, "elsewhere", "trees/one/a.md"),
@@ -144,6 +227,10 @@ def test_a_document_is_old_once_a_file_it_tells_of_may_no_longer_be_seen(world, 
     for repo in ("Garden", "Shop-Site"):
         page_world.git(world / "code" / repo, "commit", "-q", "--allow-empty", "-m", "start")
     page_world.git(world / "code/Shop-Site", "worktree", "add", "-q", "--detach", str(world / "trees/one"))
+    (world / "code/Shop-Site/docs").mkdir(exist_ok=True)
+    ui_world.link(world / "code/Shop-Site/to-specs", world / "code/Shop-Site/specs")
+    for folder in filter(Path.is_dir, {(world / path).parent, world / "code/Garden"}):
+        os.utime(folder, (time.time() - 60,) * 2)
     documents = changes.Documents(world / "my-vault")
 
     def told() -> list[bool]:
@@ -158,3 +245,29 @@ def test_a_document_is_old_once_a_file_it_tells_of_may_no_longer_be_seen(world, 
     assert told() == [True, False] and documents.built == 1
     change(world)
     assert told() == [False, False] and documents.built == 2
+
+
+def test_a_look_costs_by_folder_and_repo_and_not_by_file(world, acme):
+    """What a kept document asks of the disk again, once a second."""
+    documents = changes.Documents(world / "my-vault")
+    folders = ("code/Shop-Site/specs/v2", "code/Shop-Site/docs", "code/Garden/docs")
+
+    def asked(files: int, *folders: str) -> int:
+        found = []
+
+        def build(sources: changes.Sources) -> dict:
+            seen = sight(world, replace(acme, scan=sources.scan), "code/Shop-Site", sources=sources)
+            for folder in folders:
+                for n in range(files):
+                    path = str(world / folder / f"{n}.md")
+                    assert seen.may_see(path) is ("Shop-Site" in folder) and seen.real(path)
+            assert sources.asked
+            found.append(len(sources.named) + len(sources.asked.found))
+            return {}
+
+        documents.ask("acme", f"{files} {len(folders)}", acme.table, build, documents.look())
+        return found[0]
+
+    one_file, one_folder = asked(1, *folders), asked(1, *folders[:1])
+    assert asked(200, *folders) == one_file
+    assert one_file - one_folder <= 12
