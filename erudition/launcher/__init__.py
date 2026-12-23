@@ -1,0 +1,58 @@
+"""The `erudition` on the PATH where versions have folders of their own.
+
+It is one small file that runs the version `current` names: a shell script on
+macOS and Linux (`posix.sh`), and on Windows `t64.exe` with a line that names
+a Python and the script `windows.py`. The folder of the versions is written
+into it, so no variable a session's environment sets leads it elsewhere.
+
+`t64.exe` is the launcher stub of `distlib` 0.4.5 as PyPI has it, which pip
+ships too; its licence is `LICENSE-t64.txt`.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import zipfile
+from pathlib import Path
+
+FILES = ("posix.sh", "windows.py", "t64.exe", "LICENSE-t64.txt")
+_HERE = Path(__file__).resolve().parent
+
+
+def for_posix(home: Path) -> bytes:
+    return os.fsencode(_source("posix.sh").replace("@HOME@", _quoted(str(home)), 1))
+
+
+def for_windows(home: Path, python: Path) -> bytes:
+    """`python` is the one that runs the script: not a version's own, which
+    could then never be deleted while the launcher runs."""
+    script = _source("windows.py").replace('"@HOME@"', ascii(str(home)), 1)
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("__main__.py"), script)
+    return _stub() + f'#!"{python}" -I -S\r\n'.encode() + packed.getvalue()
+
+
+def python_of(launcher: bytes) -> Path | None:
+    """The Python a launcher for Windows names, None for any other file."""
+    begins, ends, stub = b'#!"', b'" -I -S\r\n', _stub()
+    if not launcher.startswith(stub + begins) or ends not in launcher:
+        return None
+    return Path(launcher[len(stub) + len(begins):launcher.index(ends, len(stub))].decode())
+
+
+def _source(name: str) -> str:
+    return (_HERE / name).read_text(encoding="utf-8")
+
+
+def _stub() -> bytes:
+    return (_HERE / "t64.exe").read_bytes()
+
+
+def _quoted(path: str) -> str:
+    """`path` as the shell reads it back. The launcher is also read by
+    Python, inside a text in three quotes, so no three come together and a
+    backslash stands doubled in double quotes."""
+    apart = {"'": "'\"'\"'", "\\": "'\"\\\\\"'"}
+    return "'" + "".join(apart.get(letter, letter) for letter in path) + "'"

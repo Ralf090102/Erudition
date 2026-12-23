@@ -42,10 +42,11 @@ Issues = "https://github.com/Ralf090102/Erudition/issues"
 erudition = "erudition.cli:main"
 
 [tool.setuptools]
-packages = ["erudition"]
+packages = ["erudition", "erudition.launcher"]
 
 [tool.setuptools.package-data]
 erudition = ["ui_static/*", "ui_static/**/*"]
+"erudition.launcher" = ["posix.sh", "t64.exe", "LICENSE-t64.txt"]
 
 [tool.setuptools.dynamic]
 version = { attr = "erudition.__version__" }
