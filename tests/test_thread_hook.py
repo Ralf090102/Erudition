@@ -114,13 +114,30 @@ class Thread:
                     break
                 time.sleep(0.05)
 
+    def end(self) -> None:
+        """Leaves no server behind. Of two that hooks launched at once, the
+        second waits for the first, and would run on for hours after it: it
+        finds a file where the vault was, and gives up. Windows moves no folder
+        that a process is in, so there this goes on until the last one ended."""
+        until, was = time.monotonic() + 30, self.vault
+        while True:
+            self.stop()
+            try:
+                self.vault = was.rename(self.tmp / "vault-of-before")
+                was.touch()
+                break
+            except PermissionError:
+                assert time.monotonic() < until, "a server never ended"
+                time.sleep(0.1)
+        self.stop()
+
 
 @pytest.fixture
 def thread(tmp_path, monkeypatch):
     vault = page_world.build(tmp_path, monkeypatch)
     made = Thread(tmp_path, vault)
     yield made
-    made.stop()
+    made.end()
 
 
 @pytest.mark.parametrize("who, account, shown", [
