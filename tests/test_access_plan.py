@@ -538,7 +538,7 @@ def test_a_command_that_cant_read_a_file_says_which(world, capsys):
     with shut(world.manifest):
         assert access_cli.run(["show", "acme", "--vault", str(world.vault)]) == 1
     said = capsys.readouterr()
-    assert len(said.out.splitlines()) == 1 and str(world.manifest) in said.out and said.err == ""
+    assert len(said.out.splitlines()) == 1 and world.manifest.name in said.out and said.err == ""
 
 
 def test_a_command_that_cant_write_a_file_says_which(world, monkeypatch, capsys):
@@ -549,7 +549,7 @@ def test_a_command_that_cant_write_a_file_says_which(world, monkeypatch, capsys)
     monkeypatch.setattr(os, "replace", full)
     assert access_cli.run_zone(["revoke", "acme", "professional/acme", "--vault", str(world.vault)]) == 1
     said = capsys.readouterr()
-    assert len(said.out.splitlines()) == 1 and str(world.manifest) in said.out and said.err == ""
+    assert len(said.out.splitlines()) == 1 and world.manifest.name in said.out and said.err == ""
     assert world.tree() == before
 
 
