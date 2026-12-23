@@ -32,13 +32,14 @@ _PLAIN = re.compile(r"[\w./=,:+%@~-]+")
 _PLAIN_IN_QUOTES = re.compile(r'[^"\\$`]+')
 _VARIABLE = re.compile(r"[A-Za-z_]\w*|[0-9@*#?$!-]|\\\n")
 _SPACE = re.compile(r"\s")
+_NO_PARAMETERS = re.compile(r"\([ \t]*\)")
 _SPLIT_TOKEN = re.compile(r"\$\\\n|([()<])(?:\\\n)+\1")
 _DEEPEST = 3
 _LONGEST_PRINT = 1_000_000
 _SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
 TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
-_KEYWORDS = frozenset("{ ! if then elif else while until do time".split())
+_KEYWORDS = frozenset("{ ! if then elif else while until do time coproc function".split())
 _CLOSES_A_GROUP = frozenset("} done fi esac".split())
 _STARTERS = _KEYWORDS | frozenset(
     "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
@@ -49,9 +50,8 @@ _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
 class Command:
     """One simple command: its words (redirect targets too), which of them,
     by position, an output redirect writes to, the text fed to it by heredocs
-    and here-strings, and the pipelines its words run. `scripts` adds which
-    words a redirect takes, how many parentheses hold it, and what it hands
-    to a shell."""
+    and here-strings, and the pipelines its words run. `scripts` adds the words
+    redirects take, the parentheses around it and what it hands to a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
@@ -127,7 +127,7 @@ def scripts(command: str) -> list[Script]:
     """`command` as bash reads it: once, or twice when a backslash stands
     before a Windows line break, which joins two lines in one shell and ends
     the first in another."""
-    return [_script(text, text, 0) for text in dict.fromkeys((command, command.replace("\\\r\n", "\n")))]
+    return [_script(text, text, 0) for text in dict.fromkeys((command, re.sub(r"(?<!\\)\\+\r\n", "\n", command)))]
 
 
 def _script(code: str, source: str, level: int) -> Script:
@@ -184,7 +184,7 @@ def _fed(pipeline: Pipeline, at: int) -> list[str | None]:
     if not at:
         return [*command.texts]
     before = pipeline.commands[at - 1]
-    args, brought = before.args, None
+    args, brought = before.args[next((i for i, word in enumerate(before.args) if word not in _KEYWORDS), 0) :], None
     if before.grouped <= command.grouped:
         if args[:1] == ["cat"] and {"-"}.issuperset(args[1:]):
             texts = _fed(pipeline, at - 1)
@@ -231,7 +231,7 @@ def program_at(args: list[str]) -> int:
     `sudo -u me`, `uv run`, `then`) lead to."""
     return next((i for i, word in enumerate(args) if not (
         program(word).rstrip("0123456789.") in _STARTERS or _BEFORE_A_PROGRAM.fullmatch(word)
-        or (i and args[i - 1][:1] == "-"))), len(args))
+        or (i and (args[i - 1][:1] == "-" or args[i - 1] == "function")))), len(args))
 
 
 @dataclass
@@ -293,9 +293,10 @@ class _Reader:
                     raise _UnreadableError
                 self._heredoc_bodies()
                 return done
-            if self.as_bash and here == ")" and not groups and cases > 0:
-                self.at += 1
-                done.append(Pipeline(joiner=here))
+            names = self.as_bash and current.words and _NO_PARAMETERS.match(self.text, self.at)
+            if names or (self.as_bash and here == ")" and not groups and cases > 0):
+                self.at = names.end() if names else self.at + 1
+                done.append(Pipeline(joiner=")"))
                 continue
             if here == closing and not groups:
                 self.at += 1
@@ -330,7 +331,8 @@ class _Reader:
                 pass
             elif here in "()":
                 self.at += 1
-                groups += 1 if here == "(" else -1
+                pattern = self.as_bash and cases > 0 and (current.words[-1:] or [done[-1].joiner]) in (["in"], [";;"])
+                groups += (here == "(" and not pattern) - (here == ")")
                 if groups < 0:
                     raise _UnreadableError
             elif here in ";&|":
@@ -344,11 +346,11 @@ class _Reader:
         if char == "&" and following == ">":
             return
         if following and following in ";&|":
-            self.at += 1
+            self.at += 1 + (self.as_bash and self._peek(2) == ";&")
         if char == "|" and following != "|":
             done[-1].commands.append(Command())
         else:
-            done.append(Pipeline(joiner=char * (1 + (following == char))))
+            done.append(Pipeline(joiner=char * (1 + (following == char or char + following == ";&"))))
 
     def _here_string(self, command: Command) -> str:
         while self._peek() in (" ", "\t"):

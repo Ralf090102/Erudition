@@ -472,7 +472,8 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
 
 def _guarded_name(code: str) -> str | None:
     """What a rule is about that `code` names, its quoting taken out, else None."""
-    text = re.sub(r"\$(?=\\*[\"'])|[\"'\\]", "", re.sub(r"\\\r?\n", "", code) + " " + re.sub(r"\\[nrt]", " ", code))
+    code = re.sub(r"\\\r?\n", "", code)
+    text = re.sub(r"\$(?=\\*[\"'])|[\"'\\]", "", code + " " + re.sub(r"\\[nrt]", " ", code))
     for name, what in _GUARDED:
         named = re.search(rf"\b{name}\b", text, re.IGNORECASE)
         if named and (found := re.search(what, text[named.end() :])):
@@ -536,9 +537,8 @@ def _in_its_code(call: Call, at: int, starts: list[str], vault: Path | None) -> 
     programs = map(_program, call.args[: at + 1])
     if not any(_INTERPRETER.fullmatch(name) and not shellread.TAKES_CODE.fullmatch(name) for name in programs):
         return None
-    known = [start for start in starts if LIVE not in start]
     return next((what for part in _FRAGMENT.split(call.raw) if _OF_THE_PAGE.search(part)
-                 and (what := _reached(part, known, vault))), None)
+                 and (what := _reached(part, [start for start in starts if LIVE not in start], vault))), None)
 
 
 def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Path) -> str | None:

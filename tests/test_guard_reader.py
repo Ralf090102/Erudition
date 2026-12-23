@@ -200,6 +200,7 @@ UNREAD = [
     "bash -c \"$X; env -u CLAUDE_CONFIG_DIR er'\\$'uditio'\"'n ui'",
     "dash -c \"g\\\"\\\"it -C $D commit\"",
     "bash -c 'git commit -m \"no end'",
+    "bash -c \"$X eval \\$'git\\\\t-C x com\\\\\nmit -m x'\"",
     "git status; git commit -m 'no end",
     "cat '<vault>/.erudition/ui.json",
     'echo "$\\\n(env -u CLAUDE_CONFIG_DIR erudition ui)"',

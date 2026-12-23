@@ -83,7 +83,9 @@ def test_a_word_is_composed_from_its_pieces(command, words):
     ("a <<E\nx \\\nE\nE\nb", [["a"], ["b"]]),
     ("a <<-E\n\tx\n\tE\nb", [["a"], ["b"]]),
     ("a <<E\nx", [["a"]]),
-    ("case a in b) c d;; (e) f;; esac; g", [["case", "a", "in", "b"], ["c", "d"], ["e", "f"], ["esac"], ["g"]]),
+    ("case a in b) c d;; (e) f;; esac; g", [["case", "a", "in", "b"], ["c", "d"], ["e"], ["f"], ["esac"], ["g"]]),
+    ("case a in b) (c d) | e;; esac", [["case", "a", "in", "b"], ["c", "d"], ["e"], ["esac"]]),
+    ("a() { b c; }; d", [["a"], ["{", "b", "c"], ["}"], ["d"]]),
     ('a "$(case b in b) c;; esac)" d', [["a", V, "d"], ["case", "b", "in", "b"], ["c"], ["esac"]]),
     ("((1<<2)); a", [["a"]]),
     ("a $((b c) )", [["a", V], ["b", "c"]]),
@@ -111,6 +113,9 @@ def test_commands_are_told_apart(command, words):
     "bash <<-'E'\n\tx <<F\n\ty\n\tF\n\ta \"b c\"\n\tE", "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
     "echo 'a \"b c\"' | cat | sh", "echo 'a \"b c\"' | cat - | cat | bash -s", "cat <<'E' | cat | sh\na \"b c\"\nE", "cat <<< 'a \"b c\"' | sh",
     "echo 'a \"b c\"' | cat | xargs -I{} sh -c {}", "xargs -0 sh -c <<< 'a \"b c\"'", "printf 'a \"b c\"%s\\n' | sh",
+    "f(){ sh <<'E'\na \"b c\"\nE\n}; f", "f ( ) (sh <<< 'a \"b c\"')", "f()\n{ echo 'a \"b c\"' | sh; }", "function f { sh <<< 'a \"b c\"'; }",
+    "case x in(x)sh <<'E'\na \"b c\"\nE\nesac", "case x in y) z;; (w|x) sh <<< 'a \"b c\"';; esac", "case x in y) z;&\n(x) sh <<< 'a \"b c\"';; esac",
+    "case x in y) z;;& (x) sh <<< 'a \"b c\"';; esac", "coproc sh <<< 'a \"b c\"'", "bash -c \"x \\\\\r\na 'b c'\"",
 ])
 def test_code_for_a_shell_is_read_as_commands(command):
     assert ["a", "b c"] in [words[words[0] == "env" :] for words in _said(command)]
