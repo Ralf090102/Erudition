@@ -43,9 +43,10 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from erudition import access, guard
+from erudition import access, guard, shellread
 from erudition.access import AccessTable
 from erudition.git_utils import git_output, in_projects_root
 from erudition.manifest import same_path_key
@@ -59,7 +60,6 @@ UNPLACED = ("git-guard can't tell which repo this merge is in, so it counts as n
 LOOSENS = ("only the personal account can loosen a project's review (set `review: none` or drop "
            "`review: required`)")
 
-_WORTH_A_LOOK = re.compile(r"commit|push|merge|PullRequest", re.IGNORECASE)
 _REST_MERGE = re.compile(r"repos/([^/\s'\"]+)/([^/\s'\"]+)/pulls/[^/\s'\"]+/merge(?![\w-])")
 _PUT = re.compile(r"(?:^|[\s='\"]|-X)PUT\b", re.IGNORECASE)
 _GRAPHQL_MERGE = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
@@ -67,9 +67,10 @@ _HTTP_CLIENTS = {"gh", "curl", "wget", "http", "https", "xh", "invoke-restmethod
 _GH_REPO = re.compile(r"\bGH_REPO=([^\s;&|]+)")
 _PLACEHOLDERS = {"{owner}", ":owner"}
 _PR_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+\S*")
-_HOSTED = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?([^/:\s]+\.[^/:\s]+)[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?"
-                     r"(?:/pull/\S*)?/?")
+_HOSTED = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?((?=[^/:\s]+?\.[^/:\s])[^/:\s]++)[:/]([^/\s]+)/([^/\s]+?)"
+                     r"(?:\.git)?(?:/pull/\S*)?/?")
 _OWNER_NAME = re.compile(r"([^/\s:]+)/([^/\s:]+?)(?:\.git)?")
+_git = partial(shellread.asked, git_output)
 _PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 _PUSH_EVERY_BRANCH = {"--all", "--branches", "--mirror"}
 _DEFAULTS = frozenset({"main", "master"})
@@ -127,13 +128,13 @@ class Checkout:
             return None
         name = head[len("ref: refs/heads/"):]
         if name == ".invalid" and self._reftable:
-            return (git_output(self.top, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() or None
+            return (_git(self.top, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() or None
         return name
 
     def born(self, branch: str) -> bool:
         """Whether `branch` has a commit (an unborn branch has none yet)."""
         if self._reftable:
-            return git_output(self.top, "rev-parse", "-q", "--verify", f"refs/heads/{branch}") is not None
+            return _git(self.top, "rev-parse", "-q", "--verify", f"refs/heads/{branch}") is not None
         if (self.common / "refs" / "heads" / branch).is_file():
             return True
         packed = self.common / "packed-refs"
@@ -145,7 +146,7 @@ class Checkout:
     def default_branches(self) -> set[str]:
         """The branch `origin/HEAD` names, else `main` and `master`."""
         if self._reftable:
-            target = (git_output(self.top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip()
+            target = (_git(self.top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip()
         else:
             pointer = self.common / "refs" / "remotes" / "origin" / "HEAD"
             text = pointer.read_text(encoding="utf-8", errors="replace").strip() if pointer.is_file() else ""
@@ -155,12 +156,12 @@ class Checkout:
 
     def config(self, *args: str) -> list[str]:
         """The values `git config <args>` prints, one a line; empty when unset."""
-        return (git_output(self.top, "config", *args) or "").split()
+        return (_git(self.top, "config", *args) or "").split()
 
     def remotes(self) -> dict[str, str]:
         """Each remote's name and URL."""
         found: dict[str, str] = {}
-        for line in (git_output(self.top, "config", "--get-regexp", r"^remote\..*\.url$") or "").splitlines():
+        for line in (_git(self.top, "config", "--get-regexp", r"^remote\..*\.url$") or "").splitlines():
             key, _, url = line.partition(" ")
             found[key[len("remote."):-len(".url")]] = url.strip()
         return found
@@ -240,7 +241,7 @@ def judged(targets: list[Target] | None, policy_of: Policy, strict: bool,
     means the guard couldn't place it."""
     if targets is None:
         return UNPLACED if strict else None
-    needs = next((t for t in targets if policy_of(t) == REQUIRED), None)
+    needs = next((t for t in targets if shellread.asked(policy_of, t) == REQUIRED), None)
     return reason(needs) if needs else None
 
 
@@ -248,18 +249,18 @@ def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: 
     """Why the review policy refuses `command`, else None. `policy_of`
     answers REQUIRED or NONE for a repo; `strict` (a non-personal account)
     refuses a merge the guard can't place."""
-    if not _WORTH_A_LOOK.search(command):
-        return None
     named = _GH_REPO.search(guard._STRIP.sub(" ", command))
-    gh_repo = named.group(1) if named else os.environ.get("GH_REPO")
+    composed = (word.partition("=") for c in shellread.commands(command) for word in c.args)
+    gh_repos = dict.fromkeys([named.group(1) if named else os.environ.get("GH_REPO"),
+                              *(value for name, _, value in composed if name == "GH_REPO" and value)])
     for call in guard.walk(command, cwd):
         if call.program == "git":
-            reason = _git_check(call, vault, policy_of, strict)
+            reasons = [_git_check(call, vault, policy_of, strict)]
         elif call.program == "gh":
-            reason = _gh_check(call, gh_repo, policy_of, strict)
+            reasons = [_gh_check(call, gh_repo, policy_of, strict) for gh_repo in gh_repos]
         else:
-            reason = _text_check(call, policy_of, strict)
-        if reason:
+            reasons = [_text_check(call, policy_of, strict)]
+        if reason := next(filter(None, reasons), None):
             return reason
     return None
 
@@ -424,7 +425,7 @@ def policy(vault: Path | None, table: AccessTable | None, root: Path | None, tar
         zone = denyrules.folder_zone(table, root / folder, root, vault)
     else:
         base = root or vault / ".erudition" / "no-projects-root"
-        remote = target.remote or (target.checkout.remotes().get("origin") if target.checkout else None)
+        remote = target.remote or (denyrules.origin_of(target.checkout.top) if target.checkout else None)
         zone = access.repo_zone(table, base / target.name, remote, base, automation_projects=hints,
                                 vault=vault, projects_notes=notes_root)
     professional = _professional(table, zone)
