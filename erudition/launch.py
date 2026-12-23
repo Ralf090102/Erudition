@@ -33,19 +33,27 @@ def _trim(log: Path) -> None:
         log.write_text("".join(lines[-_KEEP_LINES:]), encoding="utf-8")
 
 
+def own_command(*args: str) -> list[str]:
+    """This `erudition` with these arguments: the same install the hook runs
+    from, whatever is on the PATH. `-P`: the hook runs in a repo, whose own
+    `erudition` folder must not be the one that is imported. A version with a
+    folder of its own is started by its path there, by which an upgrade sees
+    that it is in use."""
+    from erudition import versions
+
+    folder = Path(sys.prefix)
+    start = versions.command(folder) if versions.home_of(folder) is not None else [sys.executable, "-P", "-m", "erudition"]
+    return [*start, *args]
+
+
 def digest_command(*args: str) -> list[str]:
-    """`python -m erudition digest ...` with this interpreter: the same
-    install the hook runs from, whatever is on PATH."""
-    return [sys.executable, "-m", "erudition", "digest", *args]
+    return own_command("digest", *args)
 
 
 def launch_server(vault: Path) -> None:
-    """Start the page's server. It prints no link. `-P` and the vault as its
-    folder: the hook runs in a repo, whose own `erudition` folder must not be
-    the one that is imported, and a worktree the server sits in could not be
-    removed on Windows."""
-    argv = [sys.executable, "-P", "-m", "erudition", "ui", "--background"]
-    launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
+    """Start the page's server. It prints no link. The vault is its folder: a
+    worktree the server sits in could not be removed on Windows."""
+    launch_detached(own_command("ui", "--background"), vault, log_name=SERVER_LOG_NAME, cwd=vault)
 
 
 def launch_detached(

@@ -227,14 +227,17 @@ def test_a_pin_above_the_installed_version_fails_with_the_upgrade_command(health
     assert line.startswith("❌") and line.endswith(f"→ {fix}")
 
 
-@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
-                                               ("win32", WINDOWS_FIX)])
-def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, capsys, monkeypatch, platform, fix):
+@pytest.mark.parametrize(("platform", "prefix", "fix"), [
+    ("linux", "uv/tools/erudition-mcp", POSIX_FIX), ("darwin", "uv/tools/erudition-mcp", POSIX_FIX),
+    ("win32", "uv/tools/erudition-mcp", WINDOWS_FIX), ("win32", "erudition/versions/0.22.0", POSIX_FIX)])
+def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, capsys, monkeypatch, platform, prefix, fix):
     """A work account may have written the number: only `erudition upgrade`
-    asks who published it."""
+    asks who published it. Where each version has a folder of its own, no
+    session has to be closed for it."""
     from erudition.pins import Pin
 
     monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / prefix))
     r = doctor.Report(tmp_path, False)
 
     doctor.check_version(r, Pin("9.9.9", "file"))

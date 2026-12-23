@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, refusals, summarise
+from erudition import access, bootstrap, refusals, summarise, versions
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
@@ -224,8 +224,9 @@ def upgrade_fix() -> str:
     session-start warning. Never a command that installs it by its number: a
     work account may have written that, and `erudition upgrade` asks who
     published it. On Windows it refuses while any other `erudition` runs, and
-    every open Claude session holds one."""
-    if sys.platform == "win32":
+    every open Claude session holds one, unless each version has a folder of
+    its own."""
+    if sys.platform == "win32" and versions.home_of(Path(sys.prefix)) is None:
         return "close all Claude sessions, then run erudition upgrade in a plain terminal"
     return "run erudition upgrade"
 

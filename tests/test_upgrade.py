@@ -140,9 +140,9 @@ PYPI_RECEIPT = _receipt(f'specifier = "=={INSTALLED}"')
 
 
 def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", requires: tuple[str, ...] = (),
-               more: tuple[str, ...] = ()) -> bytes:
+               more: tuple[str, ...] | dict[str, str] = ()) -> bytes:
     """A wheel uv can install, the same bytes each time; `erudition` prints
-    what it `says`. `more`: files in it beside the usual ones."""
+    what it `says`. `more`: files in it beside the usual ones or in their place."""
     package = "erudition" if name == "erudition-mcp" else name
     info = f"{name.replace('-', '_')}-{version}.dist-info"
     files = {
@@ -151,7 +151,7 @@ def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", re
                             + "".join(f"Requires-Dist: {need}\n" for need in requires),
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": f"[console_scripts]\n{package} = {package}:main\n",
-        **dict.fromkeys(more, "someone = 'else'\n"),
+        **(more if isinstance(more, dict) else dict.fromkeys(more, "someone = 'else'\n")),
     }
     lines = [f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).decode().rstrip('=')},"
              f"{len(text.encode())}\n" for path, text in files.items()]
@@ -769,7 +769,7 @@ def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, p
     ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
     ("other-bytes", "uv installed something else than the judged wheel: erudition/__init__.py differs"),
     ("one-more", "uv installed something else than the judged wheel: erudition/more.py isn't in it"),
-    ("too-old", "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"),
+    ("too-old", "this uv doesn't know --exclude-newer-package; update uv"),
     ("bad-date", "error: invalid value 'soon' for '--exclude-newer <EXCLUDE_NEWER>'"),
 ])
 def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
@@ -869,6 +869,46 @@ def test_what_uv_installed_is_compared_both_ways(tmp_path, changes, rows, why):
     assert upgrade.unlike(made_wheel(PIN), _unpacked(tmp_path, made_wheel(PIN), changes, rows)) == why
 
 
+def test_only_an_install_by_path_may_hold_direct_url(tmp_path):
+    info = _unpacked(tmp_path, made_wheel(PIN), {f"{INFO}/direct_url.json": "{}"}, [])
+    assert upgrade.unlike(made_wheel(PIN), info, by_path=True) is None
+    assert upgrade.unlike(made_wheel(PIN), info) == f"{INFO}/direct_url.json isn't in it"
+
+
+@pytest.mark.parametrize("name, why", [
+    ("erudition/more.py", "erudition/more.py isn't in it"), ("erudition/more.pyc", "erudition/more.pyc isn't in it"),
+    (f"{INFO}/more", f"{INFO}/more isn't in it"), ("erudition/__pycache__/more.cpython-311.pyc", None), ("depone/more.py", None)])
+def test_a_file_that_no_record_names_is_seen_in_the_wheels_own_folders(tmp_path, name, why):
+    """Another package's wheel can put one there; what Python compiled is no file of anyone's."""
+    info = _unpacked(tmp_path, made_wheel(PIN), {}, [])
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text("", encoding="utf-8")
+    assert upgrade.unlike(made_wheel(PIN), info) == why
+
+
+@pytest.mark.parametrize("more, why", [
+    ({}, None),
+    ({f"{INFO}/entry_points.txt": "[console_scripts]\nerudition = erudition:main\nEru = erudition:main\n"},
+     "the wheel has a program with a capital letter in its name (Eru)"),
+    ({f"{INFO}/entry_points.txt": "[gui_scripts]\nquokka = erudition:main\n"}, "the wheel has gui_scripts programs (quokka)"),
+    ({f"erudition_mcp-{PIN}.data/scripts/erudition": ""}, f"the wheel has a .data folder (erudition_mcp-{PIN}.data/scripts/erudition)"),
+    ({f"{INFO}/entry_points.txt": "erudition = x"}, "the wheel can't be read (File contains no section headers."),
+], ids=["ours", "a capital letter", "a program with a window", "a data folder", "no entry points that can be read"])
+def test_a_wheel_that_could_not_be_compared_is_named_before_an_install(more, why):
+    found = upgrade.odd(made_wheel(PIN, more=more))
+    assert found == why or (found or "").startswith(why or "none")
+
+
+def test_what_is_no_wheel_is_named_too():
+    assert (upgrade.odd(b"<html>") or "").startswith("the wheel can't be read (")
+
+
+def test_the_pythons_a_wheel_runs_on_are_its_own_words():
+    said = f"Metadata-Version: 2.1\nName: erudition-mcp\nVersion: {PIN}\nRequires-Python: >=3.11\n\nRequires-Python: >=2\n"
+    assert upgrade.python_wanted(made_wheel(PIN, more={f"{INFO}/METADATA": said})) == ">=3.11"
+    assert upgrade.python_wanted(made_wheel(PIN)) is None
+
+
 def test_a_wheel_with_a_data_folder_is_like_no_install(tmp_path):
     """uv takes such a file elsewhere, where nobody would compare it."""
     data = f"erudition_mcp-{PIN}.data/scripts/erudition"
@@ -893,7 +933,7 @@ def test_an_install_that_cannot_run_is_rolled_back(world, capsys, monkeypatch, t
     before = _tree(world["tools"], world["bin"])
     if target == "_run":
         real = upgrade._run
-        monkeypatch.setattr(upgrade, "_run", lambda argv, timeout, env=None: (
+        monkeypatch.setattr(upgrade, "_run", lambda argv, timeout, env=None, cwd=None: (
             _raise(error)() if argv[1:3] == ["tool", "install"] else real(argv, timeout, env)))
     else:
         monkeypatch.setattr(upgrade.shutil, "copy2", _raise(error))
@@ -988,7 +1028,7 @@ def test_after_the_install_doctor_and_cleanup_failures_are_reported(world, capsy
                                                                      code):
     """Each doctor run is faked; the third case also fails deleting `.prev` after a good install."""
     real = upgrade._run
-    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout, env=None: (
+    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout, env=None, cwd=None: (
         doctor(argv, timeout) if argv[1] == "doctor" else real(argv, timeout, env)))
     warning = []
     if code == 0:
@@ -1701,7 +1741,7 @@ def test_a_windows_upgrade_that_refuses_after_the_stop_starts_the_page_server_ag
     code, out = _upgrade(world, capsys, host=host)
 
     assert code == 1 and out[-1].startswith("❌ upgrade: ")
-    assert started == [(world["bin"] / "erudition.exe", upgrade.Page(world["vault"].resolve(), None))]
+    assert started == [([str(world["bin"] / "erudition.exe")], upgrade.Page(world["vault"].resolve(), None))]
 
 
 def test_a_stopped_servers_launcher_that_ends_a_moment_later_is_no_reason_to_refuse(world, capsys):
@@ -1742,7 +1782,7 @@ def test_a_page_server_is_started_again_only_for_the_account_it_ran_for(world, c
     code, out = _upgrade(world, capsys, host=host)
 
     config = world["home"] / ".claude-work" / ".claude" if account == "acme" else None
-    assert started == ([(world["bin"] / "erudition", upgrade.Page(world["vault"].resolve(), config))] if starts else [])
+    assert started == ([([str(world["bin"] / "erudition")], upgrade.Page(world["vault"].resolve(), config))] if starts else [])
     assert any("the page's server was stopped and stays so" in line for line in out) is not starts
     assert code == 0
 
@@ -1766,12 +1806,12 @@ def test_the_page_server_is_started_from_the_shim_as_its_account(world, monkeypa
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/own")
     shim = world["bin"] / "erudition"
 
-    assert upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) is None
+    assert upgrade.start_page([str(shim)], upgrade.Page(world["vault"], folder)) is None
     monkeypatch.setenv("SHIM_EXIT", "3")
-    assert upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) == (
+    assert upgrade.start_page([str(shim)], upgrade.Page(world["vault"], folder)) == (
         "the page's server didn't start again (only this line is told)")
     shim.unlink()
-    assert (upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) or "").startswith(
+    assert (upgrade.start_page([str(shim)], upgrade.Page(world["vault"], folder)) or "").startswith(
         "the page's server didn't start again ([Errno 2]")
 
     said = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
@@ -1793,7 +1833,7 @@ def test_the_child_starts_the_page_server_whatever_came_of_the_install(world, mo
         _child_paths(world), PIN, _fetched(world), INSTALLED, _uv(), [300], alive=lambda pid: False, sleep=lambda s: None, page=asked, start=start,
         processes=lambda: _win_tree(world, others=True) if case == "gave up" else [])
 
-    assert started == [(world["bin"] / ("erudition.exe" if sys.platform == "win32" else "erudition"), asked, int(case != "gave up"))]
+    assert started == [([str(world["bin"] / ("erudition.exe" if sys.platform == "win32" else "erudition"))], asked, int(case != "gave up"))]
     assert _log_lines(world)[-1].endswith("; the page's server didn't start again (boom)")
 
 

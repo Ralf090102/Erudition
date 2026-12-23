@@ -1,0 +1,596 @@
+"""Each version of Erudition in a folder of its own, and which one is in use.
+
+    ~/.local/share/erudition/    (%LOCALAPPDATA%\\erudition\\ on Windows)
+        versions/0.23.0/         a relocatable virtual environment
+        versions/.new-0.23.0-…   one that isn't finished, `.old-…` one on its way out
+        current                  the version in use and a line break
+        state.json               what the last upgrade came to (`State`)
+        upgrade.lock             held by the upgrade that runs
+
+A folder whose name is a version is whole and checked, always: it is made
+under a `.new-` name, its files are compared with the judged wheel, the
+program in it is tried (`check`), and only then is it renamed. It leaves the
+same way, renamed to `.old-` and then deleted, so a run that is killed leaves
+nothing that looks like a version. The launcher (`erudition.launcher`) runs
+what `current` names and never looks at the other two names.
+
+An upgrade changes `current` and nothing else that a session uses, so nothing
+has to be closed: a session keeps the folder it was started from until it
+ends. That is why a folder is deleted only once no process runs from it.
+
+`erudition upgrade` puts the steps together (`erudition/upgrade.py`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, get_args
+
+from erudition.launcher.windows import named, rank, read
+
+if TYPE_CHECKING:
+    from erudition.pins import Wheel
+
+Result = Literal["installing", "installed", "failed", "back"]
+Check = Literal["published", "install", "files", "version", "server", "doctor"]
+WORDS: dict[Check, str] = {
+    "published": "PyPI doesn't prove who published it",
+    "install": "it couldn't be installed",
+    "files": "what uv installed isn't what was judged",
+    "version": "its --version doesn't say it",
+    "server": "its MCP server doesn't answer",
+    "doctor": "its doctor fails what the version before didn't",
+}
+WINDOWS = sys.platform == "win32"
+PYTHON, PROGRAM = ("Scripts/python.exe", "Scripts/erudition.exe") if WINDOWS else ("bin/python", "bin/erudition")
+NEW, OLD = ".new-", ".old-"
+CHECK_SECONDS = 120.0
+LOCK_SECONDS = 10.0
+REPLACE_TRIES, REPLACE_PAUSE = 200, 0.002
+# platform: on Windows a virus scanner or an editor holds a file for a moment, and it can't be renamed or deleted meanwhile.
+HELD_SECONDS = 2.0 if WINDOWS else 0.0
+KEPT_BEFORE = 2
+
+
+class Failed(Exception):
+    """A version that isn't taken into use: the `check` it failed and why."""
+
+    def __init__(self, check: Check, why: str) -> None:
+        super().__init__(why)
+        self.check = check
+
+
+class Busy(Exception):
+    """Another upgrade holds the lock."""
+
+
+@dataclass(frozen=True)
+class State:
+    """What `state.json` says: how the last upgrade `result`ed, `was` (its
+    `from`) the version in use before it and `to` the one it was for, the
+    `check` that failed, `previous` the version to go back to, `held` the one
+    this machine went back from. `installing` with nobody holding the lock is
+    a run that was cut short, as is `failed` without a `check`."""
+
+    result: Result
+    was: str | None
+    to: str
+    check: Check | None = None
+    previous: str | None = None
+    held: str | None = None
+    at: str = field(default_factory=lambda: State.now())
+
+    @staticmethod
+    def now() -> str:
+        return datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def text(self) -> str:
+        return json.dumps({"result": self.result, "from": self.was, "to": self.to, "check": self.check, "at": self.at,
+                           "previous": self.previous, "held": self.held}) + "\n"
+
+    @classmethod
+    def of(cls, data: bytes | None) -> State | None:
+        """None for a file that isn't there or says anything else: its values are shown on a page."""
+        try:
+            said = json.loads(data or b"")
+            state = cls(said["result"], said["from"], said["to"], said["check"], said["previous"], said["held"], said["at"])
+            datetime.fromisoformat(state.at)
+            good = (state.result in get_args(Result) and state.check in (None, *get_args(Check)) and rank(state.to)
+                    and all(one is None or rank(one) for one in (state.was, state.previous, state.held)))
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return None
+        return state if good else None
+
+
+def home_folder() -> Path:
+    """Where the versions of this machine are. `ERUDITION_HOME` moves it for
+    tests; the launcher never reads it, since its folder is written into it."""
+    if os.path.isabs(moved := os.environ.get("ERUDITION_HOME", "")):
+        return Path(moved)
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "erudition"
+    return Path.home() / ".local" / "share" / "erudition"
+
+
+def home_of(prefix: Path) -> Path | None:
+    """The folder of the versions that the program with this `sys.prefix`
+    runs from, None for any other install."""
+    return prefix.parent.parent if prefix.parent.name == "versions" and rank(prefix.name) else None
+
+
+def command(folder: Path) -> list[str]:
+    """How the version in `folder` is started without the launcher. By the
+    path of its program where `ps` has to tell which version runs."""
+    return [str(folder / PYTHON), "-P", *(["-m", "erudition"] if WINDOWS else [str(folder / PROGRAM)])]
+
+
+def put(path: Path, data: bytes, mode: int = 0o644) -> None:
+    """Replace the file at `path` in one step: `current`, `state.json` and
+    the launcher have no other writer than this."""
+    temp = path.with_name(f".{path.name}-{secrets.token_hex(4)}.new")
+    try:
+        with open(temp, "xb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        temp.chmod(mode)
+        for left in reversed(range(REPLACE_TRIES)):
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                # platform: Windows refuses to replace a file that a reader has open; elsewhere it is no use to try again.
+                if not left or not WINDOWS:
+                    raise
+                time.sleep(REPLACE_PAUSE)
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
+
+
+def is_link(path: Path) -> bool:
+    """A link, or on Windows a junction."""
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return False
+    # platform: a junction is a folder to Windows' own tests, told apart by the tag of a mount point.
+    return stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0) == 0xA0000003
+
+
+def _patiently(do: Callable[[], object]) -> None:
+    until = time.monotonic() + HELD_SECONDS
+    while True:
+        try:
+            do()
+            return
+        except OSError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.05)
+
+
+class Versions:
+    """The versions under `home`. `step` is told each step that is done, so
+    that a test can end the process there. `problems`: what couldn't be
+    written or deleted and stops no upgrade."""
+
+    def __init__(self, home: Path, step: Callable[[str], None] = lambda name: None) -> None:
+        self.home, self.folders, self.step = home, home / "versions", step
+        self.problems: list[str] = []
+
+    def folder(self, version: str) -> Path:
+        return self.folders / version
+
+    def is_whole(self, version: str) -> bool:
+        return all((self.folder(version) / name).is_file() for name in (PYTHON, PROGRAM))
+
+    def names(self) -> list[str]:
+        """The versions that are there, the oldest first."""
+        try:
+            names = os.listdir(self.folders)
+        except OSError:
+            return []
+        return sorted((name for name in names if rank(name) and self.is_whole(name)), key=rank)
+
+    def current(self) -> str | None:
+        """The version in use, None when `current` can't be used: the
+        launcher then runs the newest."""
+        version = named(str(self.home))
+        return version if version is not None and self.is_whole(version) else None
+
+    def switch(self, version: str) -> None:
+        put(self.home / "current", f"{version}\n".encode("ascii"))
+
+    def state(self) -> State | None:
+        return State.of(read(str(self.home / "state.json")))
+
+    def tell(self, state: State) -> None:
+        try:
+            put(self.home / "state.json", state.text().encode())
+        except OSError as exc:
+            self.problems.append(f"couldn't write {self.home / 'state.json'} ({exc})")
+
+    @contextlib.contextmanager
+    def locked(self, wait: float | None = None) -> Iterator[None]:
+        """Hold the lock that lets one upgrade run at a time; the system lets
+        go of it when the process ends in whatever way. Raises Busy after
+        `wait` seconds, else after LOCK_SECONDS."""
+        self.folders.mkdir(parents=True, exist_ok=True)
+        until = time.monotonic() + (LOCK_SECONDS if wait is None else wait)
+        fd = os.open(self.home / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            while not _lock(fd):
+                if time.monotonic() >= until:
+                    raise Busy
+                time.sleep(0.05)
+            yield
+        finally:
+            os.close(fd)
+
+    def is_busy(self) -> bool:
+        """Whether an upgrade runs now."""
+        try:
+            fd = os.open(self.home / "upgrade.lock", os.O_RDWR)
+        except FileNotFoundError:
+            return False
+        try:
+            return not _lock(fd)
+        finally:
+            os.close(fd)
+
+    def take(self, wheel: Wheel, uv: str, old: Sequence[str], vault: Path | None, accounts: Sequence[str]) -> None:
+        """Have `wheel.version` in its folder, compared with the wheel and
+        checked. One that is there already is compared and checked again.
+        `old` starts the version in use. Raises Failed, and then nothing of a
+        new folder is left."""
+        version, folder = wheel.version, self.folder(wheel.version)
+        new = self.folders / f"{NEW}{version}-{secrets.token_hex(4)}"
+        holder = new.with_name(f"{new.name}.wheel")
+        try:
+            data = self._judged(wheel, holder)
+            if not self._stays(version, data):
+                self._install(uv, version, data, holder / wheel.name, new)
+                check(version, command(new), old, vault, accounts, self.home)
+                self.step("checked")
+                _patiently(lambda: os.rename(new, folder))
+                self.step("renamed")
+            else:
+                check(version, command(folder), old, vault, accounts, self.home)
+        except OSError as exc:
+            raise Failed("install", str(exc)) from exc
+        finally:
+            for left in (new, holder):
+                if os.path.lexists(left):
+                    self._delete(left)
+
+    def _judged(self, wheel: Wheel, holder: Path) -> bytes:
+        """The judged wheel's bytes, which lie under its name in `holder`."""
+        from erudition import pins, upgrade
+
+        holder.mkdir()
+        try:
+            data = pins.fetch(wheel, holder).read_bytes()
+        except pins.Unproven as why:
+            raise Failed("install", str(why)) from why
+        if odd := upgrade.odd(data):
+            raise Failed("files", odd)
+        self.step("fetched")
+        return data
+
+    def _stays(self, version: str, data: bytes) -> bool:
+        """Whether the version's folder is there and an install of this
+        wheel. Any other in its place is taken away."""
+        from erudition import upgrade
+
+        folder = self.folder(version)
+        if not os.path.lexists(folder):
+            return False
+        if is_link(folder):
+            raise Failed("files", _no_folder(folder))
+        why = upgrade.unlike(data, _info(folder, version), by_path=True) if self.is_whole(version) else "it isn't whole"
+        if why is None:
+            return True
+        if self.is_in_use(version) or not self._set_aside(version):
+            raise Failed("files", f"{folder}: {why}; close the sessions that run from it and try again")
+        return False
+
+    def _install(self, uv: str, version: str, data: bytes, wheel: Path, new: Path) -> None:
+        """Make the folder `new` with uv and compare it with the wheel. Given
+        by its path, the wheel is what uv takes: no index is asked for this
+        package, and the path is a new one, so uv's cache knows nothing of it."""
+        from erudition import upgrade
+
+        # platform: uv takes the first Python it finds, and macOS' own 3.9 often is that; the wheel would then be refused.
+        wanted = None if "UV_PYTHON" in os.environ else upgrade.python_wanted(data)
+        asked = ["--python", wanted] if wanted else []
+        self._uv([uv, "venv", "--relocatable", "--no-project", "--no-config", *asked, str(new)])
+        self.step("venv")
+        self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
+                  "--python", str(new / PYTHON), str(wheel)])
+        self.step("installed")
+        if why := upgrade.unlike(data, _info(new, version), by_path=True):
+            raise Failed("files", why)
+        self.step("compared")
+
+    def _uv(self, argv: list[str]) -> None:
+        from erudition import upgrade
+
+        if why := upgrade.uv_failure(argv, self.home):
+            raise Failed("install", why)
+
+    def sweep(self, place: Path) -> None:
+        """Delete what runs that were cut short left here and beside the
+        launcher at `place`. An `.old-` folder that a session still runs from
+        gets its name back."""
+        for path in sorted(self.folders.iterdir()):
+            version = path.name.removeprefix(OLD).rpartition("-")[0] if path.name.startswith(OLD) else ""
+            if rank(version) and not is_link(path) and self.is_in_use(version, path):
+                if not os.path.lexists(self.folder(version)):
+                    self._rename(path, self.folder(version))
+            elif path.name.startswith((OLD, NEW)):
+                self._delete(path)
+        for file in (self.home / "current", self.home / "state.json", place):
+            for path in file.parent.glob(f".{file.name}-????????.new"):
+                with contextlib.suppress(OSError):
+                    path.unlink()
+
+    def prune(self, *keep: str | None) -> None:
+        """Delete the versions older than the one in use but for the two
+        before it, those in `keep` and any that something runs from."""
+        current = self.current()
+        older = [name for name in self.names() if current is not None and rank(name) < rank(current)]
+        for version in older[:-KEPT_BEFORE]:
+            if version not in keep and not self.is_in_use(version):
+                self._set_aside(version)
+
+    def _set_aside(self, version: str) -> bool:
+        """Take a version's folder away, unless something runs from it. It is
+        renamed first, since one whose delete is cut short looks whole."""
+        folder, old = self.folder(version), self.folders / f"{OLD}{version}-{secrets.token_hex(4)}"
+        if is_link(folder):
+            self.problems.append(_no_folder(folder))
+            return False
+        if not self._rename(folder, old):
+            return False
+        self.step("set aside")
+        if self.is_in_use(version, old):
+            self._rename(old, folder)
+            return False
+        self._delete(old)
+        return True
+
+    def _rename(self, path: Path, to: Path) -> bool:
+        try:
+            _patiently(lambda: os.rename(path, to))
+        except OSError as exc:
+            self.problems.append(f"couldn't rename {path} to {to.name} ({exc}); the next upgrade tries again")
+            return False
+        return True
+
+    def _delete(self, folder: Path) -> None:
+        if is_link(folder):
+            self.problems.append(_no_folder(folder))
+            return
+        try:
+            _patiently(lambda: shutil.rmtree(folder))
+        except OSError as exc:
+            self.problems.append(f"couldn't delete {folder} ({exc}); the next upgrade tries again")
+
+    def is_in_use(self, version: str, folder: Path | None = None) -> bool:
+        """Whether something runs from the version, whose folder is `folder`
+        now; also when that can't be told."""
+        folder = folder or self.folder(version)
+        if WINDOWS:
+            from erudition.upgrade import held_by_a_process
+
+            return held_by_a_process(folder)
+        commands = _commands()
+        return commands is None or _is_named(commands, self.folders, version)
+
+    def put_launcher(self, place: Path) -> None:
+        """Have the launcher at `place`, the `erudition` on the PATH. One that
+        is right already isn't touched, and one that can't be replaced stays:
+        an older launcher runs any version."""
+        from erudition import launcher
+
+        try:
+            there = place.read_bytes()
+        except OSError:
+            there = b""
+        wanted = self._launcher(launcher.python_of(there))
+        if there == wanted:
+            return
+        try:
+            put(place, wanted, 0o755)
+        except OSError as exc:
+            self.problems.append(f"couldn't write the launcher {place} ({exc})")
+
+    def _launcher(self, python: Path | None) -> bytes:
+        """The launcher's bytes. On Windows it names a Python: the one it
+        named so far, `python`, while that is there, else the version's."""
+        from erudition import launcher
+
+        if not WINDOWS:
+            return launcher.for_posix(self.home)
+        if python is None or not python.is_file():
+            from erudition.upgrade import base_interpreter
+
+            python = Path(base_interpreter(self.folder(self.current() or "")))
+        return launcher.for_windows(self.home, python)
+
+
+def _no_folder(link: Path) -> str:
+    return f"{link} is a link and no folder of Erudition's; delete the link"
+
+
+def _info(folder: Path, version: str) -> Path:
+    from erudition.upgrade import DIST, dist_infos
+
+    name = f"{DIST}-{version}.dist-info"
+    return next((info for info in dist_infos(folder) if info.name == name), folder / name)
+
+
+def _lock(fd: int) -> bool:
+    """Take the lock on an open file if it is free."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _commands() -> str | None:
+    """The command line of every process, None when it can't be told.
+    `lsof` would miss the page's server, which holds no file of its version."""
+    from erudition import upgrade
+
+    ps = next((path for path in ("/bin/ps", "/usr/bin/ps") if os.path.isfile(path)), None)
+    if ps is None:
+        return None
+    try:
+        listed = upgrade._run([ps, "-axww", "-o", "pid=,command="], 30)
+    except (OSError, ValueError, upgrade.subprocess.SubprocessError):
+        return None
+    return listed.stdout if listed.returncode == 0 and listed.stdout.strip() else None
+
+
+def _is_named(commands: str, folders: Path, version: str) -> bool:
+    """Whether a command line names a path in the version's folder, by any
+    way that leads there; also when that can't be told, for a path that
+    doesn't start at the root and for a folder whose name `ps` changes."""
+    if f"{os.path.realpath(folders)}/{version}/" in commands:
+        return True
+    # platform: without a UTF-8 locale `ps` writes ü as \M-C\M-< on macOS and as ?? on Linux, and a backslash as two.
+    changed = re.search(r"[^ -~]|\\", str(folders)) is not None
+    for line in commands.splitlines():
+        for found in re.finditer(rf"/{re.escape(folders.name)}(?=/{re.escape(version)}/)", line, re.IGNORECASE):
+            paths = [line[start.start():found.end()] for start in re.finditer(r"(?<!\S)/", line[:found.end()])]
+            there = [path for path in paths if os.path.isdir(path)]
+            if any(os.path.samefile(path, folders) for path in there) or not paths or (changed and not there):
+                return True
+    return False
+
+
+def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], folder: Path) -> None:
+    """Try the version that `new` starts, in `folder` and not where the
+    person stands. Raises Failed for the first of: `--version` says it, its
+    MCP server lists its tools, its doctor fails nothing, for each account
+    here, that the `old` version's doesn't fail too."""
+    until = time.monotonic() + CHECK_SECONDS
+
+    def left(what: Check) -> float:
+        if (seconds := until - time.monotonic()) <= 0:
+            raise Failed(what, f"the check took more than {CHECK_SECONDS:.0f} s")
+        return seconds
+
+    said, why = _ask([*new, "--version"], left("version"), folder)
+    if said.strip() != f"erudition {version}":
+        raise Failed("version", said.strip() or why)
+    if problem := _ask_server(new, vault, left("server"), folder):
+        raise Failed("server", problem)
+    _compare_doctors(new, old, vault, accounts, lambda: left("doctor"), folder)
+
+
+def _ask(argv: Sequence[str], seconds: float, folder: Path) -> tuple[str, str]:
+    """What a program prints, and a line on why that may be nothing."""
+    from erudition import upgrade
+
+    try:
+        done = upgrade._run(list(argv), seconds, cwd=folder)
+    except upgrade.subprocess.TimeoutExpired:
+        return "", f"no answer in {seconds:.0f} s"
+    except OSError as exc:
+        return "", str(exc)
+    return done.stdout, upgrade._last_line(done.stderr) or f"exit {done.returncode}"
+
+
+def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
+    """Why the MCP server doesn't answer `initialize` and list its tools, else
+    None. Without a vault it gets an empty one: it doesn't start without."""
+    import anyio
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def tools(vault: str, errors: Any) -> int:
+        server = StdioServerParameters(command=new[0], args=list(new[1:]), env=os.environ | {"ERUDITION_VAULT_PATH": vault}, cwd=folder)
+        with anyio.fail_after(seconds):
+            async with stdio_client(server, errlog=errors) as (reads, writes), ClientSession(reads, writes) as session:
+                await session.initialize()
+                return len((await session.list_tools()).tools)
+
+    with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors:
+        try:
+            return None if anyio.run(tools, str(vault or empty), errors) else "it lists no tools"
+        except TimeoutError:
+            return f"no answer in {seconds:.0f} s"
+        except Exception as exc:  # noqa: BLE001
+            errors.seek(0)
+            lines = errors.read().strip().splitlines()
+            return lines[-1] if lines else f"{type(exc).__name__}: {exc}"
+
+
+def _compare_doctors(
+    new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], left: Callable[[], float], folder: Path,
+) -> None:
+    """The version in use is asked only when the new one fails something, and
+    then for each account: a doctor's run leaves its result for the page's
+    Health, which so is that of the version in use whenever the new one isn't
+    taken. When it is taken, the new one's results are left there."""
+
+    def ask(program: Sequence[str]) -> dict[str | None, tuple[str, str]]:
+        on_vault = ["--vault", str(vault)] if vault else []
+        return {account: _ask([*program, "doctor", "--json", *(["--scope", account] if account else []), *on_vault], left(), folder)
+                for account in (None, *accounts)}
+
+    said = ask(new)
+    found = {account: _failing(out) for account, (out, _) in said.items()}
+    if not any(one is None or one for one in found.values()):
+        return
+    before = {account: _failing(out) for account, (out, _) in ask(old).items()}
+    for account, failing in found.items():
+        name, known = f"doctor --scope {account}" if account else "doctor", before[account]
+        if failing is None:
+            raise Failed("doctor", f"{name} gives no result: {said[account][1]}")
+        if known is not None and (more := [text for key, text in failing.items() if key not in known]):
+            raise Failed("doctor", f"{name}: {'; '.join(more)}")
+    for account, (out, _) in said.items():
+        _keep_result(vault, account, out)
+
+
+def _failing(said: str) -> dict[tuple[str, str | None], str] | None:
+    """What a doctor's document says is broken, but for the line on the
+    version; None when it is no such document."""
+    try:
+        return {(one["id"], one["subject"]): f"{one['id']}: {one['detail']}"
+                for one in json.loads(said)["checks"] if one["status"] == "fail" and one["id"] != "version"}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def _keep_result(vault: Path | None, account: str | None, said: str) -> None:
+    from erudition import doctor
+
+    if vault is not None and (name := doctor.cache_account(vault, account)) is not None:
+        with contextlib.suppress(OSError):
+            doctor.write_cache(vault, name, json.loads(said))

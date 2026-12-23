@@ -19,11 +19,14 @@ import subprocess
 import sys
 import time
 import venv
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from erudition import launcher
+from erudition.versions import Versions
 
 WINDOWS = sys.platform == "win32"
 posix_only = pytest.mark.skipif(WINDOWS, reason="the launcher of macOS and Linux")
@@ -275,6 +278,24 @@ def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken
     assert (done.returncode, told(done)["version"], told(done)["argv"]) == (2, "0.22.10", ["read", "2", "x"])
     [line, _] = done.stderr.decode().splitlines()
     assert line == f"erudition: {current} names no installed version; running 0.22.10"
+
+
+STARTS, SWITCHES = 500, 100
+
+
+@pytest.mark.timeout(600)
+def test_no_start_fails_while_current_is_changed(tmp_path):
+    """Each start reads `current` anew; the writer is the one an upgrade uses."""
+    machine = Machine(tmp_path, "windows" if WINDOWS else "posix", "0.22.0", "0.23.0")
+    there = Versions(machine.home)
+    with ThreadPoolExecutor(4) as pool:
+        running = [pool.submit(machine.run, "--version") for _ in range(STARTS)]
+        for turn in range(SWITCHES):
+            while sum(one.done() for one in running) < turn * STARTS // SWITCHES:
+                time.sleep(0.001)
+            there.switch(("0.22.0", "0.23.0")[turn % 2])
+    said = Counter((done.returncode, done.stdout.strip(), done.stderr) for done in (one.result() for one in running))
+    assert set(said) == {(0, b"erudition 0.22.0", b""), (0, b"erudition 0.23.0", b"")} and min(said.values()) >= STARTS // 10, said
 
 
 GUARD = [("hook", "git-guard", "--scope", "acme"), ("hook", "git-guard", "--scope=acme"), ("hook", "--scope", "acme", "git-guard")]

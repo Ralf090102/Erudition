@@ -63,6 +63,11 @@ other running processes are counted, and runs again after the install, whether
 that worked or not, for the account it ran for. On Windows the child starts
 it, told so by `--page-vault` and `--page-config`.
 
+All of that is for an install by `uv tool install`. One whose versions have
+folders of their own (`versions.py`) is upgraded by `_upgrade_beside`: the new
+version is installed and checked beside the one in use, and nothing has to be
+closed, on Windows either.
+
 Never writes the pin, the manifest, the lock or an account's settings: a
 hook that is new in the version reaches those through `erudition bootstrap`.
 Both doctors say so where they run; the background result says it (`NEXT`),
@@ -79,20 +84,22 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import tomllib
 import zipfile
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from erudition.pins import Pin, Wheel
+    from erudition.versions import State, Versions
 
 PACKAGE = "erudition-mcp"
 DIST = "erudition_mcp"
@@ -190,10 +197,12 @@ def dist_infos(folder: Path) -> list[Path]:
     return [path for layout in layouts for path in folder.glob(f"{layout}/{DIST}-*.dist-info")]
 
 
-def _run(argv: list[str], timeout: int, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    argv: list[str], timeout: float, env: dict[str, str] | None = None, cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-        timeout=timeout, env=env,
+        timeout=timeout, env=env, cwd=cwd,
     )
 
 
@@ -206,16 +215,16 @@ class Page:
     config_dir: Path | None
 
 
-def start_page(shim: Path, page: Page) -> str | None:
-    """Have the installed `erudition` start the vault's page server in the
-    background; why it didn't, else None. The login link it prints is never
-    shown, and nobody can use it after a minute."""
+def start_page(program: Sequence[str], page: Page) -> str | None:
+    """Have the installed `erudition`, started by `program`, start the vault's
+    page server in the background; why it didn't, else None. The login link it
+    prints is never shown, and nobody can use it after a minute."""
     env = {name: value for name, value in os.environ.items() if name != "T3CODE_THREAD_ID"}
     env["ERUDITION_VAULT_PATH"] = str(page.vault)
     if page.config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = str(page.config_dir)
     try:
-        result = _run([str(shim), "ui", "--link"], PAGE_START_TIMEOUT, env)
+        result = _run([*program, "ui", "--link"], PAGE_START_TIMEOUT, env)
     except (OSError, subprocess.SubprocessError) as exc:
         why = str(exc)
     else:
@@ -231,24 +240,80 @@ def uv_env() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if not name.upper().startswith("UV_") or name.upper() in UV_VARIABLES}
 
 
-def unlike(wheel: bytes, info: Path) -> str | None:
+def uv_failure(argv: list[str], cwd: Path | None = None) -> str | None:
+    """Run uv; why it failed, else None."""
+    try:
+        result = _run(argv, INSTALL_TIMEOUT, uv_env(), cwd)
+    except subprocess.TimeoutExpired:
+        return f"uv timed out after {INSTALL_TIMEOUT} s"
+    except OSError as exc:
+        return f"uv didn't start: {exc}"
+    if result.returncode == 0:
+        return None
+    if unknown := re.search(r"unexpected argument '(--[a-z-]+)'", result.stderr):
+        return f"this uv doesn't know {unknown[1]}; update uv"
+    return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
+
+
+def _held(wheel: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(wheel)) as packed:
+        return {name: packed.read(name) for name in packed.namelist() if not name.endswith("/")}
+
+
+def _in_info(held: dict[str, bytes], name: str) -> str:
+    """A file of the wheel's dist-info folder, empty when it has none."""
+    return next((data for path, data in held.items() if path.endswith(f".dist-info/{name}") and path.count("/") == 1), b"").decode()
+
+
+def _entry_points(held: dict[str, bytes]) -> configparser.ConfigParser:
+    parsed = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+    parsed.optionxform = str  # type: ignore[assignment,method-assign]
+    parsed.read_string(_in_info(held, "entry_points.txt"))
+    return parsed
+
+
+def odd(wheel: bytes) -> str | None:
+    """What this wheel has that `unlike` can't compare once it is installed,
+    else None. This project makes no such wheel."""
+    try:
+        held = _held(wheel)
+        programs = _entry_points(held)
+    except (zipfile.BadZipFile, configparser.Error, ValueError) as exc:
+        return f"the wheel can't be read ({exc})"
+    if data := next((name for name in held if name.split("/")[0].endswith(".data")), None):
+        return f"the wheel has a .data folder ({data})"
+    if programs.has_section("gui_scripts"):
+        return f"the wheel has gui_scripts programs ({', '.join(programs['gui_scripts'])})"
+    named = programs["console_scripts"] if programs.has_section("console_scripts") else ()
+    capital = next((name for name in named if name != name.lower()), None)
+    return f"the wheel has a program with a capital letter in its name ({capital})" if capital else None
+
+
+def python_wanted(wheel: bytes) -> str | None:
+    """The Pythons that this wheel runs on, such as `>=3.11`, None when it doesn't say."""
+    from email.parser import HeaderParser
+
+    return HeaderParser().parsestr(_in_info(_held(wheel), "METADATA"))["Requires-Python"]
+
+
+def unlike(wheel: bytes, info: Path, by_path: bool = False) -> str | None:
     """Why the install with the dist-info folder `info` isn't this `wheel`,
     else None. Each file of the wheel is there byte for byte; one that has a
     `.data` folder, which uv empties, is therefore never like its install.
-    And the install's RECORD names no more than those, uv's own (`UV_ADDS`)
-    and the program of each entry point. A late uv names every file there that
-    it put anywhere; those up to 0.10 leave out one that the wheel's own RECORD
-    left out."""
-    with zipfile.ZipFile(io.BytesIO(wheel)) as packed:
-        held = {name: packed.read(name) for name in packed.namelist() if not name.endswith("/")}
-    added, record = {f"{info.name}/{name}" for name in UV_ADDS}, f"{info.name}/RECORD"
+    And neither the install's RECORD nor the wheel's own folders hold more than
+    those, uv's own (`UV_ADDS`, and `direct_url.json` for a wheel given `by_path`),
+    the program of each entry point and what Python compiled. A late uv names
+    every file there that it put anywhere; those up to 0.10 leave out one that
+    the wheel's own RECORD left out."""
+    held, site = _held(wheel), info.parent
+    added, record = {f"{info.name}/{name}" for name in (*UV_ADDS, *(["direct_url.json"] if by_path else []))}, f"{info.name}/RECORD"
     try:
         named = {row[0] for row in csv.reader(io.StringIO((info / "RECORD").read_text(encoding="utf-8"))) if row}
     except (OSError, ValueError, csv.Error):
         return f"{record} can't be read"
     for name in (name for name in held if name not in added):
         try:
-            same = (info.parent / name).read_bytes() == held[name]
+            same = (site / name).read_bytes() == held[name]
         except FileNotFoundError:
             return f"{name} is missing"
         except OSError:
@@ -257,11 +322,13 @@ def unlike(wheel: bytes, info: Path) -> str | None:
             return f"{name} differs"
         if name not in named:
             return f"{record} doesn't name {name}"
-    entry_points = configparser.ConfigParser(delimiters=("=",), interpolation=None)
-    entry_points.read_string(held.get(f"{info.name}/entry_points.txt", b"").decode())
-    for program in entry_points["console_scripts"] if "console_scripts" in entry_points else ():
+    programs = _entry_points(held)
+    for program in programs["console_scripts"] if programs.has_section("console_scripts") else ():
         added |= {f"../../../bin/{program}", f"../../Scripts/{program}.exe"}
-    return next((f"{name} isn't in it" for name in sorted(named - held.keys() - added)), None)
+    there = {path.relative_to(site).as_posix() for top in {name.split("/")[0] for name in held} for path in (site / top).rglob("*")
+             if path.is_symlink() or not path.is_dir()}
+    compiled = {name for name in there if name.endswith(".pyc") and name.split("/")[-2] == "__pycache__"}
+    return next((f"{name} isn't in it" for name in sorted((named | there - compiled) - held.keys() - added)), None)
 
 
 def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None:
@@ -274,18 +341,10 @@ def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None
         return f"couldn't read {path} ({exc})"
     if hashlib.sha256(wheel).hexdigest() != sha256:
         return f"{path.name} isn't the file PyPI names (its SHA-256 differs)"
-    try:
-        result = _run([uv, "tool", "install", "--force", "--no-config", "--default-index", PYPI_INDEX,
-                       "--find-links", str(paths.wheels), "--exclude-newer-package", f"{PACKAGE}=1970-01-01T00:00:00Z",
-                       "--refresh-package", PACKAGE, f"{PACKAGE}=={version}"], INSTALL_TIMEOUT, uv_env())
-    except subprocess.TimeoutExpired:
-        return f"uv timed out after {INSTALL_TIMEOUT} s"
-    except OSError as exc:
-        return f"uv didn't start: {exc}"
-    if result.returncode != 0:
-        if "unexpected argument" in result.stderr:
-            return "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"
-        return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
+    if failed := uv_failure([uv, "tool", "install", "--force", "--no-config", "--default-index", PYPI_INDEX,
+                             "--find-links", str(paths.wheels), "--exclude-newer-package", f"{PACKAGE}=1970-01-01T00:00:00Z",
+                             "--refresh-package", PACKAGE, f"{PACKAGE}=={version}"]):
+        return failed
     if not (paths.folder / "uv-receipt.toml").is_file():
         return "uv wrote no uv-receipt.toml"
     info = next((info for info in dist_infos(paths.folder) if info.name == f"{DIST}-{version}.dist-info"), None)
@@ -394,7 +453,7 @@ def finish_in_background(
     clock: Callable[[], float] = time.monotonic,
     processes: Callable[[], list[Proc]] | None = None,
     page: Page | None = None,
-    start: Callable[[Path, Page], str | None] = start_page,
+    start: Callable[[Sequence[str], Page], str | None] = start_page,
 ) -> int:
     """The Windows child: wait until every pid in `wait_for` has exited (at
     most WAIT_SECONDS, then give up with nothing touched), check that no
@@ -425,7 +484,7 @@ def finish_in_background(
             outcome = install()
         finally:
             if page is not None:
-                problem = start(paths.shim(sys.platform == "win32"), page)
+                problem = start([str(paths.shim(sys.platform == "win32"))], page)
         return _log_result(paths, outcome.ok, "; ".join(filter(None, (outcome.text, outcome.warning, problem))))
     finally:
         _drop_wheel(paths, version, was, outcome)
@@ -633,7 +692,8 @@ class Host:
     base_python: Callable[[], str] = lambda: base_interpreter(Path(sys.prefix))
     in_use: Callable[[Path], bool] = held_by_a_process
     stop_page: Callable[[Path], dict[str, Any] | None] = stop_page
-    start_page: Callable[[Path, Page], str | None] = start_page
+    start_page: Callable[[Sequence[str], Page], str | None] = start_page
+    step: Callable[[str], None] = lambda name: None
 
 
 def _pin(vault: Path | None, strict: bool) -> Pin:
@@ -789,9 +849,9 @@ class _Stopped:
 
 
 @contextlib.contextmanager
-def _without_page_server(vault: Path | None, host: Host, shim: Path) -> Iterator[_Stopped]:
-    """`vault`'s page server is stopped, and one that ran starts again at the
-    end, whatever came of the upgrade."""
+def _without_page_server(vault: Path | None, host: Host, program: Sequence[str]) -> Iterator[_Stopped]:
+    """`vault`'s page server is stopped, and one that ran is started again at
+    the end by `program`, whatever came of the upgrade."""
     said = host.stop_page(vault) if vault is not None else None
     stopped = _Stopped()
     if vault is not None and said is not None:
@@ -802,7 +862,7 @@ def _without_page_server(vault: Path | None, host: Host, shim: Path) -> Iterator
     try:
         yield stopped
     finally:
-        if stopped.page is not None and not stopped.handed_over and (problem := host.start_page(shim, stopped.page)):
+        if stopped.page is not None and not stopped.handed_over and (problem := host.start_page(program, stopped.page)):
             print(f"⚠️ upgrade: {problem}")
 
 
@@ -869,9 +929,170 @@ def _run_doctors(shim: Path, vault: Path | None, as_json: bool) -> list[set[str]
     return results
 
 
+def _uv(host: Host) -> str:
+    """uv by its full path: Windows looks for a program in the current folder too."""
+    uv = host.which("uv")
+    if uv is None or not os.path.isabs(uv):
+        raise Refusal("uv not found; install it from https://docs.astral.sh/uv/")
+    return uv
+
+
+def _say_level(target: str, pin: Pin) -> None:
+    said = "matches the pin" if target == pin.version else f"as asked (the vault pins {pin.version or 'nothing'})"
+    print(f"✅ upgrade: {target} installed (pypi), {said}")
+
+
+def _is_above(args: argparse.Namespace, target: str, installed: str, source: str) -> bool:
+    """Whether the installed version is above the pin, which is said and is
+    no reason to install that one. One below that is asked for needs `--older`."""
+    from erudition.pins import older
+
+    if not older(target, installed) or args.older:
+        return False
+    if args.to is not None:
+        raise Refusal(f"{target} is below the installed {installed}; add --older to install it")
+    print(f"✅ upgrade: {installed} installed ({source}), above the pin {target}; to go back to that: erudition upgrade --to {target} --older")
+    return True
+
+
+@contextlib.contextmanager
+def _alone(versions: Versions) -> Iterator[None]:
+    from erudition.versions import Busy
+
+    try:
+        with versions.locked():
+            yield
+    except Busy:
+        raise Refusal("another erudition upgrade is running; try again once it has ended") from None
+    except OSError as exc:
+        raise Refusal(f"stopped ({exc}); run it again") from exc
+
+
+def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, vault: Path | None, pin: Pin, target: str) -> int:
+    """`upgrade` where each version has a folder of its own: the new one is
+    installed and checked beside the one in use, then `current` names it."""
+    from erudition.pins import older
+    from erudition.versions import WORDS, Failed, State, command
+
+    if args.to is None and pin.problem:
+        print(f"⚠️ upgrade: {pin.problem}")
+    if not args.check:
+        _mend(versions, host, vault)
+    elif _is_cut_short(versions.state()):
+        print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
+    was = versions.current() or host.prefix.name
+    if target == versions.current():
+        _say_level(target, pin)
+        return _say_problems(versions)
+    if _is_above(args, target, was, "pypi"):
+        return _say_problems(versions)
+    note = ", downgrading" if older(target, was) else ""
+    known = versions.state()
+    begun = State("installing", was, target, previous=known.previous if known else None, held=known.held if known else None)
+
+    def failed(why: Failed) -> int:
+        versions.tell(replace(begun, result="failed", check=why.check, at=State.now()))
+        print(f"❌ upgrade: {target} wasn't installed: {WORDS[why.check]} ({why}); {was} is still in use")
+        _say_problems(versions)
+        return 1
+
+    try:
+        wheel = judged(target)
+    except Refusal as why:
+        if args.check:
+            raise
+        with _alone(versions):
+            return failed(Failed("published", str(why)))
+    uv = _uv(host)
+    place = _launchers_place(uv, host)
+    if args.check:
+        print(f"↷ upgrade: would install {target} (installed {was}){note}")
+        return 0
+    with _alone(versions):
+        versions.step("locked")
+        if (now := versions.current()) == target:
+            _say_level(target, pin)
+            return 0
+        if now not in (was, None):
+            raise Refusal(f"another run has installed {now} meanwhile; run it again")
+        versions.sweep(place)
+        versions.step("swept")
+        versions.tell(begun)
+        versions.step("begun")
+        print(f"↷ upgrade: installing {target} beside {was}{note}", flush=True)
+        try:
+            versions.take(wheel, uv, command(versions.folder(was)), vault, _scoped_accounts(vault))
+            try:
+                versions.switch(target)
+            except OSError as exc:
+                raise Failed("install", str(exc)) from exc
+        except Failed as why:
+            return failed(why)
+        versions.step("switched")
+        _after_the_switch(versions, begun, place, host, vault)
+    print(f"✅ upgrade: {target} installed; a session that is open keeps {was} until it ends")
+    if pin.version is not None and older(target, pin.version):
+        print(f"⚠️ upgrade: the vault pins {pin.version}, so doctor's version check fails until the pin changes")
+    print(NEXT)
+    return _say_problems(versions)
+
+
+def _say_problems(versions: Versions) -> int:
+    for problem in versions.problems:
+        print(f"⚠️ upgrade: {problem}")
+    return 0
+
+
+def _is_cut_short(state: State | None) -> bool:
+    return state is not None and state.result == "installing"
+
+
+def _launchers_place(uv: str, host: Host) -> Path:
+    return ToolPaths(Path(), _uv_dir(uv, "--bin")).shim(host.platform == "win32")
+
+
+def _mend(versions: Versions, host: Host, vault: Path | None) -> None:
+    """Finish a run that was cut short after it switched, say of one before
+    that it failed, and have `current` name a version."""
+    from erudition.versions import State
+
+    if not _is_cut_short(versions.state()) and versions.current() is not None:
+        return
+    place = _launchers_place(_uv(host), host)
+    with _alone(versions):
+        if versions.current() is None:
+            versions.switch(host.prefix.name)
+        left = versions.state()
+        if left is None or not _is_cut_short(left):
+            return
+        versions.sweep(place)
+        if left.to == versions.current():
+            _after_the_switch(versions, left, place, host, vault)
+            print(f"↷ upgrade: finished an earlier run, which had installed {left.to}")
+        else:
+            versions.tell(replace(left, result="failed", at=State.now()))
+            print(f"↷ upgrade: tidied up after an earlier run, which was cut short before it had installed {left.to}")
+
+
+def _after_the_switch(versions: Versions, begun: State, place: Path, host: Host, vault: Path | None) -> None:
+    """The rest of an upgrade once `current` names the new version. It is done
+    again as a whole when it was cut short."""
+    from erudition.versions import State, command
+
+    versions.put_launcher(place)
+    versions.step("launcher")
+    with _without_page_server(vault, host, command(versions.folder(begun.to))):
+        versions.step("page stopped")
+    versions.step("page started")
+    done = replace(begun, result="installed", previous=begun.was, held=None, at=State.now())
+    versions.tell(done)
+    versions.step("told")
+    versions.prune(done.previous)
+
+
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
     import erudition
-    from erudition import doctor
+    from erudition import doctor, versions
     from erudition.dailynote import WORKDIR, read_json
     from erudition.pins import older
 
@@ -879,9 +1100,9 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     vault = doctor._find_vault(args.vault, Path.home())
     pin = _pin(vault, strict=args.to is None)
     target = _target(args.to, pin)
-    uv = host.which("uv")
-    if uv is None:
-        raise Refusal("uv not found; install it from https://docs.astral.sh/uv/")
+    if (home := versions.home_of(host.prefix)) is not None:
+        return _upgrade_beside(args, host, versions.Versions(home, host.step), vault, pin, target)
+    uv = _uv(host)
     paths = ToolPaths(_uv_dir(uv), _uv_dir(uv, "--bin"))
     _report_background_run(paths)
     windows = host.platform == "win32"
@@ -893,17 +1114,10 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         print(f"⚠️ upgrade: {pin.problem}")
     cut_short = target == installed and paths.wheel(installed).exists()
     if target == installed and source == "pypi" and not cut_short:
-        if target == pin.version:
-            print(f"✅ upgrade: {target} installed (pypi), matches the pin")
-        else:
-            print(f"✅ upgrade: {target} installed (pypi), as asked (the vault pins {pin.version or 'nothing'})")
+        _say_level(target, pin)
         return 0
-    if older(target, installed) and args.to is None:
-        print(f"✅ upgrade: {installed} installed ({source or host.executable}), above the pin {target}; "
-              f"to go back to that: erudition upgrade --to {target} --older")
+    if _is_above(args, target, installed, source or host.executable):
         return 0
-    if older(target, installed) and not args.older:
-        raise Refusal(f"{target} is below the installed {installed}; add --older to install it")
     wheel = judged(target)
     if source is None:
         raise Refusal(f"this erudition is not a uv tool install ({host.executable}); "
@@ -919,7 +1133,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     ]
     shim = paths.shim(windows)
     again = " ".join(["erudition upgrade", *(["--to", args.to] if args.to else []), *(["--older"] if args.older else [])])
-    with _without_page_server(None if args.check else vault, host, shim) as server:
+    with _without_page_server(None if args.check else vault, host, [str(shim)]) as server:
         page_pid = read_json(vault / WORKDIR / "ui.json").get("pid") if args.check and vault is not None else None
         procs, others = _others_running(paths, host, page_pid, LAUNCHER_SECONDS if server.ran else 0)
         images = {proc.pid: proc.image for proc in procs}
