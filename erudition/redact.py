@@ -80,12 +80,23 @@ def _phone(m: re.Match[str]) -> str | None:
     return _MARK.format("phone")
 
 
+_UNDERSCORE_KEY_RE = re.compile(
+    r"(?<![A-Za-z0-9])[sr]k_(?:(?:live|test)_[A-Za-z0-9]{24,}|(?:[a-z]+_)?(?=[A-Za-z]*\d+[A-Za-z])[A-Za-z0-9]{20,})"
+)
+"""A key by its shape, since `sk_` also begins ordinary names: after `sk_` or
+`rk_` and at most one word (`live_`), 20 letters and digits without a break,
+with a letter somewhere after a digit. A name breaks at its underscores, and a
+year or version ends it. After `live_` or `test_`, 24 without a break are
+enough: a random key may hold no digit."""
+
+
 _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] | None]] = [
     (
         "private-key",
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"), None),
     ("anthropic-key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"), None),
     ("openai-key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}"), None),
+    ("stripe-key", _UNDERSCORE_KEY_RE, None),
     (
         "github-token",
         re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})"), None),

@@ -19,6 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "redact"
 FAKES = {
     "ANTHROPIC": "sk-ant-api03-" + "Fa1KeFa1Ke" * 4,
     "OPENAI": "sk-proj-" + "NotAReal0Key" * 3,
+    "STRIPE": "sk_" + "live_" + "Fa4keFakeKey" * 2,
     "GITHUB": "ghp_" + "Fake0Token" * 4,
     "AWS": "AKIA" + "FAKEFAKE12345678",
     "GOOGLE": "AIza" + "F" * 35,
@@ -51,6 +52,7 @@ def test_fixture_redacts_to_golden(name):
     [
         ("anthropic-key", FAKES["ANTHROPIC"], "sk-ant-short"),
         ("openai-key", FAKES["OPENAI"], "sk-learn is a library"),
+        ("stripe-key", FAKES["STRIPE"], "sk_learn_pipeline_with_many_words"),
         ("github-token", FAKES["GITHUB"], "ghp_short"),
         ("aws-key", FAKES["AWS"], "AKIA is a prefix"),
         ("google-key", FAKES["GOOGLE"], "AIza-short"),
@@ -146,3 +148,24 @@ def test_a_megabyte_without_a_blank_takes_a_few_passes(piece):
     20 s for 60,000 hex digits (v19/04's review)."""
     line = piece * (1_000_000 // len(piece))
     assert passes(lambda: redact(line)) < SLOW
+
+
+@pytest.mark.parametrize("start", ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "sk_", "sk_prod_"])
+@pytest.mark.parametrize("body", ["Fa4keFakeKey" * 2, "0f" * 16, "51" + "FakeKey7" * 12], ids=["24", "32 hex", "98"])
+def test_a_key_after_an_underscore_is_masked(start, body):
+    key = start + body
+    assert redact(f"curl -u {key}: x").text == "curl -u [REDACTED:stripe-key]: x"
+    assert redact(f"OLD_{key}, 'then {key}'").text == "OLD_[REDACTED:stripe-key], 'then [REDACTED:stripe-key]'"
+
+
+def test_a_live_or_test_key_needs_no_digit():
+    """About one in 60 random keys of 24 characters holds none."""
+    assert scan("rk_" + "live_" + "FakeKeyBody" * 3) == ["stripe-key"]
+
+
+@pytest.mark.parametrize("name", [
+    "sk_buff_head_init_class", "sk_test_internationalization", "sk_test_2024_12_25_results", "sk_v2_pipeline_step_3_of_40",
+    "sk_RunAllTheUnitTestsOf2024", "sk_live_short1key", "task_" + "0f" * 16, "disk_" + "0f" * 16, "sk_12345678901234567890",
+])
+def test_an_identifier_that_begins_like_a_key_is_untouched(name):
+    assert redact(f"see {name}() there").text == f"see {name}() there"
