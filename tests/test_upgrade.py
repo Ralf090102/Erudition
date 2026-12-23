@@ -126,7 +126,7 @@ PYPI_RECEIPT = _receipt(f'specifier = "=={INSTALLED}"')
 
 
 def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", requires: tuple[str, ...] = ()) -> bytes:
-    """A wheel uv can install; `erudition` prints what it `says`."""
+    """A wheel uv can install, the same bytes each time; `erudition` prints what it `says`."""
     package = "erudition" if name == "erudition-mcp" else name
     info = f"{name.replace('-', '_')}-{version}.dist-info"
     files = {
@@ -142,7 +142,7 @@ def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", re
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:
         for path, text in files.items():
-            archive.writestr(path, text)
+            archive.writestr(zipfile.ZipInfo(path), text)
     return packed.getvalue()
 
 
