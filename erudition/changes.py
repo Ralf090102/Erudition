@@ -361,7 +361,7 @@ class Documents:
                 slot.built = self._build(build, table, look, values, slot.parts, now)
             except Exception as exc:  # noqa: BLE001
                 slot.parts = Derived()
-                slot.failed = _Failed(exc, table, look.number, time.monotonic())
+                slot.failed = _Failed(exc.with_traceback(None), table, look.number, time.monotonic())
                 raise NotBuilt(exc) from None
             if not slot.built.settled:
                 slot.parts = Derived()

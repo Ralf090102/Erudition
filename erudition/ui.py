@@ -1007,7 +1007,7 @@ class Server(ThreadingHTTPServer):
             try:
                 return whole(sources, seeing) if whole else of_one(sources, seeing, about) if of_one else {}
             except (reader.NoNote, Refused) as exc:
-                sources.to_load, sources.beside["refused"] = False, exc
+                sources.to_load, sources.beside["refused"] = False, exc.with_traceback(None)
                 return {}
 
         return build

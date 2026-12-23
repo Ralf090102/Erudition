@@ -276,7 +276,8 @@ def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
 def _folders_in(scan: Scan, folder: Path) -> list[Path]:
     """The folders right in a folder of the vault, dot folders and linked
     ones too, in the order a listing of the disk is gone through."""
-    return sorted(folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix()))
+    return scan.derived.once(("folders in", folder), None, lambda: sorted(
+        folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix())))
 
 
 def _is_project_in(scan: Scan, rel: str) -> bool:
