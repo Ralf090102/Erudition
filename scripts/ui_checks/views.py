@@ -1505,14 +1505,21 @@ def check_memories_opened_first_say_whose_threads_were_asked(site: Callable[...,
         page.locator("#tidy summary", has_text="To tidy").first.click()
         page.locator("#tidy").get_by_text(own).wait_for()
         assert page.locator("#tidy").get_by_text(others).count() == 0
-        page.route("**/api/home*", lambda route: route.fulfill(status=503, json={"error": "The disk is slow."}))
+        held: list[Route] = []
+        page.route("**/api/home*", held.append)
         page.reload()
         page.locator("#tidy summary", has_text="To tidy").first.click()
         page.locator("#tidy").get_by_text(theirs).wait_for()
+        page.wait_for_timeout(300)
+        assert held, "nobody asked who looks"
+        for route in held:
+            route.continue_()
+        words = page.evaluate("""() => new Promise(told => {
+            const look = () => document.getElementById("version").textContent ? told(document.getElementById("tidy").innerText) : requestAnimationFrame(look);
+            look();
+        })""")
+        assert own in squeeze(words), "not drawn again when the page learned who looks"
         page.unroute_all(behavior="ignoreErrors")
-        come_back(page)
-        page.locator("#tidy").get_by_text(own).wait_for()
-    s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
 def said_once(page: Page, words: str, at: Locator | None = None) -> None:
