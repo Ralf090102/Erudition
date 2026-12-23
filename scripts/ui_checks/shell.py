@@ -643,10 +643,9 @@ def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site])
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not s.ended(12), "a reload stopped the server"
     second = s.open(s.new_link())
-    s.page.close()
+    close_tab(s.page)
     assert not s.ended(12), "closing one of two tabs stopped the server"
-    second.close()
-    assert s.ended(15) and s.process.returncode == 0
+    ends_with(s, second)
 
 
 def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
@@ -744,8 +743,7 @@ def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Call
 def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
     s = site(normal)
     s.open()
-    s.page.close()
-    assert s.ended(15) and s.process.returncode == 0
+    ends_with(s, s.page)
 
 
 def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
@@ -2323,26 +2321,35 @@ def check_an_answer_about_a_view_that_was_left_is_dropped(site: Callable[..., Si
 
 
 def check_a_document_that_fails_is_asked_for_once_a_tag(site: Callable[..., Site]) -> None:
-    """The project's own words for it stay on the page until another tag
-    asks for the document again."""
+    """The routes stand in for a server that can't build the project's
+    document: its question and its load name the same tag, made of what is
+    wrong (`ui.failed_tag`). The page says it once and leaves it at that
+    until something else is wrong, or nothing: then the document is loaded
+    although it is the one the page has."""
     s = site(shop, page_world)
-    page = s.page
+    page, wrong = s.page, [""]
     go(page, f"#/project/{BAKERY}")
     settled(page)
+
+    def told(route: Route) -> None:
+        got = route.fetch()
+        said = got.json()["tags"]
+        route.fulfill(response=got, json={"tags": {topic: wrong[0] if topic.startswith("project:") and wrong[0] else tag for topic, tag in said.items()}})
+
+    page.route("**/api/changes", told)
+    page.route("**/api/project", lambda route: route.fulfill(status=500, json={"error": wrong[0]}, headers={"X-Erudition-Tag": wrong[0]}) if wrong[0] else route.continue_())
     asked = requests_of(page)
-    page.route("**/api/project", lambda route: route.fulfill(status=500, json={"error": "The note is locked"}))
     loads_of = lambda: [path for _, path in asked].count("/api/project")  # noqa: E731
-    for n in (1, 2):
+    for n, what in enumerate(("The note is locked", "The disk is full"), 1):
+        wrong[0] = what
+        page.get_by_text(f"Not up to date: {what}.").wait_for(timeout=2 * WITHIN)
         log_line(s, f"Tray {n}")
-        page.get_by_text("Not up to date: The note is locked.").wait_for(timeout=WITHIN)
         page.wait_for_timeout(5_000)
         assert loads_of() == n, asked
-    page.unroute("**/api/project")
-    page.wait_for_timeout(2_500)
-    assert loads_of() == 2, "it asked again, though the tag is the same"
-    log_line(s, "Tray 3")
-    page.locator("section.activity").get_by_text("Tray 3").wait_for(timeout=WITHIN)
-    assert page.get_by_text("Not up to date").count() == 0
+    wrong[0] = ""
+    page.get_by_text("Not up to date").wait_for(state="hidden", timeout=2 * WITHIN)
+    page.wait_for_timeout(3_000)
+    assert loads_of() == 3, asked
     expected_trouble(s, "500")
 
 

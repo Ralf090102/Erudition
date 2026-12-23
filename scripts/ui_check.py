@@ -424,8 +424,35 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
 
 
 def come_back(page: Page) -> None:
-    """What a browser sends when a hidden tab is shown again."""
-    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    """What a browser sends when a hidden tab is shown again. A tab that
+    reloads at that moment has already asked by itself."""
+    try:
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    except PlaywrightError as error:
+        if "because of a navigation" not in str(error):
+            raise
+
+
+def close_tab(page: Page) -> float:
+    """Closes a tab once it answers at once, and says how many seconds that
+    took. Chrome gives a closing tab half a second to say goodbye and then
+    ends it unheard, so one that a busy machine holds up says none."""
+    def answers() -> bool:
+        asked = time.monotonic()
+        page.evaluate("0")
+        return time.monotonic() - asked < 0.1
+
+    until(answers)
+    began = time.monotonic()
+    page.close()
+    return time.monotonic() - began
+
+
+def ends_with(s: Site, page: Page) -> None:
+    """The server ends by itself after `page`, its last tab, was closed."""
+    took = close_tab(page)
+    ended = s.ended(15)
+    assert ended and s.process.returncode == 0, f"ended: {ended}, {s.process.returncode}; closing the tab took {took:.2f} s, and from 0.5 s on it says no goodbye"
 
 
 def soon(page: Page, holds: Callable[[], bool]) -> None:

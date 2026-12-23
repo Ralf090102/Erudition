@@ -167,7 +167,6 @@ document.addEventListener("selectionchange", () => {
   chosenAt = performance.now();
   drawWaiting();
 });
-
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
   if (holding.size || isReading()) wait("soon");

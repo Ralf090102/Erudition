@@ -1004,7 +1004,7 @@ def check_closing_the_tab_saves_what_waits(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
     s.page.wait_for_timeout(2000)
-    s.page.close()
+    close_tab(s.page)
     until(lambda: D2 in log_of(s, MARCH_10), within=3)
     assert s.ended(15) and s.process.returncode == 0
 
@@ -1019,7 +1019,7 @@ def check_closing_the_tab_while_a_draft_is_being_saved_saves_it(site: Callable[.
     until(lambda: s.page.wait_for_timeout(50) or s.page.locator(".toast", has_text="Saving").count() == 1)
     until(lambda: s.page.wait_for_timeout(50) or bool(held))
     assert D2 not in log_of(s, MARCH_10)
-    s.page.close()
+    close_tab(s.page)
     until(lambda: D2 in log_of(s, MARCH_10), within=3)
     assert log_of(s, MARCH_10).count("^d2") == 1
 
