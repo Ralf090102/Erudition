@@ -68,3 +68,21 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 **CLAUDE.md**, the page's modules
 
 - `memoryuse.py` for the memories to tidy.
+
+## 09 versions (used only where the version folders are, which 26 sets up; its words go in with 26's)
+
+**README**, "Upgrading"
+
+- Where each version has its own folder, `erudition upgrade` installs the new one beside the one in use, compares it with the published wheel and checks it: its version, its MCP server, and `doctor` for each account. Only then does it switch. A check that fails leaves the version in use as it was, and the message names the check.
+- Nothing has to be closed, on Windows either. An open session keeps its version until it ends, and the next start gets the new one.
+- The versions are in `~/.local/share/erudition/` (macOS, Linux) or `%LOCALAPPDATA%\erudition\` (Windows). The version in use and the two before it are kept.
+- "Windows": the paragraph on closing sessions and the background install applies only to a uv tool install.
+- "Recovery": after an upgrade that was cut short, run `erudition upgrade` again. If `erudition` says that no version is installed, run `uv tool install --force erudition-mcp`.
+
+**CLAUDE.md**
+
+- `versions.py` and `launcher/` own the version folders. `current` and `state.json` are written only by `versions.put` and read only by `launcher.windows.read`. A folder named as a version is whole and compared with its wheel.
+- The launchers use only the standard library or plain `sh`, and read nothing from the current folder or the environment.
+- What a hook starts in the background goes through `launch.digest_command` or `launch.launch_server`, which name the version's folder. An upgrade sees by that path that the version is in use.
+- A new check in `doctor` that only the new version's `bootstrap` can mend is a warning at first: an upgrade stops when the new version's doctor fails something the old one's didn't.
+- `pytest -m wheels tests/test_versions.py` upgrades between three releases built from the repo. It needs the network, and the CI job `upgrade` runs it.

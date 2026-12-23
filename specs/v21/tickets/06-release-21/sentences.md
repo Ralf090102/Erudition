@@ -58,16 +58,21 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **README**, in "The page", after "Every view sits in one frame…"
 
-- A page you leave open stays current by itself. Home, a thread and a project show a new thread, a question, a Log line, a ticked box or a server switched off in a terminal within about two seconds. Once a second the tab asks whether anything changed, and loads only what did. Nothing moves while you type, have text selected, hold a button or have a list open; it is drawn when you let go. A tab in the background doesn't ask, and catches up when you come back to it. The Log, Memories, Health, Settings, search, a note and a project's roadmap are read when you open them.
+- A page you leave open stays current by itself. Home, a thread and a project show a new thread, a question, a Log line, a ticked box or a server switched off in a terminal within about two seconds. Once a second the tab asks whether anything changed, and loads only what did. Nothing moves while you type, have text selected, hold a button or a key, or have a list open; it is drawn when you let go. If a thread or a project's note goes away while you type about it, your text stays on the page to copy. A tab in the background doesn't ask, and catches up when you come back to it. The Log, Memories, Health, Settings, search, a note and a project's roadmap are read when you open them.
 
 **DESIGN**, in "Motion & Micro-interaction"
 
-- What changes by itself never moves under a person: while one types, has text selected, holds a button or has a drop-down's list open, the redraw waits until they let go. A person's own click draws at once.
+- What changes by itself never moves under a person: while one types, selects, holds a button or a key, or has a drop-down's list open, the redraw waits until they let go. A person's own click draws at once. The focus stays on its control, and a message that says the same words is left alone, so a screen reader doesn't read it again.
 
 **CLAUDE.md**
 
 - `live.js` is the one place where the page asks whether anything changed; no view gets a refresh timer. A view that stays current names its documents in `follows(route)` (`name`, `held`, `load`, `lost`) and loads them through `loading(name, read(…))`. `read` is for a document that is only looked at; `call` is for what a person did, and holds back the reload for another version until it is answered.
 - A page check that changes an answer on an open page calls `poll(page)` after it.
+- A control's `data-k` names what it acts on, so that a redraw finds the same one again; focus that lost its control goes only to a place in `LEADS`.
+- `redraw` keeps a focused control with the handler it was drawn with. That handler looks up what it needs when it is pressed, and says so when it is gone.
+- A panel keeps the subject it was opened for. What a person typed is compared with `unsaved` / `editsWithout` before it is dropped.
+- A loader in `follows` passes on the `limit` it is given.
+- Page checks close their tabs with `ends_with` / `close_tab`, and play another version with `another_version`.
 
 ## 03 page-speed
 
@@ -119,7 +124,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **CLAUDE.md**
 
-- Whatever starts a program gets its full path from `programs.find` (None when it isn't there) or `programs.require` (fails as the system does; Windows' own programs with `programs.of_windows()`): Windows would run one that lies in the repo a session was opened in (R7 in `tests/test_code_rules.py`). `upgrade.py`'s child can't import it and is given `uv`'s path. The command line begins with `programs.leave_out_the_current_folder()`, so what a started `.cmd` starts in turn isn't taken from there either; a program that is the person's own and outlives Erudition (the browser) gets `programs.environment_given()`. Every start names its stdin: below the MCP server, the inherited one is the client's next request.
+- Whatever starts a program gets its full path from `programs.find` (None when it isn't there) or `programs.require` (fails as the system does; Windows' own programs with `programs.of_windows()`): Windows would run one that lies in the repo a session was opened in (R7 in `tests/test_code_rules.py`). `upgrade.py`'s child can't import it and is given `uv`'s path. The command line begins with `programs.leave_out_the_current_folder()`, so what a started `.cmd` starts in turn isn't taken from there either; a program that is the person's own and outlives Erudition (the browser) gets `programs.environment_given()`. Every start names its stdin: below the MCP server, the inherited one is the client's next request. Python started with `-m` gets `-P`, or it takes the module from that repo on every system.
 
 ## 28 guard-reader (only when it ships in this release)
 
