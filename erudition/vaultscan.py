@@ -31,7 +31,7 @@ from pathlib import Path
 from stat import S_IFMT, S_ISREG
 from typing import Any, Literal, NamedTuple, TypeVar, cast
 
-from erudition import access, lint
+from erudition import access, dailynote, lint
 from erudition.interface import Interface
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, folded
 from erudition.vault import Vault
@@ -41,6 +41,8 @@ T = TypeVar("T")
 _SECOND = 1_000_000_000
 _FINE_TICK, _COARSE_TICK = _SECOND // 20, 2 * _SECOND
 _LOOKS = itertools.count(1)
+# platform: only Windows refuses to open a file while another program replaces it, and only briefly.
+_REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
 
 
 class Stamp(NamedTuple):
@@ -112,7 +114,7 @@ class Disk:
         return _stamp(path, self.at("file place", path))
 
     def _folder(self, path: str) -> Listing:
-        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if entry.is_symlink() else ""))
+        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if _is_link(entry) else ""))
 
     def _names(self, path: str) -> Listing:
         return self._list(path, _is_folder)
@@ -128,7 +130,7 @@ class Disk:
         """Not asked of the disk as a whole path: a look asks for hundreds,
         and most share their folder."""
         folder, name = os.path.split(path)
-        if not folder or name in ("", ".", "..") or os.path.islink(path):
+        if not folder or name in ("", ".", "..") or _leads_on(path):
             return self._folder_place(path)
         return os.path.join(self.at("folder place", folder), name)
 
@@ -343,7 +345,7 @@ class Scan(lint.VaultScan):
         path = str(self.vault / rel)
         self.asked.at("file", path)
         try:
-            return Path(path).read_bytes()
+            return _bytes(Path(path), _REPLACED_WITHIN)
         except OSError:
             self.asked.lost("file", path)
             raise
@@ -358,6 +360,11 @@ class Scan(lint.VaultScan):
         if found.failed:
             raise PermissionError(errno.EACCES, "it couldn't be listed", rel)
         return tuple(name for name, is_folder in found.entries if is_folder)
+
+
+def _bytes(path: Path, within: float) -> bytes:
+    """What the file holds; one that is in use is waited for `within` seconds."""
+    return cast(bytes, dailynote._retrying(path.read_bytes, path, within)) if within > 0 else path.read_bytes()
 
 
 def _parsed(rel: str, data: bytes) -> lint.Note:
@@ -417,6 +424,16 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
     return entry.is_symlink()
 
 
+def _leads_on(path: str) -> bool:
+    """`_is_link` for a path no folder was listed for."""
+    if sys.platform == "win32":
+        try:
+            return bool(os.lstat(path).st_reparse_tag)
+        except (OSError, ValueError):
+            return False
+    return os.path.islink(path)
+
+
 class _Read(NamedTuple):
     stamp: Stamp
     data: bytes
@@ -434,6 +451,8 @@ class Kept:
         self._walked = float("-inf")
         self._read: dict[str, _Read] = {}
         self._others: dict[str, Stamp] = {}
+        self._wait_until = 0.0
+        self._in_use: set[str] = set()
         self._scan: Scan | None = None
 
     def scan(self, max_age: float = 0) -> Scan:
@@ -442,7 +461,8 @@ class Kept:
         it, and share the next one."""
         since = time.monotonic() - max_age
         with self._lock:
-            if self._scan is None or self._walked < since:
+            # platform: Windows' clock stands still for 15.6 ms at a time (Python 3.11 and 3.12), so a walk that began at `since` can be older.
+            if self._scan is None or self._walked <= since:
                 self._walked = time.monotonic()
                 self._scan = self._walk(self._scan)
             return self._scan
@@ -450,6 +470,8 @@ class Kept:
     def _walk(self, before: Scan | None) -> Scan:
         self.walks += 1
         disk, walk = Disk(), _Walk(self.vault)
+        self._wait_until = time.monotonic() + _REPLACED_WITHIN
+        self._in_use &= walk.stamps.keys()
         others = {rel: stamp for rel, stamp in walk.stamps.items() if not rel.endswith(".md")}
         read = {rel: found for rel, stamp in walk.stamps.items() if rel.endswith(".md") and (found := self._note(rel, stamp))}
         same_notes = [(rel, one.data) for rel, one in read.items()] == [(rel, one.data) for rel, one in self._read.items()]
@@ -470,15 +492,18 @@ class Kept:
 
     def _note(self, rel: str, stamp: Stamp) -> _Read | None:
         """The note of now, opened only when its stamp changed; None when it
-        can't be read, and the next walk tries again."""
+        can't be read, and the next walk tries again. A walk waits for those
+        in use together, and for none that was so at the last one."""
         kept = self._read.get(rel)
         if kept and kept.stamp == stamp:
             return kept
         self.files_read += 1
         try:
-            data = (self.vault / rel).read_bytes()
+            data = _bytes(self.vault / rel, 0 if rel in self._in_use else self._wait_until - time.monotonic())
         except OSError:
+            self._in_use.add(rel)
             return None
+        self._in_use.discard(rel)
         if kept and kept.data == data:
             return kept._replace(stamp=stamp)
         return _Read(stamp, data, _parsed(rel, data))
