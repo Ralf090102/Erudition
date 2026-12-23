@@ -115,6 +115,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
 - Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
 - **A probe that writes runs inside pytest, from a file in the worktree's `tests/`,** so that `conftest.py` gives it a temp home, and asserts that `Path.home()` is one. A probe run from elsewhere on 2026-12-23 overwrote the machine's own `~/.gitconfig`.
+- **Generated shell commands run in a cage only** (`specs/v21/evidence/cage.sb`, macOS `sandbox-exec`): no network, no home folder, no program but a named few and the stand-ins, no write outside its own folder. Stand-ins on `PATH` alone don't hold: on 2026-12-23 `env -i PATH=…` in 28's own check reached the machine's real tools and home.
 - Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
