@@ -64,9 +64,11 @@ def _unread(command: str) -> list[str]:
     ("a \"b\\\nc\" 'd\\\ne'", ["a", "bc", "d\\\ne"]),
     ('a "b\\"c" "\\$d" "\\x"', ["a", 'b"c', "$d", "\\x"]),
     ("a $'b\\'c\\x41\\n'", ["a", "b'cA\n"]),
-    ("a $b.c \"$d\"e ${f:-g h}i \"${j:-it's}\" k$ $.l", ["a", f"{V}.c", f"{V}e", f"{V}i", V, "k$", "$.l"]),
+    ("a $'\\$b \\\\$c\\\nd'", ["a", "\\$b \\$c\\\nd"]),
+    ("a $b.c \"$d\"e k$ $.l", ["a", f"{V}.c", f"{V}e", "k$", "$.l"]),
     ("a 2>&1 >b <c --d 3>>e &>f g", ["a", "--d", "g"]),
     ("a > b 2 c", ["a", "2", "c"]),
+    ("a $'b\\0c'd $'\\0'", ["a", "bd", ""]),
     ("a $((1<<2)) $((16#ff))", ["a", V, V]),
     ("a <<E\\\nF\nx\nEF", ["a"]),
 ])
@@ -85,7 +87,10 @@ def test_a_word_is_composed_from_its_pieces(command, words):
     ('a "$(case b in b) c;; esac)" d', [["a", V, "d"], ["case", "b", "in", "b"], ["c"], ["esac"]]),
     ("((1<<2)); a", [["a"]]),
     ("a $((b c) )", [["a", V], ["b", "c"]]),
-    ('a "${b:-$(c d)}" `e`', [["a", V, V], ["c", "d"], ["e"]]),
+    ('a "$(c d)" `e`', [["a", V, V], ["c", "d"], ["e"]]),
+    ("a ${b:-c d}e", [["a", f"{V}e"], ["b", "c", "d"]]),
+    ("a \"${b:-it's}\" c", [["a", V, "c"], ["b", "it's"]]),
+    ('a "${b:-$(c d)}"', [["a", V], ["c", "d"], ["b", "$(c", "d)"]]),
 ])
 def test_commands_are_told_apart(command, words):
     assert _said(command) == words
@@ -103,7 +108,7 @@ def test_commands_are_told_apart(command, words):
     "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
 ])
 def test_code_for_a_shell_is_read_as_commands(command):
-    assert ["a", "b c"] in _said(command)
+    assert ["a", "b c"] in [words[words[0] == "env" :] for words in _said(command)]
     assert _unread(command) == []
 
 
@@ -120,9 +125,9 @@ def test_what_no_shell_runs_is_no_code(command):
 
 
 @pytest.mark.parametrize("command", [
-    'bash -c "a $B"', "bash -c 'a '\"$B\"", "eval \"$(a)\"", "sh -c 'a", "bash -c 'a \"b'", "a $(b", "bash -c 'a \"$@\"' _ b",
-    "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "printf 'a %s' b | sh", "bash <<< \"a $B\"",
-    'tmux new "a $B"', "env -S \"a $B\"", "sh -c \"a '\\\"$B\\\"'\"$C",
+    'bash -c "a $B"', 'bash -c "$B; a"', 'bash $B -c "a $C"', "bash -c 'a '\"$B\"", "eval \"$(a)\"", "sh -c 'a", "bash -c 'a \"b'", "a $(b", "bash -c 'a \"$@\"' _ b",
+    "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "printf '%s %s' a b | sh", "bash <<< \"a $B\"",
+    'tmux new "a $B"', "env -S \"a $B\"", "sh -c \"a '\\\"$B\\\"'\"$C", 'b "$\\\n(a)"', "b $(\\\n(1<<2))\na",
 ])
 def test_code_that_isnt_literal_or_doesnt_close_is_told(command):
     (told, *_) = _unread(command)
@@ -157,8 +162,8 @@ def test_what_joins_two_commands_is_told():
 def test_a_program_is_told_from_an_argument():
     for words in ("x", "env A=1 x", "sudo -u me x", "timeout 5 nohup x", "then x", "uv run --with y x", "python3 -m x"):
         args = words.split()
-        assert shellread.is_program(args, len(args) - 1), words
-    assert not shellread.is_program(["grep", "-r", "x"], 2) and not shellread.is_program(["echo", "x"], 1)
+        assert shellread.program_at(args) >= len(args) - 1, words
+    assert shellread.program_at(["env", "grep", "-r", "x"]) == 1 and shellread.program_at(["echo", "x"]) == 0
 
 
 def test_a_judgement_ends_when_its_time_is_over(monkeypatch):

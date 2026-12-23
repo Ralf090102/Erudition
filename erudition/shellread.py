@@ -8,13 +8,13 @@ body and a comment are text, so they give no words. Nothing is expanded: a
 caller can tell `'$D'` from `"$D"`.
 
 `scripts(command)` is the same reader, closer to bash (`case`, arithmetic,
-`${…}` as one part, `$'…'`, a heredoc's joined lines), and it reads on: code
-that a command hands to a shell (`bash -c`, `eval`, a heredoc or a literal
-piped into one, `env -S`, `xargs`, `tmux`, `screen`) is composed and read
-again, three levels deep. What it can't take literally is in `Script.unread`.
+`${…}`, `$'…'`, joined lines). Code that a command hands to a shell (`bash -c`,
+`eval`, a heredoc or a literal piped into one, `env -S`, `xargs`, `tmux`) is
+composed and read again, three levels deep; what can't be taken literally is
+in `Script.unread`.
 
-`judging()` bounds what one judgement of a command may take: every loop whose
-length the command decides calls `step`, every question to git is `asked`.
+`judging()` bounds a judgement: every loop whose length the command decides
+calls `step`, every question to git is `asked`.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import zip_longest
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
@@ -41,11 +40,12 @@ _HEREDOC = re.compile(r"<<(-?)[ \t]*")
 _WORD_END = " \t\n;&|<>()"
 _PLAIN = re.compile(r"[\w./=,:+%@~-]+")
 _PLAIN_IN_QUOTES = re.compile(r'[^"\\$`]+')
-_VARIABLE = re.compile(r"[A-Za-z_]\w*|[0-9@*#?$!-]")
+_VARIABLE = re.compile(r"[A-Za-z_]\w*|[0-9@*#?$!-]|\\\n")
 _SPACE = re.compile(r"\s")
+_SPLIT_TOKEN = re.compile(r"\$\\\n|([()<])(?:\\\n)+\1")
 _DEEPEST = 3
 _SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
-_TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
+TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
 _KEYWORDS = frozenset("{ ! if then elif else while until do time".split())
 _CLOSES_A_GROUP = frozenset("} done fi esac".split())
@@ -59,13 +59,11 @@ class TooMuchError(Exception):
 
 
 class _Limit:
-    """What is left of a judgement's time, and its answers. It counts
-    processor time, so that a busy machine refuses nothing, a fixed price for
-    each question to git, and the clock only in case git hangs."""
+    """What a judgement may still take, and git's answers. It counts processor
+    time, so a busy machine refuses nothing, and the clock if git hangs."""
 
     def __init__(self) -> None:
-        self.ends = time.process_time() + SECONDS
-        self.latest = time.monotonic() + _LONGEST_WAIT
+        self.ends, self.latest = time.process_time() + SECONDS, time.monotonic() + _LONGEST_WAIT
         self.answers: dict = {}
 
 
@@ -87,7 +85,7 @@ def step(costs: float = 0) -> None:
     if limit := _LIMIT.get():
         limit.ends -= costs
         if time.process_time() > limit.ends or time.monotonic() > limit.latest:
-            raise TooMuchError
+            raise TooMuchError("this command is too much to judge at once: split it into separate commands")
 
 
 def asked(question: Callable, *about):
@@ -103,9 +101,9 @@ def asked(question: Callable, *about):
 class Command:
     """One simple command: its words (redirect targets too), which of them,
     by position, an output redirect writes to, the text fed to it by heredocs
-    and here-strings, and the pipelines its words run. `scripts` also tells
-    which words belong to a redirect, whether it stands in parentheses, its
-    own text (heredocs included) and the scripts it hands to a shell."""
+    and here-strings, and the pipelines its words run. `scripts` adds which
+    words a redirect takes, whether parentheses hold it, and what it hands to
+    a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
@@ -113,8 +111,6 @@ class Command:
     inner: list[Pipeline] = field(default_factory=list)
     redirects: set[int] = field(default_factory=set)
     grouped: bool = False
-    start: int = -1
-    source: str = ""
     scripts: list[Script] = field(default_factory=list)
 
     @property
@@ -132,6 +128,10 @@ class Pipeline:
         for command in self.commands:
             for pipeline in command.inner:
                 yield from pipeline.walk()
+
+    def said(self) -> str:
+        """All its words and texts, those in `$(…)` too."""
+        return " ".join(text for p in self.walk() for c in p.commands for text in (*c.words, *c.texts))
 
 
 @dataclass
@@ -168,6 +168,11 @@ def read(command: str) -> list[Pipeline] | None:
     return [p for pipeline in top for p in pipeline.walk()]
 
 
+def commands(command: str) -> Iterator[Command]:
+    """Every command of `scripts(command)`, at any depth."""
+    return (c for whole in scripts(command) for script in whole.within() for p in script.walk() for c in p.commands)
+
+
 @lru_cache(maxsize=1)
 def scripts(command: str) -> list[Script]:
     """`command` as bash reads it: once, or twice when a backslash stands
@@ -184,18 +189,19 @@ def _script(code: str, source: str, level: int) -> Script:
     for pipeline in script.walk():
         for at, command in enumerate(pipeline.commands):
             command.scripts = list(_handed_over(pipeline, at, code, level + 1))
-    script.unread = source if level > _DEEPEST or LIVE in code else ""
+    script.unread = source if level > _DEEPEST or LIVE in code or _SPLIT_TOKEN.search(code) else ""
     return script
 
 
 def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator[Script]:
     """The scripts that the pipeline's command `at` gives to a shell."""
     args = pipeline.commands[at].args
-    for n in (n for n, word in enumerate(args) if _TAKES_CODE.fullmatch(program(word))):
+    for n in (n for n, word in enumerate(args) if TAKES_CODE.fullmatch(program(word))):
+        step()
         for text in _code_given_by(pipeline, at, args, n):
             first = pipeline.commands[0]
-            whole = first.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1])
-            source = code if at and whole else "".join(c.source for c in pipeline.commands[: at + 1])
+            whole = at and (first.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1]))
+            source = code if whole else pipeline.said()
             yield Script([], source) if text is None else _script(text, source, level)
 
 
@@ -203,7 +209,7 @@ def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iter
     """The code that word `n` of command `at` gives to a shell, None for one
     that a pipe brings and only the shell knows."""
     name, rest, own = program(args[n]), args[n + 1 :], pipeline.commands[at].texts
-    piped = _printed_by(pipeline.commands[at - 1]) if at and is_program(args, n) else ""
+    piped = _printed_by(pipeline.commands[at - 1]) if at and n <= program_at(args) else ""
     if _SHELL.fullmatch(name):
         inline, operands = _shell_options(rest)
         if inline:
@@ -215,7 +221,7 @@ def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iter
     elif name == "env":
         for i, found in ((i, found) for i, word in enumerate(rest) if (found := _SPLIT_STRING.fullmatch(word))):
             words = [*filter(None, found.groups()), *rest[i + 1 :]]
-            yield " ".join([*words[:1], *map(shlex.quote, words[1:])])
+            yield " ".join(["env", *words[:1], *map(shlex.quote, words[1:])])
             break
     elif name == "xargs":
         yield from (piped, shlex.join([*rest, *piped.split()])) if piped else ()
@@ -228,15 +234,18 @@ def _printed_by(command: Command) -> str | None:
     args = command.args
     if args == ["cat"]:
         return "".join(command.texts)
-    if args[:1] not in (["echo"], ["printf"]) or "%" in "".join(args[1:2]) or command.grouped:
+    if args[:1] not in (["echo"], ["printf"]) or command.grouped:
         return None
-    return " ".join(args[1:]).replace("\\n", "\n")
+    if args[0] == "echo" or "%" not in "".join(args[1:2]):
+        return " ".join(args[1:]).replace("\\n", "\n")
+    form = args[1].replace("\\n", "\n")
+    return "".join(form.replace("%s", word) for word in args[2:]) if form.replace("%s", "", 1).find("%") < 0 else None
 
 
 def _shell_options(rest: list[str]) -> tuple[bool, list[str]]:
     """Whether the words after a shell's name hold `-c`, and its operands."""
     at, inline = 0, False
-    while at < len(rest) and rest[at] != "-" and rest[at][:1] in ("-", "+", LIVE):
+    while at < len(rest) and rest[at] != "-" and (rest[at][:1] in ("-", "+") or (rest[at][:1] == LIVE and not inline)):
         option = rest[at]
         long = option.startswith("--")
         inline = inline or (option[0] == "-" and not long and "c" in option)
@@ -250,11 +259,12 @@ def program(word: str) -> str:
     return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
 
 
-def is_program(args: list[str], n: int) -> bool:
-    """Whether word `n` is what runs, after words that only start a program
-    (`env A=1`, `sudo -u me`, `uv run`, `then`)."""
-    return all(program(word).rstrip("0123456789.") in _STARTERS or _BEFORE_A_PROGRAM.fullmatch(word)
-               or (i > 0 and args[i - 1][:1] == "-") for i, word in enumerate(args[:n]))
+def program_at(args: list[str]) -> int:
+    """Where the program stands that words which only start one (`env A=1`,
+    `sudo -u me`, `uv run`, `then`) lead to."""
+    return next((i for i, word in enumerate(args) if not (
+        program(word).rstrip("0123456789.") in _STARTERS or _BEFORE_A_PROGRAM.fullmatch(word)
+        or (i and args[i - 1][:1] == "-"))), len(args))
 
 
 @dataclass
@@ -293,13 +303,6 @@ class _Reader:
     def commands(self, closing: str) -> list[Pipeline]:
         """The pipelines up to the unquoted `closing`, or to the end when it
         is empty."""
-        done = self._commands(closing)
-        every = [c for pipeline in done for c in pipeline.commands]
-        for command, following in zip_longest(every, every[1:]):
-            command.source = self.text[command.start : following.start if following else self.at]
-        return done
-
-    def _commands(self, closing: str) -> list[Pipeline]:
         done = [Pipeline()]
         word: str | None = None
         groups = cases = 0
@@ -309,7 +312,6 @@ class _Reader:
             step()
             here = self._peek()
             current = done[-1].commands[-1]
-            current.start = self.at if current.start < 0 else current.start
             if word is not None and (not here or here in _WORD_END) and self._peek(2) not in ("<(", ">("):
                 if writes:
                     current.written.append(len(current.words))
@@ -412,36 +414,34 @@ class _Reader:
         return self._expansion(char, command)
 
     def _ansi_quoted(self) -> str:
-        if self.as_bash:
-            start = self.at
-            while (char := self._take()) != "'":
-                self.at += char == "\\"
-            try:
-                return self.text[start : self.at - 1].encode("latin-1", "backslashreplace").decode("unicode_escape")
-            except UnicodeDecodeError:
-                return LIVE
-        found = ""
+        start = self.at
         while (char := self._take()) != "'":
-            if char == "\\":
-                self._take()
-                char = LIVE
-            found += char
-        return found
+            self.at += char == "\\"
+        raw = self.text[start : self.at - 1]
+        if not self.as_bash:
+            return re.sub(r"\\.", LIVE, raw, flags=re.DOTALL)
+        raw = re.sub(r"\\[\\'\"abfnrtvxuU0-7]|\\", lambda found: found.group().ljust(2, "\\"), raw)
+        try:
+            return raw.encode("latin-1", "backslashreplace").decode("unicode_escape").partition("\0")[0]
+        except UnicodeDecodeError:
+            return LIVE
 
-    def _double_quoted(self, command: Command) -> str:
-        found = ""
-        while True:
+    def _double_quoted(self, command: Command, closing: str = '"') -> str:
+        """The text up to `closing` as the shell composes it. An unquoted
+        heredoc's body is such a text without one."""
+        found, escapes = "", '"\\$`\n' if closing else "\\$`"
+        while closing or self._peek():
             if plain := _PLAIN_IN_QUOTES.match(self.text, self.at):
                 self.at = plain.end()
                 found += plain.group()
-            if (char := self._take()) == '"':
+            elif (char := self._take()) == closing:
                 return found
-            following = self._peek()
-            if char == "\\" and following and following in '"\\$`\n':
+            elif char == "\\" and (following := self._peek()) and following in escapes:
                 self.at += 1
                 found += "" if following == "\n" else following
             else:
                 found += self._expansion(char, command, in_quotes=True)
+        return found
 
     def _arithmetic(self, command: Command) -> bool:
         """Reads the `((…))` that starts here, where `<<` and `#` mean
@@ -460,13 +460,15 @@ class _Reader:
         return closed
 
     def _braces(self, command: Command, in_quotes: bool) -> str:
-        """What `${` opens is one part of a word, whatever it holds."""
+        """What `${` opens is one part of a word; what it holds may be run."""
         self.at += 1
+        start = self.at
         while (here := self._peek()) != "}":
             if in_quotes and here not in ('"', "\\", "$", "`"):
                 self._take()
             else:
                 self._piece(command)
+        command.inner.append(Pipeline([Command(re.split(r"[\s:=+?-]+", self.text[start : self.at]))]))
         self.at += 1
         return LIVE
 
@@ -524,7 +526,7 @@ class _Reader:
                     break
                 lines.append(bare if self.as_bash else line)
             body = "\n".join(lines)
-            composed = body if doc.quoted else _Reader(body, self.as_bash)._body(doc.command)
+            composed = body if doc.quoted else _Reader(body, self.as_bash)._double_quoted(doc.command, closing="")
             doc.command.texts.append(composed if self.as_bash else body)
 
     def _line(self, joined: bool) -> str:
@@ -537,14 +539,3 @@ class _Reader:
             more = joined and (len(part) - len(part.rstrip("\\"))) % 2 == 1
             line += part[:-1] if more else part
         return line
-
-    def _body(self, command: Command) -> str:
-        """An unquoted heredoc's text as its command gets it."""
-        found = []
-        while self._peek():
-            char = self._take()
-            if char == "\\" and self._peek() in ("\\", "$", "`"):
-                found.append(self._take())
-            else:
-                found.append(self._expansion(char, command, in_quotes=True))
-        return "".join(found)
