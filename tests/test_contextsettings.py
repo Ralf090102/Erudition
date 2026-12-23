@@ -14,6 +14,8 @@ import datetime as dt
 import io
 import json
 import os
+import random
+import shutil
 from pathlib import Path
 
 import pytest
@@ -679,3 +681,104 @@ def test_an_old_record_that_cant_be_read_keeps_its_name(world, monkeypatch):
     cs.set_skill(acct, "docs", "off", thread="thread-2")
 
     assert old.exists()
+
+
+# --- records another change took over from (v21/05) ------------------------------------------
+
+
+def _at(monkeypatch, days: float, *change):
+    """`change` made `days` ago."""
+    make, *args = change
+    monkeypatch.setattr(cs, "_now", lambda: _days_ago(days))
+    try:
+        return make(*args)
+    finally:
+        monkeypatch.undo()
+
+
+def _kept(acct):
+    return {path.stem for path in acct.changes.glob("*.json")}
+
+
+def test_a_record_older_than_90_days_goes_once_a_newer_one_took_over(world, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
+    acct = _account(world)
+
+    def off(kind, item, days):
+        return _at(monkeypatch, days, cs.set_server if kind == "server" else cs.set_skill, acct, item, "off")
+
+    def on(item, days):
+        return _at(monkeypatch, days, cs.set_server, acct, item, "on")
+
+    replaced = [off("server", "both", 100), on("both", 95)]
+    last = off("server", "both", 92)
+    recent = [off("server", "young", 89), on("young", 88)]
+    alone = off("server", "alone", 200)
+    other_kind = off("skill", "alone", 100)
+    taken_back = [off("server", "taken", 100), on("taken", 99)]
+    _at(monkeypatch, 1, cs.undo, acct, taken_back[1].id)
+    unsure = off("server", "unsure", 100)
+    crashed = on("unsure", 99)
+    path = acct.changes / f"{crashed.id}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "pending": True}), encoding="utf-8")
+    before = cs.state(acct)
+
+    new = cs.set_skill(acct, "next", "off")
+
+    assert {change.id for change in replaced} & _kept(acct) == set()
+    assert _kept(acct) == {c.id for c in (last, *recent, alone, other_kind, *taken_back, unsure, crashed, new)}
+    after = cs.state(acct)
+    assert after["skills"].pop("next") == "off" and after["changed"].pop(0)["item"] == "next"
+    assert after == before
+
+
+def test_undo_after_the_older_record_went_leaves_the_server_ours(world, monkeypatch):
+    """Off long ago, on now, and Undo: the page still says it is off, still
+    lists it as changed here, and can still turn it on. The thread's story
+    tells the change and its undo, and nothing more."""
+    acct = _account(world)
+    first = _at(monkeypatch, 120, cs.set_server, acct, "weather", "off")
+    back = cs.set_server(acct, "weather", "on", "thread-1")
+    assert _kept(acct) == {back.id}, first
+
+    cs.undo(acct, back.id)
+
+    said = cs.state(acct)
+    assert said["servers"] == {"weather": "off"}
+    assert [(one["item"], one["before"], one["after"]) for one in said["changed"]] == [("weather", "on", "off")]
+    bound = threadpage.Bound("thread-1", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+    assert [event["state"] for event in threadpage.setting_events(world["vault"], bound)] == ["on", "off"]
+    assert cs.set_server(acct, "weather", "on") is not None
+    assert cs.state(acct)["servers"] == {"weather": "on"}
+
+
+def _history(world, monkeypatch, seed: int, keep_days: int) -> list:
+    """What the page shows after each step of one made-up year of changes and
+    undos, with superseded records kept `keep_days`. As `context.js` reads
+    it, an item without an entry is on, and only the change just made can be
+    undone."""
+    rng = random.Random(seed)
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", keep_days)
+    shutil.rmtree(world["vault"] / cs.CHANGES, ignore_errors=True)
+    _settings(world).unlink(missing_ok=True)
+    acct, last, shown = _account(world), None, []
+    for days in sorted((rng.uniform(0, 365) for _ in range(14)), reverse=True):
+        monkeypatch.setattr(cs, "_now", lambda days=days: _days_ago(days))
+        try:
+            if last and rng.random() < 0.4:
+                last = cs.undo(acct, last.id)
+            elif rng.random() < 0.6:
+                last = cs.set_server(acct, rng.choice("ab"), rng.choice(cs.SERVER_STATES))
+            else:
+                last = cs.set_skill(acct, rng.choice("xy"), rng.choice(cs.SKILL_STATES))
+        except cs.Refused as exc:
+            shown.append(exc.reason)
+        said = cs.state(acct)
+        listed = sorted((c["kind"], c["item"], c["after"]) for c in said["changed"])
+        shown.append([{one for one in of if one[-1] != "on"} for of in (said["servers"].items(), said["skills"].items(), listed)])
+    return shown
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_dropping_superseded_records_never_changes_what_the_page_shows(world, monkeypatch, seed):
+    assert _history(world, monkeypatch, seed, 90) == _history(world, monkeypatch, seed, 10_000)

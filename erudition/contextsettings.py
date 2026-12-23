@@ -22,8 +22,9 @@ while the setting still equals its `after`. A record's name starts with its
 thread's `thread_key`, so one thread's records are found without opening
 the rest (`thread_records`; one named before v17 is opened until it is
 renamed). Each record written also drops the records
-undone more than `UNDONE_KEPT_DAYS` ago and renames a record named before
-v17 to carry its thread's key.
+undone more than `UNDONE_KEPT_DAYS` ago and those made more than
+`SUPERSEDED_KEPT_DAYS` ago that a newer change took over from, and renames a
+record named before v17 to carry its thread's key.
 
 Refusals raise `Refused`: a required item (`bootstrap`'s MCP server, a
 server a `bootstrap` hook needs, a linked vault skill), a deny entry or
@@ -42,6 +43,7 @@ import os
 import re
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -55,6 +57,7 @@ SKILL_STATES = ("on", "off", "name-only")
 TRIES = 3
 CHANGES = Path(dailynote.WORKDIR) / "sessions" / "changes"
 UNDONE_KEPT_DAYS = 30
+SUPERSEDED_KEPT_DAYS = 90
 
 Kind = Literal["server", "skill"]
 
@@ -265,7 +268,9 @@ def set_skill(acct: Account, key: str, to: str, thread: str | None = None) -> Ch
 def undo(acct: Account, change_id: str) -> None:
     """Put change `change_id`'s `before` back, only while the setting still
     equals its `after`; else `Refused("changed since")`. The record stays,
-    marked `undone`."""
+    marked `undone`. When the record that first put `before` there was
+    dropped as superseded, a new one takes its place, of no thread, so the
+    setting still counts as changed here."""
     path = _record_path(acct, change_id)
     if path is None:
         raise Refused("no such change")
@@ -297,33 +302,53 @@ def undo(acct: Account, change_id: str) -> None:
             raise Refused("changed since")
         return apply(settings)
 
-    _write(acct, guarded)
     stamp = _now()
+    again = None if change.before == "on" or _stands_on_another(acct, change) else Change(
+        _new_id(None, stamp), stamp, acct.name, change.item, change.kind, "on", change.before)
+    _write_recorded(acct, guarded, lambda: again)
     _save_record(acct, path, Change(**{**asdict(change), "undone": stamp}))
     _tidy(acct)
 
 
+def _stands_on_another(acct: Account, change: Change) -> bool:
+    """Whether another change to the same item, not undone, is on record."""
+    return any((c.kind, c.item) == (change.kind, change.item) and c.id != change.id and not c.undone
+               for c in _all_records(acct))
+
+
+def _new_id(thread: str | None, at: str) -> str:
+    return f"{thread_key(thread)}-{at.replace(':', '').replace('-', '').replace('.', '')}-{uuid.uuid4().hex[:8]}"
+
+
 def _change(acct: Account, kind: Kind, item: str, to: str, apply, thread: str | None) -> Change | None:
-    """Records the change as pending just before the settings rename and
-    confirms it after, so a crash between the two leaves a record that
-    still owns what the rename wrote."""
     at = _now()
-    change_id = f"{thread_key(thread)}-{at.replace(':', '').replace('-', '').replace('.', '')}-{uuid.uuid4().hex[:8]}"
-    path = acct.changes / f"{change_id}.json"
+    change_id = _new_id(thread, at)
     made: list[Change] = []
 
     def guarded(settings: dict) -> dict:
         made[:] = [Change(change_id, at, acct.name, item, kind, _current(settings, kind, item), to, thread)]
         return apply(settings)
 
-    def before_rename() -> None:
-        _save_record(acct, path, Change(**{**asdict(made[0]), "pending": True}))
-
-    if not _write(acct, guarded, before_rename):
+    if not _write_recorded(acct, guarded, lambda: made[0]):
         return None
-    _save_record(acct, path, made[0])
     _tidy(acct)
     return made[0]
+
+
+def _write_recorded(acct: Account, apply, record: Callable[[], Change | None]) -> bool:
+    """`_write`, with the change that `record` gives (if any) saved as
+    pending just before the settings rename and confirmed after it, so a
+    crash between the two leaves a record that still owns what the rename
+    wrote."""
+    def save(pending: bool) -> None:
+        change = record()
+        if change is not None:
+            _save_record(acct, acct.changes / f"{change.id}.json", Change(**{**asdict(change), "pending": pending}))
+
+    if not _write(acct, apply, lambda: save(True)):
+        return False
+    save(False)
+    return True
 
 
 def thread_key(thread: str | None) -> str:
@@ -360,12 +385,13 @@ def _record_path(acct: Account, change_id: str) -> Path | None:
 def _tidy(acct: Account) -> None:
     """Drop the records undone more than `UNDONE_KEPT_DAYS` ago and give a
     record named before v17 its thread's key. Only those two kinds are
-    opened: a record is undone after it was made, and its name holds when
-    it was made. Another writer may have moved a file first; that file is
-    left to it."""
+    opened, and every record once one is old enough to be superseded: a
+    record is undone after it was made, and its name holds when it was made.
+    Another writer may have moved a file first; that file is left to it."""
     if not acct.changes.is_dir():
         return
-    oldest = _parsed(_now()) - dt.timedelta(days=UNDONE_KEPT_DAYS)
+    now = _parsed(_now())
+    oldest = now - dt.timedelta(days=UNDONE_KEPT_DAYS)
     for path in acct.changes.glob("*.json"):
         found = _RECORD_NAME.fullmatch(path.stem)
         if found is None or (found["key"] and not _made_before(found["stamp"], oldest)):
@@ -373,11 +399,31 @@ def _tidy(acct: Account) -> None:
         record = dailynote.read_json(path)
         undone = record.get("undone")
         with contextlib.suppress(OSError):
-            if isinstance(undone, str) and _undone_before(undone, oldest):
+            if isinstance(undone, str) and _before(undone, oldest):
                 path.unlink()
             elif not found["key"] and "thread" in record:
                 thread = record["thread"]
                 os.replace(path, path.with_name(f"{thread_key(thread if isinstance(thread, str) else None)}-{path.name}"))
+    _drop_superseded(acct, now - dt.timedelta(days=SUPERSEDED_KEPT_DAYS))
+
+
+def _drop_superseded(acct: Account, oldest: dt.datetime) -> None:
+    """Drop each record made before `oldest` that a newer one for the same
+    item took over from. One that was undone took nothing over, and of one
+    still pending nobody can say."""
+    names = (_RECORD_NAME.fullmatch(path.stem) for path in acct.changes.glob("*.json"))
+    if not any(found and _made_before(found["stamp"], oldest) for found in names):
+        return
+    taken_over = set()
+    for change in _all_records(acct):
+        item = (change.kind, change.item)
+        if change.undone:
+            continue
+        if item in taken_over and _before(change.at, oldest):
+            with contextlib.suppress(OSError):
+                (acct.changes / f"{change.id}.json").unlink()
+        elif not change.pending:
+            taken_over.add(item)
 
 
 def _made_before(stamp: str, oldest: dt.datetime) -> bool:
@@ -389,9 +435,9 @@ def _made_before(stamp: str, oldest: dt.datetime) -> bool:
         return True
 
 
-def _undone_before(undone: str, oldest: dt.datetime) -> bool:
+def _before(stamp: str, oldest: dt.datetime) -> bool:
     try:
-        return _parsed(undone) < oldest
+        return _parsed(stamp) < oldest
     except ValueError:
         return False
 
@@ -535,10 +581,14 @@ def _added_here(acct: Account, key: str, settings: dict) -> bool:
 def _records(acct: Account, settings: dict) -> list[Change]:
     """The account's changes, newest first; a pending one only while
     `settings` hold its `after`."""
+    return [c for c in _all_records(acct) if not c.pending or _current(settings, c.kind, c.item) == c.after]
+
+
+def _all_records(acct: Account) -> list[Change]:
+    """Every record of the account's changes, newest first."""
     if not acct.changes.is_dir():
         return []
-    found = [c for p in acct.changes.glob("*.json") if (c := _record(p)) is not None and c.account == acct.name
-             and (not c.pending or _current(settings, c.kind, c.item) == c.after)]
+    found = [c for p in acct.changes.glob("*.json") if (c := _record(p)) is not None and c.account == acct.name]
     return sorted(found, key=lambda c: (c.at, c.id), reverse=True)
 
 
