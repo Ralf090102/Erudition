@@ -115,6 +115,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
 - Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
 - **A probe that writes runs inside pytest, from a file in the worktree's `tests/`,** so that `conftest.py` gives it a temp home, and asserts that `Path.home()` is one. A probe run from elsewhere on 2026-12-23 overwrote the machine's own `~/.gitconfig`.
+- **Generated shell commands run in a cage only** (`specs/v21/evidence/cage.sb`, macOS `sandbox-exec`): no network, no home folder, no program but a named few and the stand-ins, no write outside its own folder. Stand-ins on `PATH` alone don't hold: on 2026-12-23 `env -i PATH=…` in 28's own check reached the machine's real tools and home.
 - Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
@@ -129,3 +130,4 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-23, on the user's word after two failed reviews of 05: its guard part (12, 14, 15, 16) becomes **28 guard-reader**, with another approach: today's checks stay untouched, one real reader stands beside them, and what it can't read is refused for a work account. That covers the class; chasing single forms had grown to 830 lines and didn't end. The other twelve fixes ship in wave 1.
 - 2026-12-23, on the user's word: a work account's shell may not read the vault as a whole (28 rule 7).
 - 2026-12-23, on the user's word: 01 gets a third round for six small findings, fixed by the coordinator and reviewed by a fresh critic for those only.
+- 2026-12-23, 01's third round failed on one point that a fix of the round had broken: text typed in the filter on Memories was lost at a version's change, as that view is drawn anew at each letter. Fixed with four small ones of the same review, and read again by another critic for those only.

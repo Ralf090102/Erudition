@@ -531,6 +531,24 @@ def check_a_field_that_only_has_the_focus_holds_no_reload(site: Callable[..., Si
     without_a_server(s)
 
 
+def check_a_filter_that_is_typed_holds_the_reload(site: Callable[..., Site]) -> None:
+    """The view is drawn again at each letter, with a new field in the old one's place."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    box = page.get_by_label("Show only memories with this text")
+    box.press_sequentially("oven")
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    come_back(page)
+    bar(page, UPDATED).wait_for(timeout=7_000)
+    page.wait_for_timeout(1_500)
+    assert not reloads and box.input_value() == "oven"
+    box.fill("")
+    soon(page, lambda: len(reloads) == 1)
+    without_a_server(s)
+
+
 def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., Site]) -> None:
     """The server was replaced since the tab last asked. The page reloads for
     it once the click was answered and its Undo is gone."""
@@ -651,6 +669,7 @@ def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
     theirs.get_by_role("button", name="Refresh").click()
     theirs.get_by_text("This account no longer has access.").wait_for()
     assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
+    assert theirs.evaluate("Object.keys(sessionStorage).filter(name => ['key', 'look'].includes(name))") == []
     s.trouble[:] = [text for text in s.trouble if "403" not in text]
 
 
@@ -1091,8 +1110,8 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
         try:
             answer = route.fetch()
             route.fulfill(response=answer, json={key: value for key, value in answer.json().items() if key != "rail"})
-        except PlaywrightError:
-            if not page.is_closed():
+        except PlaywrightError as error:
+            if "disposed" not in str(error) and not page.is_closed():
                 raise
 
     page.route(ASKED_HOME, without_rail)
@@ -1475,10 +1494,10 @@ def check_the_rails_counts_are_muted_and_health_carries_a_dot(site: Callable[...
         muted = role_color(page, "--text-muted")
         counts = page.locator("#rail .places .count")
         for n in range(counts.count()):
-            assert counts.nth(n).evaluate("el => getComputedStyle(el).color") == muted, (at, counts.nth(n).inner_text())
+            assert style(counts.nth(n), "color") == muted, (at, counts.nth(n).inner_text())
         health = page.locator("#rail .places a", has_text="Health")
         assert health.locator(".count .dot.accent[aria-hidden=true]").count() == 1, (at, health.inner_html())
-        assert health.locator(".count .dot.accent").evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--accent")
+        assert style(health.locator(".count .dot.accent"), "backgroundColor") == role_color(page, "--accent")
     rail["counts"]["health_to_fix"] = 0
     poll(page)
     page.locator("#rail .places a", has_text="Health").locator(".count").wait_for(state="detached")
@@ -1494,7 +1513,7 @@ def check_new_in_the_log_is_in_the_text_colour(site: Callable[..., Site]) -> Non
     page = s.beside(SHOP, at="#/log")
     new = page.locator("#app .new").first
     new.wait_for()
-    assert new.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text")
+    assert style(new, "color") == role_color(page, "--text")
 
 
 # --- v18/05: red only where DIRECTION.md lets it be ---------------------------

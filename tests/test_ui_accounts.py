@@ -160,6 +160,17 @@ def test_a_draft_it_may_not_touch_looks_like_one_that_does_not_exist(start_as, v
         ("acme", "id g1x", "ui"), ("acme", "id zzz", "ui")]
 
 
+def test_an_approval_sent_twice_is_no_refusal(start_as, vault):
+    """A tab that closes sends what has no answer yet once more; doctor counts
+    the refusals, as signs of an account that tries ids it doesn't have."""
+    draft_today(vault)
+    server = start_as("acme").login()
+    first, again = (json.loads(send(server, approve=["b1"])[1]) for _ in range(2))
+    assert (first, again) == (answer(approved=["b1"]), answer(gone=["b1"])) and refusals.read(vault) == []
+    send(server, approve=["g1x"])
+    assert [entry["path"] for entry in refusals.read(vault)] == ["id g1x"]
+
+
 @pytest.mark.parametrize("body", [{"approve": ["b1"]}, {"discard": ["b1"]}, {"edits": {"b1": "Planned a short menu → Sent"}}])
 def test_its_own_draft_ends_as_over_mcp(start_as, vault, tmp_path, monkeypatch, body):
     draft_today(vault)
@@ -455,15 +466,17 @@ def test_a_server_that_ends_gives_and_ends_no_login(start_as, vault):
 
 
 def test_an_ending_server_writes_no_logins(tmp_path):
-    """Its own list is from before: the file is the next server's."""
-    now, file = [1_000.0], ui.LoginFile(tmp_path / "ui-logins.json")
-    session = ui.Session(ui.Limits(), file=file, clock=lambda: now[0])
-    key = session.log_in(session.new_token("acme", "t-1"))[0]
-    session.hand_over()
-    (tmp_path / "ui-logins.json").write_text("[]", encoding="utf-8")
+    """Its own list is from before: the file is the next server's, and holds
+    a login that this one never heard of."""
+    now, path = [1_000.0], tmp_path / "ui-logins.json"
+    ending, following = (ui.Session(ui.Limits(), file=ui.LoginFile(path), clock=lambda: now[0]) for _ in range(2))
+    key = ending.log_in(ending.new_token("acme", "t-1"))[0]
+    ending.hand_over()
     now[0] += ui.Limits().kept_login + 1
-    assert session.login_of(key) is None
-    assert (tmp_path / "ui-logins.json").read_text(encoding="utf-8") == "[]"
+    following.log_in(following.new_token("acme", "t-2"))
+    written = path.read_text(encoding="utf-8")
+    assert ending.login_of(key) is None
+    assert path.read_text(encoding="utf-8") == written != "[]"
 
 
 def test_an_account_that_left_the_lock_while_no_server_ran_is_logged_out_for_good(start_as, vault):

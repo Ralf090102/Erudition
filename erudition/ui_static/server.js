@@ -19,7 +19,7 @@ export function keep(name, value) {
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
 /* Out of the storage with the key, and with the look that look.js keeps for its login. */
-function dropKey() {
+export function dropKey() {
   keep("key", null);
   keep("look", null);
 }
@@ -170,10 +170,9 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
   }
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
-    if (reason === "access") return leave("This account no longer has access."), null;
-    if (reason === "login") {
+    if (reason === "access" || reason === "login") {
       dropKey();
-      return leave(ENDED()), null;
+      return leave(reason === "access" ? "This account no longer has access." : ENDED()), null;
     }
   }
   if (S.out && !login) return null;

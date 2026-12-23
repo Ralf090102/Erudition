@@ -208,6 +208,16 @@ def inner_texts(rows: Locator) -> list[str]:
     raise AssertionError(f"the page never stopped replacing {rows}")
 
 
+def style(one: Locator, name: str) -> str:
+    """The computed style `name` of `one`. An element the page replaced
+    between being found and being read has none, so it is then found again."""
+    for _ in range(50):
+        read = one.evaluate("(el, name) => el.isConnected ? getComputedStyle(el)[name] : null", name)
+        if read is not None:
+            return read
+    raise AssertionError(f"the page never stopped replacing {one}")
+
+
 def says(site: Site, panel: str, *wanted: object) -> None:
     text = squeeze(site.page.locator(f"#{panel}").text_content())
     for want in wanted:
@@ -389,10 +399,11 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     """Make `change` to each answer the server gives to `path`, asked with
     or without a query. An answer still on its way when the check ends
     meets a closed page, and is dropped; a failure while it is open (the
-    server gone) is raised."""
+    server gone) is raised. A context that closes disposes its answers
+    before its pages say they are closed."""
     def gone(error: PlaywrightError) -> bool:
         closed = page.is_closed() if hasattr(page, "is_closed") else "net::ERR" not in str(error)
-        return closed and ("disposed" in str(error) or "closed" in str(error))
+        return "disposed" in str(error) or closed and "closed" in str(error)
 
     def handle(route: Route) -> None:
         try:
