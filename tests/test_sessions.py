@@ -360,7 +360,7 @@ def test_a_command_that_read_nothing_in_the_end_tells_no_note(tmp_path):
 def test_a_command_tells_only_the_notes_it_surely_read(tmp_path):
     """The result of a call decides, and it is that call's own."""
     log = Log()
-    log.tool("Bash", {"command": "cat gone.md a.md | head -50"}, "cat: gone.md: No such file or directory\ntext")
+    log.tool("Bash", {"command": "cat a.md gone.md | head -500"}, "text\n" * 300 + "cat: gone.md: No such file or directory\n")
     log.tool("Bash", {"command": "pushd ../other && cat b.md && popd && grep x c.md"}, "~/other\ntext")
     log.tool("Bash", {"command": "[ -f d.md ] && cat d.md; ls"}, "main.py")
     log.tool("PowerShell", {"command": "gc gone.md; gc e.md"},
@@ -402,6 +402,8 @@ def test_parallel_commands_each_tell_their_own_notes(tmp_path):
     ("grep x a.md", "", True),
     ("grep x a.md", "Exit code 1", True),
     ("cat a.md | grep x", "Exit code 1\n", True),
+    ("ls | grep x", "Exit code 1", True),
+    ("ls | grep x", "Exit code 2", False),
     ("grep x a.md", "Exit code 2\ngrep: a.md: No such file", False),
     ("grep x a.md", "Exit code 127", False),
     ("grep x a.md", "The user doesn't want to proceed with this tool use.", False),
@@ -422,6 +424,7 @@ def test_a_routine_command_that_failed_is_routine_no_more(tmp_path, command, res
 @pytest.mark.parametrize("command, result, routine", [
     ("git checkout src", "Updated 3 paths from the index", False),
     ("git status && git checkout src 2>&1 | tail -1", "On branch main\nUpdated 1 path from 4f1c2ab\n", False),
+    ("git log -300 && git checkout src", "a commit\n" * 300 + "Updated 1 path from the index", False),
     ("git checkout src", "Switched to branch 'src'", True),
     ("git checkout src", "", True),
     ("grep -rn checkout notes", "Updated 1 path from the index", True),

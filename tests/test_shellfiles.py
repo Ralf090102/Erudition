@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import pace
-from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, names_a_file, read_by, reading
+from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, Reading, names_a_file, read_by, reading
 
 HERE = "/code/widget"
 
@@ -224,6 +224,14 @@ def test_a_way_that_a_link_can_turn_is_told_with_the_file(command, reached):
 GONE = "cat: gone.md: No such file or directory"
 
 
+def test_each_result_is_asked_for_itself():
+    read = reading("cat gone.md; cat a.md; ls", HERE)
+    assert [[one.path for one in read.told(result)] for result in ("text", GONE, GONE.replace("gone", "a"), "text")] == [
+        at("gone.md", "a.md"), at("a.md"), at("gone.md"), at("gone.md", "a.md")]
+    moved, path = reading("cd gone.md; cat a.md", HERE), at("gone.md/a.md")
+    assert [list(moved.misplaced(path, result)) for result in ("text", GONE, "text")] == [[], path, []]
+
+
 @pytest.mark.parametrize("command, result, files", [
     # The result says that a name isn't there, whatever the exit code.
     ("cat gone.md | head -50", GONE, []),
@@ -426,7 +434,7 @@ def test_a_long_command_is_read_in_time_that_grows_with_it():
 
 
 PRINTED = "".join(f"    x{n} = 'cat a{n}.md' if y[{n}] else None  # it's one of [{n} files]\n" for n in range(16_000))
-GONE = "".join(f"cat: {n}.md: No such file or directory\n" for n in range(2_000))
+ALL_GONE = "".join(f"cat: {n}.md: No such file or directory\n" for n in range(2_000))
 
 
 @pytest.mark.parametrize("piece, powershell", [
@@ -437,17 +445,19 @@ def test_a_long_chain_is_followed_in_time(piece, powershell):
     """What a file was read after is part of whether it was: each command of
     a chain asks after all before it."""
     command = piece * ((LONGEST_COMMAND - 10) // len(piece)) + "cat a.md"
-    assert pace.passes(lambda: reading(command, HERE, powershell).told(GONE)) < 8
+    assert pace.passes(lambda: reading(command, HERE, powershell).told(ALL_GONE)) < 8
 
 
 @pytest.mark.parametrize("powershell", [False, True])
 def test_a_large_result_is_hardly_looked_at(powershell):
     """A thread has read thousands of files, and loading a megabyte of
     results takes a tenth of a second as it is."""
-    read = reading("cd specs && cat a.md | head -n 50", HERE, powershell)
+    def read() -> Reading:
+        return reading("cd specs && cat a.md | head -n 50", HERE, powershell)
+
     assert len(PRINTED) > 1_000_000
-    assert pace.passes(lambda: read.told(PRINTED)) < 0.3
-    assert pace.passes(lambda: read.misplaced(at("specs/a.md"), PRINTED)) < 0.3
+    assert pace.passes(lambda: read().told(PRINTED)) < 0.3
+    assert pace.passes(lambda: read().misplaced(at("specs/a.md"), PRINTED)) < 0.3
 
 
 @pytest.mark.parametrize("powershell", [False, True])
