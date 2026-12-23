@@ -88,6 +88,9 @@ def test_a_word_is_composed_from_its_pieces(command, words):
     ("((1<<2)); a", [["a"]]),
     ("a $((b c) )", [["a", V], ["b", "c"]]),
     ('a "$(c d)" `e`', [["a", V, V], ["c", "d"], ["e"]]),
+    ("a `b \\`c d\\` e` f; g", [["a", V, "f"], ["b", V, "e"], ["c", "d"], ["g"]]),
+    ('a "`b \\\\\\`c \\\\\\`d`"', [["a", V], ["b", "`c", "`d"]]),
+    ('a "`b \\"c d\\"`"', [["a", V], ["b", "c d"]]),
     ("a ${b:-c d}e", [["a", f"{V}e"], ["b", "c", "d"]]),
     ("a \"${b:-it's}\" c", [["a", V, "c"], ["b", "it's"]]),
     ('a "${b:-$(c d)}"', [["a", V], ["c", "d"], ["b", "$(c", "d)"]]),
@@ -106,6 +109,8 @@ def test_commands_are_told_apart(command, words):
     "tmux new -d 'a \"b c\"'", "screen -dm bash -c 'a \"b c\"'", "xargs sh -c 'a \"b c\"'", "echo 'a \"b c\"' | xargs -I{} sh -c {}",
     "bash -c 'bash -c \"a '\\''b c'\\''\"'", "x=\"$(bash -c 'a \"b c\"')\"", "bash -c 'a \\\n \"b c\"'",
     "bash <<-'E'\n\tx <<F\n\ty\n\tF\n\ta \"b c\"\n\tE", "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
+    "echo 'a \"b c\"' | cat | sh", "echo 'a \"b c\"' | cat - | cat | bash -s", "cat <<'E' | cat | sh\na \"b c\"\nE", "cat <<< 'a \"b c\"' | sh",
+    "echo 'a \"b c\"' | cat | xargs -I{} sh -c {}", "xargs -0 sh -c <<< 'a \"b c\"'", "printf 'a \"b c\"%s\\n' | sh",
 ])
 def test_code_for_a_shell_is_read_as_commands(command):
     assert ["a", "b c"] in [words[words[0] == "env" :] for words in _said(command)]
@@ -128,6 +133,7 @@ def test_what_no_shell_runs_is_no_code(command):
     'bash -c "a $B"', 'bash -c "$B; a"', 'bash $B -c "a $C"', "bash -c 'a '\"$B\"", "eval \"$(a)\"", "sh -c 'a", "bash -c 'a \"b'", "a $(b", "bash -c 'a \"$@\"' _ b",
     "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "(echo a; echo b) | sh", "((echo a; echo b) | sh)", "printf '%s %s' a b | sh", "bash <<< \"a $B\"",
     'tmux new "a $B"', "env -S \"a $B\"", "sh -c \"a '\\\"$B\\\"'\"$C", 'b "$\\\n(a)"', "b $(\\\n(1<<2))\na",
+    "a | cat | sh", "echo a | tee x | sh", "echo a | command cat | sh", "echo a | cat x - | sh", "(echo a) | cat | sh", "echo a | { cat; } | sh", "echo a | (cat) | cat | sh",
 ])
 def test_code_that_isnt_literal_or_doesnt_close_is_told(command):
     (told, *_) = _unread(command)
@@ -164,27 +170,3 @@ def test_a_program_is_told_from_an_argument():
         args = words.split()
         assert shellread.program_at(args) >= len(args) - 1, words
     assert shellread.program_at(["env", "grep", "-r", "x"]) == 1 and shellread.program_at(["echo", "x"]) == 0
-
-
-def test_a_judgement_ends_when_its_time_is_over(monkeypatch):
-    monkeypatch.setattr(shellread, "SECONDS", 0.05)
-    with pytest.raises(shellread.TooMuchError), shellread.judging():
-        while True:
-            shellread.step()
-    shellread.step()
-
-
-def test_a_question_is_asked_once_in_a_judgement_and_costs_time(monkeypatch):
-    asked: list[int] = []
-
-    def question(about: int) -> int:
-        asked.append(about)
-        return -about
-
-    with shellread.judging(), shellread.judging():
-        assert [shellread.asked(question, n) for n in (1, 2, 1)] == [-1, -2, -1]
-    assert asked == [1, 2]
-    with pytest.raises(shellread.TooMuchError), shellread.judging():
-        for n in range(10_000):
-            shellread.asked(question, n)
-    assert len(asked) < 200

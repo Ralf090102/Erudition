@@ -137,7 +137,7 @@ def test_the_review_policy_sees_the_joined_command(world):
     def needs_review(target) -> str:
         return review.REQUIRED
 
-    reason = review.command_block("gh pr \\\n merge 5", str(world.code / "Playground"), world.vault, needs_review, True)
+    reason = review.command_block("gh pr \\\n merge 5", str(world.code / "Playground"), world.vault, needs_review, True, composed=True)
     assert reason is not None
 
 
@@ -159,7 +159,7 @@ def _before_each_subcommand(command: str, option: str) -> str:
 @pytest.mark.parametrize("option", WITH_A_VALUE)
 def test_a_quoted_value_hides_no_refused_git_command(world, capsys, option):
     assert [row for row in GIT_ROWS if _judged(world, capsys, _before_each_subcommand(row, option)) != 2] == []
-    assert [row for row in OF_BOTH if not git_guard.dangerous(_before_each_subcommand(row, option)) and "sh -c" not in row] == []
+    assert [row for row in OF_BOTH if not git_guard.dangerous(_before_each_subcommand(row, option), composed=True) and "sh -c" not in row] == []
 
 
 @pytest.fixture

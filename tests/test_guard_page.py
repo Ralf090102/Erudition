@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-import sys
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from repo_world import build, guard
+from test_guard_files import in_a_cage, needs_a_cage, stand_in
 
 from erudition import guard as git_guard
 
@@ -294,12 +293,18 @@ def test_a_vault_with_a_space_in_its_path_is_placed(world, tmp_path):
     shutil.copytree(world.vault, vault)
     for command in ("cat '{}/.erudition/ui.json'", "cat '{}'/.erudition/*", "cd '{}' && cat .erudition/ui.json"):
         spelled = command.format(vault.as_posix())
-        assert git_guard.account_block(spelled, str(world.code), "tundra", lambda repo: None, vault), spelled
+        assert _reason(spelled, world.code, vault), spelled
+
+
+def _reason(command: str, cwd, vault) -> str | None:
+    """What `account_block` says to the raw text or to the composed commands."""
+    said = (git_guard.account_block(command, str(cwd), "tundra", lambda repo: None, vault, composed) for composed in (False, True))
+    return next(filter(None, said), None)
 
 
 def test_without_a_vault_only_the_names_are_judged(world):
     def reason(command: str) -> str | None:
-        return git_guard.account_block(command, str(world.code), "tundra", lambda repo: None, None)
+        return _reason(command, world.code, None)
 
     assert reason("env -u CLAUDE_CONFIG_DIR erudition ui") and reason('cat "$D/.erudition/ui.json"')
     assert reason('cp -r "$D/.erudition" x') and reason('cat "$D/.erudition/$n.json"')
@@ -323,21 +328,18 @@ WHERE = ["", "./", "{page}/", "../../vault/.erudition/", "$V/.erudition/", "../.
          "../../{vault,x}/.erudition/"]
 NAMES = ["ui.json", "ui-logins.json", "u*.json", "*", "ui{,-logins}.json", "[tu]i.json", "u?-*n", "x.json"]
 
-needs_bash = pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="needs bash on POSIX paths")
 generated = settings(max_examples=int(os.environ.get("GUARD_EXAMPLES", "200")), deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 
 @pytest.fixture(scope="module")
 def shell_world(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
-        tmp = tmp_path_factory.mktemp("page")
+        tmp = tmp_path_factory.mktemp("page") / "two" / "deeper"
+        tmp.mkdir(parents=True)
         world = build(tmp, mp)
         _with_logins(world.vault)
-        (tmp / "bin").mkdir()
         for name, takes in (("erudition", "ui"), ("python3", "-m erudition ui")):
-            tool = tmp / "bin" / name
-            tool.write_text(f'#!/bin/sh\ncase "$*" in "{takes}"|"{takes} "*) echo "as ${{CLAUDE_CONFIG_DIR-nobody}}" >> "{tmp}/started";; esac\n', encoding="utf-8")
-            tool.chmod(0o755)
+            stand_in(tmp, name, f'case "$*" in "{takes}"|"{takes} "*) echo "as ${{CLAUDE_CONFIG_DIR-nobody}}" >> "{tmp}/started";; esac')
         yield world
 
 
@@ -347,21 +349,17 @@ def _split(command: str, at: int) -> str:
 
 
 def _bash(world, command: str) -> str:
-    """What bash prints, in an empty folder, for a command the guard lets through, else "". Its PATH holds the
-    stand-ins and the system's own tools, so no command can reach a real `erudition`, and it gets no other
-    variable of this process."""
+    """What bash prints, in an empty folder, for a command the guard lets through, else "". The world is two folders
+    deep, so that no `../../*` of a command names another test's files."""
     here, tmp = world.code / "Playground", world.vault.parent
     shutil.rmtree(here)
     (here / "sub").mkdir(parents=True)
-    if git_guard.account_block(command, str(here), "tundra", lambda repo: None, world.vault) is not None:
+    if _reason(command, here, world.vault) is not None:
         return ""
-    env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "HOME": str(world.home), "BIN": str(tmp / "bin"), "CLAUDE_CONFIG_DIR": OWN,
-           "OWN": OWN, "V": str(world.vault)}
-    return subprocess.run(["bash", "-c", command], cwd=here, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          stdin=subprocess.DEVNULL, timeout=20, check=False).stdout
+    return in_a_cage(tmp, command, here, BIN=str(tmp / "bin"), CLAUDE_CONFIG_DIR=OWN, OWN=OWN, V=str(world.vault))
 
 
-@needs_bash
+@needs_a_cage
 @generated
 @given(before=st.sampled_from(BEFORE), given_env=st.sampled_from(WITH), page=st.sampled_from(PAGE), wrap=st.sampled_from(WRAPS),
        cut=st.integers(0, 120))
@@ -373,7 +371,7 @@ def test_bash_agrees_every_page_started_is_the_accounts_own(shell_world, before,
     assert not started.exists() or set(started.read_text(encoding="utf-8").splitlines()) == {f"as {OWN}"}, command
 
 
-@needs_bash
+@needs_a_cage
 @generated
 @given(read=st.sampled_from(READS), folder=st.sampled_from(FOLDERS), where=st.sampled_from(WHERE), name=st.sampled_from(NAMES),
        cut=st.integers(0, 60))

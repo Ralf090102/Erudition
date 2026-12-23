@@ -60,6 +60,7 @@ UNPLACED = ("git-guard can't tell which repo this merge is in, so it counts as n
 LOOSENS = ("only the personal account can loosen a project's review (set `review: none` or drop "
            "`review: required`)")
 
+_WORTH_A_LOOK = re.compile(r"commit|push|merge|PullRequest", re.IGNORECASE)
 _REST_MERGE = re.compile(r"repos/([^/\s'\"]+)/([^/\s'\"]+)/pulls/[^/\s'\"]+/merge(?![\w-])")
 _PUT = re.compile(r"(?:^|[\s='\"]|-X)PUT\b", re.IGNORECASE)
 _GRAPHQL_MERGE = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
@@ -70,7 +71,7 @@ _PR_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+\S*")
 _HOSTED = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?((?=[^/:\s]+?\.[^/:\s])[^/:\s]++)[:/]([^/\s]+)/([^/\s]+?)"
                      r"(?:\.git)?(?:/pull/\S*)?/?")
 _OWNER_NAME = re.compile(r"([^/\s:]+)/([^/\s:]+?)(?:\.git)?")
-_git = partial(shellread.asked, git_output)
+_git = partial(guard.asked, git_output)
 _PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 _PUSH_EVERY_BRANCH = {"--all", "--branches", "--mirror"}
 _DEFAULTS = frozenset({"main", "master"})
@@ -241,19 +242,22 @@ def judged(targets: list[Target] | None, policy_of: Policy, strict: bool,
     means the guard couldn't place it."""
     if targets is None:
         return UNPLACED if strict else None
-    needs = next((t for t in targets if shellread.asked(policy_of, t) == REQUIRED), None)
+    needs = next((t for t in targets if guard.asked(policy_of, t) == REQUIRED), None)
     return reason(needs) if needs else None
 
 
-def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: Policy, strict: bool) -> str | None:
+def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: Policy, strict: bool,
+                  composed: bool = False) -> str | None:
     """Why the review policy refuses `command`, else None. `policy_of`
     answers REQUIRED or NONE for a repo; `strict` (a non-personal account)
     refuses a merge the guard can't place."""
+    if not composed and not _WORTH_A_LOOK.search(command):
+        return None
     named = _GH_REPO.search(guard._STRIP.sub(" ", command))
-    composed = (word.partition("=") for c in shellread.commands(command) for word in c.args)
+    said = [word.partition("=") for c in shellread.commands(command) for word in c.args] if composed else []
     gh_repos = dict.fromkeys([named.group(1) if named else os.environ.get("GH_REPO"),
-                              *(value for name, _, value in composed if name == "GH_REPO" and value)])
-    for call in guard.walk(command, cwd):
+                              *(value for name, _, value in said if name == "GH_REPO" and value)])
+    for call in (guard.composed_calls if composed else guard.walk)(command, cwd):
         if call.program == "git":
             reasons = [_git_check(call, vault, policy_of, strict)]
         elif call.program == "gh":
@@ -272,11 +276,11 @@ def _git_check(call: guard.Call, vault: Path | None, policy_of: Policy, strict: 
     checkout = Checkout.find(git.repo)
     if checkout is None:
         return None
-    branch = checkout.branch()
+    branch = guard.asked(Checkout.branch, checkout)
     if git.sub == "commit":
-        if vault is not None and checkout.is_vault(vault):
+        if vault is not None and guard.asked(Checkout.is_vault, checkout, vault):
             return None
-        if branch and branch in checkout.default_branches() and checkout.born(branch):
+        if branch and branch in guard.asked(Checkout.default_branches, checkout) and guard.asked(Checkout.born, checkout, branch):
             return (f"{branch} is the default branch of {checkout.name}: commit on a branch instead "
                     "(git switch -c <type>/<slug>)")
         return None
@@ -300,17 +304,17 @@ def _push_check(git: guard.GitCall, checkout: Checkout, branch: str | None, poli
     remote = positional[0] if positional else "origin"
     if remote == "origin":
         targets: list[Target] | None = [Target(checkout.name, None, checkout)]
-        defaults = checkout.default_branches()
+        defaults = guard.asked(Checkout.default_branches, checkout)
     else:
         url = remote if ("/" in remote or ":" in remote) else checkout.remotes().get(remote)
         found = target_of(url) if url else None
         targets = [found] if found else None
-        defaults = checkout.default_branches() | _DEFAULTS
+        defaults = guard.asked(Checkout.default_branches, checkout) | _DEFAULTS
     specs = positional[1:]
     matching = every or any(s.lstrip("+") == ":" or "*" in s for s in specs) or (not specs and _pushes_matching(
         git, checkout, remote))
     sources = {spec.lstrip("+").partition(":")[0] for spec in specs} or {"HEAD"}
-    if not matching and branch and not checkout.born(branch) and sources <= {"HEAD", "@", branch}:
+    if not matching and branch and not guard.asked(Checkout.born, checkout, branch) and sources <= {"HEAD", "@", branch}:
         return None
     reached = set(defaults) if matching else _destinations(specs, branch)
     if not reached & defaults:
@@ -326,7 +330,8 @@ def _pushes_matching(git: guard.GitCall, checkout: Checkout, remote: str) -> boo
     set_here = [value.partition("=")[2] for value in given if value.lower().startswith("push.default=")]
     style = set_here[-1] if set_here else next(iter(checkout.config("--get", "push.default")), "")
     pushes = any(value.lower().startswith(f"remote.{remote.lower()}.push=") for value in given)
-    return style.lower() == "matching" or pushes or bool(checkout.config("--get-all", f"remote.{remote}.push"))
+    set_there = (_git(checkout.top, "config", "--get-regexp", r"^remote\..*\.push$") or "").splitlines()
+    return style.lower() == "matching" or pushes or any(line.startswith(f"remote.{remote}.push ") for line in set_there)
 
 
 def _destinations(specs: list[str], branch: str | None) -> set[str]:
@@ -414,7 +419,7 @@ def policy(vault: Path | None, table: AccessTable | None, root: Path | None, tar
 
     if vault is None:
         return REQUIRED if strict else NONE
-    hints, notes_root = denyrules.live_hints(vault)
+    hints, notes_root = guard.asked(denyrules.live_hints, vault)
     folder = _folder_under(target, root)
     notes = list(_notes_for(vault, hints, notes_root, folder or target.name))
     if table is None:
@@ -447,17 +452,24 @@ def _notes_for(vault: Path, hints, notes_root: str, repo: str) -> Iterable[tuple
     """(path, text) of each project note that speaks for `repo`: the one
     `[automation.projects]` maps its folder to, and every one whose `repo:`
     names it (its last path part, without `.git`, case-insensitive)."""
-    from erudition import lint
-
     key = same_path_key(repo)
     mapped = next((note for name, note in hints.items() if same_path_key(name) == key), None)
+    for rel, text, last in guard.asked(_repos_of_notes, vault, notes_root):
+        if Path(rel).stem == mapped or (last and last.casefold() == repo.casefold()):
+            yield rel, text
+
+
+def _repos_of_notes(vault: Path, notes_root: str) -> list[tuple[str, str, str]]:
+    """(path, text, the last part of its `repo:`) of each project note."""
+    from erudition import lint
+
+    found = []
     for rel in access._project_notes(vault, notes_root):
         text = (vault / rel).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
         value = lint.parse_frontmatter(text)[0].get("repo")
-        last = (value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-                if isinstance(value, str) else "")
-        if Path(rel).stem == mapped or (last and last.casefold() == repo.casefold()):
-            yield rel, text
+        found.append((rel, text, value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+                      if isinstance(value, str) else ""))
+    return found
 
 
 def _folder_under(target: Target, root: Path | None) -> str | None:

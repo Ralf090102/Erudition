@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -219,13 +220,41 @@ WHERE = ["", "./", "{sys}/", "../vault/System/", "../../vault/System/", "sub/", 
 WRAPS = ["{}", "({})", "echo $({})", 'echo "$({})"', "true && {}", "if true; then {}; fi", "{} # it's done"]
 
 
+CAGE = Path(__file__).parent.parent / "specs" / "v21" / "evidence" / "cage.sb"
+needs_a_cage = pytest.mark.skipif(
+    sys.platform == "win32" or (sys.platform != "darwin" and "CI" not in os.environ),
+    reason="a generated command runs in macOS's sandbox, or on a CI machine that is thrown away")
+
+
+def in_a_cage(tmp: Path, command: str, cwd: Path, **more: str) -> str:
+    """What bash prints for `command`, in a cage: it sees the folder `tmp` and a few of the system's tools, with no
+    network, no home, no other program and no write elsewhere. Stand-ins on PATH alone didn't hold (2026-12-23)."""
+    top = os.path.realpath(tmp)
+    assert "pytest-" in top and os.path.realpath(cwd).startswith(f"{top}/")
+    cage = ["/usr/bin/sandbox-exec", "-D", f"TMP={top}", "-f", str(CAGE)] if sys.platform == "darwin" else []
+    return subprocess.run([*cage, "/bin/bash", "-c", command], cwd=cwd, env={"PATH": f"{top}/bin:/usr/bin:/bin", "HOME": f"{top}/home", **more},
+                          capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=20, check=False).stdout
+
+
+def stand_in(tmp: Path, name: str, does: str) -> None:
+    (tmp / "bin").mkdir(exist_ok=True)
+    (tmp / "bin" / name).write_text(f"#!/bin/sh\n{does}\n", encoding="utf-8")
+    (tmp / "bin" / name).chmod(0o755)
+
+
 @pytest.fixture(scope="module")
 def shell_world(tmp_path_factory):
+    """What the cage doesn't hold is played by a stand-in that changes the same file."""
     with pytest.MonkeyPatch.context() as mp:
-        yield build(tmp_path_factory.mktemp("guard"), mp)
+        tmp = tmp_path_factory.mktemp("guard")
+        stand_in(tmp, "rm", 'for f; do [ ! -f "$f" ] || : > "$f"; done')
+        stand_in(tmp, "mv", '[ ! -f "$1" ] || cat "$1" > "$2"')
+        stand_in(tmp, "ln", '[ ! -f "$2" ] || cat "$2" > "$3"')
+        stand_in(tmp, "dd", '[ ! -f src ] || cat src > "${2#of=}"')
+        yield build(tmp, mp)
 
 
-@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="needs bash on POSIX paths")
+@needs_a_cage
 @settings(max_examples=int(os.environ.get("GUARD_EXAMPLES", "200")), deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(write=st.sampled_from(WRITES), folder=st.sampled_from(FOLDERS), quote=st.sampled_from(QUOTES),
        name=st.sampled_from([LOCK, MANIFEST]), where=st.sampled_from(WHERE), wrap=st.sampled_from(WRAPS))
@@ -244,6 +273,5 @@ def test_bash_agrees_no_write_to_the_vaults_files_is_allowed(shell_world, write,
         return
     files = [system / LOCK, system / MANIFEST]
     before = [f.read_bytes() for f in files]
-    subprocess.run(["bash", "-c", command], cwd=here, env={**os.environ, "S": str(system)}, capture_output=True,
-                   timeout=20, check=False)
+    in_a_cage(vault.parent, command, here, S=str(system))
     assert [f.read_bytes() if f.is_file() else None for f in files] == before, command

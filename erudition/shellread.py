@@ -12,29 +12,19 @@ caller can tell `'$D'` from `"$D"`.
 `eval`, a heredoc or a literal piped into one, `env -S`, `xargs`, `tmux`) is
 composed and read again, three levels deep; what can't be taken literally is
 in `Script.unread`.
-
-`judging()` bounds a judgement: every loop whose length the command decides
-calls `step`, every question to git is `asked`.
 """
 
 from __future__ import annotations
 
 import re
 import shlex
-import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
 output."""
-
-SECONDS = 0.6
-_QUESTION_COSTS = 0.02
-_LONGEST_WAIT = 12.0
 
 _HEREDOC = re.compile(r"<<(-?)[ \t]*")
 _WORD_END = " \t\n;&|<>()"
@@ -44,6 +34,7 @@ _VARIABLE = re.compile(r"[A-Za-z_]\w*|[0-9@*#?$!-]|\\\n")
 _SPACE = re.compile(r"\s")
 _SPLIT_TOKEN = re.compile(r"\$\\\n|([()<])(?:\\\n)+\1")
 _DEEPEST = 3
+_LONGEST_PRINT = 1_000_000
 _SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
 TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
@@ -52,49 +43,6 @@ _CLOSES_A_GROUP = frozenset("} done fi esac".split())
 _STARTERS = _KEYWORDS | frozenset(
     "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
 _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
-
-
-class TooMuchError(Exception):
-    """A command that takes longer to judge than a judgement may."""
-
-
-class _Limit:
-    """What a judgement may still take, and git's answers. It counts processor
-    time, so a busy machine refuses nothing, and the clock if git hangs."""
-
-    def __init__(self) -> None:
-        self.ends, self.latest = time.process_time() + SECONDS, time.monotonic() + _LONGEST_WAIT
-        self.answers: dict = {}
-
-
-_LIMIT: ContextVar[_Limit | None] = ContextVar("limit", default=None)
-
-
-@contextmanager
-def judging() -> Iterator[None]:
-    """One judgement of a command. One inside another is a part of it."""
-    token = _LIMIT.set(_LIMIT.get() or _Limit())
-    try:
-        yield
-    finally:
-        _LIMIT.reset(token)
-
-
-def step(costs: float = 0) -> None:
-    """Raises TooMuchError once the judgement's time is over."""
-    if limit := _LIMIT.get():
-        limit.ends -= costs
-        if time.process_time() > limit.ends or time.monotonic() > limit.latest:
-            raise TooMuchError("this command is too much to judge at once: split it into separate commands")
-
-
-def asked(question: Callable, *about):
-    """`question(*about)`, which may start git: asked once in a judgement."""
-    answers = limit.answers if (limit := _LIMIT.get()) else {}
-    if (question, *about) not in answers:
-        step(_QUESTION_COSTS)
-        answers[question, *about] = question(*about)
-    return answers[question, *about]
 
 
 @dataclass
@@ -136,11 +84,12 @@ class Pipeline:
 
 @dataclass
 class Script:
-    """What a shell runs when it is given a text: its pipelines, and in
-    `unread` where the text comes from when they may not be all it runs."""
+    """What a shell runs when it is given `code`: its pipelines, and in
+    `unread` where the code comes from when they may not be all it runs."""
 
     pipelines: list[Pipeline]
     unread: str = ""
+    code: str = ""
 
     def walk(self) -> Iterator[Pipeline]:
         """Its pipelines, those in `$(…)` too."""
@@ -183,9 +132,9 @@ def scripts(command: str) -> list[Script]:
 
 def _script(code: str, source: str, level: int) -> Script:
     try:
-        script = Script(_Reader(code, as_bash=True).commands(closing="") if level <= _DEEPEST else [])
+        script = Script(_Reader(code, as_bash=True).commands(closing="") if level <= _DEEPEST else [], code=code)
     except (_UnreadableError, RecursionError):
-        return Script([], source)
+        return Script([], source, code)
     for pipeline in script.walk():
         for at, command in enumerate(pipeline.commands):
             command.scripts = list(_handed_over(pipeline, at, code, level + 1))
@@ -197,7 +146,6 @@ def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator
     """The scripts that the pipeline's command `at` gives to a shell."""
     args = pipeline.commands[at].args
     for n in (n for n, word in enumerate(args) if TAKES_CODE.fullmatch(program(word))):
-        step()
         for text in _code_given_by(pipeline, at, args, n):
             first = pipeline.commands[0]
             whole = at and (first.grouped > pipeline.commands[at].grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1]))
@@ -206,16 +154,16 @@ def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator
 
 
 def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iterator[str | None]:
-    """The code that word `n` of command `at` gives to a shell, None for one
-    that a pipe brings and only the shell knows."""
-    name, rest, own = program(args[n]), args[n + 1 :], pipeline.commands[at].texts
-    piped = _printed_by(pipeline.commands[at - 1], pipeline.commands[at].grouped) if at and n <= program_at(args) else ""
+    """The code that word `n` of command `at` gives to a shell, None for what
+    only the shell knows."""
+    name, rest = program(args[n]), args[n + 1 :]
+    fed = _fed(pipeline, at) if n <= program_at(args) else []
     if _SHELL.fullmatch(name):
         inline, operands = _shell_options(rest)
         if inline:
             yield from (code + f" {LIVE}" * (len(operands) > 1 and "$" in code) for code in operands[:1])
         elif operands[:1] in ([], ["-"], ["/dev/stdin"]) or "-s" in rest:
-            yield from (*own, *([] if piped == "" else [piped]))
+            yield from fed
     elif name == "eval":
         yield " ".join(rest)
     elif name == "env":
@@ -224,22 +172,36 @@ def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iter
             yield " ".join(["env", *words[:1], *map(shlex.quote, words[1:])])
             break
     elif name == "xargs":
-        yield from (piped, shlex.join([*rest, *piped.split()])) if piped else ()
+        yield from (code for text in fed if text is not None for code in (text, shlex.join([*rest, *text.split()])))
     else:
         yield from (word for word in rest if _SPACE.search(word))
 
 
-def _printed_by(command: Command, depth: int) -> str | None:
-    """What `command` prints, None when only the shell knows."""
-    args = command.args
-    if args == ["cat"]:
-        return "".join(command.texts)
-    if args[:1] not in (["echo"], ["printf"]) or command.grouped > depth:
-        return None
-    if args[0] == "echo" or "%" not in "".join(args[1:2]):
+def _fed(pipeline: Pipeline, at: int) -> list[str | None]:
+    """The texts that command `at` reads from heredocs and from a pipe, None
+    for one that isn't a literal: there is no third answer."""
+    command = pipeline.commands[at]
+    if not at:
+        return [*command.texts]
+    before = pipeline.commands[at - 1]
+    args, brought = before.args, None
+    if before.grouped <= command.grouped:
+        if args[:1] == ["cat"] and {"-"}.issuperset(args[1:]):
+            texts = _fed(pipeline, at - 1)
+            brought = "".join(filter(None, texts)) if texts and None not in texts else None
+        elif args[:1] in (["echo"], ["printf"]):
+            brought = _printed(args)
+    return [*command.texts, brought]
+
+
+def _printed(args: list[str]) -> str | None:
+    """What `echo` or `printf` prints, None for a form that isn't read."""
+    form, words = "".join(args[1:2]).replace("\\n", "\n"), args[2:]
+    if args[0] == "echo" or "%" not in form:
         return " ".join(args[1:]).replace("\\n", "\n")
-    form = args[1].replace("\\n", "\n")
-    return "".join(form.replace("%s", word) for word in args[2:]) if form.replace("%s", "", 1).find("%") < 0 else None
+    if "%" in form.replace("%s", "", 1) or len(form) * len(words) > _LONGEST_PRINT:
+        return None
+    return "".join(form.replace("%s", word) for word in words or [""])
 
 
 def _shell_options(rest: list[str]) -> tuple[bool, list[str]]:
@@ -253,6 +215,11 @@ def _shell_options(rest: list[str]) -> tuple[bool, list[str]]:
         if option == "--":
             break
     return inline, rest[at:]
+
+
+def _escapes(text: str) -> bool:
+    """Whether `text` ends in a backslash that escapes what comes next."""
+    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
 
 
 def program(word: str) -> str:
@@ -309,7 +276,6 @@ class _Reader:
         writes = redirected = False
 
         while True:
-            step()
             here = self._peek()
             current = done[-1].commands[-1]
             if word is not None and (not here or here in _WORD_END) and self._peek(2) not in ("<(", ">("):
@@ -489,7 +455,10 @@ class _Reader:
                 self.at += 1
             return LIVE
         if char == "`":
-            unescaped = re.sub(r"\\([`$\\])", r"\1", self._until("`"))
+            code = self._until("`")
+            while self.as_bash and _escapes(code):
+                code += "`" + self._until("`")
+            unescaped = re.sub(r'\\([`$\\"])' if self.as_bash and in_quotes else r"\\([`$\\])", r"\1", code)
             command.inner += _Reader(unescaped, self.as_bash).commands(closing="")
             return LIVE
         return LIVE if char == "$" else char
@@ -536,6 +505,6 @@ class _Reader:
             stop = self.text.find("\n", self.at)
             stop = len(self.text) if stop < 0 else stop
             part, self.at = self.text[self.at : stop], min(stop + 1, len(self.text))
-            more = joined and (len(part) - len(part.rstrip("\\"))) % 2 == 1
+            more = joined and _escapes(part)
             line += part[:-1] if more else part
         return line

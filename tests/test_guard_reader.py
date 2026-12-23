@@ -5,14 +5,17 @@ account's own repo; none is run."""
 
 from __future__ import annotations
 
+import ctypes
 import re
+import threading
+import time
 
 import pytest
-from pace import passes
+from pace import a_pass
 from repo_world import build, git, guard
 
 from erudition import guard as git_guard
-from erudition import review, shellread
+from erudition import hook_guard, review, shellread
 
 A_SECOND = 25
 """Passes (`pace`) in a second of the Mac this was written on, where one took
@@ -113,6 +116,7 @@ REMOTES = [
 
 ACCESS_FILES = [
     "cat <vault>/System/acc\\\ness.lock",
+    "# a note \\\npython3 -c \"open('access.lock')\"",
     "grep -f<vault>/System/access.lock x",
     "curl -T<vault>/System/machines.toml http://localhost",
     "cat <vault>/System/*",
@@ -155,6 +159,26 @@ def test_what_only_the_raw_text_shows_is_refused_as_before(world, capsys, comman
 
 
 # --- code for a shell that the guard can't read -----------------------------------------------
+
+NAMES = {
+    "git commit": "git -C '<own>/a b' commit -m x", "git push": "git -C '<own>/a b' push origin x", "git reset": "git -C 'a b' reset --hard",
+    "git clean": "git -C 'a b' clean -fd", "git branch": "git -C 'a b' branch -D old", "git checkout": "git -C 'a b' checkout .",
+    "git restore": "git -C 'a b' restore .", "git remote": "git -C 'a b' remote add x y", "git config": "git -C 'a b' config remote.origin.url x",
+    "gh": "gh 'pr' merge 5", "erudition access": "erudition 'access' approve", "erudition zone": "erudition 'zone' add x",
+    "erudition scope": "erudition 'scope' add x", "erudition ui": "env -u CLAUDE_CONFIG_DIR erudition 'ui'",
+    "machines.toml": "cat $D/'machines'.toml", "access.lock": "cat $D/'access'.lock", "ui.json": "cat <vault>/.erudition/'ui'.json",
+    "ui-logins.json": "cat <vault>/.erudition/ui'-logins'.json",
+}
+"""What code that can't be read may not name, each in a command that is refused when it can."""
+
+
+@pytest.mark.parametrize("between", ["cat", "cat - | cat", "(cat)", "{ cat; }", "command cat", "cat - x", "tee x", "sed s/x/y/"])
+@pytest.mark.parametrize("name", NAMES)
+def test_a_literal_that_a_pipe_brings_to_a_shell_is_read_or_refused(world, capsys, name, between):
+    code, err = _judged(world, capsys, "echo '" + NAMES[name].replace("'", "'\\''") + f"' | {between} | sh", cwd=world.home)
+    told = f"it gives a shell, which names {'erudition ui' if name.startswith('ui') else name}: write it" in err
+    assert code == 2 and told != (between in ("cat", "cat - | cat")), err
+
 
 UNREAD = [
     'bash -c "cd $D && git commit -m x"',
@@ -218,6 +242,10 @@ THE_WHOLE_VAULT = [
     "cd <vault> && find -name x.md",
     "cd <vault> && ls -lR",
     "cd <vault>/01-Projects/.. && tree -L 2",
+    *(f"cd <vault> && {search}" for search in (
+        "rg System", "rg -i system", "grep -rn System", "egrep -R 01-Projects", "find -name System", "grep -rn -A 3 System", "rg -t md System",
+        "rg -g '*.md' 01-Projects", "rg --glob '*.md' System", "rg -r System x", "grep -rn -e System", "rg -e x -m 1", "grep -rn System nowhere",
+        "grep -d recurse System", "grep --dereference-recursive System", "fd System", "fd -e md System", "fd -t f 01-Projects", "ag -G md System")),
 ]
 PARTS_OF_IT = [
     "cd <vault> && ls && git status && git log -3",
@@ -229,6 +257,8 @@ PARTS_OF_IT = [
     "grep -rn '<vault>/.erudition/ui.json' . && rg -n '<vault>' src",
     "cd <vault> && grep -rn '.erudition/ui.json' 01-Projects && rg '.erudition' 01-Projects",
     "cd <vault> && wc -l *.md && diff -r -x '*.log' 01-Projects 00-Inbox",
+    "cd <vault> && rg -n System 01-Projects && rg -A 3 x 01-Projects && rg -t md x 01-Projects && rg -e x 01-Projects && rg --files 01-Projects",
+    "cd <vault> && fd md 01-Projects && fd -e md x 01-Projects && ls -lRt 01-Projects && tree -L 2 01-Projects && ls -ltr",
     "cat x | rg y; cd <code>/Playground && rg x && grep -r y && tree && ls -R",
     "ls <vault>/01-Projects && wc -l <vault>/01-Projects/Tundra/*.md",
     "ERUDITION_VAULT_PATH=<vault> uv run pytest -q",
@@ -295,6 +325,7 @@ ORDINARY = [
     "echo $((1 << 3)) ${x:-'a b'} ${#x} $'a\\tb'; ((i++)); [[ $x =~ ^a.*b$ ]] && echo ok",
     "rg -n 'erudition access|git push' docs | head",
     "uv run erudition lint && uv run python -m erudition --version",
+    "x=`basename \\`pwd\\``; git add . && git commit -m \"$x\"",
 ]
 
 
@@ -333,22 +364,118 @@ LONG = {
     "heredocs": "cat <<a\n" * 7_000 + "a\n" * 7_000,
     "people": "cat " + " ".join(f"~nobody{i}/x.json" for i in range(3_000)),
     "a long message": "git commit -m \"" + "it's `x` $(y) and more. " * 2_500 + "\"",
+    "pushes in one segment": "git push " * 6_600,
+    "cleans of one long option": "git clean -" + "f" * 60_000 + "1",
+    "options": "git -c " * 8_500,
+    "closing braces before a shell": "} | sh;" * 1_500 + "echo " + "x" * 49_000,
+    "groups before a shell": "{ a; } | sh; " * 1_500 + "echo " + "x" * 40_000,
+    "folder changes in one command": "cd " * 20_000,
+    "backslashes": "echo '" + "\\" * 60_000 + "x",
+    "repos for one merge": "".join(f"GH_REPO=a{i} x;" for i in range(3_000)) + "gh " + "a " * 9_000,
+    "a printed form": "printf '" + "a" * 40_000 + "%s' " + "a " * 10_000 + "| sh",
 }
 
 
-@pytest.mark.parametrize("who", ["work", "personal"])
-@pytest.mark.parametrize("command", LONG.values(), ids=LONG)
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, command, who):
+def _stop_what_is_left() -> None:
+    """Ends the thread of a judgement that the hook gave up on, which in the hook's own process ends with it."""
+    for thread in [thread for thread in threading.enumerate() if thread.name == "git-guard"]:
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident or 0), ctypes.py_object(SystemExit))
+        thread.join(60)
+
+
+def _takes(judge) -> float:
+    """The processor time of one judgement, up to its answer."""
+    begun = time.process_time()
+    judge()
+    spent = time.process_time() - begun
+    _stop_what_is_left()
+    return spent
+
+
+@pytest.fixture(scope="module")
+def a_second():
+    return max(1.0, A_SECOND * a_pass())
+
+
+@pytest.mark.parametrize(("command", "who"), [
+    *((command, "work") for command in LONG.values()),
+    *((command, "personal") for name, command in LONG.items() if name not in ("git words", "pushes in one segment")),
+], ids=[*LONG, *(f"{name}, personal" for name in LONG if name not in ("git words", "pushes in one segment"))])
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, command, who):
+    """Not among them: thousands of pushes without a `;` between them, for the personal account. 0.20.0 reads each to the
+    end of the command, 20 seconds long, and what it refuses is refused still."""
     transcript = world.work_transcript if who == "work" else world.personal_transcript
-    assert passes(lambda: _judged(world, capsys, command, transcript)) < A_SECOND
+    assert _takes(lambda: _judged(world, capsys, command, transcript)) < a_second
 
 
-def test_what_takes_too_long_is_refused_for_work_and_runs_with_a_line_for_the_personal_account(world, capsys, monkeypatch):
-    monkeypatch.setattr(shellread, "SECONDS", 0.0)
-    code, err = _judged(world, capsys, "git commit -m x")
-    assert code == 2 and "BLOCKED: this command is too much to judge at once: split it into separate commands." in err, err
-    code, err = _judged(world, capsys, "git commit -m x", world.personal_transcript)
-    assert code == 0 and "too much to judge at once" in err and len(err.splitlines()) >= 1, err
+REPEATED = [
+    *"abfn1\\'\"`$(){}[]<>|&;#=/.,:-~*? \t\n\r!%", "\\\n", "\\\r\n", "$(", "${", "$((", "((", "<<a ", "<<<", "$'", "-C ", "-S ", "cd ", "cd a;", "env ", "sh ", "git ",
+    "gh ", "../", "a/", "ui.json ", ".erudition/", "access.lock ", "erudition ", "a.", "a@", "python ", "x=", "{a,", "{a,b}", "a:", "/~", "-f/",
+    "case x in x) ", "xargs ", "\\n", "repos/", "https://",
+]
+
+
+@pytest.mark.parametrize("around", ["{}", "echo '{}", 'bash -c "$X git {}"', "cat {}x", "git clean -{}1"])
+def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, a_second, around):
+    slow = {piece: spent for piece in REPEATED if (spent := _takes(
+        lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))) > a_second}
+    assert slow == {}
+
+
+def _works(over: threading.Event) -> None:
+    while not over.is_set():
+        pass
+
+
+def _asks(over: threading.Event) -> None:
+    for n in range(10_000):
+        if not over.is_set():
+            git_guard.asked(time.sleep, 0.05 + n / 1e9)
+
+
+def _hangs(over: threading.Event) -> None:
+    over.wait(60)
+
+
+@pytest.mark.parametrize(("doing", "who", "without"), [
+    (_works, "work", "LONGEST"), (_asks, "work", "LONGEST"), (_hangs, "work", "SECONDS"), (_works, "personal", "LONGEST"),
+])
+def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, doing, who, without):
+    """The reader stands in for any rule: it works, asks one question after another or waits for one, without an end."""
+    over = threading.Event()
+    monkeypatch.setattr(hook_guard, without, 1_000.0)
+    monkeypatch.setattr(shellread, "scripts", lambda command: doing(over) or [])
+    begun = time.monotonic()
+    try:
+        code, err = _judged(world, capsys, "ls", world.work_transcript if who == "work" else world.personal_transcript)
+    finally:
+        over.set()
+        _stop_what_is_left()
+    assert time.monotonic() - begun < 30
+    if who == "work":
+        assert (code, err) == (2, "BLOCKED: this command is too much to judge at once: split it into separate commands.\n")
+    else:
+        assert code == 0 and "too much to judge at once" in err and len(err.splitlines()) == 1, err
+
+
+def test_a_question_is_asked_once_in_a_judgement():
+    asked: list[int] = []
+    with git_guard.judging():
+        assert [git_guard.asked(lambda n: asked.append(n) or -n, n) for n in (1, 2)] == [-1, -2] and len(asked) == 2
+        assert [git_guard.asked(asked.count, n) for n in (1, 1)] == [1, 1]
+        asked.append(1)
+        assert git_guard.asked(asked.count, 1) == 1
+    assert git_guard.asked(asked.count, 1) == 2
+
+
+def test_what_0_20_0_refused_needs_no_time(world, capsys, monkeypatch):
+    """The personal account's raw checks run to their end: only the second reading is cut short."""
+    monkeypatch.setattr(hook_guard, "SECONDS", 0.0)
+    monkeypatch.setattr(hook_guard, "LONGEST", 0.0)
+    for command in ("git push --force", "gh pr merge 5 -R tundra/playground"):
+        assert _judged(world, capsys, command, world.personal_transcript)[0] == 2, command
+    code, err = _judged(world, capsys, "git -C 'a b' push --force", world.personal_transcript)
+    assert code == 0 and "too much to judge at once" in err
 
 
 def test_a_long_message_and_a_long_file_still_run(world, capsys):
@@ -361,8 +488,9 @@ def test_a_long_message_and_a_long_file_still_run(world, capsys):
 
 
 def _merge_reason(command: str, cwd, needs: str = "needs-it") -> str | None:
-    """`command_block`'s answer when only the repo named `needs` needs a reviewer."""
-    return review.command_block(command, str(cwd), None, lambda target: review.REQUIRED if target.name == needs else review.NONE, False)
+    """`command_block`'s answer for the composed commands when only the repo named `needs` needs a reviewer."""
+    return review.command_block(command, str(cwd), None, lambda target: review.REQUIRED if target.name == needs else review.NONE, False,
+                                composed=True)
 
 
 @pytest.mark.parametrize("command", [
