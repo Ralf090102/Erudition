@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple, TypeVar
+from typing import Any, NamedTuple, TypeVar, cast
 
 from erudition import access, lint
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -51,6 +51,21 @@ def stamp_of(stat: os.stat_result, looked: int) -> Stamp:
     return Stamp(stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, looked if may_hide_a_write else 0)
 
 
+class Derived:
+    """What was made from one state of the vault, kept as long as that is."""
+
+    def __init__(self) -> None:
+        self._made: dict[object, tuple[object, Any]] = {}
+
+    def once(self, name: object, on: object, make: Callable[[], T]) -> T:
+        """What `make` gives, made again only when `on`, whatever else it is
+        made from, is no longer equal."""
+        found = self._made.get(name)
+        if found is None or found[0] != on:
+            found = self._made[name] = on, make()
+        return cast(T, found[1])
+
+
 @dataclass
 class Setup:
     """The files of the vault that aren't notes, as the page's documents use
@@ -58,7 +73,7 @@ class Setup:
     `lock`, each read on first use."""
 
     declared: Vault
-    kept: dict[object, tuple[object, Any]] = field(default_factory=dict)
+    derived: Derived = field(default_factory=Derived)
     _lock: access.AccessTable | access.LockProblem | None = None
 
     @property
@@ -77,7 +92,7 @@ class Scan(lint.VaultScan):
     data: dict[str, bytes]
     setup: Setup
     version: int
-    kept: dict[object, tuple[object, Any]] = field(default_factory=dict)
+    derived: Derived = field(default_factory=Derived)
 
     def text(self, rel: str) -> str:
         """The note as `dailynote.read` gives it: OSError when it isn't there
@@ -86,15 +101,6 @@ class Scan(lint.VaultScan):
         if data is None:
             raise FileNotFoundError(f"{rel} isn't there or can't be read")
         return data.decode("utf-8").replace("\r\n", "\n")
-
-
-def once(place: Scan | Setup, name: object, on: object, make: Callable[[], T]) -> T:
-    """What `make` gives, made once while `place` lasts and `on` stays equal:
-    `on` holds what else it is made from."""
-    found = place.kept.get(name)
-    if found is None or found[0] != on:
-        found = place.kept[name] = on, make()
-    return found[1]
 
 
 class _Read(NamedTuple):

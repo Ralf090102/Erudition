@@ -28,11 +28,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 import datetime as dt
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
 from erudition import dailynote
 from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
+
+if TYPE_CHECKING:
+    from erudition.vaultscan import Scan
 
 Action = Literal["read", "write", "log"]
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
@@ -244,8 +247,14 @@ def project_note(
     return note if all(zone_of(table, rel) == zone for rel, stem in _notes(vault) if stem == wanted) else None
 
 
-def _project_notes(vault: Path, projects_notes: str) -> list[str]:
+def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -> list[str]:
+    """`scan`: the vault's notes when the caller has them read."""
     root = vault / projects_notes.strip("/")
+    if scan is not None:
+        folders = _folders_of(scan, projects_notes.strip("/"))
+        own = [f"{folder}/{folder.rpartition('/')[2]}.md" for folder in folders]
+        return list(scan.derived.once(("project notes", projects_notes), None, lambda: [
+            rel for rel in own if _is_project_in(vault, rel, scan)]))
     if not root.is_dir():
         return []
     found: list[str] = []
@@ -257,9 +266,33 @@ def _project_notes(vault: Path, projects_notes: str) -> list[str]:
     return found
 
 
-def _notes(vault: Path) -> Iterator[tuple[str, str]]:
+def _folders_of(scan: Scan, root: str) -> list[str]:
+    """The folders one and two levels under `root` that hold files, in the
+    order `_project_notes` looks through them."""
+    base = Path(root)
+    inside = [rel[len(root) + 1:].split("/")[:-1][:2] for rel in scan.files if rel.startswith(f"{root}/")]
+    folders = {base.joinpath(*parts[:level]) for parts in inside for level in range(1, len(parts) + 1)}
+    return [folder.as_posix() for folder in sorted(folders)]
+
+
+def _is_project_in(vault: Path, rel: str, scan: Scan) -> bool:
+    """One the scan has under another spelling is read: the file system may
+    not tell the two apart."""
+    if rel not in scan.data:
+        return (vault / rel).is_file() and _is_project(vault / rel)
+    try:
+        scan.text(rel)
+    except UnicodeDecodeError:
+        return False
+    return scan.notes[rel].frontmatter.get("type") == "project"
+
+
+def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
     """(vault-relative path, `folded` stem) of every `.md` file outside
     dot folders, folder by folder, each in name order."""
+    if scan is not None:
+        yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in scan.files if rel.endswith(".md"))
+        return
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
@@ -1024,14 +1057,15 @@ def run_as(
     return name
 
 
-def approval_line(vault: Path, manifest: Manifest) -> str | None:
+def approval_line(vault: Path, manifest: Manifest, lock: AccessTable | LockProblem | None = None) -> str | None:
     """The one line `doctor` and the personal session-start show when the
     approved lock and the live manifest disagree; None when they agree, and
     always None for a vault with no `[access]` table and no lock, so a
-    personal-only vault shows nothing."""
+    personal-only vault shows nothing. `lock`: the lock when the caller has
+    it read."""
     if "access" not in manifest.access_source and not (Path(vault) / LOCK_PATH).exists():
         return None
-    lock = load_lock(vault)
+    lock = lock or load_lock(vault)
     if isinstance(lock, LockProblem):
         return f"access.lock {lock.kind}: {APPROVE_HINT}"
     if canonical(manifest.access) != canonical(lock):
@@ -1047,11 +1081,13 @@ class ScopeError(RuntimeError):
 class AccountView:
     """What one non-personal account may see and do in the vault, from its
     approved table (`load_lock`). The MCP server, the hooks and the digest
-    ask it every access question through `decide`."""
+    ask it every access question through `decide`. `scan`: the vault's notes
+    when the caller has them read; it decides nothing."""
 
     account: str
     table: AccessTable
     vault_path: Path
+    scan: Scan | None = field(default=None, compare=False, repr=False)
 
     @property
     def name(self) -> str:
@@ -1088,12 +1124,19 @@ class AccountView:
 
     def projects(self, projects_root: str = DEFAULT_PROJECTS_NOTES) -> list[str]:
         """Project note names the account may log to (`decide_log`'s rule),
-        found with one walk of the vault. Read from disk on every call."""
-        candidates = _project_notes(self.vault_path, projects_root)
+        found with one walk of the vault, or in the view's `scan`. Without
+        one it is read from disk on every call."""
+        if self.scan is None:
+            return self._projects(projects_root)
+        return list(self.scan.derived.once(("projects", self.account, projects_root), self.table,
+                                           lambda: self._projects(projects_root)))
+
+    def _projects(self, projects_root: str) -> list[str]:
+        candidates = _project_notes(self.vault_path, projects_root, self.scan)
         if not candidates:
             return []
         by_stem: dict[str, list[str]] = {}
-        for rel, stem in _notes(self.vault_path):
+        for rel, stem in _notes(self.vault_path, self.scan):
             by_stem.setdefault(stem, []).append(rel)
         stems = [folded(Path(c).stem) for c in candidates]
         return [

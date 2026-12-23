@@ -28,6 +28,7 @@ from erudition.git_utils import commit_write
 from erudition.interface import InterfaceError
 from erudition.manifest import ManifestError
 from erudition.vault import Vault
+from erudition.vaultscan import Scan
 
 OBJECTIVES = "Objectives"
 State = Literal["done", "changed", "refused", "busy"]
@@ -220,12 +221,14 @@ def _indent(line: str) -> int:
     return len(line[: len(line) - len(line.lstrip())].expandtabs(4))
 
 
-def read(vault: Path, rel: str, view: AccountView | None = None) -> dict:
+def read(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | None = None) -> dict:
     """The note's objectives as {"sections": [{"name", "items": [{"line",
     "text", "done", "depth"}]}], "writable"}. Items before the first `###`
-    come under the name None. Raises NoNote."""
+    come under the name None. Raises NoNote. `scan`: the vault's notes when
+    the caller has them read."""
     clean = _readable(vault, rel, view)
-    return _listed(*_load(vault / clean), _may_write(clean, view))
+    page = _parsed(scan.data[clean]) if scan and clean in scan.data else _load(vault / clean)
+    return _listed(*page, _may_write(clean, view))
 
 
 def change(
@@ -294,6 +297,10 @@ def _load(target: Path) -> tuple[_Page, bool]:
         data = dailynote._retrying(target.read_bytes, target)
     except FileNotFoundError:
         raise NoNote from None
+    return _parsed(data)
+
+
+def _parsed(data: bytes) -> tuple[_Page, bool]:
     try:
         return _Page.of(data.decode("utf-8")), True
     except UnicodeDecodeError:

@@ -46,6 +46,7 @@ from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, w
 from erudition.git_utils import commit_write, git_output
 from erudition.lint import parse_frontmatter
 from erudition.memory_sync import END, INDEX, RECORD, START, claude_project_slug, digest
+from erudition.vaultscan import Scan
 
 TRASH = "memory-trash"
 KEEP = dt.timedelta(days=30)
@@ -128,10 +129,13 @@ class Memories:
     Claude config folder on this machine."""
 
     def __init__(self, config: EruditionConfig, config_dirs: dict[str, Path], view: AccountView | None = None,
-                 *, now: Callable[[], dt.datetime] = _utc_now, project_of: Callable[[str], dict[str, str] | None] | None = None):
+                 *, now: Callable[[], dt.datetime] = _utc_now, project_of: Callable[[str], dict[str, str] | None] | None = None,
+                 scan: Scan | None = None):
         """`project_of` names the project a session in a folder works on, as
-        the viewer may see it; without it no memory carries a project."""
-        self.config, self.vault, self.view, self.now = config, config.vault_path, view, now
+        the viewer may see it; without it no memory carries a project.
+        `scan`: the vault's notes when the caller has them read, for a
+        listing; what changes a memory reads its file."""
+        self.config, self.vault, self.view, self.now, self.scan = config, config.vault_path, view, now, scan
         self.config_dirs = config_dirs
         self.project_of = project_of
         self._projects: dict[str, dict[str, str] | None] = {}
@@ -254,9 +258,20 @@ class Memories:
         return self.view is None or place.rel is None
 
     def _files(self, place: Place) -> list[Path]:
-        return [path for path in _entries_of(place.folder)
+        return [path for path in self._scanned(place) or _entries_of(place.folder)
                 if _is_memory_name(path.name) and not path.is_symlink() and path.is_file()
                 and self._may_see(place, path.name)]
+
+    def _scanned(self, place: Place) -> list[Path]:
+        """The files of the vault's memory folder that the scan has; none
+        for any other folder and for one the scan has under another name."""
+        if self.scan is None or place.rel is None:
+            return []
+        return sorted(place.folder / name for rel in self.scan.files for folder, _, name in [rel.rpartition("/")] if folder == place.rel)
+
+    def _data(self, place: Place, path: Path) -> bytes | None:
+        kept = self.scan.data.get(f"{place.rel}/{path.name}") if self.scan and place.rel is not None else None
+        return _read(path, _LISTING_WAIT) if kept is None else kept
 
     def _items(self, place: Place) -> Iterator[tuple[Path, bytes]]:
         """The place's memories with their bytes, without the copies
@@ -264,7 +279,7 @@ class Memories:
         mirrored = _mirrored(place)
         for path in self._files(place):
             try:
-                data = _read(path, _LISTING_WAIT)
+                data = self._data(place, path)
             except OSError:
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):

@@ -3,6 +3,7 @@ fresh `lint.scan_vault` after every change."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import random
 import shutil
@@ -13,7 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from erudition import lint, vaultscan
+import page_world
+import ui_world
+from erudition import access, lint, logline, memories, objectives, pending, reader, threadpage, vaultscan
+from erudition.vault import Vault
 
 
 @pytest.fixture
@@ -210,3 +214,72 @@ def test_those_who_ask_at_once_share_a_walk(vault):
     for one in askers:
         one.join(20)
     assert (kept.walks, kept.files_read) == (1, 50)
+
+
+# --- the readers -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> Path:
+    """`page_world` with files of every odd kind beside its own."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    project = "---\ntype: project\nrepo: {repo}\n---\n\n## State\nGrowing.\n\n## Objectives\n- [ ] Order seeds\r\n- [x] Dig ✅ 2026-03-09\n"
+    write(vault, "01-Projects/Garden/Shed/Shed.md", project.format(repo="https://example.com/me/Tool-Shed.git"))
+    write(vault, "01-Projects/Garden/Pond/Pond.md", project.format(repo="Pond"))
+    write(vault, "01-Projects/Garden-2/Garden-2.md", project.format(repo="Garden"))
+    write(vault, "01-Projects/Bakery/Tart/Tart.md", project.format(repo="Tart"))
+    write(vault, "02-Areas/Tart.md", "# A note with a project's name in no zone\n")
+    write(vault, "01-Projects/Lower/lower.md", project.format(repo="Lower"))
+    write(vault, "01-Projects/Garbled/Garbled.md", b"---\ntype: project\n---\n\xff\n")
+    write(vault, "01-Projects/Loose/other.md", project.format(repo="Loose"))
+    write(vault, "01-Projects/No-Note/plan.txt", "x")
+    write(vault, "Daily/2026-03-09.md", "## Log\r\n- [[Bakery]] Windows wrote this (manual) ^w1\r\n\r\n## Log (pending)\r\n"
+                                       "- [[Bakery]] And this (auto:session, acme) ^w2\r\n")
+    write(vault, "Daily/2026-03-07.md", b"## Log\n- [[Bakery]] Not UTF-8 \xff (manual)\n")
+    write(vault, "Memory/latin.md", b"# Caf\xe9\n")
+    write(vault, "Memory/windows.md", "# Two\r\nlines\r\n")
+    return vault
+
+
+def views(vault: Path) -> dict[str, access.AccountView | None]:
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    return {"personal": None, "acme": access.AccountView("acme", lock, vault)}
+
+
+def notes_read(vault: Path, view: access.AccountView | None, scan: lint.VaultScan | None) -> dict[str, object]:
+    """What each reader of notes says, with the notes from `scan` or, with
+    None, read from the disk."""
+    config, interface = ui_world.config(), Vault(vault).interface
+    view = dataclasses.replace(view, scan=scan) if view else None
+    assert interface is not None
+    dirs = threadpage.config_dirs(vault, view)
+    files = reader._Files(vault, view, scan)
+    folders = ["Garden", "Shop-Site", "Tool-Shed", "Pond", "Tart", "Loose", "Lower", "Nowhere"]
+    return {
+        "projects": access._project_notes(vault, "01-Projects", scan),
+        "own projects": view.projects() if view else None,
+        "one project": view.project_named("BAKERY") if view else None,
+        "log": logline.read_log_lines(vault, interface, None, 14, today=ui_world.NOW.date(), scan=scan),
+        "whole log": logline.read_log_lines(vault, interface, {"bakery"}, None, scan=scan),
+        "drafts": pending.list_pending(vault, interface, 60, ui_world.NOW.date(), scan),
+        "files": (list(files.known.items()), [files.text(rel) for rel in files.known if rel.endswith(".md")]),
+        "objectives": [objectives.read(vault, rel, view, scan) for rel in files.known
+                       if rel.endswith(".md") and files.readable(rel)],
+        "memories": memories.Memories(config, dirs, view, scan=scan).listing(),
+        "a folder's project": [getattr(threadpage.project_of(config, str(vault.parent / "code" / name), view, scan), "rel", None)
+                               for name in folders],
+    }
+
+
+@pytest.mark.parametrize("viewer", ["personal", "acme"])
+def test_each_reader_says_the_same_from_the_kept_notes_as_from_the_disk(world, viewer):
+    for name in ("Tool-Shed", "Pond", "Tart", "Loose", "Lower", "Nowhere"):
+        (world.parent / "code" / name).mkdir()
+    kept, view = vaultscan.Kept(world), views(world)[viewer]
+    fresh = notes_read(world, view, None)
+    assert notes_read(world, view, kept.scan()) == fresh
+    told_of = fresh["a folder's project"]
+    assert told_of == (["01-Projects/Garden-2/Garden-2.md", "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Shed/Shed.md",
+                        "01-Projects/Garden/Pond/Pond.md", "01-Projects/Bakery/Tart/Tart.md", None, told_of[6], None] if viewer == "personal"
+                       else [None, "01-Projects/Bakery/Bakery.md", None, None, None, None, None, None])

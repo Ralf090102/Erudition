@@ -40,6 +40,7 @@ from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import folded, host_key
 from erudition.vault import Vault
+from erudition.vaultscan import Scan
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -1017,11 +1018,12 @@ def _top(split: dict[str, Any] | None, messages: list[dict[str, Any]], notes: li
     return sorted(found, key=lambda item: -item["tokens"])[:TOP_ITEMS]
 
 
-def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> lint.Note | None:
+def project_of(config: EruditionConfig, cwd: str, view: AccountView | None, scan: Scan | None = None) -> lint.Note | None:
     """The note of the project a session in `cwd` works on: the one the
     repo's folder is mapped to, else the one whose `repo:` names it. None in
-    the vault, outside the projects folder, and for a repo without one."""
-    declared = Vault.of(config)
+    the vault, outside the projects folder, and for a repo without one.
+    `scan`: the vault's notes when the caller has them read."""
+    declared = scan.setup.declared if scan else Vault.of(config)
     vault, manifest = config.vault_path, declared.manifest
     repo, _ = projectnote.repo_of(manifest, cwd)
     code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
@@ -1029,10 +1031,39 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
         return None
     interface = declared.interface
     root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
-    names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root)]
+    names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root, scan)]
     mapped = manifest.automation.project_for(repo)
-    name = mapped if mapped in names else projectnote.project_by_repo(vault, view, root, names, repo)
-    return projectnote.project_note(vault, view, root, name) if name else None
+    if scan is None:
+        name = mapped if mapped in names else projectnote.project_by_repo(vault, view, root, names, repo)
+        return projectnote.project_note(vault, view, root, name) if name else None
+    named = scan.derived.once(("named projects", view.account if view else None, root), view.table if view else None,
+                              lambda: {name: _project_note(vault, scan, view, root, name) for name in names})
+    if mapped in names:
+        return named[mapped]
+    return next((note for note in named.values() if note and _names_repo(note.frontmatter.get("repo"), repo)), None)
+
+
+def _project_note(vault: Path, scan: Scan, view: AccountView | None, root: str, name: str) -> lint.Note | None:
+    """`projectnote.project_note` in the notes the caller has read; one the
+    scan has under another spelling is left to it, as the file system may not
+    tell the two apart."""
+    base = root.strip("/")
+    own = [f"{base}/{name}/{name}.md", *(f"{folder}/{name}/{name}.md" for folder in access._folders_of(scan, base)
+                                         if folder.count("/") == base.count("/") + 1)]
+    for rel in own:
+        if view is None or view.may(rel, "read"):
+            if rel in scan.notes:
+                return scan.notes[rel]
+            if (vault / rel).is_file():
+                return projectnote.project_note(vault, view, root, name)
+    return None
+
+
+def _names_repo(value: object, repo: str) -> bool:
+    """Whether a note's `repo:` names the folder, as
+    `projectnote.project_by_repo` reads it."""
+    last = str(value).strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") if isinstance(value, str) else ""
+    return bool(last) and last.casefold() == repo.casefold()
 
 
 def _project_row(note: lint.Note | None, view: AccountView | None) -> dict[str, str] | None:
