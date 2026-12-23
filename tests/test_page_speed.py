@@ -63,7 +63,7 @@ def built(tmp_path, monkeypatch) -> Path:
     decisions of the Bakery, 62 KB of them. Its sessions were in the repo's
     folder and in worktrees that are gone."""
     vault = page_world.build(tmp_path, monkeypatch)
-    assert "pytest-of" in str(Path.home())
+    assert tmp_path in Path.home().parents
     for n in range(960):
         links = " ".join(f"[[Note {(n * k + 7) % 960}]]" for k in range(1, 6))
         ui_world.write(vault, f"{f'01-Projects/P{n % 40}' if n % 5 == 0 else f'02-Areas/A{n % 60}'}/Note {n}.md",
