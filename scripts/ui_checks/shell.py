@@ -205,7 +205,8 @@ def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., 
         page.screenshot(path=shots / "another-program.png")
         page.reload()
         page.locator("#theirs").wait_for()
-        assert page.evaluate(key) is None and not theirs.got_a_key(), theirs.asked
+        page.wait_for_timeout(300)
+        assert page.evaluate(key) is None and not theirs.got_a_key() and not theirs.goodbyes, theirs.asked
         if passes_on:
             assert all(answer["proof"] for answer in theirs.passed_on) and theirs.passed_on, "the server didn't know the login"
         page.close()
@@ -412,6 +413,94 @@ def check_another_version_waits_for_text_that_is_not_saved(site: Callable[..., S
     reloaded(reloads)
     inbox = [path.read_text(encoding="utf-8") for path in s.vault.rglob("*.md") if "Buy string" in path.read_text(encoding="utf-8")]
     assert len(inbox) == 1 and inbox[0].count("Buy string") == 1
+    without_a_server(s)
+
+
+def waits_as_another_version(s: Site, page: Page, version: str = "99.0.0") -> list[str]:
+    """The server comes back as `version` while something isn't saved: the
+    page says so and stays. What it is asked for from then on."""
+    reloads = loads(page)
+    s.kill()
+    s.start(version)
+    come_back(page)
+    bar(page, UPDATED).wait_for(timeout=2_000)
+    page.wait_for_timeout(1_500)
+    assert not reloads, "it reloaded over text that isn't saved"
+    return reloads
+
+
+def reloads_once(page: Page, reloads: list[str]) -> None:
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert not page.locator("#gone").is_visible()
+
+
+def check_another_version_waits_for_what_a_compaction_should_keep(site: Callable[..., Site]) -> None:
+    """Also while another view is shown, which has no such field."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    keep = page.get_by_role("textbox", name="What the compaction should keep, if anything")
+    keep.fill("the oven measurements")
+    go(page, "#/search")
+    reloads = waits_as_another_version(s, page)
+    page.go_back()
+    assert keep.input_value() == "the oven measurements"
+    keep.fill("")
+    reloads_once(page, reloads)
+    without_a_server(s)
+
+
+def check_another_version_waits_for_a_field_that_is_being_typed_in(site: Callable[..., Site]) -> None:
+    """Any field but the search field, whose text is in the address. A
+    setting is saved when its field is left, and one that was refused stays."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/settings/home")
+    lines = page.get_by_role("spinbutton", name="Lines in Today")
+    lines.fill("17")
+    reloads = waits_as_another_version(s, page)
+    lines.press("Tab")
+    left = time.monotonic()
+    reloads_once(page, reloads)
+    assert lines.input_value() == "17" and time.monotonic() - left > 0.9, "it doesn't wait until the setting is sent"
+
+    go(page, "#/settings/appearance")
+    colour = page.get_by_role("textbox", name="Accent as a hex colour")
+    colour.fill("#8458d")
+    colour.press("Tab")
+    reloads = waits_as_another_version(s, page, "100.0.0")
+    colour.fill("#8458d8")
+    colour.press("Tab")
+    reloads_once(page, reloads)
+    assert colour.input_value() == "#8458d8"
+
+    page.locator("#q").fill("oven")
+    page.wait_for_url("**/#/search/oven")
+    reloads = loads(page)
+    s.kill()
+    s.start("101.0.0")
+    come_back(page)
+    reloads_once(page, reloads)
+    assert page.locator("#q").input_value() == "oven"
+    without_a_server(s)
+
+
+def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[..., Site]) -> None:
+    """Its undo time is over, so the message has no button, and the server
+    hasn't answered yet."""
+    s = reviewing(site)
+    s.kill()
+    s.start("99.0.0")
+    reloads, held = loads(s.page), []
+    s.page.route("**/api/drafts", held.append)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    until(lambda: s.page.wait_for_timeout(50) or bool(held), 9)
+    toast(s.page, "Saving")
+    s.page.wait_for_timeout(1_500)
+    assert not reloads and bar(s.page, UPDATED).is_visible() and s.page.locator("#toasts button").count() == 0
+    held[0].continue_()
+    reloads_once(s.page, reloads)
+    s.page.wait_for_selector("#needs .item")
+    assert draft(s, "Labelled").count() == 0
     without_a_server(s)
 
 

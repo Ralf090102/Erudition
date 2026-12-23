@@ -55,7 +55,7 @@ const left = new Map();
 
 /* --- drawing --- */
 
-const TEXT = "textarea, input:not([type=checkbox])", DAY_MS = 10_000;
+const TEXT = "textarea, input:not([type=checkbox])", FIELD = `${TEXT}:not([type=radio])`, DAY_MS = 10_000, SAVED_MS = 1_000;
 const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
 let pressed = false, composing = false, waits = null;
 
@@ -226,12 +226,20 @@ async function begin() {
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
+/* A field keeps what is typed in it until it is left, and is saved a moment
+   later, or marked when that is refused. The search field's text is in the address. */
+let leftAt = -Infinity;
+addEventListener("change", () => { leftAt = performance.now(); }, true);
+function isTyping() {
+  const at = document.activeElement;
+  return at !== $("q") && !!at?.matches(FIELD) && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+}
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
   ping();
   load();
   rail.refresh();
-}, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button"));
+}, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button") || isTyping());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

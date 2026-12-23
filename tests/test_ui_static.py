@@ -116,3 +116,34 @@ def test_the_page_names_the_version_that_the_server_proves_with(start, vault, mo
     _, said, _ = server.ask("POST", "/api/hello", {"id": "a" * 16, "nonce": "b" * 32})
     [version] = re.findall(r'<meta name="version" content="([^"]*)">', page)
     assert version == json.loads(said)["version"] == erudition.__version__
+
+
+TEXT_OF = {
+    ("index.html", "q"): "in the address",
+    ("index.html", "capture-text"): "waited for until it is sent",
+    ("dom.js", "`${name} ${edit.key}`"): "an open edit",
+    ("compact.js", '"compact text"'): "an open edit",
+    ("search.js", '"only project"'): "in the address",
+    ("memories.js", '"filter"'): "a search, given up with the page",
+    ("settings.js", "key"): "saved when the field is left",
+    ("settings.js", '"accent hex"'): "saved when the field is left, or marked as refused",
+}
+"""What becomes of the text of each field one can type in."""
+
+
+def test_no_field_is_forgotten_when_the_page_reloads_for_a_new_version():
+    """The page waits while somebody types in a field, and until no open edit
+    is left. A new field fails here until it is known that its text is an
+    open edit (state.js), or is kept some other way (app.js, `isTyping`)."""
+    found = set()
+    for name, (_, data) in ui.static_files().items():
+        text = data.decode() if name.endswith((".js", ".html")) else ""
+        assert "contenteditable" not in text, name
+        found |= {(name, id) for id in re.findall(r'<(?:input|textarea) id="([^"]+)"', text)}
+        made = re.findall(r'\bh\((?:[^()"]*"textarea" : )?"(?:input|textarea)", \{type: ([^,]+),(.*?)(?=\bh\(|$)', text, re.DOTALL)
+        assert len(made) == len(re.findall(r'\bh\([^()]*?"(?:input|textarea)"|createElement\("(?:input|textarea)"|<(?:input|textarea)(?! id=)', text)), name
+        for type, rest in made:
+            if type not in ('"checkbox"', '"radio"'):
+                key = re.search(r'"data-k": (`[^`]*`|"[^"]*"|\w+)', rest)
+                found.add((name, key[1] if key else ""))
+    assert found == set(TEXT_OF)
