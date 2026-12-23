@@ -4,6 +4,9 @@ import {S, address} from "./state.js";
 import {h, btn, bad, muted, fold, flip} from "./dom.js";
 import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./format.js";
 
+/* Text the page didn't write, beside text it did: neither turns the other's
+   direction. */
+const own = text => h("bdi", {}, text);
 export const event = (at, ...kids) => h("li", {}, h("span", {class: "small muted at"}, at), h("div", {}, kids));
 
 /* Reads in a row are one entry with all their notes, `of` how many events it
@@ -59,19 +62,23 @@ export function storyPart(story, context, shown, more, commands) {
     commands && story.routine ? routineEnd(story.routine, commands, whole) : null);
 }
 /* What ends the open list: the button with how many routine commands there
-   are, and once they are `open`, what the server `said` or its `error`. */
-function routineEnd(count, {open, said, error, swap, again}, whole) {
-  return h("div", {class: "routine"}, btn(open ? "Hide routine commands" : plural(count, "routine command"), swap, "routine", "text"),
-    open && error ? [bad("The routine commands couldn't be loaded. ", h("span", {class: "muted"}, `${error}.`)), btn("Try again", again, "routine again")]
-      : open && !said ? muted("Loading") : null,
+   are, and once they are `open`, whether they are `loading`, what the server
+   `said` or its `error`. The place that is read aloud is there before there
+   is something to say. */
+function routineEnd(count, {open, loading, said, error, swap, again}, whole) {
+  return h("div", {class: "routine"}, h("button", {type: "button", class: "text", "data-k": "routine", "aria-expanded": String(open), onclick: swap},
+    open ? "Hide routine commands" : plural(count, "routine command")),
+    h("div", {role: "status"}, open && error ? bad("The routine commands couldn't be loaded. ", h("span", {class: "muted"}, `${error}.`))
+      : open && loading ? muted("Loading") : null),
+    open && error ? btn("Try again", again, "routine again") : null,
     open && said?.more && whole ? muted(plural(said.more, "earlier routine command")) : null);
 }
 
 /* One note can stand in several events: the event is in its link's key, so
    the focus goes back to the one it left. */
-const link = (path, {kind, at}) => h("a", {href: address("note", path), "data-k": `story ${kind} ${at} ${path}`}, stem(path));
+const link = (path, {kind, at}) => h("a", {href: address("note", path), "data-k": `story ${kind} ${at} ${path}`}, own(stem(path)));
 /* A file outside the vault, which has a folder, isn't the page's to open. */
-const file = ({path, folder}, run) => folder === undefined ? link(path, run) : [path.split(/[\\/]/).at(-1), h("span", {class: "muted"}, ` \u00b7 ${folder}`)];
+const file = ({path, folder}, run) => folder === undefined ? link(path, run) : [own(path.split(/[\\/]/).at(-1)), h("span", {class: "muted"}, " \u00b7 ", own(folder))];
 function reads({kind, notes, first: at}) {
   const all = [...notes.values()], searched = all.filter(one => one.searched).length, read = all.length - searched;
   if (all.length === 1) return h("p", {}, searched ? "Searched " : "Read ", file(all[0], {kind, at}));
@@ -82,13 +89,13 @@ function reads({kind, notes, first: at}) {
 const KINDS = {
   read: reads,
   changed: one => [h("p", {}, one.created ? "Wrote " : "Changed ", link(one.path, one)), change(one)],
-  logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", plain(one.what), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
+  logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", own(plain(one.what)), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
     ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
   started: () => h("p", {}, "The thread started"),
-  command: one => h("p", {class: one.routine ? "muted" : null}, h("code", {}, one.said), one.failed && !one.routine ? [" ", h("span", {class: "small muted"}, "failed")] : null),
-  setting: one => h("p", {}, one.state === "off" ? `Turned off ${one.item_kind} ${one.item}`
-    : one.state === "name-only" ? `Set ${one.item_kind} ${one.item} to name only` : `Turned back on ${one.item_kind} ${one.item}`),
+  command: one => h("p", {class: one.routine ? "muted" : null}, h("code", {}, own(one.said)), one.failed && !one.routine ? [" ", h("span", {class: "small muted"}, "failed")] : null),
+  setting: one => h("p", {}, `${{off: "Turned off", "name-only": "Set"}[one.state] ?? "Turned back on"} ${one.item_kind} `, own(one.item),
+    one.state === "name-only" ? " to name only" : null),
 };
 
 /* Lines that both texts start or end with say nothing about the change. */

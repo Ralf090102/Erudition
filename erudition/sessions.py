@@ -1002,14 +1002,16 @@ class _ClaudeLog:
         return self.custom_title or self.ai_title
 
     def _opened_with(self, prompt: str) -> None:
-        """Keeps the first prompt that a person typed, the first that T3
-        Code relayed, without its header, and the first that asks nothing."""
+        """Keeps the first prompt that a person typed, the first text that
+        T3 Code relayed, without its header, the first header that came
+        alone, and the first that asks nothing."""
         relayed = _RELAYED.match(prompt)
-        kind = "relayed" if relayed else "no request" if is_no_request(prompt) else "typed"
-        self.opening.setdefault(kind, prompt[relayed.end():].strip() or prompt if relayed else prompt)
+        text = prompt[relayed.end():].strip() if relayed else ""
+        kind = "relayed" if text else "header" if relayed else "no request" if is_no_request(prompt) else "typed"
+        self.opening.setdefault(kind, text or prompt)
 
     def _opening_prompt(self) -> str:
-        return next((self.opening[kind] for kind in ("typed", "relayed", "no request") if kind in self.opening), "")
+        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "no request") if kind in self.opening), "")
 
     def snapshot(self) -> Record:
         """The record as of now; what is fed later doesn't change it."""

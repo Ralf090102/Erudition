@@ -230,17 +230,18 @@ async function askRoutine(thread, t, again = false) {
   if (!commands || !routine || !story?.routine || own.asking) return;
   const at = `${story.routine} ${story.commands.length} ${story.commands_more}`;
   if (own.at === at && !again) return;
-  Object.assign(own, {asking: true, at, error: null});
+  Object.assign(own, {asking: true, at, again, error: null});
   if (again) draw();
   const said = await call("/api/routine", {thread});
-  Object.assign(own, {asking: false}, said.error ? {error: said.error} : {said});
+  Object.assign(own, {asking: false, again: false}, said.error ? {error: said.error} : {said});
   drawSoon();
   askRoutine(thread, t);
 }
-/* How the open list stands with them, for `storyPart`. */
+/* How the open list stands with them, for `storyPart`. While a newer list
+   comes by itself, the older one stays without a word. */
 function routineList(t) {
-  const thread = id(), {said, error} = t.routine ?? {};
-  return {open: routine, said, error, again: () => askRoutine(thread, t, true),
+  const thread = id(), {said, error, again} = t.routine ?? {};
+  return {open: routine, loading: !said || again, said, error, again: () => askRoutine(thread, t, true),
     swap: () => { routine = !routine; keep("routine", routine ? "shown" : ""); draw(); askRoutine(thread, t, !!error); }};
 }
 /* The story behind a ruler, its newest first, with "All N" while some are

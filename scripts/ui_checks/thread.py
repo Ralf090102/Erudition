@@ -247,6 +247,39 @@ def check_the_story_names_the_files_a_command_read(site: Callable[..., Site], sh
     peeks(page, run.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
 
 
+LEFT_TO_RIGHT = """line => {
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), range = document.createRange(), lefts = [];
+  while (walk.nextNode()) { range.selectNodeContents(walk.currentNode); lefts.push(range.getBoundingClientRect().left); }
+  return lefts.every((left, at) => !at || left > lefts[at - 1]);
+}"""
+
+
+def check_a_name_turns_nothing_around_it(site: Callable[..., Site], shots: Path) -> None:
+    """A name written from right to left, or with a mark that turns what
+    follows it, stands for itself in a row of the Story: its folder and the
+    words after it stay behind it, in their own direction (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator(".change").wait_for()
+    turned, hebrew = "\u202e", "\u05d2\u05df"
+    names = [("read", f"/x/{turned}plan.md", {"folder": "specs/v2"}), ("logged", "", {"project": "Bakery", "what": f"{turned}One", "outcome": "Live"}),
+             ("read", f"/x/{hebrew}.md", {"folder": f"{turned}{hebrew}/2026"}), ("read", f"/x/{turned}b.md", {"folder": f"{turned}specs", "searched": True}),
+             ("read", f"{turned}Oven.md", {"searched": True}), ("read", "Beds.md", {}),
+             ("setting", "", {"item_kind": "skill", "item": f"{turned}tidy", "state": "name-only"})]
+    events = [{"kind": kind, "at": f"2026-03-09T10:{59 - n}:00Z", "path": path, **more} for n, (kind, path, more) in enumerate(names)]
+    ran = [{"kind": "command", "at": "2026-03-09T10:20:00Z", "said": f"./{turned}open.sh", "failed": True}]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": events, "more": False, "commands": ran, "commands_more": 0, "routine": 0}))
+    page.locator("#story li", has_text="plan.md").wait_for(timeout=8_000)
+    page.get_by_role("button", name="Show commands").click()
+    page.locator("#story summary").click()
+    page.locator("#story").screenshot(path=shots / "names-that-turn.png")
+    lines = page.locator("#story .story p, #story details li")
+    assert lines.count() == 9, inner_texts(lines)
+    turned_around = lines.evaluate_all(f"lines => lines.filter(line => !({LEFT_TO_RIGHT})(line)).map(line => line.innerText)")
+    assert turned_around == [], turned_around
+
+
 def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     """A button at the end of the open list says how many there are and
     brings them, muted, to their places by time. It says so while it asks and
@@ -265,6 +298,7 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     rows = page.locator("#story .story > li")
     toggle = page.locator("#story .section-head").get_by_role("button", name=re.compile("commands"))
     routine, last = page.locator("#story").get_by_role("button", name=re.compile("routine command")), page.locator("#story > *").last
+    aloud = page.locator("#story .routine [role=status]")
 
     def told() -> list[str]:
         return [squeeze(text).split(" ", 1)[1] for text in inner_texts(rows)]
@@ -275,16 +309,18 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     toggle.click()
     assert told() == ["./open.sh failed", "make build", *closed]
     assert inner_texts(routine) == ["3 routine commands"] and "3 routine commands" in last.inner_text() and not asked
+    assert routine.get_attribute("aria-expanded") == "false" and inner_texts(aloud) == [""], "nothing to announce yet, and no place to do it"
 
     routine.focus()
     page.keyboard.press("Enter")
-    soon(page, lambda: "Loading" in last.inner_text())
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert routine.get_attribute("aria-expanded") == "true"
     assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["Hide routine commands"]
     page.locator("#story").screenshot(path=shots / "routine-loading.png")
     held.pop().fulfill(status=500, json={"error": "Something went wrong"})
     page.get_by_text("The routine commands couldn't be loaded.").wait_for()
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
-    assert "Something went wrong" in last.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
+    assert "Something went wrong" in aloud.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
     every_look(page, "routine-failed", shots)
     page.unroute("**/api/routine")
     page.locator("#story").get_by_role("button", name="Try again").click()
@@ -297,9 +333,21 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     assert [style(rows.nth(n).locator("code"), "color") for n in range(5)] == [plain, muted, muted, plain, muted] and muted != plain
     every_look(page, "routine", shots)
 
+    page.route("**/api/routine", held.append)
     log.tool("Bash", {"command": "wc -l menu.py"}, "ok", 89_100)
     save(s.vault, log)
-    soon(page, lambda: told() == ["wc -l menu.py", *whole])
+    soon(page, lambda: held)
+    assert told() == whole and inner_texts(aloud) == [""], "the page says what it does by itself"
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The routine commands couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    page.locator("#story").get_by_role("button", name="Try again").click()
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert told() == whole and routine.get_attribute("aria-expanded") == "true", "the older list left while a newer one is asked for"
+    page.locator("#story").screenshot(path=shots / "routine-loading-again.png")
+    held.pop().continue_()
+    page.unroute("**/api/routine")
+    soon(page, lambda: told() == ["wc -l menu.py", *whole] and inner_texts(aloud) == [""])
     page.reload()
     page.locator(".change").wait_for()
     soon(page, lambda: told() == ["wc -l menu.py", *whole])

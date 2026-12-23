@@ -526,6 +526,9 @@ def test_a_report_and_a_relayed_message_are_no_prompt_of_the_persons(tmp_path):
     (["<command-name>/context</command-name>", RELAYED], "Build the second part."),
     (["Paint the fence", RELAYED], "Paint the fence"),
     (["[T3 Code: sent by a tool, not the user.]"], "[T3 Code: sent by a tool, not the user.]"),
+    (["[T3 Code: sent by a tool, not the user.]\n\n", RELAYED], "Build the second part."),
+    (["[T3 Code: sent by a tool, not the user.]", RELAYED, "Paint the fence"], "Paint the fence"),
+    (["<command-name>/context</command-name>", "[T3 Code: sent by a tool, not the user.]"], "[T3 Code: sent by a tool, not the user.]"),
     (["<command-name>/context</command-name>"], "/context"),
 ])
 @pytest.mark.parametrize("tail", [2_000_000, 300])
