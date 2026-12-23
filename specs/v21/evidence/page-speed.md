@@ -33,6 +33,8 @@ At first the place of a folder was kept until a project changed its `repo:`. The
 
 Now nothing is kept of what the disk says. At each question a session is placed by the notes and settings of the vault's state that the server holds, and by two questions to the disk, which are asked again at the next look: what git's files make of its folder, and whether the vault lies in that repo or the folder in the vault. A table of 25 rows holds it, for both accounts: ten things a placing reads, each unreadable, gone and back, or half written, at every moment or only between the look at the vault and the placing. The answer right after, after another note changed and after a session went on is each time what a new server says. On the earlier code 18 of the 25 rows failed.
 
+One row failed on Python 3.11 only, each time: a work account's right to a note is judged by where its path leads, and up to Python 3.12 that raises for a folder that can't be entered. The account is refused then, which is right, but the refusal was kept. An account's rights are therefore asked again at each look too, for all that a question about Inputs judges. For a work account with 60 sessions that costs nothing that can be told from the noise (asked again: 22 ms of processor time before, 18 after, at a load of 13).
+
 That also ended the slow first question, which read every project's note anew for each folder. Milliseconds, the median of 5 (60 sessions) and 3 (195) alternating runs in one process, at a load of 12; `pace.a_pass()` was 61 and 81 ms. The answers were equal in all three states of the code:
 
 | 60 sessions in 60 folders: wall, processor | Before the ticket | 2026-12-23 | Now |
@@ -81,6 +83,7 @@ What the review found, each on the code it reviewed:
 | Each kept answer holds an old state of the vault | 9 states alive, 2 for a work account | 1 |
 | The script ends with a traceback and the note changed | `7 failed, 12 passed` | 19 passed |
 | The same for a signal that comes while it puts the note back or signs out | 2 failed | 2 passed |
+| A work account's right that couldn't be judged for a moment stays refused | 3 of 3 failed | 3 passed |
 | A refusal under Decisions is told to no screen reader | failed | passed, for Roadmap, Inputs and earlier lines too |
 
 A transcript is read on only when it grew. One that grew and was changed in its middle as well is taken for one that only grew: no known program does that.
@@ -96,6 +99,7 @@ Each of these fails at least one test. The names are the tests' own.
 **2.**
 - The lock left out of the stamps: `test_what_the_lock_takes_away_is_gone_from_the_kept_answer[an account]`.
 - What the disk says of a folder kept for good, kept with the state of the vault, or asked at no later look; the projects' notes looked for on the disk; the files a session read kept wherever they lay: 4 to 16 tests each, most of them rows of the table.
+- An account's rights asked at no later look, taken as they were found for the vault's state, or what was made of them kept with it: `test_an_accounts_right_that_couldnt_be_judged_for_a_moment_is_judged_again`.
 - Whether the vault is apart from the repo asked at no later look: `test_a_folder_that_comes_to_lead_into_the_vault_is_the_repos_no_more`.
 - A file read on whatever its size, or unless it is smaller; one changed in place that keeps its folder: `test_a_transcript_edited_in_place_is_read_whole_again`.
 - A grown session of another project not looked at, or a transcript without a session never taken as known: `test_a_session_of_no_concern_that_grew_leaves_the_answer_kept`.
@@ -126,6 +130,8 @@ Three of these passed at first, on the 23rd. The files of the test's world were 
 | where each session belongs | missed, Inputs 818 ms, under 268 |
 | a session read on (12 MB) | 220 ms instead of 16 |
 
-## Clocks
+## Clocks and Pythons
 
-The tests of Inputs, of the project's document, of the script (103) and of the routes (106), and the canary sweep's of the page (50), also pass with every clock and every file time moving in steps of 15.6 ms, as Windows' clock does. They haven't run on a Windows machine yet.
+The tests of Inputs, of a session's repo, of the script, of the project's document and of the routes (271) and the canary sweep's of the project (20) also pass on Python 3.11 and with every clock and every file time moving in steps of 15.6 ms, as Windows' clock does; the 271 pass on 3.15 as well.
+
+On a Windows machine the script's tests ran 15 times without a failure on the first round's code. In 44 measurements there Home came as near as 1.38 times below its limit, and without its improvement no nearer than 2.4 times above it, so the limit has 1.3 times more room on Windows. The second round's code hasn't run there yet.
