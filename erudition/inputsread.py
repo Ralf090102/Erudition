@@ -3,9 +3,10 @@ HTTP here, and nothing is written to disk.
 
 An answer is kept as `changes.Documents` keeps the page's documents (v21/03):
 it is given again while the vault, the sessions' files and what the note names
-in its repo are as they were. Where each session's folder belongs outlives a
-change of the vault that no project's repo is part of, and a session that went
-on is read on from where it was.
+in its repo are as they were. Of a session only what its transcript holds
+outlives an answer: whose it is, and which of the files it named lie in the
+repo, follows each time from the vault's notes and from what the disk says of
+its folders then (`sessionrepo.Projects`).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
@@ -32,7 +33,6 @@ from erudition import (
     inputs,
     lint,
     project,
-    projectnote,
     reader,
     roadmap,
     search_index,
@@ -42,15 +42,11 @@ from erudition import (
 )
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.manifest import Manifest, folded, path_under
-from erudition.transcript import _inside
+from erudition.manifest import folded, path_under
 from erudition.vault import Vault
-from erudition.vaultscan import Disk, Scan, Stamp
+from erudition.vaultscan import Scan, Stamp
 
 Name = tuple[str, str]
-Place = tuple[str, str]
-"""A repo's folder name, with the projects folder it was looked for in or
-the project's note."""
 
 DAYS = 30
 MOST = 200
@@ -138,83 +134,58 @@ class _Transcript:
     stamp: Stamp
 
 
+@dataclass
+class _Held:
+    """What a session's transcript holds: the `words` it was asked with, the
+    `folders` it was in and the `paths` it read."""
+
+    words: set[str]
+    folders: tuple[str, ...]
+    paths: tuple[str, ...]
+    _named: tuple[tuple[str, ...], list[Name]] | None = None
+
+    def names(self, roots: tuple[str, ...], vault: sessions._Vault) -> list[Name]:
+        """The files it read: those in the vault, whether or not a note is
+        there, and those in the repo that lies at `roots`. No project's repo
+        holds the vault, nor the vault a project's repo (`sessionrepo.of`)."""
+        named = self._named
+        if named is None or named[0] != roots:
+            named = self._named = roots, [name for path in self.paths if (name := _name(path, roots, vault))]
+        return named[1]
+
+
+def _name(path: str, roots: tuple[str, ...], vault: sessions._Vault) -> Name | None:
+    rel = vault.relative(path)
+    if rel is not None:
+        return "note", rel
+    in_repo = sessionrepo.repo_path(path, roots)
+    return ("repo", in_repo) if in_repo else None
+
+
 @dataclass(frozen=True)
 class _Kept:
     """What a transcript held at `stamp`, looked at in round `turn`:
     `folder` is the one its session started in, None when it lists none.
-    Without a `stamp` it is looked at again in the next round.
-    `read` is what it read under `place`, None until it was read whole: the
-    paths in the vault, whether or not a note is there, and in the repo."""
+    Without a `stamp` it couldn't be read, and is looked at again in the next
+    round. `held` is None until it was read whole."""
 
     stamp: Stamp | None
     turn: int
     folder: str | None
-    place: Place | None = None
-    words: set[str] = field(default_factory=set)
-    read: list[Name] | None = None
+    held: _Held | None = None
 
-
-@dataclass(frozen=True)
-class _Projects:
-    """What places a session's folder: the machine's settings, and each
-    project the viewer may log to with its note and the repo that names.
-    `written`: when each of these notes was."""
-
-    manifest: Manifest
-    repos: tuple[tuple[str, str | None, object], ...]
-    written: tuple[float | None, ...] = field(compare=False)
-
-    @classmethod
-    def of(cls, scan: Scan, view: AccountView | None) -> _Projects:
-        interface = scan.setup.declared.interface
-        root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
-        names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(scan.vault, root, scan)]
-        repos: list[tuple[str, str | None, object]] = []
-        for name in names:
-            try:
-                note = threadpage._project_note(scan, view, root, name)
-                repos.append((name, note.rel if note else None, note.frontmatter.get("repo") if note else None))
-            except OSError:
-                repos.append((name, None, object()))
-        return cls(scan.setup.declared.manifest, tuple(repos), tuple(scan.files.get(rel or "") for _, rel, _ in repos))
-
-
-@dataclass
-class _Placed:
-    """Which project's note and repo each folder of a session is, None for
-    neither, as one viewer's table and the `projects` have it, each with what
-    the disk said of the folder (`_lies`). `vault`: the version of the scan
-    that the projects were looked up in."""
-
-    table: access.AccessTable | None
-    vault: int
-    projects: _Projects
-    folders: dict[str, tuple[object, Place | None]] = field(default_factory=dict)
-
-
-def _lies(manifest: Manifest, folder: str) -> tuple[object, ...]:
-    """What the disk says of a session's folder: the repo it is a checkout of,
-    where it leads and whether it is there; and the first two of each repo it
-    can belong to, by its path when it is gone."""
-    repo, place = _checkout(manifest, folder)
-    is_here, root = os.path.isdir(folder), sessionrepo._projects_root(manifest)
-    names = [repo] if repo else [] if is_here or root is None else _inside(folder, str(Path.home())) or []
-    could_be = [os.path.join(str(root), name) for name in names]
-    return (repo, place, is_here, *(_checkout(manifest, path) if os.path.lexists(path) else None for path in could_be))
-
-
-def _checkout(manifest: Manifest, folder: str) -> tuple[str | None, str]:
-    return projectnote.repo_of(manifest, folder)[0], Disk().at("folder place", folder)
+    def went_on(self, now: Stamp) -> bool:
+        """Whether the file only grew, as far as can be told (`_Readers`)."""
+        return self.stamp is not None and now.size > self.stamp.size
 
 
 @dataclass(frozen=True)
 class _Look:
     """One transcript to look at: without a `folder` only for the one its
-    session started in, else whole, its files placed in the repo at `place`."""
+    session started in, else whole."""
 
     transcript: _Transcript
     folder: str | None = None
-    place: Place | None = None
 
 
 @dataclass(frozen=True)
@@ -223,19 +194,46 @@ class _Found:
     newest first; how many there are; which are still to be read; and the
     transcripts of which another state than the listed one is known."""
 
-    read: list[tuple[str, _Kept]]
+    read: list[tuple[str, _Held]]
     total: int
     missing: list[_Look]
     passing: list[_Transcript]
 
 
+class _Readers:
+    """Reads sessions whole, the `READ_ON` written last on from where they
+    ended. A file is read on only when it grew: one of the same size or a
+    smaller one was changed in place, and is read from its start. One that
+    grew and was changed in its middle as well is taken for one that only
+    grew. No program that is known does that, and to find out would take
+    reading all of it at every question."""
+
+    def __init__(self) -> None:
+        self._kept: dict[tuple[Path, Path], tuple[int, int, sessions.Reader]] = {}
+
+    def read(self, transcript: _Transcript) -> sessions.Record | None:
+        """All the session holds; None when its file can't be opened: its
+        reader then says what it knew before."""
+        name, file = (transcript.path, transcript.listed_as), str(transcript.listed_as)
+        _, size, session = self._kept.pop(name, (0, math.inf, None))
+        if session is None or transcript.stamp.size <= size:
+            session = transcript.provider.open(transcript.listed_as)
+        record = session.read() if changes._opens(file) else None
+        if record is None or not record.cwds or not changes._opens(file):
+            return None
+        self._kept[name] = transcript.stamp.mtime, os.stat(file).st_size, session
+        while len(self._kept) > READ_ON:
+            del self._kept[min(self._kept, key=lambda one: self._kept[one][0])]
+        return record
+
+
 class Comparison:
     """What the projects' sessions read, kept for as long as the page's
     process runs. One thread beside the server reads the transcripts, each
-    only when it changed, and the `READ_ON` written last on from where it
-    ended. A question that finds more to read than `WAIT` seconds take
-    answers `reading` with what is known by then. `documents` keeps the
-    answers, with the page's documents when the server gives its own."""
+    only when it changed. A question that finds more to read than `WAIT`
+    seconds take answers `reading` with what is known by then. `documents`
+    keeps the answers, with the page's documents when the server gives its
+    own."""
 
     def __init__(self, config: EruditionConfig, documents: changes.Documents | None = None):
         self.config = config
@@ -248,8 +246,7 @@ class Comparison:
         self.stopped = False
         self.turn = 0
         self.rounds: dict[tuple[str, str], tuple[int, float]] = {}
-        self.placed: dict[str, _Placed] = {}
-        self.readers: dict[tuple[Path, Path], tuple[int, sessions.Reader]] = {}
+        self.readers = _Readers()
 
     def document(self, path: str, view: AccountView | None) -> dict[str, Any] | None:
         """The inputs that the project note at `path` declares and how often
@@ -259,59 +256,31 @@ class Comparison:
         def build(sources: changes.Sources) -> dict[str, Any]:
             try:
                 return {"inputs": self._answer(path, view, sources)}
-            except (reader.NoNote, project.NotAProject) as exc:
-                sources.beside["refused"] = exc.with_traceback(None)
-                return {}
+            except reader.NoNote:
+                sources.beside["refused"] = reader.NoNote
+            except project.NotAProject as exc:
+                sources.beside["refused"] = partial(project.NotAProject, *exc.args)
+            return {}
 
         kept = self.documents.ask(view.account if view else access.PERSONAL, f"inputs:{path}", view.table if view else None, build)
         if refused := kept.beside.get("refused"):
-            raise refused.with_traceback(None)
+            raise refused()
         answer: dict[str, Any] | None = kept.content["inputs"]
         return answer
 
     def _answer(self, path: str, view: AccountView | None, sources: changes.Sources) -> dict[str, Any] | None:
-        scan = sources.scan
-        assert scan is not None and sources.asked is not None
-        asked = _Question(self.config, path, view and replace(view, scan=scan), sources, scan)
-        asked.placed = self._placed(asked)
+        assert sources.scan is not None and sources.asked is not None
+        asked = _Question(self.config, path, view, sources, sources.scan)
         found = self._sessions(asked)
         for transcript in (*(look.transcript for look in found.missing), *found.passing):
             sources.asked.lost("file", str(transcript.listed_as))
-        self._keep_places(asked)
-        return asked.answer(found.read, found.total, bool(found.missing))
+        return asked.answer([asked.reading(repo, held, self.vault) for repo, held in found.read], found.total, bool(found.missing))
 
     def stop(self) -> None:
         """Read no further transcript: the server is ending."""
         with self.news:
             self.stopped = True
             self.news.notify_all()
-
-    def _placed(self, asked: _Question) -> _Placed:
-        """What earlier questions of the viewer placed, while each project is
-        the same repo's: placing a folder reads the projects' notes."""
-        table, vault = asked.view.table if asked.view else None, asked.scan.version
-        kept = self.placed.get(asked.viewer)
-        if kept is None or kept.table != table or kept.vault != vault:
-            projects = _Projects.of(asked.scan, asked.view)
-            is_as_it_was = kept is not None and kept.table == table and kept.projects == projects
-            kept = self.placed[asked.viewer] = _Placed(table, vault, projects, kept.folders if kept and is_as_it_was else {})
-        return kept
-
-    def _keep_places(self, asked: _Question) -> None:
-        """Keep where this question placed folders. It read the disk for
-        that, later than the vault was looked at: what isn't the same
-        afterwards may have been away meanwhile, and is placed again."""
-        if not asked.placed_now:
-            return
-        try:
-            scan = self.documents.vault.scan()
-            projects = _Projects.of(scan, asked.view and replace(asked.view, scan=scan))
-            before = asked.placed.projects
-            if (projects, projects.written) == (before, before.written):
-                asked.placed.folders.update({folder: placed for folder, placed in asked.placed_now.items()
-                                             if placed[0] == _lies(projects.manifest, folder)})
-        except Exception:  # noqa: BLE001
-            return
 
     def _sessions(self, asked: _Question) -> _Found:
         since, until = self._round((asked.rel, asked.viewer)), time.monotonic() + WAIT
@@ -344,7 +313,7 @@ class Comparison:
         the newest first."""
         sources, found, leaves = asked.sources, dict[Path, _Transcript](), math.inf
         now, vault, lock = sources.now.timestamp(), Path(self.config.vault_path), sources.lock
-        folders = sources.value("config folders", lambda: threadpage.config_dirs(vault, asked.view, lock))
+        folders = sources.value("config folders", partial(threadpage.config_dirs, vault, asked.asker, lock))
         for name, provider in sessions.PROVIDERS.items():
             for folder in folders.values():
                 place = sources.place(folder)
@@ -370,21 +339,22 @@ class Comparison:
                 found.missing.append(_Look(transcript))
                 break
             kept = self.kept.get(transcript.path)
-            is_now = kept is not None and kept.stamp == transcript.stamp
+            is_now = kept is not None and kept.stamp == transcript.stamp and not (
+                kept.folder is None and asked.has_a_session(transcript))
             is_known = kept is not None and (is_now or kept.turn >= since)
-            if kept is None or (kept.folder is None and not is_known):
+            repo = asked.repo_of(kept.folder) if kept and kept.folder is not None else None
+            if kept is None or not is_known and not (repo and kept.went_on(transcript.stamp)):
                 found.missing.append(_Look(transcript))
                 continue
             if not is_now:
                 found.passing.append(transcript)
-            repo = asked.repo_of(kept.folder) if kept.folder is not None else None
             if repo is None:
                 continue
             total += 1
-            if is_known and kept.read is not None and kept.place == (repo, asked.projects_root):
-                found.read.append((repo, kept))
+            if is_known and kept.held is not None:
+                found.read.append((repo, kept.held))
             else:
-                found.missing.append(_Look(transcript, kept.folder, (repo, asked.projects_root)))
+                found.missing.append(_Look(transcript, kept.folder))
             if total == MOST:
                 break
         return replace(found, total=total)
@@ -428,53 +398,27 @@ class Comparison:
 
     def _look(self, look: _Look, turn: int) -> _Kept:
         """A transcript that can't be read lists no session until the next
-        round. The provider reads one it can't open as empty, and the
-        machine's settings say nothing while they are away: a session
-        without a folder, or without the repo's, is one that wasn't read."""
+        round."""
         transcript, stamp = look.transcript, look.transcript.stamp
         try:
-            if look.folder is None or look.place is None:
+            if look.folder is None:
                 glanced = transcript.provider.glance(transcript.listed_as)
-                return _Kept(stamp, turn, glanced.cwd) if glanced else _Kept(None, turn, None)
-            record = self._read(transcript)
-            roots = sessionrepo.roots(self.config, look.place[0], record.cwds) if record else ()
-            if not record or not record.cwds or os.path.join(str(Path(look.place[1]).expanduser()), look.place[0]) not in roots:
-                return _Kept(None, turn, None)
-            return _Kept(stamp, turn, look.folder, look.place, record.words, [
-                name for path in record.reads if (name := self._name(path, roots))])
+                return _Kept(stamp, turn, glanced.cwd if glanced else None)
+            record = self.readers.read(transcript)
+            return _Kept(stamp, turn, look.folder, _Held(record.words, tuple(record.cwds), tuple(record.reads))) if record else _Kept(None, turn, None)
         except Exception as exc:  # noqa: BLE001
             with contextlib.suppress(OSError, ValueError):
                 print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
                       file=sys.stderr, flush=True)
             return _Kept(None, turn, None)
 
-    def _read(self, transcript: _Transcript) -> sessions.Record | None:
-        """All the session holds; None when its file can't be opened: its
-        reader then says what it knew before."""
-        name, file = (transcript.path, transcript.listed_as), str(transcript.listed_as)
-        kept = self.readers.pop(name, None)
-        session = kept[1] if kept else transcript.provider.open(transcript.listed_as)
-        record = session.read() if changes._opens(file) else None
-        if record is None or not changes._opens(file):
-            return None
-        self.readers[name] = transcript.stamp.mtime, session
-        while len(self.readers) > READ_ON:
-            del self.readers[min(self.readers, key=lambda one: self.readers[one][0])]
-        return record
-
-    def _name(self, path: str, roots: tuple[str, ...]) -> Name | None:
-        """The file a session named by `path`; None for one in neither the
-        vault nor its repo. No project's repo holds the vault, nor the
-        vault a project's repo (`threadpage.project_of`)."""
-        rel = self.vault.relative(path)
-        if rel is not None:
-            return "note", rel
-        in_repo = sessionrepo.repo_path(path, roots)
-        return ("repo", in_repo) if in_repo else None
-
 
 def _transcripts(provider: sessions.Provider, folder: Path) -> tuple[Path, ...]:
     return tuple(provider.transcripts(folder))
+
+
+def _has_a_session(transcript: _Transcript) -> bool:
+    return transcript.provider.glance(transcript.listed_as) is not None
 
 
 def _told_repo(name: str, projects_root: str, vault: Path, view: AccountView | None) -> Path | None:
@@ -493,13 +437,13 @@ def _tokens(file: Path) -> dict[str, int]:
 
 class _Question:
     """One question about a project's inputs: the note, the vault and the
-    repo as its viewer may see them now."""
-
-    placed: _Placed
+    repo as its viewer may see them now. `asker` is the viewer without the
+    scan: what `sources` asks again later outlives this state of the vault."""
 
     def __init__(self, config: EruditionConfig, path: str, view: AccountView | None, sources: changes.Sources, scan: Scan):
-        self.config, self.view, self.vault, self.sources, self.scan = config, view, Path(config.vault_path), sources, scan
-        self.files = project._files(self.vault, view, scan)
+        self.asker, self.view = view and replace(view, scan=None), view and replace(view, scan=scan)
+        self.vault, self.sources, self.scan = Path(config.vault_path), sources, scan
+        self.files = project._files(self.vault, self.view, scan)
         self.rel, _ = self.files.locate(path, (".md",))
         try:
             text = self.files.text(self.rel)
@@ -515,30 +459,30 @@ class _Question:
         self.repo = self._told_repo(self.named)
         self.is_here = self.repo is not None and sources.value(("is a folder", self.repo), self.repo.is_dir)
         self.viewer = view.account if view else access.PERSONAL
-        self.placed_now: dict[str, tuple[object, Place | None]] = {}
-        self.places: dict[str, Place | None] = {}
+        self.projects = sessionrepo.Projects.in_scan(scan, self.view)
+        self.places: dict[str, tuple[str, str] | None] = {}
         self.sizes: dict[Name, dict[str, int]] = {}
         self.may_name: dict[str, bool] = {}
 
     def _told_repo(self, name: str) -> Path | None:
-        return self.sources.value(("told of the repo", name), partial(_told_repo, name, self.projects_root, self.vault, self.view))
+        return self.sources.value(("told of the repo", name), partial(_told_repo, name, self.projects_root, self.vault, self.asker))
 
     def repo_of(self, folder: str) -> str | None:
         """The repo's name when a session that started in `folder` worked on
         this project."""
         if folder not in self.places:
-            lies = self.sources.value(("lies", folder), partial(_lies, self.manifest, folder))
-            kept = self.placed.folders.get(folder)
-            if kept is None or kept[0] != lies:
-                found = sessionrepo.of(self.config, folder, self.view)
-                kept = self.placed_now[folder] = lies, (found.repo, found.note.rel) if found else None
-            self.places[folder] = kept[1]
+            self.places[folder] = self.projects.of(folder, self.sources.value)
         repo, note = self.places[folder] or (None, "")
         return repo if note == self.rel else None
 
-    def answer(self, read: list[tuple[str, _Kept]], total: int, is_reading: bool) -> dict[str, Any] | None:
+    def has_a_session(self, transcript: _Transcript) -> bool:
+        """Asked again of one that listed none: a file that couldn't be opened
+        lists none either."""
+        return self.sources.value(("lists a session", transcript.listed_as), partial(_has_a_session, transcript))
+
+    def answer(self, read: list[Reading], total: int, is_reading: bool) -> dict[str, Any] | None:
         declared = self._declared()
-        counts = compare([one for one, _ in declared], [self._reading(repo, kept) for repo, kept in read])
+        counts = compare([one for one, _ in declared], read)
         often = [found for found in counts.often if self._is_listed(found[0])]
         if not is_reading and not declared and not often:
             return None
@@ -579,11 +523,12 @@ class _Question:
         path = access.normalise(link if link.lower().endswith(".md") else f"{link}.md")
         return self.view is None or (path is not None and self.view.may(path, "read"))
 
-    def _reading(self, repo: str, kept: _Kept) -> Reading:
+    def reading(self, repo: str, held: _Held, vault: sessions._Vault) -> Reading:
         """A session as the viewer may see it."""
-        found = [("note", self._note(path)) if kind == "note" else (kind, path) for kind, path in kept.read or []
+        names = held.names(self.projects.roots(repo, held.folders, self.sources.value), vault)
+        found = [("note", self._note(path)) if kind == "note" else (kind, path) for kind, path in names
                  if kind == "note" or self._may_name(repo)]
-        return Reading(kept.words, frozenset((kind, path) for kind, path in found if path))
+        return Reading(held.words, frozenset((kind, path) for kind, path in found if path))
 
     def _may_name(self, repo: str) -> bool:
         """Whether the viewer may be told which files of `repo` its sessions

@@ -22,7 +22,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import changes, inputsread, project, sessions, ui, vaultscan
+from erudition import changes, inputsread, project, sessionrepo, sessions, ui, vaultscan
 from test_page_data import Page
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "page_speed.py"
@@ -136,17 +136,13 @@ def reads_every_note(monkeypatch) -> None:
 
 
 def places_every_session_again(monkeypatch) -> None:
-    """After each change of the vault, whatever it was: whose repo a session
-    was in is looked up in every project's note."""
-    real = inputsread.Comparison._placed
+    """Whose repo a session was in is looked up in every project's note, for
+    each of the folders."""
+    def of(self, folder: str, ask: sessionrepo.Ask) -> tuple[str, str] | None:
+        found = sessionrepo.of(ui_world.config(), folder, None)
+        return (found.repo, found.note.rel) if found else None
 
-    def placed(self, asked):
-        kept = self.placed.get(asked.viewer)
-        if kept and kept.vault != asked.scan.version:
-            kept.folders.clear()
-        return real(self, asked)
-
-    monkeypatch.setattr(inputsread.Comparison, "_placed", placed)
+    monkeypatch.setattr(sessionrepo.Projects, "of", of)
 
 
 WITHOUT: dict[str, tuple[str, Callable[[pytest.MonkeyPatch], None]]] = {

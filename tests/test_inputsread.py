@@ -6,6 +6,7 @@ tests/test_sessions_loads.py holds against real ones."""
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import os
 import threading
 import time
@@ -17,7 +18,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessionrepo, sessions, ui
+from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessions, ui, vaultscan
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -570,35 +571,6 @@ def test_a_transcript_that_cant_be_opened_for_now_is_read_the_next_time(world, c
     assert said is not None and (said["of"], reads_of(said)) == (2, [2])
 
 
-@pytest.mark.parametrize("trouble", ["can't be parsed", "is gone", "can't be opened"])
-def test_settings_that_cant_be_read_for_now_cost_no_session_its_reads(world, comparison, monkeypatch, trouble):
-    """The machine's settings say where the repo lies. They are in the middle
-    of a merge while the sessions are read, and whole again afterwards. One
-    question waits for all of it: another would meet them half-way."""
-    monkeypatch.setattr(inputsread, "WAIT", 60.0)
-    declare(world, "always: `specs/board.md`")
-    for days in range(3):
-        read_the_board(world, days_ago=days)
-    settings = world / "my-vault" / DEFAULT_MANIFEST_PATH
-    whole, real = settings.read_bytes(), sessionrepo.roots
-
-    def roots(config, repo: str, folders) -> tuple[str, ...]:
-        if trouble == "can't be opened":
-            raise OSError(24, "Too many open files")
-        settings.write_bytes(b"<<<<<<< ours\n") if trouble == "can't be parsed" else settings.unlink(missing_ok=True)
-        try:
-            return real(config, repo, folders)
-        finally:
-            settings.write_bytes(whole)
-
-    monkeypatch.setattr(sessionrepo, "roots", roots)
-    said = answer(comparison)
-    assert said is not None and (said["of"], reads_of(said)) == (0, [0])
-    monkeypatch.setattr(sessionrepo, "roots", real)
-    said = answer(comparison)
-    assert said is not None and (said["of"], reads_of(said)) == (3, [3])
-
-
 def test_an_error_that_cant_be_said_ends_nothing(world, comparison, monkeypatch):
     """The page's log is on a full disk."""
     declare(world, "always: `specs/board.md`")
@@ -682,35 +654,6 @@ def test_the_server_ends_while_a_transcript_is_read(world, provider):
     assert server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"] == "reading" and len(provider.read) == 1
 
 
-def test_a_folder_is_placed_once_until_a_project_changes_its_repo(world, comparison, monkeypatch):
-    """Placing one reads the projects' notes."""
-    declare(world, "always: `specs/board.md`")
-    for folder in ("code/Shop-Site", "code/Shop-Site", "code/Other", "home/old/Shop-Site/menu"):
-        Session(world, folder).ends("acme")
-    asked: list[tuple[str, str]] = []
-    real = sessionrepo.of
-
-    def of(config, folder: str, view: AccountView | None) -> sessionrepo.SessionRepo | None:
-        asked.append((view.account if view else "personal", Path(folder).name))
-        return real(config, folder, view)
-
-    monkeypatch.setattr(sessionrepo, "of", of)
-    folders = ["Other", "Shop-Site", "menu"]
-    for viewer, name in ((None, "personal"), (acme(world), "acme")):
-        for _ in range(2):
-            said = answer(comparison, viewer)
-            assert said is not None and said["of"] == 3
-        assert sorted(asked) == [(name, folder) for folder in folders]
-        asked.clear()
-    ui_world.write(world / "my-vault", "01-Projects/Bakery/Oven.md", "Changed.\n")
-    declare(world, "always: `README.md`")
-    assert reads_of(answer(comparison)) == [0] and asked == [], "no project's repo changed"
-    note = world / "my-vault" / BAKERY
-    note.write_text(note.read_text(encoding="utf-8").replace("repo: Shop-Site", "repo: Other"), encoding="utf-8")
-    said = answer(comparison)
-    assert said is not None and said["of"] == 1 and len(asked) == 3
-
-
 # --- asked again (v21/03) ---------------------------------------------------------------------
 
 
@@ -730,6 +673,20 @@ def test_asked_again_with_nothing_changed_it_reads_nothing(world, comparison, pr
     assert {path for how, path in files if how == "read" and ".git" not in path.parts} == judged_by
     assert (again, provider.read) == ([first], read) and reads_of(first) == [2 if account == "personal" else 1, 0]
     assert (comparison.documents.built, comparison.documents.vault.files_read) == (1, len(list((world / "my-vault").rglob("*.md"))))
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_after_a_notes_change_no_other_note_is_read_to_place_the_sessions(world, comparison, account):
+    """Each of their folders was once looked up in every project's note."""
+    declare(world, "always: `specs/board.md`")
+    for folder in ("code/Shop-Site", "code/Other", "home/old/Shop-Site/menu"):
+        Session(world, folder).ends("acme")
+    written_a_while_ago(world)
+    view, again = acme(world) if account == "acme" else None, []
+    assert answer(comparison, view)["of"] == 2  # type: ignore[index]
+    oven = ui_world.write(world / "my-vault", "01-Projects/Bakery/Oven.md", "Changed.\n")
+    files = opened(lambda: again.append(comparison.document(BAKERY, view)), world)
+    assert {path for how, path in files if how == "read" and path.suffix == ".md"} == {oven} and again[0]["of"] == 2
 
 
 def settings(world: Path) -> Path:
@@ -759,15 +716,19 @@ ANOTHER_ANSWER: dict[str, tuple[str, Callable[[Path], object]]] = {
 }
 
 
+ACCOUNT_FOLDER = {"personal": ".claude", "acme": ".claude-acme"}
+
+
 def newest(world: Path) -> dict[str, Path]:
-    return {folder: max((world / "home" / folder).rglob("*.jsonl"), key=lambda path: path.stat().st_mtime) for folder in (".claude", ".claude-acme")}
+    return {folder: max((world / "home" / folder).rglob("*.jsonl"), key=lambda path: path.stat().st_mtime) for folder in ACCOUNT_FOLDER.values()}
 
 
-def told(comparison: Comparison, view: AccountView | None) -> object:
+def told(comparison: Comparison, view: AccountView | None, rel: str = BAKERY) -> object:
+    """The answer, or in what way there is none."""
     try:
-        return answer(comparison, view)
-    except reader.NoNote:
-        return "no note"
+        return answer(comparison, view, rel)
+    except (reader.NoNote, project.NotAProject, changes.NotBuilt) as exc:
+        return type(exc).__name__
 
 
 def told_anew(world: Path, view: AccountView | None) -> object:
@@ -893,25 +854,116 @@ def test_a_file_of_the_repo_that_cant_be_opened_for_now_has_its_size_the_next_ti
     assert said is not None and said["inputs"][0]["targets"][0]["tokens"] == 500
 
 
-def test_a_project_note_that_is_written_anew_while_its_sessions_are_placed_keeps_them(world, comparison, monkeypatch):
-    """A pull takes a file away and puts it back."""
+class Trouble:
+    """What another program does to a file or folder for a while. Then it is
+    as it was, its time too."""
+
+    def __init__(self, path: Path, kind: str):
+        self.path, self.kind, self.is_on = path, kind, False
+        self.away = Path.home() / "taken-away"
+
+    def begins(self) -> None:
+        assert not self.is_on
+        self.is_on, self.was = True, self.path.stat()
+        if self.kind == "can't be opened":
+            self.path.chmod(0)
+        elif self.kind == "is gone":
+            self.path.rename(self.away)
+        else:
+            self.whole = self.path.read_bytes()
+            self.path.write_bytes(self.whole[:len(self.whole) // 2])
+
+    def ends(self) -> None:
+        if not self.is_on:
+            return
+        self.is_on = False
+        if self.kind == "can't be opened":
+            self.path.chmod(self.was.st_mode)
+        elif self.kind == "is gone":
+            self.away.rename(self.path)
+        else:
+            self.path.write_bytes(self.whole)
+        os.utime(self.path, ns=(self.was.st_atime_ns, self.was.st_mtime_ns))
+
+
+def ask_while(trouble: Trouble, when: str, comparison: Comparison, view: AccountView | None, monkeypatch) -> object:
+    """Ask during the trouble. One "after the look" begins once the vault was
+    looked at, and is over whenever that is looked at again."""
+    if when == "all the time":
+        trouble.begins()
+        said = told(comparison, view)
+        trouble.ends()
+        return said
+    real = vaultscan.Kept.scan
+
+    def scan(self, max_age: float = 0) -> vaultscan.Scan:
+        trouble.ends()
+        found = real(self, max_age)
+        trouble.begins()
+        return found
+
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(vaultscan.Kept, "scan", scan)
+        said = told(comparison, view)
+    trouble.ends()
+    return said
+
+
+PLACED_BY = {
+    "the project's note": "my-vault/01-Projects/Bakery/Bakery.md", "the project's folder/": "my-vault/01-Projects/Bakery",
+    "the manifest": f"my-vault/{DEFAULT_MANIFEST_PATH}", "the note interface": "my-vault/System/note-interface.toml",
+    "the worktree's .git": "home/trees/menu/.git", "the worktree/": "home/trees/menu",
+    "what git keeps of the worktree": "code/Shop-Site/.git/worktrees/menu/commondir",
+    "the repo's .git/": "code/Shop-Site/.git", "the repo/": "code/Shop-Site", "the projects folder/": "code"}
+"""What says whose a session's folder is, and where the files it named lie: a
+`/` ends the name of a folder."""
+
+
+def sessions_everywhere(world: Path) -> None:
+    """Of each account one in the repo, one in a worktree, one in a worktree
+    that is gone, and one that went from the first to the second."""
     declare(world, "always: `specs/board.md`")
-    read_the_board(world, days_ago=1)
-    note, real = world / "my-vault" / BAKERY, sessionrepo.of
+    page_world.git(world / "code/Shop-Site", "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                   "commit", "-q", "--allow-empty", "-m", "first")
+    page_world.git(world / "code/Shop-Site", "worktree", "add", "-q", str(world / "home/trees/menu"))
+    for account in ("", "acme"):
+        for folder in ("code/Shop-Site", "home/trees/menu", "home/.t3/worktrees/Shop-Site/menu-1f2e"):
+            session = Session(world, folder)
+            session.reads("specs/board.md")
+            session.ends(account, days_ago=1)
+        went = Session(world, "code/Shop-Site")
+        went.goes_to("home/trees/menu")
+        went.reads("specs/board.md")
+        went.ends(account, days_ago=2)
+    written_a_while_ago(world)
 
-    def of(*asked) -> sessionrepo.SessionRepo | None:
-        text = note.read_bytes()
-        note.unlink()
-        try:
-            return real(*asked)
-        finally:
-            note.write_bytes(text)
 
-    with monkeypatch.context() as during_the_pull:
-        during_the_pull.setattr(sessionrepo, "of", of)
-        said = answer(comparison)
-        assert said is not None and said["of"] == 0
-    assert reads_of(answer(comparison)) == [1]
+@pytest.mark.parametrize("read, kind", [(read, kind) for read in PLACED_BY for kind in ("can't be opened", "is gone", "is half written")
+                                        if not (read.endswith("/") and kind == "is half written")])
+def test_no_trouble_while_a_session_is_placed_outlives_it(world, monkeypatch, read, kind):
+    """Afterwards each answer is the one a new server gives, whatever else
+    changed since: nothing of what was found meanwhile is left."""
+    if kind == "can't be opened" and os.name == "nt":
+        pytest.skip("Windows has no file mode that keeps its owner out")
+    sessions_everywhere(world)
+    wrong = []
+    for account, view in (("personal", None), ("acme", acme(world))):
+        for when in ("all the time", "after the look"):
+            asked, trouble = Comparison(ui_world.config()), Trouble(world / PLACED_BY[read], kind)
+            try:
+                ask_while(trouble, when, asked, view, monkeypatch)
+                for what, happens in (("right after", lambda: None),
+                                      ("after another note changed", lambda: add(world / "my-vault/01-Projects/Garden/Garden.md", "More.\n")),
+                                      ("after a session went on", lambda account=account: grow(newest(world)[ACCOUNT_FOLDER[account]], world, "README.md"))):
+                    happens()
+                    said, right = told(asked, view), told_anew(world, view)
+                    assert isinstance(right, dict) and right["of"] == (8 if view is None else 4)
+                    if said != right:
+                        wrong.append((account, when, what, said))
+            finally:
+                trouble.ends()
+                asked.stop()
+    assert not wrong
 
 
 def test_a_folder_that_becomes_a_worktree_of_the_repo_is_placed_again(world, comparison):
@@ -970,3 +1022,113 @@ def test_a_session_written_anew_is_read_from_its_start(world, comparison):
     written = other.ends()
     os.replace(written, path)
     assert reads_of(answer(comparison)) == [1, 0]
+
+
+IN_PLACE = {
+    "of the same size": ("docs/first-one.md", "docs/other-one.md"),
+    "that is shorter": ("docs/first-one.md", "docs/o.md"),
+    "with another folder": ("code/Shop-Site", "code/Shop-Gone"),
+}
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("edit", list(IN_PLACE))
+def test_a_transcript_edited_in_place_is_read_whole_again(world, comparison, edit, account):
+    """Its end is as it was, far from what was changed."""
+    was, is_now = IN_PLACE[edit]
+    declare(world, "always: `docs/first-one.md`, `docs/other-one.md`, `docs/o.md`")
+    view = acme(world) if account == "acme" else None
+    session = Session(world, "code/Shop-Site")
+    session.reads("docs/first-one.md", *(f"docs/page-{n}.md" for n in range(20)))
+    path = session.ends("acme", days_ago=1)
+    assert reads_of(answer(comparison, view)) == [1, 0, 0]
+    text = path.read_text(encoding="utf-8")
+    assert was in text[:-2000]
+    path.write_text(text.replace(was, is_now), encoding="utf-8", newline="\n")
+    os.utime(path, (time.time() - 60, time.time() - 60))
+    said = answer(comparison, view)
+    assert said == told_anew(world, view) and reads_of(said) != [1, 0, 0]
+
+
+def not_the_projects(world: Path) -> dict[str, Path]:
+    """A session of another repo, one in no repo, and one that a program ran,
+    which is none that counts."""
+    ran = Session(world, "code/Shop-Site")
+    ran.lines.clear()
+    ran.base["entrypoint"] = "sdk-cli"
+    ran.prompt("Plan the version")
+    return {name: session.ends(days_ago=1) for name, session in {
+        "another repo's": Session(world, "code/Other"), "no repo's": Session(world, "home/notes"), "a program's": ran}.items()}
+
+
+def test_a_session_of_no_concern_that_grew_leaves_the_answer_kept(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    read_the_board(world, days_ago=1)
+    paths = not_the_projects(world)
+    written_a_while_ago(world)
+    first, built_again = answer(comparison), []
+    for name in ("nobody's", *paths):
+        if name in paths:
+            grow(paths[name], world, "README.md")
+            os.utime(paths[name], (time.time() - 60, time.time() - 60))
+            assert answer(comparison) == first
+        built = comparison.documents.built
+        assert [comparison.document(BAKERY, None) for _ in range(3)] == [first] * 3
+        if comparison.documents.built != built:
+            built_again.append(name)
+    assert not built_again
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_kept_answers_hold_one_state_of_the_vault_alive(world, comparison, account):
+    """Each project is asked about after another change of the vault, and so
+    are a note that is no project and one that isn't there."""
+    view, vault = acme(world) if account == "acme" else None, world / "my-vault"
+    read_the_board(world, "acme", days_ago=1)
+    asked = [BAKERY, "01-Projects/Bakery/Oven.md", "01-Projects/Nope/Nope.md", *(f"01-Projects/Stand-{n}/Stand-{n}.md" for n in range(8))]
+    declare(world, "always: `specs/board.md`")
+    if view is None:
+        for rel in asked[3:]:
+            ui_world.write(vault, rel, note_text("always: `specs/board.md`, [[Oven]]"))
+    written_a_while_ago(world)
+    said = []
+    for n, rel in enumerate(asked):
+        ui_world.write(vault, "01-Projects/Bakery/Oven.md", f"Changed {n} times.\n")
+        said.append(told(comparison, view, rel))
+    gc.collect()
+    alive = [one for one in gc.get_objects() if isinstance(one, vaultscan.Scan) and one.vault == vault]
+    assert len(alive) == 1 and said[1:3] == ["NotAProject", "NoNote"]
+    assert [isinstance(one, dict) for one in said].count(True) == (1 if view else 9)
+
+
+@pytest.mark.parametrize("what", ["the file", "its folder"])
+def test_a_session_that_comes_to_lead_to_another_accounts_counts_no_more(world, comparison, what):
+    """acme's own file, or the folder it is in, becomes a link to the
+    personal account's: acme gets none of it."""
+    declare(world, "always: `specs/board.md`, `README.md`")
+    own, personal = read_the_board(world, "acme", days_ago=1), Session(world, "code/Shop-Site")
+    personal.reads("README.md")
+    target = personal.ends(days_ago=1)
+    assert reads_of(answer(comparison, acme(world))) == [1, 0]
+    if what == "the file":
+        own.unlink()
+        try:
+            own.symlink_to(target)
+        except OSError as exc:
+            pytest.skip(f"can't create a link here: {exc}")
+    else:
+        own.parent.rename(world / "away")
+        ui_world.link(own.parent, target.parent)
+    said = answer(comparison, acme(world))
+    assert said is not None and (said["of"], reads_of(said)) == (0, [0, 0]) and said == told_anew(world, acme(world))
+
+
+def test_the_repo_is_said_to_be_here_or_away_when_nothing_else_tells(world, comparison):
+    """No file of it is declared, and no session was in it."""
+    declare(world, "always: [[Oven]]")
+    written_a_while_ago(world)
+    said, site = [], world / "code/Shop-Site"
+    for happens in (lambda: None, lambda: site.rename(world / "away"), lambda: (world / "away").rename(site)):
+        happens()
+        said.append(answer(comparison))
+    assert [one and one["repo"] for one in said] == ["here", "away", "here"]
