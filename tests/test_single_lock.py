@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from erudition import dailynote, logline
+from erudition import dailynote, logline, upgrade
 from erudition.manifest import machine_name
 
 # Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
@@ -363,6 +363,18 @@ def test_pid_alive(sleeper):
     assert not logline._pid_alive(_exited_pid())
     if sys.platform != "win32":  # pid 1 is root's: os.kill refuses a non-root caller, and the holder still counts
         assert logline._pid_alive(1)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere a child counts until it is waited for")
+@pytest.mark.parametrize("alive", [logline._pid_alive, upgrade._alive])
+def test_a_process_counts_until_it_let_go_of_everything(alive):
+    """Windows knows a process's exit code while it still holds its files, its
+    port and its memory. `poll` asks for its real end."""
+    for _ in range(3):
+        process = subprocess.Popen([sys.executable, "-c", "held = b'x' * 400_000_000"])
+        while alive(process.pid):
+            pass
+        assert process.poll() == 0
 
 
 def test_windows_refusals_are_retried_then_surface(tmp_path, monkeypatch):
