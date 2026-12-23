@@ -37,6 +37,11 @@ def doc(vault: Path, rel: str = SHOP, view: access.AccountView | None = None, li
     return project.document(ui_world.config(), rel, view, NOW, live or home.Live(), page)
 
 
+def decided(vault: Path, rel: str = SHOP, view: access.AccountView | None = None) -> list[dict]:
+    """All of its decisions, as `/api/decisions` gives them."""
+    return project.decisions(ui_world.config(), rel, view)["items"]
+
+
 def acme(vault: Path) -> access.AccountView:
     lock = load_lock(vault)
     assert isinstance(lock, access.AccessTable)
@@ -100,7 +105,7 @@ def test_the_facts_of_a_project(vault):
 
 def test_a_decision_line_that_does_not_parse_is_given_whole_after_the_dated_ones(vault):
     note(vault, SHOP, FULL)
-    every = doc(vault)["decisions"]["all"]
+    every = decided(vault)
     assert every[-1] == {"date": None, "decision": None, "why": None, "beat": None, "line": "Keep the oven page"}
     assert [item["date"] for item in every] == ["2026-03-08", "2026-03-05", "2026-03-02", "2026-03-01", None]
 
@@ -109,6 +114,7 @@ def test_a_note_without_its_sections_gives_each_part_as_absent(vault):
     note(vault, SHOP, "---\ntype: project\n---\n\n# Shop\n")
     found = doc(vault)
     assert [found[part] for part in ("why", "state", "decisions", "objectives")] == [None, None, None, None]
+    assert decided(vault) == []
 
 
 def test_a_note_that_is_not_a_project_is_refused_with_its_reason(vault):
@@ -117,20 +123,31 @@ def test_a_note_that_is_not_a_project_is_refused_with_its_reason(vault):
         doc(vault, "01-Projects/Shop/Oven.md")
 
 
-def test_sixty_decisions_give_the_newest_three_and_sixty(vault):
-    lines = "".join(f"- 2026-01-{day:02}: Decision {n}. Why: reason {n}.\n" for n, day in
-                    ((n, n % 28 + 1) for n in range(60)))
-    note(vault, SHOP, f"---\ntype: project\n---\n\n## Decisions\n{lines}")
-    decisions = doc(vault)["decisions"]
-    assert decisions["total"] == 60 and len(decisions["all"]) == 60
-    assert [item["date"] for item in decisions["items"]] == ["2026-01-28", "2026-01-28", "2026-01-27"]
+def eighty_decisions(vault: Path, rel: str = SHOP) -> None:
+    """Each as long as a real one: about 400 characters."""
+    lines = "".join(f"- 2026-01-{n % 28 + 1:02}: Decision {n}. Why: {'a reason that is told at length ' * 8}. Beat: {'another way ' * 8}.\n"
+                    for n in range(80))
+    note(vault, rel, f"---\ntype: project\n---\n\n## Decisions\n{lines}")
+
+
+def test_eighty_decisions_give_the_newest_three_and_their_number(vault):
+    """The others are asked for on their own; the activity has them all."""
+    eighty_decisions(vault)
+    found = doc(vault)
+    assert {key for key in found["decisions"]} == {"items", "total"} and found["decisions"]["total"] == 80
+    assert [item["date"] for item in found["decisions"]["items"]] == ["2026-01-28", "2026-01-28", "2026-01-27"]
+    assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 6_000
+    assert found["activity"]["total"] == 80
+    every = decided(vault)
+    assert every[:3] == found["decisions"]["items"]
+    assert sorted(item["decision"] for item in every) == sorted(f"Decision {n}." for n in range(80))
 
 
 def test_decisions_spilled_to_a_note_beside_it_are_read_as_its_own(vault):
     note(vault, SHOP, "---\ntype: project\n---\n\n## Decisions\nSpilled to [[Shop-Decisions]].\n")
     note(vault, "01-Projects/Shop/Shop-Decisions.md", "---\ntags:\n- shop\n---\n# Shop decisions\n\nPart of [[Shop]].\n\n"
          "- 2026-03-01: One form. Why: simpler.\n- 2026-03-04: Two ovens. Beat: one oven.\n")
-    assert [item["decision"] for item in doc(vault)["decisions"]["all"]] == ["Two ovens.", "One form."]
+    assert [item["decision"] for item in decided(vault)] == ["Two ovens.", "One form."]
 
 
 def row(title: str, rel: str | None = SHOP, state: str = "working", thread: str = "t-1") -> dict:
@@ -377,6 +394,7 @@ def test_a_note_an_account_may_not_read_leaves_no_trace(vault, monkeypatch):
     assert found["links"] == {"nodes": [{"path": "01-Projects/Bakery/Oven.md", "title": "Oven", "kind": "note", "links": 1}],
                               "edges": [], "points": [], "total": 1, "more": 0}
     assert found["decisions"]["total"] == 0 and [item["kind"] for item in found["activity"]["items"]] == ["tick"]
+    assert decided(vault, BAKERY, acme(vault)) == [] and len(decided(vault, BAKERY)) == 1
     assert "Secret" not in str(found) and "05-Self" not in str(found) and "Two ovens" not in str(found)
 
 
@@ -428,6 +446,30 @@ def test_the_route_answers_a_project_the_account_may_read_and_nothing_else(start
         assert server.ask("POST", "/api/project", {"path": BAKERY, "page": page})[0] == 400
     status, text = server.ask("POST", "/api/project", {"path": BAKERY, "page": 1})[:2]
     assert status == 200 and json.loads(text)["activity"]["page"] == 1
+
+
+def test_all_decisions_are_given_under_the_projects_own_access(start, vault, tmp_path, monkeypatch):  # noqa: F811
+    """As acme: all eighty of its own project; a personal project is
+    answered as one that doesn't exist, and a note that is no project as
+    the project's route answers it."""
+    eighty_decisions(vault, BAKERY)
+    eighty_decisions(vault, "01-Projects/Diary/Diary.md")
+    note(vault, "01-Projects/Bakery/Oven.md", "---\ntype: note\n---\n\n# Oven\n")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+    server = start().login()
+
+    def ask(route: str, body: object) -> tuple[int, dict]:
+        status, text, _ = server.ask("POST", route, body)
+        return status, json.loads(text)
+
+    status, given = ask("/api/decisions", {"path": BAKERY})
+    assert (status, list(given), len(given["items"])) == (200, ["items"], 80)
+    assert ask("/api/project", {"path": BAKERY})[1]["decisions"] == {"items": given["items"][:3], "total": 80}
+    for path in ("01-Projects/Diary/Diary.md", "01-Projects/Nope/Nope.md", "01-Projects/Bakery/Oven.md"):
+        assert ask("/api/decisions", {"path": path}) == ask("/api/project", {"path": path})
+    assert ask("/api/decisions", {"path": "01-Projects/Diary/Diary.md"})[0] == 404
+    for body in ({}, {"path": 3}, {"path": ""}):
+        assert ask("/api/decisions", body)[0] == 400
 
 
 SHAPE = Path(__file__).parents[1] / "specs/v17/evidence/project-data.md"

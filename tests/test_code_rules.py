@@ -9,7 +9,13 @@ comments to what external behavior forces: anything else about our own code
 belongs in a name, a type, a test or a docstring. R6 keeps the loading of the
 config, the manifest and the note interface in one place: 19 modules each called
 the loaders, and which ones follow `manifest_path` or skip a config file a
-session can write was held by no test (v19/08).
+session can write was held by no test (v19/08). R7 lets only `programs.py` look
+for a program, and no program be started by a bare name: Windows then runs one
+that lies in the current folder, which is the repo a session was opened in (v21/29).
+Python started with `-m` looks for the module there too, on every system, unless
+it is told `-P` or `-I`. R8 has every start name its stdin: below the MCP server
+the inherited one is the client's next request, and what reads it ends the
+session or waits for ever (v21/29).
 
 A failure names the rule, file:line and the fix.
 """
@@ -18,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import io
+import re
 import tokenize
 from pathlib import Path
 
@@ -215,6 +222,85 @@ def r6_one_loader(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+PROGRAMS_MODULE = "programs.py"
+STARTERS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "create_subprocess_exec",
+            "create_subprocess_shell", "_run", "capture", "launch_detached"}
+BY_THE_SYSTEM = re.compile(r"os\.(system|popen|startfile|(exec|spawn|posix_spawn)\w*)")
+FULL_PATH = re.compile(r"/|[A-Za-z]:[\\/]")
+
+
+def _bare_name(node: ast.AST | None, known: dict[str, ast.expr]) -> str | None:
+    """The program that an argument, or the head of an argv, names without a
+    full path. `known` holds what a name in it was set to."""
+    match node:
+        case ast.Constant(value=str(name)):
+            return None if FULL_PATH.match(name) else name
+        case ast.List(elts=[head, *_]) | ast.Tuple(elts=[head, *_]) | ast.Starred(value=head) | ast.BinOp(left=head) | ast.JoinedStr(values=[head, *_]):
+            return _bare_name(head, known)
+        case ast.BoolOp(op=ast.Or(), values=[ast.Call(func=ast.Attribute(value=ast.Name("programs"), attr="find")), instead, *_]):
+            return ast.unparse(instead)
+        case ast.BoolOp(values=choices):
+            return next(filter(None, (_bare_name(choice, known) for choice in choices)), None)
+        case ast.IfExp(body=first, orelse=second):
+            return _bare_name(first, known) or _bare_name(second, known)
+        case ast.Name(id=name) if name in known:
+            return _bare_name(known[name], {other: value for other, value in known.items() if other != name})
+    return None
+
+
+def _set_in(scope: ast.AST) -> dict[str, ast.expr]:
+    return {target.id: node.value for node in _own_nodes(scope) if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(target, ast.Name)}
+
+
+def _module_from_here(node: ast.AST) -> bool:
+    """Whether an argv, or a part of one, has Python look for a module in the current folder."""
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return False
+    words = [ast.unparse(word) for word in node.elts]
+    if "sys.executable" not in words or "'-m'" not in words:
+        return False
+    return not {"'-P'", "'-I'"} & set(words[:words.index("'-m'")])
+
+
+def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        if name == PROGRAMS_MODULE:
+            continue
+        for node in ast.walk(tree):
+            match node:
+                case ast.Attribute(value=ast.Name("shutil"), attr="which") | ast.alias("which"):
+                    problems.append(f"R7 {name}:{node.lineno}: shutil.which outside {PROGRAMS_MODULE}; use programs.find")
+        problems += [f"R7 {name}:{node.lineno}: python -m takes a module of the current folder first; pass -P before it"
+                     for node in ast.walk(tree) if _module_from_here(node)]
+        of_the_module = _set_in(tree)
+        for scope in _functions(tree):
+            known = {**of_the_module, **_set_in(scope)}
+            for call in (node for node in _own_nodes(scope) if isinstance(node, ast.Call)):
+                called = ast.unparse(call.func) if isinstance(call.func, (ast.Name, ast.Attribute)) else ""
+                if called.rsplit(".", 1)[-1] not in STARTERS and not BY_THE_SYSTEM.fullmatch(called):
+                    continue
+                given = [*call.args[:1], *(k.value for k in call.keywords if k.arg in ("args", "argv", "executable"))]
+                for bare in filter(None, (_bare_name(argument, known) for argument in given)):
+                    problems.append(f"R7 {name}:{call.lineno}: {called} starts {bare} by a bare name, which on Windows may lie in "
+                                    "the current folder; pass programs.find(...) or programs.require(...)")
+    return problems
+
+
+def r8_stdin(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for scope in _functions(tree):
+            in_a_dict = {key.value for node in _own_nodes(scope) if isinstance(node, ast.Dict) for key in node.keys if isinstance(key, ast.Constant)}
+            for call in (node for node in _own_nodes(scope) if isinstance(node, ast.Call) and _subprocess_name(node)):
+                named = {keyword.arg for keyword in call.keywords}
+                if not named & {"stdin", "input"} and not (None in named and in_a_dict & {"stdin", "input"}):
+                    problems.append(f"R8 {name}:{call.lineno}: subprocess.{_subprocess_name(call)} without stdin= or input=; pass "
+                                    "stdin=subprocess.DEVNULL (below the MCP server the inherited one is the client's)")
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
     return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(package.glob("*.py"))]
 
@@ -250,6 +336,16 @@ def test_r5_comments_name_an_external_cause():
 
 def test_r6_the_vaults_files_are_loaded_in_one_place():
     problems = r6_one_loader(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r7_programs_are_started_by_their_full_path():
+    problems = r7_programs_by_their_full_path(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r8_every_start_names_its_stdin():
+    problems = r8_stdin(_modules())
     assert not problems, _report(problems)
 
 
@@ -337,3 +433,50 @@ def test_r6_flags_a_loader_however_it_is_reached():
     assert r6_one_loader(_parsed("x = Vault(config.vault_path, config.manifest_path)\ny = Vault.of(config)\n")) == []
     assert r6_one_loader(_parsed("x = load_manifest(path)\n", "vault.py")) == []
     assert len(r6_one_loader(_parsed("x = load_manifest(path)\n", "config.py"))) == 1
+
+
+def test_r7_flags_a_search_or_a_bare_start_however_it_is_written():
+    for source in (
+        "import shutil\nx = shutil.which('git')\n",
+        "from shutil import which\n",
+        "import shutil\nlook = shutil.which\n",
+        "import subprocess\nsubprocess.run(['git', 'status'], timeout=5)\n",
+        "import subprocess\nsubprocess.run(args=('git', 'status'), timeout=5)\n",
+        "import subprocess\nsubprocess.Popen(['uv', *args] + more)\n",
+        "import subprocess\nsubprocess.run('git status', shell=True, timeout=5)\n",
+        "import subprocess\nsubprocess.run([git, 'status'], executable='git', timeout=5)\n",
+        "from subprocess import run\nrun(['bin/tool'])\n",
+        "import subprocess\ndef f():\n    argv = ['git', 'status']\n    subprocess.run(argv, timeout=5)\n",
+        "import os, subprocess\ndef f():\n    t3 = os.environ.get('T3') or 't3'\n    subprocess.run([t3, 'show'], timeout=5)\n",
+        "from erudition import summarise\nsummarise.run(['claude'], '', 5, None, {})\n",
+        "import os\nos.system('git status')\n",
+        "import os\nos.execvp('git', argv)\n",
+        "import subprocess\ndef f():\n    argv: list[str] = ['uv', 'tool']\n    subprocess.run(argv, timeout=5)\n",
+        "import subprocess\nfrom erudition import programs\ndef f(name):\n    subprocess.run([programs.find(name) or name], timeout=5)\n",
+        "import subprocess\nfrom erudition import programs\ndef f(name):\n    exe = programs.find(name) or name\n    subprocess.run([exe], timeout=5)\n",
+        "import sys\nargv = [sys.executable, '-m', 'erudition', *args]\n",
+        "import sys\nARGV = (sys.executable, '-m', 'erudition', '-P')\n",
+    ):
+        assert len(r7_programs_by_their_full_path(_parsed(source))) == 1, source
+
+
+def test_r7_passes_a_start_by_a_full_path():
+    for source in (
+        "import subprocess, sys\nsubprocess.run([sys.executable, '-P', '-m', 'erudition'], timeout=5)\n",
+        "import sys\nargv = [sys.executable, '-I', '-m', 'erudition']\n",
+        "import subprocess\nsubprocess.run(['/usr/sbin/scutil', '--get'], timeout=5)\n",
+        "import subprocess\nfrom erudition import programs\nsubprocess.run([programs.require('git'), 'status'], timeout=5)\n",
+        "from erudition import programs, summarise\nclaude = programs.find('claude')\nsummarise.run([claude, '-p'], '', 5, None, {})\n",
+        "words = ' '.join(['uv', 'tool', 'dir'])\n",
+        "uv = host.which('uv')\n",
+    ):
+        assert r7_programs_by_their_full_path(_parsed(source)) == [], source
+    assert r7_programs_by_their_full_path(_parsed("import shutil\nx = shutil.which('git')\n", "programs.py")) == []
+
+
+def test_r8_flags_a_start_that_inherits_its_stdin():
+    for given, flagged in (("", True), (", stdin=subprocess.DEVNULL", False), (", input=text", False), (", **options", True)):
+        assert bool(r8_stdin(_parsed(f"import subprocess\ndef f(text, options):\n    subprocess.run([one]{given})\n"))) == flagged, given
+    for key, flagged in (("stdin", False), ("cwd", True)):
+        source = f"import subprocess\ndef f():\n    options = {{'{key}': 1}}\n    subprocess.Popen([one], **options)\n"
+        assert bool(r8_stdin(_parsed(source))) == flagged, key

@@ -122,7 +122,7 @@ def test_a_session_start_goes_by_the_manifest_its_own_pull_brought(machines, cap
 def test_the_digest_at_a_session_start_goes_by_the_pulled_manifest(machines, capsys, monkeypatch):
     a, b, _ = machines
     started = []
-    monkeypatch.setattr("erudition.launch.launch_detached", lambda argv, *_: started.append(argv))
+    monkeypatch.setattr("erudition.launch.launch_detached", lambda argv, *_, **__: started.append(argv))
     _write(b, "System/note-interface.toml", '[render]\ncurrent = "Memory/CURRENT.md"\n')
     _push_change_from(b, "System/machines.toml",
                       SYNC_ON + '[notes]\ninterface = "System/note-interface.toml"\n\n[automation]\nenabled = true\n')
