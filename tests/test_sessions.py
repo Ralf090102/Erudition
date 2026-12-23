@@ -23,6 +23,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import access_world
+import pace
 from conftest import approve
 from erudition import commands, sessions
 from erudition.access import AccountView, load_lock
@@ -448,6 +449,24 @@ def test_git_says_how_many_files_it_put_back(tmp_path):
             git("add", "src")
     assert commands.threw_files_away("git checkout src", git("checkout", "src"))
     assert (tmp_path / "src" / "a.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_what_only_the_story_asks_of_a_command_is_worked_out_when_it_asks_and_once(tmp_path):
+    """The start page reads the transcript of every session and asks none of
+    it, and an open thread's Story is told again at each new line. Each move
+    before a read is looked for in the result: reading took 7 passes when it
+    did that too, and takes 2."""
+    log = Log()
+    for _ in range(30):
+        log.tool("Bash", {"command": " && ".join(f"cd {n}-meadow" for n in range(380)) + " && cat a.md"}, "The brook runs on.\n" * 1_500)
+    data, records = log.data(), []
+
+    def told() -> list[dict]:
+        return story(records[0], tmp_path, outside=lambda path: "")
+
+    assert pace.passes(lambda: records.append(read(data, tmp_path))) < 4
+    assert [event["kind"] for event in told()] == ["started", *["command", "read"] * 30]
+    assert pace.passes(told) < 0.1
 
 
 def test_a_powershell_command_is_never_routine(tmp_path):

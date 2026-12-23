@@ -556,10 +556,10 @@ def test_a_sessions_own_title_stands_over_every_prompt(tmp_path):
 def test_the_items_are_those_of_the_steps(tmp_path):
     record = read(before_the_compaction().data(), tmp_path)
     in_steps = [item for step in CLAUDE.steps(record, SETUP) for item in step["items"]]
-    in_turns = [{key: value for key, value in item.items() if key not in ("cause", "named_by", "files")}
+    in_turns = [{key: value for key, value in item.items() if key not in ("cause", "named_by", "files", "shell")}
                 for turn in loads(CLAUDE, record, SETUP) for item in turn["items"]]
     assert sorted(map(str, in_turns)) == sorted(map(str, in_steps))
-    assert not any({"cause", "named_by", "files"} & item.keys() for item in in_steps)
+    assert not any({"cause", "named_by", "files", "shell"} & item.keys() for item in in_steps)
 
 
 def test_growth_no_record_explains_is_in_the_latest_turn_before_it(tmp_path):
@@ -598,9 +598,9 @@ def test_turns_read_in_pieces_are_the_turns_read_in_one_go(tmp_path_factory, cut
         with path.open("ab") as f:
             f.write(WHOLE[begin:end])
         before = reader.read()
-        kept = json.dumps(loads(CLAUDE, before))
+        kept = json.dumps(loads(CLAUDE, before), default=repr)
         reader.read()
-        assert json.dumps(loads(CLAUDE, before)) == kept
+        assert json.dumps(loads(CLAUDE, before), default=repr) == kept
     one_go = tmp / "one"
     one_go.mkdir()
     assert reader.read() == read(WHOLE, one_go)

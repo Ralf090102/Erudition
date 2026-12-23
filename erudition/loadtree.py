@@ -125,7 +125,7 @@ def _placed(item: dict[str, Any], place: sessions._Vault, view: AccountView | No
     if "named_by" in item:
         more["named_by"] = sessions._placed(item["named_by"], place)
     if "files" in item:
-        ways = item.get("misplaced", {}) if view else {}
+        ways = item["shell"].misplaced if view else {}
         more["files"] = [place.relative(path) or path if path not in ways or (way := ways[path]) and sessions.leads_to(way, path)
                          else HIDDEN_FILE for path in item["files"]]
     return {**sessions._placed(item, place), **more}

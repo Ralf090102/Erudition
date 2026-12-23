@@ -185,7 +185,7 @@ def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
     if powershell:
         _run_powershell(shell, command)
     else:
-        _run(shell, (shellread.read(command) if commands.needs_spelling(command) else commands.pipelines(command)) or [])
+        _run(shell, shellread.read(command) or [])
     return list(dict.fromkeys(shell.files))[:MOST_FILES]
 
 
@@ -473,27 +473,31 @@ class Reading:
 
     def __init__(self, files: list[_Opened], powershell: bool = False) -> None:
         self._files, self._powershell = files, powershell
-
-    def names(self) -> list[Read]:
-        """All that `told` can give, whatever the result."""
-        return _each_once(self._files)
+        self._result = _Result("", powershell)
 
     def told(self, result: str = "") -> list[Read]:
         """The files read by a command that ended well with this `result`,
         each once and in the order they are named, at most `MOST_FILES`."""
-        failed = _failed((one.steps for one in self._files), _Result(result, self._powershell))
+        failed = self._failed((one.steps for one in self._files), result)
         return _each_once([one for one in self._files if failed.isdisjoint(one.steps)])[:MOST_FILES]
 
     def misplaced(self, paths: list[str], result: str = "") -> dict[str, str | None]:
         """Those of `read_by`'s paths that this reading doesn't place where
         they say: a path with the way that leads to it when a link can turn
         that, or None when the command's folder isn't clear."""
-        failed = _failed((one.led_by for one in self._files), _Result(result, self._powershell))
+        failed = self._failed((one.led_by for one in self._files), result)
         placed: dict[str, set[str]] = {}
         for one in self._files:
             if failed.isdisjoint(one.led_by):
                 placed.setdefault(one.path, set()).add(one.reached)
         return {path: max(placed[path]) if path in placed else None for path in paths if "" not in placed.get(path, ())}
+
+    def _failed(self, steps: Iterable[Iterable[_Step]], result: str) -> set[_Step]:
+        """The steps that didn't go well. Both questions come with the same
+        result, and looking through it is what takes time."""
+        if self._result.text != result:
+            self._result = _Result(result, self._powershell)
+        return {step for step in set(itertools.chain.from_iterable(steps)) if not step.went_well(self._result)}
 
 
 def reading(command: str, cwd: str, powershell: bool = False) -> Reading:
@@ -506,21 +510,12 @@ def reading(command: str, cwd: str, powershell: bool = False) -> Reading:
         return Reading([])
 
 
-def search_of(path: str) -> Reading:
-    """The reading of a tool that searched one file."""
-    return Reading([_Opened(path, "", True, [], ())])
-
-
 def _each_once(files: list[_Opened]) -> list[Read]:
     found: dict[str, Read] = {}
     for one in files:
         known = found.get(one.path, Read(one.path, True, one.reached))
         found[one.path] = Read(one.path, known.searched and one.searched, known.reached and one.reached)
     return list(found.values())
-
-
-def _failed(steps: Iterable[Iterable[_Step]], said: _Result) -> set[_Step]:
-    return {step for step in set(itertools.chain.from_iterable(steps)) if not step.went_well(said)}
 
 
 class _UnclearError(Exception):
@@ -573,6 +568,7 @@ class _Result:
         self.text, self.powershell = text, powershell
         self._names: dict[str, bool] = {}
         self._programs: dict[str, bool] = {}
+        self._absent: list[str] = []
 
     @cached_property
     def is_cut(self) -> bool:
@@ -607,6 +603,8 @@ class _Result:
         """Whether the program says that something else is wrong. Each of
         PowerShell's own is `get-content` by another name."""
         names = tuple(_PS_READERS) if self.powershell else (program,)
+        if not self.powershell and program not in self.text:
+            return False
         lines = (line.casefold() if self.powershell else line for line in self._lines if ": " in line)
         return any((found[1] or found[2]).casefold() in names for line in lines if any(name in line for name in names)
                    for found in _COMPLAINT.finditer(line))
@@ -614,8 +612,13 @@ class _Result:
     def _says_is_missing(self, name: str) -> bool:
         if self.powershell:
             return f"'{name.casefold()}'" in self._missing
+        if any(absent in name for absent in self._absent):
+            return False
+        if name not in self.text:
+            self._absent.append(name)
+            return False
         found = re.escape(name)
-        return name in self.text and re.search(rf"{found}(?<![\w./\\-]{found})(?![\w\\/-]|\.\w)", self._missing) is not None
+        return re.search(rf"{found}(?<![\w./\\-]{found})(?![\w\\/-]|\.\w)", self._missing) is not None
 
 
 @dataclass
