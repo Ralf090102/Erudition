@@ -9,6 +9,10 @@
 5. **Claude-runs.** 12: as `acme`, a table of 20 refused forms (unset, changed, exported before it, opened by a reader, by Python, by a glob, through a variable) and 15 that pass, `erudition ui --link` and this repo's own test command among them.
 6. **Claude-runs.** 1: a page check with a held approval and a slow answer, and with none.
 
+7. **Claude-runs.** 14: every refused form of the guard's tests, split after each of its words, is still refused, and the passing ones still pass; the same for a Windows line end.
+8. **Claude-runs.** 15: 64 folder changes with 3,000 names of the page's files (48 KB), and 60 KB of one long word, each judged within the pace-scaled second.
+9. **Claude-runs.** What the first review broke: a secret with a key's shape inside a longer value is masked to its end; a quoted name (`{"password": "…"}`); a link before a glob; an override made by hand, turned off here and undone, isn't listed as changed here.
+
 ## Done when
 
-1 to 6 pass.
+1 to 9 pass.
