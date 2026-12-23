@@ -70,6 +70,7 @@ outgoing connections, so no browser or program is given one by chance."""
 PROTOCOL = 4
 """How a second `erudition ui` and the running server talk. A server whose
 `ui.json` says otherwise is replaced, whatever its version."""
+_VERSION_META = b'<meta name="version" content="%s">'
 CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 STATIC_TYPES = {
@@ -780,6 +781,8 @@ class Server(ThreadingHTTPServer):
         self.inputs = inputsread.Comparison(config)
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
+        kind, page = self.static["index.html"]
+        self.static["index.html"] = kind, page.replace(_VERSION_META % b"", _VERSION_META % html.escape(erudition.__version__).encode())
         self.busy = 0
         self.idle = threading.Condition()
 

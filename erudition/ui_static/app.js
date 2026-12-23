@@ -1,12 +1,12 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, routeOf, onDraw} from "./state.js";
+import {S, $, address, edits, isChanged, routeOf, onDraw} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
-import {sendWaiting} from "./drafts.js";
+import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
 import * as objectives from "./objectives.js";
 import home from "./home.js";
@@ -226,6 +226,12 @@ async function begin() {
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
+/* A message with a button offers to undo what isn't sent yet, or was just done. */
+onReturn(() => {
+  ping();
+  load();
+  rail.refresh();
+}, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button"));
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

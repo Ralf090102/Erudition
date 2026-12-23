@@ -4,11 +4,13 @@ browser. scripts/ui_check.py checks the page itself."""
 from __future__ import annotations
 
 import http.client
+import json
 import re
 from pathlib import Path
 
 import pytest
 
+import erudition
 from erudition import ui
 from test_ui_server import start, vault  # noqa: F401  (fixtures)
 
@@ -105,3 +107,12 @@ def test_a_script_sets_no_style_attribute_and_imports_only_served_files(name):
     assert len(imported) == len(re.findall(r"^import\b|\bimport\(", script, re.MULTILINE))
     assert {path.removeprefix("./") for path in imported} <= set(SCRIPTS)
     assert all(path.startswith("./") for path in imported)
+
+
+def test_the_page_names_the_version_that_the_server_proves_with(start, vault, monkeypatch):  # noqa: F811
+    """A tab reloads itself when the two differ, so one that did at once would do so for ever."""
+    server = start().login()
+    _, page, _ = server.ask("GET", "/")
+    _, said, _ = server.ask("POST", "/api/hello", {"id": "a" * 16, "nonce": "b" * 32})
+    [version] = re.findall(r'<meta name="version" content="([^"]*)">', page)
+    assert version == json.loads(said)["version"] == erudition.__version__
