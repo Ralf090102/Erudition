@@ -1082,3 +1082,36 @@ def test_a_run_that_ends_while_the_document_is_built_keeps_the_page_waiting(vaul
         connection.close()
     finally:
         server.finish()
+
+
+# --- what the server did (v21/02) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, monkeypatch, account):
+    """The numbers move by what the page asked for, and asking for them
+    neither starts a server nor stops one."""
+    if account == "acme":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-acme"))
+    alone = start("--stats")
+    assert alone.process.communicate(timeout=20)[0] == "⚠️ No page server answers for this vault.\n" and alone.process.returncode == 1
+
+    def stats() -> dict[str, int]:
+        asker = start("--stats")
+        said = asker.process.communicate(timeout=20)[0]
+        assert asker.process.returncode == 0, said
+        return json.loads(said)
+
+    page = start(split_after=3600).login()
+    page.settled() if account == "personal" else page.home()
+    before = stats()
+    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions"]
+    assert all(type(number) is int for number in before.values()) and before["questions"] == 0
+    status, text, _ = page.ask("GET", "/api/home?poll=1")
+    page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    now = stats()
+    told = {name: now[name] - before[name] for name in now}
+    assert (status, told["questions"], told["documents sent"], told["documents built"]) == (200, 2, 1, 0)
+    assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
+    assert page.process.poll() is None

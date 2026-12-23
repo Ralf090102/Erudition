@@ -1804,6 +1804,15 @@ def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
     return state
 
 
+def _print_stats(vault: Path, limits: Limits) -> int:
+    """What the vault's running server did since it started, as JSON. It
+    starts no server and stops none, whatever its version."""
+    state = _written_state(vault / WORKDIR / STATE)
+    found = _ask(state, "stats", limits.probe, {}) if state else None
+    print("⚠️ No page server answers for this vault." if found is None else json.dumps(found))
+    return 1 if found is None else 0
+
+
 def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
     """What `ui.json` says of a server this version can talk to, which may
     have ended. One of another version or protocol is told to stop."""
@@ -1969,6 +1978,7 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
     parser.add_argument("--link", action="store_true",
                         help="print a login link for this T3 Code thread's page and return; starts the server if none runs")
     parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--stats", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     account = None
     try:
@@ -1978,6 +1988,8 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
             print(f"Refused: {access.NOT_APPROVED}.")
             return 1
         limits = limits or Limits()
+        if args.stats:
+            return _print_stats(config.vault_path, limits)
         if args.link:
             thread = os.environ.get("T3CODE_THREAD_ID") or None
             print(link_for(config.vault_path, account.id, thread, time.monotonic() + limits.link_wait, limits), flush=True)
