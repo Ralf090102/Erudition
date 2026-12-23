@@ -1130,6 +1130,9 @@ class Server(ThreadingHTTPServer):
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"split": self.threads.split(_text(body, "thread", _THREAD_CHARS), view)}
 
+    def routine(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return self.threads.routine(_text(body, "thread", _THREAD_CHARS), view)
+
     def load_tree(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """How the thread's context came to hold what it holds, `tree` null
         for a thread without one."""
@@ -1552,6 +1555,7 @@ def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
+    "/api/routine": Server.routine,
     "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
     "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,

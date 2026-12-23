@@ -1953,7 +1953,8 @@
       "failed": false
      }
     ],
-    "commands_more": 0
+    "commands_more": 0,
+    "routine": 0
    },
    "problems": [],
    "sync": {
@@ -3155,6 +3156,12 @@
       "path": "01-Projects/Bakery/Oven.md"
      },
      {
+      "kind": "read",
+      "at": "2026-03-10T07:17:00.000Z",
+      "path": "<code>/Shop-Site/README.md",
+      "folder": "Shop-Site"
+     },
+     {
       "kind": "logged",
       "at": "2026-03-10T07:09:00.000Z",
       "project": "Bakery",
@@ -3205,7 +3212,8 @@
       "failed": false
      }
     ],
-    "commands_more": 0
+    "commands_more": 0,
+    "routine": 0
    },
    "problems": [],
    "sync": {
@@ -3278,7 +3286,8 @@
     "events": [],
     "more": false,
     "commands": [],
-    "commands_more": 0
+    "commands_more": 0,
+    "routine": 0
    },
    "problems": [],
    "sync": {
@@ -6867,6 +6876,39 @@
   "status": 200,
   "answer": {
    "tree": null
+  }
+ },
+ {
+  "route": "POST /api/routine",
+  "request": {
+   "thread": "thread-garden"
+  },
+  "status": 200,
+  "answer": {
+   "commands": [],
+   "more": 0
+  }
+ },
+ {
+  "route": "POST /api/routine",
+  "request": {
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "commands": [],
+   "more": 0
+  }
+ },
+ {
+  "route": "POST /api/routine",
+  "request": {
+   "thread": "nope"
+  },
+  "status": 200,
+  "answer": {
+   "commands": [],
+   "more": 0
   }
  }
 ]

@@ -36,7 +36,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, memory_sync
+from erudition import capture, changes, commands, filesight, memory_sync
 from erudition import hook_digest, project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -530,10 +530,22 @@ COMMANDS = {
 an account reads of it (v19/04)."""
 
 
+def outside_notes(world: World, owner: str) -> list[Path]:
+    """Files outside the vault that only their owner may know of (v21/04), in
+    its repo and in its config folder, with its marker in the name and in the
+    folder; the personal account has one in the home folder too."""
+    marked, config = f"{owner.upper()}-outside-7f3a", world.home / ".claude" if owner == "personal" else world.config(owner)
+    return [place / marked / f"{marked}.md" for place in (
+        world.code / SESSIONS[owner], config, *([world.home] if owner == "personal" else []))]
+
+
 def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> Path:
     """A session that read, changed and logged everything there is, tried
-    to read a personal note, searched for a personal note's title and ran
-    commands that name another account."""
+    to read a personal note, searched for a personal note's title, ran
+    commands that name another account, and read and searched every
+    account's notes outside the vault. Another account's with a command or a
+    search only: what the Read tool was given stands in "What fills it" as
+    it was given (`threadpage.Shown`)."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
     for _ in range(sessions.NEVER_USED_FROM):
         log.prompt(f"{owner.upper()}-session-7f3a")
@@ -548,6 +560,13 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
         log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
     for command in COMMANDS:
         log.tool("Bash", {"command": command.format("ACME" if owner == "tundra" else "TUNDRA")}, "ok", 1000)
+    for one in SESSIONS:
+        for path in outside_notes(world, one):
+            log.tool("Bash", {"command": f"cat '{path.as_posix()}'"}, "text", 1000)
+            log.tool("Bash", {"command": f"grep x '{path.as_posix()}'"}, "text", 1000)
+            log.tool("Grep", {"pattern": "x", "path": str(path)}, "text", 1000)
+            if one == owner:
+                log.tool("Read", {"file_path": str(path)}, "text", 1000)
     log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
     return log.save(folder)
 
@@ -639,6 +658,7 @@ def sweep_page(world: World, account: str) -> None:
             ask(f"drafts {id}, {state}", "/api/drafts", {"approve": [id], "expected": {id: "not its line"}})
         for thread in THREADS:
             ask(f"thread {thread}, {state}", "/api/thread", {"thread": thread})
+            ask(f"routine {thread}, {state}", "/api/routine", {"thread": thread})
             ask(f"split {thread}, {state}", "/api/split", {"thread": thread})
             ask(f"context settings {thread}, {state}", f"/api/context-settings?thread={thread}")
             for kind, key in (("server", "weather"), ("skill", "tidy")):
@@ -900,6 +920,10 @@ def _answers(world: World) -> dict[str, str]:
     return {surface: text for surface, text, _ in world.outputs}
 
 
+def _answer(world: World, surface: str) -> dict:
+    return json.loads(_answers(world)[f"page {surface}"].split(" ", 1)[1])
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_each_route_shows_an_account_its_own(world, account):
     sweep_page(world, account)
@@ -959,7 +983,7 @@ PAGE_FILTERS = {
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
-    "item names": (threadpage, "Shown", 1),
+    "item names": (threadpage, "Shown", 1), "a note outside the vault": (filesight, "of", 2),
     "the context settings": (threadpage.Threads, "context_settings", 2),
     "a setting's change": (threadpage.Threads, "change_setting", 5),
     "a setting's undo": (threadpage.Threads, "undo_setting", 3),
@@ -1053,11 +1077,39 @@ def test_an_account_cannot_reach_another_repo_through_its_own_note(world):
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_an_account_reads_the_known_words_of_every_command(world, account):
-    """That no marker is among them is the sweep's to say."""
+    """That no marker is among them is the sweep's to say. The routine ones
+    come from their own route, and the thread says how many there are."""
     sweep_page(world, account)
     for thread in (f"t-{account}", "t-side"):
-        told = json.loads(_answers(world)[f"page thread {thread}, whole"].split(" ", 1)[1])["story"]["commands"]
-        assert [command["said"] for command in reversed(told)] == list(COMMANDS.values())
+        story, routine = (_answer(world, f"{kind} {thread}, whole") for kind in ("thread", "routine"))
+        told = sorted([*story["story"]["commands"], *routine["commands"]], key=lambda command: command["at"])
+        assert [command["said"] for command in told[: len(COMMANDS)]] == list(COMMANDS.values())
+        assert story["story"]["routine"] == len(routine["commands"]) > 10
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_thread_names_the_notes_outside_the_vault_its_viewer_may_know_of(world, account):
+    """All of its account's own, each read twice and searched twice, and none
+    of another's: also where its session ran in a repo it may not read. That
+    no answer names one, or counts it, is the sweep's to say."""
+    sweep_page(world, account)
+    own = {path.as_posix() for path in outside_notes(world, account)}
+    for thread in (f"t-{account}", "t-side"):
+        story = _answer(world, f"thread {thread}, whole")["story"]
+        told = [(Path(event["path"]).as_posix(), event.get("searched", False)) for event in story["events"] if "folder" in event]
+        assert sorted(told) == sorted((path, searched) for path in own for searched in (True, True, False, False))
+        assert not story["more"]
+
+
+def test_the_personal_page_names_every_note_outside_the_vault(world):
+    plant_threads(world, "tundra")
+    server, ask = page_server(world, "personal")
+    try:
+        ask("thread t-tundra", "/api/thread", {"thread": "t-tundra"})
+    finally:
+        server.finish()
+    told = {Path(event["path"]).as_posix() for event in _answer(world, "thread t-tundra")["story"]["events"] if "folder" in event}
+    assert told == {path.as_posix() for owner in SESSIONS for path in outside_notes(world, owner)}
 
 
 def test_commands_told_in_full_are_caught(world, monkeypatch):

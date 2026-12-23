@@ -56,7 +56,7 @@ KEEP_DAYS = 60
 COUNT_DAYS = 7
 STORY_LIMIT = 300
 COMMANDS_LIMIT = 200
-NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0}
+NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0, "routine": 0}
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
 ITEMS_KEPT = 500
@@ -813,22 +813,39 @@ class Threads:
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any]:
         """The session's events and the setting changes made from this
-        thread's page, newest first, and apart from them its commands. What
-        has no time is left out."""
+        thread's page, newest first, and apart from them its commands: those
+        that aren't `routine`, and how many are. What has no time is left
+        out."""
         if bound is None or record is None:
             return NO_STORY
-        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-
-        def when(event: dict[str, Any]) -> dt.datetime:
-            return sessions._timestamp(event["at"]) or never
-
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
-        found = [*sessions.story(record, self.vault, view, self._projects_root(sources)), *setting_events(self.vault, bound)]
-        dated = sorted((event for event in found if when(event) > never), key=when)
-        commands = [event for event in dated if event["kind"] == "command"]
-        told = [event for event in dated if event["kind"] != "command"]
-        return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
-                "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), self._outside(bound, record, view, sources))
+        told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
+        return {"events": told[:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
+                "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
+                "routine": len(routine)}
+
+    def routine(self, thread: str, view: AccountView | None) -> dict[str, Any]:
+        """The thread's routine commands, the newest first, and in `more` how
+        many were cut beyond `COMMANDS_LIMIT`."""
+        record = self._record(lookup(self.vault, thread, view))
+        _, _, routine = _by_time(sessions.story(record, self.vault, view) if record else [])
+        return {"commands": routine[:COMMANDS_LIMIT], "more": max(0, len(routine) - COMMANDS_LIMIT)}
+
+    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> Callable[[str], str | None]:
+        """The folder a file outside the vault is named with, None for one
+        the viewer may not know of and for a note of the vault that only a
+        link or another spelling leads to."""
+        from erudition import filesight
+
+        shown, sight = Shown(self.vault, view), filesight.of(self.config, record, view, bound.config_dir, sources)
+
+        @functools.cache
+        def folder(path: str) -> str | None:
+            sources.place(Path(path))
+            return sight.folder(path) if shown._relative(path) is None and sight.may_see(path) else None
+
+        return folder
 
     def _projects_root(self, sources: Sources | None = None) -> str:
         interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
@@ -853,6 +870,17 @@ class Threads:
             return home.where_the_error_is(view.account)
         self._told.add(key)
         return home.scoped_error(self.vault, view.account, exc)
+
+
+def _by_time(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The events with a time, the newest first: those that are no command,
+    the commands, and the routine ones."""
+    never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    dated = [(sessions._timestamp(event["at"]) or never, event) for event in events]
+    told = [event for when, event in sorted(dated, key=lambda one: one[0]) if when > never][::-1]
+    commands = [event for event in told if event["kind"] == "command"]
+    return ([event for event in told if event["kind"] != "command"],
+            [event for event in commands if "routine" not in event], [event for event in commands if "routine" in event])
 
 
 def _question(record: sessions.Record | None, said: T3Said | None) -> str | None:

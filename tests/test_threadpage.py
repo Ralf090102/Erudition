@@ -15,7 +15,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, refusals, sessions, threadpage
+from erudition import access, changes, refusals, sessions, threadpage
 from erudition.access import AccountView
 from page_world import BAKERY, GARDEN
 
@@ -168,6 +168,112 @@ def test_commands_are_told_apart_from_the_story(vault, tmp_path):
     assert story["commands"][-1]["said"] == "make planted-50"
     kept = [path for path in (vault / ".erudition").rglob("*") if path.is_file()]
     assert kept and not [path for path in kept if b"planted-" in path.read_bytes()]
+
+
+def ran(log: page_world.Transcript, n: int, command: str, folder: str | None = None, name: str = "Bash", key: str = "command") -> None:
+    """A command that returned well, the `n`th second after nine, or what
+    another tool was given."""
+    base = {**log.base, **({"cwd": folder} if folder else {}), "timestamp": f"2026-03-10T09:{n // 60:02}:{n % 60:02}Z"}
+    call = {"type": "tool_use", "id": f"ran{n}", "name": name, "input": {key: command}}
+    done = {"type": "tool_result", "tool_use_id": f"ran{n}", "content": "ok"}
+    log.lines += [json.dumps({**base, "type": "assistant", "message": {"content": [call]}}),
+                  json.dumps({**base, "type": "user", "message": {"content": [done]}})]
+
+
+def test_routine_commands_are_counted_and_asked_for_apart(vault, acme, tmp_path):
+    """They take no place of a command. The newest 200 are given when asked
+    for, and a thread that isn't the viewer's has none."""
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    for n in range(500):
+        ran(log, n, f"ls planted-{n}" if n % 2 else f"make planted-{n}")
+    log.save(tmp_path / "home/.claude-acme")
+    threads = threadpage.Threads(ui_world.config())
+    story = page(vault, "thread-bakery")["story"]
+    assert (len(story["commands"]), story["commands_more"], story["routine"]) == (200, 50, 250)
+    assert {command["said"].split()[0] for command in story["commands"]} == {"make"}
+    routine = threads.routine("thread-bakery", None)
+    assert (len(routine["commands"]), routine["more"]) == (200, 50)
+    assert routine["commands"][0] == {"kind": "command", "at": "2026-03-10T09:08:19Z", "said": "ls planted-499", "failed": False, "routine": True}
+    assert routine["commands"][-1]["said"] == "ls planted-101"
+    assert {command["said"] for command in threads.routine("thread-bakery", acme)["commands"]} == {"ls"}
+    for thread, view in (("thread-garden", acme), ("thread-none", acme), ("thread-none", None)):
+        assert threads.routine(thread, view) == {"commands": [], "more": 0}
+
+
+def notes_read(story: dict) -> list[tuple]:
+    return [(event["path"], event.get("folder"), event.get("searched", False)) for event in story["events"] if event["kind"] == "read"]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Read"])
+def test_an_account_is_told_of_the_notes_it_may_know_of_and_of_no_other(vault, acme, tmp_path, tool):
+    """Its repo's, its config folder's, a vault note it may read. Of the rest
+    it gets no trace: its page is the one of a session that never read them."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    mine = [str(code / "Shop-Site/specs/v2/plan.md"), str(home / ".claude-acme/CLAUDE.md"), str(vault / "01-Projects/Bakery/Oven.md")]
+    others = [str(code / "Garden/docs/beds.md"), str(home / "diary.md"), str(home / ".claude/CLAUDE.md"),
+              str(vault / "01-Projects/Garden/Beds.md"), str(vault.parent / "elsewhere/plan.md")]
+
+    def session(*notes: str) -> None:
+        log = page_world.Transcript(BAKERY, code / "Shop-Site")
+        said = ("Bash", "command", "cat '{}'") if tool == "Bash" else ("Read", "file_path", "{}")
+        for n, note in enumerate([*mine, *notes, *["main.py"] * (len(others) - len(notes))]):
+            ran(log, n, said[2].format(note), name=said[0], key=said[1])
+        log.save(home / ".claude-acme")
+
+    session(*others)
+    seen, whole = page(vault, "thread-bakery", acme), page(vault, "thread-bakery")
+    session()
+    alone = page(vault, "thread-bakery", acme)
+    assert notes_read(seen["story"]) == notes_read(alone["story"]) == [
+        ("01-Projects/Bakery/Oven.md", None, False), (mine[1], "~/.claude-acme", False), (mine[0], "specs/v2", False)]
+    assert {key: value for key, value in seen["story"].items() if key != "events"} == {key: value for key, value in alone["story"].items() if key != "events"}
+    assert seen["story"]["routine"] == (8 if tool == "Bash" else 0)
+    assert notes_read(whole["story"]) == [
+        (others[4], str(vault.parent / "elsewhere") if len(str(vault.parent / "elsewhere")) <= 40 else f"…/{vault.parent.name}/elsewhere", False),
+        ("01-Projects/Garden/Beds.md", None, False), (others[2], "~/.claude", False), (others[1], "~", False),
+        (others[0], "docs", False), *notes_read(alone["story"])]
+
+
+def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):
+    """Through a link in the account's own repo, or with `..`: the account
+    may not read it, so nothing tells of it."""
+    repo = tmp_path / "code/Shop-Site"
+    ui_world.link(repo / "docs", vault / "01-Projects/Garden")
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, "cat docs/Beds.md")
+    ran(log, 2, "cat ../../my-vault/01-Projects/Garden/Garden.md")
+    log.save(tmp_path / "home/.claude-acme")
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
+    assert notes_read(page(vault, "thread-bakery")["story"]) == [
+        ("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
+
+
+def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, acme, tmp_path):
+    """The next look finds that a link leads into the vault by now, and that
+    the repo is another's; without a change nothing is built again."""
+    repo = tmp_path / "code/Shop-Site"
+    (repo / "specs").mkdir(exist_ok=True)
+    ui_world.link(repo / "docs", repo / "specs")
+    log = page_world.Transcript(BAKERY, tmp_path)
+    for n, note in enumerate(("docs/Beds.md", "README.md")):
+        ran(log, n, f"cat '{repo / note}'")
+    long_ago = ui_world.NOW.timestamp()
+    os.utime(log.save(tmp_path / "home/.claude-acme"), (long_ago, long_ago))
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+
+    def told() -> list[str]:
+        def build(sources: changes.Sources) -> dict:
+            return threads.document("thread-bakery", dataclasses.replace(acme, scan=sources.scan), ui_world.NOW, sources=sources)
+
+        story = documents.ask("acme", "thread:thread-bakery", acme.table, build, documents.look()).content["story"]
+        return [Path(path).name for path, _, _ in notes_read(story)]
+
+    assert told() == told() == ["README.md", "Beds.md"] and documents.built == 1
+    (repo / "docs").rmdir() if os.name == "nt" else (repo / "docs").unlink()
+    ui_world.link(repo / "docs", vault / "01-Projects/Garden")
+    assert told() == ["README.md"]
+    ui_world.write(tmp_path, "home/.gitconfig", '[url "https://github.com/me/"]\n\tinsteadOf = https://github.com/acme/\n')
+    assert told() == []
 
 
 def test_the_story_goes_by_time_and_leaves_out_what_has_none(vault, tmp_path):
