@@ -98,6 +98,7 @@ _IMAGE_POLICY = {"Content-Security-Policy": "sandbox; default-src 'none'; style-
 _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>{text}</p></body></html>'
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
+_VAULT_BUSY = "Another program is writing to the vault. Try again."
 _UNREAD = "a Daily note can't be read or written"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
@@ -944,10 +945,13 @@ class Session:
         return max([self.deadline, *(until for until, login in self.tokens.values() if login.thread)])
 
     def wait(self) -> None:
-        """Until told to stop or no page is left. A jump of the wall clock
-        means the machine slept, so the pages had no chance to ask."""
+        """Until told to stop or no page is left, looked at every `tick`. A jump
+        of the wall clock means the machine slept, so the pages had no chance
+        to ask."""
         wall = time.time()
-        while not self.stopped.wait(self.limits.tick):
+        # platform: a Ctrl-C that comes while Event.wait lets go of its lock or takes it back leaves it as RuntimeError("release unlocked lock"); time.sleep has no lock, and on Windows a Ctrl-C ends it at once.
+        while not self.stopped.is_set():
+            time.sleep(self.limits.tick)
             now = time.time()
             with self.lock:
                 if now - wall > self.limits.clock_jump:
@@ -1123,19 +1127,20 @@ class Server(ThreadingHTTPServer):
         return told
 
     def _tag(self, topic: str, view: AccountView | None, look: changes.Look) -> str:
-        """A document that can't be built has the tag of its error, as its
-        route would say it."""
         try:
             return self.ask(topic, view, look).tag
         except (reader.NoNote, Refused):
             return ""
-        except Exception as exc:  # noqa: BLE001
-            return changes.tag_of(home.where_the_error_is(view.account) if view else f"{type(exc).__name__}: {exc}")
+        except changes.NotBuilt as exc:
+            return failed_tag(exc, view.account if view else access.PERSONAL)
 
     def ask(self, topic: str, view: AccountView | None, look: changes.Look | None = None) -> changes.Document:
-        """The viewer's document of `topic`, kept or built now."""
+        """The viewer's document of `topic`, kept or built now. That there is
+        none for the viewer is kept as well, and raised as its builder did."""
         document = self.documents.ask(view.account if view else access.PERSONAL, topic, view.table if view else None,
                                       self._builder(topic, view), look)
+        if refused := document.beside.get("refused"):
+            raise refused.with_traceback(None)
         if topic in ("home", "active"):
             self.warmer.want(document.beside.get("rows", []), view)
         return document
@@ -1151,7 +1156,11 @@ class Server(ThreadingHTTPServer):
 
         def build(sources: changes.Sources) -> dict[str, Any]:
             seeing = _reading(view, sources)
-            return whole(sources, seeing) if whole else of_one(sources, seeing, about) if of_one else {}
+            try:
+                return whole(sources, seeing) if whole else of_one(sources, seeing, about) if of_one else {}
+            except (reader.NoNote, Refused) as exc:
+                sources.to_load, sources.beside["refused"] = False, exc.with_traceback(None)
+                return {}
 
         return build
 
@@ -1682,6 +1691,12 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
             "warnings": [warning for warning in warnings if warning]}
 
 
+def failed_tag(failed: changes.NotBuilt, account: str) -> str:
+    """The tag of a document that couldn't be built: another for another
+    failure, as far as the viewer is told of it."""
+    return changes.tag_of(str(failed) if account == access.PERSONAL else home.where_the_error_is(account))
+
+
 def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView | None:
     """The viewer, who finds the vault's notes in what `sources` has."""
     return view and dataclasses.replace(view, scan=sources.scan)
@@ -1748,6 +1763,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(reader.NoNote())}, 404)
         except memories.NoMemory as exc:
             self._json({"error": str(exc)}, 404)
+        except changes.NotBuilt as exc:
+            tag = failed_tag(exc, self.login.account if self.login else "")
+            busy = isinstance(exc.why, TimeoutError)
+            self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
         except Exception as exc:  # noqa: BLE001
@@ -1840,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._json(_ROUTES[path](self.server, body, view))
             except TimeoutError:
-                raise Refused(503, "Another program is writing to the vault. Try again.") from None
+                raise Refused(503, _VAULT_BUSY) from None
         if path not in ("/api/ping", "/api/bye", "/api/changes"):
             raise Refused(404, "Nothing here.")
         page = _text(body, "page", 64)
@@ -1898,13 +1917,13 @@ class Handler(BaseHTTPRequestHandler):
         self.server.t3.asked(self.login.account)
         return view
 
-    def _json(self, document: dict[str, Any] | changes.Document, status: int = 200) -> None:
+    def _json(self, document: dict[str, Any] | changes.Document, status: int = 200, tag: str | None = None) -> None:
         """A transcript can hold half a character, which no UTF-8 can."""
         kind = "application/json; charset=utf-8"
         if isinstance(document, changes.Document):
             self.server.tally(documents_sent=1)
             return self._send(status, kind, document.sent(), {TAG_HEADER: document.tag})
-        self._send(status, kind, json.dumps(document, ensure_ascii=False).encode(errors="replace"))
+        self._send(status, kind, json.dumps(document, ensure_ascii=False).encode(errors="replace"), {TAG_HEADER: tag} if tag else None)
 
     def _html(self, status: int, text: str) -> None:
         self._send(status, STATIC_TYPES["html"], _PAGE.format(text=text).encode())

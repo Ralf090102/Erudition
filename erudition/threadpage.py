@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import functools
 import hashlib
 import itertools
 import json
@@ -36,13 +37,13 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 from erudition import (
-    access, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
+    access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
     summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
-from erudition.manifest import ManifestError, folded, host_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
@@ -436,7 +437,7 @@ class Threads:
                 return empty
             except Exception as exc:  # noqa: BLE001
                 problems.append({"part": name, "message": self._reason(exc, view)})
-                sources.part_failed()
+                sources.part_failed(exc)
                 return empty
 
         shown = record if record is not None and record.started else None
@@ -479,7 +480,7 @@ class Threads:
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
         for bound in self._bound(view, sources):
-            word, written = said(bound.thread), sources.file(bound.transcript)
+            word, written = said(bound.thread), sources.stamp(bound.transcript)
             if not busy(word) and not _written_since(bound.transcript, now - idle_for):
                 continue
             record = self._record(bound, sources)
@@ -507,7 +508,7 @@ class Threads:
             note = self._project_note(record, view, sources) if record.cwd else None
         except Exception as exc:  # noqa: BLE001
             note = None
-            sources.part_failed()
+            sources.part_failed(exc)
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
         project = _project_row(note, view)
@@ -523,9 +524,11 @@ class Threads:
         """How full the thread is and with what, from kept data only: no
         split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
-        marked; the caller keeps it for one thread."""
+        marked; the caller keeps it for one thread. A step names a note, and
+        whether the viewer may read that can turn on where a link leads."""
         provider, cache, kept = self._cached(bound, record, sources)
-        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit),
+        links = sources.scan.links if sources.scan else None
+        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit, links),
                                   lambda: self._filled(bound, record, shown, near_limit, provider, cache))
 
     def _filled(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, provider: sessions.Provider,
@@ -562,30 +565,43 @@ class Threads:
         return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
 
     def _bound(self, view: AccountView | None, sources: Sources | None = None) -> list[Bound]:
-        """The viewer's bound threads, one a transcript: the latest bound."""
+        """The viewer's bound threads, one a transcript: the latest bound.
+        Whose a thread is turns on where its transcript really lies, so that
+        is looked at before anything kept is taken."""
         sources = sources or Sources()
-        bindings = self.vault / dailynote.WORKDIR / FOLDER
-        folders = self._config_folders(view, sources)
+        folders, sessions_at = self._config_folders(view, sources)
+        records = self._records(sources)
+        places = [_transcript_place(record, sources) for record in records]
 
-        def read() -> list[Bound]:
-            records = [dailynote.read_json(path) for path in bindings.glob("*.json")]
-            found = sorted((bound for record in records if (bound := _bound(record, folders[0], view))), key=lambda bound: bound.at)
+        def judged() -> list[Bound]:
+            found = sorted((bound for record in records if (bound := _bound(record, folders, view))), key=lambda bound: bound.at)
             return list({bound.transcript: bound for bound in found}.values())
 
-        return sources.parts.once("bound threads", (sources.folder(bindings), folders), read)
+        return sources.parts.once("bound threads", (records, folders, sessions_at, places), judged)
+
+    def _records(self, sources: Sources) -> list[dict[str, Any]]:
+        """What each thread's file says, one opened again when it changed."""
+        bindings = self.vault / dailynote.WORKDIR / FOLDER
+        if sources.scan is None:
+            return [dailynote.read_json(path) for path in bindings.glob("*.json")]
+        return [sources.made(("binding", path), {path: stamp}, functools.partial(dailynote.read_json, path))
+                for path, stamp in sources.stamps(bindings).items() if path.suffix == ".json"]
 
     def _lookup(self, thread: str, view: AccountView | None, sources: Sources) -> Bound | None:
-        """`lookup`, with what it reads named on `sources`."""
-        self._config_folders(view, sources)
-        sources.file(_file(self.vault, thread, ".json"))
-        return lookup(self.vault, thread, view, sources.lock)
+        """`lookup`, with what it reads and where the transcript really lies
+        named on `sources`."""
+        folders, _ = self._config_folders(view, sources)
+        path = _file(self.vault, thread, ".json")
+        sources.file(path)
+        record = dailynote.read_json(path)
+        _transcript_place(record, sources)
+        return _bound(record, folders, view) if record.get("thread") == thread else None
 
-    def _config_folders(self, view: AccountView | None, sources: Sources) -> tuple[dict[str, Path], tuple[str, ...]]:
+    def _config_folders(self, view: AccountView | None, sources: Sources) -> tuple[dict[str, Path], list[str]]:
         """Every account's config folder, and where each one's sessions
         really lie: a link can come to lead elsewhere."""
         folders = _folders(self.vault, view, sources.lock)
-        places = [folder / "projects" for folder in (access.personal_config_dir(), *folders.values())]
-        return folders, sources.value(("sessions of", tuple(places)), lambda: tuple(map(os.path.realpath, places)))
+        return folders, [sources.place(folder / "projects") for folder in (access.personal_config_dir(), *folders.values())]
 
     def _project_note(self, record: sessions.Record, view: AccountView | None, sources: Sources) -> lint.Note | None:
         """The note of the project the session works on (`project_of`)."""
@@ -623,32 +639,41 @@ class Threads:
         thread from its next turn; None for a thread that isn't the viewer's
         account's, with `refused` when the account's settings can't be read."""
         sources = sources or Sources()
-        self._name_settings(thread, view, sources)
+        files = self._name_settings(thread, view, sources)
 
         def read() -> dict[str, Any]:
             acct = self._own_account(thread, view)
             return {"settings": None if acct is None else {**contextsettings.state(acct), "live": True}}
 
         try:
-            document = sources.parts.once("settings", sources.found(), read)
+            document = sources.made("settings", files, read, sources.found())
         except contextsettings.Refused as exc:
-            sources.part_failed()
+            sources.part_failed(exc)
             return {"settings": None, "refused": exc.reason}
         sources.to_load = document["settings"] is not None
         return document
 
-    def _name_settings(self, thread: str, view: AccountView | None, sources: Sources) -> None:
-        """What the settings of the thread's account are read from, beside
-        the vault's own files (`contextsettings.account` and `state`)."""
+    def _name_settings(self, thread: str, view: AccountView | None, sources: Sources) -> dict[Path, Stamp | None]:
+        """What the settings of the thread's account are read from
+        (`contextsettings.account` and `state`). The manifest is the one at
+        the default place, wherever the config says it is."""
         bound = self._lookup(thread, view, sources)
         if bound is None or sources.scan is None:
-            return
-        for path in (denyrules.record_path(self.vault, bound.account), bound.config_dir / "settings.json"):
-            sources.file(path)
-        sources.folder(self.vault / contextsettings.CHANGES / bound.account)
+            return {}
+        files = {path: sources.stamp(path) for path in (
+            self.vault / DEFAULT_MANIFEST_PATH, self.vault / access.LOCK_PATH,
+            denyrules.record_path(self.vault, bound.account), bound.config_dir / "settings.json")}
+        files |= sources.stamps(self.vault / contextsettings.CHANGES / bound.account)
         with contextlib.suppress(ManifestError):
-            skills = sources.scan.setup.declared.manifest.bootstrap.skills_dir
-            sources.names(self.vault / (skills or "."))
+            manifest = self._default_manifest(sources.scan)
+            for rel in filter(None, (manifest.bootstrap.settings_fragment, bootstrap.scope_fragment_rel(manifest))):
+                files[self.vault / rel] = sources.stamp(self.vault / rel)
+            sources.names(self.vault / (manifest.bootstrap.skills_dir or "."))
+        return files
+
+    def _default_manifest(self, scan: Scan) -> Manifest:
+        same = self.config.manifest_path == DEFAULT_MANIFEST_PATH
+        return scan.setup.declared.manifest if same else Vault(self.vault).manifest
 
     def change_setting(self, thread: str, kind: str, key: str, to: str, view: AccountView | None) -> dict[str, Any]:
         """Turn a server or skill of the thread's account to `to`; `change` is
@@ -1132,27 +1157,32 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None, scan
     if scan is None:
         name = mapped if mapped in names else projectnote.project_by_repo(vault, view, root, names, repo)
         return projectnote.project_note(vault, view, root, name) if name else None
-    named = scan.derived.once(("named projects", view.account if view else None, root), view.table if view else None,
-                              lambda: {name: _project_note(vault, scan, view, root, name) for name in names})
+    named = (scan.derived_for(view) if view else scan.derived).once(
+        ("named projects", root), None, lambda: {name: _project_note(scan, view, root, name) for name in names})
     if mapped in names:
         return named[mapped]
     return next((note for note in named.values() if note and _names_repo(note.frontmatter.get("repo"), repo)), None)
 
 
-def _project_note(vault: Path, scan: Scan, view: AccountView | None, root: str, name: str) -> lint.Note | None:
-    """`projectnote.project_note` in the notes the caller has read; one the
-    scan has under another spelling is left to it, as the file system may not
-    tell the two apart."""
+def _project_note(scan: Scan, view: AccountView | None, root: str, name: str) -> lint.Note | None:
+    """`projectnote.project_note` in the notes the caller has read. Raises
+    OSError for one that is there and can't be read, as that does."""
     base = root.strip("/")
-    own = [f"{base}/{name}/{name}.md", *(f"{folder}/{name}/{name}.md" for folder in access._folders_of(scan, base)
-                                         if folder.count("/") == base.count("/") + 1)]
-    for rel in own:
-        if view is None or view.may(rel, "read"):
-            if rel in scan.notes:
-                return scan.notes[rel]
-            if (vault / rel).is_file():
-                return projectnote.project_note(vault, view, root, name)
+    try:
+        folders = access._folders_in(scan, Path(base))
+    except OSError:
+        folders = []
+    for folder in (base, *(path.as_posix() for path in folders)):
+        rel = f"{folder}/{name}/{name}.md"
+        if (view is None or view.may(rel, "read")) and scan.has(rel):
+            return scan.note(rel)
     return None
+
+
+def _transcript_place(record: dict[str, Any], sources: Sources) -> str:
+    """Where the transcript a thread's file names really lies."""
+    named = record.get("transcript")
+    return sources.place(Path(named)) if isinstance(named, str) else ""
 
 
 def _names_repo(value: object, repo: str) -> bool:

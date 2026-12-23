@@ -194,7 +194,7 @@ class _Project:
         end = next((index for index, level, _ in self.note.headings if index > start and level <= 2), len(self.note.lines))
         if end - start < 2:
             return None
-        self.sources.file(self.vault / ".git" / "index")
+        self.sources.stamp(self.vault / ".git" / "index")
         newest = _last_change(self.vault, self.rel, start + 2, end)
         return None if newest is None else dt.datetime.fromtimestamp(newest, self.now.tzinfo).date().isoformat()
 

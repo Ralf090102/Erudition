@@ -164,7 +164,7 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
     """(date, vault-relative path) of existing Dailies, oldest first."""
     if days is not None:
         wanted = [(day, interface.daily_path(day)) for day in (today - dt.timedelta(days=back) for back in range(days, -1, -1))]
-        return [(day, rel) for day, rel in wanted if (rel in scan.files if scan else (vault / rel).is_file())]
+        return [(day, rel) for day, rel in wanted if (scan.has(rel) if scan else (vault / rel).is_file())]
     out = []
     for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in vault.rglob("*.md")]:
         day = interface.daily_date(rel)

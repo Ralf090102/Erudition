@@ -7,6 +7,11 @@ it was built from is as it was, else one built now. Its builder gets a
 at the same names again (`Look`), and one that gives something else makes the
 document old. So does a moment the builder named, and local midnight.
 
+What is on the disk is looked at once for everyone, by its path. All else a
+builder asks for (`Sources.value`) is kept for one viewer: it can depend on
+who asks. A file that is there and couldn't be read is seen here, whatever
+the reader made of it: that document serves until the next look, no longer.
+
 A document's `tag` is a hash of what its viewer would get. It changes only
 when that does, and says nothing of what the viewer can't see.
 """
@@ -17,17 +22,17 @@ import datetime as dt
 import hashlib
 import itertools
 import json
-import os
 import threading
 import time
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, TypeVar, cast
 
 from erudition import access
 from erudition.manifest import DEFAULT_MANIFEST_PATH
-from erudition.vaultscan import Derived, Kept, Scan, Stamp, stamp_of
+from erudition.vaultscan import Asked, Derived, Disk, Kept, Listing, Scan, Stamp, isnt_there
 
 T = TypeVar("T")
 
@@ -37,24 +42,49 @@ LOOK_AGAIN = dt.timedelta(seconds=15)
 TAG_DIGITS = 32
 
 
-class Look:
-    """The world as it was found from one moment on: the vault's `scan`, and
-    each other thing as it was when it was first asked for."""
+class NotBuilt(Exception):
+    """A document couldn't be built; `why` is what its builder raised."""
 
-    def __init__(self, number: int, began: float, scan: Scan):
-        self.number, self.began, self.scan = number, began, scan
-        self._found: dict[Hashable, object] = {}
+    def __init__(self, why: Exception):
+        super().__init__(f"{type(why).__name__}: {why}")
+        self.why = why
+
+
+class _Values:
+    """What one viewer's builders asked for in a look, each as it was first
+    found."""
+
+    def __init__(self, table: access.AccessTable | None = None, found: dict[Hashable, object] | None = None):
+        self.table, self._found = table, found or {}
 
     def at(self, name: Hashable, see: Callable[[], T]) -> T:
-        """What `see` gives for `name`, the same for everyone with this look."""
         if name not in self._found:
             self._found.setdefault(name, see())
         return cast(T, self._found[name])
 
+    def without(self, name: Hashable) -> _Values:
+        return _Values(self.table, {one: found for one, found in list(self._found.items()) if one != name})
+
+
+class Look:
+    """The world as it was found from one moment on: the vault's `scan`, the
+    `disk`, and beside them each viewer's own values."""
+
+    def __init__(self, number: int, began: float, scan: Scan, disk: Disk | None = None):
+        self.number, self.began, self.scan, self.disk = number, began, scan, disk or Disk()
+        self._values: dict[str, _Values] = {}
+
+    def values_of(self, viewer: str, table: access.AccessTable | None) -> _Values:
+        """The viewer's values with this access: with another, none is taken over."""
+        kept = self._values.get(viewer)
+        if kept is None or kept.table != table:
+            kept = self._values[viewer] = _Values(table)
+        return kept
+
     def without(self, name: Hashable, number: int) -> Look:
-        """The same look, but for `name`: that is looked at again."""
-        other = Look(number, self.began, self.scan)
-        other._found = {one: found for one, found in list(self._found.items()) if one != name}
+        """The same look, but for the value `name`: that is asked for again."""
+        other = Look(number, self.began, self.scan, self.disk)
+        other._values = {viewer: values.without(name) for viewer, values in list(self._values.items())}
         return other
 
 
@@ -66,10 +96,15 @@ class Sources:
     moment of the build. `Sources()` is for a build that nobody keeps: it
     names nothing and has no `scan`."""
 
-    def __init__(self, look: Look | None = None, parts: Derived | None = None, now: dt.datetime | None = None):
-        self._look, self.parts, self.now = look, parts or Derived(), now or _now()
+    def __init__(self, look: Look | None = None, values: _Values | None = None, parts: Derived | None = None,
+                 now: dt.datetime | None = None):
+        self.parts, self.now = parts or Derived(), now or _now()
         self.scan: Scan | None = look.scan if look else None
+        self.asked = Asked(look.disk) if look else None
+        self._values = values or _Values()
         self.named: dict[Hashable, tuple[Callable[[], object], object]] = {}
+        self._read: set[str] = set()
+        self._settled = True
         self.until: dt.datetime | None = None
         self.to_load = True
         """False for a document that says only that there is nothing."""
@@ -85,25 +120,72 @@ class Sources:
         return self.value("lock", lambda: setup.lock)
 
     def value(self, name: Hashable, see: Callable[[], T]) -> T:
-        """What `see` gives now. It is asked again at each look, so it is
-        quick, and it keeps nothing of this build that can get old."""
-        if self._look is None:
+        """What `see` gives now, for this viewer. It is asked again at each
+        look, so it is quick, and it keeps nothing of this build that can get
+        old. What lies on the disk is named by its path instead."""
+        if self.asked is None:
             return see()
-        found = self._look.at(name, see)
+        found = self._values.at(name, see)
         self.named[name] = see, found
         return found
 
     def file(self, path: Path) -> Stamp | None:
         """The document is built from this file, or from its not being there."""
-        return self.value(("file", str(path)), lambda: stamp(path)) if self._look else None
+        found = self.stamp(path)
+        self._will_read({path: found})
+        return found
 
-    def folder(self, path: Path) -> tuple[tuple[str, Stamp | None], ...]:
+    def folder(self, path: Path) -> dict[Path, Stamp | None]:
         """The document is built from every file right in this folder."""
-        return self.value(("folder", str(path)), lambda: _entries(path)) if self._look else ()
+        found = self.stamps(path)
+        self._will_read(found)
+        return found
 
-    def names(self, path: Path) -> tuple[str, ...]:
-        """The document is built from what this folder holds, by name."""
-        return self.value(("names", str(path)), lambda: _names(path)) if self._look else ()
+    def stamp(self, path: Path) -> Stamp | None:
+        """As `file`, for one the build doesn't read, or reads through
+        `made` alone."""
+        found: Stamp | None = self.asked.at("file", str(path)) if self.asked else None
+        return found
+
+    def stamps(self, path: Path) -> dict[Path, Stamp | None]:
+        """As `folder`, for one whose files the build doesn't read, or reads
+        through `made` alone."""
+        listing: Listing | None = self.asked.at("folder", str(path)) if self.asked else None
+        return {path / name: stamp for name, stamp in listing.entries} if listing else {}
+
+    def made(self, name: Hashable, files: Mapping[Path, Stamp | None], make: Callable[[], T], on: object = None) -> T:
+        """What `make` reads from `files`, whose stamps the caller has from
+        here. It is kept in `parts` until one has another stamp or `on`,
+        whatever else it is made from, is no longer equal."""
+        def anew() -> T:
+            self._will_read(files)
+            return make()
+
+        return self.parts.once(name, (on, files), anew)
+
+    def reads(self, path: Path) -> None:
+        """The build reads this file if it is there, and something else that
+        was named tells when it changes."""
+        if self.asked is not None:
+            self._will_read({path: stamp(path)})
+
+    def _will_read(self, files: Mapping[Path, Stamp | None]) -> None:
+        for path in (str(path) for path, found in files.items() if found and S_ISREG(found.kind)):
+            if path not in self._read:
+                self._read.add(path)
+                self._settled = _opens(path) and self._settled
+
+    def names(self, path: Path) -> tuple[tuple[str, bool], ...]:
+        """The document is built from what this folder holds: each name, and
+        whether it is a folder."""
+        if self.asked is None:
+            return ()
+        listing: Listing = self.asked.at("names", str(path))
+        return listing.entries
+
+    def place(self, path: Path) -> str:
+        """The document is built from where this path really leads."""
+        return str(self.asked.at("file place", str(path))) if self.asked else ""
 
     def changes_at(self, moment: dt.datetime) -> None:
         """The document says something else from `moment` on, by the clock.
@@ -111,14 +193,42 @@ class Sources:
         if moment > self.now:
             self.until = min(self.until, moment) if self.until else moment
 
-    def part_failed(self) -> None:
-        """A part couldn't be built, for a reason no name may show."""
+    def part_failed(self, why: BaseException) -> None:
+        """A part couldn't be built. One that couldn't be read is tried again
+        at the next look, any other in a moment."""
+        if _is_a_failed_read(why):
+            self._settled = False
         self.changes_at(self.now + LOOK_AGAIN)
 
     def found(self) -> tuple[object, ...]:
         """All that was named so far, as it was found: what is made of it
         and of the vault alone can be kept in `parts` on this."""
-        return self.scan.version if self.scan else None, *(found for _, found in self.named.values())
+        return (self.scan.version if self.scan else None, *(self.asked.found.values() if self.asked else ()),
+                *(found for _, found in self.named.values()))
+
+    def was_read(self) -> bool:
+        """Whether all that the build read could be opened, before it was
+        read and now. Many a reader answers alike for a file it can't open
+        and for one that isn't there."""
+        return self._settled and all(map(_opens, self._read))
+
+
+def _opens(path: str) -> bool:
+    try:
+        with Path(path).open("rb"):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _is_a_failed_read(why: BaseException | None) -> bool:
+    seen: list[BaseException] = []
+    while why is not None and why not in seen:
+        if isinstance(why, OSError) and not isnt_there(why):
+            return True
+        seen.append(why)
+        why = why.__cause__ or why.__context__
+    return False
 
 
 @dataclass(frozen=True)
@@ -144,27 +254,44 @@ Builder = Callable[[Sources], dict[str, Any]]
 
 @dataclass(frozen=True)
 class _Built:
-    """A document, and when it is no longer what a build would give."""
+    """A document, and when it is no longer what a build would give.
+    `settled`: all it is built from could be read."""
 
     document: Document
     table: access.AccessTable | None
     look: int
     vault: int
+    asked: Asked
     named: dict[Hashable, tuple[Callable[[], object], object]]
+    settled: bool
     at: dt.datetime
     until: dt.datetime
 
-    def holds(self, table: access.AccessTable | None, look: Look, now: dt.datetime) -> bool:
+    def holds(self, table: access.AccessTable | None, look: Look, values: _Values, now: dt.datetime) -> bool:
         """Whether the document is what a build would give the viewer whose
         access `table` is, as `look` found the world or later."""
         if self.table != table or _day(self.at) != _day(now) or not self.at <= now < self.until:
             return False
-        if self.look > look.number:
-            return True
+        if self.look >= look.number:
+            return self.look > look.number or self._is_as(look, values)
+        return self.settled and self._is_as(look, values)
+
+    def _is_as(self, look: Look, values: _Values) -> bool:
         try:
-            return self.vault == look.scan.version and all(look.at(name, see) == found for name, (see, found) in self.named.items())
+            return self.vault == look.scan.version and self.asked.is_as(look.disk) and all(
+                values.at(name, see) == found for name, (see, found) in self.named.items())
         except Exception:  # noqa: BLE001
             return False
+
+
+@dataclass(frozen=True)
+class _Failed:
+    """A build that failed at `ended`, for a viewer with this access."""
+
+    why: Exception
+    table: access.AccessTable | None
+    look: int
+    ended: float
 
 
 @dataclass
@@ -173,6 +300,7 @@ class _Slot:
 
     asked: float
     built: _Built | None = None
+    failed: _Failed | None = None
     table: access.AccessTable | None = None
     parts: Derived = field(default_factory=Derived)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -202,8 +330,8 @@ class Documents:
             return self._look
 
     def look_again(self, name: Hashable) -> Look:
-        """The world as it was last looked at, but for `name`, which this
-        server has just changed itself."""
+        """The world as it was last looked at, but for the value `name`,
+        which this server has just changed itself."""
         look = self.look(float("inf"))
         with self._looking:
             self._look = (self._look or look).without(name, next(self._numbers))
@@ -213,16 +341,30 @@ class Documents:
         """The `viewer`'s document of `topic`, at least as new as `look` (now,
         without one). `table`: the viewer's access as this request found it,
         None for the personal account. Those who ask while it is built wait
-        for that build. What `build` raises is raised, and nothing is kept."""
+        for that build. One that fails raises `NotBuilt` for each of them,
+        and is tried again at the next look."""
+        came = time.monotonic()
         look = look or self.look()
         slot = self._slot(viewer, topic)
+        values = look.values_of(viewer, table)
         with slot.lock:
             now = _now()
-            if slot.built is None or not slot.built.holds(table, look, now):
-                slot.built = None
-                if slot.table != table:
-                    slot.table, slot.parts = table, Derived()
-                slot.built = self._build(build, table, look, slot.parts, now)
+            if slot.built and slot.built.holds(table, look, values, now):
+                return slot.built.document
+            failed = slot.failed
+            if failed and failed.table == table and (came <= failed.ended or look.number <= failed.look):
+                raise NotBuilt(failed.why)
+            slot.built = slot.failed = None
+            if slot.table != table:
+                slot.table, slot.parts = table, Derived()
+            try:
+                slot.built = self._build(build, table, look, values, slot.parts, now)
+            except Exception as exc:  # noqa: BLE001
+                slot.parts = Derived()
+                slot.failed = _Failed(exc.with_traceback(None), table, look.number, time.monotonic())
+                raise NotBuilt(exc) from None
+            if not slot.built.settled:
+                slot.parts = Derived()
             return slot.built.document
 
     def _slot(self, viewer: str, topic: str) -> _Slot:
@@ -236,15 +378,18 @@ class Documents:
                     del self._slots[name]
             return slot
 
-    def _build(self, build: Builder, table: access.AccessTable | None, look: Look, parts: Derived, now: dt.datetime) -> _Built:
+    def _build(self, build: Builder, table: access.AccessTable | None, look: Look, values: _Values, parts: Derived,
+               now: dt.datetime) -> _Built:
         with self._lock:
             self.built += 1
-        sources = Sources(look, parts, now)
+        sources = Sources(look, values, parts, now)
+        assert sources.asked is not None
         content = build(sources)
         parts.drop_unasked()
         body = json.dumps({name: value for name, value in content.items() if name != "generated_at"}, ensure_ascii=False)
         document = Document(content, tag_of(body) if sources.to_load else "", body, sources.beside)
-        return _Built(document, table, look.number, look.scan.version, sources.named, now, sources.until or _NEVER)
+        return _Built(document, table, look.number, look.scan.version, sources.asked, sources.named, sources.was_read(), now,
+                      sources.until or _NEVER)
 
 
 def tag_of(body: str) -> str:
@@ -264,19 +409,5 @@ def _day(moment: dt.datetime) -> tuple[dt.date, dt.timedelta | None]:
 
 def stamp(path: Path) -> Stamp | None:
     """The file's stamp now; None when it isn't there."""
-    looked = time.time_ns()
-    try:
-        return stamp_of(path.stat(), looked)
-    except (OSError, ValueError):
-        return None
-
-
-def _names(path: Path) -> tuple[str, ...]:
-    try:
-        return tuple(sorted(os.listdir(path)))
-    except (OSError, ValueError):
-        return ()
-
-
-def _entries(path: Path) -> tuple[tuple[str, Stamp | None], ...]:
-    return tuple((name, stamp(path / name)) for name in _names(path))
+    found: Stamp | None = Disk().at("file", str(path))
+    return found
