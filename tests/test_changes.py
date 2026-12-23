@@ -10,6 +10,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import statistics
 import sys
 import threading
 import time
@@ -18,12 +19,13 @@ from pathlib import Path
 
 import pytest
 
+import pace
 import page_world
 import ui_world
-from erudition import changes, dailynote, home, syncing, threadpage, ui
+from erudition import changes, dailynote, home, lint, syncing, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
-from test_page_data import Page
+from test_page_data import Page, plant_threads
 
 BAKERY, GARDEN = "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"
 THREAD = {"personal": "thread-garden", "acme": "thread-bakery"}
@@ -680,3 +682,76 @@ def test_a_document_nobody_asked_for_is_dropped(vault, monkeypatch):
     assert built("personal", names[0]) == 0
     ahead[0] = 1198
     assert built("personal", names[0], names[1]) == 1
+
+
+# --- what it costs ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def a_thousand_notes(vault, tmp_path) -> Path:
+    """`vault` with 1,000 more notes, forty of them projects, and eight more
+    of the personal account's threads."""
+    for n in range(960):
+        links = " ".join(f"[[Note {(n * k + 7) % 960}]]" for k in range(1, 6))
+        ui_world.write(vault, f"{f'01-Projects/P{n % 40}' if n % 5 == 0 else f'02-Areas/A{n % 60}'}/Note {n}.md",
+                       f"---\ntype: note\n---\n\n# Note {n}\n\n{links}\n" + "Some text of the note, a line.\n" * 40)
+    for n in range(40):
+        ui_world.write(vault, f"01-Projects/P{n}/P{n}.md", ui_world.project("building", "", "### Now\n- [ ] One\n- [ ] Two\n"))
+    plant_threads(vault, tmp_path, 8)
+    return vault
+
+
+def spent(work: Callable[[], object]) -> float:
+    began = time.process_time()
+    work()
+    return time.process_time() - began
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """The median of ten. D7's 50 ms, on a Mac whose bare walk of this vault
+    takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
+    took 12. The limit is the machine's own, in processor time."""
+    vault, page = a_thousand_notes, tab(account)
+    text = (vault / BAKERY).read_text(encoding="utf-8")
+    settled(page)
+    walk, read = pace.seconds(lambda: lint.file_mtimes(vault)), page.server.documents.vault.files_read
+    took = []
+    for n in range(10):
+        ui_world.write(vault, BAKERY, text.replace("Waiting for the price list", f"Waiting, day {n}"))
+        took.append(spent(lambda: page.load("home")))
+        assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
+    assert page.server.documents.vault.files_read <= read + 20
+    assert statistics.median(took) < 1.5 * walk + pace.a_pass() / 3
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """Twenty seconds of five tabs, back to back: at each, the server looks
+    at the files once and answers five questions, the client's side counted
+    in. D6's 3% of a core and 10 ms a question are 30 ms and 10 ms on a Mac
+    whose bare walk of this vault takes 6 ms and whose pass takes 90."""
+    page = tab(account, look_every=3600)
+    settled(page)
+    topics = page.topics()
+    page.server.documents.look()
+    page.tags(*topics)
+    page.server.documents.look()
+    tags, documents = page.tags(*topics), page.server.documents
+    walk, a_pass, counted = pace.seconds(lambda: lint.file_mtimes(a_thousand_notes)), pace.a_pass(), (documents.vault.files_read, documents.built)
+    questions: list[float] = []
+
+    def ask() -> None:
+        began = time.perf_counter()
+        assert page.tags(*topics) == tags
+        questions.append(time.perf_counter() - began)
+
+    def second() -> None:
+        documents.look()
+        for _ in range(5):
+            ask()
+
+    seconds = [spent(second) for _ in range(20)]
+    assert (documents.vault.files_read, documents.built) == counted
+    assert statistics.mean(seconds) < 1.5 * walk + a_pass / 6
+    assert statistics.median(questions) < a_pass / 9

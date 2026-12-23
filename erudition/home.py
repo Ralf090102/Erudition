@@ -183,8 +183,14 @@ class _Home:
 
     @cached_property
     def model(self) -> render.VaultModel:
-        return self.scan.derived.once("model", self._boards(), lambda: render.build_model(
-            self.vault, self.interface, self.manifest, self.scan))
+        """Of the projects folder alone: Home reads the model's projects."""
+        def build() -> render.VaultModel:
+            under, scan = f"{self.interface.folders.projects.strip('/')}/", self.scan
+            files = {rel: at for rel, at in scan.files.items() if rel.startswith(under)}
+            notes = {rel: note for rel, note in scan.notes.items() if rel in files}
+            return render.build_model(self.vault, self.interface, self.manifest, lint.VaultScan(files, notes, scan.resolver))
+
+        return self.scan.derived.once("model", self._boards(), build)
 
     def _boards(self) -> list[Stamp | None]:
         """Each project's `specs/board.md` in its repo, which the model reads."""
@@ -230,6 +236,7 @@ class _Home:
         """The note a link leads to; None for no link."""
         return note_link(self.vault, rel)
 
+    @cached_property
     def project_entries(self) -> list[render.Entry]:
         return self.model.projects
 
@@ -299,7 +306,7 @@ class _Home:
             yield _item("access", "An access change waits for your approval", detail, command=APPROVE)
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
-        for project in self.project_entries():
+        for project in self.project_entries:
             if project.blocked:
                 yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel),
                             project=project.name)
@@ -498,7 +505,7 @@ class _Home:
 
     def _rail_entries(self) -> list[render.Entry]:
         try:
-            return sorted(self.project_entries(), key=lambda entry: entry.name.casefold())
+            return sorted(self.project_entries, key=lambda entry: entry.name.casefold())
         except PanelOff:
             return []
 
@@ -523,18 +530,18 @@ class _Home:
     def _decisions(self) -> Iterator[dict[str, Any]]:
         """Dated lines of the readable project notes' Decisions, and of their
         spill notes: notes beside one whose name holds "Decisions"."""
+        spills = [rel for rel in self.scan.notes if "decisions" in rel.rpartition("/")[2][:-3].casefold()]
         for entry in self._rail_entries():
             note = self.scan.notes.get(entry.rel)
             lines = [note.lines[i] for i, _ in note.section("Decisions")] if note else []
             folder = entry.rel.rpartition("/")[0]
-            for rel, spill in self.scan.notes.items():
-                if (rel.rpartition("/")[0] == folder and rel != entry.rel and "decisions" in Path(rel).stem.casefold()
-                        and self.note(rel) is not None):
-                    yield from _dated(spill.lines, rel, entry.name)
+            for rel in spills:
+                if rel.rpartition("/")[0] == folder and rel != entry.rel and self.note(rel) is not None:
+                    yield from _dated(self.scan.notes[rel].lines, rel, entry.name)
             yield from _dated(lines, entry.rel, entry.name)
 
     def projects(self) -> dict[str, Any]:
-        entries = sorted(self.project_entries(), key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
+        entries = sorted(self.project_entries, key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
         return {"projects": [{
             "name": entry.name, "note": self.note(entry.rel), "status": entry.status, "blocked": entry.blocked,
             "next": [task.text for task in entry.open_tasks[:NEXT_OBJECTIVES]], "open_count": len(entry.open_tasks),
@@ -564,6 +571,7 @@ class _AccountHome(_Home):
     def note(self, rel: str) -> dict[str, str] | None:
         return super().note(rel) if self.view.may(rel, "read") else None
 
+    @cached_property
     def project_entries(self) -> list[render.Entry]:
         """Without boards: one is read from the project's repo, which has
         access rules of its own."""

@@ -241,6 +241,7 @@ class Documents:
             self.built += 1
         sources = Sources(look, parts, now)
         content = build(sources)
+        parts.drop_unasked()
         body = json.dumps({name: value for name, value in content.items() if name != "generated_at"}, ensure_ascii=False)
         document = Document(content, tag_of(body) if sources.to_load else "", body, sources.beside)
         return _Built(document, table, look.number, look.scan.version, sources.named, now, sources.until or _NEVER)

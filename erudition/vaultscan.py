@@ -56,14 +56,21 @@ class Derived:
 
     def __init__(self) -> None:
         self._made: dict[object, tuple[object, Any]] = {}
+        self._asked: set[object] = set()
 
     def once(self, name: object, on: object, make: Callable[[], T]) -> T:
         """What `make` gives, made again only when `on`, whatever else it is
         made from, is no longer equal."""
+        self._asked.add(name)
         found = self._made.get(name)
         if found is None or found[0] != on:
             found = self._made[name] = on, make()
         return cast(T, found[1])
+
+    def drop_unasked(self) -> None:
+        """Keep what was asked for since the last time, and nothing else."""
+        self._made = {name: made for name, made in self._made.items() if name in self._asked}
+        self._asked = set()
 
 
 @dataclass

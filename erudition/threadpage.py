@@ -515,7 +515,8 @@ class Threads:
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
-            "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
+            "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
+            "link": said.link if said else None,
         }
 
     def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, sources: Sources) -> dict[str, Any]:
@@ -523,7 +524,12 @@ class Threads:
         split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
         marked; the caller keeps it for one thread."""
-        provider, cache = self._cached(bound, record, sources)
+        provider, cache, kept = self._cached(bound, record, sources)
+        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit),
+                                  lambda: self._filled(bound, record, shown, near_limit, provider, cache))
+
+    def _filled(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, provider: sessions.Provider,
+                cache: Path) -> dict[str, Any]:
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
         split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
@@ -583,10 +589,12 @@ class Threads:
 
     def _project_note(self, record: sessions.Record, view: AccountView | None, sources: Sources) -> lint.Note | None:
         """The note of the project the session works on (`project_of`)."""
-        if sources.scan:
-            manifest, cwd = sources.scan.setup.declared.manifest, record.cwd
-            sources.value(("repo of", cwd), lambda: projectnote.repo_of(manifest, cwd))
-        return project_of(self.config, record.cwd, view, sources.scan)
+        cwd, scan = record.cwd, sources.scan
+        if scan is None:
+            return project_of(self.config, cwd, view)
+        manifest = scan.setup.declared.manifest
+        repo = sources.value(("repo of", cwd), lambda: projectnote.repo_of(manifest, cwd))
+        return sources.parts.once(("project of", cwd), (scan.version, repo), lambda: project_of(self.config, cwd, view, scan))
 
     def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
         """What fills the thread's context, asked of its program if it isn't
@@ -709,14 +717,12 @@ class Threads:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
         return self.cache
 
-    def _cached(self, bound: Bound, record: sessions.Record, sources: Sources) -> tuple[sessions.Provider, Path]:
-        """The session's program and the folder that keeps what it said, the
-        files there about this session named on `sources`."""
+    def _cached(self, bound: Bound, record: sessions.Record, sources: Sources) -> tuple[sessions.Provider, Path, list[Stamp | None]]:
+        """The session's program, the folder that keeps what it said, and the
+        stamps of the files there about this session, named on `sources`."""
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
-        for what, key in (("limit", f"{bound.account}\n{record.model}"), ("window", record.model),
-                          ("split", f"{bound.account}\n{record.session}")):
-            sources.file(sessions._cache_file(cache, what, provider, key))
-        return provider, cache
+        about = (("limit", f"{bound.account}\n{record.model}"), ("window", record.model), ("split", f"{bound.account}\n{record.session}"))
+        return provider, cache, [sources.file(sessions._cache_file(cache, what, provider, key)) for what, key in about]
 
     def _record(self, bound: Bound | None, sources: Sources | None = None) -> sessions.Record | None:
         """None for a thread without a session, or on a program without an
@@ -755,7 +761,7 @@ class Threads:
         compaction here, its own account's thread in T3 Code."""
         if bound is None or record is None:
             return None
-        provider, cache = self._cached(bound, record, sources)
+        provider, cache, _ = self._cached(bound, record, sources)
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, bound.account, cache)
         shown = Shown(self.vault, view)

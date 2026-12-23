@@ -269,10 +269,12 @@ def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -
 def _folders_of(scan: Scan, root: str) -> list[str]:
     """The folders one and two levels under `root` that hold files, in the
     order `_project_notes` looks through them."""
-    base = Path(root)
-    inside = [rel[len(root) + 1:].split("/")[:-1][:2] for rel in scan.files if rel.startswith(f"{root}/")]
-    folders = {base.joinpath(*parts[:level]) for parts in inside for level in range(1, len(parts) + 1)}
-    return [folder.as_posix() for folder in sorted(folders)]
+    def find() -> list[str]:
+        inside = {tuple(rel[len(root) + 1:].split("/")[:-1][:2]) for rel in scan.files if rel.startswith(f"{root}/")}
+        folders = {parts[:level] for parts in inside for level in range(1, len(parts) + 1)}
+        return [folder.as_posix() for folder in sorted(Path(root, *parts) for parts in folders)]
+
+    return scan.derived.once(("folders of projects", root), None, find)
 
 
 def _is_project_in(vault: Path, rel: str, scan: Scan) -> bool:
