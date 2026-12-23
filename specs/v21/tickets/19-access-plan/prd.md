@@ -21,7 +21,7 @@ The page (20); new access rules; zones.
 
 ## Files
 
-**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rule 7), `tests/test_denyrules.py`, `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
+**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rule 7), `erudition/dailynote.py` (the line end of `.erudition/.gitignore`), `tests/test_denyrules.py`, `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
 **Must not touch:** `ui.py`, `ui_static/`, `home.py`, `lint.py`.
 
 ## Depends on
