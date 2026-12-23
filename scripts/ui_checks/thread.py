@@ -63,6 +63,7 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
     ):
         now.clear()
         now.update(change)
+        poll(page)
         soon(page, lambda number=number: panel.locator(".numeral").inner_text() == number)
         assert squeeze(panel.locator(".of").inner_text()).startswith(words.split(" COMPACTED")[0]) and squeeze(panel.locator(".of").inner_text()).endswith(words.split(" ")[-1]), panel.locator(".of").inner_text()
         assert page.locator(".thread-panel .bar > .unknown").count() == 1 and page.locator(".thread-panel .bar > .system").count() == 0
@@ -71,6 +72,9 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
 
 
 def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> None:
+    """With nothing changed the thread is neither drawn nor asked for; a note
+    it writes is one load, or two when the note is seen before the
+    transcript, and one split."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(KNOWN).wait_for(timeout=12_000)
@@ -79,14 +83,15 @@ def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> No
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
     page.wait_for_timeout(11_000)
-    assert page.evaluate("drawn") == 0 and asked.count("thread") >= 2 and "split" not in asked, (page.evaluate("drawn"), asked)
+    assert page.evaluate("drawn") == 0 and set(asked) <= {"changes", "hello", "look"}, (page.evaluate("drawn"), asked)
     log = talk(s.vault)
     log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Prices.md", "content": "# Prices"}, "Written: 01-Projects/Bakery/Prices.md", 99_000)
     save(s.vault, log)
     page.get_by_text("Wrote Prices").wait_for(timeout=8_000)
     numeral(page, "59%").wait_for()
     page.wait_for_timeout(500)
-    assert asked.count("split") == 1 and page.locator(KNOWN).count() == 1
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    assert asked.count("split") == 1 and asked.count("thread") <= 2 and page.locator(KNOWN).count() == 1, asked
 
 
 def check_the_story(site: Callable[..., Site]) -> None:
@@ -106,6 +111,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
             for i in range(70)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True, "commands": [], "commands_more": 0}))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     assert page.locator("#story .story > li").count() == 30 and page.locator("#story h3").first.inner_text() == "Yesterday"
     page.get_by_role("button", name="Show more").click()
@@ -173,6 +179,7 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
         ("2026-03-01T05:00:00Z", "make oldest"))]
     story = {"events": events, "more": False, "commands": ran, "commands_more": 50}
     answers(page, "/api/thread", lambda said: said.update(story=story))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     rows, codes = page.locator("#story .story > li"), page.locator("#story code")
     shown = inner_texts(rows)
@@ -188,6 +195,7 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
     assert page.get_by_text("earlier commands").count() == 0 and rows.count() == 70
     page.get_by_role("button", name="Show commands").click()
     story.update(events=[], commands=ran[:1], commands_more=0)
+    poll(page)
     soon(page, lambda: inner_texts(codes) == ["make newest"] and rows.count() == 1)
     page.get_by_role("button", name="Hide commands").click()
     assert rows.count() == 0 and page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
@@ -204,6 +212,7 @@ def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
+    poll(page)
     page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=8_000)
 
 
@@ -480,6 +489,7 @@ def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
 
     many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False, "commands": [], "commands_more": 0}))
+    poll(page)
     more = page.get_by_role("button", name="Show more")
     page.get_by_text("N29").wait_for(timeout=8_000)
     more.press("Enter")
@@ -529,11 +539,13 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     groups = {"conversation": 300_000, "tools": 20_000, "servers": 30_000, "memory": 9_000, "system": 11_000}
     now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "groups": groups}
     answers(page, "/api/thread", lambda said: said["context"].update(now))
+    poll(page)
     soon(page, lambda: page.locator(".thread-panel .numeral").inner_text() == "100%")
     shares = [int(text.rstrip("%")) for text in inner_texts(page.locator(".thread-panel .legend-row .share"))]
     free = page.locator("#fills .free .line")
     assert sum(shares) in (99, 100, 101) and free.get_attribute("data-tokens") == "0" and "0%" in free.inner_text(), shares
     now.update(limit=None, share=None, tokens=370_000)
+    poll(page)
     soon(page, lambda: page.locator("#fills .free").count() == 0)
     assert page.locator(".thread-panel .bar > .free").count() == 0
 
@@ -1052,6 +1064,7 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     form.get_by_role("button", name="Compact", exact=True).click()
     form.get_by_text("Compaction asked").wait_for()
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
     page.set_viewport_size({"width": 400, "height": 900})
@@ -1104,6 +1117,7 @@ def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callabl
     no_findings(page)
     page.screenshot(path=shots / "compact-unsure-400.png")
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert button.get_attribute("aria-disabled") is None
     s.close()
@@ -1187,10 +1201,9 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
         context = said["context"]
         context.update(compactions=context["compactions"] + 1, tokens=context["tokens"] + next(turns))
     answers(page, "/api/thread", compacted_and_working)
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            poll(page)
     page.wait_for_timeout(200)
     assert form.evaluate("el => el.dataset.held") == "yes", "the form was drawn again: its count isn't the old one"
     box.press("Enter")
@@ -1198,7 +1211,7 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
     page.keyboard.press("Tab")
     for _ in range(2):
         with page.expect_response("**/api/thread", timeout=12_000):
-            pass
+            poll(page)
     page.wait_for_timeout(300)
     assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()
 
@@ -1264,6 +1277,7 @@ def check_a_peek_gives_the_focus_back_to_its_own_event(site: Callable[..., Site]
     assert page.evaluate("document.activeElement.closest('details') === document.querySelector('#story details')"), "its twin in the older run has it"
     page.locator("#story li", has_text="Changed Oven").get_by_role("link").click()
     answers(page, "/api/thread", lambda said: said["story"].update(events=[one for one in said["story"]["events"] if one["kind"] == "started"]))
+    poll(page)
     page.locator("#story li", has_text="Changed Oven").wait_for(state="detached", timeout=10_000)
     page.keyboard.press("Escape")
     assert focused(page) == "title", focused(page)
@@ -1470,9 +1484,6 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     save(s.vault, log)
     page.wait_for_timeout(6_500)
     assert len(asked) == count, "asked after it was swapped out"
-    with page.expect_response(lambda answer: answer.url.endswith("/api/thread")):
-        pass
-    page.wait_for_timeout(3_000)
     log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 72_000)
     save(s.vault, log)
     page.get_by_role("button", name=HOW).click()
@@ -1488,6 +1499,7 @@ def check_how_it_got_here_is_asked_again_when_the_agent_starts(site: Callable[..
     log.prompt("Now the invoices")
     save(s.vault, log)
     answers(page, "/api/thread", lambda said: said.update(thread_state="working"))
+    poll(page)
     page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=12_000)
 
 
@@ -1513,6 +1525,7 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     page.locator(".how .turn").first.wait_for()
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
     answers(page, "/api/thread", lambda said: said["context"].update(messages=None))
+    poll(page)
     page.locator(".how").wait_for(state="detached", timeout=8_000)
     assert page.locator("#fills h2").inner_text().upper() == WHAT.upper() and page.get_by_role("button", name=HOW).count() == 0
 
@@ -1571,7 +1584,7 @@ def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site])
     soon(page, lambda: len(held) == 1)
     answers(page, "/api/thread", lambda said: said["context"].update(tokens=said["context"]["tokens"] + 1_000))
     with page.expect_response(lambda answer: answer.url.endswith("/api/thread"), timeout=12_000):
-        pass
+        poll(page)
     page.wait_for_timeout(300)
     go(page, "#/memories")
     held[0].fulfill(json={"tree": late})
@@ -1670,3 +1683,33 @@ def check_how_it_got_here_at_every_width(site: Callable[..., Site], shots: Path)
             assert [use for use in red_uses(page) if ".how" in use["at"]] == [], (scheme, width)
         shots_at(page, shots, f"how-it-got-here-{scheme}")
         s.close()
+
+
+def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Site]) -> None:
+    """Only the page asks for the split here: once for a compaction, and once
+    for the turn after it, which is also when it asks how it got here."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.wait_for_timeout(WITHIN + 500)
+    asked = requests_of(page)
+    count = lambda route: [path for _, path in asked].count(route)  # noqa: E731
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
+    save(s.vault, log)
+    numeral(page, "12%").wait_for(timeout=WITHIN)
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == 1 and count("/api/load-tree") == 0, asked
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked.clear()
+    log.prompt("Now the invoices")
+    log.tool("mcp__my-notes__read_note", {"path": BEDS}, "x" * 4_000, 24_000)
+    save(s.vault, log)
+    page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == count("/api/load-tree") == 1, asked
+

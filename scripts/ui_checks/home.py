@@ -388,7 +388,7 @@ def check_home_draws_first_from_its_own_load(site: Callable[..., Site]) -> None:
     page.evaluate("location.hash = '#/'")
     page.locator("#app .skeleton").first.wait_for()
     with page.expect_response(re.compile(r"/api/home\?poll=1$")):
-        come_back(page)
+        page.evaluate("import('/rail.js').then(rail => { rail.refresh(); })")
     page.wait_for_timeout(300)
     assert page.locator("#today .timeline li p").count() == 0, "Home drew the poll's answer"
     assert page.locator("#app [aria-busy=true]").count() >= 1
@@ -893,6 +893,7 @@ def check_the_sync_line(site: Callable[..., Site]) -> None:
     assert "# one more line" in page_world.git(s.vault, "show", f"origin/main:{ACCESS_LIST}")
     theirs = s.beside("thread-bakery", "acme")
     answers(theirs, "/api/thread", lambda said: said.update(sync={"state": "failed", "at": None}))
+    poll(theirs)
     theirs.get_by_text("Not synced.", exact=True).wait_for(timeout=8_000)
 
 

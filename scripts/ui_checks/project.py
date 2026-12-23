@@ -1086,8 +1086,8 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
 
 
 def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
-    """The home poll, a tab shown again and an older Activity page ask for
-    the project and leave the roadmap; until its answer nothing is drawn."""
+    """A project that changed, a tab shown again and an older Activity page
+    leave the roadmap; until its answer nothing is drawn."""
     s = site(busy, page_world)
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
@@ -1099,10 +1099,11 @@ def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
     assert roadmap_of(page).count() == 0 and page.locator("#app").get_attribute("aria-busy") == "false"
     held[0].continue_()
     roadmap_of(page).wait_for()
-    for again in (lambda: poll(page), lambda: poll(page), lambda: come_back(page), view_of(page).locator(".earlier button").click):
-        before = asked.count("project")
+    for again, route in ((lambda: poll(page), "project"), (lambda: poll(page), "project"), (lambda: come_back(page), "changes"),
+                         (view_of(page).locator(".earlier button").click, "project")):
+        before = asked.count(route)
         again()
-        soon(page, lambda before=before: asked.count("project") > before)
+        soon(page, lambda before=before, route=route: asked.count(route) > before)
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
     page.unroute("**/api/roadmap")
@@ -1344,3 +1345,22 @@ def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots:
                 assert [use for use in red_uses(page) if re.search(r"\.(inputs|declared|undeclared|file)\b", use["at"])] == []
                 inputs_of(page).screenshot(path=shots / f"inputs{state}-{name}-{width}.png")
         s.close()
+
+
+def check_a_project_whose_note_is_deleted_says_so(site: Callable[..., Site]) -> None:
+    """While it is open, and without a load: there is nothing to load. A note
+    that comes back is shown again."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, PROJECT)
+    exactly(page, "Holiday menu page").wait_for()
+    page.wait_for_timeout(WITHIN + 500)
+    asked, text = requests_of(page), note_of(s)
+    (s.vault / BAKERY).unlink()
+    page.get_by_text("Nothing is at this address").wait_for(timeout=WITHIN)
+    title(page, "No such page")
+    assert "/api/project" not in {path for _, path in asked}, asked
+    page.wait_for_timeout(WITHIN)
+    (s.vault / BAKERY).write_text(text, encoding="utf-8", newline="\n")
+    exactly(page, "Holiday menu page").wait_for(timeout=WITHIN)
+

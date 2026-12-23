@@ -534,12 +534,22 @@ def agent(site: Site, size: int, rel: str = BAKERY, log: page_world.Transcript |
 
 
 def drawn_after(page: Page, happens: Callable[[], object]) -> None:
-    """`happens`, and the page has asked for the thread again since."""
+    """`happens`, and the page has loaded what it changed."""
     happens()
-    for _ in range(2):
-        with page.expect_response("**/api/thread", timeout=12_000):
-            pass
+    up_to_date(page)
     page.wait_for_timeout(150)
+
+
+def up_to_date(page: Page) -> None:
+    """The page has every document as it is now: a question sent from here
+    on is answered with the tags it named. The first answer may be to one
+    that was on its way."""
+    for n in range(20):
+        with page.expect_response("**/api/changes", timeout=12_000) as answered:
+            page.clock.fast_forward(1_000)
+        if n and answered.value.json()["tags"] == answered.value.request.post_data_json["have"]:
+            return
+    raise AssertionError("the page never caught up")
 
 
 ANSWERS_HANDLED = """() => {
@@ -759,8 +769,57 @@ def red_uses(page: Page, allowed: dict[str, str] | None = None) -> list[dict]:
 
 
 def poll(page: Page) -> None:
-    """The rail's next look at `/api/home`, without waiting for it."""
-    page.clock.fast_forward(31_000)
+    """The page loads all it follows again, as when each had changed, without
+    waiting for it: its next question is answered with tags of no document."""
+    def other(route: Route) -> None:
+        try:
+            got = route.fetch()
+            route.fulfill(response=got, json={"tags": {topic: tag and f"changed {time.monotonic_ns()}" for topic, tag in got.json()["tags"].items()}})
+        except PlaywrightError as error:
+            if "disposed" not in str(error) and not page.is_closed():
+                raise
+
+    page.route("**/api/changes", other, times=1)
+    page.clock.fast_forward(2_000)
+
+
+# --- a page that is left open (v21/25) ------------------------------------------
+
+WITHIN = 2_000
+"""What changed is on an open page this many ms later."""
+QUESTIONS = {"/api/changes", "/api/hello"}
+"""What a tab sends to ask whether anything changed: the question, and the
+proof the server gives before it gets the key."""
+
+
+def requests_of(page: Page) -> list[tuple[float, str]]:
+    """Every request `page` sends from now on: when, and its path with the query."""
+    sent: list[tuple[float, str]] = []
+    page.on("request", lambda request: sent.append((time.monotonic(), "/" + request.url.split("/", 3)[3])))
+    return sent
+
+
+def set_seen(page: Page, seen: bool) -> None:
+    """Hides or shows the tab. Headless Chromium never hides one: the check
+    sets what the page reads and sends the browser's event."""
+    page.evaluate("""seen => { for (const [name, value] of [['visibilityState', seen ? 'visible' : 'hidden'], ['hidden', !seen]])
+        Object.defineProperty(document, name, {value, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); }""", seen)
+
+
+def log_line(site: Site, words: str) -> None:
+    """Another program adds a line to today's Log."""
+    note = site.vault / MARCH_10
+    text = note.read_text(encoding="utf-8").replace("\n## Log (pending)", f"- [[Bakery]] {words} (manual)\n\n## Log (pending)", 1)
+    fresh = note.with_suffix(".new")
+    fresh.write_text(text, encoding="utf-8", newline="\n")
+    fresh.replace(note)
+
+
+def all_the_while(page: Page, seconds: int, change: Callable[[int], object]) -> None:
+    """`change`, once a second."""
+    for n in range(seconds):
+        change(n)
+        page.wait_for_timeout(1_000)
 
 
 # --- running ------------------------------------------------------------------
