@@ -1488,3 +1488,118 @@ def check_what_there_is_to_tidy_moves_nothing_that_is_typed(site: Callable[..., 
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
     assert page.get_by_label("Show only memories with this text").input_value() == "frost"
     s.context.unroute_all(behavior="ignoreErrors")
+
+
+def check_memories_opened_first_say_whose_threads_were_asked(site: Callable[..., Site]) -> None:
+    """Before Home was ever shown, and while who looks isn't known yet."""
+    theirs = "Not opened by this account's threads on this machine in 60 days"
+
+    def with_theirs(vault: Path) -> None:
+        untidy(vault)
+        path = ui_world.write(vault.parent / "home/.claude-acme/projects/-code-bakery/memory", "ovens.md", "---\nname: Ovens\n---\n\nThe left one runs hot.\n")
+        os.utime(path, ((ui_world.NOW - dt.timedelta(days=90)).timestamp(),) * 2)
+
+    s = site(with_theirs, page_world)
+    for thread, account, own, others in ((SHOP, "", OLD, theirs), ("thread-bakery", "acme", theirs, OLD)):
+        page = s.beside(thread, account, at="#/memories")
+        page.locator("#tidy summary", has_text="To tidy").first.click()
+        page.locator("#tidy").get_by_text(own).wait_for()
+        assert page.locator("#tidy").get_by_text(others).count() == 0
+        page.route("**/api/home*", lambda route: route.fulfill(status=503, json={"error": "The disk is slow."}))
+        page.reload()
+        page.locator("#tidy summary", has_text="To tidy").first.click()
+        page.locator("#tidy").get_by_text(theirs).wait_for()
+        page.unroute_all(behavior="ignoreErrors")
+        come_back(page)
+        page.locator("#tidy").get_by_text(own).wait_for()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def said_once(page: Page, words: str, at: Locator | None = None) -> None:
+    """`words` stand once on the page, at `at` or else as a toast, and are
+    read out once: by the toasts, or by the line for screen readers."""
+    seen = page.locator("#app, #toasts").get_by_text(words)
+    seen.wait_for()
+    page.wait_for_timeout(200)
+    assert seen.count() == 1, inner_texts(seen)
+    heard = page.locator("#said").inner_text().count(words) + page.locator("#toasts").inner_text().count(words) + page.locator("#app [role=status]").get_by_text(words).count()
+    assert heard == 1, heard
+    assert (at or page.locator("#toasts")).get_by_text(words).count() == 1, "said elsewhere"
+
+
+def check_an_undo_that_is_refused_says_so_where_it_was_pressed(site: Callable[..., Site]) -> None:
+    """In the toast of a deletion, wherever that was made, or in the list of
+    what was deleted."""
+    s, page = tidying(site)
+    folder, words = s.vault.parent / "home/.claude/projects/-code-garden/memory", "Not undone: another memory has its name now."
+    listed = memory(page, "Fence posts").last
+    for name, pressed in (("frost_in_april.md", candidate(page, "Frost in april")), ("old_shed.md", candidate(page, "Old shed")), ("fence.md", listed)):
+        if pressed is listed:
+            listed.locator("summary").click()
+        pressed.get_by_role("button", name="Delete").click()
+        pressed.get_by_role("button", name="Delete", exact=True).click()
+        page.locator(".toast", has_text="Deleted.").wait_for()
+        ui_world.write(folder, name, "---\nname: Another\n---\n\nOf the same name.\n")
+        page.locator(".toast", has_text="Deleted.").get_by_role("button", name="Undo").click()
+        said_once(page, words)
+        page.locator(".toast").wait_for(state="detached", timeout=9_000)
+        (folder / name).unlink()
+        come_back(page)
+    page.locator("summary", has_text="Deleted in the last 30 days, 3").click()
+    ui_world.write(folder, "old_shed.md", "---\nname: Another\n---\n\nOf the same name.\n")
+    gone = page.locator("#app .item", has=page.get_by_role("button", name="Undo"), has_text="old_shed")
+    gone.get_by_role("button", name="Undo").click()
+    said_once(page, words, gone)
+
+
+def check_what_goes_wrong_is_said_once_where_it_was_pressed(site: Callable[..., Site]) -> None:
+    """In a group, among the unopened ones and in the list; as a toast when
+    what was pressed went meanwhile."""
+    s, page = tidying(site)
+    busy = "Another program is writing to the vault. Try again."
+    memory(page, "Garden tools").locator("summary").click()
+    twins = page.locator("#tidy .item", has=page.get_by_role("button", name="Keep both"))
+    page.route(re.compile("/api/(memory-keep|memories/)"), lambda route: route.fulfill(status=503, json={"error": busy}))
+    for place in (candidate(page, "Frost in april"), candidate(page, "Seed list"), memory(page, "Garden tools")):
+        place.get_by_role("button", name="Delete").click()
+        place.get_by_role("button", name="Delete", exact=True).click()
+        said_once(page, f"Not deleted: {busy}", place)
+    for place, button in ((twins, "Keep both"), (candidate(page, "Seed list"), "Keep")):
+        place.get_by_role("button", name=button, exact=True).click()
+        said_once(page, f"Not kept: {busy}", place)
+    for place, name in ((candidate(page, "Frost in april"), "frost_in_april"), (memory(page, "Garden tools"), "Garden tools")):
+        place.get_by_role("button", name="Edit").click()
+        page.get_by_label(f"The text of {name}").fill("In my words")
+        place.get_by_role("button", name="Save").click()
+        said_once(page, f"Not saved: {busy}", place)
+        place.get_by_role("button", name="Cancel").click()
+    page.unroute_all(behavior="ignoreErrors")
+    folder = s.vault.parent / "home/.claude/projects/-code-garden/memory"
+    for name, words, button in (("frost_in_april.md", "Frost in april", "Delete"), ("fence.md", "Fence posts", "Delete"), ("old_shed.md", "Old shed", "Keep")):
+        place = candidate(page, words)
+        if button == "Delete":
+            place.get_by_role("button", name="Delete").click()
+        if name == "frost_in_april.md":
+            ui_world.write(folder, name, "---\nname: frost_in_april\n---\n\nNo frost this year.\n")
+        else:
+            (folder / name).unlink()
+        place.get_by_role("button", name=button, exact=True).click()
+        place.wait_for(state="detached")
+        said_once(page, "Not kept:" if button == "Keep" else "Not deleted: it changed meanwhile." if name == "frost_in_april.md" else "Not deleted:")
+        page.locator(".toast").wait_for(state="detached", timeout=9_000)
+    s.trouble[:] = [text for text in s.trouble if "503" not in text and "404" not in text]
+
+
+def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: Callable[..., Site]) -> None:
+    s, page = tidying(site)
+    tools = memory(page, "Garden tools")
+    tools.locator("summary").click()
+    tools.get_by_role("button", name="Edit").click()
+    text = page.get_by_label("The text of Garden tools")
+    text.fill(text.input_value().replace("Garden tools", "Compost"))
+    tools.get_by_role("button", name="Save").click()
+    page.locator("#tidy summary", has_text="To tidy, 6").wait_for()
+    again = page.locator("#app section.card:not(#tidy) .memory", has_text="Compost").first
+    again.get_by_role("button", name="Delete").first.click()
+    again.get_by_role("button", name="Delete", exact=True).click()
+    page.locator("#tidy summary", has_text="To tidy, 5").wait_for()

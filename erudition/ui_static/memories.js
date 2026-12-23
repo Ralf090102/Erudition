@@ -2,16 +2,17 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
-import {refresh} from "./rail.js";
+import {homeDoc, refresh} from "./rail.js";
 
 const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
-/* What there is to tidy (v21/15): `given` is what the server said last. */
-const T = {asked: 0, given: null, error: null};
+/* What there is to tidy (v21/15): `given` is what the server said last,
+   `whose` the threads it was last drawn for. */
+const T = {asked: 0, given: null, error: null, whose: null};
 const READING_MS = 2_000, ENOUGH_DAYS = 60;
 
 /* Whether there is anything new. */
@@ -67,8 +68,9 @@ export const problem = () => M.error;
 
 /* `at` says where on the page something was pressed: "" in the list, "same "
    or "unopened " in To tidy, whose keys start with it. What was pressed there
-   is answered once it is known what is left to tidy. */
-async function act(path, body, {id, edit = null, at = ""}, done) {
+   is answered once it is known what is left to tidy. `not` is what wasn't
+   done when it fails, and `id` null when a toast was pressed. */
+async function act(path, body, {id, not, changed = "This changed meanwhile.", edit = null, at = ""}, done) {
   if (edit) sending(edit);
   const said = await call(`/api/memories/${path}`, body), isChanged = said.state === "changed";
   await Promise.all([ask(), at ? askTidy() : null]);
@@ -79,22 +81,33 @@ async function act(path, body, {id, edit = null, at = ""}, done) {
     done(said);
     said.warnings.forEach(text => notify(text));
   } else {
-    const text = isChanged ? "This changed meanwhile." : said.state === "refused" ? "This can't be changed here."
-      : `Not saved: ${(said.error ?? said.warnings?.[0] ?? "the file is in use").replace(/\.$/, "")}.`;
+    const text = isChanged ? changed : said.state === "refused" ? "This can't be changed here."
+      : failure(not, said.error ?? said.warnings?.[0] ?? "the file is in use");
     if (edit) Object.assign(edit, {told: text, changed: edit.changed || isChanged});
-    else M.told = {id: at + id, text};
+    else answer(id && at + id, text);
   }
   drawAnswer(edit);
 }
-const bringBack = (undo, memory, at = "") => act("undo", {undo}, {id: undo, at}, () => {
-  notify("It is back.");
-  if (at) passFocus(`${at}delete ${memory.id}`, undo);
-});
-const remove = (memory, at) => act("delete", {id: memory.id, version: memory.version}, {id: memory.id, at},
-  ({undo}) => passFocus(notify("Deleted.", "Undo", () => bringBack(undo, memory, at)), memory.id));
+const failure = (not, why) => `${not}: ${why.replace(/\.$/, "")}.`;
+/* What went wrong is said once, where it was pressed: under the thing whose
+   key is `id`, or as a toast when a toast was pressed, the person has left the
+   view or the thing is gone. */
+function answer(id, text) {
+  M.told = null;
+  say("");
+  if (id && S.route.name === "memories") M.told = {id, text, isSaid: false};
+  else notify(text);
+}
+const bringBack = (undo, {id = null, at = "", to = null} = {}) => act("undo", {undo},
+  {id, not: "Not undone", changed: "Not undone: another memory has its name now.", at}, () => {
+    notify("It is back.");
+    if (to) passFocus(to, undo);
+  });
+const remove = (memory, at) => act("delete", {id: memory.id, version: memory.version}, {id: memory.id, not: "Not deleted", changed: "Not deleted: it changed meanwhile.", at},
+  ({undo}) => passFocus(notify("Deleted.", "Undo", () => bringBack(undo, {at, to: at && `${at}delete ${memory.id}`})), memory.id));
 /* Text typed since the save is for the version it made, if that is still the
    one that stands there. */
-const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, edit, at: edit.at}, () => {
+const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, not: "Not saved", edit, at: edit.at}, () => {
   const now = M.list.find(other => other.id === memory.id);
   if (now?.text.trim() === edit.sent.text.trim()) edit.version = now.version;
   edit.changed = false;
@@ -111,10 +124,11 @@ async function groupId(ids) {
 async function keep(ids, key) {
   const buttons = [...document.querySelectorAll(`[data-k^="${SAME}keep "], [data-k^="${UNOPENED}keep "]`)].map(button => button.dataset.k), at = buttons.indexOf(key);
   const said = await call("/api/memory-keep", {id: ids.length > 1 ? await groupId(ids) : ids[0], keep: true});
-  M.told = said.error ? {id: key, text: `Not kept: ${said.error.replace(/\.$/, "")}.`} : null;
   if (said.error) {
     await Promise.all([ask(), askTidy()]);
+    answer(key, failure("Not kept", said.error));
   } else {
+    M.told = null;
     T.given.unopened = T.given.unopened.filter(id => ids.length > 1 || id !== ids[0]);
     await askTidy(said);
     passFocus(buttons[at + 1] ?? buttons[at - 1] ?? "fold to tidy", key);
@@ -123,8 +137,9 @@ async function keep(ids, key) {
 }
 async function keepNone() {
   const said = await call("/api/memory-keep", {all: true, keep: false});
-  M.told = said.error ? {id: "bring back", text: `Not brought back: ${said.error.replace(/\.$/, "")}.`} : null;
-  if (!said.error) await askTidy(said);
+  M.told = null;
+  if (said.error) answer("bring back", failure("Not brought back", said.error));
+  else await askTidy(said);
   draw();
 }
 
@@ -132,7 +147,12 @@ async function keepNone() {
 
 const body = text => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, "");
 const editOf = memory => edits.get(`memory ${memory.id}`);
-const told = id => M.told?.id === id ? h("p", {class: "bad small", role: "status"}, M.told.text) : null;
+function told(id) {
+  if (M.told?.id !== id) return null;
+  if (!M.told.isSaid) say(M.told.text);
+  M.told.isSaid = true;
+  return h("p", {class: "bad small"}, M.told.text);
+}
 
 /* A name made of a file's words joined by `_` reads as words:
    "feedback_no_trailers" is "Feedback no trailers" (R12). A hyphen is
@@ -248,16 +268,20 @@ function group({ids, memories}) {
     h("div", {class: "twins"}, memories.map(memory => candidate(memory, SAME))));
 }
 const notOpened = memory => h("div", {class: "item"}, candidate(memory, UNOPENED, btn("Keep", () => keep([memory.id], `${UNOPENED}keep ${memory.id}`), `${UNOPENED}keep ${memory.id}`)));
+/* The personal page asks every account's threads. Until the page knows who
+   looks, it says what holds for both. */
+const whose = () => homeDoc()?.rail?.account?.name === "personal" ? "a thread" : "this account's threads";
+addEventListener("home-changed", () => { if (S.route.name === "memories" && T.whose && T.whose !== whose()) drawSoon(); });
 function tidySection({same, unopened}) {
   const {given, error} = T, section = (...kids) => h("section", {id: "tidy", class: "card"}, ...kids);
   if (!given) return section(error ? [bad(`What there is to tidy couldn't be found: ${error.replace(/\.$/, "")}.`), h("p", {}, btn("Try again", loadTidy, "tidy again"))] : muted("Looking through sessions"));
   const count = same.length + unopened.length, isReading = given.state === "reading", isShort = !isReading && given.days < ENOUGH_DAYS;
   const head = [h("b", {}, count || isReading ? `To tidy, ${count}` : "Nothing to tidy."), isReading ? h("span", {class: "small muted"}, " Looking through sessions") : null];
-  const whose = S.home?.rail?.account?.name ?? "personal";
+  T.whose = whose();
   const part = (label, ...kids) => h("div", {class: "part"}, muted(label), ...kids);
   const inside = [
     same.length ? part("Nearly the same text, or the same name", same.map(group)) : null,
-    unopened.length || isShort ? part(`Not opened by ${whose === "personal" ? "a thread" : "this account's threads"} on this machine in ${ENOUGH_DAYS} days`,
+    unopened.length || isShort ? part(`Not opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
       isShort ? h("p", {}, `This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`) : unopened.map(notOpened)) : null,
     given.kept ? h("div", {class: "acts"}, muted(`${given.kept} kept`), btn("Bring back", keepNone, "bring back", "text"), told("bring back")) : null].filter(Boolean);
   return section(error ? bad(`Not up to date: ${error.replace(/\.$/, "")}.`) : null, inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
@@ -276,6 +300,11 @@ const area = edit => field(edit, "text", `The text of ${edit.title}`, {rows: Mat
 const editor = (memory, edit) => editForm(edit, {save: () => save(memory, edit), back: `${edit.at}edit ${memory.id}`},
   edit.changed ? [muted("It now reads:"), h("p", {class: "lines small quote"}, memory.text), muted("Your text, which Save puts in its place:")] : null, area(edit));
 function view() {
+  const shown = drawn();
+  if (M.told && !M.told.isSaid) answer(null, M.told.text);
+  return shown;
+}
+function drawn() {
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
   const tidy = toTidy(), words = M.filter.trim().toLowerCase();
   handOver(tidy.same);
@@ -294,7 +323,7 @@ function view() {
     }),
     shown.length ? null : h("p", {class: "muted"}, M.list.length ? "No memory holds this text." : "Nothing yet. What agents note down for later shows here."),
     M.trash.length ? h("section", {class: "card"}, fold("trash", h("b", {}, `Deleted in the last 30 days, ${M.trash.length}`), M.trash.map(gone =>
-      h("div", {class: "item"}, h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo), `undo ${gone.undo}`)), told(gone.undo))))) : null];
+      h("div", {class: "item"}, h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo, {id: gone.undo}), `undo ${gone.undo}`)), told(gone.undo))))) : null];
 }
 function band() {
   const counts = M.list ? [{label: "Memories", value: M.list.length}, ...(M.new?.total ? [{label: "New", value: M.new.total}] : [])] : [];
