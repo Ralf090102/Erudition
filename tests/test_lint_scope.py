@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import datetime as dt
 import json
 import os
 import re
@@ -21,8 +22,10 @@ import pace
 import pytest
 import ui_world
 from conftest import approve
+from test_lint import hold
 
-from erudition import access, cli, hooks, lint
+from erudition import access, cli, denyrules, home, hooks, lint
+from erudition.config import from_machine
 from erudition.vault import Vault
 
 INTERFACE = """\
@@ -183,7 +186,7 @@ FAULTY: dict[str, str | bytes] = {
 type: project
 status: dreaming
 repo: Acme-App
-touched_by: [acme, tundra, Acme Corp]
+touched_by: [acme, tundra, Acme Corp, foreign]
 ---
 
 ## Objectives
@@ -208,6 +211,7 @@ type: daily
 - [[Plan]] agreed (manual, acme)
 - [[Plan]] seen by another (manual, tundra)
 - [[Plan]] said at home (manual, personal)
+- [[Plan]] learnt (manual, skills)
 - [[Plan]] agreed again
 - plain (manual)
 
@@ -235,6 +239,7 @@ FOUND = """\
 error 01-Projects/Acme/Acme.md: L1 status is 'dreaming'; expected one of building, done
 warn 01-Projects/Acme/Acme.md: L12 ### Now has 6 open items (keep it to about 5)
 error 01-Projects/Acme/Acme.md: L15 touched_by names 'Acme Corp', an account the manifest doesn't declare
+error 01-Projects/Acme/Acme.md: L15 touched_by names 'foreign', an account the manifest doesn't declare
 warn 01-Projects/Acme/Acme.md: L16 [[Plan#Costs]]: the note has no such heading
 warn 01-Projects/Acme/Acme.md: L16 `gone.md` names no file in the repo
 warn 01-Projects/Acme/Acme.md: L16 an input starts with `always:` or `when <words>:`: sometimes: [[Plan]]
@@ -246,6 +251,7 @@ error 01-Projects/Acme/Plan.md: L6 shares its name with 01-Projects/Acme/more/Pl
 error 01-Projects/Acme/more/Plan.md: L6 shares its name with 01-Projects/Acme/Plan.md
 warn 01-Projects/Acme/week.md: L14 pending line list_pending can't see (no ^id): - [[Plan]] drafted (manual)
 error 01-Projects/Acme/week.md: L15 Log tag names 'personal', an account the manifest doesn't declare: - [[Plan]] said at home (manual, personal)
+error 01-Projects/Acme/week.md: L15 Log tag names 'skills', an account the manifest doesn't declare: - [[Plan]] learnt (manual, skills)
 warn 01-Projects/Acme/week.md: L4 Log line doesn't start with '- [[': - plain (manual)
 warn 01-Projects/Acme/week.md: L5 Log line has no source tag: - [[Plan]] agreed again
 warn 03-Resources/Acme/Untyped.md: L1 no type; this location holds 'resource' notes
@@ -255,7 +261,7 @@ warn Attachments/Acme/notes.pdf: L9 not an image; Attachments/ holds images only
 
 def test_the_command_finds_what_the_account_may_see(new_world, monkeypatch, capsys):
     _at(new_world("box", FAULTY, code=FAULTY_CODE), monkeypatch)
-    assert command(capsys) == (1, FOUND + READ_ONLY + "as acme: 9 notes\n5 errors, 13 warnings, 3 info\n", "")
+    assert command(capsys) == (1, FOUND + READ_ONLY + "as acme: 9 notes\n7 errors, 13 warnings, 3 info\n", "")
 
 
 def test_a_size_is_found_and_a_note_with_no_error_ends_well(new_world, monkeypatch, capsys):
@@ -300,9 +306,9 @@ def test_a_stop_finds_what_the_command_finds(new_world, monkeypatch, capsys):
     assert said.startswith(FOUND)
     assert "".join(f"{line}\n" for line in kept_at_stop(world)) == FOUND
     new = [line for line in FOUND.splitlines() if not any(old in line for old in ("notes.pdf", "Untyped", ": L6 "))]
-    assert (message.splitlines(), err) == (["Lint: 14 new findings (erudition lint)", *new[:5], "+9 more"], "")
+    assert (message.splitlines(), err) == (["Lint: 16 new findings (erudition lint)", *new[:5], "+11 more"], "")
     state = lint.read_state(world.vault, "lint-acme")
-    assert state is not None and (state["errors"], state["warnings"]) == (5, 10)
+    assert state is not None and (state["errors"], state["warnings"]) == (7, 10)
 
 
 # --- twins ------------------------------------------------------------------------------
@@ -388,7 +394,19 @@ HIDDEN = {
 }
 """For each rule what it would tell of, if it looked at the whole vault."""
 
+def a_repo(name: str, origin: str) -> dict[str, str]:
+    """A checkout that git takes for one, with a README."""
+    return {f"{name}/.git/HEAD": "ref: refs/heads/main\n", f"{name}/.git/objects/.keep": "", f"{name}/.git/refs/.keep": "",
+            f"{name}/.git/config": f'[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = {origin}\n',
+            f"{name}/README.md": "# Mine\n"}
+
+
+NOBODYS = "https://example.com/nobody/tool.git"
+
 MORE = {
+    "a repo of nobody's": Hidden(code=a_repo("Side-Tool", NOBODYS)),
+    "a name that reads like the account's": Hidden(
+        {" Templates/Diary.md": "[[Nowhere]]\n"} | ({} if sys.platform == "win32" else {"Templates\\Mine.md": "[[Nowhere]]\n"})),
     "a heading": Hidden({"05-Self/Kept.md": "## Part\n"}, instead={"05-Self/Kept.md": "# Other\n"}),
     "a folder alone": Hidden({"01-Projects/Home/x.png": b"\x89PNG"}),
     "a denied folder in its own zone": Hidden({"01-Projects/Acme/Secret/Target.md": "[[Tips]] ![[shot.png]]\n",
@@ -471,6 +489,47 @@ def test_every_rule_has_twins():
     assert list(HIDDEN) == documented and set(documented) == in_code
 
 
+# --- what the version before left -----------------------------------------------------------
+
+
+def _as_the_version_before_left_it(world: World, *namesakes: str) -> None:
+    """The account's lint state in the shape, and with the finding, of the
+    versions that linted the whole vault at its Stop."""
+    said = [{"level": "error", "path": "01-Projects/Acme/Plan.md", "rule": "L6", "message": f"shares its name with {name}", "ident": ""}
+            for name in namesakes]
+    mtimes = {rel: 1_790_000_000.0 for rel in SEEN if not rel.startswith("Memory/")}
+    _write(world.vault / ".erudition/lint-acme.json",
+           json.dumps({"version": 1, "errors": len(said), "warnings": 0, "findings": said, "mtimes": mtimes}))
+
+
+def health(world: World) -> object:
+    """What the page's Health says of the account's lint, but for when it ran."""
+    noon = dt.datetime(2026, 12, 24, 12, tzinfo=dt.timezone.utc)
+    counted = home.build(from_machine(), noon, home.SeenStore(world.vault, "acme"), world.view())["health"]["lint"]
+    return counted and {name: said for name, said in counted.items() if name != "checked_at"}
+
+
+@pytest.mark.parametrize("changes", [(False, True), (True, True)])
+def test_what_the_version_before_kept_is_not_read(new_world, monkeypatch, capsys, changes):
+    """It holds what hidden notes decided. The next Stop replaces it, whether
+    or not anything changed."""
+    said = []
+    twins = [(new_world(name, SEEN | {rel: "x\n" for rel in namesakes}, TWIN), namesakes)
+             for name, namesakes in (("with", ["05-Self/Plan.md"]), ("without", []))]
+    for world, namesakes in twins:
+        _as_the_version_before_left_it(world, *namesakes)
+        _at(world, monkeypatch)
+        told = [health(world)]
+        for step, is_changed in enumerate(changes):
+            if is_changed:
+                note = _write(world.vault / "01-Projects/Acme/Plan.md", f"# Plan\n[[Gone{step}]]\n")
+                os.utime(note, (1_790_000_060 + step, 1_790_000_060 + step))
+            told += [stop(capsys)[0], health(world), kept_at_stop(world)]
+        said.append(told)
+    assert said[0] == said[1]
+    assert said[0][:2] == [None, ""] and "link [[Gone1]] can't be checked" in str(said[0][4])
+
+
 # --- what the code can reach --------------------------------------------------------------
 
 _opened: list[str] | None = None
@@ -510,16 +569,29 @@ def _not_the_accounts(world: World, paths: set[str]) -> list[str]:
 def test_no_hidden_file_is_opened_and_no_hidden_folder_listed(twins, monkeypatch, capsys, audited):
     """Whatever a rule does with what it is given, a new one too. A folder
     the manifest maps to a project is judged without the notes as well."""
-    mapped = dataclasses.replace(MORE["all at once"], manifest=WITH_TUNDRA + '\n[automation.projects]\nSide-Tool = "Home"\n')
+    mapped = dataclasses.replace(MORE["all at once"], manifest=WITH_TUNDRA + '\n[automation.projects]\nSide-Tool = "Home"\n',
+                                 code=a_repo("Side-Tool", NOBODYS))
     world, _ = twins(mapped)
-    (world.root / "code/Side-Tool/.git").mkdir()
-    _write(world.root / "code/Side-Tool/.git/config", '[remote "origin"]\n\turl = https://example.com/nobody/tool.git\n')
     _at(world, monkeypatch)
+    assert denyrules.origin_of(world.root / "code/Side-Tool") == NOBODYS
     for run in (lambda: command(capsys), lambda: stop(capsys)):
         opened = opened_in(world, run)
         assert {"01-Projects/Acme/Acme.md", "Memory/writing.md", *SETUP} <= opened
         assert _not_the_accounts(world, opened) == []
     assert _not_the_accounts(world, opened_in(world, lambda: lint.scan_vault(world.vault))) != []
+
+
+def test_a_stop_does_not_look_when_only_something_hidden_changed(twins, monkeypatch, capsys):
+    """Nor does it keep the time of a file it can't see."""
+    world, _ = twins(MORE["all at once"])
+    _at(world, monkeypatch)
+    stop(capsys)
+    kept = json.loads((world.vault / ".erudition/lint-acme.json").read_text(encoding="utf-8"))
+    assert _not_the_accounts(world, {*kept["mtimes"]}) == [] and "01-Projects/Acme/Acme.md" in kept["mtimes"]
+    _write(world.vault / "01-Projects/Acme/Secret/New.md", "x\n")
+    os.utime(world.vault / "05-Self/Target.md", (1_790_000_060, 1_790_000_060))
+    monkeypatch.setattr(lint, "lint_seen", lambda seen: pytest.fail("it linted"))
+    assert stop(capsys) == ("", "")
 
 
 def test_a_rule_is_handed_nothing_that_leads_to_what_is_hidden(new_world):
@@ -548,6 +620,25 @@ def test_the_run_takes_no_longer_for_what_is_hidden(new_world):
         reach, interface = lint.Reach.of(declared, view), declared.interface
         taken.append(pace.seconds(partial(lint.lint_vault, world.vault, interface, reach)))
     assert taken[1] < 2 * taken[0]
+
+
+# --- a note that can't be read ----------------------------------------------------------------
+
+
+def test_a_held_note_is_told_of_to_whoever_may_see_it(new_world, monkeypatch, capsys):
+    """`hold` stands in for another program that has the files open on Windows."""
+    world = new_world("box", SEEN | {"05-Self/Diary.md": "x\n", "01-Projects/Acme/Secret/Mine.md": "x\n"}, TWIN)
+    _at(world, monkeypatch)
+    free = command(capsys, "01-Projects/Acme/Plan.md")
+    hold(monkeypatch, "Diary.md", "Mine.md")
+    assert command(capsys, "01-Projects/Acme/Plan.md") == free == (0, "as acme: 1 note\n0 errors, 0 warnings\n", "")
+    hold(monkeypatch, "Diary.md", "Mine.md", "Acme.md", "Tips.md")
+    code, out, err = command(capsys)
+    assert (code, err) == (1, "") and out.splitlines()[:2] == [
+        "01-Projects/Acme/Acme.md: couldn't be read", "03-Resources/Acme/Tips.md: couldn't be read"]
+    assert out.count("couldn't be read") == 2 and "L13" not in out and "\nas acme: 5 notes\n" in out
+    assert command(capsys, "01-Projects/Acme/Acme.md") == (
+        1, "01-Projects/Acme/Acme.md: couldn't be read\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
 
 
 # --- the paths it is given ------------------------------------------------------------------
@@ -602,6 +693,15 @@ def test_a_path_that_is_not_the_accounts_gets_one_line_whatever_the_reason(linke
     for given, shown in ({path: path for path in paths} | ODD).items():
         assert command(capsys, given) == (
             0, f"{shown}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", ""), given
+
+
+def test_a_path_longer_than_any_file_has_is_answered_at_once(linked, capsys):
+    """Each folder on the way is compared with the vault, so the time grew
+    with the square of the length: 100 kB took a minute."""
+    for given in ("a/" * 25_000, "05-Self/" + "a/" * 25_000, f"{linked.vault}/01-Projects/Acme/{'x' * 5_000}/../Plan.md"):
+        told: list[object] = []
+        assert pace.seconds(lambda given=given, told=told: told.append(command(capsys, given))) < 1
+        assert told[0] == (0, f"{given}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
 
 
 def test_the_line_comes_first_in_the_order_given_and_changes_no_exit_code(linked, capsys):
@@ -681,8 +781,7 @@ def test_an_account_the_lock_does_not_hold_is_refused(new_world, monkeypatch, ca
 
 def test_an_account_lints_as_itself_and_this_machines_vault_only(new_world, monkeypatch, capsys):
     world = new_world("box", SEEN, WITH_TUNDRA)
-    other = new_world("other", SEEN, WITH_TUNDRA.replace(
-        "[accounts.acme]", f"[accounts.personal]\nconfig_dir = '{world.home / '.claude-acme'}'\n\n[accounts.acme]", 1))
+    other = calls_acme_personal(new_world, "other", world)
     _at(world, monkeypatch)
     own = command(capsys)
     assert own[1].count("as acme: ") == 1
@@ -703,6 +802,20 @@ def test_the_personal_account_names_the_account_and_the_vault(new_world, monkeyp
     assert command(capsys, "--scope", "acme", "--vault", str(world.root / "none")) == (2, "", f"Not a folder: {world.root / 'none'}\n")
 
 
+def calls_acme_personal(new_world, name: str, world: World) -> World:
+    """Another vault, for whose lock the folder that is `acme`'s here is the
+    personal account's: a config folder can be the one in a vault and the
+    other in the next."""
+    decoy = new_world(name, SEEN, WITH_TUNDRA.replace(
+        '[accounts.acme]\nconfig_dir = "~/.claude-acme"',
+        f"[accounts.personal]\nconfig_dir = '{world.home / '.claude-acme'}'\n\n[accounts.acme]\nconfig_dir = \"~/.claude-other\""))
+    with pytest.MonkeyPatch.context() as patch:
+        _at(world, patch)
+        assert access.current_account(decoy.vault) == access.PERSONAL_IDENTITY
+        assert access.current_account(world.vault).id == "acme"
+    return decoy
+
+
 def _names_a_vault_that_calls_it_personal(world: World, decoy: World) -> str:
     return f"vault_path = '{decoy.vault}'\n"
 
@@ -718,8 +831,7 @@ def _names_a_manifest_of_its_own(world: World, decoy: World) -> str:
     lambda world, decoy: f"vault_path = '{world.root / 'none'}'\nmemory_mirror = 'x'\n"])
 def test_a_config_in_the_working_folder_changes_nothing(new_world, monkeypatch, capsys, hostile):
     world = new_world("box", FAULTY, code=FAULTY_CODE)
-    decoy = new_world("decoy", SEEN, MANIFEST.replace(
-        "[accounts.acme]", f"[accounts.personal]\nconfig_dir = '{world.home / '.claude-acme'}'\n\n[accounts.acme]", 1))
+    decoy = calls_acme_personal(new_world, "decoy", world)
     text = hostile(world, decoy)
     for account, argv in (("acme", []), (None, ["--scope", "acme"])):
         _at(world, monkeypatch, account)
@@ -727,6 +839,46 @@ def test_a_config_in_the_working_folder_changes_nothing(new_world, monkeypatch, 
         (world.root / "shell/erudition.toml").write_text(text, encoding="utf-8")
         assert command(capsys, *argv) == without and "as acme: 9 notes" in without[1]
         (world.root / "shell/erudition.toml").unlink()
+
+
+@pytest.mark.parametrize("how", ["ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "the home's config"])
+def test_no_vault_that_calls_the_account_personal_opens_another(new_world, monkeypatch, capsys, how):
+    """`acme`'s shell names a vault where its folder is the personal one, and
+    lints the one where it is a work account's."""
+    world = new_world("box", FAULTY, code=FAULTY_CODE)
+    decoy = calls_acme_personal(new_world, "decoy", world)
+    _at(world, monkeypatch)
+    config = f"vault_path = '{decoy.vault}'\n"
+    if how == "ERUDITION_VAULT_PATH":
+        monkeypatch.setenv(how, str(decoy.vault))
+    elif how == "ERUDITION_CONFIG":
+        monkeypatch.setenv(how, str(_write(world.root / "decoy.toml", config)))
+    else:
+        _write(world.home / ".config/erudition/erudition.toml", config)
+    vault = str(world.vault)
+    refused = "Refused: the vault this would read knows this Claude account as acme, not as the personal one.\n"
+    for named in (["--vault", vault], [f"--vault={vault}"], ["--vault", str(decoy.vault), f"--vault={vault}"], ["--vau", vault]):
+        for scope in ([], ["--scope", "personal"], ["--scope", "acme"], ["--scope=personal"]):
+            assert command(capsys, *named, *scope, "05-Self") == (1, refused, ""), (named, scope)
+    own = command(capsys)
+    assert own[1].endswith(" warnings\n") and "\nas acme" not in own[1] and "dreaming" not in own[1]
+    assert command(capsys, "--vault", str(decoy.vault)) == own
+    if how == "the home's config":
+        (world.root / "shell/erudition.toml").write_text(f"vault_path = '{vault}'\n", encoding="utf-8")
+        for scope in ([], ["--scope", "personal"]):
+            assert command(capsys, *scope) == (1, refused, "")
+        assert "as acme: 7 notes" in command(capsys, "--scope", "acme")[1]
+
+
+@pytest.mark.parametrize("spoil", [_spoil, lambda world: (world.vault / access.LOCK_PATH).unlink()])
+def test_a_vault_without_a_lock_to_read_makes_nobody_personal(new_world, monkeypatch, capsys, spoil):
+    world = new_world("box", SEEN, TWIN)
+    decoy = calls_acme_personal(new_world, "decoy", world)
+    spoil(world)
+    _at(world, monkeypatch)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(decoy.vault))
+    assert command(capsys, "--vault", str(world.vault)) == (
+        1, "Refused: the vault this would read knows this Claude account as foreign, not as the personal one.\n", "")
 
 
 def test_on_a_machine_without_a_vault_the_working_folder_names_no_account(new_world, monkeypatch, capsys):
