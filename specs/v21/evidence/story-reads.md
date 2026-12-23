@@ -1,27 +1,30 @@
 # v21/04 story-reads: the numbers
 
-Measured 2026-12-23 on macOS. Before is `v21/02-changes` (04757fa), after is this ticket's branch. Only numbers left the transcripts.
+Measured 2026-12-23 and, after the first review's fixes, 2026-12-24, on macOS. Before is `v21/02-changes` (04757fa), "first" is this ticket's branch as it was first reviewed (a458b5e), "now" is the branch with the fixes. Only numbers left the transcripts.
 
 ## Real sessions (eval 5)
 
 Every session of this repo that one work account has on this machine: 57, not the 60 the ticket names. No subagents. Each was read by the old and by the new code. "A session" is the mean over the 57, and nothing is cut to the page's 300 events or 200 commands.
 
-| | Before | After |
-|---|---|---|
-| `.md` reads in Story, a session | 1.4 (median 0) | 12.9 (median 2) |
-| of them notes of the vault | 1.4 | 1.4 |
-| of them files outside it | 0 | 11.5 |
-| of them only searched | 0 | 5.1 |
-| different files, a session | 1.1 | 6.0 |
-| commands shown, a session | 61.1 (median 11, most 704) | 38.9 (median 8, most 503) |
-| routine commands behind the button, a session | 0 | 22.2 (median 4) |
+The sessions have grown since the first count, so the first three columns count what stood in them on 2026-12-23 at 14:28 UTC, and the last two what stands in them on 2026-12-24.
 
-- The targets were 7 or more reads and under 40 commands: both met, the second by little. The plan's own count was 95 commands a session. Today's sessions have 61, so the share that stays, 64%, says more than the 38.9.
-- What stays: tests and scripts (`python3`, `uv run`, `env …`), a file written by a redirect, commits and pushes, `gh`, `rm`. Six commands in all couldn't be read and are shown.
-- The after column is what the personal account sees. Of the 12.9 reads, 10.1 are of a vault note, a file in a folder the session was in, or one in the account's config folder: about what the work account sees itself. The lock wasn't read for this, so the exact number isn't known.
-- The names an account reads (3,481 commands): no word outside the lists.
+| A session | Before | First | Now | Before, 12-24 | Now, 12-24 |
+|---|---|---|---|---|---|
+| `.md` reads in Story | 1.4 | 12.9 | 11.7 | 1.4 (median 0) | 12.3 (median 2) |
+| of them only searched | 0 | 5.1 | 4.5 | 0 | 4.7 |
+| of them notes of the vault | | | | 1.4 | 1.4 |
+| of them files outside it | | | | 0 | 10.9 |
+| different files | | | | 1.1 | 5.9 |
+| commands shown | 61.1 | 38.9 | 38.6 | 63.9 (median 11, most 704) | 40.7 (median 8, most 503) |
+| routine commands behind the button | 0 | 22.2 | 22.5 | 0 | 23.2 (median 4) |
 
-### Routine commands read by hand
+- The targets were 7 or more reads and under 40 commands. Reads: met. Commands: met on the sessions the target was first held to (38.6), and missed by little on today's longer ones (40.7). The share that stays, 64%, says more than either: the plan's own count was 95 commands a session.
+- The fixes took a tenth of the reads away: those whose file may not have been there, whose errors the command hid, or whose folder it doesn't spell out.
+- What stays: tests and scripts (`python3`, `uv run`, `env …`), a file written by a redirect, commits and pushes, `gh`, `rm`. Three commands in all can't be read and are shown.
+- The numbers are what the personal account sees. Of today's 12.3 reads, 9.7 are of a vault note, a file in a folder the session was in, or one in the account's config folder: about what the work account sees itself. The lock wasn't read for this, so the exact number isn't known.
+- The names an account reads (3,645 commands): no word outside the lists.
+
+### Routine commands read by hand (first count)
 
 - 50 at random, of which one came up twice: none changed anything outside the folder it worked in. 47 only looked; one fetched, one switched the branch, one made a branch.
 - A random sample hardly meets the programs that write, so each `mkdir`, `cp`, `mv`, `git add`, `merge`, `checkout` and `worktree add` among the 1,284 was read too. The folders made and files copied lie in the repo, a worktree of it, the session's temp folder, or the other folder that session was working in. `git worktree add` makes its folder beside the repo, as the ticket's list allows. None deleted or overwrote work that could be told from the command.
@@ -30,9 +33,22 @@ Every session of this repo that one work account has on this machine: 57, not th
 
 Built in a test's temp folder: prompts, notes read, files read, and shell commands from the ticket's table, each reading one more `.md`. Nine rounds, old and new code in turns, each in a process of its own; processor time, medians.
 
-| | Calls | Before | After | |
+| | Calls | Before | Now | |
 |---|---|---|---|---|
-| Results as long as real ones | 1,089 | 0.512 s | 0.531 s | 1.04 times |
-| Short results, so more commands | 5,036 | 1.309 s | 1.371 s | 1.05 times |
+| Results as long as real ones | 1,089 | 0.391 s | 0.390 s | 1.00 times |
+| Short results, so more commands | 5,036 | 0.815 s | 0.736 s | 0.90 times |
 
-Making the Story's events of the record went from 10 to 26 ms, and from 51 to 135 ms with 5,036 calls: each file read is looked up once for where it lies. A thread that grows is read on from where the last look ended.
+Other work ran on the machine, so only the ratios count: in the first count they were 1.04 and 1.05.
+
+What only the Story asks (is the command routine, which files did it surely read) is worked out when a thread's Story is first asked for, and kept. So reading a transcript takes what it took, and a thread's first Story longer (the two built ones under "First" are from the first count):
+
+| | Before | First | Now |
+|---|---|---|---|
+| All 57 sessions read (248 MB) | 2.64 s | 2.67 s | 2.69 s |
+| The first Story of all 57, once they are read | 0.01 s | 0.02 s | 0.84 s |
+| The session with the most commands (704): read | 0.56 s | 0.57 s | 0.59 s |
+| Its first Story | 0.002 s | 0.002 s | 0.20 s |
+| The built 50 MB with 1,089 calls: first Story | 0.008 s | 0.026 s | 0.27 s |
+| The built 50 MB with 5,036 calls: first Story | 0.037 s | 0.135 s | 0.72 s |
+
+A second Story of the same thread asks only what came in since. To answer later, the server keeps the text of the commands and the results of those that name a file: 12 MB of those 248 MB, at most 3.5 MB for one session.
