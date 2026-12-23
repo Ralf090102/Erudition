@@ -305,7 +305,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 7 |
 | 26 | [move-and-back](v21/tickets/26-move-and-back/prd.md) | ready | 09 | 8 |
 | 10 | [update-button](v21/tickets/10-update-button/prd.md) | ready | 09, 15, 26 | 9 |
-| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready | 06 | 6 |
+| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready: built on `v21/11-dependencies`, passed its first review (56 broken variants, one not noticed; its test and three small fixes added); merged after 06, then its live check | 06 | 6 |
 | 12 | [release-22](v21/tickets/12-release-22/prd.md) | ready | 08, 09, 10, 11, 26 | 10 |
 | 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 6 |
 | 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |
