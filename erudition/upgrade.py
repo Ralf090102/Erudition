@@ -242,17 +242,16 @@ def replace_install(paths: ToolPaths, version: str, was: str, uv: str, shim: Pat
 def _alive(pid: int) -> bool:
     """Whether a process with this pid is running. A reused pid counts."""
     if sys.platform == "win32":
-        # platform: os.kill(pid, 0) on Windows terminates the process, so ask for its exit code instead.
+        # platform: os.kill(pid, 0) on Windows terminates the process, and its exit code is there before it let go of its files, so ask whether it has ended.
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        query_limited_information, still_active, access_denied = 0x1000, 259, 5
-        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        synchronize, ended, access_denied = 0x100000, 0, 5
+        handle = kernel32.OpenProcess(synchronize, False, pid)
         if not handle:
             return ctypes.get_last_error() == access_denied
         try:
-            code = ctypes.c_ulong()
-            return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == still_active
+            return kernel32.WaitForSingleObject(handle, 0) != ended
         finally:
             kernel32.CloseHandle(handle)
     try:
