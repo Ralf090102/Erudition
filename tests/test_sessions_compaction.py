@@ -269,6 +269,15 @@ def test_a_file_at_the_top_is_named_by_its_name_alone(tmp_path, read_before, sai
     assert sorted(path for path, *_ in lists(read(log.data(), tmp_path), vault)[0]) == sorted(unnamed)
 
 
+def test_a_session_that_starts_in_the_vault_has_its_folders_top_there(tmp_path):
+    log = Session()
+    log.reads("widget/README.md", 40)
+    log.reads("widget/docs/README.md", 40)
+    log.compacts()
+    log.sums_up("The README.")
+    assert paths(lists(read(log.data(), tmp_path), Path(CODE).parent)[0]) == ["widget/docs/README.md"]
+
+
 def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
     """Each of these names a file that no text came from, or one that nobody
     can tell the place of."""
@@ -362,14 +371,20 @@ def test_what_the_program_loads_isnt_gone_by_whatever_path_it_was_read(tmp_path)
 
 
 def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
+    """The one `..` takes back is the folder a link leads to."""
     vault, log = tmp_path / "my-notes", Session()
-    for path in (f"{CODE}/a.md", "Beds.md"):
+    ui_world.write(tmp_path, "far/deep/x.md", "x")
+    ui_world.write(tmp_path, "far/a.md", "x")
+    ui_world.write(tmp_path, "near/a.md", "x")
+    ui_world.link(tmp_path / "near/to-deep", tmp_path / "far/deep")
+    for path in (f"{CODE}/a.md", "Beds.md", str(tmp_path / "near/a.md"), str(tmp_path / "far/a.md")):
         log.reads(path, 40)
     log.compacts()
     log.sums_up("Nothing is named.")
-    for path in (f"{CODE}/docs/../a.md", "docs/../Beds.md"):
+    for path in (f"{CODE}/docs/../a.md", "docs/../Beds.md", f"{tmp_path / 'near/to-deep'}/../a.md"):
         log.reads(path, 40)
-    assert [(path, again) for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]] == [(f"{CODE}/a.md", True), ("Beds.md", True)]
+    assert {path: again for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]} == {
+        f"{CODE}/a.md": True, "Beds.md": True, str(tmp_path / "near/a.md"): False, str(tmp_path / "far/a.md"): True}
 
 
 def test_the_largest_200_not_named_are_told(tmp_path):

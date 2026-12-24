@@ -635,7 +635,7 @@ def _not_named(held: tuple[Held, ...], files: Files) -> list[tuple[File, list[in
     not know of is out before anything is compared or cut, so that nothing
     missing tells of it."""
     told = [(one, file) for one in held if (file := files.which(one.path))]
-    alike = collections.Counter(one.name for one, _ in told if one.came)
+    alike = collections.Counter(one.name for one, _ in told)
     lies_in: dict[tuple[str, str], str] = {}
     for one, file in told:
         if alike[one.name] > 1 and one.surely:
