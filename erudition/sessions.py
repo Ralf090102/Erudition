@@ -20,7 +20,6 @@ import html
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -30,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from erudition import access, commands, inputs, shellfiles, summarise
+from erudition import access, commands, inputs, programs, shellfiles, summarise
 from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
@@ -1520,7 +1519,7 @@ class ClaudeCode(Provider):
     def split(self, record: Record, config_dir: Path | None, timeout: float) -> Split | None:
         """Claude Code's own `/context` on a copy of the session that is
         never saved. It asks no model, so it costs nothing."""
-        claude = shutil.which("claude")
+        claude = programs.find("claude")
         if claude is None or not record.cwd or not self._is_session_id(record.session):
             return None
         argv = [claude, "-p", "--resume", record.session, *self._CONTEXT]

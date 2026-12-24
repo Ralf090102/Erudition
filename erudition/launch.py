@@ -35,15 +35,16 @@ def _trim(log: Path) -> None:
 
 def digest_command(*args: str) -> list[str]:
     """`python -m erudition digest ...` with this interpreter: the same
-    install the hook runs from, whatever is on PATH."""
-    return [sys.executable, "-m", "erudition", "digest", *args]
+    install the hook runs from, whatever is on PATH. `-P`, because the hook
+    runs in a repo, whose own `erudition` folder must not be the one that is
+    imported."""
+    return [sys.executable, "-P", "-m", "erudition", "digest", *args]
 
 
 def launch_server(vault: Path) -> None:
-    """Start the page's server. It prints no link. `-P` and the vault as its
-    folder: the hook runs in a repo, whose own `erudition` folder must not be
-    the one that is imported, and a worktree the server sits in could not be
-    removed on Windows."""
+    """Start the page's server. It prints no link. `-P` as for the digest, and
+    the vault as its folder: a worktree the server sits in could not be removed
+    on Windows."""
     argv = [sys.executable, "-P", "-m", "erudition", "ui", "--background"]
     launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
 

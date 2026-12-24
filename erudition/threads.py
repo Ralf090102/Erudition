@@ -21,14 +21,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from erudition import access, dailynote, denyrules, git_utils, logline, summarise
+from erudition import access, dailynote, denyrules, git_utils, logline, programs, summarise
 from erudition.access import AccountView
 from erudition.manifest import host_key
 
@@ -364,7 +363,7 @@ def show(thread_id: str) -> Thread | None:
     """A thread's project, provider instance and who started it, as T3 Code's
     own command gives them; None when it can't."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
-    command = os.environ.get("T3CODE_CLI_PATH") or shutil.which("t3")
+    command = programs.find(os.environ.get("T3CODE_CLI_PATH") or "t3")
     if not command or not _THREAD_ID.fullmatch(thread_id):
         return None
     try:

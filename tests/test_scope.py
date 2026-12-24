@@ -110,6 +110,13 @@ def test_projects_drops_a_name_a_note_outside_the_scope_shares(tmp_path, tundra)
     assert tundra.projects() == ["Tundra"]
 
 
+def test_projects_drops_a_shared_name_whatever_its_unicode_form(tmp_path, tundra):
+    note(tmp_path, "01-Projects/Tundra/Caf\u00e9/Caf\u00e9.md")
+    note(tmp_path, "01-Projects/Cafe\u0301/Cafe\u0301.md")
+
+    assert tundra.projects() == []
+
+
 def test_projects_is_read_fresh_each_call(tmp_path, tundra):
     assert tundra.projects() == []
     note(tmp_path, "01-Projects/Tundra/Tundra.md")

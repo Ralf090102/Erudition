@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import ui_world
 from repo_world import HOST, REPOS, build, clone, git, with_grant
 
 from erudition import access, denyrules, doctor, hook_account, hooks
@@ -361,7 +362,7 @@ def test_every_other_accounts_conversations_are_denied_and_never_its_own(world, 
 
 
 def test_a_config_folder_shared_by_two_accounts_gets_no_rule(world):
-    (world.home / "alias").symlink_to(world.work_config, target_is_directory=True)
+    ui_world.link(world.home / "alias", world.work_config)
     _with_acme(world, "~/alias")
     rules = denyrules.deny_rules(load_lock(world.vault), "tundra", world.vault, HOST)
     assert rules[-len(_outside(world)):] == _outside(world) and not [r for r in rules if "alias" in r]
