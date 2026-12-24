@@ -1213,6 +1213,30 @@ def check_many_zones_stay_readable(site: Callable[..., Site], shots: Path) -> No
     assert gained.locator("li").count() == 31
 
 
+def check_many_linked_files_are_counted(site: Callable[..., Site], shots: Path) -> None:
+    """Twenty of thirty linked files are drawn, the rest a click away, and
+    one that was ticked is applied though it wasn't among the first."""
+    def linking(vault: Path) -> None:
+        granting(vault)
+        ui_world.write(vault, "01-Projects/Tools/Tools.md", "# Tools\n\n" + "".join(f"[[Idea {n:02}]]\n" for n in range(30)))
+        for n in range(30):
+            ui_world.write(vault, f"Ideas/Idea {n:02}.md", f"# Idea {n}\n")
+
+    s = site(linking)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    plan = access_part(page, "What changes")
+    assert plan.get_by_role("checkbox").count() == 20 and plan.get_by_text("Linked from what becomes readable, and closed, 30").count() == 1
+    plan.get_by_role("button", name="Show all (30)").click()
+    assert plan.get_by_role("checkbox").count() == 30
+    plan.get_by_label("Add Ideas/Idea 27.md to shared/tools").check()
+    seen_at_every_width(page, shots, "many-offers")
+    apply_it(page)
+    zone = load_manifest(s.vault).access.zones["shared/tools"]  # type: ignore[union-attr]
+    assert zone.notes == ("01-Projects/Tools", "Ideas/Idea 27.md"), zone.notes
+
+
 def check_a_plan_that_opens_nothing_says_so(site: Callable[..., Site], shots: Path) -> None:
     """A zone whose folder isn't there yet: granted, and nothing opens."""
     def empty(vault: Path) -> None:

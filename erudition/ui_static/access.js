@@ -190,7 +190,9 @@ function lookPart() {
    could join. What opens is never folded away. */
 function planPart() {
   const {plan} = A, key = word => `${word} ${plan.plan}`;
-  const listed = (name, list, word) => list.length ? h("div", {class: "counted"}, h("h4", {}, list.length > NAMES ? `${name}, ${list.length}` : name), lines(key(word), list)) : null;
+  const headed = (name, list) => h("h4", {}, list.length > NAMES ? `${name}, ${list.length}` : name);
+  const listed = (name, list, word) => list.length ? h("div", {class: "counted"}, headed(name, list), lines(key(word), list)) : null;
+  const [offers, more] = limited(key("offers"), plan.offers, NAMES, offer => A.taken.has(offer.number));
   const all = (list, word, says, names) => list.map((one, at) => counted(one, key(`${word} ${at}`), says, names));
   if (plan.nothing) return part("What changes", "access plan", h("p", {}, "Nothing: access is this way already."), h("div", {class: "acts"}, btn("Close", notNow, "access not now")));
   return part("What changes", "access plan",
@@ -203,8 +205,8 @@ function planPart() {
     all(plan.losses, "losses"),
     plan.gains.length || plan.opens.length || plan.found.length ? null : h("p", {}, "It opens nothing that is closed now."),
     plan.closed.length ? h("div", {class: "counted"}, lines(key("closed"), plan.closed, "small muted")) : null,
-    plan.offers.length ? h("div", {class: "offers"}, h("h4", {}, "Linked from what becomes readable, and closed"),
-      muted("Tick what is to be opened too. What isn't ticked stays closed."), plan.offers.map(offer => offered(offer, key))) : null,
+    offers.length ? h("div", {class: "offers"}, headed("Linked from what becomes readable, and closed", plan.offers),
+      muted("Tick what is to be opened too. What isn't ticked stays closed."), offers.map(offer => offered(offer, key)), more) : null,
     all(plan.others, "others", "small muted"),
     h("div", {class: "acts"}, btn(A.sending === "apply" ? "Applying…" : "Apply", apply, "access apply", "main"),
       A.sending ? null : btn("Not now", notNow, "access not now")));
