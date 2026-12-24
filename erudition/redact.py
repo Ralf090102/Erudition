@@ -134,11 +134,15 @@ _NAMES_BEGIN_SO_TOO = {"openai-key": re.compile(r"\bsk-(?=[\w-]{0,200}\d)(?=[\w-
 _TOKENS = [(name, _PREFIXES[name], _NAMES_BEGIN_SO_TOO.get(name, pattern)) for name, pattern, _ in (*_RULES, _LAST_RULE) if name in _PREFIXES]
 
 
+_STANDS_FOR_ONE = re.compile(r"([xX0])\1{11}|EXAMPLE\b")
+
+
 def token_in(line: str) -> str | None:
     """The rule of the first token in `line` that its own prefix gives away,
-    else None: a name, an address or a random text alone is none."""
-    return next((name for name, prefixes, pattern in _TOKENS
-                 if any(prefix in line for prefix in prefixes) and pattern.search(line)), None)
+    else None: a name, an address or a random text alone is none, nor is what
+    a manual writes for a token (`ghp_xxxxxxxxxxxx…`, `AKIA…EXAMPLE`)."""
+    return next((name for name, prefixes, pattern in _TOKENS if any(prefix in line for prefix in prefixes)
+                 and any(not _STANDS_FOR_ONE.search(found[0]) for found in pattern.finditer(line))), None)
 
 
 def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:

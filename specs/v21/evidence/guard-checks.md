@@ -10,7 +10,7 @@ Measured 2026-12-24 on a Mac. "Base" is `v21/30-powershell-guard-b` at d900d86, 
 
 ## A token in a commit (evals 1 to 3)
 
-- `tests/test_guard_tokens.py`, 96 tests in real repos under a temp folder. 73 tests failed before the rule was written.
+- `tests/test_guard_tokens.py`, 96 tests in real repos under a temp folder. 73 tests failed before the rule was written. The first review broke the rule in 21 ways, of which 10 passed the tests; 10 more tests now hold the marker's place, the second, GitHub's newer form, links, binary files, git's variables and a key to sign with. `--ignore-submodules` and `GIT_OPTIONAL_LOCKS` are precautions that no test holds, like the two options below.
 - What the last commits would have been told, line by line:
 
 | Repo | Commits | Lines added | Refused |
@@ -56,6 +56,8 @@ With a load of about 20 from other work, `git commit` took 31 to 49 ms more, and
 
 ## The vault from above (eval 6)
 
+**Changed after the first review.** The rule took every program it didn't know for one that reads folders, so it refused `curl http://localhost/`, `docker exec app ls /`, `ssh host df -h /`, `chmod 700 ~` and loops that only list. Now only programs known to take in a whole folder are judged by the folder they are given (`_OPENS_FOLDERS`), a container by what is mounted or copied into it, `npx` and `python -m` by what they start, and a loop by what its body does with each word. A glob that reaches into the vault is refused as before for every program that isn't a listing. 74 more rows hold this; the numbers below are the first version's. Of 39,450 real commands (the folders of old sessions taken as there), the first version refused 4 and this one **none**; every other answer to them is the same.
+
 - `tests/test_guard_above.py`: 28's whole table, asked of the folder above the vault, of the home folder and of `/`. 385 of 555 tests failed before.
 - Of the same 31,995 real commands, 3 are newly refused, and they have one honest shape: a script of the session's own that is given `$HOME` as a word (three runs of one script). That is fewer than the handful that goes to the user.
 - The first version refused 37. Most were false, and each cure has a row: a pattern that begins with a dot, a fragment of a regular expression, `${x// /}`, `paste -sd~`.
@@ -66,4 +68,4 @@ With a load of about 20 from other work, `git commit` took 31 to 49 ms more, and
 
 ## Size
 
-`erudition/` against its base: 459 lines in, 34 out, 425 net; 429 net after its reviews. The brief said 350. The coordinator allowed 400 for the cases it wanted kept (pathspecs that exclude, repos of SHA-256, the command's own text), and 425 for reading Python code with `ast`, since 10 honest commands refused would have been too many. Tests: 837 net.
+`erudition/` against its base: 459 lines in, 34 out, 425 net; 484 net after its two reviews, most of it the loops and the containers. The brief said 350. The coordinator allowed 400 for the cases it wanted kept (pathspecs that exclude, repos of SHA-256, the command's own text), and 425 for reading Python code with `ast`, since 10 honest commands refused would have been too many. Tests: 837 net.

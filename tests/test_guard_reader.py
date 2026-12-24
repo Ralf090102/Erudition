@@ -219,7 +219,8 @@ UNREAD = [
 def test_code_that_cant_be_read_is_refused_when_it_names_what_a_rule_is_about(world, capsys, command):
     code, err = _judged(world, capsys, command, cwd=world.home)
     assert code == 2, err
-    assert _judged(world, capsys, command, world.personal_transcript, world.home) == (0, "")
+    code, err = _judged(world, capsys, command, world.personal_transcript, world.home)
+    assert code == 0 and err in ("", "erudition hook git-guard: the commit isn't searched for tokens (can't tell in which repo it is)\n"), err
 
 
 def test_the_refusal_says_why_and_what_to_do(world, capsys):
