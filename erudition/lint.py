@@ -791,7 +791,7 @@ def _duplicate_names(seen: Seen) -> list[Finding]:
     by_name: dict[str, list[str]] = {}
     for rel in seen.scan.files:
         name = rel.rsplit("/", 1)[-1].lower()
-        if name.endswith(".md") and name != "readme.md" and is_linted(rel, seen.interface):
+        if rel.endswith(".md") and name != "readme.md" and is_linted(rel, seen.interface):
             by_name.setdefault(name, []).append(rel)
     return [
         Finding("error", rel, "L6", f"shares its name with {', '.join(p for p in paths if p != rel)}")

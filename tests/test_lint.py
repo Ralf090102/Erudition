@@ -1032,13 +1032,36 @@ def test_a_finding_that_a_held_note_decides_is_told_once(vault, monkeypatch, rul
     assert (told(True), told(False, changes=False), is_kept()) == (0, 0, True), "the first run tells nothing"
 
 
+def test_a_finding_goes_with_the_folder_that_is_no_longer_watched(vault, monkeypatch):
+    """Also of a held note: an account whose grant was taken back keeps
+    nothing of what was in it."""
+    for rel in ("00-Free/Held.md", "02-Areas/Too.md"):
+        _write(vault, rel, "[[Nowhere]]\n")
+    stop_check(vault, _interface(vault), only=("00-Free", "02-Areas"))
+    hold(monkeypatch, "Held.md", "Too.md")
+    stop_check(vault, _interface(vault), only=("00-Free",))
+    state = lint.read_state(vault)
+    assert state is not None and [f["path"] for f in state["findings"]] == ["00-Free/Held.md"] and [*state["mtimes"]] == ["00-Free/Held.md"]
+
+
 def test_names_that_a_held_note_shares_are_told_as_when_it_is_read(vault, capsys, monkeypatch):
     """Its name is known without a look into it, also in the order of three."""
     for folder in ("00-Free", "02-Areas/more"):
         _write(vault, f"{folder}/Alpha.md", "x\n")
-    free = [line for line in _command(vault, capsys)[1] if ": L6 " in line]
-    hold(monkeypatch, "Alpha.md")
-    assert len(free) == 3 and [line for line in _command(vault, capsys)[1] if ": L6 " in line] == free
+
+    def told() -> list[str]:
+        return [line for line in _command(vault, capsys)[1] if ": L6 " in line]
+
+    free = told()
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md")
+        assert len(free) == 3 and told() == free
+    if sys.platform != "win32":
+        (vault / "00-Free").chmod(0o444)
+        try:
+            assert told() == free, "nor a look at its time"
+        finally:
+            (vault / "00-Free").chmod(0o755)
 
 
 @pytest.mark.parametrize("name, value, is_told", [
