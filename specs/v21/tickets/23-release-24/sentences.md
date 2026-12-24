@@ -26,8 +26,13 @@ What each builder of this release proposes. The release's ticket puts them in, i
 
 **README, git-guard:**
 
-> git-guard also judges Claude Code's `PowerShell` tool. After upgrading, run `erudition bootstrap` once per account; `doctor` says when it is missing. It doesn't follow `-WorkingDirectory`, `-EncodedCommand` or syntax only `cmd` reads: such a command is refused for a work account and runs with a line of warning for the personal one.
+> git-guard also judges Claude Code's `PowerShell` tool. After upgrading, run `erudition bootstrap` once per account; `doctor` says when it is missing. What a command hands on is read too: the code given to `cmd /c`, `powershell`, `Invoke-Expression`, `Start-Process`, `git rebase --exec`, `git submodule foreach` and `npx concurrently`. It doesn't follow `-WorkingDirectory`, `-EncodedCommand`, or in `cmd` a variable, a bracket, `if` or `for`. A command that uses one of these and names what a rule is about is refused for a work account; for the personal one it runs with a warning, unless the part that can be read loses work.
+
+**README, where it says that the personal account goes ahead with a line on stderr (git-guard and the review policy):**
+
+> … goes ahead with a warning, which Claude Code shows you in the session and doesn't give to the model.
 
 **CLAUDE.md:**
 
-> - `psread.py` reads PowerShell for the guard and the Story. A rule takes the reader it is given (`guard.reader_of`), never `shellread` by name. After changing it, compare it with PowerShell's own parser.
+> - `psread.py` reads PowerShell for the guard and the Story. A rule takes the reader it is given (`guard.reader_of`), never `shellread` by name, and `psread` is imported only for a PowerShell command, since each import is paid on every Bash call. After changing it, compare it with PowerShell's own parser, and what it gives `cmd` or a program with what `cmd` echoes.
+> - A hook that lets a call through reaches the person only by `{"systemMessage": …}` on stdout: Claude Code shows a hook's stderr when it exits with something other than 0.
