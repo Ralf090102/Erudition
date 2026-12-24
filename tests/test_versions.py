@@ -959,7 +959,9 @@ def as_on_windows(session):
             raise PermissionError(13, "The process cannot access the file")
 
     os.replace = lambda path, to: (refused(session != "none" and str(to) == said["program"]), replace(path, to))[1]
-    os.rename = lambda path, to: (refused(session.startswith("reads it") and str(path) == said["program"]), rename(path, to))[1]
+    os.rename = lambda path, to: (refused(str(path) == said["program"] if session.startswith("reads it") else
+                                          str(to) == said["program"] and str(path).endswith(".new") and "keeps the launcher out" in session),
+                                  rename(path, to))[1]
     if session == "reads it, and the bridge is damaged":
         launcher.bridge = lambda home: b"raise RuntimeError(9)\\n"
     whole = versions._on_the_disk
@@ -2247,6 +2249,25 @@ def test_where_uvs_program_cannot_be_replaced_again_nothing_is_called_installed(
 
 
 @pytest.mark.timeout(300)
+def test_an_upgrade_during_which_uv_puts_its_program_back_keeps_the_version_that_was_in_use(unmoved, capsys, monkeypatch):
+    assert unmoved.upgrade(capsys)[0] == 0
+    unmoved.release(ABOVE)
+
+    def meanwhile(step: str) -> None:
+        if step == "checked":
+            unmoved.uv_installs(OLD, "--force")
+            why.append(refuses_to_write(broken, unmoved.program.name))
+
+    why: list[str] = []
+    with pytest.MonkeyPatch.context() as broken:
+        code, out = unmoved.upgrade(capsys, "--to", ABOVE, step=meanwhile)
+    assert (code, out[1:]) == (1, [f"❌ upgrade: {ABOVE} wasn't installed: it couldn't be installed (couldn't write the launcher {unmoved.program} "
+                                   f"({why[0]})); {NEW} is still in use"])
+    assert unmoved.current() == f"{NEW}\n".encode() and (unmoved.told()["result"], unmoved.told()["from"]) == ("failed", NEW)
+    assert unmoved.upgrade(capsys)[0] == 0 and unmoved.says() == f"erudition {NEW}"
+
+
+@pytest.mark.timeout(300)
 def test_a_program_that_is_gone_from_the_path_is_written_again(unmoved, capsys):
     assert unmoved.upgrade(capsys)[0] == 0
     unmoved.program.unlink()
@@ -2501,6 +2522,16 @@ def test_a_bridge_that_fails_leaves_uvs_install_as_it_was(unmoved, session, writ
     assert (code, out[-1]) == (1, f"❌ upgrade: {NEW} wasn't installed: it couldn't be installed ({why}); uv's {OLD} is still in use")
     assert unmoved.says() == f"erudition {OLD}" and without_compiled(_tree(unmoved.tool)) == before and not (unmoved.home / "current").exists()
     assert ran(unmoved, None, session="none")[0] == 0 and unmoved.says() == f"erudition {NEW}"
+
+
+@posix_only
+@pytest.mark.timeout(300)
+def test_uvs_program_that_made_room_for_nothing_has_its_name_back(unmoved):
+    """As when a virus scanner looks through the launcher that was just written."""
+    program = os.readlink(unmoved.program)
+    code, out, _ = ran(unmoved, None, session="runs, and something keeps the launcher out")
+    assert (code, out[-1], unmoved.says()) == (0, bridge_line(unmoved, NEW), f"erudition {NEW}"), out
+    assert os.listdir(unmoved.bin) == [unmoved.program.name] and os.readlink(unmoved.program) == program
 
 
 def test_no_text_names_the_command_that_deletes_the_launcher():
