@@ -16,7 +16,7 @@ import pytest
 from repo_world import build, git, guard, with_grant
 from test_access_runs import clock, refused
 
-from erudition import bootstrap, denyrules, doctor, hook_account, hooks, review
+from erudition import bootstrap, denyrules, doctor, hook_account, hook_guard, hooks, review
 
 WHO = ["tundra", "personal"]
 
@@ -256,7 +256,8 @@ def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_accoun
 
 def _unreadable(world, monkeypatch, why: str) -> None:
     if why == "held":
-        refused(monkeypatch, world.manifest, 1000)
+        monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)  # as on Windows, and longer than the guard has
+        refused(monkeypatch, world.manifest, 10_000)
     elif why == "not toml":
         world.manifest.write_text("[not toml", encoding="utf-8")
     else:
@@ -318,13 +319,13 @@ def test_a_manifest_held_for_a_moment_gives_the_ordinary_answer(world, capsys, m
 @pytest.mark.parametrize(("who", "name", "command"), [
     ("tundra", "Playground", "git push origin feature"), ("personal", "Kestrel", "gh pr merge 5")])
 def test_a_command_of_many_parts_waits_once_for_a_manifest_that_stays_held(world, capsys, monkeypatch, who, name, command):
-    """Claude Code gives a hook a minute, and runs the command after that."""
+    """And no longer than the guard, which refuses what it can't judge in three seconds, can spare."""
     _commit(world.code / name, "feature")
     monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
     now = clock(monkeypatch)
     refused(monkeypatch, world.manifest, 100_000)
     assert guard(capsys, " && ".join([command] * 12), world.code / name, _as(world, who))[0] == 0
-    assert 1005 <= now[0] < 1006
+    assert 1000 + hook_guard.HELD <= now[0] < 1001 + hook_guard.HELD
 
 
 def test_without_a_lock_the_work_account_counts_review_as_required(world, capsys, monkeypatch):

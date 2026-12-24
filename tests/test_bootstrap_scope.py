@@ -235,7 +235,8 @@ def test_the_whole_vaults_rule_stays_in_either_spelling_until_the_deny_step(setu
     """An older release wrote the signs in a vault's name as they are. The
     deny step drops that rule, once the new one is there."""
     vault = setup["vault"].parent / "my [notes]"
-    plain, spelled = "/" + vault.as_posix(), bootstrap.vault_rule(vault)
+    spelled = bootstrap.vault_rule(vault)
+    plain = spelled.replace("[[]", "[")
     assert plain != spelled
     whole = [f"{tool}({path}/**)" for path in (plain, spelled) for tool in ("Read", "Edit")]
     parts = [f"Read({path}/02-Areas/**)" for path in (plain, spelled)]

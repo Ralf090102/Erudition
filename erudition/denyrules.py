@@ -13,9 +13,9 @@ tool. Outside the vault and the repos it is denied every other account's
 saved conversations, T3 Code's database, logs, backups and page captures,
 T3 Code's worktrees of repos it can't read, and the personal account's copy
 of the vault's memories (v14/05); its own config folder never gets a rule.
-A repo or a config folder that is reached by a link, a junction or a short
-name of Windows' is denied where that leads as well as it is written
-(v21/19); see `_Worktrees.where` for a link that any account can make.
+What is reached by a link, a junction or a short name of Windows' is denied
+where that leads as well as it is written (v21/19); see
+`_Worktrees.keeps_open` for a link that any account can make.
 Claude Code applies a changed deny list to a session that is already
 running (v6/06 spike).
 
@@ -56,7 +56,9 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
@@ -73,10 +75,11 @@ _Read = TypeVar("_Read")
 HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
 RULES_VERSION = 5
-_OVERTAKEN_AT_MOST = 5
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
-3: other accounts' conversations and T3 Code's records (0.14.0). 4: repos and
-config folders also where links lead to them (0.22.0)."""
+3: other accounts' conversations and T3 Code's records (0.14.0). 4 and 5:
+all of them also where links lead to them, spelled as ranges (0.23.0)."""
+
+_OVERTAKEN_AT_MOST = 5
 
 CONVERSATIONS = ("projects/**", "history.jsonl", "file-history/**", "plans/**", "tasks/**", "todos/**",
                  "paste-cache/**", "image-cache/**", "debug/**")
@@ -111,15 +114,26 @@ class DenyRulesError(RuntimeError):
 
 
 _given_up: dict[Path, float] = {}
+_AT_MOST: ContextVar[float] = ContextVar("at most", default=math.inf)
+
+
+@contextmanager
+def waiting_at_most(seconds: float) -> Iterator[None]:
+    """For a caller that has to answer in time: no file is waited for longer."""
+    token = _AT_MOST.set(seconds)
+    try:
+        yield
+    finally:
+        _AT_MOST.reset(token)
 
 
 def when_free(read: Callable[[], _Read], path: Path) -> _Read:
     """`read()` of `path`, again for a moment while another program holds it.
     Right after a wait in vain it is tried once: the guard asks anew for each
-    push of a command, and has to answer in time."""
+    push of a command."""
     waited = time.monotonic() - _given_up.get(path, -math.inf) <= HELD_SECONDS
     try:
-        return dailynote._retrying(read, path, 0 if waited else HELD_SECONDS)
+        return dailynote._retrying(read, path, 0 if waited else min(HELD_SECONDS, _AT_MOST.get()))
     except PermissionError:
         if not waited:
             _given_up[path] = time.monotonic()
@@ -288,7 +302,7 @@ class HintsUnread(DenyRulesError):
     """The live hints can't all be read; `known` is what can, and `hides_repos`
     whether the rest may say of a repo that it is personal."""
 
-    def __init__(self, known: Hints, hides_repos: bool, why: Exception) -> None:
+    def __init__(self, known: Hints, hides_repos: bool, why: Exception | str) -> None:
         super().__init__(f"can't read which repos the live manifest calls personal: {why}")
         self.known = known
         self.hides_repos = hides_repos
@@ -356,8 +370,22 @@ def live_hints(vault: Path, approved: Collection[str] | None = None) -> Hints:
         hides_repos = bool(manifest.automation.projects)
         interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / (manifest.notes_interface or ""))
     except Exception as exc:  # noqa: BLE001
-        raise HintsUnread(known, hides_repos, exc) from exc
+        raise HintsUnread(known, hides_repos, not_utf8(vault, exc) if isinstance(exc, UnicodeError) else exc) from exc
     return known[0], interface.folders.projects.strip("/") if interface else known[1]
+
+
+def not_utf8(vault: Path, exc: UnicodeError) -> str:
+    """`exc` doesn't say which file it is about. PowerShell 5 and older
+    editors on Windows save in UTF-16 or in the machine's code page."""
+    named = []
+    for path in sorted((vault / access.LOCK_PATH).parent.glob("*.toml")):
+        try:
+            path.read_bytes().decode()
+        except UnicodeDecodeError:
+            named.append(path.relative_to(vault).as_posix())
+        except OSError:
+            continue
+    return f"{' and '.join(named) or 'A file of the vault'} isn't UTF-8 text ({exc}). Save it as UTF-8."
 
 
 def _repo_hints(vault: Path, table: AccessTable) -> _Live:
@@ -511,9 +539,21 @@ def _personal_memory_dir(vault: Path) -> Path | None:
         return None
 
 
-def _conversation_rules(table: AccessTable, account_id: str, host: str | None, seen: Seen) -> list[str]:
+def _saved_rules(judge: _Worktrees, folder: Path, entries: Iterable[str]) -> list[str]:
+    """On what a program saves in `folder`, and where links in there lead."""
+    rules: list[str] = []
+    for entry in entries:
+        inner, _, names = entry.rpartition("/")
+        rules += path_rules(folder, entry)
+        if inner:
+            rules += [rule for place in judge.leads_elsewhere(folder / inner) for rule in path_rules(place, names)]
+    return rules
+
+
+def _conversation_rules(judge: _Worktrees, seen: Seen) -> list[str]:
     """In every other account's config folder, and in those `seen` that one of
     them had before, as long as they exist."""
+    table, account_id, host = judge.table, judge.account_id, judge.host
     own = access.account_config_dir(table, account_id, host)
     others = [folder for other in sorted(table.accounts)
               if other != account_id and (folder := access.account_config_dir(table, other, host)) is not None]
@@ -524,8 +564,7 @@ def _conversation_rules(table: AccessTable, account_id: str, host: str | None, s
             continue
         real = _real(folder)
         for place in (folder,) if own is not None and access.inside(real, own) else (folder, real):
-            for entry in CONVERSATIONS:
-                rules += path_rules(place, entry)
+            rules += _saved_rules(judge, place, CONVERSATIONS)
     return rules
 
 
@@ -551,19 +590,32 @@ class _Worktrees:
         """One rule for a repo's folder when all its checkouts are judged
         alike, so a new thread's checkout changes nothing; else one each. A
         checkout that can't be asked about is denied, as is the whole folder
-        when that is what can't be, and all of `worktrees`."""
+        when that is what can't be, and all of `worktrees`. A checkout that a
+        link in that folder leads to has a rule there."""
         found: list[str] = []
         try:
             groups = _checkouts(t3_home)
         except (DenyRulesError, OSError):
-            return path_rules(t3_home / "worktrees")
+            return self._at_both_places(t3_home / "worktrees", ("Read", "Edit"))
         for group, checkouts in groups.items():
             denied = {folder: self._denied(folder) for folder in checkouts}
             if len(set(denied.values())) == 1:
-                denied = {group: next(iter(denied.values()))}
+                there = _real(group)
+                denied = {group: next(iter(denied.values())),
+                          **{folder: tools for folder, tools in denied.items() if not _holds(there, _real(folder))}}
             for folder, tools in denied.items():
-                found += [rule for rule in path_rules(folder) if rule.startswith(tools)]
+                found += self._at_both_places(folder, tools)
         return found
+
+    def _at_both_places(self, folder: Path, tools: tuple[str, ...]) -> list[str]:
+        places = (folder, *self.leads_elsewhere(folder)) if tools else ()
+        return [rule for place in places for rule in path_rules(place) if rule.startswith(tools)]
+
+    def leads_elsewhere(self, folder: Path) -> list[Path]:
+        """Where links lead from a folder of a program's that is denied, to be
+        denied too; nowhere when that would close an account's own."""
+        real = _real(folder)
+        return [] if real == folder or self.keeps_open(real) or self._granted(real) else [real]
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
         try:
@@ -609,11 +661,11 @@ class _Worktrees:
         account can have made such a link, so its repo is denied only as far
         as it is by itself: a zone that claims it, by the name or origin it
         has there or as part of another repo, goes before the link. And never
-        when that would close what is an account's own: `_keeps_open`."""
+        when that would close what is an account's own: `keeps_open`."""
         found: list[str] = []
         for (folder, origin), real in self._links.items():
             tools = _denied_tools(self.table, self.account_id, self.zone(folder, origin))
-            if tools and not self._keeps_open(real):
+            if tools and not self.keeps_open(real):
                 by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL)
                 found += [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
         return found
@@ -628,7 +680,12 @@ class _Worktrees:
             return self.zone(*top)
         return access.repo_zone(self.table, place / place.name, origin, place)
 
-    def _keeps_open(self, real: Path) -> bool:
+    def _granted(self, place: Path) -> bool:
+        """Whether the account may read the repo at `place`, by what is there."""
+        zone = self._zone_there(place, origin_of(place))
+        return zone not in (None, PERSONAL) and self.table.accounts[self.account_id].allows(zone, "read")
+
+    def keeps_open(self, real: Path) -> bool:
         """Whether a link to the repo at `real` closes nothing there: it holds
         the projects folder, the home folder or an account's config folder,
         or is in the account's own; it is T3 Code's home or in it; or it holds
@@ -644,11 +701,10 @@ class _Worktrees:
             return True
         if _holds(_real(Path.home()) / _default_t3_home().name, real):
             return True
-        account, places = self.table.accounts[self.account_id], {*self._links.values(), *self._t3_checkouts}
+        places = {*self._links.values(), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
             places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
-        zones = (self._zone_there(place, origin_of(place)) for place in places if place != real and _holds(real, place))
-        return any(zone not in (None, PERSONAL) and account.allows(zone, "read") for zone in zones)
+        return any(self._granted(place) for place in places if place != real and _holds(real, place))
 
     @functools.cached_property
     def _t3_checkouts(self) -> set[Path]:
@@ -700,11 +756,9 @@ def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | 
     folder that nobody has any more."""
     homes = (_default_t3_home(), *map(Path, seen.t3_homes))
     judge = _Worktrees(table, account_id, vault, host, repos, live, homes)
-    rules = judge.linked() + _conversation_rules(table, account_id, host, seen)
-    for home in homes:
-        for entry in T3_RECORDS:
-            rules += path_rules(home, entry)
-        rules += judge.rules(home)
+    rules = judge.linked() + _conversation_rules(judge, seen)
+    for home in dict.fromkeys(place for named in homes for place in (named, _real(named))):
+        rules += _saved_rules(judge, home, T3_RECORDS) + judge.rules(home)
     own = access.account_config_dir(table, account_id, host)
     for folder in map(Path, seen.memory_dirs):
         if own is None or not access.inside(folder, own):

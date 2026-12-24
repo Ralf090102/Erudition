@@ -1113,6 +1113,15 @@ def test_without_the_live_hints_no_rule_is_lost_and_what_the_lock_denies_still_c
     assert kestrel <= set(_deny(hinted)) and not third & set(_deny(hinted))
 
 
+def test_rules_that_wait_for_a_file_in_another_encoding_name_that_file(hinted, capsys):
+    """The sentence speaks of the manifest, which is fine."""
+    interface = _interface(hinted)
+    interface.write_text(interface.read_text(encoding="utf-8") + "\n# für alle\n", encoding="utf-16")
+    capsys.readouterr()
+    _refresh(hinted)
+    assert "System/note-interface.toml isn't UTF-8 text" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("why", UNREAD)
 def test_a_repo_nobody_claims_is_personal_while_the_live_hints_cant_be_read(world, monkeypatch, why):
     """Whoever asks, not only the one who writes: the guard, the pages, doctor."""
@@ -1379,6 +1388,65 @@ def test_the_conversations_are_denied_where_a_linked_config_folder_leads(world):
     assert not any(rule.startswith(f"Read({vault_rule(real)}/skills") for rule in _deny(world))
 
 
+T3_LINKS = {
+    "T3 Code's home": lambda home: home,
+    "its userdata": lambda home: home / "userdata",
+    "its logs": lambda home: home / "userdata/logs",
+    "its worktrees": lambda home: home / "worktrees",
+    "a repo's checkouts": lambda home: home / "worktrees/Kestrel",
+    "a checkout": lambda home: home / "worktrees/Kestrel/one",
+}
+
+
+@pytest.mark.parametrize("named_by", ["itself", "a variable"])
+@pytest.mark.parametrize("linked", T3_LINKS)
+def test_what_t3_code_keeps_is_denied_where_links_lead_to_it_too(world, monkeypatch, linked, named_by):
+    """And a checkout of the account's own repo stays open there."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    home = world.home / ".t3"
+    if named_by == "a variable":
+        home = world.home / "data/t3"
+        monkeypatch.setenv("T3CODE_HOME", str(home))
+    (home / "userdata/logs").mkdir(parents=True)
+    checkout, own = (_t3_worktree(world, world.code / repo, "one", home) for repo in ("Kestrel", "Playground"))
+    _moved(T3_LINKS[linked](home), world.home / "disk/moved")
+    _refresh(world)
+    assert _closed(world, checkout, Path(os.path.realpath(checkout)), own, Path(os.path.realpath(own))) == [
+        True, True, False, False]
+    logs, userdata = Path(os.path.realpath(home / "userdata/logs")), Path(os.path.realpath(home / "userdata"))
+    assert {*_both(home, *T3), *_rules(logs), *_both(userdata, "*.sqlite*")} <= set(_deny(world))
+    assert _refresh(world) == []
+
+
+def test_a_home_folder_that_a_link_leads_to_is_closed_by_both_its_names(world, monkeypatch):
+    checkouts = [_t3_worktree(world, world.code / repo, "one") for repo in ("Kestrel", "Playground")]
+    alias = world.home.parent / "alias"
+    _link(alias, world.home)
+    monkeypatch.setattr(Path, "home", lambda: alias)
+    _refresh(world)
+    assert {*_both(world.home / ".t3", *T3), *_both(alias / ".t3", *T3)} <= set(_deny(world))
+    assert _closed(world, *checkouts, *(alias / place.relative_to(world.home) for place in checkouts)) == [True, False] * 2
+
+
+@pytest.mark.parametrize("linked", ["all of them", "a folder of them"])
+def test_conversations_are_denied_where_links_in_a_config_folder_lead(world, linked):
+    kept = world.home / ".claude" / ("projects" if linked == "a folder of them" else "")
+    kept.mkdir(parents=True)
+    _moved(kept, world.home / "disk/moved")
+    _refresh(world)
+    real = Path(os.path.realpath(world.home / ".claude/projects"))
+    assert {*_rules(world.home / ".claude/projects"), *_rules(real)} <= set(_deny(world))
+
+
+def test_conversations_that_two_accounts_share_by_a_link_stay_open(world):
+    """The link is in one's config folder, the conversations in the other's."""
+    (world.work_config / "projects").mkdir(parents=True)
+    (world.home / ".claude").mkdir()
+    _link(world.home / ".claude/projects", world.work_config / "projects")
+    _refresh(world)
+    assert _closed(world, world.home / ".claude/projects", world.work_config / "projects") == [True, False]
+
+
 def test_a_repo_granted_by_its_name_is_open_where_its_link_leads(world):
     """Its origin is a personal one: the zone's word goes before that."""
     real = _kestrel_in_a_store(world) / "Kestrel"
@@ -1460,6 +1528,30 @@ def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(worl
     assert before <= set(_deny(world)) and _closed(world, world.code / "Zzz", *own) == [True] + [False] * len(own)
 
 
+ANOTHERS_LINKS = [
+    pytest.param(at, target, id=f"{at} to {target}") for at in (".t3/worktrees/Zzz", ".t3/worktrees/Zzz/one", ".t3/userdata", ".claude/debug")
+    for target in ("T3 Code's home", "its config folder", "a repo it is granted", "a repo that holds its config folder",
+                   "a repo that holds the projects folder", "the projects folder", "a folder that holds a repo it is granted")
+    if (at, target) != (".t3/userdata", "T3 Code's home")]  # which holds that folder already
+
+
+@pytest.mark.parametrize(("at", "target"), ANOTHERS_LINKS)
+def test_a_link_in_another_programs_folders_closes_nothing_of_an_accounts_own(world, monkeypatch, at, target):
+    """The link counts as a checkout of a personal repo, or as another account's records."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    _give_kestrel(world)
+    to = STEERED[target](world)
+    if (to / ".git").is_dir() and target != "a repo it is granted":
+        git(to, "remote", "add", "origin", REPOS["JAT"])
+    _refresh(world)
+    before = set(_deny(world))
+    (world.home / at).parent.mkdir(parents=True, exist_ok=True)
+    _link(world.home / at, to)
+    _refresh(world)
+    own = (world.work_config, world.code / "Kestrel", world.code / "Playground", to)
+    assert before <= set(_deny(world)) and _closed(world, *own) == [False] * len(own)
+
+
 def _t3_home_said_to_be(monkeypatch, home: Path) -> None:
     (home / "userdata").mkdir(parents=True)
     monkeypatch.setenv("T3CODE_HOME", str(home))
@@ -1536,6 +1628,7 @@ def test_a_checkout_is_closed_like_its_repo_which_only_its_name_makes_personal(w
         written = (checkout / ".git").read_text(encoding="utf-8")
         renamed = written.replace(os.path.realpath(real.parent).replace("\\", "/"), (world.home / "alias").as_posix())
         assert renamed != written
+        (checkout / ".git").unlink()  # hidden on Windows, where no hidden file can be written over
         (checkout / ".git").write_text(renamed, encoding="utf-8")
     _refresh(world)
     assert _closed(world, repo, real, checkout) == [True] * 3
