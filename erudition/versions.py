@@ -38,7 +38,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from erudition.upgrade import Refusal
 
 Result = Literal["installing", "installed", "failed", "back"]
+OnThePath = Literal["launcher", "bridge", "another", "nothing"]
 Check = Literal["published", "install", "files", "version", "server", "doctor"]
 WORDS: dict[Check, str] = {
     "published": "PyPI doesn't prove who published it",
@@ -97,7 +98,9 @@ class State:
     `from`) the version in use before it and `to` the one it was for, the
     `check` that failed, `previous` the version to go back to, `held` the one
     this machine went back from. `installing` with nobody holding the lock is
-    a run that was cut short, as is `failed` without a `check`."""
+    a run that was cut short, as is `failed` without a `check`. While a run
+    goes back (`goes_back`), `previous` is the version in use, which it is
+    once the run has ended."""
 
     result: Result
     was: str | None
@@ -111,6 +114,20 @@ class State:
     def in_use(self) -> str | None:
         """The version that was in use once this was written."""
         return self.to if self.result in ("installed", "back") else self.was
+
+    @property
+    def goes_back(self) -> bool:
+        """Whether this is what `--back` writes when it begins, and no upgrade."""
+        return self.result == "installing" and self.previous is not None and self.previous == self.was
+
+    def failed(self, check: Check | None) -> State:
+        """What a run that has written this says when it changed nothing."""
+        return replace(self, result="failed", check=check, previous=self.to if self.goes_back else self.previous, at=State.now())
+
+    def done(self, before: str | None) -> State:
+        """What it says once `to` is in use; `before`: the version to go back to."""
+        result: Result = "back" if self.goes_back else "installed"
+        return replace(self, result=result, previous=before, held=self.was if self.goes_back else None, at=State.now())
 
     @staticmethod
     def now() -> str:
@@ -161,9 +178,10 @@ def command(folder: Path) -> list[str]:
     return [str(folder / PYTHON), "-P", *(["-m", "erudition"] if WINDOWS else [str(folder / PROGRAM)])]
 
 
-def put(path: Path, data: bytes, mode: int = 0o644) -> None:
-    """Replace the file at `path` in one step: `current`, `state.json` and
-    the launcher have no other writer than this."""
+@contextlib.contextmanager
+def _written_beside(path: Path, data: bytes, mode: int) -> Iterator[Path]:
+    """A file with this `data` that is on the disk and can take the place of
+    the one at `path`. What is left of it is deleted."""
     temp = path.with_name(f".{path.name}-{secrets.token_hex(4)}.new")
     try:
         with open(temp, "xb") as file:
@@ -171,6 +189,17 @@ def put(path: Path, data: bytes, mode: int = 0o644) -> None:
             file.flush()
             os.fsync(file.fileno())
         temp.chmod(mode)
+        yield temp
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
+
+
+def put(path: Path, data: bytes, mode: int = 0o644) -> None:
+    """Replace the file at `path` in one step: `current`, `state.json`, the
+    launcher and the bridge have no other writer, but for a launcher on
+    Windows that takes the place of a program that runs (`_change_places`)."""
+    with _written_beside(path, data, mode) as temp:
         until = time.monotonic() + HELD_SECONDS
         for tried in itertools.count(1):
             try:
@@ -181,9 +210,6 @@ def put(path: Path, data: bytes, mode: int = 0o644) -> None:
                 if not WINDOWS or (tried >= REPLACE_TRIES and time.monotonic() >= until):
                     raise
                 time.sleep(REPLACE_PAUSE)
-    finally:
-        with contextlib.suppress(OSError):
-            temp.unlink(missing_ok=True)
 
 
 def is_link(path: Path) -> bool:
@@ -228,6 +254,12 @@ class Versions:
         """The versions that are there and can run, the oldest first."""
         return [name for name in self._folders() if self.is_whole(name)]
 
+    def newest(self) -> str | None:
+        """The version that a start takes while `current` names none."""
+        there, state = self.names(), self.state()
+        left = state.held if state else None
+        return next((name for name in reversed(there) if name != left or len(there) == 1), None)
+
     def _folders(self) -> list[str]:
         """What has a version's name, the oldest first."""
         try:
@@ -247,6 +279,11 @@ class Versions:
         stops a run (`state_before`), and so before it has changed anything."""
         self.state_before()
         put(self.home / "current", f"{version}\n".encode("ascii"))
+
+    def switch_off(self) -> None:
+        """Have no `current`, as before the first move: only while what is on
+        the PATH isn't the launcher."""
+        _patiently(lambda: (self.home / "current").unlink(missing_ok=True))
 
     def state(self) -> State | None:
         return State.of(read(str(self.home / "state.json")))
@@ -474,7 +511,8 @@ class Versions:
         """Delete what runs that were cut short left here and beside the
         launcher at `place`. An `.old-` folder that a session still runs from
         gets its name back while its program is there, which is what a delete
-        takes first (`_delete`)."""
+        takes first (`_delete`). So does the program that made room for the
+        launcher (`_change_places`), when a run ended before that was there."""
         for path in sorted(self.folders.iterdir()):
             ours = UNFINISHED.fullmatch(path.name)
             if ours is None or not rank(ours[1] or ours[3]) or not (path.is_dir() or is_link(path)):
@@ -489,21 +527,36 @@ class Versions:
             for path in file.parent.glob(f".{file.name}-{'[0-9a-f]' * 8}.new"):
                 with contextlib.suppress(OSError):
                     path.unlink()
+        if place is None:
+            return
+        for path in place.parent.glob(f".{place.name}-{'[0-9a-f]' * 8}.old"):
+            with contextlib.suppress(OSError):
+                if os.path.lexists(place):
+                    path.unlink()
+                else:
+                    os.rename(path, place)
 
-    def prune(self, *keep: str | None) -> None:
+    def prune(self, pinned: Collection[str] | None = ()) -> None:
         """Delete the versions older than the one in use but for the two
-        before it, those in `keep` and any that something runs from. One that
-        can't run any more counts like the others."""
+        before it, those `pinned`, those that `state.json` names and any that
+        something runs from. One that can't run any more counts like the
+        others. With `pinned` None nobody knows what the vault pins, and with
+        a file that can't be read not what is in use: then none is deleted."""
         from erudition.upgrade import Refusal
 
         try:
-            current = self.current()
+            current, state = self.current(), self.state_before()
         except Refusal as why:
             self.problems.append(str(why))
             return
+        keep = {state.was, state.to, state.previous, state.held} if state else set()
         older = [name for name in self._folders() if current is not None and rank(name) < rank(current)]
-        for version in older[:-KEPT_BEFORE]:
-            if version not in keep and not self.is_in_use(version):
+        gone = [name for name in older[:-KEPT_BEFORE] if name not in keep.union(pinned or ())]
+        if gone and pinned is None:
+            self.problems.append(f"{', '.join(gone)} stay: what the vault pins can't be told")
+            return
+        for version in gone:
+            if not self.is_in_use(version):
                 self._set_aside(version)
 
     def _set_aside(self, version: str) -> bool:
@@ -551,25 +604,103 @@ class Versions:
         commands = _commands()
         return commands is None or _is_named(commands, self.folders, version, folder)
 
-    def put_launcher(self, place: Path | None) -> None:
-        """Have the launcher at `place`, the `erudition` on the PATH, when that
-        is known. One that is right already isn't touched, and one that can't
-        be replaced stays: an older launcher runs any version."""
+    def on_the_path(self, place: Path, tool: Path | None = None) -> OnThePath:
+        """What the program at `place` is: the launcher of these versions,
+        uv's program of the install in `tool` with the bridge, another one."""
         from erudition import launcher
 
-        if place is None:
-            return
+        if launcher.leads_to(there := _bytes_of(place), self.home):
+            return "launcher"
+        if not there:
+            return "another" if os.path.lexists(place) else "nothing"
+        package = _package(tool) if WINDOWS else None
+        return "bridge" if package is not None and launcher.is_bridged(package, self.home) else "another"
+
+    def put_launcher(self, place: Path | None, tool: Path | None = None) -> str | None:
+        """Have the launcher at `place`, the `erudition` on the PATH, when that
+        is known, and else there, on Windows, the bridge in uv's install in
+        `tool`. Why `place` doesn't run the version in use, else None; what was
+        there runs then as before. A launcher that is right already isn't
+        touched, and an older one that can't be replaced stays: it runs any
+        version."""
+        from erudition import launcher
+
+        if place is None or (current := self.current()) is None:
+            return None
+        there = self.on_the_path(place, tool)
+        wanted = self._launcher(launcher.python_of(_bytes_of(place)))
+        if there == "launcher":
+            try:
+                if _bytes_of(place) != wanted:
+                    put(place, wanted, 0o755)
+            except OSError as exc:
+                self.problems.append(f"couldn't write the launcher {place} ({_why(exc)})")
+            return None
+        put_back = _as_it_is(place)
         try:
-            there = place.read_bytes()
-        except OSError:
-            there = b""
-        wanted = self._launcher(launcher.python_of(there))
-        if there == wanted:
-            return
-        try:
-            put(place, wanted, 0o755)
+            self._take_the_place(place, wanted)
         except OSError as exc:
-            self.problems.append(f"couldn't write the launcher {place} ({_why(exc)})")
+            refused = f"couldn't write the launcher {place} ({_why(exc)})"
+            if not WINDOWS or tool is None:
+                return refused
+            return None if there == "bridge" else self._put_bridge(place, tool, current, refused)
+        return self._put_back_unless_it_runs(place, current, put_back)
+
+    def _take_the_place(self, place: Path, launcher: bytes) -> None:
+        if not WINDOWS:
+            put(place, launcher, 0o755)
+            return
+        with _written_beside(place, launcher, 0o755) as new:
+            _patiently(lambda: self._change_places(new, place))
+
+    def _change_places(self, new: Path, place: Path) -> None:
+        """Have `new` at `place`, whose program may run."""
+        try:
+            os.replace(new, place)
+            return
+        except PermissionError:
+            away = place.with_name(f".{place.name}-{secrets.token_hex(4)}.old")
+        # platform: Windows replaces no program that runs (error 5) but renames it, unless a process has it open as a zip
+        # platform: file too (error 32), as Python does that imported `mcp`. For about 1 ms there is none at `place`.
+        os.rename(place, away)
+        self.step("program away")
+        try:
+            os.rename(new, place)
+        except OSError:
+            os.rename(away, place)
+            raise
+
+    def _put_bridge(self, place: Path, tool: Path, current: str, refused: str) -> str | None:
+        """Have uv's program at `place` run the version in use, by what it
+        imports from `tool`."""
+        from erudition import launcher
+
+        package = _package(tool)
+        if package is None:
+            return refused
+        cli = package / "cli.py"
+        try:
+            was = cli.read_bytes()
+            put(package / launcher.BRIDGE, launcher.bridge(self.home))
+            self.step("bridge beside")
+            # platform: each file of a uv tool install is a hard link into uv's cache, so it is replaced and never written into.
+            put(cli, launcher.with_bridge(was))
+        except OSError as exc:
+            return f"{refused}, nor the bridge {cli} ({_why(exc)})"
+        self.step("bridge")
+        return self._put_back_unless_it_runs(place, current, lambda: put(cli, launcher.without_bridge(was)))
+
+    def _put_back_unless_it_runs(self, place: Path, version: str, put_back: Callable[[], object]) -> str | None:
+        """Try what is at `place` now. Why it doesn't run `version`, else None."""
+        said = _ask([str(place), "--version"], CHECK_SECONDS, self.home)
+        if said.out.strip() == f"erudition {version}":
+            return None
+        why = f"{place} didn't run {version} ({said.out.strip() or said.why})"
+        try:
+            put_back()
+        except OSError as exc:
+            return f"{why}, and what was there couldn't be put back ({_why(exc)})"
+        return why
 
     def _launcher(self, python: Path | None) -> bytes:
         """The launcher's bytes. On Windows it names a Python: the one it
@@ -583,6 +714,41 @@ class Versions:
 
             python = Path(base_interpreter(self.folder(self.current() or "")))
         return launcher.for_windows(self.home, python)
+
+
+def _bytes_of(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _as_it_is(path: Path) -> Callable[[], object]:
+    """What puts back the file or the link that is at `path` now, or that
+    there is none."""
+    if not os.path.lexists(path):
+        return lambda: path.unlink(missing_ok=True)
+    if not path.is_symlink():
+        data = path.read_bytes()
+        return lambda: put(path, data, 0o755)
+    target, beside = os.readlink(path), path.with_name(f".{path.name}-{secrets.token_hex(4)}.new")
+
+    def link() -> None:
+        os.symlink(target, beside)
+        os.replace(beside, path)
+
+    return link
+
+
+def _package(tool: Path | None) -> Path | None:
+    """The `erudition` that uv's install in `tool` holds itself. One that is
+    reached there but lies elsewhere may be uv's cache or a person's repo."""
+    from erudition.upgrade import dist_infos
+
+    package = next((info.parent / "erudition" for info in dist_infos(tool)), None) if tool is not None else None
+    if tool is None or package is None or not (package / "cli.py").is_file():
+        return None
+    return package if Path(os.path.realpath(package)).is_relative_to(os.path.realpath(tool)) else None
 
 
 def _unread(path: Path, held: bool = False) -> Refusal:

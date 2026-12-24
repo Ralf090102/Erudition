@@ -130,6 +130,7 @@ class Machine:
         self.world, self.home, self.bin = world, world["tmp"] / "share" / "erudition", world["bin"]
         self.program = self.bin / ("erudition.exe" if WINDOWS else "erudition")
         (self.bin / "erudition").unlink()
+        shutil.rmtree(world["folder"])
         self.versions = Versions(self.home)
         self.versions.folders.mkdir(parents=True)
         self.pages: list[tuple[list[str], upgrade.Page]] = []
@@ -161,10 +162,12 @@ class Machine:
             if not self.versions.folder(version).exists():
                 shutil.copytree(made, self.versions.folder(version), symlinks=True)
         self.versions.switch(names[-1])
-        self.versions.put_launcher(self.program)
+        with pytest.MonkeyPatch.context() as unchecked:
+            unchecked.setattr(Versions, "_put_back_unless_it_runs", lambda *args: None)
+            self.versions.put_launcher(self.program)
 
     def host(self, **overrides) -> upgrade.Host:
-        fields = {"which": lambda name: REAL_UV, "stop_page": lambda vault: None,
+        fields = {"which": lambda name: REAL_UV if name == "uv" else str(self.program), "stop_page": lambda vault: None,
                   "start_page": lambda program, page: self.pages.append((program, page))}
         if "prefix" not in overrides:
             fields["prefix"] = self.versions.folder(self.versions.current() or OLD)
@@ -1931,6 +1934,81 @@ def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch,
     assert made[2:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
     [filled] = [argv for argv in asked if argv[:3] == [REAL_UV, "pip", "install"]]
     assert "--verify-hashes" in filled, "a uv from before 0.5.3 wouldn't look at the wheel's hash"
+
+
+# --- the move from a uv tool install (26) -----------------------------------
+
+
+class BeforeTheMove(Machine):
+    """A machine whose `erudition` is a uv tool install of OLD, made by the
+    real uv from an index, with each of its files a hard link into uv's
+    cache, as it is on Windows and Linux."""
+
+    def __init__(self, world: dict, shelf: Path) -> None:
+        super().__init__(world, shelf)
+        shutil.rmtree(self.home)
+        self.tool, self.cache = world["folder"], Path(os.environ["UV_CACHE_DIR"])
+        for version in (OLD, NEW):
+            self.release(version)
+        self.uv_installs(OLD)
+
+    def uv_installs(self, version: str, *more: str) -> None:
+        """`uv tool install`, as a person does it by hand."""
+        shelf = self.world["tmp"] / "an index"
+        shelf.mkdir(exist_ok=True)
+        name = f"erudition_mcp-{version}-py3-none-any.whl"
+        (shelf / name).write_bytes(self.world["pypi"].answers[f"/packages/{name}"])
+        self.uv("tool", "install", "--no-config", "--link-mode", "hardlink", "--no-index", "--find-links", str(shelf), *more, f"erudition-mcp=={version}")
+
+    def uv(self, *args: str) -> str:
+        for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"):
+            assert "pytest-of" in os.environ[name]
+        done = subprocess.run([REAL_UV, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=self.world["tmp"])
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    def host(self, **overrides) -> upgrade.Host:
+        """Until it has moved, uv's program is the one that runs."""
+        moved = self.program.exists() and launcher.leads_to(self.program.read_bytes(), self.home)
+        return super().host(**({} if moved else {"prefix": self.tool}) | overrides)
+
+    def holds(self) -> str:
+        """The line on what uv still has."""
+        how = f"Remove-Item -Recurse -Force -LiteralPath '{self.tool}'" if WINDOWS else f"rm -r {self.tool}"
+        return f"↷ upgrade: uv still holds its old install; once every session from before the move has ended, delete it: {how}"
+
+
+@pytest.fixture
+def unmoved(real, shelf, monkeypatch) -> BeforeTheMove:  # noqa: F811
+    made = BeforeTheMove(real, shelf)
+    monkeypatch.setenv("STAND_IN_LOG", str(made.log))
+    monkeypatch.setattr(versions, "FIRST", "0.9.0")
+    only_own_processes(monkeypatch, real["tmp"])
+    return made
+
+
+def without_compiled(tree: dict[str, bytes | None]) -> dict[str, bytes | None]:
+    return {path: data for path, data in tree.items() if "__pycache__" not in path}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("pin", [OLD, NEW], ids=["the same version", "a newer one"])
+def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, pin):
+    _set_pin(unmoved.world, pin)
+    before, cached = without_compiled(_tree(unmoved.tool)), _tree(unmoved.cache / "archive-v0")
+    assert unmoved.says() == f"erudition {OLD}" and not unmoved.home.exists()
+
+    code, out = unmoved.upgrade(capsys)
+
+    assert (code, out) == (0, [
+        f"↷ upgrade: installing {pin} in a folder of its own, beside uv's {OLD}",
+        f"✅ upgrade: {pin} installed; a session that is open keeps uv's {OLD} until it ends", upgrade.NEXT, unmoved.holds()])
+    assert (unmoved.says(), unmoved.names(), unmoved.current()) == (f"erudition {pin}", [pin], f"{pin}\n".encode())
+    assert unmoved.told() == {"result": "installed", "from": OLD, "to": pin, "check": None, "previous": None, "held": None}
+    assert launcher.leads_to(unmoved.program.read_bytes(), unmoved.home) and not unmoved.program.is_symlink()
+    assert without_compiled(_tree(unmoved.tool)) == before and _tree(unmoved.cache / "archive-v0").items() >= cached.items()
+    nothing_is_there_that_nobody_compared(unmoved, out)
+    assert unmoved.upgrade(capsys) == (0, [f"✅ upgrade: {pin} installed (pypi), matches the pin", unmoved.holds()])
 
 
 # --- on Windows alone ------------------------------------------------------

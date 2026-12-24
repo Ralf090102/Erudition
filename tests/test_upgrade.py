@@ -540,10 +540,11 @@ def test_a_version_someone_else_published_is_refused_before_uv_installs(world, c
 
 
 @pytest.mark.parametrize("version, why", [
-    ("9.9.9", "erudition-mcp 9.9.9 is not on PyPI (yet?)"),
+    ("9.9.9", "9.9.9 wasn't installed: PyPI doesn't prove who published it (erudition-mcp 9.9.9 is not on PyPI (yet?)); uv's 0.11.0 is still in use"),
     ("0.12.0", "erudition-mcp 0.12.0 was taken back (yanked)"),
 ])
 def test_a_pin_of_what_pypi_would_not_give_is_a_refusal_and_no_install(world, capsys, version, why):
+    """The first is one that would get a folder of its own (test_versions.py)."""
     release_of(world["pypi"], "0.12.0")
     world["pypi"].answers["/pypi/erudition-mcp/0.12.0/json"]["info"]["yanked"] = True
     _file_pins(world, version)
