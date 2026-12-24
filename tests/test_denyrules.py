@@ -197,6 +197,18 @@ def test_a_rule_in_the_spelling_of_an_older_release_is_replaced(world, monkeypat
     assert set(_rules(repo)) <= set(_deny(world)) and not set(plain) & set(_deny(world))
 
 
+def test_settings_with_a_byte_order_mark_are_read_and_keep_it(world):
+    """PowerShell 5 and older editors on Windows put one there."""
+    mark = "\ufeff".encode()
+    world.settings.write_bytes(mark + b'{"theme": "dark"}')
+    _refresh(world)
+    data = world.settings.read_bytes()
+    assert data.startswith(mark) and not data.removeprefix(mark).startswith(mark)
+    saved = json.loads(data.removeprefix(mark))
+    assert saved["theme"] == "dark" and set(_rules(world.vault)) <= set(saved["permissions"]["deny"])
+    assert _refresh(world) == [] and world.settings.read_bytes() == data
+
+
 def _saved_meanwhile(world, monkeypatch, texts: list[str]) -> None:
     """Another program saves the settings, one of `texts` each time that
     something of ours is on its way to the disk."""

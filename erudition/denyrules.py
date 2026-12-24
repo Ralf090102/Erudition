@@ -44,6 +44,7 @@ that only the map names is personal here while its project note can't be found
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import errno
 import functools
@@ -739,7 +740,7 @@ def _read_object(path: Path) -> tuple[dict, bytes]:
     """The JSON object in `path` and its bytes; both empty when it isn't there."""
     try:
         raw = when_free(path.read_bytes, path)
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8-sig"))
     except FileNotFoundError:
         return {}, b""
     except (OSError, ValueError, RecursionError) as exc:
@@ -831,7 +832,8 @@ class _Settings:
     def write(self, vault: Path) -> None:
         deny = [r for r in self.deny if r not in self.drop] + self.add
         text = json.dumps({**self.data, "permissions": {**self.perms, "deny": deny}}, indent=2, ensure_ascii=False) + "\n"
-        dailynote.write_atomic(vault, self.path, text, newline="\n", was=self.was)
+        mark = "\ufeff" if self.was.startswith(codecs.BOM_UTF8) else ""
+        dailynote.write_atomic(vault, self.path, mark + text, newline="\n", was=self.was)
 
 
 class _Found(NamedTuple):
@@ -993,17 +995,17 @@ def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None,
 
 
 def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey | None,
-               was: AccessTable | None = None) -> list[Change]:
+               was: AccessTable | None = None) -> Rewritten:
     """What `table` denies and the lock doesn't yet, written by the approval
     that is about to write the lock and holds the vault's lock: so no account
     is open meanwhile on what was taken from it. Nothing is dropped, and what
-    couldn't be written `regenerate` tries again; it is named here as well,
-    since the approval may end right after the lock. Should the lock never
-    come, the next hook takes these rules back."""
-    return _named_on_stderr(_each_account(vault, table, lock_sha(table), host, repos, was))
+    couldn't be written `regenerate` tries again: an approval that ends before
+    that has to name it. Should the lock never come, the next hook takes these
+    rules back."""
+    return _each_account(vault, table, lock_sha(table), host, repos, was)
 
 
-def _named_on_stderr(done: Rewritten) -> list[Change]:
+def named_on_stderr(done: Rewritten) -> list[Change]:
     for account_id, why in done.skipped.items():
         print(access.shown(f"erudition: deny rules for {account_id} not updated: {why}"), file=sys.stderr)
     return done.changes
@@ -1061,4 +1063,4 @@ def refresh(vault: Path, host: str | None = None) -> list[Change]:
     lock = access.load_lock(vault)
     if not isinstance(lock, AccessTable):
         return []
-    return _named_on_stderr(follow_the_lock(vault, lock, host or host_key())[0])
+    return named_on_stderr(follow_the_lock(vault, lock, host or host_key())[0])

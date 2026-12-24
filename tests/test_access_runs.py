@@ -32,6 +32,8 @@ to compare it with. Nothing else in them differs.
 And the seventeen that write a record of deny rules have in it the other
 accounts' config folders, which stay closed when an account leaves its folder,
 and the home folder the rules are of, which a run with another one asks for.
+`approve-settings-not-json` is without its line on stderr again: what couldn't
+be written before the lock is named once, when the try after it failed too.
 
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
@@ -471,7 +473,7 @@ def _fingerprints(world: World) -> dict[str, str]:
     if not isinstance(lock, access.AccessTable):
         return {}
     sha, host = denyrules.lock_sha(lock), host_key()
-    repos, live, _ = denyrules._Found.on(host, world.vault, lock)
+    repos, live, *_ = denyrules._Found.on(host, world.vault, lock)
     return {denyrules.fingerprint(sha, repos, live, world.vault, denyrules.outside_rules(
         lock, account, world.vault, host, repos, denyrules.Seen(), live)): "<the lock's>"
         for account in lock.accounts if account != access.PERSONAL}

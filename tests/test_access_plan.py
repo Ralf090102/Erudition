@@ -1093,7 +1093,7 @@ def test_a_template_that_is_held_is_waited_for_and_never_called_missing(world, m
         assert failed == () and _rendered(world, "acme")
     else:
         assert [line.partition(": PermissionError: ")[0] for line in failed] == ["CLAUDE.md: acme not re-rendered"]
-        assert str(template) in failed[0]
+        assert repr(str(template)) in failed[0]
 
 
 HOLDS = [(first, reads) for first in range(1, 9) for reads in (1, 2, 100)]
@@ -1288,6 +1288,62 @@ def test_nobody_waits_for_the_look_through_the_repos(world, monkeypatch):
     _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
     _both(access_plan.plan_approve(world.vault))
     assert held == [False, False]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "cp1252"])
+@pytest.mark.parametrize(("file", "command"), [
+    ("System/machines.toml", "approve --yes"), ("System/machines.toml", "show acme"),
+    ("System/machines.toml", "zone grant acme shared/alpha read"),
+    ("System/note-interface.toml", "zone grant acme shared/alpha read")])
+def test_a_file_that_powershell_saved_its_own_way_ends_no_command_in_a_traceback(world, capsys, file, encoding, command):
+    path = world.vault / file
+    path.write_bytes((path.read_text(encoding="utf-8") + "\n# für alle\n").encode(encoding))
+    before = world.tree()
+    program, *words = command.split()
+    run = {"zone": access_cli.run_zone}.get(program, access_cli.run)
+    assert run([*(words if program == "zone" else [program, *words]), "--vault", str(world.vault)]) == 1
+    said = "".join(capsys.readouterr())
+    assert f"{file} isn't UTF-8 text" in said and "Save it as UTF-8" in said and "Traceback" not in said
+    assert world.tree() == before
+
+
+def test_a_lock_that_cant_be_replaced_leaves_nothing_approved_and_says_so(world, monkeypatch, capsys):
+    """On Windows a program that opened it without sharing its deletion."""
+    access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), approve=False)
+    held = PermissionError(13, "Access is denied", "a.tmp", 5, str(world.lock))
+    before = world.lock.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "write_lock", lambda *_args: (_ for _ in ()).throw(held))
+        assert access_cli.run(["approve", "--yes", "--vault", str(world.vault)]) == 1
+    assert f"Nothing was approved: {held}" in "".join(capsys.readouterr()) and world.lock.read_bytes() == before
+
+
+def test_settings_that_were_held_only_before_the_lock_are_not_called_missing(world, monkeypatch, capsys):
+    """The rules' first look gives up, the second one after the lock is through."""
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    regenerate_account, tried = denyrules.regenerate_account, []
+
+    def held_at_first(vault, table, account, *rest):
+        tried.append(account)
+        if tried.count("acme") == 1 and account == "acme":
+            raise denyrules.DenyRulesError("can't read settings.json: it is held")
+        return regenerate_account(vault, table, account, *rest)
+
+    monkeypatch.setattr(denyrules, "regenerate_account", held_at_first)
+    capsys.readouterr()
+    assert access_cli.run_zone(["revoke", "acme", "shared/garden", "--vault", str(world.vault)]) == 0
+    assert access_cli.run(["approve", "--yes", "--vault", str(world.vault)]) == 0
+    out, err = capsys.readouterr()
+    assert tried.count("acme") == 2 and "not updated" not in out + err
+    assert set(denyrules.path_rules(world.home / "Code/Garden")) <= _denied_in(world.acme)
+
+
+def test_what_stayed_open_is_told_of_when_the_second_try_breaks_off(world, monkeypatch):
+    (world.acme / "settings.json").write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(denyrules, "follow_the_lock", lambda *_args: (_ for _ in ()).throw(RuntimeError("no more")))
+    failed = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])).failed
+    assert failed == (f"Deny rules: acme not updated: {world.acme / 'settings.json'} isn't a JSON object",
+                      "The deny rules and CLAUDE.md files weren't all updated: RuntimeError: no more")
 
 
 def test_a_config_file_in_the_working_folder_turns_no_command_to_another_vault(world, monkeypatch, capsys):
@@ -1698,9 +1754,14 @@ def test_the_persons_own_earlier_config_folder_stays_closed_to_the_accounts(worl
         assert set(denyrules.path_rules(world.home / folder, "projects/**")) <= _deny_of(world, "zed") & _deny_of(world, "acme")
 
 
-def test_a_config_folder_written_another_way_is_no_other_folder(world):
+@pytest.mark.parametrize("written", ["Code/../.claude-acme/.claude", ".CLAUDE-Acme/.claude", "alias/.claude"])
+def test_a_config_folder_written_another_way_is_no_other_folder(world, written):
     """What a grant opens there is still known as Erudition's rule."""
-    _acme_moves(world, "Code/../.claude-acme/.claude")
+    if written.startswith("alias"):
+        ui_world.link(world.home / "alias", world.acme.parent)
+    elif not (world.home / written).exists():
+        pytest.skip("letter case counts in folder names here")
+    _acme_moves(world, written)
     assert _both(access_plan.plan_approve(world.vault)).failed == ()
     garden = set(denyrules.path_rules(world.home / "Code/Garden"))
     assert garden <= _denied_in(world.acme)
@@ -1710,9 +1771,8 @@ def test_a_config_folder_written_another_way_is_no_other_folder(world):
 
 @needs_modes
 @pytest.mark.parametrize("which", ["settings", "record", "projects folder"])
-def test_what_stays_open_is_named_before_the_lock_says_it_is_closed(world, monkeypatch, capsys, which):
-    """The process may end right after the lock's rename, and then nobody
-    else says it."""
+def test_what_stays_open_is_named_when_the_approval_ends_right_after_the_lock(world, monkeypatch, capsys, which):
+    """Nobody else says it then."""
     _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
     revoked = access_plan.plan_revoke(world.vault, "acme", "shared/garden")
     access_plan.apply(revoked, approve=False)

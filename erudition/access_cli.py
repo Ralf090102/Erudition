@@ -180,8 +180,9 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
         raise AccessCliError(unwritten if accepted else "Not approved; nothing changed.")
     try:
         outcome = access_plan.apply(plan, approve=True)
-    except AccessCliError as exc:
-        raise AccessCliError(f"{str(exc).removesuffix('.')}. {unwritten}" if accepted else str(exc), exc.code) from exc
+    except (AccessCliError, OSError) as exc:
+        why = str(exc) if isinstance(exc, AccessCliError) else f"Nothing was approved: {exc}"
+        raise AccessCliError(f"{why.removesuffix('.')}. {unwritten}" if accepted else why, getattr(exc, "code", 1)) from exc
     return _done(outcome)
 
 
@@ -683,12 +684,31 @@ def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
     """What `dispatch` says, or in its place why it couldn't be done. An
     OSError's own text names the file, as one that another program holds. The
     lines of an answer are `_text`'s, those of a refusal `AccessCliError`'s."""
+    vault = Path()
     try:
-        _say(*dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else _configured_vault()).split("\n"))
+        vault = Path(vault_arg).expanduser().resolve() if vault_arg else _configured_vault()
+        _say(*dispatch(vault).split("\n"))
     except AccessCliError as exc:
         _say(*str(exc).split("\n"))
         return exc.code
     except (ManifestError, InterfaceError, config.EruditionConfigError, OSError) as exc:
         _say(str(exc))
         return 1
+    except UnicodeError as exc:
+        _say(_no_utf8(vault, exc))
+        return 1
     return 0
+
+
+def _no_utf8(vault: Path, exc: UnicodeError) -> str:
+    """`exc` doesn't say which file it is about. PowerShell 5 and older
+    editors on Windows save in UTF-16 or in the machine's code page."""
+    named = []
+    for path in sorted((vault / access.LOCK_PATH).parent.glob("*.toml")):
+        try:
+            path.read_bytes().decode()
+        except UnicodeDecodeError:
+            named.append(path.relative_to(vault).as_posix())
+        except OSError:
+            continue
+    return f"{' and '.join(named) or 'A file of the vault'} isn't UTF-8 text ({exc}). Save it as UTF-8."

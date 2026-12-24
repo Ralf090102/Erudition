@@ -938,29 +938,36 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
     at most the change in the manifest, waiting for its approval; nothing is
     raised once it is written. What the plan denies anew is denied right
     before the lock is written, what it allows anew opens after it: a lock
-    that never comes leaves rules the next hook takes back. `now`: the time
-    the lock records."""
+    that never comes leaves rules the next hook takes back. An account whose
+    rules couldn't be written before the lock is tried again after it, and
+    named on stderr when the approval is ended in between. `now`: the time the
+    lock records."""
     vault, after = plan.vault, plan.before
     _require_personal(vault, "approve access" if approve else "change access")
     if access.canonical(_checked_table(plan.text)) != access.canonical(plan.table):
         raise AccessCliError("The plan's table isn't the one its manifest declares; look again.")
     writes = plan.rewrites or (approve and bool(plan.lines))
     repos = _surveyed(plan.table) if approve and plan.lines else None
-    denied: list[denyrules.Change] = []
-    with logline.vault_lock(vault) if writes else contextlib.nullcontext():
-        _refuse_unless(vault, plan.before)
-        if not plan.rewrites and _manifest_text(vault).text != plan.text:
-            raise AccessCliError("The plan's text isn't the manifest's; look again.")
-        if plan.rewrites:
-            after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
-        if approve and plan.lines:
-            denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos, plan._approved)
-            try:
-                access.write_lock(vault, plan.table, None, now)
-            except access.AccessRefused as exc:
-                raise AccessCliError(f"Refused: {exc} ({exc.detail})") from exc
-            after = dataclasses.replace(after, lock=_read_back(vault))
-    return _followed_through(plan, after, repos, denied) if approve else Outcome((), after)
+    ahead = denyrules.Rewritten([], {})
+    try:
+        with logline.vault_lock(vault) if writes else contextlib.nullcontext():
+            _refuse_unless(vault, plan.before)
+            if not plan.rewrites and _manifest_text(vault).text != plan.text:
+                raise AccessCliError("The plan's text isn't the manifest's; look again.")
+            if plan.rewrites:
+                after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
+            if approve and plan.lines:
+                ahead = denyrules.deny_ahead(vault, plan.table, host_key(), repos, plan._approved)
+                try:
+                    access.write_lock(vault, plan.table, None, now)
+                except access.AccessRefused as exc:
+                    raise AccessCliError(f"Refused: {exc} ({exc.detail})") from exc
+                after = dataclasses.replace(after, lock=_read_back(vault))
+        return _followed_through(plan, after, repos, ahead) if approve else Outcome((), after)
+    except BaseException:
+        if ahead.skipped and denyrules.approved_now(vault) == plan.table:
+            denyrules.named_on_stderr(ahead)
+        raise
 
 
 def _surveyed(table: AccessTable) -> denyrules.Survey | None:
@@ -979,9 +986,9 @@ def _read_back(vault: Path) -> str | None:
         return None
 
 
-def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None, denied: list[denyrules.Change]) -> Outcome:
+def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None, ahead: denyrules.Rewritten) -> Outcome:
     """The deny rules and CLAUDE.md files of the table that is approved now,
-    after those `denied` already. The vault's lock is free meanwhile: with
+    after what was denied `ahead`. The vault's lock is free meanwhile: with
     many repos the rules take seconds, and every hook's Log line needs it."""
     vault = plan.vault
     table = plan.lock if not plan.lines and isinstance(plan.lock, AccessTable) else plan.table
@@ -989,10 +996,10 @@ def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None
     claude_mds: list[str] = []
     failed: list[str] = []
     stopped: list[str] = []
+    denied, skipped = ahead
     try:
         (changes, skipped), approved = denyrules.follow_the_lock(vault, table, host_key(), repos, plan._approved)
         denied = denied + changes
-        failed += [f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()]
         if approved is None:
             failed.append(f"{access.LOCK_PATH} {'was written and ' if plan.lines else ''}can't be read back; "
                           "the CLAUDE.md files that follow from it weren't refreshed.")
@@ -1001,6 +1008,7 @@ def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None
             failed += not_rendered
     except Exception as exc:  # noqa: BLE001
         stopped = [f"The deny rules and CLAUDE.md files weren't all updated: {type(exc).__name__}: {exc}"]
+    failed = [*(f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()), *failed]
     rules = [f"Deny rules: {len(denied)} change(s)."] if denied else []
     if plan.lines:
         lines = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).", *rules, *claude_mds,
