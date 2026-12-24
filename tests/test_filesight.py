@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -363,8 +362,7 @@ def finds_the_change(world: Path, acme: AccountView, change: Callable[[Path], No
     page_world.git(world / "code/Shop-Site", "worktree", "add", "-q", "--detach", str(world / "trees/one"))
     (world / "code/Shop-Site/docs").mkdir(exist_ok=True)
     ui_world.link(world / "code/Shop-Site/to-specs", world / "code/Shop-Site/specs")
-    for folder in filter(Path.is_dir, {(world / path).parent, world / "code/Garden"}):
-        os.utime(folder, (time.time() - 60,) * 2)
+    ui_world.let_the_clock_tick()
     documents = changes.Documents(world / "my-vault")
 
     def told() -> list[bool]:
@@ -382,6 +380,7 @@ def finds_the_change(world: Path, acme: AccountView, change: Callable[[Path], No
 
 
 def test_a_folder_is_named_anew_once_the_project_that_knew_it_is_gone(world):
+    ui_world.let_the_clock_tick()
     documents = changes.Documents(world / "my-vault")
     files = [str(world / GONE / "specs/a.md"), str(world / "home/notes.md")]
 

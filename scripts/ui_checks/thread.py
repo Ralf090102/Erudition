@@ -393,6 +393,7 @@ def check_a_story_of_only_routine_commands_or_only_reads(site: Callable[..., Sit
     story = {"events": events, "more": False, "commands": [], "commands_more": 0, "routine": 1}
     answers(page, "/api/thread", lambda said: said.update(story={**story}))
     answers(page, "/api/routine", lambda said: said.update(commands=ran, more=300))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     rows, codes = page.locator("#story .story > li"), page.locator("#story code")
     page.get_by_role("button", name="Show commands").click()
@@ -403,12 +404,14 @@ def check_a_story_of_only_routine_commands_or_only_reads(site: Callable[..., Sit
     page.get_by_role("button", name="Show more").click()
     assert inner_texts(codes) == ["ls near", "ls old"] and page.get_by_text("300 earlier routine commands").count() == 1
     story.update(events=[], routine=302)
+    poll(page)
     soon(page, lambda: rows.count() == 2)
     page.get_by_role("button", name="Hide routine commands").click()
     assert page.get_by_role("button", name="302 routine commands").count() == 1 and rows.count() == 0
     assert page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
     every_look(page, "only-routine", shots)
     story.update(events=[{"kind": "read", "at": "2026-03-09T10:45:30Z", "path": "/x/specs/plan.md", "folder": "specs"}], routine=0)
+    poll(page)
     page.locator("#story li", has_text="Read plan.md").wait_for(timeout=8_000)
     assert page.locator("#story").get_by_role("button").count() == 0 and squeeze(page.locator("#story").inner_text()).endswith("Read plan.md \u00b7 specs")
     every_look(page, "only-reads", shots)

@@ -340,8 +340,8 @@ def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
     (repo / "docs").mkdir(exist_ok=True)
     log = page_world.Transcript(BAKERY, repo)
     ran(log, 1, "cd docs && git show HEAD:README.md")
-    for changed in (repo, log.save(tmp_path / "home/.claude-acme")):
-        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
+    os.utime(log.save(tmp_path / "home/.claude-acme"), (ui_world.NOW.timestamp(),) * 2)
+    ui_world.let_the_clock_tick()
     documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
 
     def told() -> list[tuple]:
@@ -362,8 +362,8 @@ def test_a_kept_story_asks_again_where_a_link_before_a_step_back_leads(vault, tm
     ui_world.link(repo / "docs/link", repo / "specs/v2")
     log = page_world.Transcript(BAKERY, repo)
     ran(log, 1, command)
-    for changed in (repo, repo / "docs", log.save(tmp_path / "home/.claude-acme")):
-        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
+    os.utime(log.save(tmp_path / "home/.claude-acme"), (ui_world.NOW.timestamp(),) * 2)
+    ui_world.let_the_clock_tick()
     documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
 
     def told(documents: changes.Documents) -> list[tuple]:
@@ -406,9 +406,8 @@ def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, ac
     log = page_world.Transcript(BAKERY, tmp_path)
     for n, note in enumerate(("docs/Beds.md", "README.md")):
         ran(log, n, f"cat '{repo / note}'")
-    long_ago = ui_world.NOW.timestamp()
-    for path in (log.save(tmp_path / "home/.claude-acme"), repo, repo / "specs"):
-        os.utime(path, (long_ago, long_ago))
+    os.utime(log.save(tmp_path / "home/.claude-acme"), (ui_world.NOW.timestamp(),) * 2)
+    ui_world.let_the_clock_tick()
     documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
 
     def told() -> list[str]:
