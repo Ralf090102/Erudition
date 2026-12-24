@@ -3,6 +3,8 @@ and CLI dispatcher.
 """
 
 import json
+import os
+import subprocess
 import sys
 
 from erudition import hook_start, hook_stop, hooks
@@ -245,3 +247,21 @@ def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, 
 
     with pytest.raises(RuntimeError, match="disk on fire"):
         hook_stop._mirror_refusal(config, tmp_path / "memory")
+
+
+def _hook_of_a_windows_pipe(tmp_path, hook, hook_input):
+    """`erudition hook <hook>` as Windows starts it before Python 3.15: what
+    comes through a pipe is taken for cp1252 unless the program says else."""
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    return subprocess.run([sys.executable, "-m", "erudition", "hook", hook], capture_output=True, cwd=tmp_path, env=env,
+                          input=json.dumps(hook_input, ensure_ascii=False).encode("utf-8"), timeout=120)
+
+
+def test_a_command_with_a_curly_quote_is_judged_whatever_the_pipes_encoding(tmp_path):
+    """The last byte of ” in UTF-8 has no letter in cp1252, so the whole input was unreadable and the command ran."""
+    refused = ["git", "push", "--force"]
+    result = _hook_of_a_windows_pipe(tmp_path, "git-guard", {
+        "tool_name": "Bash", "tool_input": {"command": f"echo “é” && {' '.join(refused)}"}, "cwd": str(tmp_path)})
+
+    assert result.returncode == 2
+    assert "echo “é” &&" in result.stderr.decode("utf-8")
