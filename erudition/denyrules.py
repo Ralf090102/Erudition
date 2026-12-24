@@ -31,7 +31,8 @@ that changes which rules a table yields regenerates once on upgrade.
 The rules come from the table the caller passes, which is always the
 approved lock, never the live manifest. The live manifest's
 `[automation.projects]` map is read only to find personal repos, so it can
-add a deny rule but never drop one.
+add a deny rule but never drop one. While it can't be read no rule is dropped
+at all: the repo of any rule may be a personal one that only it names.
 """
 
 from __future__ import annotations
@@ -41,16 +42,21 @@ import json
 import os
 import stat
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from erudition import access, config, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import git_output, in_projects_root, linked_worktree
-from erudition.manifest import host_key, same_path_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, host_key, same_path_key
 from erudition.vault import Vault
+
+_Read = TypeVar("_Read")
+
+# platform: Windows refuses to open a file in the moment another program replaces it.
+HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
 RULES_VERSION = 3
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
@@ -76,9 +82,21 @@ class Change:
     added: bool
 
 
+class Rewritten(NamedTuple):
+    """`skipped`: why, for each account whose rules aren't all in line."""
+
+    changes: list[Change]
+    skipped: dict[str, str]
+
+
 class DenyRulesError(RuntimeError):
     """A settings or record file Erudition won't rewrite (unreadable, not a
-    JSON object)."""
+    JSON object), or something the rules depend on that can't be read."""
+
+
+def when_free(read: Callable[[], _Read], path: Path) -> _Read:
+    """`read()` of `path`, again for a moment while another program holds it."""
+    return dailynote._retrying(read, path, HELD_SECONDS)
 
 
 def record_path(vault: Path, account_id: str) -> Path:
@@ -169,31 +187,70 @@ Survey = list[tuple[Path, "str | None"]]
 Hints = tuple[Mapping[str, str], str]
 
 
+class HintsUnread(DenyRulesError):
+    """The live hints can't all be read; `known` is what can."""
+
+    def __init__(self, known: Hints, why: Exception) -> None:
+        super().__init__(f"can't read which repos the live manifest calls personal: {why}")
+        self.known = known
+
+
+class _Live(NamedTuple):
+    """The live hints, and what a repo that no zone claims counts as."""
+
+    projects: Mapping[str, str]
+    notes: str
+    unclaimed: str | None = None
+
+
 def survey(root: Path | None) -> Survey:
     """Every folder under `root` with its `origin` URL."""
     return [(folder, origin_of(folder)) for folder in repo_folders(root)]
 
 
+def live_manifest(vault: Path) -> Manifest:
+    """The live manifest. Raises whatever keeps it from being read, also when
+    it is missing though accounts were approved from it."""
+    path = vault / DEFAULT_MANIFEST_PATH
+
+    def read() -> Manifest:
+        try:
+            path.stat()
+        except FileNotFoundError:
+            approved = access.load_lock(vault)
+            if isinstance(approved, AccessTable) and set(approved.accounts) - {PERSONAL}:
+                raise
+        return Vault(vault).manifest
+
+    return when_free(read, path)
+
+
 def live_hints(vault: Path) -> Hints:
     """The live manifest's `[automation.projects]` and the note interface's
-    projects folder; empty defaults when either can't be read."""
-    declared = Vault(vault)
+    projects folder. Raises HintsUnread when either can't be read: without
+    them a personal repo may look like one nobody claims."""
+    known: Hints = {}, access.DEFAULT_PROJECTS_NOTES
     try:
-        manifest = declared.manifest
-    except Exception:  # noqa: BLE001
-        return {}, access.DEFAULT_PROJECTS_NOTES
+        manifest = live_manifest(vault)
+        known = manifest.automation.projects, access.DEFAULT_PROJECTS_NOTES
+        interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / DEFAULT_MANIFEST_PATH)
+    except Exception as exc:  # noqa: BLE001
+        raise HintsUnread(known, exc) from exc
+    return known[0], interface.folders.projects.strip("/") if interface else known[1]
+
+
+def _hints_or_closed(vault: Path) -> _Live:
     try:
-        interface = declared.interface
-    except Exception:  # noqa: BLE001
-        interface = None
-    notes = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
-    return manifest.automation.projects, notes
+        return _Live(*live_hints(vault))
+    except HintsUnread as exc:
+        return _Live(*exc.known, unclaimed=PERSONAL)
 
 
 def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> str | None:
     """`access.repo_zone` of the repo at `folder` under `root`, judged with
-    its origin and the vault's live hints."""
-    return _survey_zone(table, folder, origin_of(folder), root, vault, live_hints(vault))
+    its origin and the vault's live hints. While those can't be read, a repo
+    that no zone claims is personal: they may be what says so."""
+    return _survey_zone(table, folder, origin_of(folder), root, vault, _hints_or_closed(vault))
 
 
 def path_rules(path: Path | str, inside: str = "**") -> list[str]:
@@ -270,7 +327,7 @@ class _Worktrees:
     vault: Path
     root: Path | None
     repos: Survey
-    live: Hints
+    live: _Live
     _known: dict[Path, tuple[str, ...]] = field(default_factory=dict)
 
     def rules(self, t3_home: Path) -> list[str]:
@@ -308,9 +365,9 @@ class _Worktrees:
 
 
 def _survey_zone(table: AccessTable, folder: Path, origin: str | None, root: Path, vault: Path,
-                 live: Hints) -> str | None:
-    hints, notes = live
-    return access.repo_zone(table, folder, origin, root, automation_projects=hints, vault=vault, projects_notes=notes)
+                 live: _Live) -> str | None:
+    zone = access.repo_zone(table, folder, origin, root, automation_projects=live.projects, vault=vault, projects_notes=live.notes)
+    return zone or live.unclaimed
 
 
 def _denied_tools(table: AccessTable, account_id: str, zone: str | None) -> tuple[str, ...]:
@@ -326,13 +383,13 @@ def _denied_tools(table: AccessTable, account_id: str, zone: str | None) -> tupl
 
 
 def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey,
-                  seen: Seen) -> list[str]:
+                  seen: Seen, live: _Live) -> list[str]:
     """The rules on what lies outside the vault and `projects_root`: other
     accounts' conversations, T3 Code's records and worktrees, the personal
     account's copy of the vault's memories. Written whether or not the
     folders exist yet."""
     rules = _conversation_rules(table, account_id, host)
-    worktrees = _Worktrees(table, account_id, vault, table.projects_root(host), repos, live_hints(vault))
+    worktrees = _Worktrees(table, account_id, vault, table.projects_root(host), repos, live)
     for home in (_default_t3_home(), *map(Path, seen.t3_homes)):
         for entry in T3_RECORDS:
             rules += path_rules(home, entry)
@@ -344,26 +401,30 @@ def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | 
     return rules
 
 
-def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
-               repos: Survey | None = None, seen: Seen | None = None) -> list[str]:
+def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None) -> list[str]:
     """Every rule Erudition wants in the account's `permissions.deny`, once
     each: `Read` and `Edit` on the vault and on each folder under
     `projects_root` that is personal or in a zone the account can't read,
     `Edit` alone on a folder in a zone it can read but not write, then
-    `outside_rules`. Unclaimed folders and writable zones get no rule."""
+    `outside_rules`. Unclaimed folders and writable zones get no rule; while
+    the live hints can't be read, an unclaimed folder counts as personal."""
+    return _wanted(table, account_id, vault, host, survey(table.projects_root(host)), Seen().with_this_process(vault),
+                   _hints_or_closed(vault))
+
+
+def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey, seen: Seen,
+            live: _Live) -> list[str]:
     root = table.projects_root(host)
-    repos = survey(root) if repos is None else repos
     rules = path_rules(vault)
     if root is not None:
-        live = live_hints(vault)
         for folder, origin in repos:
             tools = _denied_tools(table, account_id, _survey_zone(table, folder, origin, root, vault, live))
             rules += [rule for rule in path_rules(folder) if rule.startswith(tools)]
-    rules += outside_rules(table, account_id, vault, host, repos, seen or Seen().with_this_process(vault))
+    rules += outside_rules(table, account_id, vault, host, repos, seen, live)
     return list(dict.fromkeys(rules))
 
 
-def fingerprint(lock_sha: str, repos: Survey, vault: Path, outside: list[str]) -> str:
+def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
     """sha256 of the lock, every (folder, origin) pair, the live hints, the
     `outside_rules`, the rules version and the vault's path (the record moves with the vault, and
     a moved vault needs its new path denied)."""
@@ -372,14 +433,14 @@ def fingerprint(lock_sha: str, repos: Survey, vault: Path, outside: list[str]) -
         remote = access.normalise_remote(url)
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin))
-    hints, notes = live_hints(vault)
-    body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION]
+    hints = sorted((same_path_key(k), v) for k, v in live.projects.items())
+    body = [lock_sha, sorted(pairs), hints, live.notes, RULES_VERSION]
     return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
 
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(when_free(lambda: path.read_text(encoding="utf-8"), path))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, RecursionError) as exc:
@@ -404,39 +465,62 @@ def _owned(record: dict, settings: Path, deny: list[str]) -> set[str]:
     return owned if adding <= set(deny) else owned - adding
 
 
-def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path, lock_sha: str,
-                       host: str | None, repos: Survey | None = None) -> list[Change]:
-    """Bring one account's `settings` in line with `table`; returns what
-    changed. Raises DenyRulesError for a file it can't read."""
-    record_file = record_path(vault, account_id)
-    if repos is None:
+class _Found(NamedTuple):
+    """What the rules of every account are made from besides the approved
+    table. `unread`: why `live` isn't all of the live hints."""
+
+    repos: Survey
+    live: _Live
+    unread: HintsUnread | None
+
+    @classmethod
+    def on(cls, host: str | None, vault: Path, table: AccessTable) -> _Found:
         repos = survey(table.projects_root(host))
+        try:
+            return cls(repos, _Live(*live_hints(vault)), None)
+        except HintsUnread as exc:
+            return cls(repos, _Live(*exc.known), exc)
+
+
+def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path, lock_sha: str,
+                       host: str | None, found: _Found | None = None) -> list[Change]:
+    """Bring one account's `settings` in line with `table`; returns what
+    changed. Raises DenyRulesError for a file it can't read. When those are
+    the live hints, the rules it is sure of are added first and none dropped."""
+    record_file = record_path(vault, account_id)
+    repos, live, unread = found or _Found.on(host, vault, table)
     with logline.vault_lock(vault):
         record = _read_json(record_file)
         seen = Seen.from_record(record).with_this_process(vault)
-        stamp = fingerprint(lock_sha, repos, vault, outside_rules(table, account_id, vault, host, repos, seen))
+        stamp = None if unread else fingerprint(
+            lock_sha, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
         current = _read_json(settings)
         perms = current.get("permissions")
         perms = dict(perms) if isinstance(perms, dict) else {}
         deny = [r for r in perms["deny"] if isinstance(r, str)] if isinstance(perms.get("deny"), list) else []
         owned, same_target = _owned(record, settings, deny), record.get("settings") == str(settings)
-        if (same_target and record.get("fingerprint") == stamp and "wanted" in record
+        if (stamp and same_target and record.get("fingerprint") == stamp and "wanted" in record
                 and _strings(record, "wanted") <= set(deny)):
             return []
-        want = deny_rules(table, account_id, vault, host, repos=repos, seen=seen)
-        drop = [r for r in deny if r in owned and r not in want]
+        want = _wanted(table, account_id, vault, host, repos, seen, live)
+        stale = set() if unread else owned - set(want)
+        drop = [r for r in deny if r in stale]
         add = [r for r in want if r not in deny]
         changes = [Change(account_id, settings, r, False) for r in drop]
         changes += [Change(account_id, settings, r, True) for r in add]
-        after = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned & set(want)) | set(add)),
+        after = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned - stale) | set(add)),
                  "wanted": want, "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}
-        if add:
+        cut_off = "adding" in record
+        if add or cut_off:
             _write_record(vault, record_file, {**after, "fingerprint": None, "owned": sorted(owned | set(add)), "adding": add})
         if changes:
             perms["deny"] = [r for r in deny if r not in drop] + add
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
-        _write_record(vault, record_file, after)
+        if add or cut_off or not unread:
+            _write_record(vault, record_file, after)
+    if unread:
+        raise unread
     return changes
 
 
@@ -444,38 +528,34 @@ def _write_record(vault: Path, path: Path, record: dict) -> None:
     dailynote.write_atomic(vault, path, json.dumps(record, indent=2) + "\n", newline="\n")
 
 
-def on_this_host(folder: Path) -> bool:
-    """Whether config folder `folder` is on this host. Raises DenyRulesError
+def config_folder(table: AccessTable, account_id: str, host: str | None) -> Path | None:
+    """The account's config folder when `host` has it. Raises DenyRulesError
     for one that can't be looked at: its account's rules can't be updated."""
     try:
-        return stat.S_ISDIR(folder.stat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except OSError as exc:
-        raise DenyRulesError(f"can't read {folder}: {exc}") from exc
-
-
-def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None) -> list[Change]:
-    """Bring every local non-personal config folder's deny rules in line with
-    `table` (approved as `lock_sha`); returns what changed. A config folder
-    that doesn't exist on this host is skipped: bootstrap creates it. An
-    account whose folder or files can't be read is reported on stderr and skipped, so
-    the others still get their rules."""
-    changes: list[Change] = []
-    repos: Survey | None = None
-    for account_id in sorted(table.accounts):
-        if account_id == PERSONAL:
-            continue
         folder = access.account_config_dir(table, account_id, host)
+        return folder if folder is not None and stat.S_ISDIR(folder.stat().st_mode) else None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise DenyRulesError(f"can't read its config folder: {exc}") from exc
+
+
+def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None) -> Rewritten:
+    """Bring every local non-personal config folder's deny rules in line with
+    `table` (approved as `lock_sha`). One that doesn't exist on this host has
+    none: bootstrap creates it. An account whose folder or files can't be read
+    or written is skipped and named, so the others still get their rules."""
+    done = Rewritten([], {})
+    found: _Found | None = None
+    for account_id in sorted(set(table.accounts) - {PERSONAL}):
         try:
-            if folder is None or not on_this_host(folder):
-                continue
-            if repos is None:
-                repos = survey(table.projects_root(host))
-            changes += regenerate_account(vault, table, account_id, folder / "settings.json", lock_sha, host, repos)
-        except DenyRulesError as exc:
-            print(f"erudition: deny rules for {account_id} not updated: {exc}", file=sys.stderr)
-    return changes
+            if folder := config_folder(table, account_id, host):
+                found = found or _Found.on(host, vault, table)
+                done.changes.extend(
+                    regenerate_account(vault, table, account_id, folder / "settings.json", lock_sha, host, found))
+        except (OSError, ValueError, RuntimeError) as exc:
+            done.skipped[account_id] = str(exc)
+    return done
 
 
 def lock_sha(table: AccessTable) -> str:
@@ -483,9 +563,12 @@ def lock_sha(table: AccessTable) -> str:
 
 
 def refresh(vault: Path, host: str | None = None) -> list[Change]:
-    """`regenerate` from the approved lock, as the hooks run it; nothing
-    without a valid lock."""
+    """`regenerate` from the approved lock, as the hooks run it, with a line
+    on stderr for each account it skips; nothing without a valid lock."""
     lock = access.load_lock(vault)
     if not isinstance(lock, AccessTable):
         return []
-    return regenerate(vault, lock, lock_sha(lock), host or host_key())
+    changes, skipped = regenerate(vault, lock, lock_sha(lock), host or host_key())
+    for account_id, why in skipped.items():
+        print(f"erudition: deny rules for {account_id} not updated: {why}", file=sys.stderr)
+    return changes

@@ -2,7 +2,7 @@
  "command": "access approve --yes",
  "account": "personal",
  "answers": null,
- "exit": 0,
+ "exit": 1,
  "stdout": [
   "+ grant acme shared/alpha read\n",
   "Suggestions (not applied, needs an interactive run):\n",
@@ -10,11 +10,12 @@
   "  ⚠ widens into personal: Notes/Linked.md into shared/alpha (linked from Shared/Alpha/Alpha.md)\n",
   "Approved: wrote System/access.lock (sha256 fc7d4d9bb653).\n",
   "CLAUDE.md: re-rendered for acme\n",
-  "Other machines pick it up on their next git pull.\n"
+  "Other machines pick it up on their next git pull.\n",
+  "The approval stands, but this wasn't done:\n",
+  "  Deny rules: acme not updated: can't read <home>/.claude-acme/.claude/settings.json: Expecting property name enclosed in double quotes: line 1 column 3 (char 2)\n",
+  "Run `erudition access approve` again once that is put right.\n"
  ],
- "stderr": [
-  "erudition: deny rules for acme not updated: can't read <home>/.claude-acme/.claude/settings.json: Expecting property name enclosed in double quotes: line 1 column 3 (char 2)\n"
- ],
+ "stderr": [],
  "writes": [
   "<vault>/System/access.lock",
   "<vault>/.erudition/deny-zed.json",

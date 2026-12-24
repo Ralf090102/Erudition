@@ -2,15 +2,17 @@
  "command": "access approve --yes",
  "account": "personal",
  "answers": null,
- "exit": 0,
+ "exit": 1,
  "stdout": [
   "+ grant acme shared/alpha read\n",
   "Suggestions (not applied, needs an interactive run):\n",
   "  read on shared/beta for acme (links Shared/Beta/One.md; from Shared/Alpha/Alpha.md)\n",
   "  ⚠ widens into personal: Notes/Linked.md into shared/alpha (linked from Shared/Alpha/Alpha.md)\n",
   "Approved: wrote System/access.lock (sha256 fc7d4d9bb653).\n",
-  "CLAUDE.md: acme has no template at System/Claude/CLAUDE.scope.md\n",
-  "Other machines pick it up on their next git pull.\n"
+  "Other machines pick it up on their next git pull.\n",
+  "The approval stands, but this wasn't done:\n",
+  "  CLAUDE.md: acme has no template at System/Claude/CLAUDE.scope.md\n",
+  "Run `erudition access approve` again once that is put right.\n"
  ],
  "stderr": [],
  "writes": [

@@ -4,14 +4,17 @@ without touching the user's own rules."""
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import ui_world
-from repo_world import HOST, REPOS, build, clone, git, with_grant
+from repo_world import HOST, MANIFEST, REPOS, build, clone, git, with_grant
+from test_access_runs import really_held, refused
 
 from erudition import access, dailynote, denyrules, doctor, hook_account, hooks
 from erudition.access import load_lock
@@ -247,13 +250,14 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, un
     assert capsys.readouterr().err.splitlines() == [f"deny rules for acme not updated: {access.CONFIG_ERROR}"]
 
 
-def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, capsys):
+def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world):
     from erudition import access_cli
 
     world.settings.write_text("{ not json", encoding="utf-8")
     world.write_manifest(with_grant("shared/kestrel", '"read"'))
-    out = access_cli.approve(world.vault, yes=True)
-    assert "Approved" in out
+    with pytest.raises(access_cli.AccessCliError, match=r"(?s)^Approved: .*\n  Deny rules: tundra not updated: can't read ") as caught:
+        access_cli.approve(world.vault, yes=True)
+    assert caught.value.code == 1
 
 
 def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(tmp_path, monkeypatch):
@@ -338,8 +342,6 @@ notes = ["01-Projects/Acme"]
 
 
 def _with_acme(world, config_dir: str = "~/.claude-acme") -> None:
-    from repo_world import MANIFEST
-
     world.write_manifest(MANIFEST + ACME.replace("~/.claude-acme", config_dir))
     world.approve()
 
@@ -642,21 +644,25 @@ def test_a_lying_repo_opens_nothing(world):
 # Cut off between the settings and the record of whose rules they are
 
 
+class _Cut(BaseException):
+    """The end of the process, as far as its files go."""
+
+
 def _cut_off_at(world, monkeypatch, *, settings_written: bool) -> None:
-    """A refresh whose disk is full: at the settings, or right after them."""
+    """A refresh that ends at the settings, or right after them."""
     write = dailynote.write_atomic
     reached = False
 
     def full(vault, target, text, newline=None):
         nonlocal reached
         if reached or (Path(target) == world.settings and not settings_written):
-            raise OSError(28, "No space left on device")
+            raise _Cut
         write(vault, target, text, newline=newline)
         reached = Path(target) == world.settings
 
     with monkeypatch.context() as patch:
         patch.setattr(dailynote, "write_atomic", full)
-        with pytest.raises(OSError, match="No space left"):
+        with pytest.raises(_Cut):
             _refresh(world)
 
 
@@ -735,3 +741,139 @@ def test_a_config_folder_that_cant_be_reached_is_said_and_the_others_get_their_r
         closed.chmod(0o700)
     assert {c.account for c in changes} == {"tundra"}
     assert "deny rules for acme not updated: can't read" in capsys.readouterr().err
+
+
+# --- what can't be read or written, for a moment or at all (v21/19) ---------
+
+
+SIDE = '\n[automation.projects]\nThirdParty = "Side"\n'
+
+
+@pytest.fixture
+def hinted(world):
+    """`ThirdParty` is a personal repo that the live manifest's map alone names."""
+    (world.vault / "01-Projects/Side").mkdir(parents=True)
+    (world.vault / "01-Projects/Side/Side.md").write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST + SIDE)
+    world.approve()
+    _refresh(world)
+    assert set(_rules(world.code / "ThirdParty")) <= set(_deny(world))
+    return world
+
+
+def _interface(world):
+    return world.vault / "System/note-interface.toml"
+
+
+UNREAD = {
+    "the manifest is held": lambda world, patch: refused(patch, world.manifest, 1000),
+    "the manifest isn't toml": lambda world, _patch: world.manifest.write_text("[not toml", encoding="utf-8"),
+    "the manifest is missing": lambda world, _patch: world.manifest.unlink(),
+    "the note interface is held": lambda world, patch: refused(patch, _interface(world), 1000),
+    "the note interface isn't toml": lambda world, _patch: _interface(world).write_text("[not toml", encoding="utf-8"),
+    "the note interface is missing": lambda world, _patch: _interface(world).unlink(),
+}
+
+
+@pytest.mark.parametrize("why", UNREAD)
+def test_without_the_live_hints_no_rule_is_lost_and_what_the_lock_denies_still_comes(hinted, monkeypatch, capsys, why):
+    third, kestrel = (set(_rules(hinted.code / name)) for name in ("ThirdParty", "Kestrel"))
+    interface = _interface(hinted).read_bytes()
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    _refresh(hinted)
+    assert third <= set(_deny(hinted)) and not kestrel & set(_deny(hinted))
+    hinted.write_manifest(MANIFEST + SIDE)
+    hinted.approve()
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        UNREAD[why](hinted, patch)
+        _refresh(hinted)
+        assert third | kestrel <= set(_deny(hinted))
+        said = capsys.readouterr().err
+        assert said.startswith("erudition: deny rules for tundra not updated: can't read which repos the live manifest calls personal: ")
+        _refresh(hinted)
+        assert third | kestrel <= set(_deny(hinted)) and capsys.readouterr().err == said
+    hinted.write_manifest(MANIFEST + SIDE)
+    _interface(hinted).write_bytes(interface)
+    _refresh(hinted)
+    assert third | kestrel <= set(_deny(hinted)) and capsys.readouterr().err == ""
+    hinted.write_manifest(MANIFEST)
+    _refresh(hinted)
+    assert kestrel <= set(_deny(hinted)) and not third & set(_deny(hinted))
+
+
+@pytest.mark.parametrize("why", UNREAD)
+def test_a_repo_nobody_claims_is_personal_while_the_live_hints_cant_be_read(world, monkeypatch, why):
+    """Whoever asks, not only the one who writes: the guard, the pages, doctor."""
+    lock = load_lock(world.vault)
+    third = _rules(world.code / "ThirdParty")
+
+    def zone(name: str) -> str | None:
+        return denyrules.folder_zone(lock, world.code / name, world.code, world.vault)
+
+    assert zone("ThirdParty") is None and third[0] not in denyrules.deny_rules(lock, "tundra", world.vault, HOST)
+    UNREAD[why](world, monkeypatch)
+    assert zone("ThirdParty") == "personal" and set(third) <= set(denyrules.deny_rules(lock, "tundra", world.vault, HOST))
+    assert (zone("Playground"), zone("JAT")) == ("professional/tundra", "personal")
+
+
+def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):
+    assert denyrules.live_hints(tmp_path) == ({}, "01-Projects")
+
+
+@pytest.mark.parametrize("held", ["manifest", "settings"])
+def test_a_file_held_for_a_moment_is_waited_for(hinted, monkeypatch, capsys, held):
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    left = refused(monkeypatch, getattr(hinted, held), 2)
+    changes = _refresh(hinted)
+    assert left == [] and {(c.rule, c.added) for c in changes} == {(rule, False) for rule in _rules(hinted.code / "Kestrel")}
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file nobody else may open is Windows' own")
+@pytest.mark.parametrize("held", ["manifest", "settings"])
+def test_a_file_really_held_for_a_moment_is_waited_for(hinted, capsys, held):
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    with really_held(getattr(hinted, held), 0.3):
+        changes = _refresh(hinted)
+    assert {(c.rule, c.added) for c in changes} == {(rule, False) for rule in _rules(hinted.code / "Kestrel")}
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file nobody else may open is Windows' own")
+def test_a_manifest_that_stays_held_loses_no_rule(hinted, monkeypatch, capsys):
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 0.2)
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    before = _deny(hinted)
+    with really_held(hinted.manifest):
+        assert _refresh(hinted) == []
+    assert _deny(hinted) == before and "deny rules for tundra not updated" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [OSError(errno.EROFS, "Read-only file system"), ValueError("embedded null byte")],
+                         ids=lambda error: type(error).__name__)
+def test_an_account_that_cant_be_written_stops_none_of_the_others(world, monkeypatch, capsys, error):
+    """`acme` comes first; the repo `tundra` lost must still be closed to it."""
+    (world.home / ".claude-acme").mkdir()
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"') + ACME)
+    world.approve()
+    _refresh(world)
+    world.write_manifest(MANIFEST + ACME)
+    world.approve()
+    capsys.readouterr()
+    replace = os.replace
+
+    def refuses(source, target):
+        if Path(target).name == "deny-acme.json" or Path(target).parent.name == ".claude-acme":
+            raise error
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", refuses)
+    changes = _refresh(world)
+    assert {c.account for c in changes} == {"tundra"} and set(_rules(world.code / "Kestrel")) <= set(_deny(world))
+    assert capsys.readouterr().err == f"erudition: deny rules for acme not updated: {error}\n"

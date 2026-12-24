@@ -93,7 +93,7 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or denyrules.Rewritten([], {}))
     write_lock = access.write_lock
 
     def refused(*_args):
@@ -472,7 +472,7 @@ def test_approve_with_nothing_changed_still_regenerates_deny_rules(approved, mon
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or denyrules.Rewritten([], {}))
     assert "already approved" in access_cli.approve(approved.vault)
     assert len(calls) == 1
 

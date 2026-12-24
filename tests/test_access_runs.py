@@ -14,6 +14,11 @@ rules, which is now also written before the settings that gain a rule:
 `approve-first-yes`, `approve-first-answered-yes`, `approve-first-offers-taken`
 and `approve-no-change-a-deny-rule-gone`.
 
+Two more, `approve-settings-not-json` and `approve-template-gone`, ended with 0
+though an account's deny rules or CLAUDE.md weren't written. That was decided
+otherwise on 2026-12-24: the command says that the approval stands and what is
+missing, and ends with 1. No written byte differs.
+
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
 """
@@ -30,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -153,6 +159,41 @@ class World:
         return {f"<{name}>/{p.relative_to(root).as_posix()}": p.read_bytes()
                 for name, root in (("vault", self.vault), ("home", self.home)) for p in sorted(root.rglob("*"))
                 if p.is_file() and ".git" not in p.parts}
+
+
+def refused(monkeypatch, path: Path, times: int) -> list[int]:
+    """The next `times` reads of `path` fail as they do on Windows while
+    another program holds the file; returns what is left of them."""
+    left = [1] * times
+
+    def refusing(read):
+        def held(self, *args, **kwargs):
+            if self == path and left:
+                left.pop()
+                raise PermissionError(13, "Permission denied", str(path))
+            return read(self, *args, **kwargs)
+
+        return held
+
+    for name in ("read_bytes", "read_text"):
+        monkeypatch.setattr(Path, name, refusing(getattr(Path, name)))
+    return left
+
+
+@contextlib.contextmanager
+def really_held(path: Path, seconds: float | None = None):
+    """`path` opened by a program that shares it with nobody, for `seconds` or
+    as long as the block runs. Windows only."""
+    import _winapi
+
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    if seconds is not None:
+        threading.Timer(seconds, _winapi.CloseHandle, [handle]).start()
+    try:
+        yield
+    finally:
+        if seconds is None:
+            _winapi.CloseHandle(handle)
 
 
 def in_pytests_folder(tmp: Path) -> None:
@@ -405,10 +446,10 @@ def _fingerprints(world: World) -> dict[str, str]:
     lock = access.load_lock(world.vault)
     if not isinstance(lock, access.AccessTable):
         return {}
-    root, sha, host = lock.projects_root(host_key()), denyrules.lock_sha(lock), host_key()
-    repos = denyrules.survey(root)
-    return {denyrules.fingerprint(sha, repos, world.vault, denyrules.outside_rules(
-        lock, account, world.vault, host, repos, denyrules.Seen())): "<the lock's>"
+    sha, host = denyrules.lock_sha(lock), host_key()
+    repos, live, _ = denyrules._Found.on(host, world.vault, lock)
+    return {denyrules.fingerprint(sha, repos, live, world.vault, denyrules.outside_rules(
+        lock, account, world.vault, host, repos, denyrules.Seen(), live)): "<the lock's>"
         for account in lock.accounts if account != access.PERSONAL}
 
 

@@ -335,6 +335,57 @@ def test_cut_off_at_any_write_the_next_approval_finishes(tmp_path, monkeypatch, 
         _a_wider_grant_opens_the_repos(world)
 
 
+class _Cut(BaseException):
+    """The end of a process, as far as its files go."""
+
+
+def _cut_before(at: int, monkeypatch, does: Callable[[], object]) -> bool:
+    """`does()`, ended before its `at`-th rename; False when it had fewer."""
+    replace, count = os.replace, itertools.count(1)
+
+    def last(source, target) -> None:
+        if next(count) == at:
+            raise _Cut
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", last)
+        try:
+            does()
+        except _Cut:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("first", range(1, SCENARIOS["a first approval"].writes + 1))
+def test_two_cuts_in_a_row_leave_every_rule_with_its_owner(tmp_path, monkeypatch, first):
+    """The first approval, then one that only takes rules away: each is cut
+    off at every write it makes. The approval after them finishes both, and
+    a repo that is granted later opens."""
+    world = build(tmp_path, monkeypatch)
+    code = world.home / "Code"
+    (code / "Diary").mkdir()
+    garden, diary, private = (set(denyrules.path_rules(code / name)) for name in ("Garden", "Diary", "Private"))
+
+    def approve() -> None:
+        access_cli.approve(world.vault, yes=True)
+
+    assert _cut_before(first, monkeypatch, approve)
+    begun = _files(world)
+    for second in itertools.count(1):
+        _put_back(world, begun)
+        world.swap(ACME_OWN, ACME_OWN + '  { zone = "shared/garden", allow = ["read", "write"] },\n')
+        cut = _cut_before(second, monkeypatch, approve)
+        approve()
+        assert not garden & _denied(world) and diary | private <= _denied(world), f"cut before writes {first} and {second}"
+        world.swap('repos = ["Garden"]', 'repos = ["Garden", "Diary"]')
+        approve()
+        assert not (garden | diary) & _denied(world) and private <= _denied(world), f"cut before writes {first} and {second}"
+        if not cut:
+            break
+    assert second > 3
+
+
 def _a_wider_grant_opens_the_repos(world: World) -> None:
     """A rule that nobody owns would stay, and nothing would say that the
     grant does nothing."""

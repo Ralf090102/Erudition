@@ -175,13 +175,16 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
 
 
 def _done(outcome: access_plan.Outcome) -> str:
-    """What the approval did. A file that couldn't be written after it makes
-    the command fail, and what was done before that is said first."""
-    if isinstance(outcome.stopped, OSError):
-        raise AccessCliError("\n".join(dict.fromkeys([*outcome.lines, *outcome.failed])))
-    if outcome.stopped is not None:
-        raise outcome.stopped
-    return "\n".join(outcome.lines)
+    """What the approval did. When part of what follows from it wasn't done,
+    the command fails, and says that the approval stands and what is missing."""
+    if not outcome.failed:
+        return "\n".join(outcome.lines)
+    raise AccessCliError("\n".join([
+        *(line for line in outcome.lines if line not in outcome.failed),
+        "The approval stands, but this wasn't done:",
+        *(f"  {line}" for line in outcome.failed),
+        "Run `erudition access approve` again once that is put right.",
+    ]))
 
 
 def _ask_to_share(vault: Path, table: AccessTable, zone_id: str, yes: bool, ask: Ask) -> None:

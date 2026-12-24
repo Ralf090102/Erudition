@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from test_access_runs import (
-    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, wider,
+    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, really_held, refused, wider,
 )
 
 from erudition import access, access_cli, access_plan, bootstrap, denyrules, suggest
@@ -519,7 +519,7 @@ def test_a_manifest_held_for_a_moment_after_its_rename_is_read_back(world, monke
             raise PermissionError(13, "Permission denied", str(path))
         return read_bytes(path)
 
-    monkeypatch.setattr(access_plan, "_REPLACE_SECONDS", 5.0)
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
     monkeypatch.setattr(os, "replace", renamed)
     monkeypatch.setattr(Path, "read_bytes", held)
     access_plan.apply(plan, approve=False)
@@ -657,13 +657,90 @@ def test_a_change_made_while_an_account_is_added_is_kept(world, monkeypatch):
 # After the lock
 
 
-def test_settings_that_cant_be_read_are_reported_and_the_rest_goes_on(world, capsys):
+STANDS = "The approval stands, but this wasn't done:"
+
+
+def test_settings_that_cant_be_read_are_reported_and_the_rest_goes_on(world):
     (world.acme / "settings.json").write_text("{ not json", encoding="utf-8")
     outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
     assert [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
     assert outcome.lines[0].startswith("Approved: wrote ") and "CLAUDE.md: re-rendered for acme" in outcome.lines
     assert access.load_lock(world.vault) == load_manifest(world.vault).access
-    assert "deny rules for acme not updated" in capsys.readouterr().err
+
+
+def test_an_account_whose_rules_were_skipped_is_named_though_its_file_is_free_again(world, monkeypatch):
+    """Named by what happened, since a later look would find nothing wrong."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    left = refused(monkeypatch, world.acme / "settings.json", 1)
+    outcome = _both(plan)
+    assert left == [] and [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
+
+
+def _once_approved(monkeypatch, does: Callable[[], object]) -> None:
+    """`does()` in the moment after the lock was written."""
+    write_lock = access.write_lock
+
+    def then(*args, **kwargs):
+        write_lock(*args, **kwargs)
+        does()
+
+    monkeypatch.setattr(access, "write_lock", then)
+
+
+def test_an_approval_that_stood_is_named_when_the_manifest_breaks_right_after_it(world, monkeypatch, capsys):
+    access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), approve=False)
+    _once_approved(monkeypatch, lambda: world.manifest.write_text("[not toml", encoding="utf-8"))
+    assert access_cli.run(["approve", "--yes", "--vault", str(world.vault)]) == 1
+    said = capsys.readouterr().out.splitlines()
+    said = said[next(at for at, line in enumerate(said) if line.startswith("Approved: wrote ")):]
+    missing = said[said.index(STANDS) + 1:-1]
+    assert [line.partition(": can't read which repos ")[0] for line in missing[:2]] == [
+        "  Deny rules: acme not updated", "  Deny rules: zed not updated"]
+    assert missing[2].startswith("  The deny rules and CLAUDE.md files weren't all updated: ManifestError: ") and len(missing) == 3
+    lock = access.load_lock(world.vault)
+    assert isinstance(lock, access.AccessTable) and lock.accounts["acme"].has_grant_on("shared/alpha")
+
+
+def _deny_of(world: World, account: str) -> set[str]:
+    settings = world.home / f".claude-{account}/.claude/settings.json"
+    return set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
+
+
+def test_a_config_folder_that_no_file_can_have_is_named_and_stops_no_other(world):
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+    assert garden <= _deny_of(world, "zed")
+    world.swap("~/.claude-acme/.claude", "~/.claude-acme\\u0000/.claude")
+    outcome = _both(access_plan.plan_grant(world.vault, "zed", "shared/garden", ["read", "write"]))
+    assert outcome.lines[0].startswith("Approved: wrote ")
+    assert [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
+    assert not garden & _deny_of(world, "zed")
+
+
+def test_a_manifest_held_for_a_moment_after_the_lock_leaves_nothing_undone(world, monkeypatch):
+    left: list[int] = []
+    _once_approved(monkeypatch, lambda: left.extend([1, 1]))
+    read_bytes = Path.read_bytes
+
+    def held(path):
+        if path == world.manifest and left:
+            left.pop()
+            raise PermissionError(13, "Permission denied", str(path))
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", held)
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    monkeypatch.setattr(denyrules, "regenerate", lambda *_args: denyrules.Rewritten([], {}))
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
+    assert left == [] and outcome.failed == () and "CLAUDE.md: re-rendered for acme" in outcome.lines
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file nobody else may open is Windows' own")
+@pytest.mark.parametrize("held", ["manifest", "settings"])
+def test_a_file_really_held_for_a_moment_after_the_lock_leaves_nothing_undone(world, monkeypatch, held):
+    path = world.manifest if held == "manifest" else world.acme / "settings.json"
+    _once_approved(monkeypatch, lambda: really_held(path, 0.3).__enter__())
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
+    assert outcome.failed == () and "CLAUDE.md: re-rendered for acme" in outcome.lines
 
 
 def test_a_failure_after_the_lock_is_reported_and_not_undone(world, monkeypatch):
@@ -681,7 +758,8 @@ def test_a_failure_after_the_lock_is_reported_and_not_undone(world, monkeypatch)
     with pytest.raises(AccessCliError) as caught:
         access_cli.approve(world.vault, yes=True)
     said = str(caught.value).splitlines()
-    assert said[0].startswith("Approved: wrote ") and said[-1] == outcome.failed[0] and caught.value.code == 1
+    assert said[0].startswith("Approved: wrote ") and said[-3:-1] == [STANDS, f"  {outcome.failed[0]}"]
+    assert caught.value.code == 1
 
 
 def test_an_error_after_the_lock_never_says_the_lock_was_not_written(world, monkeypatch):
@@ -738,7 +816,7 @@ def test_a_template_that_is_gone_is_a_failure_too(world):
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), RuntimeError("Could not determine home directory.")],
                          ids=lambda error: type(error).__name__)
 @pytest.mark.parametrize(("module", "name"), [
-    (denyrules, "regenerate"), (denyrules, "survey"), (denyrules, "on_this_host"), (denyrules, "_read_json"),
+    (denyrules, "regenerate"), (denyrules, "survey"), (denyrules, "config_folder"), (denyrules, "_read_json"),
     (bootstrap, "scope_claude_md_path"), (bootstrap, "refresh_scope_claude_md"), (bootstrap, "missing_scope_template"),
 ], ids=lambda it: it if isinstance(it, str) else it.__name__.rpartition(".")[2])
 def test_nothing_after_the_lock_raises(world, monkeypatch, module, name, error):

@@ -33,7 +33,6 @@ import io
 import json
 import os
 import re
-import sys
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -51,8 +50,6 @@ NAMED = 200
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)$", re.IGNORECASE)
-# platform: Windows refuses to open a file in the moment another program replaces it.
-_REPLACE_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
 
 class AccessCliError(Exception):
@@ -262,7 +259,7 @@ class Unreadable(AccessCliError):
 def _bytes(vault: Path, rel: str) -> bytes | None:
     path = vault / rel
     try:
-        return dailynote._retrying(path.read_bytes, path, _REPLACE_SECONDS)
+        return denyrules.when_free(path.read_bytes, path)
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         return None
     except OSError as exc:
@@ -361,7 +358,7 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
         written = text.replace("\n", original.newline)
         dailynote.write_atomic(vault, path, written, newline="")
         try:
-            dailynote._retrying(lambda: Vault(vault).manifest, path, _REPLACE_SECONDS)
+            denyrules.when_free(lambda: Vault(vault).manifest, path)
         except ManifestError as exc:
             if original.digest is not None:
                 dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
@@ -867,14 +864,12 @@ def with_offers(plan: Plan, chosen: Iterable[suggest.Offer]) -> Plan:
 class Outcome:
     """What `apply` did. `lines` is what `access approve` prints; `after` the
     digests the two files have now (the lock's is None too when it can't be
-    read back); `failed` everything that went wrong once the lock was written,
-    which stays written; `stopped` the error, named there too, that left the
-    rest undone."""
+    read back); `failed` a line for everything that wasn't done once the lock
+    was written, which stays written: who shows `lines` shows these too."""
 
     lines: tuple[str, ...]
     after: Digests
     failed: tuple[str, ...] = ()
-    stopped: Exception | None = None
 
 
 def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
@@ -918,60 +913,37 @@ def _followed_through(plan: Plan, after: Digests) -> Outcome:
     sha = denyrules.lock_sha(table)
     changes: list[denyrules.Change] = []
     claude_mds: list[str] = []
-    not_rendered: list[str] = []
-    stopped: Exception | None = None
+    failed: list[str] = []
+    stopped: list[str] = []
     try:
-        changes = _bring_rules_in_line(vault, table)
+        changes, skipped = _bring_rules_in_line(vault, table)
+        failed += [f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()]
         claude_mds, not_rendered = _refresh_claude_mds(vault, table)
+        failed += not_rendered
     except Exception as exc:  # noqa: BLE001
-        stopped = exc
+        stopped = [f"The deny rules and CLAUDE.md files weren't all updated: {type(exc).__name__}: {exc}"]
     rules = [f"Deny rules: {len(changes)} change(s)."] if changes else []
     if plan.lines:
         lines = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).", *rules, *claude_mds,
                  "Other machines pick it up on their next git pull."]
     else:
         lines = [" ".join(["The live access table is already approved; nothing changed.", *rules]), *claude_mds]
-    failed = [*_rules_left_alone(vault, table), *not_rendered]
     if plan.lines and after.lock is None:
         failed.append(f"{access.LOCK_PATH} was written and can't be read back; "
                       "the CLAUDE.md files that follow from it weren't refreshed.")
-    if stopped is not None:
-        failed.append(f"The deny rules and CLAUDE.md files weren't all updated: {type(stopped).__name__}: {stopped}")
-    return Outcome(tuple(lines), after, tuple(failed), stopped)
+    return Outcome(tuple(lines), after, (*failed, *stopped))
 
 
-def _bring_rules_in_line(vault: Path, table: AccessTable) -> list[denyrules.Change]:
+def _bring_rules_in_line(vault: Path, table: AccessTable) -> denyrules.Rewritten:
     """`denyrules.regenerate` for `table`, just approved. When another
     approval lands meanwhile, its rules may be overwritten here with older
     ones: they are written again, until the last approved table's stand."""
     sha = denyrules.lock_sha(table)
-    changes = denyrules.regenerate(vault, table, sha, host_key())
+    changes, skipped = denyrules.regenerate(vault, table, sha, host_key())
     while isinstance(approved := access.load_lock(vault), AccessTable) and (newer := denyrules.lock_sha(approved)) != sha:
         sha = newer
-        denyrules.regenerate(vault, approved, sha, host_key())
-    return changes
-
-
-def _rules_left_alone(vault: Path, table: AccessTable) -> list[str]:
-    """A line for each account whose deny rules `denyrules.regenerate` leaves
-    as they were, which it says on stderr only: a file or a config folder it
-    can't read."""
-    left = []
-    for account in sorted(set(table.accounts) - {PERSONAL}):
-        try:
-            folder = _config_folder(table, account)
-            for path in (denyrules.record_path(vault, account), folder / "settings.json") if folder else ():
-                denyrules._read_json(path)
-        except (OSError, RuntimeError) as exc:
-            left.append(f"Deny rules: {account} not updated: {exc}")
-    return left
-
-
-def _config_folder(table: AccessTable, account: str) -> Path | None:
-    """The account's config folder when this host has it. Raises
-    `denyrules.DenyRulesError` for one that can't be reached."""
-    folder = access.account_config_dir(table, account, host_key())
-    return folder if folder is not None and denyrules.on_this_host(folder) else None
+        skipped = denyrules.regenerate(vault, approved, sha, host_key()).skipped
+    return denyrules.Rewritten(changes, skipped)
 
 
 def _refresh_claude_mds(vault: Path, table: AccessTable) -> tuple[list[str], list[str]]:
@@ -979,13 +951,13 @@ def _refresh_claude_mds(vault: Path, table: AccessTable) -> tuple[list[str], lis
     config folder is on this host, from the lock just approved. One line per
     file written, template missing or write failed, nothing for an unchanged
     account; and those of the lines that tell of a failure. A config folder
-    that can't be reached is `_rules_left_alone`'s to name."""
-    manifest = Vault(vault).manifest
+    that can't be reached is named with its deny rules."""
+    manifest = denyrules.live_manifest(vault)
     said: list[str] = []
     failed: list[str] = []
     for account_id in sorted(set(table.accounts) - {PERSONAL}):
         try:
-            if _config_folder(table, account_id) is None or bootstrap.scope_claude_md_path(vault, account_id) is None:
+            if denyrules.config_folder(table, account_id, host_key()) is None or bootstrap.scope_claude_md_path(vault, account_id) is None:
                 continue
             if bootstrap.refresh_scope_claude_md(vault, manifest, account_id):
                 said.append(f"CLAUDE.md: re-rendered for {account_id}")
