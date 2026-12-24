@@ -43,7 +43,7 @@ With a load of about 20 from other work, `git commit` took 31 to 49 ms more, and
 
 - A work account's own commands, 31,995 different ones: 199 name an access file. Base refuses 98 of them, now 96.
 - The rule itself refused 68 and refuses 66. The two that run now were the only ones that just read: patterns of `awk`. The other 66 hand a script to Python, `perl` or a shell.
-- `tests/test_guard_reads.py`: 88 attempts to hide an opening behind a harmless word, all refused, at base as now. Of 17 honest reads, 7 failed before the rule.
+- `tests/test_guard_reads.py`: 100 attempts to hide an opening behind a harmless word, all refused, at base as now. The last 12 came with the review of this rule: options that the shell makes of braces, a second command in `sed`'s script, and `<>`; 11 of them had passed. Of 39,408 real commands, 260 of which name an access file, none is judged otherwise since. Of 17 honest reads, 7 failed before the rule.
 
 ## Python by another name, and Python that starts Erudition
 
@@ -66,4 +66,4 @@ With a load of about 20 from other work, `git commit` took 31 to 49 ms more, and
 
 ## Size
 
-`erudition/` against its base: 459 lines in, 34 out, 425 net. The brief said 350. The coordinator allowed 400 for the cases it wanted kept (pathspecs that exclude, repos of SHA-256, the command's own text), and 425 for reading Python code with `ast`, since 10 honest commands refused would have been too many. Tests: 837 net.
+`erudition/` against its base: 459 lines in, 34 out, 425 net; 429 net after its reviews. The brief said 350. The coordinator allowed 400 for the cases it wanted kept (pathspecs that exclude, repos of SHA-256, the command's own text), and 425 for reading Python code with `ast`, since 10 honest commands refused would have been too many. Tests: 837 net.

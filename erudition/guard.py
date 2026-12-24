@@ -297,15 +297,16 @@ _SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END
 _ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
 _ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _ONLY_PRINTS = {**dict.fromkeys("cat cut echo egrep fgrep grep head ls nl pwd tail tr".split(), ".*"), "cd": "(?!-).*",
-                "sed": r"-n [\d,$]+p(?!.* -).*", "wc": "(?!.*--).*"}
-"""The programs, with the words they may have, that start no other one, write no file and open none but those they name."""
+                "sed": r"-n\0[\d,$]+p(?:\0(?!-)[^\0]*)*", "wc": "(?!.*--).*"}
+"""The programs, with the words they may have (a NUL between two), that start no other one, write no file and open none but those they name."""
 _AWK_PATTERN = r"/(?:[^/\\\n\[]|\\.|\[(?!\^?\])[^\]\[/\\\n]+\])+/"
 _AWK_WORDS = ("BEGIN|END|print|printf|next|exit|if|else|in|length|substr|g?sub|match|index|split|to(?:low|upp)er|NR|FNR|NF|FS|OFS|FILENAME|RSTART|RLENGTH"
               "|[A-Za-z]")
 _AWK_THAT_PRINTS = re.compile(
-    rf"\s*(?:{_AWK_PATTERN})?(?>(?:[,;{{}}(~!\n]|&&|\|\|)\s*(?:{_AWK_PATTERN})?|[ \t<=+*%?:)\]\[$-]|\d+|\"(?:[^\"\\\n]|\\.)*\"|(?:{_AWK_WORDS})(?!\w))*+")
+    rf"(?![\s\S]*[{{,]-)\s*(?:{_AWK_PATTERN})?(?>(?:[,;{{}}(~!\n]|&&|\|\|)\s*(?:{_AWK_PATTERN})?|[ \t<=+*%?:)\]\[$-]|\d+|\"(?:[^\"\\\n]|\\.)*\"|(?:{_AWK_WORDS})(?!\w))*+")
 """A program of awk in which every sign is known: no other program, no file by a name that it makes. A slash begins a pattern
-only where nothing can be divided, and no pattern or bracket is taken that one awk ends elsewhere than another."""
+only where nothing can be divided, and no pattern or bracket is taken that one awk ends elsewhere than another. A minus
+behind a brace or a comma could be an option that the shell takes out of `{-f,-}`."""
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
@@ -557,13 +558,16 @@ def _what_runs(code: str) -> str | None:
 def _only_prints(command: shellread.Command) -> bool:
     """Whether a command does nothing but print what it reads in files that its own words name."""
     if command.inner or command.texts or command.grouped or command.opened or command.closed or LIVE in "".join(command.words) or any(
-            command.words[i] != "/dev/null" for i in command.written):
+            command.words[i] != "/dev/null" and (i in command.written or not command.words[i].isdigit()) for i in command.redirects):
         return False
     name, words = "".join(command.args[:1]), command.args[1:]
     if name == "awk":
-        words = words[2 if words[:1] == ["-F"] else words[:1] != [] and words[0][:2] == "-F" :]
-        return bool(words and _AWK_THAT_PRINTS.fullmatch(words[0])) and not any(word[:1] == "-" or i and "=" in word for i, word in enumerate(words))
-    return name in _ONLY_PRINTS and bool(re.fullmatch(_ONLY_PRINTS[name], " ".join(words), re.DOTALL))
+        at = 2 if words[:1] == ["-F"] else int("".join(words[:1])[:2] == "-F")
+        program, words[at : at + 1] = "".join(words[at : at + 1]), []
+        fits = bool(program and _AWK_THAT_PRINTS.fullmatch(program)) and not any(word[:1] == "-" or "=" in word for word in words[at:])
+    else:
+        fits = name in _ONLY_PRINTS and bool(re.fullmatch(_ONLY_PRINTS[name], "\0".join(words), re.DOTALL))
+    return fits and not any("{" in word for word in words)
 
 
 def _in_code(pipelines: list[Pipeline]) -> bool:
