@@ -173,7 +173,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
     the raw text shows nothing, after `check`. A failure blocks a
     non-personal account (it raises to `git_guard`) and allows the personal
     account with one line on stderr."""
-    from erudition import guard, review
+    from erudition import guard, psread, review
 
     vault, lock, account = hook_account.account_of(hook_input, quiet=True)
     table = lock if isinstance(lock, access.AccessTable) else None
@@ -206,14 +206,17 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
             return None
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
-    policy_of = _policy_of(vault, table, strict)
+    policy_of, reader = _policy_of(vault, table, strict), guard.reader_of(hook_input)
 
     def judged(composed: bool) -> Verdict:
         if composed and check and (verdict := check())[0] != guard.ALLOW:
             return verdict
-        reason = guard.account_block(command, cwd, account.id, can_write, vault, composed) if strict else None
-        reason = reason or review.command_block(command, cwd, vault, policy_of, strict, composed)
-        return (guard.BLOCK, f"BLOCKED: {reason}.") if reason else (guard.ALLOW, "")
+        for text, as_read in guard.to_judge(command, composed, reader):
+            reason = guard.account_block(text, cwd, account.id, can_write, vault, as_read, reader) if strict else None
+            if reason := reason or review.command_block(text, cwd, vault, policy_of, strict, as_read, reader):
+                return guard.BLOCK, f"BLOCKED: {reason}."
+        named = next(filter(None, map(guard.unread, reader.scripts(command))), None) if composed and reader is psread and not strict else None
+        return guard.ALLOW, f"the command runs, though code in it can't be read, which names {named}" if named else ""
 
     def both() -> Verdict:
         return verdict if (verdict := judged(False))[0] != guard.ALLOW else judged(True)
@@ -225,6 +228,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         try:
             if (verdict := _in_time(partial(judged, composed), answers, waits_only=not composed))[0] != guard.ALLOW:
                 return verdict
+            failed += filter(None, verdict[1:])
         except ANY_FAILURE as exc:  # noqa: BLE001
             failed.append(f"{what} (allowing): {type(exc).__name__}: {exc}")
     if failed:

@@ -8,13 +8,21 @@ holds it; `Command.depth` counts what it stands in. As in `shellread`, `LIVE`
 stands for what only the shell knows. A value (`'a', $x`, `[X]::f('a')`) is a
 `Command` with `is_value`: its words are the strings in it, and its text is
 what it hands to the next of its pipeline when all of it is written out.
+
+`scripts(command)` is for the guard's rules: the commands in the words those
+know from Bash (`cd`, `ls -R`, `export X=…`), and the code that a command hands
+to a shell or to `cmd` read again.
 """
 
 from __future__ import annotations
 
 import re
+import sys
+from collections.abc import Iterator
+from functools import lru_cache
 
-from erudition.shellread import LIVE, Command, Pipeline
+from erudition import shellread
+from erudition.shellread import LIVE, Command, Pipeline, program
 
 _BLANK = " \t\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
 _SINGLE, _DOUBLE, _DASH = "'‘’‚‛", '"“”„', "–—―-"
@@ -58,8 +66,185 @@ _IN = re.compile(r"(?i)\s*\$\S+\s+in(?!\w)")
 _IN_A_TYPE = re.compile(rf"[{_SINGLE}][^{_SINGLE}]*[{_SINGLE}]|[{_DOUBLE}][^{_DOUBLE}]*[{_DOUBLE}]|[^\[\]{_SINGLE}{_DOUBLE}]+")
 
 
+ENCODED = "-EncodedCommand"
+"""What `Script.unread` says of code that is in no letters to read."""
+_MEANS = {name: means for means, names in {
+    "cd": "set-location push-location sl chdir pushd cd", "popd": "pop-location popd", "ls": "get-childitem gci dir ls", "grep": "select-string sls",
+    "export": "set-item si new-item ni set-content sc", "unset": "remove-item ri rm del erase rd rmdir clear-item cli",
+    "start": "start-process saps start", "iex": "invoke-expression iex", "echo": "write-output write echo", "powershell": "powershell pwsh",
+}.items() for name in names.split()}
+_MOVES_BY_NAME = re.compile(r"(?:cd|chdir)([.~/\\].*)|([A-Za-z]:)")
+_AN_OPTION = re.compile(rf"(-[A-Za-z]\w*):([^{LIVE}]?.*)", re.DOTALL)
+_WITH_A_VALUE = re.compile(r"-(?:fi(?!le$)|inc|exc|d(?!i)|a|enc|er|cont|cu)\w*", re.IGNORECASE)
+_BELOW = re.compile(r"(?i)-r\w*|-s|-d(?!i)\w*|/s")
+_IN_ENV = re.compile(r"(?:env|\$env|\$\{env):[\\/]*(\w+)\}?", re.IGNORECASE)
+_SET_BY_NAME = re.compile(r"CLAUDE_CONFIG_DIR|GIT_\w+|GH_REPO", re.IGNORECASE)
+_HOLDS_A_MESSAGE = frozenset("commit tag merge notes stash pr issue release".split())
+_IS_A_MESSAGE = re.compile(r"-[a-z]*m|-[bt]|--(?:message|body|title|notes)")
+_RUNS_CODE, _IS_ENCODED = re.compile(r"(?i)[-/]c(?:o(?!nf)\w*|wa)?"), re.compile(r"(?i)[-/]e(?:c|nc?\w*)?")
+_SHELL_TAKES = re.compile(r"(?i)[-/](?:e[px]|i[nf]|o|w(?!or|d$)|cu|conf|se|ps|v)\w*")
+_WORDS_OF_CMD, _JOINERS_OF_CMD = re.compile(r'(?:"[^"]*"?|[^\s"])+'), re.compile(r'((?:"[^"]*"?|\^.|[^"&|\n^])*)(&&?|\|\|?|\n|\Z)')
+
+
 class UnreadableError(Exception):
     pass
+
+
+class Script(shellread.Script):
+    """What PowerShell runs, or `cmd`: a move in it counts for all that follows."""
+
+
+@lru_cache(maxsize=1)
+def scripts(command: str) -> list[shellread.Script]:
+    return [_script(command.replace(LIVE, "?"), command, 0)]
+
+
+def commands(command: str) -> Iterator[Command]:
+    """Every command of `scripts(command)`, at any depth."""
+    return (c for whole in scripts(command) for script in whole.within() for p in script.walk() for c in p.commands)
+
+
+def _script(code: str, source: str, level: int) -> Script:
+    try:
+        script = Script(pipelines(code) if level <= shellread._DEEPEST else [])
+    except (UnreadableError, RecursionError):
+        return Script([], _without_quotes(source))
+    script.unread = _without_quotes(source) if level > shellread._DEEPEST or LIVE in code else ""
+    for pipeline in script.pipelines:
+        for at, command in enumerate(pipeline.commands):
+            command.scripts = list(_handed_on(pipeline, at, level + 1)) if command.words and not command.is_value else []
+            if any(script.unread for script in command.scripts):
+                script.unread = script.unread or " ".join(word for p in script.pipelines for c in p.commands if c.is_value for word in c.words)
+    script.pipelines = [told for pipeline in script.pipelines for told in _as_rules_know(pipeline)]
+    return script
+
+
+def _without_quotes(text: str) -> str:
+    return re.sub(f"[`{_SINGLE}{_DOUBLE}]", "", text).replace("\\", "/")
+
+
+def _handed_on(pipeline: Pipeline, at: int, level: int) -> Iterator[shellread.Script]:
+    """What the pipeline's command `at` gives to a shell, `cmd` or `Start-Process` to run."""
+    command, source = pipeline.commands[at], pipeline.said()
+    args = command.args[shellread.program_at(command.args) :]
+    name, rest = _MEANS.get(program("".join(args[:1])), program("".join(args[:1]))), args[1:]
+    if name == "iex":
+        yield _script(" ".join(word for word in rest if not re.fullmatch("(?i)-c\\w*", word)) or _fed(pipeline, at), source, level)
+    elif name == "powershell":
+        yield from _given_to_powershell(program(args[0]), rest, _fed(pipeline, at), source, level)
+    elif name == "start":
+        folder, words, option = "", list[str](), ""
+        for group in values(command)[1:]:
+            if group[0][:1] == "-" and option[:2].lower() != "-a":
+                option = group[0]
+                continue
+            if option[:3].lower() == "-wo":
+                folder = group[0]
+            else:
+                words += " ".join(group).split()
+            option = ""
+        yield _moved_to(folder, Script([told for told in _as_rules_know(Pipeline([Command(words or [LIVE])]))]))
+    elif name == "cmd" and (n := next((i for i, word in enumerate(rest) if word[:2].lower() in ("/c", "/k", "/r")), None)) is not None:
+        yield _of_cmd(" ".join([rest[n][2:], *rest[n + 1 :]]), source)
+    elif any(shellread.TAKES_CODE.fullmatch(program(word)) for word in args):
+        for words in (args, [word.replace('"', "") for word in args]):
+            yield from shellread._handed_over(Pipeline([Command(words, texts=[_fed(pipeline, at)] if at else [])]), 0, source, level)
+
+
+def _fed(pipeline: Pipeline, at: int) -> str:
+    """The text that command `at` is given by the one before it, `LIVE` for one that isn't written out."""
+    before = pipeline.commands[at - 1] if at else Command(["echo"])
+    name = program("".join(before.args[:1]))
+    if name == "out-string" and at > 1:
+        return _fed(pipeline, at - 1)
+    return "\n".join(before.texts if before.is_value else before.args[1:] if _MEANS.get(name) == "echo" else [LIVE]) or LIVE * before.is_value
+
+
+def _given_to_powershell(name: str, rest: list[str], fed: str, source: str, level: int) -> Iterator[Script]:
+    folder, at = "", 0
+    while at < len(rest):
+        word = rest[at]
+        if _IS_ENCODED.fullmatch(word):
+            yield Script([], ENCODED)
+        if _RUNS_CODE.fullmatch(word) or (word[:1] not in ("-", "/") and name == "powershell"):
+            code = " ".join(rest[at + (word[:1] in ("-", "/")) :])
+            yield _moved_to(folder, _script(fed if code in ("", "-") else code, source, level))
+            return
+        if word[:1] not in ("-", "/") or re.fullmatch(r"(?i)[-/]f\w*", word):
+            return
+        takes_folder = re.fullmatch(r"(?i)[-/]w(?:d|or\w*)", word)
+        folder = "".join(rest[at + 1 : at + 2]) if takes_folder else folder
+        at += 2 if takes_folder or _SHELL_TAKES.fullmatch(word) else 1
+    if fed:
+        yield _moved_to(folder, _script(fed, source, level))
+
+
+def _moved_to(folder: str, script: Script) -> Script:
+    if folder and script.pipelines:
+        script.pipelines[0].joiner = "&&"
+        script.pipelines.insert(0, Pipeline([Command(["cd", folder.replace("\\", "/")])]))
+    return script
+
+
+def _of_cmd(code: str, source: str) -> Script:
+    """What `cmd` runs, `LIVE` for its variables."""
+    found, joiner, code = list[Pipeline](), "", re.sub(r"%[^%\s]+%", LIVE, code.strip().removeprefix('"'))
+    for piece, following in _JOINERS_OF_CMD.findall(code):
+        words = [word.replace('"', "") for word in _WORDS_OF_CMD.findall(re.sub(r"\^(.)", r"\1", piece).strip().lstrip("@("))]
+        if words[:1] == ["set"]:
+            words = ["export", " ".join(words[1:])]
+        if words:
+            found += _as_rules_know(Pipeline([Command([word for word in words if word.lower() != "/d"])], joiner))
+        joiner = following
+    return Script(found, _without_quotes(source) if LIVE in code else "")
+
+
+def _as_rules_know(pipeline: Pipeline) -> list[Pipeline]:
+    """The pipeline with its commands in the words that the guard's rules know from Bash, and what it assigns to a variable
+    of the environment as an `export` after it."""
+    after = list[Pipeline]()
+    for command in pipeline.commands:
+        if named := _IN_ENV.fullmatch(command.assigned):
+            after.append(Pipeline([Command(["export", f"{named[1]}={''.join(command.words[:1]) if command.texts else LIVE}"])]))
+        written = [command.words[at] for at in sorted(command.redirects)]
+        words = [word for word in _in_bash_words(command.args, command.is_value and not command.texts) if word]
+        if sys.platform == "win32" or program("".join(words[:1])) != "git":
+            words, written = ([word.replace("\\", "/") for word in each] for each in (words, written))
+        command.words, command.redirects = [*words, *written], set(range(len(words), len(words) + len(written)))
+        command.written = sorted(command.redirects)
+    return [pipeline, *after]
+
+
+def _in_bash_words(args: list[str], is_worked_out: bool) -> list[str]:
+    first = "".join(args[:1])
+    name, means = program(first), _MEANS.get(program(first), "")
+    if is_worked_out:
+        at = next((i for i, word in enumerate(args) if _SET_BY_NAME.fullmatch(word)), None)
+        return args if at is None else ["export", f"{args[at]}={''.join(args[at + 1 : at + 2])}", *args]
+    if "--%" in args:
+        at = args.index("--%")
+        args = [*args[:at], *(word.replace('"', "") for word in _WORDS_OF_CMD.findall(" ".join(args[at + 1 :])))]
+    if name in ("git", "gh"):
+        begun = next((i for i, word in enumerate(args) if word in _HOLDS_A_MESSAGE), len(args)) + 1
+        return [*args[:begun], *("message" if re.search(r"\s", word) or _IS_A_MESSAGE.fullmatch(before) else word
+                                 for before, word in zip(args[begun - 1 :], args[begun:], strict=False))]
+    if moves := _MOVES_BY_NAME.fullmatch(first):
+        return ["cd", moves[1] or LIVE]
+    rest = [part for word in args[1:] for found in [_AN_OPTION.fullmatch(word)] for part in (found.groups() if found else [word])]
+    if means == "cd":
+        return ["cd", *(LIVE if word in ("-", "+") else word for word in rest)]
+    if means in ("export", "unset"):
+        at = next((i for i, word in enumerate(rest) if _IN_ENV.fullmatch(word)), None)
+        if at is not None and (named := _IN_ENV.fullmatch(rest[at])):
+            return ["unset", named[1]] if means == "unset" else ["export", f"{named[1]}={rest[-1] if at + 1 < len(rest) else LIVE}"]
+    if means in ("ls", "grep"):
+        pattern = next((i + 1 for i, word in enumerate(rest) if re.fullmatch(r"(?i)-pat(?!h$)\w*", word)), None)
+        kept = [f"-{before}={word}" if _WITH_A_VALUE.fullmatch(before) else word for before, word in zip(["", *rest], rest, strict=False)
+                if word[:1] not in ("-", "/") or len(word) > 2 and word[0] == "/"]
+        if means == "ls":
+            return ["ls", *["-R"] * any(map(_BELOW.fullmatch, rest)), *kept]
+        return ["grep", *(rest[pattern : pattern + 1] if pattern else []), *(word for word in kept if not pattern or word != "".join(rest[pattern : pattern + 1]))]
+    return [first, *rest]
 
 
 def read(command: str) -> list[Pipeline] | None:

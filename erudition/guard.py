@@ -33,16 +33,17 @@ import re
 import socket
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from itertools import accumulate, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
+from types import ModuleType
 from urllib.parse import unquote
 
-from erudition import access, shellread
+from erudition import access, psread, shellread
 from erudition.manifest import folded
 from erudition.shellread import LIVE, Pipeline
 from erudition.shellread import program as _program
@@ -107,11 +108,31 @@ def _on_disk(question: Callable, path: str):
     return path if question is os.path.realpath else False
 
 
+def reader_of(hook_input: dict) -> ModuleType:
+    """What reads the call's command: `shellread`, or `psread` for Claude Code's `PowerShell` tool."""
+    return psread if hook_input.get("tool_name") == "PowerShell" else shellread
+
+
+def to_judge(command: str, composed: bool, reader: ModuleType) -> list[tuple[str, bool]]:
+    """The texts to judge, and for each whether as the reader composes it. The checks of the raw text get a Bash command
+    whole, and of a PowerShell one the code it gives to a program whose language nobody reads."""
+    if reader is shellread or not composed:
+        return [(command, composed)] if reader is shellread else []
+    pipelines = [p for whole in reader.scripts(command) for script in whole.within() for p in script.pipelines]
+    given = "\n".join(p.said() for p in pipelines for c in p.commands if not c.scripts and any(
+        _INTERPRETER.fullmatch(_program(word)) for word in c.args[: shellread.program_at(c.args) + 1]))
+    if LIVE in given:
+        given += "\n".join(["", *(p.said() for p in pipelines if p.commands[0].is_value)])
+    return [*([(given.replace(LIVE, "$"), False)] if given else []), (command, True)]
+
+
 def check(hook_input: dict, composed: bool = False) -> tuple[int, str]:
     """(exit code, stderr message) for one PreToolUse call."""
     tool_input = hook_input.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    reason = dangerous(command, composed) if isinstance(command, str) else None
+    reader = reader_of(hook_input)
+    texts = to_judge(command, composed, reader) if isinstance(command, str) else []
+    reason = next((found for text, as_read in texts if (found := dangerous(text, as_read, reader))), None)
     if reason:
         return BLOCK, (
             f"BLOCKED: '{command}' matches dangerous pattern '{reason}'. "
@@ -120,10 +141,10 @@ def check(hook_input: dict, composed: bool = False) -> tuple[int, str]:
     return ALLOW, ""
 
 
-def dangerous(command: str, composed: bool = False) -> str | None:
+def dangerous(command: str, composed: bool = False, reader: ModuleType = shellread) -> str | None:
     """The blocked pattern the command matches, e.g. "git push --force", else
     None. What is harmless once is harmless with the fewer words after it."""
-    segments = ((c.args for c in shellread.commands(command)) if composed else
+    segments = ((c.args for c in reader.commands(command)) if composed else
                 (segment.split() for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]))
     for words in segments:
         after, harmless = [len(words)] * (len(words) + 2), set()
@@ -378,7 +399,7 @@ def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
     return folders
 
 
-def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> str | None:
+def _vaults_access_file(command: str, cwd: str | None, vault: Path | None, read: list[Pipeline] | None = None) -> str | None:
     """The access file `command` may open or change, else None.
 
     A word that ends in either name is a path: it is refused when one of the
@@ -392,7 +413,7 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
     found = _access_file(_QUOTING.sub("", command))
     if found is None:
         return None
-    pipelines = shellread.read(command) if vault is not None else None
+    pipelines = read or (shellread.read(command) if vault is not None else None)
     if vault is None or pipelines is None or _in_code(pipelines):
         return found.group(0)
     folders = _folders(pipelines, cwd)
@@ -477,33 +498,35 @@ def _access_change(text: str) -> str | None:
 
 
 def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck,
-                  vault: Path | None = None, composed: bool = False) -> str | None:
+                  vault: Path | None = None, composed: bool = False, reader: ModuleType = shellread) -> str | None:
     """Why `account` may not run `command`, else None. `can_write(repo)` is
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
     JUDGED_VAULT.set(vault)
     DRIVE_SHARES.set(False)
-    text = re.sub(r"\\\r?\n", "", command) if composed else command
-    given = [script.code for whole in shellread.scripts(command) for script in whole.within()] if composed else []
-    if found := next(filter(None, (_vaults_access_file(code, cwd, vault) for code in (text, *given))), None):
+    is_bash = reader is shellread or not composed
+    text = (re.sub(r"\\\r?\n", "", command) if composed else command) if is_bash else ""
+    given = [script for whole in reader.scripts(command) for script in whole.within()] if composed else []
+    codes = [(script.code, None) if is_bash else (" ".join(p.said() for p in script.pipelines), [*script.walk()]) for script in given]
+    if found := next(filter(None, (_vaults_access_file(code, cwd, vault, read) for code, read in ((text, None), *codes))), None):
         return f"{account} {_IS_PERSONAL.format(found)}"
     if what := _access_change(_STRIP.sub(" ", text)):
         return _ONLY_PERSONAL.format(account, what)
     if _PYTHON.search(text) and (code := _ADMIN_CODE.search(text)):
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
-    for call in (composed_calls if composed else walk)(command, cwd):
+    for call in composed_calls(command, cwd, reader) if composed else walk(command, cwd):
         if call.program == "git" and (
                 reason := _git_block(call.args, call.here, account, can_write, call.redirected)):
             return reason
-    return _composed_block(command, cwd, account, vault) if composed else None
+    return _composed_block(command, cwd, account, vault, reader) if composed else None
 
 
-def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
+def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None, reader: ModuleType) -> str | None:
     """What only the reader's words show, last code for a shell that can't be read."""
     stands = tuple(dict.fromkeys((_slashed(cwd), _from(cwd, cwd).replace(LIVE, _slashed(cwd))))) if cwd else (LIVE,)
-    for whole in shellread.scripts(command):
-        calls = list(_calls(whole.pipelines, None, stands))
+    for whole in reader.scripts(command):
+        calls = list(_calls_of(whole, None, stands))
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
                    _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
         for call in calls:
@@ -515,11 +538,16 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                             f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
             if refused := _reaches(call, vault):
                 return f"{account} {refused}"
-        for code in dict.fromkeys(script.unread for script in whole.within()):
-            if what := _guarded_name(code):
-                return (f"{account} can't run this: git-guard can't read all of the code it gives a shell, which names "
-                        f"{what}: write it without nesting, or as separate commands")
+        if what := unread(whole):
+            return (f"{account} can't run this: git-guard can't read all of the code it gives a shell, which names "
+                    f"{what}: write it without nesting, or as separate commands")
     return None
+
+
+def unread(whole: shellread.Script) -> str | None:
+    """What a rule is about that the code in a script names which can't be read, else None."""
+    codes = dict.fromkeys(script.unread for script in whole.within())
+    return psread.ENCODED if psread.ENCODED in codes else next(filter(None, map(_guarded_name, codes)), None)
 
 
 def _guarded_name(code: str) -> str | None:
@@ -888,16 +916,48 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
             here = None
 
 
-def composed_calls(command: str, cwd: str | None) -> Iterator[Call]:
+def composed_calls(command: str, cwd: str | None, reader: ModuleType = shellread) -> Iterator[Call]:
     """`walk` over the reader's commands, `$` for what only the shell knows."""
-    redirected = any(_GIT_ENV.search(word) for c in shellread.commands(command) for word in c.words)
-    for whole in shellread.scripts(command):
-        for call in _calls(whole.pipelines, Path(cwd) if cwd and not redirected else None):
+    redirected = any(_GIT_ENV.search(word) for c in reader.commands(command) for word in c.words)
+    for whole in reader.scripts(command):
+        for call in _calls_of(whole, Path(cwd) if cwd and not redirected else None, (_slashed(cwd or LIVE),)):
             args, raw = [word.replace(LIVE, "$") for word in call.args], call.raw.replace(LIVE, "$")
             yield Call("", args, call.here, redirected, raw)
             for i, word in enumerate(args):
                 if (name := _program(word)) in ("git", "gh"):
                     yield Call(name, args[i + 1 :], call.here, redirected, raw)
+
+
+def _calls_of(script: shellread.Script, here: Path | None, stands: tuple[str, ...]) -> Iterator[Call]:
+    return _in_order(script, stands) if isinstance(script, psread.Script) else _calls(script.pipelines, here, stands)
+
+
+def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = False,
+              given: bool = False) -> Generator[Call, None, tuple[str, ...]]:
+    """As `_calls`, for PowerShell, where nothing takes a move back: after one, both folders count for all that follows
+    but what `&&` joins to it. A command comes once for each folder it may run in. Gives those at the end."""
+    sure = stands
+    for pipeline, onward in zip(script.pipelines, _given_on(script.pipelines, given), strict=True):
+        sure = sure if pipeline.joiner == "&&" else stands
+        raw = pipeline.said()
+        for at, (command, gives) in enumerate(zip(pipeline.commands, onward, strict=True)):
+            args, places, is_left = command.args, sure, left or _leaves_the_account(command.args)
+            for stand in sure:
+                here = None if LIVE in stand else Path(stand)
+                yield Call("", args, here, False, raw, command, (stand,), at > 0, left, gives)
+                for inner in command.scripts:
+                    if not isinstance(inner, psread.Script):
+                        yield from _calls(inner.pipelines, here, (stand,), is_left, gives)
+            for inner in command.scripts:
+                if isinstance(inner, psread.Script):
+                    places = yield from _in_order(inner, places, is_left, gives)
+            if args[:1] == ["cd"]:
+                target = next((word for word in args[1:] if word[:1] != "-"), "~")
+                places = tuple(_from(stand, target) for stand in sure)
+            stands = tuple(dict.fromkeys((*stands, *places)))
+            stands = stands if len(stands) < _MOST_FOLDERS else (LIVE,)
+            sure = places if args[:1] == ["cd"] and not pipeline.commands[1:] else stands
+    return stands
 
 
 def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),

@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 
 from erudition import access, guard, hook_guard, shellread
 from erudition.access import AccessTable
@@ -248,7 +249,7 @@ def judged(targets: list[Target] | None, policy_of: Policy, strict: bool,
 
 
 def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: Policy, strict: bool,
-                  composed: bool = False) -> str | None:
+                  composed: bool = False, reader: ModuleType = shellread) -> str | None:
     """Why the review policy refuses `command`, else None. `policy_of`
     answers REQUIRED or NONE for a repo; `strict` (a non-personal account)
     refuses a merge the guard can't place."""
@@ -256,11 +257,11 @@ def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: 
     guard.DRIVE_SHARES.set(not strict)
     if not composed and not _WORTH_A_LOOK.search(command):
         return None
-    named = _GH_REPO.search(guard._STRIP.sub(" ", command))
-    said = [word.partition("=") for c in shellread.commands(command) for word in c.args] if composed else []
+    named = _GH_REPO.search(guard._STRIP.sub(" ", command)) if reader is shellread or not composed else None
+    said = [word.partition("=") for c in reader.commands(command) for word in c.args] if composed else []
     gh_repos = dict.fromkeys([named.group(1) if named else os.environ.get("GH_REPO"),
                               *(value for name, _, value in said if name == "GH_REPO" and value)])
-    for call in (guard.composed_calls if composed else guard.walk)(command, cwd):
+    for call in guard.composed_calls(command, cwd, reader) if composed else guard.walk(command, cwd):
         if call.program == "git":
             reasons = [_git_check(call, vault, policy_of, strict)]
         elif call.program == "gh":
