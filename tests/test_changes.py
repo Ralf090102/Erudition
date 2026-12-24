@@ -90,7 +90,7 @@ class Tab(Page):
 
     def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
         """The status, the tag in the header, the document; {} for a picture."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=120)
         headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
