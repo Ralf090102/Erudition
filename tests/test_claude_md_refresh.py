@@ -142,8 +142,11 @@ def test_approve_names_a_missing_template(acme):
     before = _claude_md(acme)
     _manifest(acme, ACME + GARDEN)
 
-    out = _approve(acme)
+    with pytest.raises(access_cli.AccessCliError) as failed:
+        _approve(acme)
 
+    out = str(failed.value)
+    assert "The approval stands" in out
     assert "CLAUDE.md: acme has no template at System/Claude/CLAUDE.scope.md" in out
     assert _claude_md(acme) == before
 
@@ -194,9 +197,11 @@ def test_a_failing_refresh_at_approve_keeps_the_approved_line(acme, monkeypatch)
     monkeypatch.setattr(bootstrap, "refresh_scope_claude_md", boom)
     _manifest(acme, ACME + GARDEN)
 
-    out = _approve(acme)
+    with pytest.raises(access_cli.AccessCliError) as failed:
+        _approve(acme)
 
-    assert out.startswith("Approved: wrote")
+    out = str(failed.value)
+    assert out.startswith("Approved: wrote") and "The approval stands" in out
     assert "CLAUDE.md: acme not re-rendered: OSError: disk full" in out
 
 

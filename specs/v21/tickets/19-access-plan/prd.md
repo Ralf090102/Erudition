@@ -35,7 +35,7 @@ The page (20); new access rules; zones.
 
 ## Files
 
-**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves, and rule 10), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rules 7–9), `erudition/dailynote.py` (`.erudition/.gitignore`), `erudition/suggest.py`, `erudition/logline.py` (rule 12: `file_lock`, `_abandoned`, `_take_over`), `erudition/review.py` (rule 9: `policy`), `tests/test_denyrules.py`, `tests/test_review_policy.py`, `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
+**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves, and rule 10), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rules 7–9), `erudition/dailynote.py` (`.erudition/.gitignore`), `erudition/suggest.py`, `erudition/logline.py` (rule 12: `file_lock`, `_abandoned`, `_take_over`), `erudition/review.py` (rule 9: `policy`), `tests/test_denyrules.py`, `tests/test_review_policy.py`, `tests/test_claude_md_refresh.py` (its two tests of a CLAUDE.md that can't be rendered: rule 8 changes the exit), `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
 **Must not touch:** `ui.py`, `ui_static/`, `home.py`, `lint.py`.
 
 ## Depends on
