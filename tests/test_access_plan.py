@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -248,6 +249,18 @@ def test_a_note_in_a_dot_folder_counts_as_the_tools_open_it(world):
     world.write("Shared/Alpha/.drafts/hidden.md", "x\n")
     gained = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).gains["acme"]["read"]
     assert "Shared/Alpha/.drafts/hidden.md" in gained.paths
+
+
+def test_one_long_word_is_scanned_as_fast_as_many_short_ones(world):
+    """A picture pasted into a note is one word of nearly a megabyte, the most that is scanned."""
+    took = {}
+    for words in ("abcd efgh " * 99_000, "abcdefghij" * 99_000):
+        world.write("Shared/Alpha/long.md", words + "\n" + "x" * 100 + " someone@example.com\n")
+        begun = time.perf_counter()
+        hits = access_plan.prescan(world.vault, load_manifest(world.vault).access, "shared/alpha").hits
+        took[words[:10]] = time.perf_counter() - begun
+        assert "Shared/Alpha/long.md:2: email: someone@example.com" in hits
+    assert took["abcdefghij"] < 3 * took["abcd efgh "] + 1
 
 
 def test_the_hits_are_of_what_is_gained(world):
