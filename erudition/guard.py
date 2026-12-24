@@ -27,10 +27,11 @@ that `shellread` finds in it: asked for second, so it can only add a refusal.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -208,7 +209,19 @@ _TAKES_A_VALUE = re.compile(
 _READS_ALL = re.compile(r"(?:find|tree|rgrep) .*|\w*grep (?:-(?=\w*[rR])\w*|.*recurse)|ls -(?=\w*R)\w*"
                         r"|\w+ --.*recursive", re.DOTALL)
 _FIND_BY_NAME = re.compile(r"-i?(?:name|path|wholename)")
-_NOT = ("!", "-not")
+_FIND_OPTIONS = re.compile(r"-[EHLPXdsx]*[Df]?|-O\d*|--")
+_FIND_TAKES = re.compile(rf"(?:{_FIND_BY_NAME.pattern}|-i?regex|-perm) .*|-(?!prune|delete|true|print0? )\w+ (?:[^-(!),].*|-\d.*)", re.DOTALL)
+_SAME_IN_FIND = {"-not": "!", "-or": "-o", "-and": "-a", "-execdir": "-exec", "-okdir": "-ok", "-d": "-depth"}
+_HANDS_ON = re.compile(r"-exec|-ok|-delete")
+_LISTS = re.compile(r"-f?(?:print[0f]?|ls)")
+_NEVER = re.compile(r"-false|-empty|-size \+\d+[MGT]")
+_ALWAYS = re.compile(r"-(?:true|prune|delete|depth|follow|xdev|mount|daystart|noleaf)|-m(?:ax|in)depth .*|-f?(?:print|ls).*|-exec \+")
+_LONGEST_PATTERN, _MOST_LISTS = 1_000, 6
+_End = tuple["bool | None", bool, bool]
+_ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
+_OPENS_WHAT_IT_READS = re.compile(r"\{\Z|\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
+_ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
+_ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
@@ -513,7 +526,8 @@ def _reaches(call: Call, vault: Path | None) -> str | None:
     folders = [_folders([Pipeline([call.command])], stand) for stand in call.stands]
     starts = [place.as_posix() for each in folders for place in each.known]
     return (_in_its_words(call, at, name, starts, vault) or _in_its_code(call, at, starts, vault)
-            or (vault and (_below(name, rest, call.piped, starts, vault) or _by_name(name, rest, folders, vault))) or None)
+            or (vault and (_below(name, rest, call.piped, starts, vault) or (name == "find" and _by_find(
+                rest, call.given, [*starts, *(LIVE for each in folders if each.unknown)], vault)))) or None)
 
 
 def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path | None) -> str | None:
@@ -550,45 +564,151 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
     return next((what for start in starts if (what := _names(start, vault))), None)
 
 
-def _by_name(name: str, rest: list[str], folders: list[_Folders], vault: Path) -> str | None:
-    """Whether `find` looks in or above the vault for a page file by name,
-    or for the folder that holds them, also from a folder nobody knows."""
-    if name != "find":
+def _by_find(rest: list[str], given: bool, stands: list[str], vault: Path) -> str | None:
+    """Whether `find` hands on the page's folder or a file of it: to a program it starts or, when what it prints is
+    `given` to one that may open it, by listing it. From a folder nobody knows, only when a pattern asks for `.erudition`."""
+    starts, tests, limits = _read_find(rest, given)
+    if not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
         return None
-    starts = _looks_in(name, rest) or ["."]
-    patterns = {at: folded(word) for at, word in enumerate(rest) if at and _FIND_BY_NAME.fullmatch(rest[at - 1])}
-    files = [word for word in (each.rpartition("/")[2] for each in patterns.values()) if word.strip("*")]
-    whole = [word for at, word in patterns.items() if _means_the_folder(rest[at - 1], word, starts, vault) and not _passes_over(rest, at)]
-    is_near = any(_covers_the_vault(start, each, vault) for start in starts for each in folders)
-    is_known = all(LIVE not in f"{place}" for start in starts for each in folders for place in each.place(start) or [Path(LIVE)])
-    return _HOLD_LOGINS if is_near and (whole or any(_fits(word, file) for word in files for file in _PAGE_FILES)) or (
-        not is_known and any(".erudition" in word for word in whole)) else None
+    page = [*_slashed(asked(os.path.realpath, vault)).split("/"), ".erudition"]
+    by_name = any(_FIND_BY_NAME.fullmatch(word) and ".erudition" in folded(_glob(value)) for word, value in tests)
+    ways = dict.fromkeys(way for word in starts or ["."] for start in _spread(word) for way in _on_the_way(start, stands, page))
+    return next((_HOLD_LOGINS for start, at, is_known in ways if (is_known or by_name) and _hands_on(tests, limits, start, at, page)
+                 and (is_known or not _hands_on(tests, limits, start, at, [*page[:-1], ".another"]))), None)
 
 
-def _means_the_folder(option: str, pattern: str, starts: list[str], vault: Path) -> bool:
-    """Whether a pattern of `find` fits the page files' folder or a file in
-    it, and not any name there may be beside the vault."""
-    pattern = pattern.replace(LIVE, "*").replace("[^", "[!")
-    if option in ("-name", "-iname"):
-        return fnmatchcase(".erudition", pattern) and not any(fnmatchcase(other, pattern) for other in ("x", ".x"))
-    start = next((start for start in (folded(each).replace(LIVE, "*") for each in starts) if pattern.startswith(start)), "")
-    root, pattern = folded(asked(os.path.realpath, vault)), "*" + pattern[len(start) :]
-    beside, folder = root.rpartition("/")[0], f"{root}/.erudition"
-    return any(fnmatchcase(path, pattern) for path in (folder, *(f"{folder}/{file}" for file in _PAGE_FILES))) and not any(
-        fnmatchcase(f"{beside}/{other}", pattern) for other in ("x", ".x", "x/x", "x/.x", ".x/x", ".x/.x"))
+def _read_find(rest: list[str], given: bool = False) -> tuple[list[str], list[tuple[str, str]], dict[str, int]]:
+    """Where `find` looks, its tests in order, each with its value, and its limits, which hold wherever they stand. With
+    what it lists `given` to a program, to list a file is to hand it on."""
+    at, starts, tests, limits = 0, [], [], {"-mindepth": 0, "-maxdepth": _LONGEST_PATH}
+    while _FIND_OPTIONS.fullmatch(option := "".join(rest[at : at + 1])):
+        tests += [("-depth", "")] if "d" in option else []
+        starts += rest[at + 1 : at + 2] if option[-1] == "f" else []
+        at += 2 if option[-1] in "Df" else 1
+    starts += (more := list(takewhile(lambda word: word[:1] not in ("-", "(", ")", "!", ","), rest[at:])))
+    at += len(more)
+    while at < len(rest):
+        word, value = _SAME_IN_FIND.get(rest[at], rest[at]), "".join(rest[at + 1 : at + 2])
+        at += 1
+        if word in ("-exec", "-ok"):
+            end = next((i for i in range(at, len(rest)) if rest[i] == ";" or rest[i - 1 : i + 1] == ["{}", "+"]), len(rest))
+            value, at = "".join(rest[end : end + 1]), end + 1
+        elif _FIND_TAKES.fullmatch(f"{word} {value}"):
+            at += 1
+        else:
+            value = ""
+        value = _from_home(value)
+        limits.update({word: int(value)} if word in limits and value.isdecimal() else {})
+        tests.append(("-exec", "+") if given and _LISTS.fullmatch(word) else (word, value))
+    if given and not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
+        tests = [("(", ""), *tests, (")", ""), ("-exec", "+")]
+    if not {("-depth", ""), ("-delete", "")}.isdisjoint(tests):
+        tests = [("-true" if word == "-prune" else word, value) for word, value in tests]
+    return starts, tests, limits
 
 
-def _passes_over(words: list[str], at: int) -> bool:
-    """Whether the pattern at `at` only says what `find` leaves out:
-    `-not -path x` with no `-o` after it, or `-path x -prune -o …`."""
-    if at > 1 and words[at - 2] in _NOT:
-        return not {"-o", "-or", ","} & {*words[at:]}
-    if any(before in _NOT and word == "(" for before, word in zip(words, words[1:at], strict=False)):
-        return False
-    at += 1
-    while words[at : at + 1] and (words[at] in ("-o", "-or", ")", "-type") or _FIND_BY_NAME.fullmatch(words[at])):
-        at += 1 if words[at] in ("-o", "-or", ")") else 2
-    return words[at : at + 2] in (["-prune", "-o"], ["-prune", "-or"])
+def _from_home(word: str) -> str:
+    """`word` as a shell gives it to a program when it starts with `~`."""
+    if word[:1] != "~":
+        return word
+    spelled = _slashed(asked(os.path.expanduser, word))
+    # platform: Git Bash spells the home folder /c/Users/me
+    return re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", spelled) if sys.platform == "win32" else spelled
+
+
+def _spread(word: str) -> list[str]:
+    """The words that a shell makes of the brace lists in `word`; with more than a few lists, one that nobody knows."""
+    held = _BRACES.search(word)
+    if held is None or word.count("{") > _MOST_LISTS:
+        return [_BRACES.sub(LIVE, word)]
+    listed = held.group()[1:-1].split(",") if "," in held.group() else ["*"]
+    return [each for one in listed for each in _spread(word[: held.start()] + one + word[held.end() :])]
+
+
+def _on_the_way(start: str, stands: list[str], page: list[str]) -> Iterator[tuple[str, int, bool]]:
+    """Each place on the way to `page` where `find` may start: how `find` spells it ("" as `page` does), how many parts of
+    `page` lead there, and whether that is known. From a folder nobody knows it may be any."""
+    spelled = _slashed(_from_home(start))
+    unsure = _UNSURE.search(spelled)
+    if climbs := unsure is not None and "/.." in spelled[unsure.start() :]:
+        unsure = _UNSURE.search(spelled := posixpath.normpath(spelled))
+    cut = spelled.rfind("/", 0, unsure.start()) + 1 if unsure else len(spelled)
+    names, below = [folded(part) for part in page], [part for part in folded(spelled[cut:]).split("/") if part]
+    for place in dict.fromkeys(_from(stand, spelled[:cut] or ".") for stand in stands):
+        if LIVE in place + spelled:
+            yield from (("" if LIVE in spelled else spelled, at, False) for at in range(1, len(page) + 1))
+            continue
+        above = folded(_slashed(asked(os.path.realpath, place))).rstrip("/").split("/")
+        at = len(above) + len(below)
+        if at <= len(page) and above == names[: len(above)] and all(map(_fits, below, names[len(above) :])):
+            found = spelled[:cut] + "/".join(page[len(above) : at]) + "/" * (spelled[cut:][-1:] == "/")
+            yield f"{LIVE}/.." if climbs else found, at, True
+
+
+def _hands_on(tests: list[tuple[str, str]], limits: dict[str, int], start: str, at: int, page: list[str]) -> bool:
+    """Whether `find` may hand on the folder that `page` leads to or a file of the page's in it, when `start` spells the
+    first `at` parts of `page`. Each folder on the way is tested too, and may be passed over with all below it."""
+    way = list(accumulate([start or "/".join(page[:at]) or "/", *page[at:]], lambda above, name: f"{above.removesuffix('/')}/{name}"))
+    for depth, paths in enumerate([*([path] for path in way), [f"{way[-1].removesuffix('/')}/{file}" for file in _PAGE_FILES]]):
+        ends = [end for path in paths for end in _ends(tests, path, "f" if depth == len(way) else "d")] if depth >= limits["-mindepth"] else []
+        if depth >= len(way) - 1 and any(handed for _, _, handed in ends):
+            return True
+        if depth >= limits["-maxdepth"] or (ends and all(over for _, over, _ in ends)):
+            break
+    return False
+
+
+def _ends(tests: list[tuple[str, str]], path: str, kind: str) -> set[_End]:
+    """Every way the tests may end for one file: whether they hold (None: decided before an `-o`, so the rest isn't asked),
+    whether `find` passes over what is below it, and whether it hands the file on."""
+    ends: set[_End] = {(True, False, False)}
+    around: list[tuple[set[_End], bool]] = []
+    negated = False
+    for word, value in tests:
+        others = {end for end in ends if not end[0]}
+        if word == "!":
+            negated = not negated
+        elif word in ("-o", ","):
+            ends = {(word == "," or holds is False or None, over, handed) for holds, over, handed in ends}
+        elif word == "(":
+            around.append((others, negated))
+            ends, negated = ends - others, False
+        elif word == ")" and around:
+            others, negated = around.pop()
+            ends, negated = others | {((holds is not False) != negated, over, handed) for holds, over, handed in ends}, False
+        elif word != "-a":
+            says = _holds(word, value, path, kind) if len(others) < len(ends) else ()
+            ends = others | {(holds != negated, over or word == "-prune", handed or bool(_HANDS_ON.fullmatch(word)))
+                             for _, over, handed in ends - others for holds in says}
+            negated = False
+    return ends
+
+
+def _holds(word: str, value: str, path: str, kind: str) -> set[bool]:
+    """What a test of `find` may say of one file: both, for one the guard doesn't know."""
+    if _FIND_BY_NAME.fullmatch(word):
+        return _like(value, path if "path" in word or "whole" in word else path.rstrip("/").rpartition("/")[2] or "/", word[1] == "i")
+    if word == "-type":
+        return {kind in value, kind in value or LIVE in value}
+    said = f"{word} {value}".rstrip()
+    return {False} if _NEVER.fullmatch(said) else {True} if _ALWAYS.fullmatch(said) else {True, False}
+
+
+def _like(pattern: str, name: str, any_case: bool) -> set[bool]:
+    """Whether a pattern of `find` fits `name`. Both, when only the letter case differs, which the disk may spell otherwise
+    than the command, or a part of either can't be read."""
+    glob = _glob(pattern)
+    shown = glob.replace(LIVE, "*")
+    fits = {fnmatchcase(folded(name), folded(shown))}
+    fits = fits if any_case else {fnmatchcase(name, shown)} | (fits & {True})
+    return {True, False} if LIVE in name or (LIVE in glob and True in fits) else fits
+
+
+def _glob(pattern: str) -> str:
+    """A pattern of `find` as `fnmatch` writes it, LIVE for what it can't."""
+    pattern = pattern if len(pattern) < _LONGEST_PATTERN else pattern[:_LONGEST_PATTERN] + LIVE
+    return _ESCAPED.sub(lambda found: "[!" if found[0] == "[^" else f"[{found[1]}]" if found[1] in ("*", "?", "[") else found[1],
+                        _ODD_CLASS.sub(LIVE, pattern))
 
 
 def _pattern_first(name: str, rest: list[str]) -> bool:
@@ -600,7 +720,7 @@ def _looks_in(name: str, rest: list[str]) -> list[str]:
     """The words that may say where a program looks: no option, no value of
     one and no pattern. An option taken for one with a value adds a refusal."""
     if name == "find":
-        return list(takewhile(lambda word: word[:1] not in ("-", "(", "!"), rest))
+        return _read_find(rest)[0]
     words = [word for before, word in zip(["", *rest], rest, strict=False) if word[:1] != "-" and not (
         name in _SEARCHES and _TAKES_A_VALUE.fullmatch(f"{name} {before}"))]
     return words[1:] if _pattern_first(name, rest) else words
@@ -668,7 +788,8 @@ class Call:
     it runs in as far as the guard can follow, else None; a segment's is None
     once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
     variable moves the git dir or work tree. The reader's segments also say
-    which folders they may stand in and whether their shell left the account."""
+    which folders they may stand in, whether their shell left the account and
+    whether what they print is given to something that may open what it names."""
 
     program: str
     args: list[str]
@@ -679,6 +800,7 @@ class Call:
     stands: tuple[str, ...] = ()
     piped: bool = False
     left: bool = False
+    given: bool = False
 
 
 def walk(command: str, cwd: str | None) -> Iterator[Call]:
@@ -723,16 +845,19 @@ def composed_calls(command: str, cwd: str | None) -> Iterator[Call]:
                     yield Call(name, args[i + 1 :], call.here, redirected, raw)
 
 
-def _calls(pipelines: Iterable[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
-           left: bool = False) -> Iterator[Call]:
+def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
+           left: bool = False, given: bool = False) -> Iterator[Call]:
     """Every command of a reading, each before those it runs in `$(…)` or
     hands to a shell. As in `walk`, a plain `cd` carries `here` only across
     `&&`. For `stands` a `cd` counts as done, unless it may not have run (after
-    `||`, in a pipe) or its folder isn't there."""
+    `||`, in a pipe) or its folder isn't there. What a command prints is
+    `given` on also when a group that ends after it is: `{ …; } | xargs`."""
     moved = False
-    for pipeline in pipelines:
+    last = max((i for i, p in enumerate(pipelines) if _given_on(p.commands, given)[-1] and (
+        p.commands[0].grouped > p.commands[-1].grouped or not shellread.CLOSES_A_GROUP.isdisjoint(p.commands[0].args[:1]))), default=-1)
+    for number, pipeline in enumerate(pipelines):
         here = here if not moved or pipeline.joiner == "&&" else None
-        raw = pipeline.said()
+        raw, onward = pipeline.said(), _given_on(pipeline.commands, given or number < last)
         for at, command in enumerate(pipeline.commands):
             args, before = command.args, (here, stands)
             env = next((i for i, word in enumerate(args) if _program(word) == "env"), len(args))
@@ -748,10 +873,21 @@ def _calls(pipelines: Iterable[Pipeline], here: Path | None, stands: tuple[str, 
                 places = {stand: _from(stand, there) for stand in stands}
                 stay = (at for at, to in places.items() if not (done and (LIVE in to or asked(os.path.isdir, to))))
                 stands = tuple(dict.fromkeys((*stay, *places.values())))
-            yield Call("", args, own, False, raw, command, before[1], at > 0, left)
-            yield from _calls(command.inner, *before, left)
+            gives = onward[~at] or bool(command.inner)
+            yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives)
+            yield from _calls(command.inner, *before, left, True)
             for script in command.scripts:
-                yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args))
+                yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args), gives)
+
+
+def _given_on(commands: list[shellread.Command], given: bool) -> list[bool]:
+    """Whether what a command prints comes to a program that may open what it names, from the last command to the first."""
+    onward = [given]
+    for before, after in zip(commands[-2::-1], commands[:0:-1], strict=True):
+        shows = _program("".join(after.args[(at := shellread.program_at(after.args)) : at + 1])) in _ONLY_SHOWS and not (
+            after.grouped > before.grouped or after.inner or any(map(_OPENS_WHAT_IT_READS.search, after.args)))
+        onward.append(onward[-1] or not shows)
+    return onward
 
 
 @dataclass(frozen=True)

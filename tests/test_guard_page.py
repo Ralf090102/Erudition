@@ -229,7 +229,6 @@ THE_PAGES_FILES = [
     "find ~/.. -path '*/.erudition/*' -not -name x -exec cat {} +",
     "find ~/.. -path '*/.erudition' -prune -exec grep -r control {} +",
     "find ~/.. -not -path '*/.erudition/*' -o -exec cat {} +",
-    r"find ~/.. ! \( -path '*/.erudition/*' \) -prune -o -exec cat {} +",
     r"find ~/.. \( -path '*/.erudition/*' -o -name x \) -exec cat {} +",
     # A name that is partly a variable.
     "for n in ui ui-logins; do cat <vault>/.erudition/$n.json; done",
@@ -321,7 +320,7 @@ def test_a_link_to_the_folder_or_above_it_is_refused(world, capsys):
     link(world.code / "Playground" / "conf", world.vault / ".erudition")
     link(world.code / "Playground" / "up", world.vault.parent)
     for command in ("cat conf/ui.json", "cd conf && cat ui.json", "cat conf/u*", "cp -r conf x", "cat conf/$n.json",
-                    "cat up/v*/.erudition/ui.json", "cat up/v*/.e*/u*", "grep -r x up/v*/.erudition",
+                    "find up/ -name ui.json -exec cat {} +", "cat up/v*/.erudition/ui.json", "cat up/v*/.e*/u*", "grep -r x up/v*/.erudition",
                     "cat up/{vault,x}/.erudition/ui.json"):
         assert _run(world, capsys, command)[0] == 2, command
     for command in ("cat conf/ui.log", "cd conf && cat ui.log", "ls up", "cat up/v*/x.md", "cat up/x*/.erudition/ui.json"):

@@ -375,6 +375,16 @@ LONG = {
     "folder changes in one command": "cd " * 20_000,
     "backslashes": "echo '" + "\\" * 60_000 + "x",
     "repos for one merge": "".join(f"GH_REPO=a{i} x;" for i in range(3_000)) + "gh " + "a " * 9_000,
+    "patterns of a find": "find ~/.. -type f " + " -o ".join(f"-path '*/a{i}*/b*'" for i in range(2_500)) + " | xargs cat",
+    "names a find passes over": "find ~/.. " + "".join(f"-name a{i} -prune -o " for i in range(2_500)) + "-exec cat {} +",
+    "one pattern of a find": "find ~/.. -name '" + "[*?" * 19_000 + "' -exec cat {} +",
+    "brackets of a find": "find ~/.. " + "\\( " * 9_000 + "-name x " + "\\) " * 9_000 + "-exec cat {} +",
+    "a find of every sign": "find ~/.. " + "! \\( -mtime 1 -prune -o -newer x , " * 1_200 + "\\) " * 1_200 + "-exec cat {} +",
+    "folders of a find": MOVES + "find " + "".join(f"../a{i}* " for i in range(5_000)) + "-name ui.json -exec cat {} +",
+    "brace lists of a find": "find ../" + "{a,b}" * 11_000 + " -name ui.json -exec cat {} +",
+    "commands of a find": "find ~/.. " + "-exec cat {} + " * 4_000,
+    "finds into finds": "find ~/.. -name x | " * 2_800 + "cat",
+    "finds in groups": "{ find ~/.. -name x; } | cat; " * 1_900,
     "a printed form": "printf '" + "a" * 40_000 + "%s' " + "a " * 10_000 + "| sh",
 }
 

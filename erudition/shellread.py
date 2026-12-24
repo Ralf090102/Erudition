@@ -40,8 +40,8 @@ _SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
 TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
 _KEYWORDS = frozenset("{ ! if then elif else while until do time coproc function".split())
-_CLOSES_A_GROUP = frozenset("} done fi esac".split())
-_OF_A_GROUP = _CLOSES_A_GROUP | _KEYWORDS | {"for", "case", "select"}
+CLOSES_A_GROUP = frozenset("} done fi esac".split())
+_OF_A_GROUP = CLOSES_A_GROUP | _KEYWORDS | {"for", "case", "select"}
 _STARTERS = _KEYWORDS | frozenset(
     "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
 _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
@@ -149,7 +149,7 @@ def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator
     command of a group reads what the group is fed isn't told."""
     command, first = pipeline.commands[at], pipeline.commands[0]
     args, start = command.args, program_at(command.args)
-    whole = first.grouped > command.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1])
+    whole = first.grouped > command.grouped or not CLOSES_A_GROUP.isdisjoint(first.args[:1])
     in_a_group = command.grouped or not _OF_A_GROUP.isdisjoint(args[:1])
     if in_a_group and not TAKES_CODE.fullmatch(program("".join(args[start : start + 1]))):
         told = [code] if whole else [text for c in pipeline.commands[:at] for text in (
