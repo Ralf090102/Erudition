@@ -144,6 +144,7 @@
    "    \"<home>/.claude\",\n",
    "    \"<home>/.claude-zed/.claude\"\n",
    "  ],\n",
+   "  \"projects_root\": \"<home>/Code\",\n",
    "  \"home\": \"<home>\"\n",
    "}\n"
   ],
@@ -261,6 +262,7 @@
    "    \"<home>/.claude-acme/.claude\",\n",
    "    \"<home>/.claude\"\n",
    "  ],\n",
+   "  \"projects_root\": \"<home>/Code\",\n",
    "  \"home\": \"<home>\"\n",
    "}\n"
   ],

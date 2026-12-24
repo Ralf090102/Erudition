@@ -390,6 +390,60 @@ def test_two_cuts_in_a_row_leave_every_rule_with_its_owner(tmp_path, monkeypatch
     assert second > 3
 
 
+def _the_projects_folder_moves(world: World) -> Callable[[], bool]:
+    """Where nothing is yet; one that is only away for a while keeps its
+    rules. Another account comes with it, so rules are added as well. The
+    answer tells whether a rule of the former one is still there or owned."""
+    former = {rule for name in ("Garden", "Private") for rule in denyrules.path_rules(world.home / "Code" / name)}
+    world.swap('projects_root = "~/Code"', 'projects_root = "~/Work"')
+    world.swap("[accounts.zed]", '[accounts.yew]\nconfig_dir = "~/.claude-yew"\n\n[accounts.zed]')
+
+    def left() -> bool:
+        record = json.loads(denyrules.record_path(world.vault, "acme").read_text(encoding="utf-8"))
+        return bool(former & {*_denied(world), *record["owned"]})
+
+    assert left()
+    return left
+
+
+@pytest.mark.parametrize("how", [BEFORE_IT, FAILS])
+def test_a_former_projects_folder_s_rules_go_wherever_the_approval_ended(world, monkeypatch, how):
+    left = _the_projects_folder_moves(world)
+    begun = _files(world)
+    for at in range(1, 11):
+        _put_back(world, begun)
+        plan = access_plan.plan_approve(world.vault)
+        if how == FAILS:
+            _with_a_full_disk(plan, at, monkeypatch)
+        else:
+            _cut_before(at, monkeypatch, lambda plan=plan: access_plan.apply(plan, approve=True, now=NOW))
+        if load_manifest(world.vault).access != access.load_lock(world.vault):
+            access_cli.approve(world.vault, yes=True)
+        denyrules.refresh(world.vault)
+        assert not left(), f"{how} write {at}"
+
+
+def test_a_former_projects_folder_s_rules_go_after_a_hook_that_was_cut_off_and_one_that_failed(world, monkeypatch, capsys):
+    """The approval came from another machine."""
+    left, replace = _the_projects_folder_moves(world), os.replace
+    access.write_lock(world.vault, load_manifest(world.vault).access)
+    begun = _files(world)
+
+    def held(source, target) -> None:
+        if Path(target).name == "settings.json":
+            raise OSError(28, "No space left on device")
+        replace(source, target)
+
+    for at in range(1, 7):
+        _put_back(world, begun)
+        assert _cut_before(at, monkeypatch, lambda: denyrules.refresh(world.vault)), at
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", held)
+            denyrules.refresh(world.vault)
+        denyrules.refresh(world.vault)
+        assert not left(), f"cut before write {at}"
+
+
 def test_an_ignore_file_that_was_never_filled_is_filled_by_the_next_write(world):
     """Empty, it would let `git add -A` take everything beside it."""
     ignore = world.vault / ".erudition/.gitignore"

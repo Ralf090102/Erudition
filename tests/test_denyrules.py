@@ -848,7 +848,7 @@ def test_rules_written_by_a_run_that_was_cut_off_are_still_erudition_s(world, mo
     _refresh(world)
     record = json.loads(denyrules.record_path(world.vault, "tundra").read_text(encoding="utf-8"))
     assert len(record["owned"]) == 32 and set(record) == {
-        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "home"}
+        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "projects_root", "home"}
     _give_kestrel(world)
     _refresh(world)
     assert not set(_rules(world.code / "Kestrel")) & set(_deny(world))

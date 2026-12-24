@@ -553,7 +553,7 @@ def test_a_crash_between_manifest_and_lock_is_completed_by_the_next_approve(tmp_
 
     real = access.write_lock
     monkeypatch.setattr(access, "write_lock", crash)
-    with pytest.raises(OSError):
+    with pytest.raises(access_cli.AccessCliError, match=r"^Nothing was approved: crashed before the lock\. Manifest updated with 1"):
         access_cli.approve(world.vault, ask=Answers("y", "y"))
     assert "Notes/Linked.md" in zone_notes(world, "shared/alpha")
     monkeypatch.setattr(access, "write_lock", real)

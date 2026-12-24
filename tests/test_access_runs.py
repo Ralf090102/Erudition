@@ -31,7 +31,8 @@ list all that the table opens below the line that says there is no approved one
 to compare it with. Nothing else in them differs.
 And the seventeen that write a record of deny rules have in it the other
 accounts' config folders, which stay closed when an account leaves its folder,
-and the home folder the rules are of, which a run with another one asks for.
+and the home folder and the projects folder the rules are of, which a run with
+another home, or while the projects folder is away, asks for.
 `approve-settings-not-json` is without its line on stderr again: what couldn't
 be written before the lock is named once, when the try after it failed too.
 

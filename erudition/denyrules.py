@@ -870,8 +870,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     closed one since, so what a rule to be dropped hangs on is looked at again.
     A file that another program saved since it was read is read again, unless
     it was `overtaken` so often that this one gives up. A run that only sees
-    less drops nothing for it: `projects_root` is away, or it has another home
-    folder than the one that wrote the file's rules, which is an error then."""
+    less drops nothing for it: the `projects_root` that the rules are of is
+    away, or it has another home folder than the one that wrote the file's
+    rules, which is an error then."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -904,31 +905,34 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             stamp = stamp if live.noteless == fileless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         root = table.projects_root(host)
-        away = root is not None and _kind(root) == _NOWHERE and (was is None or was.projects_root(host) == root)
+        projects = str(root) if root else None
+        judged_by = record.get("projects_root", str(was.projects_root(host)) if was else projects)
+        away = root is not None and _kind(root) == _NOWHERE and isinstance(judged_by, str) and access.same_folder(Path(judged_by), root)
         stale = set() if unread or away else {r for file in files for r in file.owned} - set(want)
         approved = approved_now(vault)
         if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
-            stale, stamp = set(), None
+            stale, stamp, projects = set(), None, judged_by
         if stale and not held:
             now = _Found.on(host, vault, table, _asked_again(repos, root, stale))._replace(held=True)
             return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 
-        def write_record(stamp: str | None, entries: dict[str, dict]) -> None:
+        def write_record(stamp: str | None, entries: dict[str, dict], projects: object) -> None:
             here, elsewhere = entries.get(main, {"owned": []}), {path: of for path, of in entries.items() if path != main}
             _write_record(vault, record_file, {
                 "settings": main, "fingerprint": stamp, "owned": here["owned"], "wanted": want, "t3_homes": seen.t3_homes,
-                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "home": here.get("home", str(Path.home())),
+                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "projects_root": projects,
+                "home": here.get("home", str(Path.home())),
                 **({"elsewhere": elsewhere} if elsewhere else {}),
                 **({"adding": here["adding"]} if "adding" in here else {})})
 
         begun = known | {str(file.path): file.begun() for file in files}
         cut_off = any(file.cut_off for file in files)
         if cut_off or any(file.add for file in files):
-            write_record(None, begun)
+            write_record(None, begun, judged_by)
         done = known | {str(file.path): file.done() for file in files}
         busy = False
         for file in files:
@@ -948,7 +952,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                 changes += [Change(account_id, file.path, r, True) for r in file.add]
         stamp = None if failed else stamp
         if changes or cut_off or stamp or first_seen or busy:
-            write_record(stamp, done)
+            write_record(stamp, done, judged_by if unread or failed else projects)
         if busy and overtaken < _OVERTAKEN_AT_MOST:
             return changes + regenerate_account(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
     errors = [*([unread] if unread else []), *failed]
