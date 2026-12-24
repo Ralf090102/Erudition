@@ -1,6 +1,6 @@
 """How a thread's context came to hold what it holds (v20/03): its turns, and
-in each what came in and what brought it. No HTTP here, and nothing is
-stored."""
+in each what came in and what brought it, with the window of its own that a
+subagent had for its result (v21/14). No HTTP here, and nothing is stored."""
 
 from __future__ import annotations
 
@@ -8,15 +8,17 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from erudition import filesight, inputs, reader, sessionrepo, sessions, shellfiles, threadpage
+from erudition import filesight, inputs, reader, sessionrepo, sessions, shellfiles, subagents, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import same_path_key
+from erudition.subagents import Subagent
 from erudition.threadpage import HIDDEN_FILE, HIDDEN_NOTE, KeptSession
 from erudition.vault import Vault
 
 TURNS_KEPT = 40
 ROWS_KEPT = 60
+FILES_KEPT = 60
 
 
 def document(config: EruditionConfig, session: KeptSession, view: AccountView | None) -> dict[str, Any] | None:
@@ -27,8 +29,10 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
         return None
     place, project = sessions._Vault(config.vault_path), _project(config, session.record, view)
     shown = _Shown(config, session, view, project.roots)
-    return {"turns": [_turn(turn, place, project, shown) for turn in turns[: -TURNS_KEPT - 1 : -1]],
-            "earlier": max(len(turns) - TURNS_KEPT, 0), "compactions": session.record.compactions}
+    theirs = _Subagents(session, place, shown)
+    return {"turns": [{**_turn(turn, place, project, shown, theirs), **theirs.running_in(at)}
+                      for at, turn in list(enumerate(turns))[: -TURNS_KEPT - 1 : -1]],
+            "earlier": max(len(turns) - TURNS_KEPT, 0), "compactions": session.record.compactions, **theirs.others()}
 
 
 class _Shown(threadpage.Shown):
@@ -111,15 +115,75 @@ def _pattern(path: str) -> re.Pattern[str]:
     return re.compile("/".join("v[0-9]{1,6}" if part == "vN" else re.escape(same_path_key(part)) for part in path.split("/")))
 
 
-def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown: _Shown) -> dict[str, Any]:
-    """One turn with its `ROWS_KEPT` largest rows, in the order they came
-    in; `count` and `tokens` are of all of them."""
-    rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown)) for item in turn["items"]])
-    largest = set(sorted(range(len(rows)), key=lambda n: -rows[n]["tokens"])[:ROWS_KEPT])
+class _Subagents:
+    """The session's subagents, by the call each belongs to, as one viewer
+    may see them. A call of before the latest compaction has nothing in the
+    context any more, and its subagent no place in the tree."""
+
+    def __init__(self, session: KeptSession, place: sessions._Vault, shown: _Shown) -> None:
+        self._calls, self._place, self._shown = session.record.subagents, place, shown
+        self._found = subagents.of(session.bound.transcript, session.bound.config_dir)
+        self._by_call: dict[str, list[Subagent]] = {}
+        for one in sorted(self._found, key=lambda one: (one.is_nested, one.began)):
+            self._by_call.setdefault(one.call, []).append(one)
+
+    def has(self, call: str) -> bool:
+        return call in self._by_call
+
+    def of(self, call: str) -> list[dict[str, Any]]:
+        """The window of the subagent this call started, and those of the
+        ones that it started itself."""
+        return [{**self._window(one), **({"nested": True, **self._text(one.description)} if one.is_nested else {})} for one in self._by_call[call]]
+
+    def running_in(self, turn: int) -> dict[str, Any]:
+        """Those without a result yet, whose call the turn made."""
+        rows = [{**self._text(self._by_call[call][0].description), "own": self.of(call)}
+                for call, made_in in self._calls.items() if made_in == turn and call in self._by_call]
+        return {"running": rows} if rows else {}
+
+    def others(self) -> dict[str, Any]:
+        """Those whose call nobody knows, the newest first."""
+        lost = [one for one in self._found if one.call not in self._calls]
+        return {"others": {"items": [{**self._text(one.description or one.type), "own": [self._window(one)]} for one in lost[:ROWS_KEPT]],
+                           "more": max(len(lost) - ROWS_KEPT, 0)}} if lost else {}
+
+    def _text(self, said: str) -> dict[str, Any]:
+        return self._shown.item({"target": said, "target_kind": "text"}) if said else {}
+
+    def _window(self, one: Subagent) -> dict[str, Any]:
+        """The most its context held and the files it read, in the order it
+        read them, `FILES_KEPT` at most. Those that the viewer isn't told of
+        come last, so that they take the place of none."""
+        files = list({self._place.relative(path) or path: self._file(one, path) for path in one.reads}.values())
+        files.sort(key=lambda path: path in (HIDDEN_NOTE, HIDDEN_FILE))
+        return {"tokens": one.tokens, "read": len(files), "files": files[:FILES_KEPT], "more": max(len(files) - FILES_KEPT, 0)}
+
+    def _file(self, one: Subagent, path: str) -> str:
+        """As `_file` tells one that the session's own shell read; it lies
+        where one of its ways surely leads."""
+        ways = one.by_shell.get(path)
+        if ways is None:
+            return self._shown.path(self._place.relative(path) or path)
+        found = (_where(way.placed if self._shown.view else way.named, self._place, self._shown) for way in ways)
+        return self._shown.path(next(filter(None, found), "") or _unplaced(ways[0].named, self._shown))
+
+
+def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown: _Shown, theirs: _Subagents) -> dict[str, Any]:
+    """One turn with its `ROWS_KEPT` largest rows, those with a subagent's
+    window first of all, in the order they came in; `count` and `tokens` are
+    of all of them."""
+    rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown, theirs)) for item in turn["items"]])
+    largest = set(sorted(range(len(rows)), key=lambda n: ("call" not in rows[n], -rows[n]["tokens"]))[:ROWS_KEPT])
     says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
             "tokens": sum(row["tokens"] for row in rows), "source": "estimate", "count": len(rows),
-            "more": max(len(rows) - ROWS_KEPT, 0), "items": [row for n, row in enumerate(rows) if n in largest]}
+            "more": max(len(rows) - ROWS_KEPT, 0), "items": [_with_its_window(row, theirs) for n, row in enumerate(rows) if n in largest]}
+
+
+def _with_its_window(row: dict[str, Any], theirs: _Subagents) -> dict[str, Any]:
+    if "call" not in row:
+        return row
+    return {**{key: value for key, value in row.items() if key != "call"}, "own": theirs.of(row["call"])}
 
 
 def _placed(item: dict[str, Any], place: sessions._Vault, shown: _Shown) -> dict[str, Any]:
@@ -139,22 +203,28 @@ def _file(one: shellfiles.Read, shell: sessions.ShellCall, place: sessions._Vaul
     at can be a file the account may not know of. The personal account reads
     the guess, and of a file without a place the name alone, in quotes: it is
     no path, and the page makes no link of it."""
-    found = shell.placed.get(one.path) if shown.view else one
-    if found and found.path and shown.is_right(found):
-        return place.relative(found.path) or found.path
+    return _where(shell.placed.get(one.path) if shown.view else one, place, shown) or _unplaced(one, shown)
+
+
+def _where(found: shellfiles.Read | None, place: sessions._Vault, shown: _Shown) -> str:
+    """The path of a file that lies where it seems to, "" for any other."""
+    return place.relative(found.path) or found.path if found and found.path and shown.is_right(found) else ""
+
+
+def _unplaced(one: shellfiles.Read, shown: _Shown) -> str:
     name = re.split(r"[\\/]", one.given)[-1]
     return HIDDEN_FILE if shown.view else f'"{name}"'
 
 
-def _row(item: dict[str, Any], project: _Project, shown: _Shown) -> dict[str, Any]:
+def _row(item: dict[str, Any], project: _Project, shown: _Shown, theirs: _Subagents) -> dict[str, Any]:
     """An item as a row, with the label of the input that a file the viewer
-    is told of was."""
+    is told of was, and the `call` that a subagent's window is known of."""
     kept = ("name", "kind", "tokens", "target", "target_kind", "files", "named_by")
     paths = [item["target"]] if item.get("target_kind") == "path" else []
     declared = project.input_of(list(filter(shown.is_told, [*paths, *item.get("files", [])])))
     return {**{key: item[key] for key in kept if key in item}, "times": 1,
             **{key: value for key, value in item.get("cause", {}).items() if key != "turn"},
-            **({"input": declared} if declared else {})}
+            **({"input": declared} if declared else {}), **({"call": item["call"]} if theirs.has(item.get("call", "")) else {})}
 
 
 def _merged(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
