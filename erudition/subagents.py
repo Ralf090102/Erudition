@@ -29,7 +29,7 @@ MOST = 200
 KEPT = 2_000
 STILL_FOR = dt.timedelta(minutes=30)
 """How long a subagent that has no end yet may stand still and count as at
-work. Longer pauses are rare: none of 106 in the background, 5 of 289 others."""
+work. None of 395 paused for as long before its end: 17 minutes at most."""
 _NAME, _ENDING, _META = "agent-", ".jsonl", ".meta.json"
 
 

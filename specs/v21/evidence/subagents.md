@@ -72,5 +72,5 @@ Of the 398 calls in the sessions' own transcripts, none stayed without a result.
 - 21 messages went to 12 subagents. 15 resumed one that had ended (`resumedAgentId`), 6 waited for one at work. Five were stopped; each was reported.
 - From launch to report it took 5.2 minutes in the middle and 75.6 at most.
 - The sessions were replayed line by line: all 395 calls with an `agentId` close when the raw records say so, and the 15 resumes open them again. The other 3 calls failed. No session ended without a report, and none had a compaction between launch and report, so those two are only known from made-up transcripts.
-- The longest pause in a subagent's file: at most 24 minutes for the 106 in the background; for 289 that were waited for, 5 were over 30 minutes, the longest 290. Hence the half hour after which "still running" becomes "no end known".
+- The longest pause in a subagent's file while its call had no end: 16.7 minutes for the 106 in the background, 10.0 for those that were waited for. Longer ones, up to 290 minutes, lie between a subagent's end and the message that resumed it. Hence the half hour after which "still running" becomes "no end known".
 - 7 of the 106 wrote on after their report, woken by a background task of their own, and reported again (13 seconds to 23 minutes).

@@ -2205,6 +2205,10 @@ def check_a_subagent_at_work_goes_on_in_an_open_view(site: Callable[..., Site]) 
     assert windows_of(page, "Count them all") == [] and squeeze(subagent_row(page, "Count them all").locator(":scope > .why").inner_text()) == "still running"
     page.wait_for_timeout(16_000)
     assert [path for _, path in asked].count("/api/load-tree") == 0, "asked for, though nothing moved"
+    answers(page, "/api/thread", lambda document: document["subagents"].update(moving=1))
+    poll(page)
+    soon(page, lambda: [path for _, path in asked].count("/api/load-tree") == 1)
+    page.unroute_all(behavior="ignoreErrors")
     works(s.vault, "grows", 40, 120_000)
     page.locator(".how .own", has_text="120k tokens at most, read 40 files").wait_for(timeout=18_000)
     works(s.vault, "comes", 2, 7_000)

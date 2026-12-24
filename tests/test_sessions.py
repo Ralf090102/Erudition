@@ -1565,6 +1565,9 @@ def test_a_record_read_before_keeps_which_subagents_were_at_work(tmp_path):
         [("Survey", True)], [("Survey", False), ("Look on", True)]]
 
 
+REPORT = "<task-notification>\n<task-id>a7</task-id>\n<status>completed</status>\n</task-notification>"
+
+
 @pytest.mark.parametrize("name", ["Agent", "Task"])
 @pytest.mark.parametrize("then, is_open", [
     ((), True),
@@ -1574,11 +1577,14 @@ def test_a_record_read_before_keeps_which_subagents_were_at_work(tmp_path):
     ((lambda log: ends(log, "a7", "toolu_a", "failed"),), False),
     ((lambda log: ends(log, "a7", status="stopped"),), False),
     ((lambda log: ends(log, "another", "toolu_other"),), True),
+    ((lambda log: log.prompt(f"Why did it say this?\n{REPORT}"),), True),
+    ((lambda log: log.prompt(REPORT),), True),
+    ((lambda log: log.tool("Read", {"file_path": "/code/report.txt"}, REPORT),), True),
     ((lambda log: messaged(log, "a7", resumed=False),), True),
     ((lambda log: messaged(log, "a7", resumed=False), lambda log: ends(log, "a7", "toolu_a")), False),
     ((lambda log: ends(log, "a7", "toolu_a"), lambda log: messaged(log, "a7", resumed=True)), True),
     ((lambda log: ends(log, "a7", "toolu_a"), lambda log: messaged(log, "a7", resumed=True), lambda log: ends(log, "a7", "toolu_message")), False),
-], ids=["launched", "goes on", "reported", "reported between two answers", "failed", "stopped", "another's report", "a message waits", "and it ends", "resumed", "ends again"])
+], ids=["launched", "goes on", "reported", "reported between two answers", "failed", "stopped", "another's report", "a person quotes it", "a person pastes it", "a file holds it", "a message waits", "and it ends", "resumed", "ends again"])
 def test_a_subagent_in_the_background_ends_with_its_report(tmp_path, name, then, is_open):
     """Its result only says that it was launched, and stays in the turn."""
     log = Log()
