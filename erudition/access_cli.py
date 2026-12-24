@@ -170,6 +170,8 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     if accepted:
         plan = plan._once_written(access_plan.apply(plan, approve=False).after)
         _say("Diff with the accepted suggestions:", *plan.lines)
+    for line in plan.opens:
+        _say(line)
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
     try:

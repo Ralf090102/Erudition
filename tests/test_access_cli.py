@@ -513,6 +513,8 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
     assert result.returncode == 2
     assert result.stdout.splitlines()[:-1] == [
         "- zone shared/kestrel",
+        "- notes shared/kestrel 01-Projects/Kestrel",
+        "- repos shared/kestrel Kestrel",
         "+ account acme",
         "+ grant acme shared/reference read",
         "+ config_dir acme ~/.claude-acme/.claude",
@@ -524,4 +526,10 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
     approved.manifest.write_text(live[:start] + live[end:], encoding="utf-8")
     result = cli(approved, "access", "approve")
     assert result.returncode == 2
-    assert result.stdout.splitlines()[:-1] == ["- account tundra"]
+    assert result.stdout.splitlines()[:-1] == [
+        "- account tundra",
+        "- grant tundra professional/tundra read,write,log",
+        "- grant tundra shared/kestrel read,write,log",
+        "- grant tundra shared/reference read",
+        "- config_dir tundra ~/.claude-work/.claude",
+    ]

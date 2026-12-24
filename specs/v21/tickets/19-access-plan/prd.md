@@ -54,6 +54,10 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
    - A mapped project whose note's file is missing is part of the fingerprint, as one without a folder is, so an unchanged session start works nothing out; a note that comes back is noticed at the next one. Each project's note is looked for once a run.
    - A config folder that is only spelled in another way keeps its rules' record.
    - A manifest or a note interface that isn't UTF-8 is named in a sentence. Settings with a byte order mark are read, and keep it. A lock that can't be replaced says that nothing was approved.
+17. (Added 2026-12-24, from the second security look.)
+   - A zone or an account that goes is shown with all it held, as a new one is with all it opens.
+   - Right before the question, `access approve` has a line for each repo that opens to accounts no grant names: since no zone claims it any more, or since it isn't in the projects folder any more (`Plan.opens`). Those left in a former projects folder are among `gains`.
+   - No rule is dropped while this machine's name has no projects folder, or names one that isn't there: the account is named instead. So a run under another machine's name opens nothing.
 
 ## Non-goals
 

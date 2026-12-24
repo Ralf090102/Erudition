@@ -871,8 +871,8 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     A file that another program saved since it was read is read again, unless
     it was `overtaken` so often that this one gives up. A run that only sees
     less drops nothing for it: the `projects_root` that the rules are of is
-    away, or it has another home folder than the one that wrote the file's
-    rules, which is an error then."""
+    away, or, which is an error then, another one is, `host` has none, or the
+    run has another home folder than the one that wrote the file's rules."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -906,9 +906,14 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         root = table.projects_root(host)
         projects = str(root) if root else None
-        judged_by = record.get("projects_root", str(was.projects_root(host)) if was else projects)
-        away = root is not None and _kind(root) == _NOWHERE and isinstance(judged_by, str) and access.same_folder(Path(judged_by), root)
-        stale = set() if unread or away else {r for file in files for r in file.owned} - set(want)
+        root_before = was.projects_root(host) if was else root
+        judged_by = record.get("projects_root", str(root_before) if root_before else None)
+        stale = set() if unread else {r for file in files for r in file.owned} - set(want)
+        if stale and isinstance(judged_by, str) and (root is None or _kind(root) == _NOWHERE):
+            if root is None or not access.same_folder(Path(judged_by), root):
+                why = f"no projects folder is known for {host}" if root is None else f"{root} isn't there"
+                unread, stamp, projects = DenyRulesError(f"{why}, so no rule was taken away"), None, judged_by
+            stale = set()
         approved = approved_now(vault)
         if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:

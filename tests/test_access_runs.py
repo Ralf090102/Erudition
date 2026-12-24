@@ -36,6 +36,10 @@ another home, or while the projects folder is away, asks for.
 `approve-settings-not-json` is without its line on stderr again: what couldn't
 be written before the lock is named once, when the try after it failed too.
 
+The two `approve-many-changes-…` were recorded for two things (v21/19, the
+second security look): a zone that goes is shown with all it held, and the
+repos that open are named right before the question. No written byte differs.
+
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
 """
@@ -326,6 +330,7 @@ def another_table(world: World) -> None:
     world.swap('[zones."shared/garden"]\nnotes = ["01-Projects/Garden"]\nrepos = ["Garden"]\n', "")
     world.swap("[accounts.zed]", '[accounts.yew]\ngrants = [{ zone = "shared/beta", allow = ["log"] }]\n\n[accounts.zed]')
     world.swap("grants = [\n", 'deny = ["01-Projects/Acme/Contracts"]\ngrants = [\n')
+    (world.home / "Work").mkdir()
     world.swap('projects_root = "~/Code"', 'projects_root = "~/Work"')
 
 

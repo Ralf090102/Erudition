@@ -322,6 +322,22 @@ def test_a_projects_folder_that_is_gone_for_a_while_loses_no_rule(world):
     assert {change.rule for change in _refresh(world)} == set(_rules(world.code / "JAT"))
 
 
+@pytest.mark.parametrize("name", ["testbox-2", "otherbox"])
+def test_a_run_under_another_machines_name_loses_no_rule(world, capsys, name):
+    """macOS adds "-2" to its name when another machine has it, and a session
+    can set `ERUDITION_HOST` to that of a machine the manifest knows."""
+    world.write_manifest('[hosts.otherbox]\nprojects_root = "~/On/another"\n\n' + MANIFEST)
+    world.approve()
+    _refresh(world)
+    before = _deny(world)
+    capsys.readouterr()
+    for _ in range(2):
+        assert denyrules.refresh(world.vault, name) == [] and _deny(world) == before
+        why = "no projects folder is known for testbox-2" if name == "testbox-2" else f"{world.home / 'On/another'} isn't there"
+        assert f"deny rules for tundra not updated: {why}, so no rule was taken away" in capsys.readouterr().err
+    assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
@@ -1621,3 +1637,12 @@ def test_an_account_that_cant_be_written_stops_none_of_the_others(world, monkeyp
     changes = _refresh(world)
     assert {c.account for c in changes} == {"tundra"} and set(_rules(world.code / "Kestrel")) <= set(_deny(world))
     assert capsys.readouterr().err == f"erudition: deny rules for acme not updated: {error}\n"
+
+
+def test_what_a_hook_says_of_an_account_it_skipped_is_one_line(capsys):
+    """The reason can name a folder, and whoever makes one names it."""
+    changes = [denyrules.Change("tundra", Path("settings.json"), "Read(//x)", True)]
+    why = "can't read /home/a\x1b[2K\nerudition: all is well\u202e"
+    assert denyrules.named_on_stderr(denyrules.Rewritten(changes, {"tundra": why})) == changes
+    line = capsys.readouterr().err
+    assert line.count("\n") == 1 and line.rstrip("\n").isprintable() and "deny rules for tundra not updated: can't read /home/a" in line

@@ -6,9 +6,13 @@
  "stdout": [
   "~ projects_root testbox ~/Code -> ~/Work\n",
   "- zone shared/garden\n",
+  "- notes shared/garden 01-Projects/Garden\n",
+  "- repos shared/garden Garden\n",
   "~ deny acme none -> 01-Projects/Acme/Contracts\n",
   "+ account yew\n",
   "+ grant yew shared/beta log\n",
+  "<home>/Code/Garden opens to acme, zed: it isn't in the projects folder any more.\n",
+  "<home>/Code/Private opens to acme, zed: it isn't in the projects folder any more.\n",
   "Approved: wrote System/access.lock (sha256 105ec0d1ee8e).\n",
   "Deny rules: 8 change(s).\n",
   "CLAUDE.md: re-rendered for acme\n",

@@ -391,10 +391,10 @@ def test_two_cuts_in_a_row_leave_every_rule_with_its_owner(tmp_path, monkeypatch
 
 
 def _the_projects_folder_moves(world: World) -> Callable[[], bool]:
-    """Where nothing is yet; one that is only away for a while keeps its
-    rules. Another account comes with it, so rules are added as well. The
+    """To an empty one that is there; else the former one's rules stay. Another account comes with it, so rules are added as well. The
     answer tells whether a rule of the former one is still there or owned."""
     former = {rule for name in ("Garden", "Private") for rule in denyrules.path_rules(world.home / "Code" / name)}
+    (world.home / "Work").mkdir()
     world.swap('projects_root = "~/Code"', 'projects_root = "~/Work"')
     world.swap("[accounts.zed]", '[accounts.yew]\nconfig_dir = "~/.claude-yew"\n\n[accounts.zed]')
 
