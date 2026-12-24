@@ -290,14 +290,16 @@ def test_a_link_beside_an_accounts_own_files_is_judged_by_where_it_leads(vault, 
     ui_world.link(code / "Shop-Site/far.py", code / "Garden/spade.py")
     ui_world.link(code / "Garden/near.py", code / "Shop-Site/menu.py")
     log = page_world.Transcript(BAKERY, code / "Shop-Site")
-    for n, name in enumerate(("menu.py", "far.py")):
+    for n, name in enumerate(("app.py", "far.py", "menu.py")):
         ran(log, n, str(code / "Shop-Site" / name), name="Read", key="file_path")
     compacts(log, "Nothing is named.")
-    ran(log, 9, str(code / "Garden/near.py"), name="Read", key="file_path")
+    for n, path in enumerate(("Garden/near.py", "Shop-Site/specs/../app.py")):
+        ran(log, 9 + n, f"{code}/{path}", name="Read", key="file_path")
     log.save(tmp_path / "home/.claude-acme")
     told, whole = (threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"] for view in (acme, None))
-    assert [(one["path"], one["again"]) for one in told] == [(str(code / "Shop-Site/menu.py"), False)]
-    assert sorted((one["path"], one["again"]) for one in whole) == [(str(code / "Shop-Site/far.py"), False), (str(code / "Shop-Site/menu.py"), True)]
+    app, far, menu = (str(code / "Shop-Site" / name) for name in ("app.py", "far.py", "menu.py"))
+    assert [(one["path"], one["again"]) for one in told] == [(app, True), (menu, False)]
+    assert [(one["path"], one["again"]) for one in whole] == [(app, True), (far, False), (menu, True)]
 
 
 def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
@@ -442,6 +444,7 @@ def test_a_kept_count_follows_what_the_account_may_know_of(vault, acme, tmp_path
     assert told() == 3 and judged == [] and documents.built == (3 if steps else 1)
     (repo / "docs").rmdir() if os.name == "nt" else (repo / "docs").unlink()
     ui_world.link(repo / "docs", tmp_path / "code/Garden")
+    os.utime(repo, (long_ago, long_ago))
     assert told() == 1
     ui_world.write(tmp_path, "home/.gitconfig", '[url "https://github.com/me/"]\n\tinsteadOf = https://github.com/acme/\n')
     assert told() == 0

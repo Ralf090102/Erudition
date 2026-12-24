@@ -389,16 +389,18 @@ def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
 
 def test_the_largest_200_not_named_are_told(tmp_path):
     """Of what is gone and not named, so that nothing larger that stayed or is
-    named takes a place."""
+    named takes a place. A file is as large as all its readings."""
     log, vault = Session(), tmp_path / "my-notes"
     log.reads("Kept.md", 9_000, uuid="kept")
     log.reads("Named.md", 9_000)
+    for _ in range(2):
+        log.reads("Twice.md", 700)
     for n in range(300):
         log.reads(f"Notes/Note {n}.md", 4 * (n + 1))
     log.compacts("kept")
     log.sums_up("Only Named.md.")
     record = read(log.data(), tmp_path)
-    assert [path for path, *_ in lists(record, vault)[0]] == [f"Notes/Note {n}.md" for n in range(299, 99, -1)]
+    assert [path for path, *_ in lists(record, vault)[0]] == ["Twice.md", *(f"Notes/Note {n}.md" for n in range(299, 100, -1))]
     assert counts(record, vault) == [200]
 
 
