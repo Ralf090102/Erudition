@@ -679,6 +679,33 @@ def test_a_current_that_cannot_be_read_stops_an_upgrade_and_stays(machine, capsy
     assert (code, machine.says()) == (0, f"erudition {NEW}"), out
 
 
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", on_this_system(NO_FILE))
+def test_an_upgrade_that_has_installed_says_so_also_when_it_can_delete_nothing(machine, capsys, case):
+    """Which versions are old ones, `current` tells."""
+    machine.install("0.10.0", "0.10.5", OLD)
+    machine.release(NEW)
+    current = machine.home / "current"
+
+    code, out = machine.upgrade(capsys, step=lambda name: NO_FILE[case](current) if name == "told" else None)
+
+    assert (code, machine.names()) == (0, ["0.10.0", "0.10.5", OLD, NEW]), out
+    assert out[1].startswith(f"✅ upgrade: {NEW} installed")
+    assert out[-1] == f"⚠️ upgrade: {current} can't be read, and it names the version in use; {what_to_do(case)}"
+
+
+@pytest.mark.parametrize("case", on_this_system(NO_FILE | DAMAGED))
+def test_a_run_that_stops_at_the_state_has_written_no_current(machine, capsys, case):
+    machine.install("0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.10.5", OLD, previous="0.10.5"))
+    (machine.home / "current").unlink()
+    (NO_FILE | DAMAGED)[case](machine.home / "state.json")
+
+    code, out = machine.upgrade(capsys, prefix=machine.versions.folder(OLD))
+
+    assert (code, sorted(os.listdir(machine.home))) == (1, ["state.json", "upgrade.lock", "versions"]), out
+
+
 def test_a_state_that_is_held_is_read_once_it_is_free(tmp_path, monkeypatch):
     (tmp_path / "state.json").write_text(json.dumps(STATE), encoding="utf-8")
     refused, read = [None, None, None], versions.read
@@ -1090,6 +1117,33 @@ def test_the_page_of_another_vault_that_a_killed_run_had_stopped_is_started_too(
     assert machine.versions.page_left() is None
 
 
+@pytest.mark.timeout(300)
+def test_a_page_server_that_a_killed_run_had_stopped_is_started_also_when_its_file_is_held(machine, capsys, monkeypatch):
+    machine.install(OLD)
+    machine.release(NEW)
+    machine.versions.keep_page(machine.world["vault"].resolve(), "personal")
+
+    code, _ = machine.upgrade(capsys, step=lambda name: shut_for_a_moment(monkeypatch, machine.home / "page.json") if name == "launcher" else None)
+
+    assert (code, [page.vault for _, page in machine.pages]) == (0, [machine.world["vault"].resolve()])
+    assert not (machine.home / "page.json").exists()
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", on_this_system(NO_FILE))
+def test_a_page_server_that_nobody_can_tell_of_is_said_to_stay_stopped(machine, capsys, case):
+    machine.install(OLD)
+    machine.release(NEW)
+    machine.versions.keep_page(machine.world["vault"].resolve(), "personal")
+    NO_FILE[case](machine.home / "page.json")
+
+    code, out = machine.upgrade(capsys)
+
+    assert (code, machine.pages, machine.says()) == (0, [], f"erudition {NEW}")
+    assert (f"⚠️ upgrade: {machine.home / 'page.json'} can't be read, and it names the page's server that was stopped, "
+            "which stays so; erudition ui starts one") in out
+
+
 def test_a_page_server_is_known_before_it_is_stopped(machine, capsys):
     """It gets ten seconds to end, in which the run can be killed too."""
     machine.install(OLD)
@@ -1440,6 +1494,20 @@ def test_a_version_that_is_there_is_checked_again_and_not_installed_again(machin
     assert code == 0 and machine.says() == f"erudition {NEW}", out
     assert folder.stat().st_ino == was and not list(folder.rglob("more.py"))
     assert [call["argv"][:1] for call in machine.calls() if call["version"] == NEW][:4] == [["--version"], [], ["doctor"], ["doctor"]]
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("name", ["erudition/cli.py", f"erudition_mcp-{NEW}.dist-info/RECORD"])
+def test_a_version_one_of_whose_files_is_held_is_not_taken_away(machine, capsys, monkeypatch, name):
+    """It can be the one to go back to, and uv may not get another."""
+    machine.install(NEW, OLD)
+    folder, uv = machine.versions.folder(NEW), a_uv_that_adds_a_file(machine.world["tmp"])
+    was, [file] = folder.stat().st_ino, folder.glob(f"**/site-packages/{name}")
+
+    code, out = machine.upgrade(capsys, which=lambda name: uv, step=lambda name: shut_for_a_moment(monkeypatch, file) if name == "fetched" else None)
+
+    assert (code, machine.names()) == (0, [OLD, NEW]), out
+    assert folder.stat().st_ino == was
 
 
 @pytest.mark.timeout(300)

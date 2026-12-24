@@ -72,6 +72,7 @@ REPLACE_TRIES, REPLACE_PAUSE = 200, 0.002
 # platform: on Windows a virus scanner or an editor holds a file for a moment, and it can't be renamed or deleted meanwhile.
 HELD_SECONDS = 2.0 if WINDOWS else 0.0
 KEPT_BEFORE = 2
+NAMES = {"current": "the version in use", "state.json": "the version to go back to", "page.json": "the page's server that was stopped"}
 
 
 class Failed(Exception):
@@ -233,10 +234,13 @@ class Versions:
         """The version in use, None when there is no `current` or it names
         none that can run: the launcher then runs the newest. One that can't be
         read may name any: Refusal, where the launcher can't wait as long."""
-        version = named(self._holds("current", "the version in use"))
+        version = named(self._holds("current"))
         return version if version is not None and self.is_whole(version) else None
 
     def switch(self, version: str) -> None:
+        """Have `current` name `version`. A `state.json` that can't be read
+        stops a run (`state_before`), and so before it has changed anything."""
+        self.state_before()
         put(self.home / "current", f"{version}\n".encode("ascii"))
 
     def state(self) -> State | None:
@@ -245,21 +249,21 @@ class Versions:
     def state_before(self) -> State | None:
         """The state that a run goes on from, None only when there is no file.
         Raises Refusal for one that can't be read or says anything else."""
-        data = self._holds("state.json", names := "the version to go back to")
+        data = self._holds("state.json")
         state = State.of(data)
         if data is not None and state is None:
-            raise _unread(self.home / "state.json", names)
+            raise _unread(self.home / "state.json")
         return state
 
-    def _holds(self, name: str, names: str) -> bytes | None:
-        """What the file `name` holds, None only when it isn't there. What it
-        `names` isn't known while it is there and can't be read: Refusal,
-        after as long as a write would wait for it."""
+    def _holds(self, name: str) -> bytes | None:
+        """What this file holds, None only when it isn't there. What it names
+        isn't known while it is there and can't be read: Refusal, after as long
+        as a write would wait for it."""
         path = self.home / name
         until = time.monotonic() + HELD_SECONDS
         while (data := read(str(path))) is None and os.path.lexists(path):
             if time.monotonic() >= until:
-                raise _unread(path, names, held=os.path.isfile(path))
+                raise _unread(path, held=os.path.isfile(path))
             time.sleep(0.05)
         return data
 
@@ -281,8 +285,15 @@ class Versions:
 
     def page_left(self) -> tuple[Path, object] | None:
         """The page's server that a run stopped which was then cut short."""
+        from erudition.upgrade import Refusal
+
         try:
-            said = json.loads(read(str(self.home / "page.json")) or b"")
+            data = self._holds("page.json")
+        except Refusal:
+            self.problems.append(f"{self.home / 'page.json'} can't be read, and it names {NAMES['page.json']}, which stays so; erudition ui starts one")
+            return None
+        try:
+            said = json.loads(data or b"")
             return (Path(said["vault"]), said["account"]) if os.path.isabs(said["vault"]) else None
         except (ValueError, KeyError, TypeError, RecursionError):
             return None
@@ -387,14 +398,12 @@ class Versions:
         good. None when there is none, one that isn't an install of this
         wheel is taken away. For one that is and fails its check, how: it
         stays until there is another."""
-        from erudition import upgrade
-
         folder = self.folder(version)
         if not os.path.lexists(folder):
             return None
         if is_link(folder):
             raise Failed("files", _no_folder(folder))
-        if why := upgrade.unlike(data, _info(folder, version), by_path=True) if self.is_whole(version) else "it isn't whole":
+        if why := self._unlike(version, data):
             if self.is_in_use(version) or not self._set_aside(version):
                 raise Failed("files", f"{why}; {_close(folder)}")
             return None
@@ -405,6 +414,19 @@ class Versions:
                 raise Failed(failed.check, f"{failed}; {_close(folder)}") from failed
             return failed
         return True
+
+    def _unlike(self, version: str, data: bytes) -> str | None:
+        """Why the version's folder is no install of this wheel, else None. One
+        whose files another program holds seems to be none for that moment."""
+        from erudition import upgrade
+
+        until = time.monotonic() + HELD_SECONDS
+        while True:
+            whole = self.is_whole(version)
+            why = upgrade.unlike(data, _info(self.folder(version), version), by_path=True) if whole else "it isn't whole"
+            if why is None or time.monotonic() >= until:
+                return why
+            time.sleep(0.05)
 
     def _install(self, uv: str, wheel: Wheel, data: bytes, holder: Path, new: Path) -> None:
         """Make the folder `new` with uv and compare it with the wheel. Given
@@ -561,12 +583,12 @@ class Versions:
         return launcher.for_windows(self.home, python)
 
 
-def _unread(path: Path, names: str, held: bool = False) -> Refusal:
+def _unread(path: Path, held: bool = False) -> Refusal:
     """`held`: another program may have the file open, and let go of it."""
     from erudition.upgrade import Refusal
 
     to_do = "try again, and delete it if that doesn't help" if held else "delete it and try again"
-    return Refusal(f"{path} can't be read, and it names {names}; {to_do}")
+    return Refusal(f"{path} can't be read, and it names {NAMES[path.name]}; {to_do}")
 
 
 def _why(exc: OSError) -> str:
