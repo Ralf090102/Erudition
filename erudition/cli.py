@@ -109,7 +109,9 @@ def why_not_opened(vault: Path) -> str | None:
     it has settled on, else None. Each asks right before it reads there: what
     was asked at its start is what the options and configs named then, and
     since then a prompt was answered, or a link leads elsewhere. A folder
-    that isn't there can't be asked, nor can a path that has become a link."""
+    that isn't there can't be asked, nor can a path that has become a link,
+    and it is asked before that look and after, so that the lock read is
+    the folder's own."""
     from erudition import access
 
     if access.env_config_dir() is None:
@@ -121,6 +123,8 @@ def why_not_opened(vault: Path) -> str | None:
         is_there = False
     if not is_there:
         return f"{vault} is not a folder"
+    if account.kind == "personal":
+        account = account_here([vault])
     return None if account.kind == "personal" else f"only the personal account can open this vault (this is {account.id})"
 
 

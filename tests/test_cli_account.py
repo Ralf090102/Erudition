@@ -14,7 +14,9 @@ import io
 import itertools
 import json
 import os
+import shutil
 import sys
+import tomllib
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
@@ -64,21 +66,25 @@ class Machine:
         return self.root / "claude-x"
 
 
+def approved(vault: Path, personal: Path | None, acme: Path) -> None:
+    """Makes it a vault whose lock gives the accounts these config folders."""
+    (vault / "System").mkdir(parents=True, exist_ok=True)
+    (vault / "System/machines.toml").write_text(MANIFEST.format(
+        personal=f"config_dir = '{personal}'" if personal else "", acme=acme), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        write_lock(vault, load_manifest(vault).access)
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Machine:
     machine = Machine(tmp_path_factory.mktemp("accounts").resolve())
     assert "pytest-of" in str(machine.root)
     other = machine.root / "claude-other"
     machine.shell.mkdir()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-        for name, personal, acme in (("mine", machine.shell, other), ("works", None, machine.shell), ("strange", None, other),
-                                     ("spoiled", machine.shell, other), ("bare", machine.shell, other)):
-            system = machine.vault(name) / "System"
-            system.mkdir(parents=True)
-            (system / "machines.toml").write_text(MANIFEST.format(
-                personal=f"config_dir = '{personal}'" if personal else "", acme=acme), encoding="utf-8")
-            write_lock(machine.vault(name), load_manifest(machine.vault(name)).access)
+    for name, personal, acme in (("mine", machine.shell, other), ("works", None, machine.shell), ("strange", None, other),
+                                 ("spoiled", machine.shell, other), ("bare", machine.shell, other)):
+        approved(machine.vault(name), personal, acme)
     (machine.vault("bare") / access.LOCK_PATH).unlink()
     (machine.vault("spoiled") / access.LOCK_PATH).write_text("not = [toml\n", encoding="utf-8")
     return machine
@@ -195,6 +201,25 @@ def test_no_vault_with_a_lock_is_told_the_same_whatever_is_there_instead(machine
                     names_its_vault(patch, how, tmp_path / name)
                     assert lint_says(capsys) == (1, NOBODY_SAYS)
                     assert outcome(capsys, command) == "nobody says", (name, how)
+
+
+def test_the_commands_mend_the_config_of_a_vault_that_was_moved(shell, monkeypatch, capsys, tmp_path):
+    """The commands themselves, in the personal account's shell with a config
+    folder of its own, which only the lock in the new place knows."""
+    config, moved = Path.home() / ".config/erudition/erudition.toml", tmp_path / "new place"
+    shutil.copytree(shell.vault("mine"), moved)
+    names_its_vault(monkeypatch, "the home's config", tmp_path / "old place")
+
+    def says(*argv: str) -> str:
+        with pytest.raises(SystemExit):
+            cli.main([*argv])
+        return capsys.readouterr().out
+
+    for command in ("doctor", "bootstrap", "doctor"):
+        assert str(moved) in says(command, "--vault", str(moved)).splitlines()[0]
+    assert tomllib.loads(config.read_text(encoding="utf-8")) == {"vault_path": moved.as_posix()}
+    for command in ("pending", "lint", "doctor"):
+        assert "Refused" not in says(command)
 
 
 @pytest.mark.parametrize("own, expected", [(own, said) for (own, named), said in SAID.items() if named is None])
@@ -396,17 +421,31 @@ def where_this_machines_vault_is_named(command: str) -> str:
 def test_a_command_opens_only_a_vault_that_calls_the_account_personal(shell, monkeypatch, capsys, audited, command, way):
     """Started past the question that comes first, as when that one was
     answered for another folder: a prompt was answered since, or Windows
-    opens another home for the text it was given."""
-    for name, said in (("mine", None), ("works", "acme"), ("strange", "foreign"), ("bare", "foreign")):
+    opens another home for the text it was given. A link is as good as the
+    folder it leads to."""
+    link = Path.cwd().parent / "link"
+    _link(link, shell.vault("mine"))
+    for name, said in (("mine", None), ("a link to mine", None), ("works", "acme"), ("strange", "foreign"), ("bare", "foreign")):
         with monkeypatch.context() as patch:
             names_its_vault(patch, where_this_machines_vault_is_named(command), shell.vault("mine"))
-            argv = way(patch, shell.vault(name))
+            place, name = (link, "mine") if name == "a link to mine" else (shell.vault(name), name)
+            argv = way(patch, place)
             opened = opened_by(partial(COMMANDS[command], argv), shell.vault(name))
         out = capsys.readouterr().out
         if said is None:
             assert opened - {access.LOCK_PATH}, out
         else:
             assert opened <= {access.LOCK_PATH} and (f"(this is {said})" in out or name == "bare" and out == NOBODY_SAYS), (opened, out)
+
+
+def test_a_link_is_asked_once_as_the_folder_it_leads_to(shell, monkeypatch):
+    """A path that has become one after it was followed isn't opened: it can
+    lead elsewhere by then."""
+    link = Path.cwd().parent / "link"
+    _link(link, shell.vault("mine"))
+    by_the_homes_config(monkeypatch, link)
+    assert cli.named_vault(str(link)) == cli._vaults_doctor_finds(Path.home()) == [shell.vault("mine")]
+    assert cli.why_not_opened(shell.vault("mine")) is None and cli.why_not_opened(link) == f"{link} is not a folder"
 
 
 def at_each_look(run: Callable[[], object], act: Callable[[int], None]) -> int:
@@ -473,7 +512,7 @@ EXCHANGES = {
     "a link that leads elsewhere": ("mine", ["works"]), "a link made again": ("works", [None, "works"]),
     "a link that comes back elsewhere": ("mine", [None, "works"]), "a link made late": (None, ["works"]),
     "a folder made again": ("a folder", [None, "a folder"]), "a folder made late": (None, ["a folder"]),
-    "a link that becomes a folder": ("mine", ["a folder"]),
+    "a link that becomes a folder": ("mine", ["a folder"]), "a folder that is a link for a moment": ("a folder", ["mine", "a folder"]),
 }
 """What is at the place first, and what it becomes in turn."""
 
@@ -487,8 +526,8 @@ def test_no_vault_is_opened_that_was_not_asked_whenever_it_is_exchanged(shell, m
     """`works` calls the account acme, and nothing of it but its lock may be
     opened. The place that the command is given is exchanged at each look it
     takes at the disk, in turn, and where it comes back, a few looks later.
-    What this doesn't hold off: a vault that calls the account personal and
-    is itself, not a link to it, replaced by another one after it was asked."""
+    What this doesn't hold off: a vault that calls the account personal and is
+    itself, not a link to it, replaced by another one after it was asked last."""
     monkeypatch.setitem(cli.RUNNERS, "upgrade", (__name__, "pinned"))
     names_its_vault(monkeypatch, where_this_machines_vault_is_named(command), shell.vault("mine"))
     place = Place(tmp_path / "place", shell)
@@ -579,7 +618,7 @@ def test_hooks_carry_on_where_the_configured_vault_cant_be_opened(unusable, monk
     monkeypatch.delenv("CLAUDE_CONFIG_DIR")
     for name in ("session-start", "stop"):
         code, out, err = hook(capsys, name)
-        assert code == 0 and {*json.loads(out)} <= {"systemMessage"} and "vault" in err, (out, err)
+        assert code == 0 and {*json.loads(out)} <= {"systemMessage"} and f"erudition hook {name} failed: " in err, (out, err)
 
 
 def test_git_guard_refuses_an_account_where_the_configured_vault_cant_be_opened(unusable, monkeypatch, capsys):
