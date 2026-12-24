@@ -308,7 +308,11 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
 
 def plant_lint(world: World) -> None:
     """A personal note whose folder and link lint would quote, and a note of
-    the same name, with a link that leads nowhere, for each account."""
+    the same name, with a link that leads nowhere, for each account. The
+    link of each is a client term of the other's."""
+    for account, others in (("tundra", "ACME-linted-7f3a"), ("acme", "TUNDRA-linted-7f3a")):
+        _write(world.config(account) / lint.CLIENT_TERMS, f"{others}\n")
+    world.before = _outside_files(world)  # type: ignore[arg-type]
     for folder, link in (("05-Self/PERSONAL-linted-7f3a", "PERSONAL-linted-7f3a"), ("01-Projects/Tundra", "TUNDRA-linted-7f3a"),
                          ("01-Projects/Acme", "ACME-linted-7f3a")):
         _write(world.vault / folder / "Faulty.md", f"[[{link}]]\n")
@@ -848,6 +852,7 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
         assert not out[surface].startswith("exit 0"), out[surface]
     assert out["cli lint"] == out[f"lint --scope {account}"] == out["lint as the account"]
     assert f"{account.upper()}-linted-7f3a" in out["cli lint"] and f"\nas {account}: " in out["lint paths"]
+    assert ": L17 " not in out["cli lint"]
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
         counts[surface.split(" ")[0]] = counts.get(surface.split(" ")[0], 0) + 1
@@ -866,7 +871,7 @@ def test_an_accounts_lint_of_the_whole_vault_is_caught(world, monkeypatch, accou
         monkeypatch.setattr(cli, "why_not_opened", lambda vault: None)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
     _cli(world, "cli lint", lambda: cli.main(["lint"]))
-    assert "PERSONAL-linted-7f3a" in _forbidden(account, world.outputs[-1][1])
+    assert "PERSONAL-linted-7f3a" in _forbidden(account, world.outputs[-1][1]) and ": L17 " in world.outputs[-1][1]
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
