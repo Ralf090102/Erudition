@@ -18,16 +18,18 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import page_world
 import test_changes
 import ui_world
-from erudition import access, changes, hook_start, memories, memoryuse, sessions, threadpage
+from erudition import access, changes, dailynote, hook_start, memories, memoryuse, sessions, threadpage
 from erudition.access import AccountView
 from erudition.memoryuse import Tidying
 from pace import a_pass, passes, seconds
@@ -1281,21 +1283,60 @@ def test_other_files_beside_the_kept_ones_are_left_alone(world, tidying, untidy)
     assert {path.name for path in beside.iterdir()} == {*names, f"{'b' * 32}.json"}
 
 
-def test_a_kept_file_that_cant_be_opened_for_a_moment_stays_kept(world, tidying, untidy, monkeypatch):
+@pytest.fixture
+def no_wait(monkeypatch):
+    """Waiting for a file that another program holds takes no time."""
+    now = [0.0]
+    monkeypatch.setattr(dailynote, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
+
+
+def busy(work: Callable[[], object]) -> bool:
+    """Whether it says that another program was in the way, as the page's
+    server tells it from any other failure, and names no path."""
+    with pytest.raises((TimeoutError, changes.NotBuilt)) as told:
+        work()
+    why = told.value.why if isinstance(told.value, changes.NotBuilt) else told.value
+    return isinstance(why, TimeoutError) and "memory-keep" not in str(why)
+
+
+def test_a_kept_file_that_cant_be_read_is_waited_for_and_never_called_not_kept(world, tidying, untidy, monkeypatch, no_wait):
     memory = untidy["unopened"][0]
     tidying.keep(None, memory, True)
-    path, real, held = world / f"my-vault/.erudition/memory-keep/personal/{memory}.json", Path.open, [True]
+    path, real, held = world / f"my-vault/.erudition/memory-keep/personal/{memory}.json", Path.open, [10**6]
     os.utime(path, (time.time() - 181 * 86400,) * 2)
 
     def refuses(self, *args, **kwargs):
         if self == path and held[0]:
-            raise PermissionError(13, "Permission denied")
+            held[0] -= 1
+            raise PermissionError(13, "Permission denied", str(self))
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", refuses)
-    assert tidying.document(None)["kept"] == 0
-    held[0] = False
+    assert busy(lambda: tidying.document(None))
+    held[0] = 2
     assert (answer(tidying)["kept"], kept_files(world)) == (1, {memory})
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_a_keep_whose_file_another_program_holds_is_busy(world, tidying, untidy, monkeypatch, no_wait, keep):
+    memory = untidy["unopened"][0]
+    tidying.keep(None, memory, True)
+    path = world / f"my-vault/.erudition/memory-keep/personal/{memory}.json"
+    real, held = {"replace": os.replace, "unlink": Path.unlink}, [10**6]
+
+    def refuses(what, target, *args, **kwargs):
+        if path in (Path(target), *map(Path, args)) and held[0]:
+            held[0] -= 1
+            raise PermissionError(13, "in use", str(path))
+        return real[what](target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", partial(refuses, "replace"))
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: refuses("unlink", self, missing_ok=missing_ok))
+    change = (lambda: tidying.keep(None, memory, True)) if keep else lambda: tidying.bring_back(None)
+    assert busy(change) and (keep or busy(lambda: tidying.keep(None, memory, False)))
+    assert kept_files(world) == {memory}
+    held[0] = 2
+    assert change()["kept"] == int(keep)
 
 
 def test_two_tabs_and_two_servers_at_once_leave_whole_files(world, tidying, untidy):

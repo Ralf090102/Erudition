@@ -17,7 +17,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -28,7 +28,7 @@ from erudition import access, changes, commands, lint, logline, memories, sessio
 from erudition.access import AccountView
 from erudition.bootstrap import _remove_link
 from erudition.config import EruditionConfig
-from erudition.dailynote import WORKDIR, _retrying, write_atomic
+from erudition.dailynote import WORKDIR, _retrying, read_text, write_atomic
 from erudition.interface import Interface
 from erudition.manifest import folded
 from erudition.shellread import LIVE, Command, Pipeline
@@ -47,6 +47,7 @@ READ_ON = 8
 TRIES = 3
 KEPT = "memory-keep"
 KEEP = dt.timedelta(days=180)
+_IN_USE = "another program holds a file of what is kept"
 _KEPT_FILE = re.compile(r"([0-9a-f]{16}|[0-9a-f]{32})\.json")
 _DAY = 86400
 _USED = dt.timedelta(days=DAYS)
@@ -876,13 +877,16 @@ class _Keep:
 
     @classmethod
     def read(cls, path: Path, modified: float, now: dt.datetime) -> _Keep:
-        """A broken file ends as if it had been written whole. One that
-        can't be read keeps nothing, and isn't over."""
+        """A broken file ends as if it had been written whole, one that went
+        meanwhile keeps nothing, and one that another program holds raises
+        TimeoutError: the list can't be told without it."""
         with contextlib.suppress(ValueError, TypeError, KeyError, OverflowError, RecursionError):
             try:
-                record = json.loads(path.read_text(encoding="utf-8"))
-            except OSError:
+                record = json.loads(read_text(path, WAIT))
+            except FileNotFoundError:
                 return cls("", now)
+            except OSError:
+                raise TimeoutError(_IN_USE) from None
             at = dt.datetime.fromisoformat(record["at"])
             if (record["schema"], record["id"]) == (1, path.stem) and isinstance(record["text"], str) and at.tzinfo:
                 return cls(record["text"], at)
@@ -964,9 +968,15 @@ class Tidying:
         at = dt.datetime.now(dt.timezone.utc).isoformat()
         write_atomic(self.vault, path, json.dumps({"schema": 1, "id": path.stem, "text": text, "at": at}) + "\n")
 
-    def _alone(self, view: AccountView | None, wait: float | None = None) -> contextlib.AbstractContextManager[None]:
-        """What the viewer keeps is changed by one at a time."""
-        return logline.file_lock(self.vault / WORKDIR / f"{KEPT}-{_viewer(view)}.lock", wait)
+    @contextlib.contextmanager
+    def _alone(self, view: AccountView | None, wait: float | None = None) -> Iterator[None]:
+        """What the viewer keeps is changed by one at a time. TimeoutError
+        when another program is in the way for too long."""
+        try:
+            with logline.file_lock(self.vault / WORKDIR / f"{KEPT}-{_viewer(view)}.lock", wait):
+                yield
+        except PermissionError:
+            raise TimeoutError(_IN_USE) from None
 
     def _ask(self, view: AccountView | None) -> changes.Document:
         return self.documents.ask(_viewer(view), "memory-tidy", view.table if view else None, partial(self._answer, view))
