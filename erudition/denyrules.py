@@ -827,7 +827,7 @@ def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey 
 
 def _named_on_stderr(done: Rewritten) -> list[Change]:
     for account_id, why in done.skipped.items():
-        print(f"erudition: deny rules for {account_id} not updated: {why}", file=sys.stderr)
+        print(access.shown(f"erudition: deny rules for {account_id} not updated: {why}"), file=sys.stderr)
     return done.changes
 
 

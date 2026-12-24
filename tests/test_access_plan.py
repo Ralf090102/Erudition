@@ -21,7 +21,8 @@ from pathlib import Path
 
 import pytest
 from test_access_runs import (
-    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, clock, placed, played, really_held, refused, wider,
+    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, clock, crafted, placed, played, really_held,
+    refused, wider,
 )
 
 from erudition import access, access_cli, access_plan, bootstrap, dailynote, denyrules, lint, suggest
@@ -117,6 +118,30 @@ def test_a_first_approvals_plan_counts_all_an_account_gets(tmp_path, monkeypatch
     assert {account: sorted(gained) for account, gained in plan.gains.items()} == {
         "acme": ["log", "read", "write"], "zed": ["log", "read", "write"]}
     assert plan.gains["zed"]["read"].paths == ("01-Projects/Zed/Zed.md",)
+
+
+def test_no_word_of_a_plan_holds_a_sign_that_moves_or_hides_it(world):
+    """The page and the hooks show them without the commands."""
+    crafted(world)
+    wider(world)
+    for words in (["init", "-q"], ["remote", "add", "origin", "https://github.com/else/lib.git"]):
+        subprocess.run(["git", "-C", str(world.home / "Code/Private"), *words], check=True, capture_output=True)
+    world.swap("deny_terms", 'projects = { Private = "a\\u009bb\\u202ec" }\ndeny_terms')
+    plan = access_plan.plan_approve(world.vault)
+    words = [*plan.lines, *plan.waiting, *plan.closed_by_map, *plan.hits.lines, *map(suggest.Report.line, plan.offers.reports)]
+    for offer in plan.offers.personal_offers:
+        words += plan.hits_in(offer).lines
+    outcome = access_plan.apply(plan, approve=True)
+    assert plan.closed_by_map and plan.hits.hits and plan.offers.reports and outcome.failed
+    assert [word for word in (*words, *outcome.lines, *outcome.failed) if not word.isprintable()] == []
+
+
+def test_a_refusal_is_one_line_whatever_it_names(world):
+    twice = 'repos = ["a\\u009bb\\nc"]\n'
+    world.swap('notes = ["01-Projects/Zed"]\n', 'notes = ["01-Projects/Zed"]\n' + twice)
+    world.swap('notes = ["01-Projects/Acme"]\n', 'notes = ["01-Projects/Acme"]\n' + twice)
+    with pytest.raises(AccessCliError, match=r"both claim repo folder a\\x9bb\\nc$"):
+        access_plan.plan_approve(world.vault)
 
 
 def test_what_waits_for_approval_is_in_the_plan_and_named_apart(world):

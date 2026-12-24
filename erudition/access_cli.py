@@ -65,11 +65,18 @@ from erudition.vault import Vault
 Ask = Callable[[str], str]
 
 
+def _text(*lines: str) -> str:
+    """`lines` below each other, each as `access.shown` has it: a line break
+    in a name makes no line of its own. Everything these commands say is put
+    together here."""
+    return "\n".join(map(access.shown, lines))
+
+
 def _say(*lines: str) -> None:
-    print(*lines, sep="\n", flush=True)
+    print(_text(*lines), flush=True)
 
 
-def _confirm(question: str, yes: bool, ask: Ask) -> bool:
+def _confirm(question: Sequence[str], yes: bool, ask: Ask) -> bool:
     """True when the user agrees. Without a terminal and without --yes it
     refuses with exit 2, so a script never hangs on a prompt."""
     answer = True if yes else _offered(question, False, ask)
@@ -78,14 +85,15 @@ def _confirm(question: str, yes: bool, ask: Ask) -> bool:
     return answer
 
 
-def _offered(question: str, yes: bool, ask: Ask) -> bool | None:
-    """True only when the user answers yes at a terminal, False for any
-    other answer, None (also a no) when no answer can come: `--yes`, no
-    terminal, end of input. Unlike `_confirm` it never accepts by itself."""
+def _offered(question: Sequence[str], yes: bool, ask: Ask) -> bool | None:
+    """True only when the user answers yes at a terminal to the lines of
+    `question`, False for any other answer, None (also a no) when no answer
+    can come: `--yes`, no terminal, end of input. Unlike `_confirm` it never
+    accepts by itself."""
     if yes or not sys.stdin.isatty():
         return None
     try:
-        answer = ask(f"{question} [y/N] ")
+        answer = ask(f"{_text(*question)} [y/N] ")
     except EOFError:
         # platform: Windows reports NUL as a terminal, so `< NUL` passes isatty and ends at the prompt
         return None
@@ -137,7 +145,7 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
         for action in ACTIONS:
             decision = access.decide(table, account, path, action, vault)
             out.append(f"  {action} {'✓' if decision.allowed else '✗'} zone {decision.zone or '-'}: {decision.rule}")
-    return "\n".join(out)
+    return _text(*out)
 
 
 def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> list[str]:
@@ -165,7 +173,7 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
     try:
-        approved = _confirm("Approve these changes?", yes, ask)
+        approved = _confirm(["Approve these changes?"], yes, ask)
     except AccessCliError as exc:
         raise AccessCliError(f"{exc}. {unwritten}" if accepted else str(exc), exc.code) from None
     if not approved:
@@ -181,13 +189,11 @@ def _done(outcome: access_plan.Outcome) -> str:
     """What the approval did. When part of what follows from it wasn't done,
     the command fails, and says that the approval stands and what is missing."""
     if not outcome.failed:
-        return "\n".join(outcome.lines)
-    raise AccessCliError("\n".join([
-        *(line for line in outcome.lines if line not in outcome.failed),
-        "The approval stands, but this wasn't done:",
-        *(f"  {line}" for line in outcome.failed),
-        "Run `erudition access approve` again once that is put right.",
-    ]))
+        return _text(*outcome.lines)
+    done = [line for line in outcome.lines if line not in outcome.failed]
+    missing = ["The approval stands, but this wasn't done:", *(f"  {line}" for line in outcome.failed),
+               "Run `erudition access approve` again once that is put right."]
+    raise AccessCliError(done[0], more=[*done[1:], *missing])
 
 
 def _ask_to_share(vault: Path, table: AccessTable, zone_id: str, yes: bool, ask: Ask) -> None:
@@ -197,7 +203,7 @@ def _ask_to_share(vault: Path, table: AccessTable, zone_id: str, yes: bool, ask:
         found = prescan(vault, table, zone_id, Vault(vault).manifest.automation.deny_terms)
         if found.lines:
             _say(*found.lines)
-            if not _confirm(f"{found} in what {zone_id} would share. Share anyway?", yes, ask):
+            if not _confirm([f"{found} in what {zone_id} would share. Share anyway?"], yes, ask):
                 raise AccessCliError(f"Not shared: {found}; nothing changed.")
 
 
@@ -242,12 +248,12 @@ def _suggestions(plan: Plan, yes: bool, ask: Ask) -> tuple[Plan, int, int]:
         live = plan.offers.same(offer)
         if live is None:
             continue
-        answer = _offered("\n".join(_offer_question(plan.vault, plan.table, live)), yes, ask)
+        answer = _offered(_offer_question(plan.vault, plan.table, live), yes, ask)
         if answer and isinstance(live, suggest.PersonalOffer):
             found_there = plan.hits_in(live)
             if found_there.lines:
                 _say(*found_there.lines)
-                answer = _offered(f"{found_there} in {live.target}. Share it anyway?", yes, ask)
+                answer = _offered([f"{found_there} in {live.target}. Share it anyway?"], yes, ask)
         if answer is None:
             _say("Suggestions (not applied, needs an interactive run):", *map(_offer_line, offers[index:]))
             break
@@ -300,8 +306,8 @@ def zone_grant(vault: Path, account: str, zone: str, actions: str, yes: bool = F
     try:
         access_plan.apply(wider, approve=False)
     except access_plan.Changed as exc:
-        raise AccessCliError(f"{done}\nThe accepted suggestions were not written: {exc}") from exc
-    return f"Accepted {accepted} suggestion(s).\n{done}"
+        raise AccessCliError(done, more=[f"The accepted suggestions were not written: {exc}"]) from exc
+    return _text(f"Accepted {accepted} suggestion(s).", done)
 
 
 def zone_revoke(vault: Path, account: str, zone: str, actions: str | None = None) -> str:
@@ -384,13 +390,13 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
     access_plan.write_manifest(vault, text, read.digest)
     adopted = ours and (vault / root / name / f"{name}.md").exists()
     created = _create_folders(vault, interface, root, name) if ours else []
-    return "\n".join([
+    return _text(
         f"Added account '{key}' with zone {zone_id} ({', '.join(zone_notes)}) and read on shared/reference; "
         f"config_dir {folder}.",
         *([f"Adopted the existing {root}/{name} folder; its notes are unchanged."] if adopted else []),
         *(["Created " + ", ".join(created) + "."] if created else []),
         f"Next: run `erudition access approve`, then `erudition bootstrap --scope {key}` on each machine.",
-    ])
+    )
 
 
 def _touched_names(text: str) -> list[str]:
@@ -477,7 +483,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
         f"- Log lines: {len(entries)} (in Log.md)",
     ]
     (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8", newline="\n")
-    return f"Exported {zone} to {out}: {len(copies)} file(s), {len(entries)} Log line(s), README.md."
+    return _text(f"Exported {zone} to {out}: {len(copies)} file(s), {len(entries)} Log line(s), README.md.")
 
 
 def _tagged(line: str, account_id: str) -> bool:
@@ -564,9 +570,9 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     ]
     if not apply:
         report.append("Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.")
-        return "\n".join(report)
+        return _text(*report)
     _say(*report)
-    if not _confirm(f"Remove {count} line(s) and {account} from {len(notes)} note(s)?", yes, ask):
+    if not _confirm([f"Remove {count} line(s) and {account} from {len(notes)} note(s)?"], yes, ask):
         raise AccessCliError("Not purged; nothing changed.")
     with logline.vault_lock(vault):
         for rel in lines:
@@ -664,10 +670,14 @@ def run_scope(argv: list[str]) -> int:
 
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
     """What `dispatch` says, or in its place why it couldn't be done. An
-    OSError's own text names the file, as one that another program holds."""
+    OSError's own text names the file, as one that another program holds. The
+    lines of an answer are `_text`'s, those of a refusal `AccessCliError`'s."""
     try:
-        print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path))
-    except (AccessCliError, ManifestError, InterfaceError, config.EruditionConfigError, OSError) as exc:
-        print(exc)
-        return exc.code if isinstance(exc, AccessCliError) else 1
+        _say(*dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path).split("\n"))
+    except AccessCliError as exc:
+        _say(*str(exc).split("\n"))
+        return exc.code
+    except (ManifestError, InterfaceError, config.EruditionConfigError, OSError) as exc:
+        _say(str(exc))
+        return 1
     return 0

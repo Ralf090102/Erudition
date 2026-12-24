@@ -783,6 +783,16 @@ CONFIG_ERROR = "the vault's configuration has an error: ask the user to run erud
 APPROVE_HINT = 'run "erudition access approve"'
 
 
+def shown(text: str) -> str:
+    """`text` as one line that a terminal, a hook's message or a page only
+    shows: every character that isn't printable reads as its escape, ESC as
+    `\\x1b`, a line break as `\\n`, a mark that turns the writing around as
+    `\\u202e`. A link's text or a file's name comes from whoever wrote the
+    note, and would otherwise move, hide or add lines. Shown twice is shown
+    once."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 class AccessRefused(RuntimeError):
     """Raised when a process may not run as the account it asked for. `str()`
     is the text the account may see; `detail` is for stderr and the log."""

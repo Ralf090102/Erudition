@@ -74,7 +74,7 @@ class Report:
     sources: tuple[str, ...]
 
     def line(self) -> str:
-        return f"{self.target}: {REPORT_LABELS[self.kind]} (linked from {', '.join(self.sources)})"
+        return access.shown(f"{self.target}: {REPORT_LABELS[self.kind]} (linked from {', '.join(self.sources)})")
 
 
 @dataclass(frozen=True)

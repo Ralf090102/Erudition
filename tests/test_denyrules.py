@@ -183,6 +183,15 @@ def test_session_start_regenerates_from_a_newer_lock(world, capsys):
     assert f"deny rule removed for tundra: {_rules(world.code / 'Kestrel')[0]}" in err
 
 
+def test_a_session_start_shows_a_folders_name_by_its_signs(world, capsys):
+    """Any account can make a folder beside the repos; the person's own
+    session names its rule."""
+    clone(world.code, "up\x9b2K\u202eden", "git@github.com:Ralf090102/Up.git")
+    hook_account.refresh_deny_rules(world.vault)
+    said = capsys.readouterr().err
+    assert said.count("up\\x9b2K\\u202eden/**") == 2 and not [line for line in said.split("\n") if not line.isprintable()]
+
+
 def test_a_widened_live_manifest_changes_nothing_until_approved(world, capsys):
     _refresh(world)
     before = world.settings.read_bytes()

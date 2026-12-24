@@ -53,10 +53,11 @@ _SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)
 
 
 class AccessCliError(Exception):
-    """A refusal: the message is printed and the command exits `code`."""
+    """A refusal: the message is printed and the command exits `code`. It is
+    one line, with `more` below it."""
 
-    def __init__(self, message: str, code: int = 1) -> None:
-        super().__init__(message)
+    def __init__(self, message: str, code: int = 1, more: Iterable[str] = ()) -> None:
+        super().__init__("\n".join(map(access.shown, (message, *more))))
         self.code = code
 
 
@@ -381,7 +382,8 @@ def _shown(value: object) -> str:
 
 
 def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
-    """One `+`, `-` or `~` line per change from `old` to `new`."""
+    """One `+`, `-` or `~` line per change from `old` to `new`, as
+    `access.shown` has it."""
     a, b = json.loads(access.canonical(old)), json.loads(access.canonical(new))
     out: list[str] = []
     for host in sorted(set(a["projects_roots"]) | set(b["projects_roots"])):
@@ -409,7 +411,7 @@ def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
             if was is not None:
                 out += [f"~ {key} {ident} {_shown(was.get(key))} -> {_shown(now[key])}"
                         for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
-    return out
+    return [access.shown(line) for line in out]
 
 
 def _since(lock: AccessTable | access.LockProblem, table: AccessTable) -> tuple[str, ...]:
@@ -487,10 +489,17 @@ _RENDERS = 3
 @dataclasses.dataclass(frozen=True, repr=False)
 class Prescan:
     """What `prescan` found: a `path:line: kind: text` line per hit, and a
-    `path: not scanned: why` line per file or folder it couldn't judge."""
+    `path: not scanned: why` line per file or folder it couldn't judge. Both
+    as `access.shown` has them."""
 
     hits: list[str] = dataclasses.field(default_factory=list)
     unread: list[str] = dataclasses.field(default_factory=list)
+
+    def hit(self, *lines: str) -> None:
+        self.hits.extend(map(access.shown, lines))
+
+    def unjudged(self, *lines: str) -> None:
+        self.unread.extend(map(access.shown, lines))
 
     @property
     def lines(self) -> list[str]:
@@ -502,18 +511,18 @@ class Prescan:
 
     def add_file(self, label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> None:
         if _SECRET_NAME_RE.match(path.name):
-            self.hits.append(f"{label}:0: secret file: {path.name}")
+            self.hit(f"{label}:0: secret file: {path.name}")
         try:
             data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
         except OSError as exc:
-            self.unread.append(f"{label}{_NOT_SCANNED}{_unreadable(exc)}")
+            self.unjudged(f"{label}{_NOT_SCANNED}{_unreadable(exc)}")
             return
         if data is None:
-            self.unread.append(f"{label}{_NOT_SCANNED}larger than 1 MB")
+            self.unjudged(f"{label}{_NOT_SCANNED}larger than 1 MB")
         elif b"\x00" in data[:8192]:
-            self.unread.append(f"{label}{_NOT_SCANNED}not text")
+            self.unjudged(f"{label}{_NOT_SCANNED}not text")
         else:
-            self.hits.extend(_scan_text(label, data.decode("utf-8", errors="replace"), checks))
+            self.hit(*_scan_text(label, data.decode("utf-8", errors="replace"), checks))
 
 
 def _unreadable(exc: OSError) -> str:
@@ -581,25 +590,26 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    found = Prescan(unread=_not_scanned(vault, failed))
+    found = Prescan()
+    found.unjudged(*_not_scanned(vault, failed))
     for path in files:
         found.add_file(path.relative_to(vault).as_posix(), path, checks)
     projects_root = table.projects_root(host_key())
     for name in repos:
         repo = projects_root / name if projects_root else None
         if repo is None or not repo.is_dir():
-            found.hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
+            found.hit(f"{name}:0: repo: not found under projects_root; not scanned")
             continue
         tracked = git_output(repo, "ls-files", "-z")
         if tracked is None:
-            found.hits.append(f"{name}:0: repo: not a git repository; not scanned")
+            found.hit(f"{name}:0: repo: not a git repository; not scanned")
             continue
         for rel in sorted(filter(None, tracked.split("\0"))):
             found.add_file(f"{name}/{rel}", repo / rel, checks)
         log = git_output(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
         for record in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
             sha, _, message = record.partition("\0")
-            found.hits.extend(_scan_text(f"{name}@{sha}", message, checks))
+            found.hit(*_scan_text(f"{name}@{sha}", message, checks))
     return found
 
 
@@ -653,8 +663,9 @@ class Plan:
             found = denyrules.closed_by_map(self.table, self.vault, host_key())
         except (OSError, ValueError, RuntimeError):
             return ()
-        return tuple(f'{repo} is closed to every other account: [automation.projects] maps it to "{project}", '
-                     "whose project note can't be found, and no zone claims it." for repo, project in found.items())
+        return tuple(access.shown(
+            f'{repo} is closed to every other account: [automation.projects] maps it to "{project}", '
+            "whose project note can't be found, and no zone claims it.") for repo, project in found.items())
 
     @property
     def gains(self) -> Moves:
@@ -952,7 +963,7 @@ def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None
                  "Other machines pick it up on their next git pull."]
     else:
         lines = [" ".join(["The live access table is already approved; nothing changed.", *rules]), *claude_mds]
-    return Outcome(tuple(lines), after, (*failed, *stopped))
+    return Outcome(tuple(map(access.shown, lines)), after, tuple(map(access.shown, (*failed, *stopped))))
 
 
 def _refresh_claude_mds(vault: Path, table: AccessTable, named: Mapping[str, str]) -> tuple[list[str], list[str]]:

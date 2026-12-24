@@ -179,7 +179,7 @@ def refresh_deny_rules(vault: Path, account: str | None = None, say=err) -> None
         with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
             changes = denyrules.refresh(vault)
     except Exception as exc:  # noqa: BLE001
-        say(f"deny rules not refreshed: {scoped_error(exc, account, 'deny rules', vault) if account else exc}")
+        say(f"deny rules not refreshed: {scoped_error(exc, account, 'deny rules', vault) if account else access.shown(str(exc))}")
         return
     if account:
         mine = [c for c in changes if c.account == account]
@@ -189,7 +189,7 @@ def refresh_deny_rules(vault: Path, account: str | None = None, say=err) -> None
             err(f"deny rules for {account} not updated: {access.CONFIG_ERROR}")
         return
     for change in changes:
-        err(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}")
+        err(access.shown(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}"))
 
 
 def active_scope(requested: str | None, hook_input: dict, surface: str) -> str | None:

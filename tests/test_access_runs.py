@@ -49,7 +49,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import access, access_cli, dailynote, denyrules
+from erudition import access, access_cli, dailynote, denyrules, refusals
 from erudition.bootstrap import vault_rule
 from erudition.manifest import host_key, load_manifest
 
@@ -487,7 +487,7 @@ def played(world: World, run: Run, monkeypatch) -> dict:
     monkeypatch.setattr(dailynote, "write_bytes_atomic", noted)
     out, err, before = io.StringIO(), io.StringIO(), world.tree()
     monkeypatch.setattr(sys, "stdin", io.StringIO() if run.answers is None else Terminal(run.answers, out))
-    program, *argv = run.command.split()
+    program, *argv = run.command.split(" ")
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = _ENTRY[program]([argv[0], "--vault", str(world.vault), *argv[1:]] if program != "scope"
                                else [*argv, "--vault", str(world.vault)])
@@ -525,3 +525,72 @@ def test_a_run_says_and_writes_what_it_did_before(tmp_path, monkeypatch, name):
 
 def test_every_recording_has_its_run():
     assert {p.stem for p in RECORDINGS.glob("*.json")} == set(RUNS)
+
+
+# What a work account may name, printed
+
+LINK = "up\x1bM\x9b2Khid \u202eden"
+"""As much as a link's text may hold: no bracket and no line break."""
+FILE = "to \u202eok\x9b4F" if sys.platform == "win32" else f"{LINK}\r\x1b[4F\x1b[8m\nFORGED"
+WORD = FILE.replace(" ", "_")
+
+
+def crafted(world: World) -> None:
+    """Every place whose text the commands show holds signs that move or hide
+    what is on a terminal, as far as the system lets a file be called so."""
+    quoted, garden = json.dumps(FILE), world.home / "Code/Garden"
+    linked = "Linked" if sys.platform == "win32" else f"t{LINK}"
+    world.write(f"Shared/Alpha/{FILE}.md", f"[[{LINK}]] [[{linked}]] [[z{linked}]] [[d{linked}]]\n"
+                                           f"someone@example.com about {LINK} and Rowing\n")
+    for folder in ("Notes/", "Shared/Beta/z", "A/d", "B/d"):
+        world.write(f"{folder}{linked}.md", f"# {LINK}\n\nsomeone@example.com\n")
+    world.write(f"02-Areas/Rowing/{LINK if sys.platform != 'win32' else FILE}.md", "# Rowing\n")
+    world.write(f"01-Projects/Garden/{FILE}.md", f"[[{linked}]]\n")
+    world.write(f"01-Projects/Acme/{FILE}.md", "---\ntouched_by: [acme]\n---\n")
+    world.write("Daily/2026-12-01.md", f"---\ntype: daily\n---\n\n## Log\n- [[Acme]] {LINK} (acme)\n")
+    (garden / f"{FILE}.txt").write_text("someone@example.com\n", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", f"Ask someone@example.com\n\n{LINK} someone@example.com")):
+        subprocess.run(["git", "-C", str(garden), *args], capture_output=True, check=True, timeout=60)
+    world.swap('notes = ["01-Projects/Acme"]\n', f'notes = ["01-Projects/Acme"]\nlabel = {quoted}\nrepos = [{quoted}]\n')
+    world.swap('config_dir = "~/.claude-zed/.claude"\n',
+               f'config_dir = {json.dumps(f"~/.claude-zed/{FILE}")}\nclaude_md = {quoted}\nskills = [{quoted}]\ndeny = [{quoted}]\n')
+    config = world.home / ".claude-zed" / FILE
+    config.mkdir(parents=True)
+    (config / "settings.json").write_text("{ not json", encoding="utf-8")
+    refusals.record(world.vault, account="acme", action="read", path=FILE, zone=None, rule=FILE, surface="mcp")
+
+
+CRAFTED = {
+    **{name: run for name, run in RUNS.items() if "not-toml" not in name and "old-format" not in name and name not in (
+        "approve-no-manifest", "approve-no-change-no-config-folder")},
+    "show": Run(f"access show acme --path {WORD}"),
+    "show-another": Run("access show zed"),
+    "show-nobody": Run(f"access show {WORD}"),
+    "purge": Run("access purge acme"),
+    "purge-apply": Run("access purge acme --apply", ("y",)),
+    "export": Run(f"access export professional/acme ~/{WORD}"),
+    "zone-add-crafted": Run(f"zone add shared/new --notes Notes 02-Areas --repos {WORD}", ("y",)),
+    "zone-add-crafted-notes": Run(f"zone add professional/new --notes 01-Projects/Acme/{WORD}"),
+    "scope-add-crafted": Run(f"scope add Yew --config-dir {WORD}"),
+    "scope-add-no-name": Run(f"scope add {WORD}"),
+}
+
+
+@pytest.mark.parametrize("name", CRAFTED)
+def test_nothing_a_work_account_names_moves_or_hides_what_is_printed(tmp_path, monkeypatch, name):
+    """A note's link or file name could take the lines above it off the
+    screen, so that the yes was given to a grant nobody saw."""
+    run = CRAFTED[name]
+    said = played(build(tmp_path, monkeypatch), dataclasses.replace(run, edit=_then(crafted, run.edit)), monkeypatch)
+    lines = "".join([*said["stdout"], *said["stderr"]]).split("\n")
+    assert [line for line in lines if not line.isprintable() or line.startswith("FORGED")] == []
+
+
+def test_a_crafted_name_is_shown_by_its_signs_and_any_other_as_it_is(tmp_path, monkeypatch):
+    plain = 'Zoë’s plan — "50 %" (2)'
+    edits = _then(wider, _write("Shared/Alpha/Alpha.md", f"[[{LINK}]] [[{plain}]]\n"))
+    said = played(build(tmp_path, monkeypatch), Run("access approve", ("n",), edit=edits), monkeypatch)
+    assert said["stdout"][:4] == [
+        "+ grant acme shared/alpha read\n", "Links not offered:\n",
+        f"  {plain}: unresolved (linked from Shared/Alpha/Alpha.md)\n",
+        "  up\\x1bM\\x9b2Khid \\u202eden: unresolved (linked from Shared/Alpha/Alpha.md)\n"]
