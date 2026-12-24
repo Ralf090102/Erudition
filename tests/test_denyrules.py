@@ -913,6 +913,81 @@ def test_a_projects_folder_that_cant_be_reached_loses_no_rule(world, monkeypatch
     assert capsys.readouterr().err.startswith(f"erudition: deny rules for tundra not updated: can't read {world.code}: [Errno 13]")
 
 
+needs_modes = pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="nothing here is shut by its mode")
+LISTED_ONLY, SHUT = 0o600, 0
+
+
+def _kestrel_in_a_store(world) -> Path:
+    """`Kestrel` lies in a folder of its own, and a link leads to it."""
+    store = world.home / "store"
+    store.mkdir()
+    (world.code / "Kestrel").rename(store / "Kestrel")
+    (world.code / "Kestrel").symlink_to(store / "Kestrel", target_is_directory=True)
+    return store
+
+
+CLOSED = {
+    "the projects folder can only be listed": lambda world: (world.code, LISTED_ONLY),
+    "a repo is shut": lambda world: (world.code / "Kestrel", SHUT),
+    "a repo links into a shut folder": lambda world: (_kestrel_in_a_store(world), SHUT),
+    "the worktrees can only be listed": lambda world: (world.home / ".t3/worktrees", LISTED_ONLY),
+    "a repo's worktrees can only be listed": lambda world: (world.home / ".t3/worktrees/Kestrel", LISTED_ONLY),
+    "a repo's worktrees are shut": lambda world: (world.home / ".t3/worktrees/Kestrel", SHUT),
+    "a worktree is shut": lambda world: (world.home / ".t3/worktrees/Kestrel/one", SHUT),
+    "a repo's only worktree is shut": lambda world: (world.home / ".t3/worktrees/JAT/only", SHUT),
+}
+
+
+@needs_modes
+@pytest.mark.parametrize("closed", CLOSED)
+def test_a_folder_that_cant_be_asked_about_loses_no_rule(world, closed):
+    """Since Python 3.14 `is_dir` and `exists` say no there, up to 3.13 they
+    raise. The mode is a real one."""
+    for repo, name in (("Kestrel", "one"), ("Kestrel", "two"), ("JAT", "only"), ("Playground", "mine")):
+        _t3_worktree(world, world.code / repo, name)
+    folder, mode = CLOSED[closed](world)
+    _refresh(world)
+    before = set(_deny(world))
+    assert {rule for name in ("Kestrel", "JAT") for place in (world.code, world.home / ".t3/worktrees")
+            for rule in _rules(place / name)} <= before
+    folder.chmod(mode)
+    try:
+        _refresh(world)
+        assert before <= set(_deny(world))
+    finally:
+        folder.chmod(0o700)
+    _refresh(world)
+    assert set(_deny(world)) == before
+
+
+@needs_modes
+def test_a_link_into_a_shut_folder_keeps_no_other_rule_back(world):
+    """Any account can make one: what is taken from it is closed all the same."""
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+    _refresh(world)
+    kestrel, shut = set(_rules(world.code / "Kestrel")), world.home / "shut"
+    assert not kestrel & set(_deny(world))
+    shut.mkdir()
+    (world.code / "Odd").symlink_to(shut / "inside", target_is_directory=True)
+    world.write_manifest(MANIFEST)
+    world.approve()
+    shut.chmod(0)
+    try:
+        _refresh(world)
+        assert kestrel <= set(_deny(world))
+    finally:
+        shut.chmod(0o700)
+
+
+def test_a_loop_of_links_is_no_folder(world, capsys):
+    _refresh(world)
+    before = _deny(world)
+    (world.code / "Loop").symlink_to(world.code / "Loop", target_is_directory=True)
+    capsys.readouterr()
+    assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize("held", ["manifest", "interface"])
 def test_a_file_that_stays_held_is_waited_for_once(hinted, monkeypatch, held):
     """The guard judges each push of a command by itself, and an answer that

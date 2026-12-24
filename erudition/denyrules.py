@@ -38,6 +38,7 @@ at all: the repo of any rule may be a personal one that only it names.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import math
@@ -178,7 +179,7 @@ def origin_of(folder: Path) -> str | None:
     claim another repo's: its includes aren't followed and its `insteadOf`
     isn't applied, since a session can write that file (v21/05). Whoever
     judges a repo by its origin asks here."""
-    if not (folder / ".git").exists():
+    if not _kind(folder / ".git"):
         return None
     settings = _origin_settings(folder)
     if settings is None or any(s.is_an_include and s.scope in _REPOS_OWN for s in settings):
@@ -190,17 +191,40 @@ def origin_of(folder: Path) -> str | None:
     return _rewritten(urls[0], settings) if urls else None
 
 
-def repo_folders(root: Path | None) -> list[Path]:
-    """The folders in `root`; none when it isn't there. Raises for one that
-    can't be asked about: it may hold repos."""
+_NOWHERE = 0
+
+
+def _asked(path: Path) -> int:
+    """The kind of file `path` leads to, as `stat.S_IFMT` names it; `_NOWHERE`
+    when nothing is there, which goes for a loop of links too. Raises for one
+    that can't be asked about."""
     try:
-        if root is None or not stat.S_ISDIR(root.stat().st_mode):
-            return []
+        return stat.S_IFMT(path.stat().st_mode)
     except (FileNotFoundError, NotADirectoryError, ValueError):
-        return []
+        return _NOWHERE
     except OSError as exc:
-        raise DenyRulesError(f"can't read {root}: {exc}") from exc
-    return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+        # platform: Windows says 1921 of a loop of links, and gives it the errno of any bad argument.
+        if exc.errno == errno.ELOOP or getattr(exc, "winerror", None) == 1921:
+            return _NOWHERE
+        raise DenyRulesError(f"can't read {path}: {exc}") from exc
+
+
+def _kind(path: Path) -> int | None:
+    """`_asked`, or None for what can't be asked about."""
+    try:
+        return _asked(path)
+    except DenyRulesError:
+        return None
+
+
+def repo_folders(root: Path | None) -> list[Path]:
+    """The folders in `root`; none when it isn't there. Raises when `root`
+    can't be asked about: it may hold repos. So may an entry, which counts as
+    a folder then: it has no origin that can be read, so it is personal, and
+    it keeps nobody's other rules back."""
+    if root is None or _asked(root) != stat.S_IFDIR:
+        return []
+    return sorted(p for p in root.iterdir() if not p.name.startswith(".") and _kind(p) in (stat.S_IFDIR, None))
 
 
 Survey = list[tuple[Path, "str | None"]]
@@ -369,11 +393,13 @@ class _Worktrees:
 
     def rules(self, t3_home: Path) -> list[str]:
         """One rule for a repo's folder when all its checkouts are judged
-        alike, so a new thread's checkout changes nothing; else one each."""
+        alike, so a new thread's checkout changes nothing; else one each. A
+        checkout that can't be asked about is denied, as is the whole folder
+        when that is what can't be."""
         found: list[str] = []
         for group in repo_folders(t3_home / "worktrees"):
-            checkouts = [group] if (group / ".git").exists() else [
-                f for f in repo_folders(group) if (f / ".git").exists()]
+            checkouts = [group] if _kind(group / ".git") != _NOWHERE else [
+                f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE]
             denied = {folder: self._denied(folder) for folder in checkouts}
             if len(set(denied.values())) == 1:
                 denied = {group: next(iter(denied.values()))}
@@ -382,6 +408,8 @@ class _Worktrees:
         return found
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
+        if _kind(checkout / ".git") is None:
+            return ("Read", "Edit")
         linked = linked_worktree(checkout)
         repo = linked[1] if linked else checkout
         if repo not in self._known:
