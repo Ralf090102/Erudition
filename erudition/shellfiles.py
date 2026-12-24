@@ -53,6 +53,7 @@ _SPOILS = {
 }
 """What makes a path another one than it reads as, or none: on Windows also a
 stream's colon, and the dots and spaces that it drops from the end of a name."""
+_HAS_A_ROOT = re.compile(r"[/~]|[A-Za-z]:")
 _STARTS_ELSEWHERE = re.compile(r"[\s~$%\\/]")
 _NOT_SPELLED = re.compile(rf"[{LIVE}*?\[\]{{}}\n\x00]")
 
@@ -398,7 +399,7 @@ def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | No
     up = "../" * len(folder and top and _inside(folder, top) or [])
     for word in _operands(revisions, _GIT_SHOW)[0]:
         revision, _, path = word.partition(":")
-        if revision and not _NOT_SPELLED.search(revision) and not path.startswith("/"):
+        if revision and not _NOT_SPELLED.search(revision) and not _HAS_A_ROOT.match(path):
             is_near = path.startswith(("./", "../"))
             yield _Shown(path, folder if is_near else top, ran_in and f"{ran_in}/{'' if is_near else up}{path}", revision,
                          None if is_near or not folder or not top else (folder, top))

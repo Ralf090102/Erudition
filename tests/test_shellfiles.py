@@ -340,6 +340,13 @@ def test_what_surely_was_not_read_surely_lies_nowhere(command, powershell):
     assert (told(command, "text", powershell=powershell), reading(command, HERE, powershell).placed("text")) == ([], {})
 
 
+@pytest.mark.parametrize("path", ["/code/widget/a.md", "~/a.md", "C:/code/a.md", "/c/code/a.md"])
+@pytest.mark.parametrize("here", [HERE, WINDOWS])
+def test_git_counts_a_path_from_no_root_and_no_home(here, path):
+    command = f"git show 'HEAD:{path}'"
+    assert (read_by(command, here), told(command, "text", here)) == ([], [])
+
+
 @pytest.mark.parametrize("command, result, files", [
     # The result says that a name isn't there, whatever the exit code.
     ("cat gone.md | head -50", GONE, []),
