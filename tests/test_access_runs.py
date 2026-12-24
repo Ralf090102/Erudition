@@ -9,6 +9,11 @@ also holds the questions and their order. A path in the temp folder reads
 `<vault>` or `<home>`, and what `tomllib` says of broken text, which differs
 between Pythons, `<tomllib>`.
 
+Four of them were recorded again for one thing, the record of an account's deny
+rules, which is now also written before the settings that gain a rule:
+`approve-first-yes`, `approve-first-answered-yes`, `approve-first-offers-taken`
+and `approve-no-change-a-deny-rule-gone`.
+
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
 """
