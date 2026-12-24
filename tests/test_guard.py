@@ -134,12 +134,13 @@ def test_no_stdin_at_all_counts_as_an_unreadable_command(capsys):
     assert capsys.readouterr().err.strip() == NO_COMMAND
 
 
-def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch, error):
     """The settled keep in docs/fallback-audit.md: the guard fails open, loudly."""
     from erudition import guard
 
     def boom(hook_input):
-        raise RuntimeError("guard blew up")
+        raise error("guard blew up")
 
     monkeypatch.setattr(guard, "check", boom)
     exit_code, captured = _guard(capsys, "git push --force")
@@ -147,7 +148,12 @@ def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch):
     assert exit_code == 0
     assert captured.err.strip() == "erudition hook git-guard failed (allowing): guard blew up"
 
+
+def test_a_crashing_ticket_gate_allows_and_says_so(capsys, monkeypatch):
     from erudition import gate
+
+    def boom(hook_input):
+        raise RuntimeError("guard blew up")
 
     monkeypatch.setattr(gate, "check", boom)
     assert hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text="{}") == 0

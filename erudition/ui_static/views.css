@@ -85,6 +85,19 @@ h2 + .memory { border-top: 0; padding-top: 0; }
 .new-list li > .small { grid-column: 2; }
 .new-list .title { font-weight: 600; }
 
+/* To tidy, above the list of Memories (v21/15). */
+#tidy > details > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; padding: 10px 0 4px; }
+#tidy .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#tidy .part > p + .item { border-top: 0; padding-top: 0; }
+#tidy .row { align-items: center; }
+.twins { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 14px 20px; width: 100%; }
+.candidate { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; width: 100%; }
+.candidate .lines { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
+@media (min-width: 700px) {
+  .item > .candidate { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; }
+  .item > .candidate > p { grid-column: 1 / -1; }
+}
+
 /* Health. */
 .health { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .health > section { display: grid; gap: 10px; }

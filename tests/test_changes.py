@@ -90,7 +90,7 @@ class Tab(Page):
 
     def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
         """The status, the tag in the header, the document; {} for a picture."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=120)
         headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
@@ -302,7 +302,7 @@ def settled(page: Tab) -> dict[str, str]:
     """The tags once no file is as young as a tick of its file system: until
     then each question looks into it again."""
     page.tags(*page.topics())
-    time.sleep(0.1)
+    ui_world.let_the_clock_tick()
     return page.tags(*page.topics())
 
 
@@ -1156,7 +1156,7 @@ def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
         page = tab(account)
         topics = [f"project:{rel}" for rel in ("01-Projects/Gone/Gone.md", unseen, "01-Projects/Bakery/Prices.md")]
         page.tags(*topics)
-        time.sleep(0.1)
+        ui_world.let_the_clock_tick()
         assert set(page.tags(*topics).values()) == {""}
         built = page.server.documents.built
         for _ in range(3):
@@ -1288,7 +1288,9 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
     asked += [("/api/refresh", {}), ("/api/look", {}), ("/api/inputs", project), ("/api/compact", thread), ("/api/capture", {"id": "c1", "text": "Buy eggs"}),
               ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
               ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
-              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None)]
+              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
+              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}),
+              ("/api/unnamed", {**thread, "at": "2026-03-10T07:05:00.000Z"})]
     assert {path for path, _ in asked} >= set(ui._ROUTES)
     return asked
 

@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
@@ -110,6 +110,7 @@ _WHOSE_THREAD = "The list of accounts can't be read, so whose thread this is can
 _NOTE_TYPES = ("project", "area")
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
+_TIME_CHARS = 64
 ID_DIGITS = 16
 """How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
@@ -1013,6 +1014,7 @@ class Server(ThreadingHTTPServer):
         self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
         self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
+        self.tidying = memoryuse.Tidying(config, self.documents)
         self.static = static_files()
         kind, page = self.static["index.html"]
         self.static["index.html"] = kind, page.replace(_VERSION_META % b"", _VERSION_META % html.escape(erudition.__version__).encode())
@@ -1303,6 +1305,9 @@ class Server(ThreadingHTTPServer):
     def routine(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return self.threads.routine(_text(body, "thread", _THREAD_CHARS), view)
 
+    def unnamed(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return self.threads.unnamed(_text(body, "thread", _THREAD_CHARS), _text(body, "at", _TIME_CHARS), view)
+
     def load_tree(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """How the thread's context came to hold what it holds, `tree` null
         for a thread without one."""
@@ -1507,6 +1512,21 @@ class Server(ThreadingHTTPServer):
         self.remembered.clear()
         return self._changed(answer, view)
 
+    def memories_to_tidy(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """The viewer's memories that nearly repeat each other, and those that
+        no thread of its opened."""
+        return self.tidying.document(view)
+
+    def keep_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Keep the memory or group `id` out of what there is to tidy, or no
+        longer; `all` with false keeps none any longer."""
+        keep = body.get("keep")
+        if not isinstance(keep, bool):
+            raise Refused(400, "keep is true or false.")
+        if body.get("all") is True and not keep:
+            return self.tidying.bring_back(view)
+        return self.tidying.keep(view, _text(body, "id", _ID_CHARS), keep)
+
     def _changed(self, answer: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The answer of a change: one that was made starts a sync, and an
         account reads fixed sentences."""
@@ -1665,6 +1685,7 @@ class Server(ThreadingHTTPServer):
         self.t3.stop()
         self.warmer.stop()
         self.inputs.stop()
+        self.tidying.stop()
         self.shutdown()
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:
@@ -1734,7 +1755,7 @@ def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
-    "/api/routine": Server.routine,
+    "/api/routine": Server.routine, "/api/unnamed": Server.unnamed,
     "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
     "/api/note": Server.note, "/api/project": Server.project, "/api/decisions": Server.decisions, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
@@ -1744,6 +1765,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact, "/api/capture": Server.capture,
+    "/api/memory-tidy": Server.memories_to_tidy, "/api/memory-keep": Server.keep_memory,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
 _LEAVING = ("/api/bye", "/api/capture", "/api/drafts")

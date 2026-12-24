@@ -5,6 +5,7 @@ process, for the personal account and for acme. The whole visit is
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -17,6 +18,7 @@ import pytest
 
 import erudition
 import page_world
+import ui_world
 from erudition import logline, refusals, syncing, themes, threadpage, ui
 from erudition.access import AccountView, load_lock
 from erudition.config import load_config
@@ -190,12 +192,14 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
     ("/api/search", {"query": HALF}), ("/api/search", {"query": "oven", "project": HALF}), ("/api/note", {"path": f"{HALF}.md"}),
     ("/api/decisions", {"path": f"{HALF}.md"}),
     ("/api/roadmap", {"path": f"{HALF}.md"}), ("/api/inputs", {"path": f"{HALF}.md"}), ("/api/load-tree", {"thread": HALF}),
+    ("/api/unnamed", {"thread": HALF, "at": HALF}),
     ("/api/thread", {"thread": HALF}), ("/api/split", {"thread": HALF}), ("/api/objectives", {"path": f"{HALF}.md"}),
     ("/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": HALF}}),
     ("/api/memories/change", {"id": HALF, "version": HALF, "text": HALF}), ("/api/memories/delete", {"id": HALF, "version": HALF}),
     ("/api/memories/undo", {"undo": HALF}), ("/api/ping", {"page": HALF, "thread": HALF}), ("/api/sync", {"push_access": HALF}),
     ("/api/drafts", {"approve": [HALF], "expected": {HALF: HALF}}),
-    ("/api/capture", {"id": HALF, "text": "Order seeds"}), ("/api/capture", {"id": "a", "text": HALF})])
+    ("/api/capture", {"id": HALF, "text": "Order seeds"}), ("/api/capture", {"id": "a", "text": HALF}),
+    ("/api/memory-tidy", {HALF: HALF}), ("/api/memory-keep", {"id": HALF, "keep": True})])
 @pytest.mark.parametrize("account", ["", "acme"])
 def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, body):
     assert post(visit(account), path, body)[0] != 500
@@ -235,6 +239,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
 
 @pytest.mark.parametrize("path, body", [
     ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 1025}), ("/api/split", {}),
+    ("/api/unnamed", {"at": "2026-03-10T07:05:00Z"}), ("/api/unnamed", {"thread": "x"}), ("/api/unnamed", {"thread": "x", "at": 3}),
+    ("/api/unnamed", {"thread": "x", "at": "2" * 65}),
     ("/api/load-tree", {}), ("/api/load-tree", {"thread": 3}), ("/api/inputs", {}), ("/api/inputs", {"path": 3}),
     ("/api/note", {"path": ["x"]}), ("/api/roadmap", {}), ("/api/roadmap", {"path": 3}), ("/api/roadmap", {"path": "01-Projects/Bakery/Oven.md"}),
     ("/api/decisions", {}), ("/api/decisions", {"path": 3}), ("/api/decisions", {"path": "01-Projects/Bakery/Oven.md"}),
@@ -245,6 +251,9 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
     ("/api/settings", {"theme": ""}), ("/api/settings", {"theme": "x", "accent": "#zzzzzz"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
     ("/api/capture", {"id": "a"}), ("/api/capture", {"text": "x"}), ("/api/capture", {"id": "a", "text": " \n"}),
     ("/api/capture", {"id": "a", "text": "x" * 501}), ("/api/capture", {"id": "a" * 129, "text": "x"}),
+    ("/api/memory-keep", {}), ("/api/memory-keep", {"id": "a"}), ("/api/memory-keep", {"id": "a", "keep": "yes"}),
+    ("/api/memory-keep", {"keep": True}), ("/api/memory-keep", {"id": 3, "keep": True}), ("/api/memory-keep", {"id": "a" * 129, "keep": True}),
+    ("/api/memory-keep", {"all": True, "keep": True}), ("/api/memory-keep", {"all": 1, "keep": False}), ("/api/memory-keep", {"all": True}),
 ])
 def test_a_body_of_another_shape_is_refused(visit, path, body):
     status, answer = post(visit(), path, body)
@@ -597,3 +606,63 @@ def test_the_inputs_are_what_each_viewer_may_see(visit, vault):
     assert post(theirs, "/api/inputs", {"path": GARDEN}) == post(theirs, "/api/inputs", {"path": "01-Projects/Nope/Nope.md"})
     assert post(theirs, "/api/inputs", {"path": GARDEN})[0] == 404 and post(mine, "/api/inputs", {"path": GARDEN}) == (200, {"inputs": None})
     assert post(theirs, "/api/inputs", {"path": "01-Projects/Bakery/Oven.md"})[0] == 400
+
+
+# --- memories to tidy (v21/15) ---------------------------------------------------------
+
+
+def test_memories_to_tidy_are_each_viewers_own(visit, vault):
+    """The answer to a Keep is the one to the question after it, and an id
+    that is another account's is one that isn't there."""
+    words = " ".join(f"word{n}" for n in range(30))
+    for account, project in (("", "-code-garden"), ("", "-code-attic"), ("-acme", "-code-shop")):
+        ui_world.write(vault.parent, f"home/.claude{account}/projects/{project}/memory/frost.md", f"{words}\n")
+    mine, theirs = visit(), visit("acme")
+    listed = {memory["id"]: memory["account"] for memory in post(mine, "/api/memories", {})[1]["memories"] if memory["title"] == "frost"}
+    status, told = post(mine, "/api/memory-tidy", {})
+    assert (status, told["state"], [set(group) for group in told["same"]]) == (200, "ready", [set(listed)])
+    assert post(theirs, "/api/memory-tidy", {})[1]["same"] == []
+    group = hashlib.sha256("".join(sorted(listed)).encode()).hexdigest()[:16]
+    for id in (group, *listed, "0" * 32):
+        if listed.get(id) != "acme":
+            assert post(theirs, "/api/memory-keep", {"id": id, "keep": True}) == (404, {"error": "There is no such memory."})
+    kept = post(mine, "/api/memory-keep", {"id": group, "keep": True})
+    assert kept == (200, {**told, "same": [], "kept": 1}) == post(mine, "/api/memory-tidy", {})
+    assert post(theirs, "/api/memory-tidy", {})[1]["kept"] == 0
+    assert post(mine, "/api/memory-keep", {"all": True, "keep": False}) == (200, told)
+
+
+@pytest.mark.parametrize("asked", [{"all": True, "keep": False}, {"id": "0" * 32, "keep": True}])
+def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monkeypatch, asked):
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
+    server = visit()
+    with logline.file_lock(vault / ".erudition/memory-keep-personal.lock"):
+        status, answer = post(server, "/api/memory-keep", asked)
+    assert status == 503 and "Try again" in answer["error"]
+
+
+# --- what a summary doesn't name (v21/13) --------------------------------------------------
+
+
+def test_the_route_answers_what_a_compactions_summary_does_not_name(visit, vault):
+    """And nothing to an account whose thread it isn't, not even of a note
+    that account may read."""
+    bound = threadpage.lookup(vault, "thread-garden")
+    assert bound
+    log = page_world.Transcript(page_world.GARDEN, vault.parent / "code/Garden")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x" * 400, 20_000)
+    log.tool("Read", {"file_path": str(vault.parent / "code/Garden/beds.py")}, "x" * 40, 30_000)
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/Oven.md"}, "x" * 20, 35_000)
+    log.compaction(167_000, 12_000)
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": "Nothing is named."})
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x", 40_000)
+    log.save(bound.config_dir)
+    server = visit(thread="thread-garden")
+    _, document = post(server, "/api/thread", {"thread": "thread-garden"})
+    [compacted] = [event for event in document["story"]["events"] if event["kind"] == "compacted"]
+    assert compacted["unnamed"] == 3
+    assert post(server, "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [
+        {"path": "01-Projects/Garden/Beds.md", "tokens": 100, "times": 1, "again": True},
+        {"path": str(vault.parent / "code/Garden/beds.py"), "folder": "Garden", "tokens": 10, "times": 1, "again": False},
+        {"path": "01-Projects/Bakery/Oven.md", "tokens": 5, "times": 1, "again": False}], "more": 0})
+    assert post(visit("acme"), "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [], "more": 0})

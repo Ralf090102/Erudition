@@ -3,32 +3,151 @@ account may commit to and which repos need a reviewer.
 
 The destructive-command check fails open. The other two refuse a non-personal
 account's command when they can't judge it, and allow the personal account's;
-when nothing says which account it is, they refuse every command."""
+when nothing says which account it is, they refuse every command.
+
+All three judge the raw text first, as 0.20.0 did, and then the commands a
+shell would find in it. One limit of about a second holds for a non-personal
+account's judgement, and for the second reading of the personal account's.
+Only a question without an answer ends the personal account's first."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from contextvars import copy_context
+from functools import partial
+from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
 from erudition.hook_account import err, scoped_error
 from erudition.manifest import host_key
 from erudition.vault import Vault
 
+if TYPE_CHECKING:
+    from erudition.guard import Answers
 
-def git_guard(hook_input: dict) -> tuple[int, str]:
+SECONDS = 0.6
+"""Of processor time and of waiting for answers, so a busy machine refuses nothing."""
+LONGEST = 3.0
+"""By the clock, for a question that never ends."""
+WAITS = 3.0
+"""For one question of the personal account's first reading, which may reckon as long as it did in 0.20.0."""
+ANSWERS = 2.0
+"""For the machine that a network share is on to say anything, which Windows may wait a minute for."""
+TOO_MUCH = "this command is too much to judge at once: split it into separate commands"
+TOO_SLOW = "this command isn't judged, as git or the disk took too long to answer: run it again"
+
+ANY_FAILURE = (Exception, SystemExit)
+"""How a rule may fail: one that ends the program has judged nothing either."""
+
+Verdict = tuple[int, str]
+
+
+class TooMuchError(Exception):
+    """A command that takes longer to judge than a judgement may."""
+
+
+def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = False) -> Verdict:
+    """What `judge` answers, or TooMuchError when its time is over, which
+    with `waits_only` is the time that one question may wait. It works
+    in a thread of its own, which is left behind then and ends with the
+    process: no rule has to look at the time, whatever it is doing. A git that
+    it waits for would outlive the process, so that is ended."""
+    said: queue.SimpleQueue[Verdict | BaseException] = queue.SimpleQueue()
+
+    def work() -> None:
+        try:
+            said.put(judge())
+        except BaseException as exc:  # noqa: BLE001
+            said.put(exc)
+
+    def spent() -> float:
+        return time.process_time() + answers.waited
+
+    def over() -> str | None:
+        if waits_only:
+            return TOO_SLOW if time.monotonic() - answers.since > WAITS else None
+        return TOO_MUCH if spent() >= ends else TOO_SLOW if time.monotonic() >= latest else None
+
+    ends, latest = spent() + SECONDS, time.monotonic() + LONGEST
+    working = threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True)
+    working.start()
+    while (why := over()) is None:
+        try:
+            verdict = said.get(timeout=0.02)
+        except queue.Empty:
+            continue
+        if isinstance(verdict, BaseException):
+            raise verdict
+        return verdict
+    answers.over = True
+    _end_what_it_waits_for(working)
+    raise TooMuchError(why)
+
+
+def _end_what_it_waits_for(working: threading.Thread) -> None:
+    """Ends the program that a thread runs with `subprocess.run`, whichever module called it, and each that comes after
+    it. Two seconds for each, as a busy machine may take one to start it, are enough for all but a program the system
+    itself can't end."""
+    latest, ended = time.monotonic() + 2, None
+    while working.is_alive() and time.monotonic() < latest:
+        frame = sys._current_frames().get(working.ident or 0)
+        while frame and frame.f_code is not subprocess.run.__code__:
+            frame = frame.f_back
+        if frame is None and ended is None:
+            return
+        if process := frame and frame.f_locals.get("process"):
+            from erudition import summarise
+
+            summarise._kill_tree(process)
+            if process is not ended:
+                latest, ended = time.monotonic() + 2, process
+        working.join(0.02)
+
+
+def wait_for_its_share(folder: Path) -> None:
+    """Returns once the network share that `folder` is on has answered, if it is on one, and raises when it doesn't in
+    time."""
+    if not its_share_answers(folder):
+        raise TooMuchError(TOO_SLOW)
+
+
+def its_share_answers(folder: Path | str) -> bool:
+    """False when `folder` is on a network share that says nothing in time. A judgement asks each share once."""
+    from erudition import guard
+
+    return not guard._elsewhere(f"{folder}") or guard.asked(_answers, PureWindowsPath(f"{folder}").drive)
+
+
+def _answers(share: str) -> bool:
+    asking = threading.Thread(target=lambda: os.path.lexists(share), daemon=True)
+    asking.start()
+    asking.join(ANSWERS)
+    return not asking.is_alive()
+
+
+def git_guard(hook_input: dict) -> Verdict:
     """The destructive-command check (fails open), then, for a non-personal
     account, the repo and access checks (fail closed). A call with no
-    readable command says so, and is blocked for a non-personal account."""
+    readable command says so, and is blocked for a non-personal account, and
+    so is one that takes too long to judge."""
     from erudition import guard, review
 
     tool = hook_input.get("tool_name")
     if isinstance(tool, str) and review.is_merge_tool(tool):
         return _merge_tool_guard(hook_input, tool)
+    check: Callable[[], Verdict] | None = partial(guard.check, hook_input, composed=True)
     try:
         code, message = guard.check(hook_input)
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         err(f"erudition hook git-guard failed (allowing): {exc}")
-        code, message = guard.ALLOW, ""
+        code, message, check = guard.ALLOW, "", None
     if code != guard.ALLOW:
         return code, message
     tool_input = hook_input.get("tool_input")
@@ -39,29 +158,36 @@ def git_guard(hook_input: dict) -> tuple[int, str]:
         err("erudition hook git-guard: no readable command in the hook input")
         command = None
     try:
-        return _account_guard(hook_input, command)
-    except Exception as exc:  # noqa: BLE001
+        with guard.judging() as answers:
+            return _account_guard(hook_input, command, check, answers)
+    except TooMuchError as exc:
+        return guard.BLOCK, f"BLOCKED: {exc}."
+    except ANY_FAILURE as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({scoped_error(exc, None, 'git-guard')})."
 
 
-def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
-    """The review policy for every account (`_review_guard`); before it, for
-    a non-personal account, `guard.account_block`."""
-    from erudition import guard
+def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Verdict] | None,
+                   answers: Answers) -> Verdict:
+    """The review policy for every account; before it, for a non-personal
+    account, `guard.account_block`. Both again on the composed commands when
+    the raw text shows nothing, after `check`. A failure blocks a
+    non-personal account (it raises to `git_guard`) and allows the personal
+    account with one line on stderr."""
+    from erudition import guard, review
 
     vault, lock, account = hook_account.account_of(hook_input, quiet=True)
     table = lock if isinstance(lock, access.AccessTable) else None
     cwd = hook_input.get("cwd")
     cwd = cwd if isinstance(cwd, str) else None
-    if account.kind == "personal":
-        return (guard.ALLOW, "") if command is None else _review_guard(command, cwd, vault, table, strict=False)
+    strict = account.kind != "personal"
     if command is None:
-        return guard.BLOCK, "BLOCKED: git-guard couldn't read this command."
+        return (guard.BLOCK, "BLOCKED: git-guard couldn't read this command.") if strict else (guard.ALLOW, "")
     host = host_key()
 
     def can_write(repo: Path) -> str | None:
         from erudition import denyrules
 
+        wait_for_its_share(repo)
         root = _projects_root(vault, table, host)
         if root is None:
             return (
@@ -80,10 +206,30 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
             return None
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
-    reason = guard.account_block(command, cwd, account.id, can_write, vault)
-    if reason is not None:
-        return guard.BLOCK, f"BLOCKED: {reason}."
-    return _review_guard(command, cwd, vault, table, strict=True)
+    policy_of = _policy_of(vault, table, strict)
+
+    def judged(composed: bool) -> Verdict:
+        if composed and check and (verdict := check())[0] != guard.ALLOW:
+            return verdict
+        reason = guard.account_block(command, cwd, account.id, can_write, vault, composed) if strict else None
+        reason = reason or review.command_block(command, cwd, vault, policy_of, strict, composed)
+        return (guard.BLOCK, f"BLOCKED: {reason}.") if reason else (guard.ALLOW, "")
+
+    def both() -> Verdict:
+        return verdict if (verdict := judged(False))[0] != guard.ALLOW else judged(True)
+
+    if strict:
+        return _in_time(both, answers)
+    failed: list[str] = []
+    for composed, what in ((False, "the review policy check failed"), (True, "the command as a shell reads it isn't judged")):
+        try:
+            if (verdict := _in_time(partial(judged, composed), answers, waits_only=not composed))[0] != guard.ALLOW:
+                return verdict
+        except ANY_FAILURE as exc:  # noqa: BLE001
+            failed.append(f"{what} (allowing): {type(exc).__name__}: {exc}")
+    if failed:
+        err(f"erudition hook git-guard: {failed[0]}")
+    return guard.ALLOW, ""
 
 
 def _projects_root(vault: Path | None, table: access.AccessTable | None, host: str) -> Path | None:
@@ -95,23 +241,6 @@ def _projects_root(vault: Path | None, table: access.AccessTable | None, host: s
         raise RuntimeError("no vault, so no projects_root to judge the repo against")
     raw = (Vault(vault).manifest.host(host) or {}).get("projects_root")
     return Path(raw).expanduser() if raw else None
-
-
-def _review_guard(command: str, cwd: str | None, vault: Path | None, table: access.AccessTable | None,
-                  strict: bool) -> tuple[int, str]:
-    """`review.command_block` for one Bash command. A failure blocks a
-    non-personal account (it raises to `git_guard`) and allows the personal
-    account with a line on stderr."""
-    from erudition import guard, review
-
-    try:
-        reason = review.command_block(command, cwd, vault, _policy_of(vault, table, strict), strict)
-    except Exception as exc:  # noqa: BLE001
-        if strict:
-            raise
-        err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
-        return guard.ALLOW, ""
-    return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
 
 
 def _policy_of(vault: Path | None, table: access.AccessTable | None, strict: bool):
@@ -132,7 +261,7 @@ def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
 
     try:
         vault, lock, account = hook_account.account_of(hook_input, quiet=True)
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({scoped_error(exc, None, 'git-guard')})."
     table = lock if isinstance(lock, access.AccessTable) else None
     strict = account.kind != "personal"
@@ -141,7 +270,7 @@ def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
         targets = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
         reason = review.judged(targets, _policy_of(vault, table, strict), strict)
         return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         if strict:
             return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({scoped_error(exc, None, 'git-guard')})."
         err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")

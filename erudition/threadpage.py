@@ -30,7 +30,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
@@ -42,7 +42,8 @@ from erudition import (
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key, same_path_key
+from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
@@ -58,6 +59,7 @@ KEEP_DAYS = 60
 COUNT_DAYS = 7
 STORY_LIMIT = 300
 COMMANDS_LIMIT = 200
+UNNAMED_LIMIT = 40
 NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0, "routine": 0}
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
@@ -822,13 +824,14 @@ class Threads:
         if bound is None or record is None:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
-        outside, is_top = self._outside(bound, record, view, sources)
+        outside = self._outside(bound, record, view, sources)
+
         def leads(*way: Any) -> bool:
             return sources.value(("leads to", *way), functools.partial(sessions.leads_to, *way))
 
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside, is_top, leads)
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside.folder, outside.is_top, leads)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
-        return {"events": told[:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
+        return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, outside.files), "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
                 "routine": len(routine)}
 
@@ -839,6 +842,24 @@ class Threads:
         _, _, routine = _by_time(sessions.story(record, self.vault, view) if record else [])
         return {"commands": routine[:COMMANDS_LIMIT], "more": max(0, len(routine) - COMMANDS_LIMIT)}
 
+    def unnamed(self, thread: str, at: str, view: AccountView | None) -> dict[str, Any]:
+        """What was in the thread's context at the compaction of the moment
+        `at` and its summary doesn't name (`sessions.unnamed`), the largest
+        first, and in `more` how many were cut beyond `UNNAMED_LIMIT`. A file
+        in the vault that is no note has its `folder` too: the page opens
+        only what has none."""
+        from erudition import filesight
+
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        if bound is None or record is None:
+            return {"items": [], "more": 0}
+        outside = self._outside(bound, record, view, Sources())
+        found = sessions.unnamed(record, at, outside.files, outside.folder)
+        return {"items": [one if "folder" in one or sessions._is_md(one["path"])
+                          else {**one, "folder": filesight._short(posixpath.dirname(one["path"]) or self.vault.name)} for one in found[:UNNAMED_LIMIT]],
+                "more": max(0, len(found) - UNNAMED_LIMIT)}
+
     def _shown(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources | None = None) -> Shown:
         """How the thread's items are said to the viewer. The caller names
         nothing for it: what it looks at is named on `sources`."""
@@ -846,21 +867,18 @@ class Threads:
 
         return Shown(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, sources) if view else None)
 
-    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources
-                 ) -> tuple[Callable[[str], str | None], Callable[[str, str], bool]]:
-        """The folder a file outside the vault is named with, None for one
-        the viewer may not know of and for a note of the vault that only a
-        link or another spelling leads to; and `FileSight.is_top`."""
+    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> _Outside:
+        """The one of the document's last build, while the vault and all it
+        asked for are as they were."""
         from erudition import filesight
 
-        sight = filesight.of(self.config, record, view, bound.config_dir, sources)
-        shown = Shown(self.vault, view, sight)
-
-        @functools.cache
-        def folder(path: str) -> str | None:
-            return sight.folder(path) if shown._relative(path) is None and sight.may_see(path) else None
-
-        return folder, sight.is_top
+        on = sources.scan.version if sources.scan else None, bound.config_dir, record.cwd, tuple(record.cwds)
+        kept: list[_Outside] = sources.parts.once(("outside", bound.transcript), on, list)
+        if not kept or not kept[0].asked.holds(sources):
+            asked = _Asked()
+            asked.holds(sources)
+            kept[:] = [_Outside(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, asked), record.cwd, asked)]
+        return kept[0]
 
     def _projects_root(self, sources: Sources | None = None) -> str:
         interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
@@ -984,6 +1002,129 @@ class Shown:
                 if [folded(part) for part in parts[: len(root)]] == root:
                     return access.normalise("/".join(parts[len(root):])) or ""
         return None
+
+
+class _Asked(Sources):
+    """The sources of a part that is kept over the builds of a document. It
+    asks those of the latest build, and remembers what it asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._answers: dict[Hashable, tuple[Callable[[], object], object]] = {}
+        self._failed = False
+        self._latest = Sources()
+
+    def holds(self, sources: Sources) -> bool:
+        """Asks `sources` from now on, first of all what was asked before,
+        so that it is named there too: whether every answer is the same."""
+        vars(self).update(vars(sources))
+        self._latest = sources
+        return not self._failed and all(ask() == found for ask, found in self._answers.values())
+
+    def value(self, name: Hashable, see: Callable[[], T]) -> T:
+        found = super().value(name, see)
+        self._answers[name] = functools.partial(super().value, name, see), found
+        return found
+
+    def stamp(self, path: Path) -> Stamp | None:
+        found = super().stamp(path)
+        self._answers["stamp", path] = functools.partial(super().stamp, path), found
+        return found
+
+    def part_failed(self, why: BaseException) -> None:
+        self._failed = True
+        self._latest.part_failed(why)
+
+
+_DOTS = re.compile(r"[\\/]\.\.(?=[\\/])" if os.name == "nt" else r"/\.\.(?=/)")
+
+
+class _Outside:
+    """The files that a session read, which started in `cwd`, as `view` may
+    know of them, and the folders of those outside the vault. All that is
+    found out is `asked`, by folder as `FileSight` asks: a count is of
+    thousands of files."""
+
+    def __init__(self, vault: Path, view: AccountView | None, sight: FileSight, cwd: str, asked: _Asked) -> None:
+        self.asked, self._view, self._sight, self._shown = asked, view, sight, Shown(vault, view, sight)
+        self._told: dict[tuple[str, str], bool] = {}
+        self.folder, self._way_to = functools.cache(self._folder), functools.cache(self._find_way_to)
+        self.is_top = sight.is_top
+        self.files = sessions.Files(vault, cwd, self._knows, self._way_of, self.is_top)
+
+    def _folder(self, path: str) -> str | None:
+        """The folder a file is named with, None for one the viewer may not
+        know of and for a note of the vault that only a link or another
+        spelling leads to."""
+        return self._sight.folder(path) if self._may_be_told(path) else None
+
+    def _may_be_told(self, path: str) -> bool:
+        return self._shown._relative(path) is None and self._sight.may_see(path)
+
+    def _knows(self, path: str, end: str, links: tuple[str, ...]) -> bool:
+        """An account may know of a file when it may of where that really lies
+        and of each link on the way, by where the link lies: whatever one of
+        them would tell, its name among it, is hidden when that one is. A path
+        without links is its own end. Outside the vault a path is judged as it
+        is written too (`FileSight`), and one file answers for all that lie
+        and really lie in the same two folders."""
+        if self.files.in_vault(path) is None and self.files.in_vault(end) is None:
+            lies = os.path.dirname(path), os.path.dirname(end)
+            if lies not in self._told:
+                self._told[lies] = self._may_be_told(path)
+            if not self._told[lies]:
+                return False
+        return self._view is None or all(self._is_open(place, self._view) for place in (end, *links))
+
+    def _is_open(self, place: str, view: AccountView) -> bool:
+        rel = self.files.in_vault(place)
+        return self._sight._is_open(os.path.dirname(place), view) if rel is None else view.may(rel, "read")
+
+    def _way_of(self, path: str) -> sessions.Way:
+        """`sessions.way_of`, without the links that lead to all an account
+        has: they lie above it. To an account no way can be told that steps
+        back from a folder which is gone: that can have been a link."""
+        first, *parts = _DOTS.split(str(_pure(path)))
+        if not os.path.isabs(first):
+            return self._walked(path)
+        end, links = self._followed(first)
+        for part in parts:
+            if self._view is not None and not self._sight._look(end)[0]:
+                return sessions.Way("", ())
+            end = os.path.dirname(end)
+            if part:
+                end, more = self._followed(os.path.join(end, part[1:]))
+                links += more
+        return sessions.Way(end, tuple(link for link in links if same_path_key(link) not in self._above) if links else ())
+
+    def _followed(self, path: str) -> sessions.Way:
+        folder, name = os.path.split(path)
+        place, links = self._way_to(folder)
+        end, here = self._sight.real(path) or self._walked(path).end, os.path.join(place, name)
+        return sessions.Way(end, links if end == here else links + self._walked(here).links)
+
+    def _find_way_to(self, folder: str) -> sessions.Way:
+        """A folder's. Only for one with a link below all an account has are
+        the links looked for."""
+        place = os.path.dirname(self._sight.real(os.path.join(folder, "")) or "") or self._walked(folder).end
+        is_plain = place == folder or any(place == os.path.join(self._sight._leads_to(root), *below)
+                                          for root in self._roots if (below := _inside(folder, root)) is not None)
+        return sessions.Way(place, () if is_plain or self._view is None else self._walked(folder).links)
+
+    def _walked(self, path: str) -> sessions.Way:
+        return self.asked.value(("way of", path), functools.partial(sessions.way_of, path))
+
+    @functools.cached_property
+    def _roots(self) -> tuple[str, ...]:
+        """All an account has, but for the vault."""
+        sight = self._sight
+        projects = sight._readable(lambda: (sight.declared.manifest.current_host()[1] or {}).get("projects_root"), None)
+        return (sight.config_dir, *sight.own.roots, *([str(Path(projects).expanduser())] if projects else []))
+
+    @functools.cached_property
+    def _above(self) -> frozenset[str]:
+        # platform: macOS' own folder for temporary files is a link, and no one but the system makes links beside it.
+        return frozenset(("/tmp", "/var", *(same_path_key(link) for root in self._roots for link in self._walked(root).links)))
 
 
 def _unprefixed(path: str) -> str:
