@@ -374,7 +374,8 @@ def test_what_the_program_loads_isnt_gone_by_whatever_path_it_was_read(tmp_path)
 
 
 def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
-    """The one `..` takes back is the folder a link leads to."""
+    """The one `..` takes back is the folder a link leads to, and the file is
+    told by that way."""
     vault, log = tmp_path / "my-notes", Session()
     ui_world.write(tmp_path, "far/deep/x.md", "x")
     ui_world.write(tmp_path, "far/a.md", "x")
@@ -388,6 +389,9 @@ def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
         log.reads(path, 40)
     assert {path: again for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]} == {
         f"{CODE}/a.md": True, "Beds.md": True, str(tmp_path / "near/a.md"): False, str(tmp_path / "far/a.md"): True}
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    assert sorted(paths(lists(read(log.data(), tmp_path), vault)[1])) == sorted(map(str, (Path(f"{CODE}/a.md"), "Beds.md", tmp_path / "far/a.md")))
 
 
 def test_the_largest_200_not_named_are_told(tmp_path):
@@ -418,7 +422,7 @@ def test_a_file_the_viewer_may_not_know_of_takes_no_place(tmp_path, hidden):
     log.sums_up("Nothing is named.")
     record = read(log.data(), tmp_path)
     [at] = [event["at"] for event in record.events if event["kind"] == "compacted"]
-    told = sessions.unnamed(record, at, sessions.Files(vault, record.cwd, knows=lambda path, real: "secret" not in path), posixpath.dirname)
+    told = sessions.unnamed(record, at, sessions.Files(vault, record.cwd, knows=lambda path, end, links: "secret" not in path), posixpath.dirname)
     assert sorted(one["path"] for one in told) == sorted(f"{CODE}/own{n}.py" for n in range(20))
 
 

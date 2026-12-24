@@ -7,8 +7,10 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
-import sys
 import os
+import random
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -177,7 +179,7 @@ def ran(log: page_world.Transcript, n: int, command: str, folder: str | None = N
     call = {"type": "tool_use", "id": f"ran{n}", "name": name, "input": {key: command}}
     done = {"type": "tool_result", "tool_use_id": f"ran{n}", "content": text}
     log.lines += [json.dumps({**base, "type": "assistant", "message": {"content": [call]}}),
-                  json.dumps({**base, "type": "user", "message": {"content": [done]}})]
+                  json.dumps({**base, "type": "user", "uuid": f"r{n}", "message": {"content": [done]}})]
 
 
 def test_routine_commands_are_counted_and_asked_for_apart(vault, acme, tmp_path):
@@ -237,10 +239,11 @@ def test_an_account_is_told_of_the_notes_it_may_know_of_and_of_no_other(vault, a
 COMPACTED = "2026-03-10T09:59:00Z"
 
 
-def compacts(log: page_world.Transcript, summary: str) -> None:
-    """A compaction at `COMPACTED`, a second before its summary."""
+def compacts(log: page_world.Transcript, summary: str, *kept: str) -> None:
+    """A compaction at `COMPACTED`, a second before its summary, that `kept`
+    the records of these ids."""
     log.lines += [json.dumps({**log.base, "type": "system", "subtype": "compact_boundary", "timestamp": COMPACTED, "compactMetadata": {
-        "trigger": "auto", "preTokens": 150_000, "postTokens": 9_000}}),
+        "trigger": "auto", "preTokens": 150_000, "postTokens": 9_000, "preservedMessages": {"uuids": kept}}}),
                   json.dumps({**log.base, "type": "user", "isCompactSummary": True, "timestamp": "2026-03-10T09:59:01Z", "message": {"content": summary}})]
 
 
@@ -290,16 +293,193 @@ def test_a_link_beside_an_accounts_own_files_is_judged_by_where_it_leads(vault, 
     ui_world.link(code / "Shop-Site/far.py", code / "Garden/spade.py")
     ui_world.link(code / "Garden/near.py", code / "Shop-Site/menu.py")
     log = page_world.Transcript(BAKERY, code / "Shop-Site")
-    for n, name in enumerate(("app.py", "far.py", "menu.py")):
+    for n, name in enumerate(("app.py", "far.py", "menu.py", "top.py")):
         ran(log, n, str(code / "Shop-Site" / name), name="Read", key="file_path")
     compacts(log, "Nothing is named.")
-    for n, path in enumerate(("Garden/near.py", "Shop-Site/specs/../app.py")):
-        ran(log, 9 + n, f"{code}/{path}", name="Read", key="file_path")
+    for n, path in enumerate((code / "Garden/near.py", f"{code}/Shop-Site/specs/../app.py", f"{code.drive}/../{(code / 'Shop-Site/top.py').relative_to(code.anchor)}")):
+        ran(log, 9 + n, str(path), name="Read", key="file_path")
     log.save(tmp_path / "home/.claude-acme")
     told, whole = (threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"] for view in (acme, None))
-    app, far, menu = (str(code / "Shop-Site" / name) for name in ("app.py", "far.py", "menu.py"))
-    assert [(one["path"], one["again"]) for one in told] == [(app, True), (menu, False)]
-    assert [(one["path"], one["again"]) for one in whole] == [(app, True), (far, False), (menu, True)]
+    app, far, menu, top = (str(code / "Shop-Site" / name) for name in ("app.py", "far.py", "menu.py", "top.py"))
+    assert [(one["path"], one["again"]) for one in told] == [(app, True), (menu, False), (top, True)]
+    assert [(one["path"], one["again"]) for one in whole] == [(app, True), (far, False), (menu, True), (top, True)]
+
+
+def shop_worktree(code: Path, tree: Path) -> None:
+    """`tree` is a linked worktree of Shop-Site, as git writes one."""
+    ui_world.write(tree, ".git", f"gitdir: {(code / 'Shop-Site/.git/worktrees/one').as_posix()}\n")
+    ui_world.write(code, "Shop-Site/.git/worktrees/one/commondir", "../..\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs links to files")
+def test_a_hidden_link_on_the_way_is_as_no_reading_at_all(vault, acme, tmp_path):
+    """Most of the ways end at a file that the account may know of, and one
+    link on them lies where it may not. Whatever the summary names, that
+    link's name among it, the page is that of a session that never went that
+    way. What a vault's link has outside the vault is no account's to read."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    shop, garden, oven, beds = code / "Shop-Site", code / "Garden", vault / "01-Projects/Bakery/Oven.md", vault / "01-Projects/Garden"
+    for folder in (shop, garden):
+        for name in ("menu.py", "v2/plan.md", "docs/plan.md"):
+            ui_world.write(folder, name, "x")
+    shop_worktree(code, tmp_path / "trees/one")
+    (garden / "v9").mkdir()
+    for link, target in {
+        garden / "v9/plan.md": oven, garden / "near.py": shop / "menu.py", garden / "to-shop": shop, garden / "to-v2": shop / "v2", garden / "own-v2": garden / "v2",
+        garden / "tree": tmp_path / "trees/one", shop / "to-garden": garden, shop / "far.py": garden / "near.py", shop / "to-notes": vault,
+        beds / "near.md": oven, oven.parent / "to-beds": beds, home / "notes": vault, oven.parent / "to-shop": shop,
+    }.items():
+        ui_world.link(link, target)
+    ways = {
+        "a link to a note": garden / "v9/plan.md", "a link to a file": garden / "near.py", "a folder's link": garden / "to-shop/menu.py",
+        "a link to a worktree": garden / "tree/menu.py", "behind an own link": shop / "to-garden/near.py", "a folder's behind an own link": shop / "to-garden/to-shop/menu.py",
+        "between two own ends": shop / "far.py", "before the dots": f"{garden}/to-v2/../menu.py", "in the vault": oven.parent / "to-beds/near.md",
+        "in the vault, as a note": "01-Projects/Bakery/to-beds/near.md", "into the vault": shop / "to-notes/01-Projects/Garden/near.md",
+        "from a hidden folder into the vault": home / "notes/01-Projects/Bakery/Oven.md", "by a shell": f"cd '{garden}/own-v2' && cat ../../Shop-Site/menu.py",
+        "out of the vault": oven.parent / "to-shop/menu.py", "to a hidden note": shop / "to-notes/01-Projects/Garden/Garden.md", "loaded by the program": garden / "v9/plan.md",
+    }
+    own = [shop / "menu.py", shop / "v2/plan.md", shop / "docs/plan.md", oven]
+
+    def told(case: str, summary: str) -> dict:
+        log = page_world.Transcript(BAKERY, shop)
+        for n, path in enumerate(own):
+            ran(log, n, str(path), name="Read", key="file_path")
+        for n in (50, 3599) if case else ():
+            if case == "loaded by the program":
+                log.add("attachment", attachment={"type": "instructions", "files": [{"path": str(ways[case]), "content": "x"}]})
+            elif case == "in the vault, as a note":
+                ran(log, n, str(ways[case]), name="mcp__my-notes__read_note", key="path", text=json.dumps({"result": "ok"}))
+            else:
+                ran(log, n, str(ways[case]), **({} if case == "by a shell" else {"name": "Read", "key": "file_path"}))
+            if n == 50:
+                compacts(log, summary)
+        if not case:
+            compacts(log, summary)
+        log.save(home / ".claude-acme")
+        counted = {"counted": unnamed_count(page(vault, "thread-bakery", acme)["story"])} if summary == "Nothing is named." else {}
+        return {**counted, **threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)}
+
+    summaries = ("Nothing is named.", "plan.md", "v2/plan.md", "near.py, near.md, far.py and `v9/plan.md`", "menu.py")
+    alone = {summary: told("", summary) for summary in summaries}
+    assert [len(answer["items"]) for answer in alone.values()] == [4, 4, 3, 4, 3] and alone[summaries[0]]["counted"] == 4
+    assert [(case, summary) for case in ways for summary in summaries if told(case, summary) != alone[summary]] == []
+
+
+class Maze:
+    """Folders that acme may know of and others that it may not. Their notes,
+    files and folders share their names, and links lead from one to another.
+    Where a way through them leads is known from what was laid out here,
+    never from the disk. On Windows only folders have links."""
+
+    def __init__(self, world: Path, n: int, seed: random.Random) -> None:
+        self.seed, notes, code = seed, world / "my-vault/01-Projects", world / "code"
+        own = [code / f"Shop-Site/{n}", code / f"Shop-Site/{n}/v2", notes / f"Bakery/{n}", notes / f"Bakery/{n}/v2"]
+        self.hidden = [code / f"Garden/{n}", code / f"Garden/{n}/v2", notes / f"Garden/{n}", world / f"home/{n}"]
+        self.there: dict[Path, dict[str, Path | None]] = {folder: dict.fromkeys(("plan.md", "Oven.md", "menu.py")) for folder in (*own, *self.hidden)}
+        for folder, names in self.there.items():
+            for name in names:
+                ui_world.write(folder, name, "x")
+        for name in ("v9", "v2", "ways", "up") * 4 + (() if sys.platform == "win32" else ("near.md", "Oven-2.md", "far.py") * 5):
+            folder = seed.choice(list(self.there))
+            within = [place for place in self.there if notes in place.parents or notes not in folder.parents]
+            files = [place / file for place in within for file in self.there[place] if file.endswith(name[-3:])]
+            if not (folder / name).exists():
+                self.there[folder][name] = target = seed.choice(files if "." in name else within)
+                ui_world.link(folder / name, target)
+
+    def way(self) -> tuple[str, Path, bool]:
+        """A way, the file it leads to, and whether something on it is hidden."""
+        here = self.seed.choice(list(self.there))
+        way, passed = here.as_posix(), [here]
+        for _ in range(self.seed.randrange(4)):
+            steps = {name: target for name, target in self.there[here].items() if target and "." not in name}
+            steps |= {step: folder for step, folder in (("v2", here / "v2"), ("..", here.parent)) if folder in self.there}
+            if steps:
+                step = self.seed.choice(sorted(steps))
+                way, here = f"{way}/{step}", steps[step]
+                passed.append(here)
+        file = here / self.seed.choice(sorted(name for name in self.there[here] if "." in name))
+        way = f"{way}/{file.name}"
+        while target := self.there[file.parent][file.name]:
+            file = target
+            passed.append(file.parent)
+        return way, file, any(folder in self.hidden for folder in passed)
+
+
+def maze_list(vault: Path, view: AccountView, reads: list[tuple[int, str, str]], summary: str, kept: list[str]) -> dict:
+    """The list of a session with these `reads`, each its number, its way and
+    what read it. The tenth is loaded by the program, the later ones are
+    after the compaction."""
+    log = page_world.Transcript(BAKERY, vault.parent / "code/Shop-Site")
+    for at, way, tool in [*reads, (99, "", "")]:
+        text = "x" * 4 * (at + 1)
+        if at > 10 and not any(COMPACTED in line for line in log.lines):
+            compacts(log, summary, *kept)
+        if at == 10:
+            log.add("attachment", attachment={"type": "instructions", "files": [{"path": way, "content": "x"}]})
+        elif tool == "read_note":
+            ran(log, at if at < 10 else 3580 + at, way.removeprefix(f"{vault.as_posix()}/"), name="mcp__my-notes__read_note", key="path", text=json.dumps({"result": text}))
+        elif tool:
+            ran(log, at if at < 10 else 3580 + at, f"cat '{way}'" if tool == "Bash" else way, name=tool, key="command" if tool == "Bash" else "file_path", text=text)
+    log.save(vault.parent / "home/.claude-acme")
+    return threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_no_way_through_a_maze_tells_an_account_that_a_part_of_it_was_hidden(vault, acme, tmp_path, seed):
+    """Whatever a session's random ways are, and whatever its summary names
+    of them, its list is the one without the hidden ways. Where nothing was
+    named or kept, each file at the end of the others is there, once."""
+    chance = random.Random(seed)
+    for n in range(8):
+        maze, names_some = Maze(tmp_path, n, chance), n % 2 == 0
+        ways = [maze.way() for _ in range(15)]
+        said = ["/".join(way.split("/")[-parts:]) for way, _, _ in ways for parts in (1, 2)]
+        summary, kept = (" and ".join(chance.sample(said, 3)), [f"r{chance.randrange(10)}"]) if names_some else ("Nothing is named.", [])
+        tools = [chance.choice(["Read", *(["Bash"] if names_some else []), *(["read_note"] if way.startswith(vault.as_posix()) and ".." not in way else [])])
+                 for way, _, _ in ways]
+        reads = [(at, way, tool) for at, ((way, _, _), tool) in enumerate(zip(ways, tools, strict=True))]
+        told = maze_list(vault, acme, reads, summary, kept)
+        assert told == maze_list(vault, acme, [read for read in reads if not ways[read[0]][2]], summary, kept), (n, summary, kept, reads)
+        if not names_some:
+            sizes: dict[Path, int] = {}
+            for at, (_, file, is_hidden) in enumerate(ways[:10]):
+                if not is_hidden and (ways[10][2] or file != ways[10][1]):
+                    sizes[file] = sizes.get(file, 0) + at + 1
+            again = {file for _, file, is_hidden in ways[11:] if not is_hidden}
+            assert sorted((one["tokens"], one["again"]) for one in told["items"]) == sorted((size, file in again) for file, size in sizes.items()), (n, reads)
+
+
+def test_a_link_above_all_that_an_account_has_hides_nothing(vault, acme, tmp_path):
+    """Its code, its config folder, a worktree its session was in and the
+    vault lie on another disk, and a link leads to each. Nor does a link of
+    its own repo's hide anything."""
+    shop, tree, config_dir = tmp_path / "code/Shop-Site", tmp_path / "trees/one", tmp_path / "home/.claude-acme"
+    shop_worktree(tmp_path / "code", tree)
+    for place in (tmp_path / "code", tmp_path / "trees", config_dir, vault):
+        moved = tmp_path / "disk" / place.name
+        moved.parent.mkdir(exist_ok=True)
+        place.rename(moved)
+        ui_world.link(place, moved)
+    ui_world.link(shop / "to-specs", shop / "specs")
+    ui_world.link(shop / "to-notes", tmp_path / "disk" / vault.name)
+    log = page_world.Transcript(BAKERY, shop)
+    read = [shop / "menu.py", shop / "to-specs/v1/plan.md", tree / "docs/menu.py", config_dir / "notes.md", shop / "to-notes/01-Projects/Bakery/Bakery.md"]
+    for n, path in enumerate(read):
+        ran(log, n, str(path), folder=str(tree), name="Read", key="file_path", text="x" * 40 * (9 - n))
+    ran(log, 9, "01-Projects/Bakery/Oven.md", name="mcp__my-notes__read_note", key="path", text=json.dumps({"result": "text"}))
+    compacts(log, "Nothing is named.")
+    log.save(config_dir)
+    items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)["items"]
+    assert [(one["path"], one.get("folder")) for one in items] == [
+        (str(read[0]), "Shop-Site"), (str(read[1]), "to-specs/v1"), (str(read[2]), "docs"), (str(read[3]), "~/.claude-acme"),
+        ("01-Projects/Bakery/Bakery.md", None), ("01-Projects/Bakery/Oven.md", None)]
+    log = page_world.Transcript(BAKERY, tmp_path)
+    ran(log, 1, str(shop / "menu.py"), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    log.save(config_dir)
+    items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)["items"]
+    assert [one["path"] for one in items] == [str(shop / "menu.py")], "a session that isn't in the repo"
 
 
 def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
@@ -448,6 +628,79 @@ def test_a_kept_count_follows_what_the_account_may_know_of(vault, acme, tmp_path
     assert told() == 1
     ui_world.write(tmp_path, "home/.gitconfig", '[url "https://github.com/me/"]\n\tinsteadOf = https://github.com/acme/\n')
     assert told() == 0
+
+
+def kept_told(vault: Path, view: AccountView | None) -> Callable[[], tuple[int | None, int]]:
+    """Asks a running server's documents for the page's count, and a request
+    of its own for how many the list has: they have to be the same."""
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+
+    def told() -> tuple[int | None, int]:
+        def build(sources: changes.Sources) -> dict:
+            return threads.document("thread-bakery", dataclasses.replace(view, scan=sources.scan) if view else None, ui_world.NOW, sources=sources)
+
+        story = documents.ask("viewer", "thread:thread-bakery", view.table if view else None, build, documents.look()).content["story"]
+        return unnamed_count(story), len(threads.unnamed("thread-bakery", COMPACTED, view)["items"])
+
+    return told
+
+
+@pytest.mark.parametrize("tool, given, moved", [
+    ("Read", "ways/on/to-far/../../a.py", (1, 1)), ("Read", "to-back/a.py", (1, 1)), ("Bash", "cd ways/to-near && cat ../b.py", (0, 0))])
+def test_a_kept_count_follows_each_link_on_a_way(vault, acme, tmp_path, tool, given, moved):
+    """Once the links lead into a hidden repo the first way ends there, and
+    the second goes through it to the file it went to before. The shell's was
+    to a file beside the link and is to another one then: what was found out
+    of its command isn't kept either."""
+    repo, garden = tmp_path / "code/Shop-Site", tmp_path / "code/Garden"
+    links = {repo / "ways/on/to-far": repo / "far/off/deep", repo / "ways/to-near": repo / "ways/near", repo / "ways/back": repo / "specs"}
+    moves = {repo / "ways/on/to-far": garden / "off/deep", repo / "ways/to-near": garden / "off/deep", repo / "ways/back": garden / "back"}
+    for folder in (repo / "ways/on", *links.values(), garden / "off/deep"):
+        folder.mkdir(parents=True, exist_ok=True)
+    for link, target in {**links, repo / "to-back": repo / "ways/back", garden / "back": repo / "specs"}.items():
+        ui_world.link(link, target)
+    long_ago = ui_world.NOW.timestamp()
+    for folder in (repo, repo / "ways", repo / "ways/on", repo / "ways/near", repo / "far", repo / "specs"):
+        os.utime(folder, (long_ago, long_ago))
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, given if tool == "Bash" else f"{repo}/{given}", name=tool, key="command" if tool == "Bash" else "file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    told, whole = kept_told(vault, acme), kept_told(vault, None)
+    assert told() == whole() == (1, 1)
+    for link, target in moves.items():
+        link.rmdir() if os.name == "nt" else link.unlink()
+        ui_world.link(link, target)
+    assert (told(), whole()) == ((0, 0), moved)
+
+
+def test_a_kept_count_follows_where_the_projects_lie(vault, acme, tmp_path):
+    """With another projects folder in the manifest the session's repo is
+    none, and acme may know of nothing in it."""
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    for n, path in enumerate((tmp_path / "code/Shop-Site/menu.py", tmp_path / "home/.claude-acme/notes.md")):
+        ran(log, n, str(path), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    told, manifest = kept_told(vault, acme), vault / "System/machines.toml"
+    assert told() == (2, 2)
+    text = manifest.read_text(encoding="utf-8")
+    ui_world.write(vault, "System/machines.toml", text.replace((tmp_path / "code").as_posix(), (tmp_path / "elsewhere").as_posix()))
+    assert told() == (1, 1)
+
+
+def test_a_kept_count_follows_where_the_session_went(vault, acme, tmp_path):
+    """A worktree of its repo that is gone is its own once the session was in
+    it: only that says whose it was."""
+    log, tree = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site"), tmp_path / "worktrees/Shop-Site/one"
+    ran(log, 1, str(tree / "menu.py"), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    told = kept_told(vault, acme)
+    assert told() == (0, 0)
+    ran(log, 3590, "ls", folder=str(tree))
+    log.save(tmp_path / "home/.claude-acme")
+    assert told() == (1, 1)
 
 
 def test_the_story_goes_by_time_and_leaves_out_what_has_none(vault, tmp_path):

@@ -43,6 +43,7 @@ from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
+from erudition.transcript import _inside
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
@@ -1029,15 +1030,20 @@ class _Asked(Sources):
         self._latest.part_failed(why)
 
 
+_DOTS = re.compile(r"[\\/]\.\.(?=[\\/])" if os.name == "nt" else r"/\.\.(?=/)")
+
+
 class _Outside:
-    """The files outside the vault that a session read, which started in
-    `cwd`, as `view` may know of them. All that `sight` finds is `asked`."""
+    """The files that a session read, which started in `cwd`, as `view` may
+    know of them, and the folders of those outside the vault. All that is
+    found out is `asked`, by folder as `FileSight` asks: a count is of
+    thousands of files."""
 
     def __init__(self, vault: Path, view: AccountView | None, sight: FileSight, cwd: str, asked: _Asked) -> None:
-        self.asked, self._sight, self._shown = asked, sight, Shown(vault, view, sight)
+        self.asked, self._view, self._sight, self._shown = asked, view, sight, Shown(vault, view, sight)
         self._told: dict[tuple[str, str], bool] = {}
-        self.folder = functools.cache(self._folder)
-        self.files = sessions.Files(vault, cwd, view, self._knows, sight.real)
+        self.folder, self._way_to = functools.cache(self._folder), functools.cache(self._find_way_to)
+        self.files = sessions.Files(vault, cwd, self._knows, self._way_of)
 
     def _folder(self, path: str) -> str | None:
         """The folder a file is named with, None for one the viewer may not
@@ -1048,14 +1054,66 @@ class _Outside:
     def _may_be_told(self, path: str) -> bool:
         return self._shown._relative(path) is None and self._sight.may_see(path)
 
-    def _knows(self, path: str, real: str) -> bool:
-        """`_may_be_told` turns on the folder a file lies in and the one it
-        really lies in, so one file answers for all that share both: a count
-        asks for thousands."""
-        lies = os.path.dirname(path), os.path.dirname(real)
-        if lies not in self._told:
-            self._told[lies] = self._may_be_told(path)
-        return self._told[lies]
+    def _knows(self, path: str, end: str, links: tuple[str, ...]) -> bool:
+        """An account may know of a file when it may of where that really lies
+        and of each link on the way, by where the link lies: whatever one of
+        them would tell, its name among it, is hidden when that one is. A path
+        without links is its own end. Outside the vault a path is judged as it
+        is written too (`FileSight`), and one file answers for all that lie
+        and really lie in the same two folders."""
+        if self.files.in_vault(path) is None and self.files.in_vault(end) is None:
+            lies = os.path.dirname(path), os.path.dirname(end)
+            if lies not in self._told:
+                self._told[lies] = self._may_be_told(path)
+            if not self._told[lies]:
+                return False
+        return self._view is None or all(self._is_open(place, self._view) for place in (end, *links))
+
+    def _is_open(self, place: str, view: AccountView) -> bool:
+        rel = self.files.in_vault(place)
+        return self._sight._is_open(os.path.dirname(place), view) if rel is None else view.may(rel, "read")
+
+    def _way_of(self, path: str) -> sessions.Way:
+        """`sessions.way_of`, without the links that lead to all an account
+        has: they lie above it."""
+        first, *parts = _DOTS.split(path)
+        if not os.path.isabs(first):
+            return self._walked(path)
+        end, links = self._followed(first)
+        for part in parts:
+            end = os.path.dirname(end)
+            if part:
+                end, more = self._followed(os.path.join(end, part[1:]))
+                links += more
+        return sessions.Way(end, tuple(link for link in links if link not in self._above) if links else ())
+
+    def _followed(self, path: str) -> sessions.Way:
+        folder, name = os.path.split(path)
+        place, links = self._way_to(folder)
+        end, here = self._sight.real(path) or self._walked(path).end, os.path.join(place, name)
+        return sessions.Way(end, links if end == here else links + self._walked(here).links)
+
+    def _find_way_to(self, folder: str) -> sessions.Way:
+        """A folder's. Only for one with a link below all an account has are
+        the links looked for."""
+        place = os.path.dirname(self._sight.real(os.path.join(folder, "")) or "") or self._walked(folder).end
+        is_plain = place == folder or any(place == os.path.join(self._sight._leads_to(root), *below)
+                                          for root in self._roots if (below := _inside(folder, root)) is not None)
+        return sessions.Way(place, () if is_plain or self._view is None else self._walked(folder).links)
+
+    def _walked(self, path: str) -> sessions.Way:
+        return self.asked.value(("way of", path), functools.partial(sessions.way_of, path))
+
+    @functools.cached_property
+    def _roots(self) -> tuple[str, ...]:
+        """All an account has, but for the vault."""
+        sight = self._sight
+        projects = sight._readable(lambda: (sight.declared.manifest.current_host()[1] or {}).get("projects_root"), None)
+        return (sight.config_dir, *sight.own.roots, *([str(Path(projects).expanduser())] if projects else []))
+
+    @functools.cached_property
+    def _above(self) -> frozenset[str]:
+        return frozenset(link for root in self._roots for link in self._walked(root).links)
 
 
 def _unprefixed(path: str) -> str:

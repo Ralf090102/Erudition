@@ -30,7 +30,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
@@ -68,6 +68,7 @@ NAME_LIMIT = 400
 PROMPT_HOOK = "UserPromptSubmit"
 CWDS_KEPT = 50
 UNNAMED_KEPT = 200
+LINKS_FOLLOWED = 40
 
 Event = dict[str, Any]
 Step = dict[str, Any]
@@ -141,11 +142,11 @@ class ShellCall:
         return [one for one in self._surely_read if _is_md(one.path)] if self._names_a_note else []
 
     @cached_property
-    def brought(self) -> frozenset[str]:
-        """The files whose text it surely brought in, by their paths: none
-        that it only searched, and none that may be another file."""
-        return frozenset(one.path for one in (self._surely_read if self.files else ())
-                         if not one.searched and _is_placed(one.path) and (not one.reached or leads_to(one.reached, one.path)))
+    def brought(self) -> dict[str, str]:
+        """The files whose text it surely brought in, by their paths, and none
+        that it only searched; each with the way that has to lead there, or
+        it was another file (`shellfiles.Read`), "" where nothing can turn it."""
+        return {one.path: one.reached for one in (self._surely_read if self.files else ()) if not one.searched and _is_placed(one.path)}
 
     @cached_property
     def misplaced(self) -> dict[str, str | None]:
@@ -179,12 +180,6 @@ class Held:
     named: bool = False
     named_in_folder: bool = False
     named_alone: bool = False
-
-    @cached_property
-    def surely(self) -> tuple[int, ...]:
-        """The characters of each time it was surely read, whatever a shell
-        command says of itself."""
-        return tuple(time.chars for time in self.came if time.shell is None or self.path in time.shell.brought)
 
 
 @dataclass
@@ -533,7 +528,7 @@ def unnamed(record: Record, at: str, files: Files, outside: Callable[[str], str 
     here = next((n for n, event in enumerate(record.events) if "held" in event and event["at"] == at), None)
     if here is None:
         return []
-    since = {file.key for event in record.events[here + 1:] for path in _brought_by(event) if (file := files.which(path))}
+    since = {file.key for event in record.events[here + 1:] for path in files.brought_by(event) if (file := files.which(path))}
     return [{"path": file.path, **({} if file.in_vault else {"folder": outside(file.path)}), "tokens": max(1, round(sum(came) / CHARS_A_TOKEN)),
              "times": len(came), "again": file.key in since} for file, came in _not_named(record.events[here]["held"], files)]
 
@@ -552,17 +547,18 @@ class File(NamedTuple):
 
 class Files:
     """Which files a session's paths are, for one viewer; each path is asked
-    once, and so is how many a compaction's summary doesn't name. `leads`
-    gives where a whole path really leads, and `knows` whether the viewer may
-    know of one outside the vault, by the path and where that leads."""
+    once, and so is how many a compaction's summary doesn't name. `follows`
+    gives the `Way` of a whole path. `knows` is the one place that says what
+    the viewer may know of: a file by its whole path without `..`, by where
+    that really leads, and by the links on the way."""
 
-    def __init__(self, vault: Path, cwd: str = "", view: AccountView | None = None, knows: Callable[[str, str], bool] = lambda path, real: True,
-                 leads: Callable[[str], str | None] | None = None) -> None:
-        self._vault, self._view, self._knows, self._leads = _Vault(vault), view, knows, leads or followed
+    def __init__(self, vault: Path, cwd: str = "", knows: Callable[[str, str, tuple[str, ...]], bool] = lambda path, end, links: True,
+                 follows: Callable[[str], Way] | None = None) -> None:
+        self._vault, self._knows, self._follows = _Vault(vault), knows, follows or way_of
         self._found: dict[str, File | None] = {}
         self._below: dict[tuple[str, str], list[str] | None] = {}
         self._counted: dict[int, tuple[tuple[Held, ...], int]] = {}
-        self._cwd = _folder_of(self._key(os.path.join(cwd, "x"))) if _is_placed(cwd) else None
+        self._cwd = _folder_of(_as_key(self._follows(os.path.join(cwd, "x")).end)) if _is_placed(cwd) else None
 
     def which(self, path: str) -> File | None:
         """None for one that the viewer may not know of, or that nobody can
@@ -577,45 +573,54 @@ class Files:
             self._counted[id(held)] = held, len(_not_named(held, self))
         return self._counted[id(held)][1]
 
+    def surely(self, one: Held) -> list[int]:
+        """The characters of each time it was surely read, whatever a shell
+        command says of itself."""
+        return [time.chars for time in one.came if time.shell is None or self._brought(time.shell, one.path)]
+
+    def brought_by(self, event: Event) -> list[str]:
+        """The files whose text an event says came in."""
+        if event["kind"] == "read" and "searched" not in event:
+            return [event["path"]]
+        return [path for path in event["shell"].brought if self._brought(event["shell"], path)] if "shell" in event else []
+
+    def _brought(self, shell: ShellCall, path: str) -> bool:
+        way = shell.brought.get(path)
+        if not way:
+            return way is not None
+        led, meant = self.which(way), self.which(path)
+        return led is not None and meant is not None and led.key == meant.key
+
     def _find(self, path: str) -> File | None:
         if not os.path.isabs(path):
-            return self._note(access.normalise(path))
-        if not _is_placed(path):
+            note = access.normalise(path)
+            if not note:
+                return None
+            path = os.path.join(self._vault.real, note)
+        elif not _is_placed(path):
             return None
-        way = _without_ups(path)
-        real = self._leads(way) or way
-        rel = self._relative(way, self._vault.vault) or self._relative(real, self._vault.real)
-        if rel is not None:
-            return self._note(rel)
-        key = _as_key(real)
-        return File(key, way, False, _folder_of(key) == self._cwd) if self._knows(way, real) else None
-
-    def _note(self, rel: str | None) -> File | None:
-        if not rel or self._view is not None and not self._view.may(rel, "read"):
+        end, links = self._follows(path)
+        if ".." in path:
+            plain = os.path.normpath(path)
+            path = plain if self._follows(plain).end == end else end
+        rel = self.in_vault(path) or self.in_vault(end)
+        if rel == "" or not self._knows(path, end, links):
             return None
-        key = self._key(os.path.join(self._vault.real, rel))
-        return File(key, rel, True, "/" not in rel or _folder_of(key) == self._cwd)
+        key = _as_key(end)
+        return File(key, path if rel is None else rel, rel is not None, rel is not None and "/" not in rel or _folder_of(key) == self._cwd)
 
-    def _key(self, path: str) -> str:
-        return _as_key(self._leads(path) or path)
-
-    def _relative(self, path: str, vault: str) -> str | None:
-        """As `_Vault.relative`; whether a folder is in the vault is asked
-        once for all files in it."""
+    def in_vault(self, path: str) -> str | None:
+        """The vault path of a whole one that is in the vault as written, None
+        for any other; whether a folder is in it is asked once for all files
+        there."""
         folder, name = os.path.split(path)
-        if (folder, vault) not in self._below:
-            self._below[folder, vault] = _inside(folder, vault)
-        below = self._below[folder, vault]
-        return None if below is None else access.normalise("/".join((*below, name)))
-
-
-def _without_ups(path: str) -> str:
-    """The whole path without `..` in it: a link is followed before the `..`
-    behind it."""
-    if ".." not in path:
-        return path
-    plain = os.path.normpath(path)
-    return plain if leads_to(path, plain) else followed(path)
+        for vault in (self._vault.vault, self._vault.real):
+            if (folder, vault) not in self._below:
+                self._below[folder, vault] = _inside(folder, vault)
+            below = self._below[folder, vault]
+            if below is not None:
+                return access.normalise("/".join((*below, name)))
+        return None
 
 
 def _as_key(path: str) -> str:
@@ -638,23 +643,16 @@ def _not_named(held: tuple[Held, ...], files: Files) -> list[tuple[File, list[in
     alike = collections.Counter(one.name for one, _ in told)
     lies_in: dict[tuple[str, str], str] = {}
     for one, file in told:
-        if alike[one.name] > 1 and one.surely:
+        if alike[one.name] > 1 and files.surely(one):
             lies_in.setdefault((one.name, file.key), one.folder)
     shared = collections.Counter(name for name, _ in {(name, folder) for (name, _), folder in lies_in.items()})
     settled = {file.key for one, file in told if one.stays or (
         one.named if shared[one.name] <= 1 else one.named_in_folder or file.at_top and one.named_alone)}
     gone: dict[str, tuple[File, list[int]]] = {}
     for one, file in told:
-        if file.key not in settled and one.surely:
-            gone.setdefault(file.key, (file, []))[1].extend(one.surely)
+        if file.key not in settled and (came := files.surely(one)):
+            gone.setdefault(file.key, (file, []))[1].extend(came)
     return sorted(gone.values(), key=lambda entry: (-sum(entry[1]), entry[0].path))[:UNNAMED_KEPT]
-
-
-def _brought_by(event: Event) -> Iterable[str]:
-    """The files whose text an event says came in."""
-    if event["kind"] == "read" and "searched" not in event:
-        return (event["path"],)
-    return event["shell"].brought if "shell" in event else ()
 
 
 _PLACED = re.compile(r"[A-Za-z]:[\\/](?![\\/])[^\0:]*[^\s\0:]" if os.name == "nt" else r"/(?!/)[^\0]*[^\s\0]")
@@ -788,6 +786,43 @@ def followed(path: str) -> str:
         return os.path.realpath(path)
     except UnicodeEncodeError:
         return path
+
+
+class Way(NamedTuple):
+    """Where a path really leads, and each link that is followed on the way,
+    by where it lies."""
+
+    end: str
+    links: tuple[str, ...]
+
+
+def way_of(path: str) -> Way:
+    """A whole path's. A link is followed before the `..` behind it."""
+    start = _pure(path)
+    here, todo = start.anchor, list(start.parts[:0:-1])
+    links: list[str] = []
+    while todo:
+        part = todo.pop()
+        if part == "..":
+            here = os.path.dirname(here)
+            continue
+        here = os.path.join(here, part)
+        said = _link_at(here) if len(links) < LINKS_FOLLOWED else ""
+        if said:
+            links.append(here)
+            target = type(start)(said)
+            here = target.anchor or os.path.dirname(here)
+            todo += target.parts[:0:-1] if target.anchor else target.parts[::-1]
+    return Way(followed(here), tuple(links))
+
+
+def _link_at(path: str) -> str:
+    """Where the link that lies there says it leads, "" for what is no link."""
+    try:
+        # platform: Windows gives a junction's target with the prefix of a long path.
+        return os.readlink(path).removeprefix("\\\\?\\")
+    except (OSError, ValueError):
+        return ""
 
 
 def leads_to(way: str, path: str) -> bool:

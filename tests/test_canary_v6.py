@@ -2038,7 +2038,7 @@ def test_the_personal_page_names_all_that_a_summary_does_not(world):
 
 
 UNNAMED_FILTERS = {
-    "whose thread it is": (threadpage, "lookup", 2), "whose view it is": (sessions.Files, "__init__", 3),
+    "whose thread it is": (threadpage, "lookup", 2), "whose view it is": (threadpage._Outside, "__init__", 2),
     "a path outside the vault": (filesight.FileSight, "may_see", lambda *args: True), "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
 }
 
