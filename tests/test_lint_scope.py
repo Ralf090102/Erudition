@@ -1176,6 +1176,10 @@ def test_a_lock_that_is_mended_in_its_old_time_is_read(new_world, monkeypatch, c
     lock = (world.vault / access.LOCK_PATH).read_bytes()
     _spoil(world)
     assert personal_stop(world, monkeypatch, capsys) == [UNKNOWN] and counted(world) == 1
+    personal_stop(world, monkeypatch, capsys)
+    with monkeypatch.context() as patch:
+        patch.setattr(lint, "scan_vault", None)
+        assert personal_stop(world, monkeypatch, capsys) == [], "the Dashboard that a Stop writes is no change any more"
     _write(world.vault / access.LOCK_PATH, lock)
     assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == 0
 

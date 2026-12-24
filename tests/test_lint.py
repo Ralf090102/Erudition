@@ -1303,6 +1303,12 @@ def test_l17_takes_a_dash_and_a_low_line_for_the_blank_between_two_words(vault, 
         assert FIRST not in str(told) and SECOND not in str(told).lower()
 
 
+@pytest.mark.parametrize("line, is_found", [
+    ("{a} - {b}", True), ("{a}\n-  {b}", True), ("{a} {b}", False), ("{a}-{b}", False), ("{a} -- {b}", False), ("{a} - _{b}", False), ("{a} _- {b}", False)])
+def test_l17_looks_for_a_dash_that_the_term_has_itself(vault, capsys, line, is_found):
+    assert _l17(vault, capsys, line.format(a=FIRST, b=SECOND) + "\n", f"{FIRST} - {SECOND}\n") == (ONE_LINE if is_found else [])
+
+
 @pytest.mark.parametrize("term, folder, is_found", [
     ("{a} {b}", "{A}-{B}", False), ("{a} {b}", "{A}_{B}", False), ("{a} {b}", "{A} {B}", False), ("{a}-{b}", "{A}-{B}", False),
     ("{a}-{b}", "{A} {B}", True), ("{a}", "{A}-{B}", True)])
