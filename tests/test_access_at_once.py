@@ -13,13 +13,15 @@ import multiprocessing
 import os
 import queue
 import sys
+import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from test_access_runs import ACME_OWN, NOW, World, another_table, build, in_pytests_folder
 
-from erudition import access, access_cli, access_plan, denyrules
+from erudition import access, access_cli, access_plan, dailynote, denyrules, logline
 from erudition.manifest import load_manifest
 
 # Real processes and one lock: never two of this group at once under xdist (v12 D8).
@@ -384,6 +386,119 @@ def test_two_cuts_in_a_row_leave_every_rule_with_its_owner(tmp_path, monkeypatch
         if not cut:
             break
     assert second > 3
+
+
+def test_an_ignore_file_that_was_never_filled_is_filled_by_the_next_write(world):
+    """Empty, it would let `git add -A` take everything beside it."""
+    ignore = world.vault / ".erudition/.gitignore"
+    written = ignore.read_bytes()
+    ignore.write_bytes(b"")
+    dailynote.write_atomic(world.vault, world.vault / "Notes/Second.md", "# Second\n")
+    assert ignore.read_bytes() == written == b"# Derived, per machine: never commit.\n*\n"
+
+
+def _lock_left_empty(path: Path, created=None, go_on=None) -> None:
+    """In a process of its own: one that creates the lock and is killed, or
+    is stopped until it may go on, before it writes its name."""
+    in_pytests_folder(path)
+    write = os.write
+
+    def last(fd: int, data: bytes) -> int:
+        if go_on is None:
+            os._exit(9)
+        created.set()
+        assert go_on.wait(PATIENCE)
+        return write(fd, data)
+
+    os.write = last
+    with logline.file_lock(path):
+        assert path.read_bytes().split()[0] == str(os.getpid()).encode()
+
+
+def _aged(path: Path, seconds: float) -> None:
+    then = path.stat().st_mtime - seconds
+    os.utime(path, (then, then))
+
+
+def test_a_lock_that_is_being_written_is_never_taken_over(tmp_path):
+    """However long its writer is stopped: Windows keeps a file that is open,
+    and elsewhere an empty lock waits for the stale age."""
+    path, created, go_on = tmp_path / "log.lock", SPAWN.Event(), SPAWN.Event()
+    writer = SPAWN.Process(target=_lock_left_empty, args=(path, created, go_on), daemon=True)
+    writer.start()
+    assert created.wait(PATIENCE)
+    _aged(path, 5)
+    with pytest.raises(TimeoutError), logline.file_lock(path, wait=0.5):
+        pass
+    assert path.read_bytes() == b""
+    go_on.set()
+    writer.join(timeout=PATIENCE)
+    assert writer.exitcode == 0 and not path.exists()
+
+
+def _on_windows(monkeypatch, *, open_elsewhere: bool = False) -> None:
+    """The lock's own look at the platform, and the refusal to rename a file
+    that is open."""
+    rename = os.rename
+
+    def refusing(source, target):
+        if open_elsewhere:
+            raise PermissionError(13, "The process cannot access the file", str(source))
+        rename(source, target)
+
+    monkeypatch.setattr(logline, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(os, "rename", refusing)
+
+
+@pytest.mark.parametrize("real", [
+    pytest.param(False, marks=pytest.mark.skipif(sys.platform == "win32", reason="stands in for Windows")),
+    pytest.param(True, marks=pytest.mark.skipif(sys.platform != "win32", reason="only Windows tells who has a file open")),
+], ids=["a stand-in", "for real"])
+def test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds(tmp_path, monkeypatch, real):
+    path = tmp_path / "log.lock"
+    writer = SPAWN.Process(target=_lock_left_empty, args=(path,), daemon=True)
+    writer.start()
+    writer.join(timeout=PATIENCE)
+    assert writer.exitcode == 9 and path.read_bytes() == b""
+    if not real:
+        _on_windows(monkeypatch)
+    begun = time.monotonic()
+    with logline.file_lock(path, wait=8):
+        assert path.read_bytes()
+    assert time.monotonic() - begun < 8 and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="stands in for Windows")
+@pytest.mark.parametrize(("content", "age", "open_elsewhere"), [(b"", 5, True), (b"", 1, False), (b"123", 5, False)],
+                         ids=["open elsewhere", "created a moment ago", "written"])
+def test_no_other_lock_counts_as_never_written(tmp_path, monkeypatch, content, age, open_elsewhere):
+    path = tmp_path / "log.lock"
+    path.write_bytes(content)
+    _aged(path, age)
+    _on_windows(monkeypatch, open_elsewhere=open_elsewhere)
+    logline._take_over(path)
+    assert path.read_bytes() == content
+
+
+def test_a_lock_written_while_it_is_looked_at_is_kept(tmp_path, monkeypatch):
+    """Its writer was only stopped, and is through between the two looks."""
+    path = tmp_path / "log.lock"
+    path.write_bytes(b"")
+    _aged(path, 5)
+    _on_windows(monkeypatch)
+    rename = os.rename
+    monkeypatch.setattr(os, "rename", lambda source, target: (path.write_bytes(b"123 there"), rename(source, target)))
+    logline._take_over(path)
+    assert path.read_bytes() == b"123 there"
+
+
+def test_the_name_in_a_lock_is_known_before_the_lock_is_there(tmp_path, monkeypatch):
+    """Asking the system for it can take two seconds."""
+    path, there = tmp_path / "log.lock", []
+    monkeypatch.setattr(logline, "machine_name", lambda: there.append(path.exists()) or "here")
+    with logline.file_lock(path):
+        assert path.read_bytes() == f"{os.getpid()} here".encode()
+    assert there == [False]
 
 
 def _a_wider_grant_opens_the_repos(world: World) -> None:

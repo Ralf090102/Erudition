@@ -39,12 +39,20 @@ def ensure_workdir(folder: Path) -> Path:
     runs `git add -A`."""
     folder.mkdir(parents=True, exist_ok=True)
     ignore = folder / ".gitignore"
-    if folder.name == WORKDIR and not ignore.exists():
+    if folder.name == WORKDIR and not _filled(ignore):
         try:
             ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8", newline="\n")
         except OSError:
             pass
     return folder
+
+
+def _filled(path: Path) -> bool:
+    """A process killed between creating and filling a file leaves it empty."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _retrying(action, source: Path, within: float = _REPLACE_RETRY_SECONDS):
