@@ -289,7 +289,7 @@ _ONLY_NAMES = frozenset("basename df dirname diskutil du echo fd ls print printf
 _PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
 _TO_THE_LAST = frozenset("copy copy-item cp cpi ditto install ln mi move move-item mv rsync scp".split())
 _OPENS_FOLDERS = _TO_THE_LAST | frozenset(
-    "7z 7za ack ag bsdtar claude compress-archive diff du echo fd gtar http.server mount print printf remove-item rg rm robocopy serve tar write-output xcopy zip".split())
+    "7z 7za ack ag bsdtar claude compress-archive diff du fd gtar http.server mount remove-item rg rm robocopy serve tar xcopy zip".split())
 """The programs that take in all of a folder they are given, and those whose list of names another one opens. Any other one
 may be given a folder that holds the vault: `chmod 700 ~`, `curl http://localhost/`."""
 _NAMES_ITS_GOAL = re.compile(r"(?!rsync|scp)\S+ (?:-\w*t|--target-directory.*|-d(?:est\w*)?)", re.IGNORECASE)
@@ -714,9 +714,17 @@ def _from(start: str, path: str) -> str:
     return place.as_posix() if place else LIVE
 
 
+def _starts(args: list[str]) -> int:
+    """Where the program stands. The word after an option of what starts it may be that option's value (`sudo -u me`), unless
+    it is a program that this rule knows: `xargs -I{} rg`."""
+    at = shellread.program_at(args)
+    known = _OPENS_FOLDERS | _ONLY_SHOWS | _ONLY_NAMES | {"find", "rgrep"}
+    return next((i for i in range(1, at) if args[i - 1][:1] == "-" and _program(args[i]) in known), at)
+
+
 def _reaches(call: Call, vault: Path | None) -> str | None:
     """Why `call` is refused for what it reaches of the vault, else None."""
-    at = shellread.program_at(call.args)
+    at = _starts(call.args)
     name, rest = _program("".join(call.args[at : at + 1])), call.args[at + 1 :]
     folders = [_folders([Pipeline([call.command])], stand) for stand in call.stands]
     starts = [place.as_posix() for each in folders for place in each.known]
@@ -1181,7 +1189,7 @@ def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...]
 
 def _filled(word: str, loop: tuple[str, ...]) -> list[str]:
     """What `word` may be when what only the shell knows of it is one of the words that a loop goes through."""
-    return [word.replace(LIVE, way) for way in loop] if LIVE in word else []
+    return [word.replace(LIVE, way) for way in loop if len(word) + word.count(LIVE) * len(way) < _LONGEST_PATH] if LIVE in word else []
 
 
 def _loops(loops: list[tuple[str, ...]], args: list[str]) -> list[tuple[str, ...]]:
