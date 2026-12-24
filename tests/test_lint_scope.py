@@ -22,9 +22,9 @@ import pace
 import pytest
 import ui_world
 from conftest import approve
-from test_lint import hold
+from test_lint import TERMS_FILE, _made_up, hold
 
-from erudition import access, cli, denyrules, home, hooks, lint
+from erudition import access, cli, denyrules, home, hook_stop, hooks, lint
 from erudition.config import from_machine
 from erudition.vault import Vault
 
@@ -89,6 +89,10 @@ repos = ["Acme-App"]
 notes = ["Memory/writing.md", "Memory/threads.md", "Templates"]
 """
 
+CLIENT, OTHERS_CLIENT = _made_up(), _made_up()
+"""A client of `acme`'s, which its config folder names in every world, and
+one of another account's."""
+
 SETUP = ("System/machines.toml", "System/access.lock", "System/note-interface.toml")
 
 
@@ -118,7 +122,7 @@ def _write(path: Path, content: str | bytes) -> Path:
 
 
 def build(root: Path, files: dict[str, str | bytes], manifest: str = MANIFEST, interface: str = INTERFACE,
-          code: dict[str, str] | None = None) -> World:
+          code: dict[str, str] | None = None, home: dict[str, str | bytes] | None = None) -> World:
     """A machine set up for one vault, whose access is approved."""
     world = World(root.resolve())
     for rel, content in files.items():
@@ -128,6 +132,8 @@ def build(root: Path, files: dict[str, str | bytes], manifest: str = MANIFEST, i
     _write(world.vault / "System/note-interface.toml", interface)
     _write(world.vault / "System/machines.toml", manifest.format(code=(world.root / "code").as_posix()))
     _write(world.home / ".config/erudition/erudition.toml", f"vault_path = '{world.vault}'\n")
+    for rel, content in ({f".claude-acme/{TERMS_FILE}": f"{CLIENT}\n"} | (home or {})).items():
+        _write(world.home / rel, content)
     (world.root / "shell").mkdir(parents=True, exist_ok=True)
     approve(world.vault)
     return world
@@ -164,11 +170,12 @@ def command(capsys, *argv: str) -> tuple[object, str, str]:
 
 
 def stop(capsys) -> tuple[str, str]:
-    """A Stop of the account's session: the message, and what stderr got."""
+    """A Stop of the account's session: the message, and what stderr got but
+    for the line that counts the deny rules it wrote in the config folder."""
     capsys.readouterr()
     assert hooks.run_hook_cli(["hook", "stop", "--scope", "acme"], stdin_text="{}") == 0
     said = capsys.readouterr()
-    return json.loads(said.out).get("systemMessage", ""), said.err
+    return json.loads(said.out).get("systemMessage", ""), re.sub(r"^deny rules: .*\n", "", said.err, flags=re.MULTILINE)
 
 
 def kept_at_stop(world: World) -> list[str]:
@@ -343,7 +350,7 @@ repo: Side-Tool
 - always: `gone.md`, `README.md#Nope`
 """,
     "01-Projects/Acme/week.md": "---\ntype: daily\n---\n## Log\n- [[Plan]] seen by another (manual, tundra)\n- no link\n",
-    "01-Projects/Shared/part/notes.md": "x\n",
+    "01-Projects/Shared/part/notes.md": f"{CLIENT.upper()} and {OTHERS_CLIENT}\n",
     "03-Resources/Acme/Tips.md": "---\ntype: resource\n---\n",
     "Attachments/Acme/shot.png": b"\x89PNG",
     "Memory/writing.md": "Write plainly.\n",
@@ -372,6 +379,7 @@ class Hidden:
     code: dict[str, str] = dataclasses.field(default_factory=dict)
     manifest: str = TWIN
     interface: str = INTERFACE
+    home: dict[str, str | bytes] = dataclasses.field(default_factory=dict)
 
 
 HIDDEN = {
@@ -391,6 +399,8 @@ HIDDEN = {
     "L14": Hidden({"Daily/2026-12-05.md": "## Log (pending)\n- [[Plan]] no id (manual)\n"}),
     "L15": Hidden(manifest=WITH_TUNDRA),
     "L16": Hidden({"05-Self/Kept.md": "# Other\n", "00-First/Plan.md": "## Part\n"}, code={"Side-Tool/README.md": "# Mine\n"}),
+    "L17": Hidden({"05-Self/Called.md": f"{CLIENT}\n", f"01-Projects/{CLIENT}/{CLIENT}.md": A_PROJECT.format("")}, manifest=WITH_TUNDRA,
+                  home={f".claude-tundra/{TERMS_FILE}": f"{OTHERS_CLIENT}\nPlan\n", f".claude/{TERMS_FILE}": "Part\n"}),
 }
 """For each rule what it would tell of, if it looked at the whole vault."""
 
@@ -415,7 +425,7 @@ MORE = {
                         interface=INTERFACE.replace("[exempt]\npaths = [", '[exempt]\npaths = ["05-Self/", ').replace(
                             "[locations]\n", '[locations]\n"05-Self/**/*.md" = "resource"\n')),
     "all at once": Hidden({rel: text for hidden in HIDDEN.values() for rel, text in hidden.files.items()},
-                          code=HIDDEN["L16"].code, manifest=WITH_TUNDRA),
+                          code=HIDDEN["L16"].code, manifest=WITH_TUNDRA, home=HIDDEN["L17"].home),
 }
 MORE["the folder a zone lies in"] = Hidden({"01-Projects/Shared/other/Target.md": "[[Tips]]\n", "01-Projects/loose.md": "x\n",
                                             "loose.md": "![[shot.png]]\n"})
@@ -442,7 +452,7 @@ def told(world: World, monkeypatch, capsys) -> dict[str, object]:
 @pytest.fixture
 def twins(new_world) -> Callable[[Hidden], tuple[World, World]]:
     def make(hidden: Hidden) -> tuple[World, World]:
-        return (new_world("with", SEEN | hidden.files, hidden.manifest, hidden.interface, hidden.code),
+        return (new_world("with", SEEN | hidden.files, hidden.manifest, hidden.interface, hidden.code, hidden.home),
                 new_world("without", SEEN | hidden.instead, TWIN))
 
     return make
@@ -458,7 +468,7 @@ def _reads_it_all(monkeypatch, world: World, rule: str) -> None:
     """Lint with one rule that looks at the vault as the personal account's
     run does, and the others as they are."""
     with monkeypatch.context() as patch:
-        patch.setenv("ERUDITION_HOST", "box")
+        _at(world, patch, account=None)
         declared = Vault(world.vault)
         assert declared.interface is not None
         whole = lint.lint_vault(world.vault, declared.interface, lint.Reach.of(declared))
@@ -568,11 +578,14 @@ def _not_the_accounts(world: World, paths: set[str]) -> list[str]:
 
 def test_no_hidden_file_is_opened_and_no_hidden_folder_listed(twins, monkeypatch, capsys, audited):
     """Whatever a rule does with what it is given, a new one too. A folder
-    the manifest maps to a project is judged without the notes as well."""
+    the manifest maps to a project is judged without the notes as well. The
+    deny rules, which a Stop writes in the account's config folder, name what
+    is hidden and are no part of the lint."""
     mapped = dataclasses.replace(MORE["all at once"], manifest=WITH_TUNDRA + '\n[automation.projects]\nSide-Tool = "Home"\n',
                                  code=a_repo("Side-Tool", NOBODYS))
     world, _ = twins(mapped)
     _at(world, monkeypatch)
+    monkeypatch.setattr(hook_stop, "refresh_deny_rules", lambda *args: None)
     assert denyrules.origin_of(world.root / "code/Side-Tool") == NOBODYS
     for run in (lambda: command(capsys), lambda: stop(capsys)):
         opened = opened_in(world, run)
@@ -933,3 +946,98 @@ def test_the_command_leaves_the_vault_as_it_is(new_world, monkeypatch, capsys):
     _at(world, monkeypatch)
     command(capsys, "01-Projects/Acme", "05-Self/Diary.md")
     assert {path: path.stat().st_mtime_ns for path in world.vault.rglob("*")} == before
+
+
+# --- client terms ---------------------------------------------------------------------------
+
+NOTE = "01-Projects/Acme/Plan.md"
+HUNDRED_WORDS = " ".join(_made_up() for _ in range(99)) + f" {OTHERS_CLIENT}.\n"
+NAMED = f"error {NOTE}: L17 line 1 holds a client term"
+
+
+def l17(lines: str | list[str]) -> list[str]:
+    return [line for line in (lines.splitlines() if isinstance(lines, str) else lines) if ": L17 " in line]
+
+
+def test_a_term_is_learnt_by_no_other_account(new_world, monkeypatch, capsys):
+    """Whatever another account's file holds, or whether it has one."""
+    said = []
+    for n, theirs in enumerate([f"{OTHERS_CLIENT}\n", f"{CLIENT}\n", "nobody\n", b"\xff", None]):
+        home = {} if theirs is None else {f".claude-tundra/{TERMS_FILE}": theirs}
+        world = new_world(f"box-{n}", SEEN | {NOTE: "x\n"}, WITH_TUNDRA, home=home)
+        _at(world, monkeypatch)
+        told = [stop(capsys)]
+        os.utime(_write(world.vault / NOTE, HUNDRED_WORDS), (1_790_000_060, 1_790_000_060))
+        told += [stop(capsys), command(capsys), kept_at_stop(world)]
+        state = json.loads((world.vault / ".erudition/lint-acme.json").read_text(encoding="utf-8"))
+        said.append([*told, {key: value for key, value in state.items() if key != "terms"}])
+        assert l17(told[2][1]) == l17(told[3]) == ["error 01-Projects/Shared/part/notes.md: L17 line 1 holds a client term"]
+        _at(world, monkeypatch, account=None)
+        assert (NAMED in command(capsys)[1]) == (n == 0)
+    assert all(each == said[0] for each in said)
+
+
+def test_the_personal_stop_agrees_with_its_command_and_names_no_account(new_world, monkeypatch, capsys):
+    world = new_world("box", SEEN | {NOTE: "x\n"}, WITH_TUNDRA, home={f".claude-tundra/{TERMS_FILE}": f"{OTHERS_CLIENT}\n"})
+    _at(world, monkeypatch, account=None)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text="{}") == 0
+    os.utime(_write(world.vault / NOTE, HUNDRED_WORDS), (1_790_000_060, 1_790_000_060))
+    capsys.readouterr()
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text="{}") == 0
+    message = json.loads(capsys.readouterr().out)["systemMessage"]
+    assert l17(message) == [NAMED]
+    state = (world.vault / ".erudition/lint.json").read_text(encoding="utf-8")
+    kept = [str(lint.Finding(**finding)) for finding in json.loads(state)["findings"]]
+    assert kept == command(capsys)[1].splitlines()[: len(kept)] and len(l17(kept)) == 2
+    for text in (message, state):
+        assert not [word for word in (CLIENT, OTHERS_CLIENT, "tundra", TERMS_FILE) if word in text.replace("touched_by names", "")]
+
+
+NONE_HERE = "client terms: none on this machine"
+UNREADABLE = f"client terms: {TERMS_FILE} isn't UTF-8 text, so it isn't used"
+ONLY_SHARED = MANIFEST.replace('  {{ zone = "professional/acme", allow = ["read", "write", "log"] }},\n', "")
+
+
+@pytest.mark.parametrize("content, manifest, code, said", [
+    (None, TWIN, 0, [NONE_HERE]), ("\n \n", TWIN, 0, [NONE_HERE]), ("nobody\n", TWIN, 0, []), (None, ONLY_SHARED, 0, []), (b"\xff", TWIN, 1, [UNREADABLE])])
+def test_the_summary_says_when_no_client_term_is_known(new_world, monkeypatch, capsys, content, manifest, code, said):
+    """The personal account's own run says whose file it is about."""
+    world = new_world("box", {NOTE: "x\n"} if manifest == TWIN else {"Templates/a.md": "x\n"}, manifest)
+    terms = world.home / f".claude-acme/{TERMS_FILE}"
+    terms.unlink() if content is None else _write(terms, content)
+    summary = "\n".join(["as acme: 1 note", *said, ""])
+    _at(world, monkeypatch)
+    own = command(capsys, *(NOTE, "Templates")[manifest != TWIN :][:1])
+    assert own[0] == code and own[1].endswith(f"{summary}0 errors, 0 warnings\n")
+    _at(world, monkeypatch, account=None)
+    assert command(capsys, "--scope", "acme", *(NOTE, "Templates")[manifest != TWIN :][:1]) == own
+    whole = command(capsys)[1].splitlines()
+    assert [line for line in whole if "client terms" in line] == [
+        line.replace("machine", "machine for acme").replace(TERMS_FILE, f"{TERMS_FILE} for acme") for line in said]
+
+
+def test_the_personal_run_says_when_it_does_not_know_the_accounts(new_world, monkeypatch, capsys):
+    """What it found with their files before still stands."""
+    world = new_world("box", SEEN, TWIN, home={f".claude/{TERMS_FILE}": "Plan\n"})
+    _at(world, monkeypatch, account=None)
+    free = command(capsys)[1]
+    _spoil(world)
+    code, out, _ = command(capsys)
+    unknown = "client terms: the approved accounts can't be read, so only the personal account's are used"
+    assert code == 1 and unknown in out.splitlines() and unknown not in free
+    assert len(l17(free)) == len(l17(out)) + 1 and l17(out) != []
+
+
+def test_a_held_file_of_terms_loses_an_account_no_finding(new_world, monkeypatch, capsys):
+    world = new_world("box", SEEN, TWIN)
+    _at(world, monkeypatch)
+    stop(capsys)
+    before = kept_at_stop(world)
+    os.utime(_write(world.vault / NOTE, f"{CLIENT}\n"), (1_790_000_060, 1_790_000_060))
+    with monkeypatch.context() as patch:
+        hold(patch, TERMS_FILE)
+        assert stop(capsys) == ("", "") and kept_at_stop(world) == before
+        assert command(capsys)[0] == 1
+    assert l17(stop(capsys)[0]) == [NAMED]
+    assert stop(capsys) == ("", "")

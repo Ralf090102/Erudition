@@ -82,6 +82,7 @@ CLIENT_TERMS = "erudition-client-terms.txt"
 _LARGEST_TERMS = 1_000_000
 _MOST_TERM_LINES = 5
 _FEW_WORDS = 8
+_SHORTEST_ANCHOR = 3
 _HEAD = 1000
 _ASCII = bytes(range(128))
 _SPELLED_OUT = frozenset("\u00df\u0149\u017f\u1e9a\u1e9e\u212a\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06")
@@ -479,45 +480,77 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 
 
 @dataclass(frozen=True)
-class TermFiles:
-    """What was read of a run's `CLIENT_TERMS`. `said` is what the command
-    says of them. Without `is_whole` one couldn't be read, so that nobody
-    knows what it would find."""
+class TermsRead:
+    """What was read of a run's files of client terms. `said` is what the
+    command says of them. Without `is_whole` one couldn't be read, so that
+    nobody knows what it would find."""
 
     texts: tuple[str, ...] = field(default=(), repr=False)
     said: tuple[str, ...] = ()
     is_whole: bool = True
 
+
+@dataclass(frozen=True)
+class TermFile:
+    """An account's `CLIENT_TERMS`: None on a machine without the account.
+    `whose` is how the personal account is told of it, and "" in a run for
+    the account itself. One with a professional zone `has_clients`."""
+
+    path: Path | None
+    whose: str
+    has_clients: bool
+
+
+@dataclass(frozen=True)
+class TermFiles:
+    """Where a run looks for client terms. Without `is_every` the approved
+    accounts couldn't be read, and there may be more files."""
+
+    files: tuple[TermFile, ...] = ()
+    is_every: bool = True
+
     @classmethod
     def of(cls, vault: Path, view: AccountView | None) -> TermFiles:
         """The file of the run's own account alone, or, for the personal one,
-        that of every account whose config folder is on this machine. Only
-        the personal account is told whose file it is about."""
+        that of every account whose config folder is on this machine."""
         from erudition import access
 
         lock = view.table if view else access.load_lock(vault)
         table = lock if isinstance(lock, access.AccessTable) else access.AccessTable()
-        texts: list[str] = []
-        said: list[str] = []
-        is_whole = isinstance(lock, access.AccessTable) or lock.kind == "missing"
-        if not is_whole:
-            said.append("the approved accounts can't be read, so only the personal account's are used")
-        ends = time.monotonic() + _HELD_WITHIN
+        files = []
         for name in [view.account] if view else table.accounts:
-            folder, whose = access.account_config_dir(table, name, host_key()), "" if view else f" for {name}"
-            if view is None and not (folder and os.path.isdir(folder)):
-                continue
+            folder = access.account_config_dir(table, name, host_key())
+            has_clients = any(table.zones[grant.zone].kind == "professional" for grant in table.accounts[name].grants)
+            if view or folder and os.path.isdir(folder):
+                files.append(TermFile(folder and folder / CLIENT_TERMS, "" if view else f" for {name}", has_clients))
+        return cls(tuple(files), isinstance(lock, access.AccessTable) or lock.kind == "missing")
+
+    def stamp(self) -> str:
+        """Another one when a file changed, without a word of whose or what it
+        holds. "" when there is none."""
+        found = []
+        for number, file in enumerate(self.files):
+            with contextlib.suppress(OSError, ValueError):
+                looked = os.lstat(file.path or "")
+                found.append((number, looked.st_size, looked.st_mtime_ns))
+        return _digest(repr(found)) if found else ""
+
+    def read(self) -> TermsRead:
+        """All that are held by another program share one wait."""
+        texts: list[str] = []
+        said = [] if self.is_every else ["the approved accounts can't be read, so only the personal account's are used"]
+        is_whole, ends = self.is_every, time.monotonic() + _HELD_WITHIN
+        for file in self.files:
             try:
-                text = _terms_text(folder / CLIENT_TERMS, ends - time.monotonic()) if folder else ""
+                text = _terms_text(file.path, ends - time.monotonic()) if file.path else ""
             except _NotRead as exc:
-                said.append(f"{CLIENT_TERMS}{whose} {exc}, so it isn't used")
+                said.append(f"{CLIENT_TERMS}{file.whose} {exc}, so it isn't used")
                 is_whole = False
                 continue
             texts.append(text)
-            has_client = any(table.zones[grant.zone].kind == "professional" for grant in table.accounts[name].grants)
-            if has_client and _RUN_RE.search(text) is None:
-                said.append(f"none on this machine{whose}")
-        return cls(tuple(texts), tuple(f"client terms: {line}" for line in said), is_whole)
+            if file.has_clients and _RUN_RE.search(text) is None:
+                said.append(f"none on this machine{file.whose}")
+        return TermsRead(tuple(texts), tuple(f"client terms: {line}" for line in said), is_whole)
 
 
 class _NotRead(Exception):
@@ -580,7 +613,7 @@ class ClientTerms:
             if not forms:
                 self._by_letters.setdefault(_RUN_RE.findall(term)[0], []).append(term)
         self._words = frozenset(self._by_word)
-        self._letters = frozenset("".join(self._by_letters))
+        self._letters = frozenset(char for found in self._by_letters.values() for term in found for char in term if not char.isascii())
         used = {byte for word in self._words for byte in word}
         self._table = bytes(low if (low := ord(chr(byte).lower())) in used else 32 for byte in range(128)) + b" " * 128
         self._patterns: dict[str, re.Pattern[str]] = {}
@@ -675,13 +708,15 @@ def _anchor(term: str, runs: list[str], common: Counter[str]) -> list[bytes]:
     """The word a note is searched for before it is searched for the term: of
     the term's ASCII runs the one fewest terms have, in both its forms when a
     mark follows, which can be one letter with the run's last. Empty for a
-    term that has no such run."""
+    term in other letters that has no such run, or only short ones, which
+    many names share."""
     if len(runs) == 1 and runs[0] == term:
         return [term.encode()]
+    shortest = 1 if term.isascii() else _SHORTEST_ANCHOR
     found: list[tuple[int, int, list[str]]] = []
     for run in _ASCII_RUN_RE.finditer(term):
         is_marked = unicodedata.combining(term[run.end() : run.end() + 1] or " ") != 0
-        if not is_marked or len(run[0]) > 1:
+        if len(run[0]) - is_marked >= shortest:
             found.append((common[run[0]], -len(run[0]), [run[0], run[0][:-1]] if is_marked else [run[0]]))
     return [form.encode() for form in min(found)[2]] if found else []
 
@@ -707,13 +742,13 @@ class Reach:
     `may_read_note` says which of the vault's files the run knows of; None is
     the personal account, which knows them all. `entries` are the folders and
     files that hold what an account may read: a walk goes nowhere else.
-    `read_terms` reads the run's own files of client terms."""
+    `term_files` are the run's own files of client terms."""
 
     projects_root: str | None = None
     may_read_repo: Callable[[Path], bool] = lambda repo: True
     may_read_note: Callable[[str], bool] | None = None
     entries: tuple[str, ...] = ()
-    read_terms: Callable[[], TermFiles] = TermFiles
+    term_files: TermFiles = TermFiles()
 
     @classmethod
     def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
@@ -722,12 +757,9 @@ class Reach:
         without the hints that tell a personal repo from one of nobody's:
         they walk the whole vault, and the account may read neither."""
         root = (vault.manifest.current_host()[1] or {}).get("projects_root")
-
-        def read_terms() -> TermFiles:
-            return TermFiles.of(vault.path, view)
-
+        term_files = TermFiles.of(vault.path, view)
         if view is None:
-            return cls(root, read_terms=read_terms)
+            return cls(root, term_files=term_files)
         from erudition import access, denyrules
 
         @cache
@@ -738,7 +770,7 @@ class Reach:
         def may_read_note(rel: str) -> bool:
             return access.normalise(rel) == rel and view.may(rel, "read")
 
-        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"), read_terms)
+        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"), term_files)
 
     @property
     def is_partial(self) -> bool:
@@ -765,14 +797,19 @@ class Seen:
     interface: Interface
     reach: Reach
     terms: ClientTerms
-    terms_read: TermFiles
+    terms_read: TermsRead
 
     @classmethod
     def of(cls, vault: Path, interface: Interface, reach: Reach) -> Seen:
         if reach.is_partial:
             interface = dataclasses.replace(interface, accounts=None, path=Path(interface.path.name))
-        scan, read = scan_vault(vault, reach), reach.read_terms()
+        scan, read = scan_vault(vault, reach), reach.term_files.read()
         return cls(scan, interface, reach, ClientTerms(read.texts, _project_names(scan, interface)), read)
+
+    @property
+    def unjudged(self) -> tuple[str, ...]:
+        """The rules whose own file couldn't be read."""
+        return () if self.terms_read.is_whole else ("L17",)
 
     def quoted(self, value: Any) -> Any:
         return self.terms.masked(value)
@@ -1197,8 +1234,10 @@ def _is_finding(found: object) -> bool:
 
 
 def write_state(
-    vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None
+    vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None, terms: str = "",
 ) -> None:
+    """`terms` is the `TermFiles.stamp` the findings go with, "" for one that
+    the next Stop is not to take for its own."""
     errors, warnings, _ = counts(findings)
     data = {
         "version": _state_version(state_name),
@@ -1206,6 +1245,7 @@ def write_state(
         "warnings": warnings,
         "findings": [dataclasses.asdict(f) for f in findings],
         "mtimes": mtimes,
+        "terms": terms,
     }
     write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
 
@@ -1223,16 +1263,21 @@ def stop_check(
     its own `.erudition/<state_name>.json`, apart from the vault's; `reach`
     is what the run may look at, the whole vault and no repo without it.
     While a note can't be read, what was found in it still stands, and so
-    does what it may decide of the other files (`_ASK_OTHER_NOTES`). Those
+    does what it may decide of the other files (`_ASK_OTHER_NOTES`), and what
+    a rule found whose own file can't be read (`Seen.unjudged`). The files
     that changed count as changed at the next Stop too, which can judge
-    them; not so after the first run, or that one would tell of old things."""
+    them; not so after the first run, or that one would tell of old things.
+    A file of client terms that changed is a reason to lint and none to tell
+    of a note that didn't."""
 
     def kept(rel: str) -> bool:
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
 
     reach = reach or Reach()
-    previous = read_state(vault, state_name)
-    if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}:
+    previous, stamp = read_state(vault, state_name), reach.term_files.stamp()
+    has_these_terms = (previous or {}).get("terms", "") == stamp
+    if (previous is not None and has_these_terms
+            and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}):
         return None
     seen = Seen.of(vault, interface, reach)
     findings = [f for f in lint_seen(seen) if kept(f.path)]
@@ -1240,23 +1285,26 @@ def stop_check(
     old_mtimes = (previous or {}).get("mtimes", {})
     changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
     before = [Finding(**f) for f in (previous or {}).get("findings", [])]
-    if previous is not None and seen.scan.unread:
-        known = {f.key for f in findings}
-        findings += [f for f in before if f.key not in known and f.path in mtimes
-                     and (f.path in seen.scan.unread or f.rule in _ASK_OTHER_NOTES)]
+    old_keys = {key for f in before for key in f.keys}
+    if not has_these_terms:
+        before = [dataclasses.replace(f, message=seen.quoted(f.message)) for f in before]
+        old_keys.update(key for f in before for key in f.keys)
+    unjudged = (*(_ASK_OTHER_NOTES if seen.scan.unread else ()), *seen.unjudged)
+    if previous is not None and (seen.scan.unread or unjudged):
+        known = {key for f in findings for key in f.keys}
+        findings += [f for f in before if not f.keys <= known and f.path in mtimes
+                     and (f.path in seen.scan.unread or f.rule in unjudged)]
         mtimes.update(dict.fromkeys(changed, 0.0))
-    write_state(vault, findings, mtimes, state_name)
+    write_state(vault, findings, mtimes, state_name, stamp if seen.terms_read.is_whole else "")
     if previous is None:
         return None
-
-    old_keys = {f.key for f in before}
 
     def in_changed(path: str) -> bool:
         if path.endswith("/"):
             return any(rel.startswith(path) for rel in changed)
         return path in changed
 
-    new = [f for f in findings if in_changed(f.path) and f.key not in old_keys]
+    new = [f for f in findings if in_changed(f.path) and not f.keys <= old_keys]
     if not new:
         return None
     lines = [str(f) for f in new[:_MAX_STOP_LINES]]
@@ -1344,14 +1392,15 @@ def _run_whole(args: Namespace) -> int:
 def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = None) -> int:
     """Print what is found in the `wanted` paths, the `summary` and the
     counts; the exit code. A note that couldn't be read may hold an error,
-    so the run ends as with one."""
+    and so may any note when a file of client terms couldn't, so the run
+    ends as with one."""
     unread = [rel for rel in seen.scan.unread if wanted(rel)]
     findings = [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
-    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *([summary] if summary else [])):
+    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *([summary] if summary else []), *seen.terms_read.said):
         print(line)
     errors, warnings, infos = counts(findings)
     print(count_text(errors, warnings, infos))
-    return 1 if errors or unread else 0
+    return 1 if errors or unread or seen.unjudged else 0
 
 
 def _vault_relative(vault: Path, given: str) -> str:

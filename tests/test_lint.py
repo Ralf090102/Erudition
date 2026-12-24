@@ -8,12 +8,14 @@ import sys
 import time
 from pathlib import Path
 
+import pace
 import pytest
 
 from erudition import hooks, lint
 from erudition.interface import load_interface
 from erudition.lint import lint_vault, parse_frontmatter, stop_check
 from erudition.manifest import Manifest
+from erudition.vault import Vault
 
 INTERFACE = """\
 [folders]
@@ -1277,3 +1279,274 @@ def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
     assert _command(vault, capsys) == (1, ["error 02-Areas/note.md: L17 lines 2 and 6 hold a client term", "1 error, 0 warnings"])
     _write(vault, "02-Areas/note.md", "free\n" + f"a {TERM}\n" * 40)
     assert _command(vault, capsys)[1][0] == "error 02-Areas/note.md: L17 lines 2, 3, 4, 5, 6 and more hold a client term"
+
+
+def test_l17_leaves_the_name_of_a_project_folder_alone(vault, capsys):
+    """One right in the projects folder, or one level deeper with a note of its own name."""
+    own, nested, loose = _made_up(), _made_up(), _made_up()
+    _write(vault, f"01-Projects/{own.capitalize()}/plan.md", "x\n")
+    _write(vault, f"01-Projects/Alpha/{nested}/{nested}.md", "x\n")
+    _write(vault, f"01-Projects/Alpha/{loose}/other.md", "x\n")
+    body = f"[[{own}]]\n{nested.upper()}\n{loose}\n{TERM}\n{own} {TERM}\n"
+    assert _l17(vault, capsys, body, f"{own}\n{nested}\n{loose}\n{TERM}\n") == ["lines 3, 4 and 5 hold a client term"]
+
+
+QUOTED = {
+    "01-Projects/Alpha/Alpha.md": """\
+---
+type: project
+status: {term}
+blocked:
+repo: /srv/{term}/app
+touched_by: [{term}, "x {Term}"]
+---
+## {Term} first
+## Why
+[[{Term}]] and ![[{term}.png]]
+## State
+## Objectives
+## Decisions
+## Links
+### Inputs
+- {term}: [[Alpha]]
+- when {term} b, c: [[Alpha#{Term}]], `/{term}/x.md`
+- always: {pad}{term}
+""",
+    "02-Areas/typed/typed.md": "---\ntype: {term}\n---\n",
+    "Daily/2026-12/2026-12-05.md": """\
+---
+type: daily
+date: 2026-12-05
+---
+## Log
+- {term} without a link
+- [[Alpha]] {pad}{term}
+- [[Alpha]] called (manual, {term})
+## Log (pending)
+- [[Alpha]] {term} without an id (manual)
+""",
+    "Memory/mine.md": "---\ntype: {term}\n---\nI like tea.\n",
+}
+"""A term in each text that a rule quotes. With `pad`, `_short` would cut it
+in two."""
+
+
+def _quoted_everywhere(vault, term):
+    for rel, text in QUOTED.items():
+        _write(vault, rel, text.format(term=term, Term=term.capitalize(), pad="x" * 35 + " "))
+
+
+def test_no_finding_quotes_a_term(vault, capsys):
+    """What else the line says stays, so the person finds it."""
+    free, found = _made_up(), []
+    _terms(f"{TERM}\n")
+    for term in (free, TERM):
+        _quoted_everywhere(vault, term)
+        found.append([line for line in _command(vault, capsys)[1][:-1] if ": L17 " not in line])
+    plain, masked = found
+    assert len(plain) == len(masked) and {line for line in plain if free[:4] not in line.lower()} == {line for line in masked if "***" not in line}
+    assert TERM[:4] not in "\n".join(masked).lower()
+    said = {line.split(": ")[1].split()[0] for line in masked if "***" in line}
+    assert said == {"L1", "L2", "L4", "L5", "L7", "L10", "L14", "L15", "L16"}
+    assert "warn 01-Projects/Alpha/Alpha.md: L7 embed [[***.png]] points at no note" in masked
+    assert "warn Daily/2026-12/2026-12-05.md: L4 Log line doesn't start with '- [[': - *** without a link" in masked
+
+
+@pytest.mark.parametrize("term, text, shown", [
+    ("ab", "ab AB x-ab_ab", "*** *** x-***_***"), ("ab cd", "x ab  CD y", "x *** y"), ("stra\u00dfe", "Die STRASSE 1", "Die *** 1"),
+    ("caf\u00e9", "Cafe\u0301s Caf\u00c9 cafe\u0301!", "Cafe\u0301s *** ***!"), ("\u03bd\u03cc\u03c4", "\u039d\u038c\u03a4 x", "*** x"),
+    ("c++", "C++11 cc++ c", "***11 cc++ c"), ("ab", "ab" * 9, "ab" * 9)])
+def test_a_quote_keeps_all_but_the_terms(term, text, shown):
+    terms = lint.ClientTerms([term])
+    assert terms.masked(text) == shown and terms.masked([{text: text}, 7]) == [{shown: shown}, 7]
+
+
+# --- the file itself ---
+
+
+NONE_READ = "client terms: erudition-client-terms.txt for personal {}, so it isn't used"
+
+
+@pytest.mark.parametrize("content, found, said", [
+    ("", [], None), ("\n  \n\t\n", [], None), ("---\n*\n", [], None),
+    ("{term}", ONE_LINE, None), ("  {Term}\t\n", ONE_LINE, None), ("\ufeff{term}\n", ONE_LINE, None),
+    ("nobody\r\n{term}\r\n\r\n", ONE_LINE, None), ("nobody\r{term}\r", ONE_LINE, None),
+    (".*\n(\n[a-\n\\\n{term}+\n", [], None), ("e\n", ONE_LINE, None),
+    (b"\xff\xfe{\x00", [], "isn't UTF-8 text"), ("{term}\n".encode("utf-16-le"), [], "isn't UTF-8 text"),
+    ("{term}\nM\u00fcller\n".encode("latin-1"), [], "isn't UTF-8 text"), ("{term}\n" + "nobody\n" * 150_000, [], "is larger than 1 MB")],
+    ids=["empty", "blank", "signs", "no line end", "spaces", "byte order mark", "crlf", "cr", "signs of a pattern", "one letter",
+         "utf-16 mark", "utf-16", "latin-1", "too large"])
+def test_what_an_odd_file_of_terms_does(vault, capsys, content, found, said):
+    terms = content if isinstance(content, bytes) else content.replace("{term}", TERM).replace("{Term}", TERM.capitalize())
+    if isinstance(terms, bytes):
+        terms = terms.replace(b"{term}", TERM.encode()).replace("{term}".encode("utf-16-le"), TERM.encode("utf-16-le"))
+    _terms(terms)
+    _write(vault, "02-Areas/note.md", f"a word, e.g. {TERM} here\n")
+    code, lines = _command(vault, capsys)
+    assert [line.partition(": L17 ")[2] for line in lines if ": L17 " in line] == found
+    assert [line for line in lines if "client terms" in line] == ([NONE_READ.format(said)] if said else [])
+    assert code == (1 if found or said else 0) and TERM not in "\n".join(lines)
+
+
+def test_a_term_as_long_as_a_page_is_found_across_lines(vault, capsys):
+    words = [_made_up() for _ in range(500)]
+    term = " ".join(words)
+    assert len(term) == 4999
+    assert _l17(vault, capsys, "x\n" + "\n".join(words) + "\n", term) == ["line 2 holds a client term"]
+    assert _l17(vault, capsys, "x\n" + "\n".join(words[1:]) + "\n", term) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link to a file needs admin rights on Windows")
+@pytest.mark.parametrize("make", [os.symlink, os.link, lambda target, path: path.mkdir(), lambda target, path: os.mkfifo(path)],
+                         ids=["link", "second name", "folder", "pipe"])
+def test_a_file_of_terms_that_is_another_file_is_not_read(vault, capsys, make):
+    """An account could have its lint tell what a hidden note says."""
+    path = _terms("")
+    path.unlink()
+    make(_write(vault, "05-Self/mine.md", f"{TERM}\n"), path)
+    assert _command(vault, capsys) == (1, [NONE_READ.format("is a link or no file"), "0 errors, 0 warnings"])
+
+
+# --- at a Stop ---
+
+
+def _stop_told(vault):
+    """What the personal account's Stop says, without its first line."""
+    declared = Vault(vault)
+    return (stop_check(vault, declared.interface, reach=lint.Reach.of(declared)) or "").splitlines()[1:]
+
+
+def test_a_stop_tells_of_each_line_with_a_term_once(vault, monkeypatch):
+    _terms(f"{TERM}\n")
+    note = _write(vault, "02-Areas/note.md", f"we met {TERM}\n")
+    steps = [
+        (f"we met {TERM}\nmore\n", []), (f"we met {TERM}\nmore\nand {TERM}\n", ["lines 1 and 3 hold"]),
+        (f"\n\nand {TERM}\nwe met {TERM}\n", []), (f"we met {TERM.upper()}\n", []), ("free\n", []), (f"we met {TERM}\n", ["line 1 holds"])]
+    assert _stop_told(vault) == []
+    for n, (text, told) in enumerate(steps):
+        note.write_text(text, encoding="utf-8")
+        os.utime(note, (2_000_000_000 + n, 2_000_000_000 + n))
+        assert _stop_told(vault) == [f"error 02-Areas/note.md: L17 {line} a client term" for line in told], n
+        assert TERM not in (vault / ".erudition/lint.json").read_text(encoding="utf-8").lower()
+
+
+@pytest.mark.parametrize("broken", ["held", "not text"])
+def test_a_file_of_terms_that_cant_be_read_loses_no_finding_and_tells_none_twice(vault, monkeypatch, broken):
+    _terms(f"{TERM}\n")
+    old, new = _write(vault, "02-Areas/old.md", f"{TERM}\n"), _write(vault, "02-Areas/new.md", "x\n")
+    assert _stop_told(vault) == []
+    with monkeypatch.context() as patch:
+        if broken == "held":
+            hold(patch, TERMS_FILE)
+        else:
+            _terms(b"\xff")
+        for n, note in enumerate((old, new)):
+            note.write_text(f"{TERM}\nmore\n", encoding="utf-8")
+            os.utime(note, (2_000_000_000 + n, 2_000_000_000 + n))
+            assert _stop_told(vault) == []
+        state = lint.read_state(vault)
+        assert state is not None and [finding["path"] for finding in state["findings"]] == ["02-Areas/old.md"]
+    _terms(f"{TERM}\n")
+    assert _stop_told(vault) == ["error 02-Areas/new.md: L17 line 1 holds a client term"]
+    assert _stop_told(vault) == []
+
+
+def test_a_term_that_is_new_in_the_file_is_in_no_state_after_it(vault):
+    """What the last Stop quoted before the word was a term isn't kept or told
+    again. The Daily is unchanged and was judged at the Stop between."""
+    _quoted_everywhere(vault, TERM)
+    assert _stop_told(vault) == []
+    state = vault / ".erudition/lint.json"
+    assert TERM in state.read_text(encoding="utf-8")
+    _terms(f"{TERM}\n")
+    with pytest.MonkeyPatch.context() as patch:
+        hold(patch, "Alpha.md", "typed.md")
+        _write(vault, "02-Areas/other.md", "x\n")
+        assert _stop_told(vault) == [] and TERM not in state.read_text(encoding="utf-8").lower()
+    for rel in QUOTED:
+        os.utime(vault / rel, (2_000_000_000, 2_000_000_000))
+    assert _stop_told(vault) == [f"error {rel}: L17 {said}" for rel, said in (
+        ("01-Projects/Alpha/Alpha.md", "lines 3, 5, 6, 8, 10 and more hold a client term"), ("02-Areas/typed/typed.md", "line 2 holds a client term"))]
+
+
+def test_a_term_that_is_added_is_in_the_next_stops_state_though_no_note_changed(vault, capsys):
+    """Health and the command say the same; a Stop speaks of changed files alone."""
+    _write(vault, "02-Areas/note.md", f"{TERM}\n")
+    assert _stop_told(vault) == []
+    for content, errors in ((f"{TERM}\n", 1), ("nobody\n", 0)):
+        _terms(content)
+        assert _stop_told(vault) == []
+        state = lint.read_state(vault)
+        assert state is not None and state["errors"] == errors == _command(vault, capsys)[0]
+
+
+# --- the search ---
+
+
+LETTERS = ["s", "S", "\u00df", "\u1e9e", "\u017f", "k", "\u212a", "f", "i", "\ufb01", "n", "\u0149", "\u02bc", "a", "\u1e9a", "\u02be", "e", "\u00e9",
+           "e\u0301", "\u0301", "\u0323", "\u0130", "\u0391", "\u03b1", "\u03ac", "\u0903", "\ubd81", "7", " ", " ", "\n", "\t", "\u00a0", "-", "_", "+", ".", "(", "\\"]
+"""What is one letter to a reader and another to a machine, and what ends a word."""
+
+
+def _by_hand(text, term):
+    """Each place of a term in a text, by reading it letter for letter."""
+    import unicodedata
+
+    from erudition.manifest import folded
+
+    def is_letter(char):
+        return char.isalnum() or unicodedata.category(char).startswith("M")
+
+    text, places = folded(text), []
+    for start in range(len(text)):
+        at = start
+        for part in folded(term).split():
+            blank = len(text[at:]) - len(text[at:].lstrip())
+            if (at > start) != (blank > 0) or not text.startswith(part, at + blank):
+                break
+            at += blank + len(part)
+        else:
+            if not (start and is_letter(text[start - 1]) and is_letter(text[start]) or at < len(text) and is_letter(text[at - 1]) and is_letter(text[at])):
+                places.append(start)
+    return text, places
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_search_finds_what_a_reader_finds(seed):
+    """Ten terms or more are searched another way than a few."""
+    rng, hits = random.Random(seed), 0
+    for _ in range(1500):
+        term = "".join(rng.choices(LETTERS, k=rng.randint(1, 4)))
+        text = "".join(rng.choices(LETTERS, k=rng.randint(0, 14)))
+        if rng.random() < 0.6:
+            text = f"{text[:5]}{rng.choice([term, term.upper(), term.swapcase()])}{text[5:]}"
+        others = [f"{n}q" for n in range(rng.choice([0, 20]))]
+        whole, places = _by_hand(text, term) if any(char.isalnum() for char in term) and term.strip() else ("", [])
+        terms = lint.ClientTerms(["\n".join([" ".join(term.split()), *others])])
+        lines = {whole.count("\n", 0, start) + 1 for start in places}
+        if len(lines) <= 5 and "\n" not in term:
+            assert {*terms.lines(text)[0]} == lines, (term, text)
+            assert _by_hand(terms.masked(text), term)[1] == [] or not places, (term, text)
+            hits += bool(lines)
+    assert hits > 150
+
+
+MANY = {
+    "5,000 names": lambda: "\n".join(_made_up() for _ in range(5000)),
+    "5,000 names of three words, two of them in every note": lambda: "\n".join(f"the note {_made_up()}" for _ in range(5000)),
+    "5,000 names in Greek letters": lambda: "\n".join(_made_up("\u03b2\u03b3\u03b4\u03b8\u03ba\u03bb") for _ in range(5000)),
+    "a term of 5,000 letters": lambda: _made_up(length=5000),
+    "a term of 5,000 letters in words": lambda: "the note " * 555 + "end",
+    "one letter": lambda: "a",
+}
+
+
+@pytest.mark.parametrize("terms", MANY)
+def test_no_file_of_terms_makes_a_run_much_longer(terms):
+    """Held against the reading of the same notes, which is most of a run. By
+    itself a run of 2,000 notes takes less than a tenth longer for each."""
+    text = "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up()} and a {_made_up()}, `x{n}`" for n in range(60))
+    notes = [f"{text}\n{n}\n" for n in range(100)]
+    client_terms = lint.ClientTerms([MANY[terms]()])
+    searched = pace.seconds(lambda: [client_terms.lines(note) for note in notes])
+    assert searched < pace.seconds(lambda: [lint.parse_note("a.md", note, 1) for note in notes]) / 2
