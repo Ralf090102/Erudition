@@ -1303,7 +1303,7 @@ class Taken(NamedTuple):
 
 class Commit(NamedTuple):
     """A `git commit` of a command: the repo's top folder, what it takes from the working tree, and whether it holds what is
-    staged beside that."""
+    staged beside that. A folder that the command itself makes a repo holds no `.git` yet."""
 
     top: Path
     taken: tuple[Taken, ...]
@@ -1311,23 +1311,29 @@ class Commit(NamedTuple):
 
 
 def commits(command: str, cwd: str | None, reader: ModuleType) -> Iterator[Commit | None]:
-    """Each commit that `command` makes, with what the command itself adds before it; None for one whose repo can't be told."""
+    """Each commit that `command` makes, with what the command itself adds before it; None for one whose repo can't be told or
+    isn't there yet."""
     elsewhere = any(_GIT_ENV.match(word) and "=" in word for c in reader.commands(command) for word in c.words)
     added: list[tuple[Path, Taken]] = []
+    made: set[Path] = set()
     for call in (call for whole in reader.scripts(command) for call in _calls_of(whole, None, (_slashed(cwd or LIVE),))):
         words = [word.replace(LIVE, "$") for word in call.args]
         for at in (i for i, word in enumerate(words) if _program(word) == "git"):
             for stand in call.stands:
                 git = read_git(words[at + 1 :], Path(stand))
-                if git.sub is None or git.sub in _TAKES_NOTHING:
+                if git.sub is None or git.sub in _TAKES_NOTHING - {"init"}:
                     continue
                 if elsewhere or git.repo is None or LIVE in git.repo.as_posix():
                     yield from [None] * (git.sub == "commit")
                     continue
                 folder = Path(_on_disk(os.path.realpath, git.repo.as_posix()))
-                if (top := _top(folder)) is None:
+                if git.sub == "init":
+                    _, words = _git_options(git.rest, "b", "", ("--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"))
+                    made.add(Path(_on_disk(os.path.realpath, _slashed(os.path.join(folder, *words[:1])))))
                     continue
-                if git.sub == "commit":
+                if (top := _top(folder, made)) is None or not _on_disk(os.path.isdir, top.as_posix()):
+                    yield from [None] * (git.sub == "commit")
+                elif git.sub == "commit":
                     yield _commit(git.rest, folder, top, tuple(taken for place, taken in added if place == top))
                 elif "xargs" in words[:at] or git.sub not in ("add", "stage"):
                     added.append((top, Taken()))
@@ -1335,9 +1341,9 @@ def commits(command: str, cwd: str | None, reader: ModuleType) -> Iterator[Commi
                     added.append((top, taken))
 
 
-def _top(folder: Path) -> Path | None:
-    """The top folder of the repo that `folder` is in."""
-    return next((place for place in (folder, *folder.parents) if _on_disk(os.path.lexists, (place / ".git").as_posix())), None)
+def _top(folder: Path, made: set[Path]) -> Path | None:
+    """The top folder of the repo that `folder` is in; those of `made` are to be one."""
+    return next((place for place in (folder, *folder.parents) if place in made or _on_disk(os.path.lexists, (place / ".git").as_posix())), None)
 
 
 def _added(rest: list[str], folder: Path) -> Taken | None:

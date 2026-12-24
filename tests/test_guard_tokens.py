@@ -194,7 +194,7 @@ def test_a_key_to_sign_with_is_no_list_of_options(judged, repo):
 def test_a_commit_in_a_repo_that_cant_be_told_is_said(judged, repo, command):
     _changes(repo, "kept.txt", f"key = '{GITHUB}'")
     command = command.replace("<repo>", repo.as_posix())
-    said = "erudition hook git-guard: the commit isn't searched for tokens (can't tell in which repo it is)"
+    said = "erudition hook git-guard: the commit isn't searched for tokens (can't tell what goes into it)"
     code, err, out = judged(command, repo, "personal")
     assert (code, err.strip(), json.loads(out)) == (0, said, {"systemMessage": said})
     assert "can't tell which repo" in judged(command, repo)[1]
@@ -204,7 +204,7 @@ def test_a_commit_in_a_repo_that_cant_be_told_is_said(judged, repo, command):
 def test_of_two_commits_the_one_that_cant_be_searched_is_said_beside_the_others_token(judged, repo):
     _changes(repo, "kept.txt", f"key = '{GITHUB}'")
     code, err, _ = judged('git commit -am x; cd "$X" && git commit -am y', repo, "personal")
-    assert code == 2 and "kept.txt:2 (github-token)" in err and "(one commit isn't searched for tokens (can't tell in which repo it is))" in err, err
+    assert code == 2 and "kept.txt:2 (github-token)" in err and "(one commit isn't searched for tokens (can't tell what goes into it))" in err, err
 
 
 def test_a_message_may_name_a_variable_of_git(judged, repo):
@@ -286,6 +286,61 @@ def test_a_first_commit_and_a_linked_worktree_are_searched(judged, repo, tmp_pat
     _git(repo, "worktree", "add", "-q", "-b", "beside", str(repo / "beside"))
     _changes(repo / "beside", "b.txt", GITHUB)
     assert "b.txt:2" in judged("git add -A && git commit -m x", repo / "beside")[1]
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """A folder of files that is no repo yet, with a token in `.env`, one in what `.gitignore` leaves out and one in `old/`."""
+    for name in (".env", "logs/today.log", "old/kept.txt"):
+        _changes(tmp_path, name, GITHUB)
+    for name, text in ((".gitignore", "logs/\n"), ("README.md", "# New\n"), ("sub/plain.txt", "one\n")):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("command, found", [
+    ("git init && git add -A && git commit -m first", {".env", "old/kept.txt"}),
+    ("git init -q -b main; git add .; git commit -qm first", {".env", "old/kept.txt"}),
+    ("git init . && git add .env README.md && git commit -m first", {".env"}),
+    ("git init && git add -A ':!.env' && git commit -m first", {"old/kept.txt"}),
+    ("git init && git add 'old/*.txt' && git commit -m first", {"old/kept.txt"}),
+    ("git init && git add -f logs/today.log && git commit -m first", {"logs/today.log"}),
+    ("git init --initial-branch main old && cd old && git add -A && git commit -m first", {"kept.txt"}),
+    ("cd old && git init && git -C . add kept.txt && git commit -m first", {"kept.txt"}),
+    ("git init && git add README.md sub && git commit -m first", set()),
+    ("git init && git add -A sub && git commit -am first", set()),
+    ("git init && git commit --allow-empty -m first", set()),
+])
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_the_first_commit_of_a_folder_that_the_command_makes_a_repo_is_searched(judged, folder, command, found, tool):
+    code, err, out = judged(command, folder, "personal", tool)
+    named = {name for name in (".env", "logs/today.log", "old/kept.txt", "kept.txt") if f" {name}:2 (" in err}
+    assert (code, out, named) == (2 if found else 0, "", found), err
+    assert found or not err, err
+    assert not (folder / ".git").exists() and not (folder / "old/.git").exists()
+
+
+def test_a_new_repo_inside_another_is_its_own(judged, repo):
+    _changes(repo, "sub/new.txt", GITHUB)
+    assert " sub/new.txt:2 (github-token)" in judged("git add -A && git commit -m x", repo)[1]
+    assert " new.txt:2 (github-token)" in judged("git init sub && cd sub && git add -A && git commit -m x", repo, "personal")[1]
+
+
+@pytest.mark.parametrize("command", ["git add -A && git commit -m x", "git init new && git -C new add -A && git -C new commit -m x"])
+def test_a_commit_where_nothing_can_be_read_yet_is_said(judged, folder, command):
+    """In a folder that is no repo, or that the command makes."""
+    said = "erudition hook git-guard: the commit isn't searched for tokens (can't tell what goes into it)"
+    assert judged(command, folder, "personal") == (0, f"{said}\n", json.dumps({"systemMessage": said}) + "\n")
+
+
+def test_a_git_that_gives_no_answer_doesnt_pass_for_a_commit_without_a_token(judged, repo):
+    _changes(repo, "kept.txt", GITHUB)
+    (repo / ".git/HEAD").write_text("ref: refs/heads/gone\n", encoding="utf-8")
+    assert "kept.txt:2 (github-token)" in judged("git commit -am x", repo)[1], "a branch without a commit is no failure"
+    (repo / ".git/index").write_bytes(b"no index")
+    code, err, _ = judged("git commit -am x", repo)
+    assert code == 0 and err == "erudition hook git-guard: the commit isn't searched for tokens (OSError)\n", err
 
 
 def test_two_repos_of_one_command_are_told_apart(judged, repo):

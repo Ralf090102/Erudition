@@ -170,7 +170,11 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str, account: str | None = No
             err(f"BLOCKED: {subcommand} doesn't work ({type(exc).__name__}), so {account} can't run commands: ask the user to "
                 "reinstall erudition (`uv tool install --force erudition-mcp`).")
             return 2
-        err(f"erudition hook {subcommand} failed (allowing): {exc}")
+        said = f"erudition hook {subcommand} failed (allowing): {exc}"
+        err(said)
+        if subcommand == "git-guard":
+            # platform: Claude Code shows the person this one alone, and no stderr of a hook that allows
+            print(json.dumps({"systemMessage": said}))
         return 0
     if message:
         err(message)

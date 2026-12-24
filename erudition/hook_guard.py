@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import copy_context
 from functools import partial
 from itertools import chain
@@ -35,7 +35,7 @@ from erudition.manifest import host_key
 from erudition.vault import Vault
 
 if TYPE_CHECKING:
-    from erudition.guard import Answers, Commit
+    from erudition.guard import Answers, Commit, Taken
 
 SECONDS = 0.6
 """Of processor time and of waiting for answers, so a busy machine refuses nothing."""
@@ -292,7 +292,7 @@ def _searched(command: str, cwd: str | None, reader: ModuleType) -> Verdict:
         if (read := read + len(line) + 1) >= MOST_READ:
             break
     more = "only the first 2 MB of the commit were searched for tokens" if read >= MOST_READ else (
-        f"{'the' if len(commits) == 1 else 'one'} commit isn't searched for tokens (can't tell in which repo it is)" if None in commits else "")
+        f"{'the' if len(commits) == 1 else 'one'} commit isn't searched for tokens (can't tell what goes into it)" if None in commits else "")
     if not found:
         return guard.ALLOW, more and f"erudition hook git-guard: {more}"
     return guard.BLOCK, (f"BLOCKED: the commit would add what looks like a token: {', '.join(dict.fromkeys(found[:5]))}"
@@ -304,6 +304,9 @@ def _adds(commit: Commit) -> Iterator[tuple[str, int, str]]:
     """Each line that a commit would add, with its file and its number there; of a merge, those that neither side has."""
     from erudition import guard
 
+    if not os.path.lexists(commit.top / ".git"):
+        yield from _lines_of(commit.top, (guard.asked(_listed_without_a_repo, commit.top, taken) for taken in dict.fromkeys(commit.taken)))
+        return
     is_all = any(not taken.paths for taken in commit.taken)
     paths = () if is_all else tuple(path for taken in commit.taken for path in taken.paths)
     parts: list[tuple[str, ...]] = [("--", *paths)] if commit.taken else []
@@ -315,15 +318,38 @@ def _adds(commit: Commit) -> Iterator[tuple[str, int, str]]:
         if said is None and paths:
             yield from _adds(commit._replace(taken=(guard.Taken(),)))
             return
-        ours = _added_lines(said or "")
+        ours = _added_lines(_told(said))
         if _is_a_merge(commit.top):
-            new_to_both = {line[:2] for line in _added_lines(_diff(commit.top, "MERGE_HEAD", *part) or "")}
+            new_to_both = {line[:2] for line in _added_lines(_told(_diff(commit.top, "MERGE_HEAD", *part)))}
             ours = (line for line in ours if line[:2] in new_to_both)
         yield from ours
-    for taken in dict.fromkeys(commit.taken):
-        listed = "" if taken.new is None else guard.asked(_git, commit.top, "ls-files", "-z", "--others", *taken.new, "--", *taken.paths)
-        for name in filter(None, listed.split("\0")):
-            yield from ((name, number, line) for number, line in enumerate(_text_of(commit.top / name).split("\n"), 1))
+    yield from _lines_of(commit.top, (guard.asked(_git, commit.top, "ls-files", "-z", "--others", *taken.new, "--", *taken.paths)
+                                      for taken in dict.fromkeys(commit.taken) if taken.new is not None))
+
+
+def _lines_of(top: Path, lists: Iterable[str]) -> Iterator[tuple[str, int, str]]:
+    """Each line of the files that these lists of git's name."""
+    for name in (name for listed in lists for name in listed.split("\0") if name):
+        yield from ((name, number, line) for number, line in enumerate(_text_of(top / name).split("\n"), 1))
+
+
+def _listed_without_a_repo(top: Path, taken: Taken) -> str:
+    """The files that `git add` takes in a folder which the command makes a repo before it, as `ls-files` lists them."""
+    from erudition import guard
+
+    if taken.new is None:
+        return ""
+    ways = [(guard._NOT if path.startswith(guard._NOT) else "", path.removeprefix(guard._NOT)) for path in taken.paths]
+    done = git_utils.run_git(top, *_QUIET, "grep", "--no-index", "--files-with-matches", "-z", *(taken.new or ("--no-exclude-standard",)), "-e", "",
+                             "--", *(mark + os.path.relpath(path, top) for mark, path in ways))
+    # platform: `git grep` ends with 1 when it finds nothing
+    return "" if done.returncode == 1 else _said(done)
+
+
+def _told(answer: str | None) -> str:
+    if answer is None:
+        raise OSError("git doesn't say what is new")
+    return answer
 
 
 def _text_of(file: Path) -> str:

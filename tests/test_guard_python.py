@@ -109,19 +109,20 @@ def test_a_guard_that_cant_load_refuses_a_work_account(tmp_path, module, damage)
     shutil.copytree(package, tmp_path / "erudition", ignore=shutil.ignore_patterns("__pycache__", "ui_static"))
     (tmp_path / "erudition" / f"{module}.py").write_text(damage, encoding="utf-8")
 
-    def ends_with(command: str, *options: str) -> tuple[int, str]:
+    def ends_with(command: str, *options: str) -> tuple[int, str, str]:
         call = f"import sys; from erudition import hooks; sys.exit(hooks.run_hook_cli({['hook', 'git-guard', *options]!r}))"
         done = subprocess.run([sys.executable, "-c", call], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}),
                               cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
         assert "Traceback" not in done.stderr, done.stderr
-        return done.returncode, done.stderr
+        return done.returncode, done.stderr, done.stdout
 
     for options in (("--scope", "tundra"), ("--scope=tundra",)):
-        code, err = ends_with("ls", *options)
-        assert code == 2 and err.startswith("BLOCKED: ") and "reinstall" in err, err
+        code, err, out = ends_with("ls", *options)
+        assert (code, out) == (2, "") and err.startswith("BLOCKED: ") and "reinstall" in err, err
     for options in ((), ("--scope", "personal")):
-        code, err = ends_with("ls", *options)
+        code, err, out = ends_with("ls", *options)
         assert code == 0 and "git-guard failed (allowing)" in err, err
+        assert json.loads(out) == {"systemMessage": err.strip()}, "what the person sees"
 
 
 def test_only_the_guards_own_failure_refuses(judged, monkeypatch, capsys):
