@@ -209,6 +209,7 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
     assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
         "Bash": ["erudition hook git-guard --scope tundra"],
+        "PowerShell": ["erudition hook git-guard --scope tundra"],
         "mcp__.*__(pull_request_merge|merge_pull_request)": ["erudition hook git-guard --scope tundra"],
         "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tundra"],
     }
@@ -266,7 +267,7 @@ def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsy
     assert code == 0, out
     assert _settings(setup)["hooks"]["Notification"] == "x"
     assert [g.get("matcher") for g in _settings(setup)["hooks"]["PreToolUse"]] == [
-        "Bash", "mcp__.*__(pull_request_merge|merge_pull_request)", "Edit|Write|NotebookEdit"]
+        "Bash", "PowerShell", "mcp__.*__(pull_request_merge|merge_pull_request)", "Edit|Write|NotebookEdit"]
     commands = [h["command"] for g in _settings(setup)["hooks"]["SessionStart"] for h in g["hooks"]]
     assert "erudition hook session-start" not in commands
     assert "echo hi" in commands and "erudition hook session-start --scope tundra" in commands
@@ -313,6 +314,22 @@ def test_second_scope_run_changes_nothing(setup, capsys):
         "↷ vault", "↷ scope", "↷ prerequisites", "↷ CLAUDE.md", "↷ skills", "↷ settings", "↷ deny", "↷ mcp"]
     _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
     assert "↷ deny: rules match the approved lock\n" in out
+
+
+def test_settings_of_an_older_version_get_the_guard_on_powershell_once(setup, capsys):
+    _run(setup, capsys, "--scope", "tundra")
+    settings = _settings(setup)
+    whole = settings["hooks"]["PreToolUse"]
+    settings["hooks"]["PreToolUse"] = [group for group in whole if group["matcher"] != "PowerShell"]
+    assert len(settings["hooks"]["PreToolUse"]) == len(whole) - 1
+    (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    assert "✅ hooks:" not in _doctor(setup, capsys, "--scope", "tundra")[1]
+
+    for _ in range(2):
+        _run(setup, capsys, "--scope", "tundra")
+        groups = _settings(setup)["hooks"]["PreToolUse"]
+        assert sorted(group["matcher"] for group in groups) == sorted(group["matcher"] for group in whole)
+    assert "✅ hooks:" in _doctor(setup, capsys, "--scope", "tundra")[1]
 
 
 def test_changed_template_backs_up_and_replaces_claude_md(setup, capsys):

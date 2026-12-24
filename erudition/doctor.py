@@ -60,6 +60,7 @@ CHECK_IDS: dict[str, str] = {
     "notes": "notes",
     "hooks": "hooks",
     "merge_guard": "merge guard",
+    "powershell_guard": "PowerShell guard",
     "deny": "deny",
     "reach": "reach",
     "vault_hooks": "vault hooks",
@@ -373,20 +374,20 @@ def check_repo_hooks(r: Report, wanted: bool) -> None:
         r.warn("hooks", f"{path} has the repo hooks, and the manifest turns them off ({BOOTSTRAP} removes them)")
 
 
-def check_merge_guard(r: Report) -> None:
-    """Whether git-guard checks the MCP merge tools for the personal
-    account: a warning when it doesn't, and as it should be no line."""
+def check_merge_guard(r: Report, step: str = "merge_guard") -> None:
+    """Whether the personal account has the git-guard of this step of
+    bootstrap: a warning when it doesn't, and as it should be no line."""
     path = r.home / ".claude" / "settings.json"
     try:
         settings = bootstrap.current_settings(path)
         if not isinstance(settings, dict):
             raise bootstrap.SettingsError(f"{path} isn't a JSON object", "fix it by hand")
-        in_place = bootstrap.with_merge_guard(settings) == settings
+        in_place = bootstrap.with_merge_guard(settings, step) == settings
     except bootstrap.SettingsError as exc:
-        r.warn("merge_guard", f"{exc.reason} ({exc.fix})")
+        r.warn(step, f"{exc.reason} ({exc.fix})")
         return
     if not in_place:
-        r.warn("merge_guard", f"{path} lacks git-guard on the MCP merge tools ({BOOTSTRAP} adds it)")
+        r.warn(step, f"{path} lacks git-guard on {bootstrap.MERGE_GUARDS[step][1]} ({BOOTSTRAP} adds it)")
 
 
 def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
@@ -826,7 +827,8 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
     _if_set(r, "settings", setup.settings_fragment, check_settings, vault, manifest.current_host()[1] or {})
     check_repo_hooks(r, setup.repo_hooks)
-    check_merge_guard(r)
+    for step in bootstrap.MERGE_GUARDS:
+        check_merge_guard(r, step)
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 
