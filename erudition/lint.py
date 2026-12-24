@@ -245,7 +245,7 @@ def parse_note(rel: str, text: str, size: int) -> Note:
     note = Note(rel=rel, text=text, size=size, frontmatter=frontmatter)
     in_fence = None
     for index, line in enumerate(text.split("\n")):
-        fence = _FENCE_RE.match(line)
+        fence = _FENCE_RE.match(line) if "```" in line or "~~~" in line else None
         if fence and in_fence in (None, fence[1]):
             in_fence = None if in_fence else fence[1]
             continue
@@ -253,12 +253,13 @@ def parse_note(rel: str, text: str, size: int) -> Note:
             continue
         prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line) if "`" in line else line
         note.prose.append((index, prose))
-        heading = _HEADING_LINE_RE.match(prose) if index >= body_start else None
+        heading = _HEADING_LINE_RE.match(prose) if prose.startswith("#") and index >= body_start else None
         if heading:
             note.headings.append((index, len(heading[1]), heading[2].rstrip().rstrip("#").rstrip()))
         if "[[" in prose:
             note.links += [(bang == "!", target) for bang, target in _WIKILINK_RE.findall(prose)]
-        note.md_embeds += _md_embeds(prose)
+        if "](" in prose:
+            note.md_embeds += _md_embeds(prose)
     return note
 
 
