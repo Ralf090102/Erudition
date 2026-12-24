@@ -94,3 +94,17 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - What a hook starts in the background goes through `launch.digest_command` or `launch.launch_server`, which name the version's folder. An upgrade sees by that path that the version is in use.
 - A new check in `doctor` that only the new version's `bootstrap` can mend is a warning at first: an upgrade stops when the new version's doctor fails something the old one's didn't.
 - `pytest -m wheels tests/test_versions.py` upgrades between three releases built from the repo. It needs the network, and the CI job `upgrade` runs it.
+
+## 28 guard-reader (goes with the release it is in)
+
+**README**, what the guard doesn't see
+
+- A folder named through a variable isn't known: `cp -r "$HOME/vault" x` and `find "$HOME/.." -name ui.json -exec cat {} +` get through. Such a `find` is refused only when a pattern spells `.erudition`.
+- On Windows, this machine by another loopback address (`//127.1/C$/…`, `//[::1]/C$/…`) or by a named share gets through. (Its own name and `/proc/cygdrive/c/…` are closed in the sixth round; look at its report before writing this.)
+- What a `grep` between a `find` and the program that opens its list leaves out isn't worked out: such a command is refused.
+
+## 15 memory-hygiene, its last round (replaces the second bullet's end above)
+
+**README**
+
+- "To tidy" lists memories that no thread is known to have opened on this machine in 60 days. It can't see a search from a folder above that doesn't name the memory folder (`rg word notes`, `git -C notes diff`), or a name put together from pieces, read from a list or built by `cmd /c`; nor a script written in one call and run in a later one. Look at a memory before you delete it; a deleted one can be brought back for 30 days.
