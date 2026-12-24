@@ -1,18 +1,21 @@
 """Tests for erudition/lint.py: rules L1–L18, the CLI and the Stop check."""
 
+import contextlib
 import json
 import os
 import random
 import re
+import subprocess
 import sys
 import time
 import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 
 import pace
 import pytest
 
-from erudition import hooks, lint
+from erudition import dailynote, hooks, lint
 from erudition.interface import load_interface
 from erudition.lint import lint_vault, parse_frontmatter, stop_check
 from erudition.manifest import Manifest, folded
@@ -924,6 +927,30 @@ def hold(monkeypatch, *names, times=None, error=PermissionError):
         monkeypatch.setattr(Path, name, held(getattr(Path, name)))
 
 
+@contextlib.contextmanager
+def without_the_right_to_read(path):
+    """The user may not read what the file holds, as its owner or another set it."""
+    before = path.stat().st_mode
+
+    def everyone(*args):
+        subprocess.run(["icacls", str(path), *args], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+
+    if sys.platform == "win32":
+        everyone("/deny", "*S-1-1-0:(RD)")
+    else:
+        path.chmod(0)
+    try:
+        yield
+    finally:
+        if sys.platform == "win32":
+            everyone("/remove:d", "*S-1-1-0")
+        else:
+            path.chmod(before)
+
+
+AS_ROOT = sys.platform != "win32" and os.geteuid() == 0
+
+
 def _command(vault, capsys, *paths):
     capsys.readouterr()
     code = lint.run(["--vault", str(vault), *paths])
@@ -980,6 +1007,32 @@ def test_a_state_that_is_held_for_a_moment_makes_no_first_run(vault, monkeypatch
     _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
     hold(monkeypatch, f"{state}.json", times=3)
     message = stop_check(vault, _interface(vault), state_name=state)
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
+@pytest.mark.parametrize("state", ["lint", "lint-acme"])
+def test_a_state_that_stays_held_ends_the_stop_and_the_next_one_tells(vault, monkeypatch, state):
+    """Taken for none, it would make this a silent first run."""
+    stop_check(vault, _interface(vault), state_name=state)
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    with monkeypatch.context() as patch:
+        now = [0.0]
+        patch.setattr(dailynote, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
+        hold(patch, f"{state}.json")
+        with pytest.raises(PermissionError):
+            stop_check(vault, _interface(vault), state_name=state)
+    message = stop_check(vault, _interface(vault), state_name=state)
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
+@pytest.mark.skipif(AS_ROOT, reason="root may read every file")
+def test_a_state_without_the_right_to_read_it_is_written_anew(vault):
+    """No waiting mends it, so it isn't the end of every Stop."""
+    stop_check(vault, _interface(vault))
+    with without_the_right_to_read(vault / ".erudition/lint.json"):
+        assert stop_check(vault, _interface(vault)) is None
+        _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+        message = stop_check(vault, _interface(vault))
     assert message is not None and "Alpha.md: L1 status is 'nope'" in message
 
 
@@ -1716,14 +1769,10 @@ def test_a_file_of_terms_that_was_broken_at_the_first_stop_tells_of_no_old_note_
     assert _stop_told(vault) == [] and _errors(vault) == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+@pytest.mark.skipif(AS_ROOT, reason="root may read every file")
 def test_a_file_of_terms_without_the_right_to_read_it_is_not_waited_for(vault, monkeypatch):
-    path = _terms(f"{TERM}\n")
-    path.chmod(0)
-    try:
+    with without_the_right_to_read(_terms(f"{TERM}\n")):
         assert _stop_told(vault) == [NOT_USED.format("can't be read")] and not _reads(monkeypatch, vault)
-    finally:
-        path.chmod(0o600)
     assert _reads(monkeypatch, vault)
 
 
@@ -1959,7 +2008,7 @@ def test_two_machines_read_the_list_alike(rules, tmp_path, capsys):
     other = tmp_path / "other"
     for path in rules.rglob("*"):
         if path.is_file() and ".erudition" not in path.parts:
-            _write(other, path.relative_to(rules).as_posix(), path.read_bytes().replace(b"\n", b"\r\n"))
+            _write(other, path.relative_to(rules).as_posix(), path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert _command(other, capsys) == _command(rules, capsys) == (0, ["0 errors, 0 warnings"])
     before = (other / BASELINE).stat().st_mtime_ns
     assert _accept(other, capsys)[0] == 0 and (other / BASELINE).stat().st_mtime_ns == before
@@ -2021,17 +2070,14 @@ def test_a_list_that_stays_broken_is_counted_once(rules, capsys, monkeypatch):
     assert _stop_told(rules) == [] and _errors(rules) == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+@pytest.mark.skipif(AS_ROOT, reason="root may read every file")
 def test_a_list_that_gets_its_right_to_be_read_back_is_read(rules, capsys, monkeypatch):
     """Nothing else changes with it, its time neither."""
     _write(rules, SKILL, "Never a.\n")
     _accept(rules, capsys)
     assert _stop_told(rules) == []
-    (rules / BASELINE).chmod(0)
-    try:
+    with without_the_right_to_read(rules / BASELINE):
         assert _stop_told(rules) == [BROKEN_LIST.format("can't be read")] and _errors(rules) == 1 and not _reads(monkeypatch, rules)
-    finally:
-        (rules / BASELINE).chmod(0o644)
     assert _stop_told(rules) == [] and _errors(rules) == 0 and not _reads(monkeypatch, rules)
 
 

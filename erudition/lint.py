@@ -600,7 +600,7 @@ class TermFiles:
         for number, file in enumerate(self.files):
             with contextlib.suppress(OSError, ValueError):
                 looked = os.lstat(file.path or "")
-                found.append((number, looked.st_size, looked.st_mtime_ns, looked.st_mode, looked.st_nlink))
+                found.append((number, looked.st_size, looked.st_mtime_ns, looked.st_mode, looked.st_nlink, _may_not_read(Path(file.path or ""))))
         return _digest(repr(found)) if found else ""
 
     def read(self) -> TermsRead:
@@ -642,7 +642,17 @@ class _NotRead(Exception):
 def _may_not_read(path: Path) -> bool:
     """Whether a file is there that this user has no right to read, which
     looks like one that another program holds."""
-    return os.path.exists(path) and not os.access(path, os.R_OK)
+    if sys.platform != "win32":
+        return os.path.exists(path) and not os.access(path, os.R_OK)
+    # platform: Windows' os.access asks for the read-only flag alone, and open() names no winerror: 5 is a right, 32 a holder.
+    import _winapi
+
+    shared_by_all, access_denied = 7, 5
+    try:
+        _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, shared_by_all, 0, _winapi.OPEN_EXISTING, 0, 0))
+    except OSError as exc:
+        return exc.winerror == access_denied and os.path.isfile(path)
+    return False
 
 
 def _terms_text(path: Path, within: float) -> str:
@@ -1563,16 +1573,23 @@ def _stamp(vault: Path, reach: Reach) -> str:
     stamp = reach.term_files.stamp()
     if reach.sees(RULES_BASELINE):
         with contextlib.suppress(OSError):
-            stamp = _digest(f"{stamp} {os.stat(Path(vault) / RULES_BASELINE).st_mode}")
+            path = Path(vault) / RULES_BASELINE
+            stamp = _digest(f"{stamp} {os.stat(path).st_mode} {_may_not_read(path)}")
     return stamp
 
 
 def _wait_until_free(state: Path) -> None:
     """Wait for a state that another program holds, as long as its write
     would. Taken for none, it makes this run a first one, which tells nothing
-    of what is new."""
-    with contextlib.suppress(OSError, ValueError):
+    of what is new: so one that stays held is a PermissionError. One without
+    the right to read it is none, since no waiting mends it."""
+    try:
         read_text(state)
+    except PermissionError:
+        if not _may_not_read(state):
+            raise
+    except (OSError, ValueError):
+        return
 
 
 def stop_check(

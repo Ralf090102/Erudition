@@ -563,7 +563,8 @@ def test_an_accounts_lint_opens_the_vault_whose_lock_it_was_judged_by(shell, mon
 
 def test_a_link_that_was_away_when_its_path_was_resolved_is_still_a_link(shell, monkeypatch, capsys, audited, tmp_path):
     """The path then stands for itself, and what it leads to can change
-    between the look at the lock and the notes."""
+    between the look at the lock and the notes. Windows looks more than once
+    before it takes a link for gone, so the link stays away for some looks."""
     place, by_the_link, load_lock = Place(tmp_path / "place", shell), [], access.load_lock
 
     def loaded(vault: Path) -> access.AccessTable | access.LockProblem:
@@ -577,7 +578,7 @@ def test_a_link_that_was_away_when_its_path_was_resolved_is_still_a_link(shell, 
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(place.path))
     look, looks = 0, 20
     while look < looks:
-        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: None, look + 1: "works"}, shell.vault("strange"))
+        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: None, look + 6: "works"}, shell.vault("strange"))
         assert opened == set(), look
         look += 1
     assert by_the_link, "no path was resolved while the link was away"
