@@ -1408,11 +1408,15 @@ class _Beside:
         """What every run says last that has changed what it could."""
         from erudition.pins import older
 
+        there, current = self.on_the_path(), None
+        try:
+            current = self.versions.current()
+        except Refusal as why:
+            self.versions.problems.append(str(why))
         self.say_problems()
         state = self.versions.state() if self.args.back else None
         if state is not None and state.held and not (self.pin.version and older(state.held, self.pin.version)):
             print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
-        there, current = self.on_the_path(), self.versions.current()
         if there is None and current and (found := self.host.found(self.host.prefix)) and (said := self.said_by(Path(found))) != current:
             print(f"⚠️ upgrade: the erudition on the PATH ({found}) runs {said or 'another program'} and not {current}; "
                   "with uv on the PATH, erudition upgrade puts the launcher there")
