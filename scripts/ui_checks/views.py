@@ -1819,6 +1819,9 @@ def check_an_answer_that_refuses_the_install_is_said_in_place(site: Callable[...
     page.locator("#app .update").get_by_text(f"{NEXT} is in use already.").wait_for()
     soon(page, lambda: focused(page) == f"install {NEXT} health")
     assert page.locator("#app").get_by_text(KEEP).count() == 0
+    here.machine.pins(NOW)
+    says_update(page, f"{NOW}, up to date.")
+    assert page.locator("#app").get_by_text("is in use already").count() == 0, "it answers a button that is gone"
     shell.expected_trouble(here.s, "400")
 
 

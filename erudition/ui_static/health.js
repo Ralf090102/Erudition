@@ -3,7 +3,7 @@
    open, under its summary. This machine's row says which version it uses, and
    its button installs another (`updatePart`). */
 
-import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
+import {S, address, draw, drawSoon, passFocus} from "./state.js";
 import {h, btn, muted, table, fold, stateText, tag, failed, copyButton} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
@@ -51,10 +51,10 @@ const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
 /* --- the version this machine uses, and the one its button installs --- */
 
 /* `asking` is the button whose question is open, and at which `place`: once
-   the button is for another version, nobody asked that. `told` is why the
-   last press came to nothing. */
+   the button is for another version, nobody asked that. `told` is such a
+   button too, and why pressing it came to nothing. */
 const U = {asking: null, sending: false, told: null};
-const isAsked = (place, button) => U.asking?.place === place && U.asking.ask === button.ask;
+const isFor = (kept, place, button) => kept?.place === place && kept.ask === button?.ask;
 const yesTo = button => button.ask.split("?")[0];
 
 /* `place` tells Health's row from the item among what waits: both can stand
@@ -65,17 +65,16 @@ export function updatePart(update, place) {
   const key = `${button?.to} ${place}`;
   return h("div", {class: "update"}, h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, line),
     looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${ago(hoursSince(looked.at))}.` : "Couldn't look for new versions yet.") : null,
-    !button ? null : !isAsked(place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
+    !button ? null : !isFor(U.asking, place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
       : [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(); }},
         btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
-    U.told?.place === place ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
+    isFor(U.told, place, button) ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
 }
 function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;
   Object.assign(U, {asking: {...button, place}, told: null});
   S.focus = `install yes ${button.to} ${place}`;
-  say(button.ask);
   draw();
 }
 function letBe() {
@@ -89,13 +88,12 @@ function letBe() {
 async function install() {
   if (!U.asking || U.sending) return;
   U.sending = true;
-  const {to, place} = U.asking, said = await call("/api/upgrade", {to});
+  const {to, place, ask} = U.asking, said = await call("/api/upgrade", {to});
   if (said.update?.state === "installing") keep("installing", said.update.to);
   if (!said.error) await refresh();
-  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, text: `${said.error}.`} : null});
+  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`} : null});
   passFocus(said.error ? `install ${to} ${place}` : `update ${place}`, `${to} ${place}`);
   if (said.update && place === "waiting") notify(said.update.line);
-  else say(said.error ? `${said.error}.` : said.update.line);
   draw();
 }
 /* What came of it is told once in each tab that saw it begin, by the page of

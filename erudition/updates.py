@@ -328,11 +328,11 @@ def row(vault: Path, pin: str | None, personal: bool, sources: Sources) -> dict[
         sources.changes_at(until)
         if sources.now < until:
             return said("not back", f"{failed.to} isn't in use again: {failed.why}. {here.installed} is still in use.", to=back,
-                        button=back and ("Try again", f"Go back to {back}? {kept}"))
+                        button=("Try again", f"Go back to {back}? {kept}") if back else None)
     latest = here.looked.version
     if latest and older(here.installed, latest) and (pin is None or older(pin, latest)):
         return said("out", f"{latest} is out, not pinned yet.")
-    return said("level", f"{here.installed}, up to date.", to=back, button=back and (f"Go back to {back}", f"Go back to {back}? {kept}"))
+    return said("level", f"{here.installed}, up to date.", to=back, button=(f"Go back to {back}", f"Go back to {back}? {kept}") if back else None)
 
 
 def _row(state: str, line: str, installed: str, to: str | None = None, button: tuple[str, str] | None = None,
