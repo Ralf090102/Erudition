@@ -32,8 +32,8 @@ BRACE = "\ue002"
 
 LINE_LIMIT = 200
 READ_LIMIT = 1000
-"""How much of a line is read for its secrets: `redact` takes quadratic time
-over a long unbroken word, such as a file in base64."""
+"""How much of a line is read for its secrets, well past the `LINE_LIMIT` that
+is shown: a line can hold a whole file."""
 LONGEST_COMMAND = 20_000
 """A longer command isn't read."""
 RUNS_NAMED = 3

@@ -180,6 +180,30 @@ def ran(log: page_world.Transcript, n: int, command: str, folder: str | None = N
                   json.dumps({**base, "type": "user", "message": {"content": [done]}})]
 
 
+def test_a_mark_loses_a_files_name_once_the_account_may_no_longer_know_of_it(vault, acme, tmp_path):
+    """The ridge is kept as long as the transcript is as it was; who may see
+    what it names is asked at each look."""
+    (tmp_path / "elsewhere").mkdir(exist_ok=True)
+    log = page_world.Transcript(BAKERY, tmp_path / "elsewhere")
+    for n in range(1, 4):
+        log.tool("Read", {"file_path": str(tmp_path / f"code/Shop-Site/plan-{n}.md")}, "x" * 4000, 20_000 * n)
+    log.save(tmp_path / "home/.claude-acme")
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+    assert threads.split("thread-bakery", acme)
+
+    def named() -> set[str]:
+        def build(sources: changes.Sources) -> dict:
+            view = dataclasses.replace(acme, scan=sources.scan)
+            return {"rows": threads.active(view, threadpage.DEFAULTS, ui_world.NOW, {}.get, sources=sources)}
+
+        rows = documents.ask("acme", "home", acme.table, build, documents.look()).content["rows"]
+        return {mark["label"] for mark in rows[0]["ridge"]["marks"]}
+
+    assert {"plan-1.md", "plan-2.md"} < named()
+    page_world.git(tmp_path / "code/Shop-Site", "remote", "set-url", "origin", "https://github.com/me/shop.git")
+    assert named() == {threadpage.HIDDEN_FILE, sessions.UNSEEN}
+
+
 def test_routine_commands_are_counted_and_asked_for_apart(vault, acme, tmp_path):
     """They take no place of a command. The newest 200 are given when asked
     for, and a thread that isn't the viewer's has none."""

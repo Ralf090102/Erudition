@@ -449,7 +449,7 @@ class Threads:
         state, known = thread_state(said, last, now) if last else (None, False)
         if last and not known:
             sources.changes_at(last + WORKING_WRITE)
-        fills = part("context", lambda: self._fills(bound, shown, self._shown(bound, shown, view, sources), int((kept or DEFAULTS)["near_limit"]), sources),
+        fills = part("context", lambda: self._fills(bound, shown, int((kept or DEFAULTS)["near_limit"]), sources),
                      None) if bound and shown else None
         return {
             "thread": thread,
@@ -481,7 +481,7 @@ class Threads:
         sources = sources or Sources()
         problems = [] if problems is None else problems
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
-        rows = []
+        rows, seen = [], {}
         for bound in self._bound(view, sources):
             word, written = said(bound.thread), sources.stamp(bound.transcript)
             if not busy(word) and not _written_since(bound.transcript, now - idle_for):
@@ -500,10 +500,12 @@ class Threads:
             if not known:
                 sources.changes_at(last + WORKING_WRITE)
             rows.append(self._row(bound, record, view, word, state, known, int(kept["near_limit"]), problems, sources))
+            seen[bound.thread] = bound, record
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
-        return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
+        return [{**row, "ridge": _ridge(row["ridge"], self._shown(*seen[row["thread"]], view, sources)) if n == 0 else None}
+                for n, row in enumerate(rows)]
 
     def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
              known: bool, near_limit: int, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any]:
@@ -515,7 +517,7 @@ class Threads:
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
         project = _project_row(note, view)
-        fills = self._fills(bound, record, self._shown(bound, record, view, sources), near_limit, sources)
+        fills = self._fills(bound, record, near_limit, sources)
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
@@ -523,19 +525,18 @@ class Threads:
             "link": said.link if said else None,
         }
 
-    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, sources: Sources) -> dict[str, Any]:
+    def _fills(self, bound: Bound, record: sessions.Record, near_limit: int, sources: Sources) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
         split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
-        marked; the caller keeps it for one thread. A step names a note, and
-        whether the viewer may read that can turn on where a link leads."""
+        marked; the caller keeps it for one thread and names its steps with
+        `_ridge`, since who may know of a file can change while the
+        transcript stays as it is."""
         provider, cache, kept = self._cached(bound, record, sources)
-        links = sources.scan.links if sources.scan else None
-        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit, links),
-                                  lambda: self._filled(bound, record, shown, near_limit, provider, cache))
+        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit),
+                                  lambda: self._filled(bound, record, near_limit, provider, cache))
 
-    def _filled(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, provider: sessions.Provider,
-                cache: Path) -> dict[str, Any]:
+    def _filled(self, bound: Bound, record: sessions.Record, near_limit: int, provider: sessions.Provider, cache: Path) -> dict[str, Any]:
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
         split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
@@ -544,10 +545,9 @@ class Threads:
         found = groups(record.tokens, split, items) if split and scaled is not None else None
         window = record.window or sessions.known_window(provider, record.model, cache)
         largest = sorted(scaled or [], key=lambda step: -step["growth"])[:RIDGE_STEPS]
-        marks = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
-                 for event in record.events if event["kind"] == "compacted"]
-        marks += [{"at": step["at"], "tokens": step["tokens"], "label": _label(step, shown), "kind": "step"}
-                  for step in sorted(largest, key=lambda step: step["at"])]
+        marks: list[dict[str, Any]] = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
+                                       for event in record.events if event["kind"] == "compacted"]
+        marks += [{"at": step["at"], "tokens": step["tokens"], "label": step, "kind": "step"} for step in sorted(largest, key=lambda step: step["at"])]
         return {
             "limit": limit, "share": share, "near": share is not None and share * 100 >= near_limit, "groups": found,
             "reserve": window - limit if window and limit and window > limit else None,
@@ -1149,6 +1149,12 @@ def _switchable(server: dict[str, Any]) -> dict[str, Any]:
     if contextsettings.switchable_server(server.get("key", "")):
         return server
     return {**server, "switchable": False}
+
+
+def _ridge(ridge: dict[str, Any], shown: Shown) -> dict[str, Any]:
+    """A kept ridge with its steps named as the viewer may see them."""
+    marks = [{**mark, "label": _label(mark["label"], shown)} if mark["kind"] == "step" else mark for mark in ridge["marks"]]
+    return {**ridge, "marks": marks}
 
 
 def _label(step: sessions.Step, shown: Shown) -> str:

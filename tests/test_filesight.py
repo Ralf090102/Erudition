@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -303,6 +304,10 @@ def set_origin(world: Path) -> None:
     page_world.git(world / "code/Shop-Site", "remote", "set-url", "origin", "https://github.com/me/shop.git")
 
 
+def put_the_repos_git_elsewhere(world: Path) -> None:
+    page_world.git(world / "code/Shop-Site", "init", "-q", f"--separate-git-dir={world / 'shop.git'}")
+
+
 def set_the_persons(world: Path) -> None:
     ui_world.write(world, "home/.gitconfig", REWRITE)
 
@@ -341,6 +346,16 @@ def put_a_link_for_a_file(world: Path) -> None:
     (give_the_worktree_to_another_repo, "trees/one", "trees/one/a.md"),
 ])
 def test_a_document_is_old_once_a_file_it_tells_of_may_no_longer_be_seen(world, acme, change, session, path):
+    finds_the_change(world, acme, change, session, path)
+
+
+def test_an_origin_changed_in_a_repo_whose_git_lies_elsewhere_is_seen_too(world, acme):
+    """Its `.git` is a file, as in a submodule."""
+    put_the_repos_git_elsewhere(world)
+    finds_the_change(world, acme, set_origin, "elsewhere", "code/Shop-Site/a.md")
+
+
+def finds_the_change(world: Path, acme: AccountView, change: Callable[[Path], None], session: str, path: str) -> None:
     """All the answer depends on is named on its `Sources`: the next look
     finds the change, and without one nothing is built again."""
     for repo in ("Garden", "Shop-Site"):

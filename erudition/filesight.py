@@ -269,8 +269,11 @@ def _settle_the_origin(repo: Path) -> list[Path]:
     """The files that say what the repo's origin is: its own settings, and
     the person's, with their rewrites of it."""
     # platform: git reads both of the person's files, and the second one's folder can be named by a variable.
-    persons = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return [repo / ".git" / "config", Path.home() / ".gitconfig", persons / "git" / "config"]
+    persons = [Path.home() / ".gitconfig", Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git" / "config"]
+    # platform: a `.git` file names the folder that has the settings, as a submodule's does; a linked worktree's lies two below it.
+    elsewhere = (_git_in(str(repo)) or "").removeprefix("gitdir:").strip()
+    own = repo / elsewhere if elsewhere else repo / ".git"
+    return [own / "config", *([repo / ".git", own.parent.parent / "config"] if elsewhere else []), *persons]
 
 
 def _short(folder: str) -> str:
