@@ -95,6 +95,19 @@ class Place:
 
 
 @dataclass(frozen=True)
+class Held:
+    """A memory as it lies in its place, without what only a transcript tells."""
+
+    id: str
+    place: Place
+    name: str
+    title: str
+    text: str
+    version: str
+    modified: str
+
+
+@dataclass(frozen=True)
 class _IndexLine:
     """A line taken out of an index: where it stood and the line before it."""
 
@@ -146,6 +159,8 @@ class Memories:
         self._projects: dict[str, dict[str, str] | None] = {}
         self._stamps: dict[Path, Stamp | None] = {}
         self.trash_dir = self.vault / WORKDIR / TRASH
+        self.left_out = False
+        """Whether a memory is in no list because its file couldn't be read."""
 
     def places(self) -> list[Place]:
         """Every memory folder that holds markdown the viewer may see."""
@@ -160,16 +175,29 @@ class Memories:
     def known(self) -> list[dict[str, Any]]:
         """Every memory the viewer may see with its `id`, `title`, `text` and
         `modified`, in no order: what can be said without a transcript."""
-        return [{"id": _memory_id(place.key, path.name), "title": _described_text(path.name, text)["title"], "text": text,
-                 "modified": _modified(path)}
-                for place in self._folders() for path, data in self._items(place) for text in [_text(data)]]
+        return [{"id": one.id, "title": one.title, "text": one.text, "modified": one.modified} for one in self.held()]
+
+    def held(self) -> Iterator[Held]:
+        """As `known`, each with its place, its file's name and its version."""
+        for place in self._folders():
+            for path, data in self._items(place):
+                text = _text(data)
+                yield Held(_memory_id(place.key, path.name), place, path.name, _described_text(path.name, text)["title"], text,
+                           digest(data), _modified(path))
+
+    def copies(self) -> Iterator[tuple[Place, str]]:
+        """The place and the name of each file that Erudition mirrored from
+        the vault's memories."""
+        for place in self._folders():
+            for name in self._mirrored(place):
+                yield place, name
 
     def change(self, id: str, version: str, text: str) -> dict[str, Any]:
         """Replace a memory's whole text, keeping the newline it uses."""
-        place, path = self._find(id)
-        if not self._writable(place):
-            return _answer("refused")
         try:
+            place, path = self._find(id)
+            if not self._writable(place):
+                return _answer("refused")
             with self._locked(place):
                 data = _read(path)
                 if data is None or digest(data) != version:
@@ -190,6 +218,8 @@ class Memories:
             place, path = self._find(id)
         except NoMemory:
             return self._deleted_before(id, version)
+        except PermissionError:
+            return _answer("busy")
         if not self._writable(place):
             return _answer("refused")
         try:
@@ -204,11 +234,11 @@ class Memories:
     def undo(self, undo_id: str) -> dict[str, Any]:
         """Put a deleted memory and its index lines back, unless another file
         has its name now."""
-        entry = self._in_trash(undo_id)
-        if not self._writable(entry.place):
-            return _answer("refused")
-        path = entry.place.folder / entry.name
         try:
+            entry = self._in_trash(undo_id)
+            if not self._writable(entry.place):
+                return _answer("refused")
+            path = entry.place.folder / entry.name
             with self._locked(entry.place):
                 entry = self._in_trash(undo_id)
                 if os.path.lexists(path):
@@ -303,20 +333,27 @@ class Memories:
     def _items(self, place: Place) -> Iterator[tuple[Path, bytes]]:
         """The place's memories with their bytes, without the copies
         Erudition mirrored there from the vault."""
-        mirrored = self._made(place.folder / RECORD, lambda: _mirrored(place))
+        mirrored = self._mirrored(place)
         for path in self._files(place):
             try:
                 data = self._data(place, path)
             except OSError:
+                self.left_out = True
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):
                 yield path, data
 
+    def _mirrored(self, place: Place) -> dict[str, str]:
+        return self._made(place.folder / RECORD, lambda: _mirrored(place))
+
     def _find(self, id: str) -> tuple[Place, Path]:
+        """Raises PermissionError for one that another program holds for too
+        long: it is there."""
         for place in self._folders():
-            if any(_memory_id(place.key, path.name) == id for path in self._files(place)):
-                for path, _ in self._items(place):
-                    if _memory_id(place.key, path.name) == id:
+            for path in self._files(place):
+                if _memory_id(place.key, path.name) == id:
+                    data = _read(path)
+                    if data is not None and self._mirrored(place).get(path.name) != digest(data):
                         return place, path
         raise NoMemory
 
@@ -378,7 +415,7 @@ class Memories:
         meanwhile."""
         id, version = _memory_id(place.key, path.name), digest(data)
         undo = _undo_id(id, version)
-        before = next((e for e in self._entries() if e.undo == undo), None)
+        before = next(self._entries(undo), None)
         entry = _Deleted(undo, id, place, path.name, version, self.now(), before.index if before else (), data)
         write_bytes_atomic(self.vault, self.trash_dir / f"{undo}.md", data)
         gone = self._take_lines_out(entry)
@@ -448,7 +485,10 @@ class Memories:
     def _expired(self, undo: str) -> bool:
         """By the record's time; a copy or record without a readable one by
         the age of its files."""
-        deleted = _when(_record(self._trash_files(undo)[0]))
+        try:
+            deleted = _when(_record(self._trash_files(undo)[0]))
+        except OSError:
+            return False
         if deleted is None:
             ages = []
             for path in self._trash_files(undo):
@@ -459,30 +499,33 @@ class Memories:
             deleted = dt.datetime.fromtimestamp(max(ages), dt.timezone.utc)
         return self.now() - deleted > KEEP
 
-    def _entries(self) -> Iterator[_Deleted]:
+    def _entries(self, only: str = "") -> Iterator[_Deleted]:
         """The trash entries the viewer may see. One whose record doesn't
         hold together, or names anything but a memory of a place the viewer
-        has, isn't there."""
-        undos = sorted(self._trash_ids())
+        has, isn't there; nor one that can't be read now, unless it is the
+        `only` one asked for: that raises."""
+        undos = sorted(undo for undo in self._trash_ids() if only in ("", undo))
         places = {place.key: place for place in self._folders()} if undos else {}
         for undo in undos:
-            entry = self._entry(undo, places)
+            try:
+                entry = self._entry(undo, places, 5.0 if only else _LISTING_WAIT)
+            except OSError:
+                if only:
+                    raise
+                continue
             if entry is not None and self._may_see(entry.place, entry.name) and self.now() - entry.deleted <= KEEP:
                 yield entry
 
-    def _entry(self, undo: str, places: dict[str, Place]) -> _Deleted | None:
+    def _entry(self, undo: str, places: dict[str, Place], within: float) -> _Deleted | None:
         record_path, copy = self._trash_files(undo)
-        record = _record(record_path)
+        record = _record(record_path, within)
         key, name, deleted, index = record.get("place"), record.get("name"), _when(record), _index_lines(record)
         if record.get("schema") != 1 or not isinstance(key, str) or not isinstance(name, str):
             return None
         place = places.get(key)
         if place is None or not _is_memory_name(name) or deleted is None or index is None:
             return None
-        try:
-            data = _read(copy, _LISTING_WAIT)
-        except OSError:
-            return None
+        data = _read(copy, within)
         if data is None:
             return None
         id, version = _memory_id(key, name), digest(data)
@@ -491,16 +534,18 @@ class Memories:
         return _Deleted(undo, id, place, name, version, deleted, index, data)
 
     def _in_trash(self, undo_id: str) -> _Deleted:
-        for entry in self._entries():
-            if entry.undo == undo_id:
-                return entry
+        for entry in self._entries(undo_id):
+            return entry
         raise NoMemory
 
     def _deleted_before(self, id: str, version: str) -> dict[str, Any]:
-        for entry in self._entries():
-            if (entry.id, entry.version) == (id, version) and self._writable(entry.place):
-                return _answer("done", self._published(entry.place, "delete memory", entry.name, INDEX), entry.undo)
-        raise NoMemory
+        try:
+            entry = self._in_trash(_undo_id(id, version))
+        except PermissionError:
+            return _answer("busy")
+        if not self._writable(entry.place):
+            raise NoMemory
+        return _answer("done", self._published(entry.place, "delete memory", entry.name, INDEX), entry.undo)
 
 
 def _answer(state: str, warnings: list[str] | None = None, undo: str | None = None) -> dict[str, Any]:
@@ -512,7 +557,7 @@ def _memory_id(place_key: str, name: str) -> str:
 
 
 def _undo_id(id: str, version: str) -> str:
-    return hashlib.sha256(f"{id}\0{version}".encode()).hexdigest()[:32]
+    return hashlib.sha256(f"{id}\0{version}".encode(errors="surrogatepass")).hexdigest()[:32]
 
 
 def _is_memory_name(name: str) -> bool:
@@ -735,11 +780,13 @@ def _position(place: Place, lines: list[str], one: _IndexLine) -> int:
     return len(lines) if at in block and at != block.start else at
 
 
-def _record(path: Path) -> dict[str, Any]:
+def _record(path: Path, within: float = _LISTING_WAIT) -> dict[str, Any]:
+    """The JSON object in `path`; empty for anything else that lies there."""
     try:
-        return {} if path.is_symlink() or not path.is_file() else read_json(path)
-    except OSError:
+        found = json.loads(_read(path, within) or b"")
+    except (ValueError, RecursionError):
         return {}
+    return found if isinstance(found, dict) else {}
 
 
 def _when(record: dict[str, Any]) -> dt.datetime | None:

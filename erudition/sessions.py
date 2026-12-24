@@ -67,6 +67,15 @@ Step = dict[str, Any]
 Turn = dict[str, Any]
 
 
+class Ran(NamedTuple):
+    """A shell command or a search as its tool was given it, in the folder
+    `cwd`."""
+
+    tool: str
+    given: dict[str, Any]
+    cwd: str
+
+
 @dataclass(frozen=True)
 class AutoCompaction:
     """The moment a context compacted by itself, full at `tokens`."""
@@ -165,7 +174,9 @@ class Record:
     tools, a shell command, a Grep of one file, or as instructions);
     `words`, those of the prompts, a person's and relayed ones, as
     `inputs.prompt_words` gives them; and `cwds`, the folders the
-    records name, the first `CWDS_KEPT`.
+    records name, the first `CWDS_KEPT`. So are two that hold what no result
+    spells out: `shown`, the files Claude Code attached or named by itself
+    beside its instructions, and `ran`, the shell commands and searches.
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
     `servers_used` and `skills_used` what the session ever used. `asking`
@@ -197,6 +208,8 @@ class Record:
     reads: dict[str, int] = field(default_factory=dict)
     words: set[str] = field(default_factory=set)
     cwds: list[str] = field(default_factory=list)
+    shown: set[str] = field(default_factory=set)
+    ran: list[Ran] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -1027,6 +1040,7 @@ class _ClaudeLog:
     _SUBAGENT_TOOLS = ("Agent", "Task")
     _SHELLS = ("Bash", "PowerShell")
     _HOOK_TEXT = ("hook_additional_context", "hook_system_message")
+    _SHOWS_A_FILE = ("file", "edited_text_file", "compact_file_reference")
     _BOOKKEEPING = (
         "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode",
         "thinking_drop")
@@ -1096,6 +1110,8 @@ class _ClaudeLog:
             reads=dict(self.record.reads),
             words=set(self.record.words),
             cwds=list(self.record.cwds),
+            shown=set(self.record.shown),
+            ran=list(self.record.ran),
         )
 
     def feed(self, line: bytes) -> None:
@@ -1114,6 +1130,7 @@ class _ClaudeLog:
         cwd = _text(entry.get("cwd"))
         if cwd and cwd not in self.record.cwds and len(self.record.cwds) < CWDS_KEPT:
             self.record.cwds.append(cwd)
+        self._came_beside(entry, cwd or self.record.cwd)
         kind = entry.get("type")
         if kind == "custom-title":
             self.custom_title = _text(entry.get("customTitle")).strip() or self.custom_title
@@ -1129,6 +1146,15 @@ class _ClaudeLog:
                 self._compacted(_dict(entry.get("compactMetadata")))
         elif kind == "attachment":
             self._attached(_dict(entry.get("attachment")), _text(entry.get("timestamp")))
+
+    def _came_beside(self, entry: dict[str, Any], cwd: str) -> None:
+        """Keeps `Record.shown` and `Record.ran`."""
+        attachment = _dict(entry.get("attachment"))
+        if attachment.get("type") in self._SHOWS_A_FILE and (path := _text(attachment.get("filename"))):
+            self.record.shown.add(shellfiles.reach(path, cwd, shellfiles.system_of(cwd)) or path)
+        for block in self._blocks(_dict(entry.get("message"))):
+            if block.get("type") == "tool_use" and (tool := _text(block.get("name"))) in (*self._SHELLS, "Grep"):
+                self.record.ran.append(Ran(tool, _dict(block.get("input")), cwd))
 
     def _subagent_used(self, entry: dict[str, Any]) -> None:
         """A subagent's calls count as uses of their servers; its records
