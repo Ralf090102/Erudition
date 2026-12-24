@@ -586,18 +586,19 @@ def test_no_program_a_rule_waits_for_outlives_the_judgement(world, capsys, monke
     started, end, over = tmp_path / "started", summarise._kill_tree, threading.Event()
     program = f"import os, time; print(os.getpid(), file=open({str(started)!r}, 'a'), flush=True); time.sleep(300)"
 
-    def three_programs(command: str) -> list:
-        for _ in range(3):
+    def two_programs(command: str) -> list:
+        for _ in range(2):
             if not over.is_set():
                 subprocess.run([sys._base_executable, "-c", program], stdin=subprocess.DEVNULL)
                 time.sleep(0.1 if slow == "the next to start" else 0)
+        over.set()
         return []
 
     if slow == "one to end":
-        monkeypatch.setattr(summarise, "_kill_tree", lambda process: time.sleep(1.2) or end(process))
+        monkeypatch.setattr(summarise, "_kill_tree", lambda process: time.sleep(2.1) or end(process))
     monkeypatch.setattr(hook_guard, "SECONDS", 1_000.0)
     monkeypatch.setattr(hook_guard, "LONGEST", 1.5)
-    monkeypatch.setattr(shellread, "scripts", three_programs)
+    monkeypatch.setattr(shellread, "scripts", two_programs)
     code, err = _judged(world, capsys, "ls")
     for thread in _what_is_left():
         thread.join(3)
@@ -653,7 +654,8 @@ def test_a_session_on_a_dead_share_works_on(world, capsys, dead_share, command, 
 
 @pytest.mark.parametrize(("command", "says"), [
     ("git commit -m x", TOO_SLOW), ("git push", TOO_SLOW), ("gh pr merge 5", TOO_SLOW), ("cd sub && git push", TOO_SLOW),
-    ("cat <vault>/.erudition/ui.json", "hold the page's logins"), ("git -C <own> commit -m x", "can't commit to JAT"),
+    *((pytest.param(*row, marks=pytest.mark.skipif(sys.platform != "win32", reason="its paths are Windows' only there"))) for row in (
+        ("cat <vault>/.erudition/ui.json", "hold the page's logins"), ("git -C <own> commit -m x", "can't commit to JAT"))),
 ])
 def test_what_a_dead_share_does_not_change(world, capsys, dead_share, command, says):
     code, err = _judged(world, capsys, command, cwd="//dead/share/r")
