@@ -25,7 +25,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import access, home, sessions, threadpage, ui
+from erudition import access, changes, home, sessions, threadpage, ui
 from erudition.access import personal_config_dir
 
 T = TypeVar("T")
@@ -391,10 +391,11 @@ def test_the_thread_page_gives_state_near_frees_and_turns_left(vault):
     assert (unknown["thread_state"], unknown["waiting_known"], unknown["link"]) == ("working", False, None)
 
 
-def plant_threads(vault, tmp_path, count: int) -> list[str]:
-    """`count` more personal threads like Garden's, each its own session."""
+def plant_threads(vault, tmp_path, count: int, first: int = 0) -> list[str]:
+    """`count` more personal threads like Garden's, each its own session,
+    numbered from `first`."""
     planted = []
-    for n in range(count):
+    for n in range(first, first + count):
         session = f"44444444-2222-4333-8444-{n:012}"
         log = page_world.garden_session(vault, tmp_path / "code")
         log.base["sessionId"] = session
@@ -659,6 +660,125 @@ def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_
     refresh.join(5)
     assert len(watch.kept) == 41 and "thread-planted-7" not in watch.kept and took < 6, f"{took:.1f} s"
     assert not refresh.is_alive() and "thread-bakery" in told[:ui.T3_ASKS_AT_ONCE]
+
+
+@pytest.fixture
+def opened(monkeypatch) -> list[str]:
+    """Which transcripts were read from their start, by the session's last digits."""
+    names: list[str] = []
+    real = sessions.ClaudeCode.open
+
+    def noted(self, transcript: Path) -> sessions.ClaudeReader:
+        names.append(transcript.stem[-2:])
+        return real(self, transcript)
+
+    monkeypatch.setattr(sessions.ClaudeCode, "open", noted)
+    return names
+
+
+def test_however_many_threads_are_listed_each_is_read_from_its_start_once(vault, tmp_path, monkeypatch, opened):
+    """A day of delegates lists more threads than are kept when nobody lists
+    them, and each account's page lists its own. Reading them all again took
+    seconds at every question, so a new thread came late."""
+    monkeypatch.setattr(threadpage, "READERS_KEPT", 4)
+    planted = plant_threads(vault, tmp_path, 9)
+    threads, now = threadpage.Threads(ui_world.config()), last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    acme = access.AccountView("acme", access.load_lock(vault), vault)
+
+    def listed(view: access.AccountView | None, now: dt.datetime = now) -> int:
+        return len(threads.active(view, threadpage.DEFAULTS, now, {}.get))
+
+    assert (listed(None), listed(acme)) == (11, 1)
+    opened.clear()
+    for thread in (planted[0], planted[8]):
+        append(vault, thread, ASKED)
+        assert (listed(None), listed(acme)) == (11, 1)
+    assert opened == []
+    for thread in planted:
+        assert threads.session(thread, None) is not None
+    assert opened == []
+
+
+def test_a_day_of_threads_isnt_kept_once_none_is_listed(vault, tmp_path, monkeypatch):
+    monkeypatch.setattr(threadpage, "READERS_KEPT", 4)
+    planted = plant_threads(vault, tmp_path, 9)
+    threads, now = threadpage.Threads(ui_world.config()), last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    assert len(threads.active(None, threadpage.DEFAULTS, now, {}.get)) == 11 and len(threads._readers) == 11
+    for thread in (*planted, "thread-garden", "thread-bakery"):
+        bound = threadpage.lookup(vault, thread)
+        assert bound is not None
+        os.utime(bound.transcript, (now.timestamp(),) * 2)
+    assert threads.active(None, threadpage.DEFAULTS, now + dt.timedelta(days=1), {}.get) == []
+    for thread in planted:
+        assert threads.session(thread, None) is not None
+    assert len(threads._readers) == 4
+
+
+@pytest.mark.parametrize("hours, lined_up", [(20, True), (30, False)], ids=["the round has it last in line", "the round leaves it out"])
+def test_a_thread_with_news_is_asked_about_before_the_rest_of_the_round(vault, tmp_path, hours, lined_up):
+    """A server that just started asks about a day of threads first, for ten
+    seconds and more, and a question of the page waits for the news."""
+    planted = plant_threads(vault, tmp_path, 8)
+    append(vault, "thread-garden", ASKED)
+    garden = threadpage.lookup(vault, "thread-garden")
+    assert garden is not None
+    os.utime(garden.transcript, (time.time() - hours * 3600,) * 2)
+    let_go, told = threading.Semaphore(0), []
+
+    def ask(thread: str) -> threadpage.T3Said | None:
+        told.append(thread)
+        let_go.acquire(timeout=30)
+        return said("running")
+
+    def has_told(count: int) -> bool:
+        until = time.monotonic() + 10
+        while len(told) < count and time.monotonic() < until:
+            time.sleep(0.01)
+        return len(told) == count
+
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(), ask)
+    refresh = threading.Thread(target=watch.refresh, daemon=True)
+    refresh.start()
+    try:
+        assert has_told(ui.T3_ASKS_AT_ONCE)
+        assert "thread-garden" not in told and ("thread-garden" in watch.asking) is lined_up
+        stamp = changes.stamp(garden.transcript)
+        assert stamp is not None
+        watch.follow(garden, stamp, lambda: watch.threads._record(garden))
+        (thread, answered), = watch.ask_at_once(None)
+        let_go.release()
+        assert has_told(ui.T3_ASKS_AT_ONCE + 1)
+        assert (thread, told[-1]) == ("thread-garden", "thread-garden")
+        assert watch.ask_at_once(None) == [(thread, answered)] and not answered.is_set()
+    finally:
+        let_go.release(40)
+    refresh.join(10)
+    assert not refresh.is_alive() and answered.wait(5) and sorted(told) == sorted({*planted, "thread-bakery", "thread-garden"})
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["T3 Code said nothing of it yet", "T3 Code spoke of it before"])
+def test_a_turn_that_ended_goes_ahead_of_the_round_only_when_t3_codes_word_is_old(vault, tmp_path, known):
+    """Every thread of a day shows a turn that ended to a server that just
+    started: were each news, a question would wait behind all of them."""
+    plant_threads(vault, tmp_path, 8)
+    ended = {"type": "assistant", "uuid": "u-done", "timestamp": "2026-03-10T08:01:00.000Z", "message": {
+        "model": page_world.MODEL, "stop_reason": "end_turn", "content": [{"type": "text", "text": "Done."}], "usage": {"input_tokens": 57_000}}}
+    append(vault, "thread-garden", ended)
+    garden = threadpage.lookup(vault, "thread-garden")
+    assert garden is not None
+    let_go = threading.Event()
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(), lambda thread: let_go.wait(30) and None)
+    if known:
+        watch.kept["thread-garden"] = said("running")
+    with watch.lock:
+        watch._line_up("thread-garden", ui._ROUND)
+    stamp = changes.stamp(garden.transcript)
+    assert stamp is not None
+    watch.follow(garden, stamp, lambda: watch.threads._record(garden))
+    try:
+        assert [thread for thread, _ in watch.ask_at_once(None)] == ["thread-garden"] * known
+    finally:
+        let_go.set()
 
 
 def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkeypatch, capsys):

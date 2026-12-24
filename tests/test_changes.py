@@ -29,7 +29,7 @@ import ui_world
 from erudition import accesspage, changes, dailynote, home, lint, syncing, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
-from test_page_data import Page, plant_threads
+from test_page_data import ASKED, Page, append, plant_threads
 
 BAKERY, GARDEN = "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"
 THREAD = {"personal": "thread-garden", "acme": "thread-bakery"}
@@ -72,11 +72,12 @@ def clock(monkeypatch) -> Clock:
 
 class Tab(Page):
     """A tab of `account`. Its server looks at the files at each question,
-    where a real one looks once a second, and `words` stands for what T3
-    Code says of a thread: nothing, unless a test puts it there."""
+    where the questions of a second share one look at a real one, and those
+    of `look_lively` while things change. `words` stands for what T3 Code
+    says of a thread: nothing, unless a test puts it there."""
 
     def __init__(self, account: str = "personal", **limits: float):
-        super().__init__(account, **{"look_every": 0, "t3_every": 3600, "split_after": 3600, **limits})
+        super().__init__(account, **{"look_every": 0, "lively": 0, "t3_every": 3600, "split_after": 3600, **limits})
         self.account = account
         self.words: dict[str, threadpage.T3Said] = {}
         self.server.t3.ask = self.words.get
@@ -89,10 +90,11 @@ class Tab(Page):
         other.key, _ = self.server.session.log_in(self.server.session.new_token(account))
         return other
 
-    def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
+    def get(self, path: str, body: object = None, key: str | None = None, follows: bool = False) -> tuple[int, str | None, dict]:
         """The status, the tag in the header, the document; {} for a picture."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=120)
-        headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
+        headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json",
+                   **({"X-Erudition-Follows": "1"} if follows else {})}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
             answer = connection.getresponse()
@@ -106,13 +108,13 @@ class Tab(Page):
         assert status == 200, answer
         return answer["tags"]
 
-    def load(self, topic: str) -> tuple[int, str | None, dict]:
-        """What the page loads for a topic whose tag changed."""
+    def load(self, topic: str, follows: bool = False) -> tuple[int, str | None, dict]:
+        """What the page loads for a topic: because its tag changed when it
+        `follows`, else because a person asked for it."""
         kind, _, about = topic.partition(":")
-        return {"home": lambda: self.get("/api/home?poll=1"), "active": lambda: self.get("/api/active", {}),
-                "thread": lambda: self.get("/api/thread", {"thread": about}),
-                "project": lambda: self.get("/api/project", {"path": about}),
-                "settings": lambda: self.get(f"/api/context-settings?thread={about}")}[kind]()
+        path, body = {"home": ("/api/home?poll=1", None), "active": ("/api/active", {}), "thread": ("/api/thread", {"thread": about}),
+                      "project": ("/api/project", {"path": about}), "settings": (f"/api/context-settings?thread={about}", None)}[kind]
+        return self.get(path, body, follows=follows)
 
     def topics(self) -> list[str]:
         """One of each kind, with something in it for the tab's account."""
@@ -751,6 +753,102 @@ def test_two_accounts_that_ask_one_server_each_get_what_a_server_of_their_own_sa
     assert together(loads, 8) == [[]] * 8
 
 
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_load_that_follows_a_question_finds_the_world_as_the_question_did(vault, tab, clock, account):
+    """Every open tab loads what changed at the same moment, while threads go
+    on writing: with a look at the disk for each load, each tab had the
+    document built again. What a person asks for is from now."""
+    page = tab(account, look_every=3600, look_lively=3600)
+    topics = page.topics()
+    told, built = page.tags(*topics), page.server.documents.built
+    append(vault, THREAD[account], ASKED)
+    note = vault / PROJECT[account]
+    note.write_text(note.read_text(encoding="utf-8") + "\nWritten after the question.\n", encoding="utf-8", newline="\n")
+    assert {topic: page.load(topic, follows=True)[1] for topic in topics} == told and page.server.documents.built == built
+    now = {topic: page.load(topic)[1] for topic in topics}
+    assert [topic for topic in topics if now[topic] == told[topic]] == [f"settings:{THREAD[account]}"]
+    assert {topic: page.load(topic, follows=True)[1] for topic in topics} == now
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_load_that_follows_late_finds_the_world_of_its_own_moment(vault, tab, clock, account):
+    page = tab(account, look_every=3600, look_lively=0.05)
+    topic = f"thread:{THREAD[account]}"
+    told = page.tags(topic)[topic]
+    append(vault, THREAD[account], ASKED)
+    time.sleep(0.07)
+    assert page.load(topic, follows=True)[1] not in (None, told)
+
+
+def test_a_file_a_question_couldnt_open_is_read_by_the_load_that_follows(vault, tab, clock, monkeypatch):
+    held, page = Held(monkeypatch), tab(look_every=3600, look_lively=3600)
+    held.paths = {threadpage._file(vault, "thread-bakery", ".json"): 0}
+    page.tags("active")
+    held.paths = {}
+    assert {row["thread"] for row in page.load("active", follows=True)[2]["threads"]} == {"thread-garden", "thread-bakery"}
+
+
+def test_a_document_that_couldnt_be_built_for_a_question_is_built_for_the_load_that_follows(vault, tab, clock, monkeypatch):
+    page, real = tab(look_every=3600, look_lively=3600), threadpage.Threads.active
+    with monkeypatch.context() as patched:
+        patched.setattr(threadpage.Threads, "active", lambda *args, **kwargs: 1 / 0)
+        assert page.tags("active")["active"]
+    assert threadpage.Threads.active is real and page.load("active", follows=True)[0] == 200
+
+
+@pytest.mark.parametrize("asks_again", [False, True], ids=["loaded at once", "asked about first"])
+def test_a_transcript_is_opened_only_where_it_lies_at_that_moment(vault, tab, clock, asks_again):
+    """acme's thread wrote, Home was asked about, and then its transcript
+    becomes a link to a session of the personal account. The look that Home
+    took goes on to serve what follows."""
+    page = tab("acme", look_every=3600, look_lively=3600)
+    page.tags("home", "active")
+    append(vault, "thread-bakery", ASKED)
+    page.server.documents.look()
+    page.tags("home")
+    session = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Garden")
+    session.prompt("Who comes?")
+    session.title("The surprise party")
+    private = session.save(personal_config_dir())
+    own = Path.home() / ".claude-acme/projects/-code" / private.name
+    own.rename(own.with_name("aside"))
+    ui_world.link(own, private)
+    if asks_again:
+        page.tags("active")
+    said = page.load("active", follows=True)[2]
+    assert "surprise" not in json.dumps(said) and said["threads"] == []
+
+
+@pytest.mark.parametrize("lively", [True, False], ids=["while things change", "when nothing does"])
+def test_what_changed_is_told_to_every_tab_within_a_second_and_a_question(vault, tab, clock, lively):
+    """With the limits of a real server: 0.3 s after a change while others
+    are going on, so that a new thread's card isn't late, and a second after
+    it on a quiet machine, where looking costs more than it brings."""
+    limits = ui.Limits()
+    page = tab(look_every=limits.look_every, look_lively=limits.look_lively, lively=limits.lively if lively else 0)
+    topic = "thread:thread-garden"
+    page.tags("home", "active")
+    before = page.tags(topic)[topic]
+    append(vault, "thread-garden", ASKED)
+    time.sleep(0.4)
+    assert (page.tags(topic)[topic] != before) is lively
+    time.sleep(0.7)
+    assert page.tags(topic)[topic] != before
+
+
+def test_only_the_thread_that_started_is_looked_up_when_one_does(vault, tab, clock, tmp_path, monkeypatch):
+    """Where a thread's transcript really lies takes the disk dozens of
+    questions, and a vault has every thread of the last 60 days."""
+    plant_threads(vault, tmp_path, 6)
+    page, real, looked_up = tab(), threadpage._bound, list[str]()
+    page.tags("home", "active")
+    monkeypatch.setattr(threadpage, "_bound", lambda record, *rest: looked_up.append(record["thread"]) or real(record, *rest))
+    started, = plant_threads(vault, tmp_path, 1, first=6)
+    page.tags("home", "active")
+    assert set(looked_up) == {started}
+    assert started in [row["thread"] for row in page.load("active")[2]["threads"]]
+
+
 class Held:
     """Files that another program has open for itself, so that nobody can
     open them, as on Windows: a `PermissionError` from `io.open`, which
@@ -938,6 +1036,17 @@ def approve(vault: Path, old: str, new: str) -> None:
 
 
 GRANT = 'grants = [{ zone = "professional/acme", allow = ["read", "write", "log"] }, { zone = "shared/recipes", allow = ["read"] }]'
+
+
+def test_a_thread_is_its_accounts_by_the_name_the_account_has_now(vault, tab, clock, monkeypatch):
+    """What the personal page keeps of a thread is kept by that name too."""
+    page, real, names = tab(), threadpage.Threads._row, dict[str, str]()
+    monkeypatch.setattr(threadpage.Threads, "_row", lambda self, bound, *rest: names.update({bound.thread: bound.account}) or real(self, bound, *rest))
+    page.tags("active")
+    assert names["thread-bakery"] == "acme"
+    approve(vault, "[accounts.acme]", "[accounts.bakers]")
+    page.tags("active")
+    assert names["thread-bakery"] == "bakers"
 
 
 def test_an_account_that_lost_its_access_is_told_no_at_its_next_question(vault, tab, clock):
