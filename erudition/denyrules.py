@@ -478,9 +478,8 @@ class _Worktrees:
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
         try:
-            _asked(checkout / ".git")
             linked = linked_worktree(checkout)
-        except (DenyRulesError, OSError):
+        except OSError:
             return ("Read", "Edit")
         repo = linked[1] if linked else checkout
         if repo not in self._known:
