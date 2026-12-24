@@ -18,6 +18,12 @@ and Claude Code blocks a command on exit 2 alone. So both launchers ask the
 version with the few lines of `ASK`, which end with `YES` once it has let the
 command through. Any other end is 2: of a version that is damaged, that was
 killed, or that never came to say anything.
+
+`hook thread-filter` with `--scope` cuts what such an account reads of other
+accounts' threads, and Claude Code shows the whole answer unless the hook ends
+with 0 and prints JSON. So the launchers ask in the same way, keep what the
+version says until it has ended, and print `NOTE` for any other end: what
+`erudition.threads` shows for a thread that it couldn't check.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0
 READ_TRIES, READ_PAUSE = 25, 0.01
 LOOKS, LOOK_PAUSE = 3, 0.05
 YES = 77
+NOTE = (r"""{"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedMCPToolOutput": "{\"note\": \"Erudition couldn't check this """
+        r"""thread, so its content is hidden. Run erudition doctor from the personal account.\"}"}}""")
 ASK = """import sys
 del sys.argv[0]
 try:
@@ -153,24 +161,44 @@ def say(text: str) -> None:
 
 
 def is_guard(args: list[str]) -> bool:
-    return "hook" in args and "git-guard" in args and any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
+    return "git-guard" in args and is_an_accounts_hook(args)
+
+
+def is_filter(args: list[str]) -> bool:
+    return "thread-filter" in args and is_an_accounts_hook(args)
+
+
+def is_an_accounts_hook(args: list[str]) -> bool:
+    return "hook" in args and any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
 
 
 def code_for_nothing(args: list[str]) -> int:
+    """How it ends when no version could answer."""
+    if is_filter(args):
+        return answer(b"")
     return 2 if is_guard(args) else 127
 
 
-def start(argv: list[str]) -> int:
-    """Run `argv` with this process's input and output until it ends; its exit code."""
+def answer(said: bytes) -> int:
+    """Print what the filter `said`, the note in place of nothing."""
+    sys.stdout.buffer.write(said if said.strip() else NOTE.encode() + b"\n")
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def start(argv: list[str], keeps: bool = False) -> tuple[int, bytes]:
+    """Run `argv` with this process's input and output until it ends; its
+    exit code, and what it printed when that is kept back."""
     import signal
     import subprocess
 
     # platform: Ctrl-C reaches every process of the console; the version decides what it does, and this one waits for it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     put_into_job = ends_with_this_process()
-    child = subprocess.Popen(argv, executable=argv[0], stdin=None, close_fds=False)
+    child = subprocess.Popen(argv, executable=argv[0], stdin=None, stdout=subprocess.PIPE if keeps else None, close_fds=False)
     put_into_job(child)
-    return child.wait()
+    said, _ = child.communicate()
+    return child.returncode, said or b""
 
 
 def ends_with_this_process() -> Callable[[Any], object]:
@@ -219,9 +247,12 @@ def run_version(home: str, args: list[str]) -> int:
 
 
 def start_version(home: str, version: str, args: list[str]) -> int:
-    if is_guard(args):
-        return 0 if start([python(home, version), "-P", "-c", ASK, program(home, version), *args]) == YES else 2
-    return start([python(home, version), "-P", "-m", "erudition", *args])
+    if not is_guard(args) and not is_filter(args):
+        return start([python(home, version), "-P", "-m", "erudition", *args])[0]
+    code, said = start([python(home, version), "-P", "-c", ASK, program(home, version), *args], keeps=is_filter(args))
+    if is_filter(args):
+        return answer(said if code == YES else b"")
+    return 0 if code == YES else 2
 
 
 def main() -> None:
@@ -242,8 +273,8 @@ def leave(code: int) -> NoReturn:
 def instead_of(before: Callable[[], object]) -> object:
     """What the bridge in a uv tool install runs in place of `before`, that
     install's own `main`: the version that the launcher would run, and
-    `before` only where there is none. Its answer as the guard is held to the
-    same rule as a version's (`ASK`)."""
+    `before` only where there is none. Its answer as the guard and as the
+    filter is held to the same rule as a version's (`ASK`)."""
     args = sys.argv[1:]
     try:
         version = choose(HOME)
@@ -252,20 +283,28 @@ def instead_of(before: Callable[[], object]) -> object:
     except Exception as exc:  # noqa: BLE001
         say(f"the bridge failed ({type(exc).__name__}: {exc})")
         leave(code_for_nothing(args))
-    if not is_guard(args):
+    if not is_guard(args) and not is_filter(args):
         return before()
+    import io
+
+    stdout, kept = sys.stdout, io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    if is_filter(args):
+        sys.stdout = kept
     said: object = None
     try:
         said = before()
     except SystemExit as end:
         said = end.code
     except BaseException as exc:  # noqa: BLE001
-        say(f"the guard failed ({type(exc).__name__}: {exc})")
-    for stream in (sys.stdout, sys.stderr):
+        say(f"the hook failed ({type(exc).__name__}: {exc})")
+    sys.stdout = stdout
+    for stream in (stdout, sys.stderr, kept):
         try:
             stream.flush()
         except (OSError, ValueError, AttributeError):
             continue
+    if is_filter(args):
+        leave(answer(kept.buffer.getvalue() if said == 0 else b""))  # type: ignore[attr-defined]
     leave(0 if said == 0 else 2)
 
 

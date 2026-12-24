@@ -31,7 +31,7 @@ from types import SimpleNamespace
 import pytest
 
 import own_temp
-from erudition import launcher
+from erudition import launcher, threads
 from erudition.upgrade import Refusal
 from erudition.versions import State, Versions
 
@@ -234,6 +234,13 @@ def test_each_shell_that_can_be_the_systems_reads_the_launcher(tmp_path, shell, 
     done = subprocess.run([str(tmp_path / "sh"), str(machine.program), "read", "1", *ARGUMENTS], input=b"", capture_output=True, timeout=60)
 
     assert (done.returncode, told(done)["version"], told(done)["argv"][2:]) == (1, "0.22.0", ARGUMENTS)
+
+    asked = [str(tmp_path / "sh"), str(machine.program), *FILTER[0]]
+    assert told(subprocess.run(asked, input=b"", capture_output=True, timeout=60))["argv"] == list(FILTER[0])
+    _cli_is(HALF + "return 1")(machine)
+    assert is_hidden(subprocess.run(asked, input=b"", capture_output=True, timeout=60))
+    shutil.rmtree(machine.versions)
+    assert is_hidden(subprocess.run(asked, input=b"", capture_output=True, timeout=60))
 
 
 # --- the folder a session was opened in ------------------------------------
@@ -462,10 +469,20 @@ def test_no_start_fails_while_current_is_changed(tmp_path):
 
 
 GUARD = [("hook", "git-guard", "--scope", "acme"), ("hook", "git-guard", "--scope=acme"), ("hook", "--scope", "acme", "git-guard")]
+FILTER = [tuple("thread-filter" if word == "git-guard" else word for word in args) for args in GUARD]
+
+
+def is_hidden(done: subprocess.CompletedProcess) -> bool:
+    """Whether Claude Code shows the note in place of the tool's answer. On
+    any other code than 0, or anything that isn't JSON, it shows that whole."""
+    assert done.returncode == 0, done
+    said = json.loads(done.stdout).get("hookSpecificOutput", {})
+    return said.get("hookEventName") == "PostToolUse" and json.loads(said["updatedMCPToolOutput"]) == threads.HIDDEN
 
 
 @pytest.mark.parametrize("args, code", [
-    *(((), 127), (("--version",), 127), (("hook", "stop", "--scope", "acme"), 127), (("hook", "git-guard"), 127)), *((args, 2) for args in GUARD)])
+    *(((), 127), (("--version",), 127), (("hook", "stop", "--scope", "acme"), 127), (("hook", "git-guard"), 127), (("hook", "thread-filter"), 127)),
+    *((args, 2) for args in GUARD), *((args, 0) for args in FILTER)])
 @pytest.mark.parametrize("left", ["nothing", "a hidden one", "no folder at all"])
 def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_path, own_form, args, code, left):
     """Claude Code blocks a command on exit 2 alone. The line is UTF-8, also
@@ -479,7 +496,7 @@ def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_p
 
     done = machine.run(*args, stdin=b"hook input", env=old_code_page)
 
-    assert (done.returncode, done.stdout) == (code, b"")
+    assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
     [line] = done.stderr.decode().splitlines()
     assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
 
@@ -494,8 +511,9 @@ def nobody_reads(how: str) -> int:
 
 
 @pytest.mark.parametrize("how", ["read only", "a pipe without a reader"])
-@pytest.mark.parametrize("versions, args, code", [((), GUARD[0], 2), ((), ("--version",), 127), (("0.22.0",), GUARD[0], 0), (("0.22.0",), ("--version",), 0)],
-                         ids=["no version, the guard", "no version", "no current, the guard", "no current"])
+@pytest.mark.parametrize("versions, args, code", [
+    ((), GUARD[0], 2), ((), FILTER[0], 0), ((), ("--version",), 127), (("0.22.0",), GUARD[0], 0), (("0.22.0",), FILTER[0], 0), (("0.22.0",), ("--version",), 0)],
+                         ids=["no version, the guard", "no version, the filter", "no version", "no current, the guard", "no current, the filter", "no current"])
 def test_a_line_that_nobody_can_read_changes_no_answer(tmp_path, own_form, versions, args, code, how):
     machine = Machine(tmp_path, own_form, *versions)
     (machine.home / "current").unlink(missing_ok=True)
@@ -504,7 +522,7 @@ def test_a_line_that_nobody_can_read_changes_no_answer(tmp_path, own_form, versi
         done = subprocess.run([*machine.command, *args], input=b"", stdout=subprocess.PIPE, stderr=stderr, timeout=60, cwd=machine.repo)
     finally:
         os.close(stderr)
-    assert done.returncode == code, done
+    assert done.returncode == code and (args not in FILTER or is_hidden(done) == (not versions)), done
 
 
 def _package(machine: Machine) -> Path:
@@ -542,7 +560,7 @@ NO_ANSWER: dict[str, Callable[[Machine], object]] = {
     "its files are empty": lambda machine: [path.write_text("", encoding="utf-8") for path in _package(machine).glob("*.py")],
     "its pyvenv.cfg is gone": lambda machine: (machine.versions / "0.22.0/pyvenv.cfg").unlink(),
     "it says nothing": _cli_is("def main():\n    pass\n"), "it ends before it has said it": _cli_is("import os\nos._exit(0)\n"),
-    "it says 1": _cli_is("def main():\n    return 1\n"), "it is killed": _cli_is("import os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n"),
+    "it says 1": _cli_is("def main():\n    return 1\n"), "it is interrupted": _cli_is("def main():\n    raise KeyboardInterrupt\n"), "it is killed": _cli_is("import os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n"),
 }
 
 
@@ -567,6 +585,58 @@ def test_a_version_that_does_not_answer_lets_no_work_command_through(tmp_path, f
 
     others = [*beside, *([UVS] if form == "bridge" else [])]
     assert done.returncode == 2 or (done.returncode == 0 and told(done)["version"] in others), done
+
+    done = machine.run(*FILTER[0], stdin=b"hook input")
+    assert told(done).get("version") in others or is_hidden(done), done
+
+
+HALF = "import sys\n\ndef main():\n    sys.stdin.read()\n    print('{\"hookSpecificOutput\": {\"upd', flush=True)\n    "
+
+
+@pytest.mark.parametrize("args", FILTER, ids=" ".join)
+@pytest.mark.parametrize("ends", ["return 1", "return None", "raise RuntimeError(9)", "raise SystemExit(2)", "raise KeyboardInterrupt"])
+@pytest.mark.parametrize("whose", ["the version's", "uv's, where there is no version"])
+def test_an_answer_that_breaks_off_is_hidden_whole(tmp_path, form, args, ends, whose):
+    """What was said until then isn't JSON, and with it Claude Code shows the
+    tool's answer as it was."""
+    if whose == "the version's":
+        machine = Machine(tmp_path, form, "0.22.0")
+        _cli_is(HALF + ends)(machine)
+    elif form == "bridge":
+        machine = Machine(tmp_path, form)
+        (machine.package / "cli.py").write_bytes(launcher.with_bridge((HALF + ends + "\n").encode()))
+    else:
+        pytest.skip("only the bridge has uv's install behind it")
+    assert is_hidden(machine.run(*args, stdin=b"hook input"))
+
+
+LONG = """
+import json, sys
+
+def main():
+    print(json.dumps({"sent": len(sys.stdin.buffer.read()), "argv": sys.argv[1:], "answer": "\u00fc\u4e2d 'q' \\\\ %s $(x)\\n" * 60000}, ensure_ascii=False))
+    print("why", file=sys.stderr)
+    return 0
+"""
+
+
+@pytest.mark.parametrize("args", FILTER, ids=" ".join)
+@pytest.mark.parametrize("whose", ["the version's", "uv's, where there is no version"])
+def test_an_answer_of_the_filter_is_handed_on_as_it_is(tmp_path, form, args, whose):
+    """Claude Code gives a hook up to 2 MB, and saves a longer answer to a file."""
+    code = LONG.replace("def main():", "def main():\n    sys.stdout.reconfigure(encoding='utf-8', errors='replace')")
+    if whose == "the version's":
+        machine = Machine(tmp_path, form, "0.22.0")
+        _cli_is(code)(machine)
+    elif form == "bridge":
+        machine = Machine(tmp_path, form)
+        (machine.package / "cli.py").write_bytes(launcher.with_bridge(code.encode()))
+    else:
+        pytest.skip("only the bridge has uv's install behind it")
+    done = machine.run(*args, stdin=b"x" * 200 * 1024)
+    said = json.loads(done.stdout.decode("utf-8"))
+    assert (done.returncode, done.stderr.strip(), said["sent"], said["argv"]) == (0, b"why", 200 * 1024, list(args))
+    assert said["answer"] == "\u00fc\u4e2d 'q' \\ %s $(x)\n" * 60000 and len(done.stdout) > 10**6
 
 
 @pytest.mark.parametrize("how", ["read only", "nobody reads"])
@@ -618,6 +688,7 @@ def test_a_bridge_that_is_damaged_lets_no_work_command_through(tmp_path, change)
     machine = Machine(tmp_path, "bridge", "0.22.0")
     change(machine.package / launcher.BRIDGE)
     assert [machine.run(*args).returncode for args in GUARD] == [2, 2, 2]
+    assert all(is_hidden(machine.run(*args)) for args in FILTER)
     assert told(machine.run("read", "3"))["version"] == UVS
 
 
@@ -671,6 +742,7 @@ def test_a_machine_with_no_room_for_a_process_lets_no_work_command_through(tmp_p
     argv = ["/bin/sh", "-c", 'ulimit -u 1 2>/dev/null || ulimit -p 1 || exit 9; exec "$0" "$@"', *machine.command, *GUARD[0]]
     done = subprocess.run(argv, input=b"x", capture_output=True, timeout=60, cwd=machine.repo)
     assert (done.returncode, done.stdout) == (2, b"") and b"ork" in done.stderr, done
+    assert is_hidden(subprocess.run([*argv[:-len(GUARD[0])], *FILTER[0]], input=b"x", capture_output=True, timeout=60, cwd=machine.repo))
 
 
 @posix_only
@@ -689,9 +761,10 @@ def test_a_shell_command_that_the_environment_replaces_lets_nothing_through(tmp_
     machine = Machine(tmp_path, "posix", "0.22.0")
     _cli_is(SAYS.format(ends="return 2"))(machine)
     assert machine.run(*GUARD[0], env={"BASH_FUNC_[%%": "() { return 0; }"}).returncode == 2
+    assert is_hidden(machine.run(*FILTER[0], env={"BASH_FUNC_[%%": "() { return 0; }"}))
 
 
-@pytest.mark.parametrize("args", [("hook", "stop", "--scope", "acme"), ("hook", "git-guard"), ("doctor",)], ids=" ".join)
+@pytest.mark.parametrize("args", [("hook", "stop", "--scope", "acme"), ("hook", "git-guard"), ("hook", "thread-filter"), ("doctor",)], ids=" ".join)
 @pytest.mark.parametrize("code", [0, 1, 5])
 def test_any_other_command_gives_back_its_own_code(tmp_path, form, args, code):
     machine = Machine(tmp_path, form, "0.22.0")
