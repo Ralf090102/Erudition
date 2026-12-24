@@ -31,7 +31,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -365,15 +365,18 @@ def _row(state: str, line: str, installed: str, to: str | None = None, button: t
             "looked": {"at": looked.at.isoformat() if looked.at else None} if looked and looked.failed else None}
 
 
-def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[str, str]) -> None:
+def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[str, str], look_again: Callable[[], object]) -> None:
     """Start `erudition upgrade` for the version `to` that a button named. It
     changes nothing while an upgrade runs. Raises NotOffered for a version
     that no button is for, and PersonalOnly for a work login that would go
-    back. `env` names no account: the command is the personal account's."""
+    back. `env` names no account: the command is the personal account's.
+    `look_again` raises when who clicked has no access any more: a click can
+    wait here for another one."""
     install = this_install()
     if install.home is None:
         raise NotOffered(install.why_not)
     with logline.file_lock(vault / WORKDIR / f"{RUN}.lock"):
+        look_again()
         here = Here(vault, install.home, pin, personal, Sources())
         if to == here.before and not personal:
             raise PersonalOnly

@@ -23,7 +23,7 @@ import ui_world
 import update_world
 from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, upgrade, versions
 from erudition.access import AccountView
-from erudition.dailynote import read_json
+from erudition.dailynote import WORKDIR, read_json
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import Clock, Tab, unnamed
 from test_page_data import Page
@@ -332,6 +332,22 @@ def test_an_account_that_left_installs_nothing(machine, tab):
     page = tab("acme")
     approved_without_acme(machine.vault)
     assert page.ask("/api/upgrade", {"to": NEXT})[0] == 403 and machine.ran() == []
+
+
+def test_an_account_that_left_while_its_click_waited_installs_nothing(machine, tab):
+    """Behind the click of another."""
+    machine.pins(NEXT)
+    machine.upgrades()
+    page, answers = tab("acme"), []
+    row_of(page)
+    click = threading.Thread(target=lambda: answers.append(page.ask("/api/upgrade", {"to": NEXT})[0]))
+    with logline.file_lock(machine.vault / WORKDIR / f"{updates.RUN}.lock"):
+        click.start()
+        click.join(1)
+        assert click.is_alive()
+        approved_without_acme(machine.vault)
+    click.join()
+    assert answers == [403] and machine.ran() == []
 
 
 # --- how a run ended --------------------------------------------------------

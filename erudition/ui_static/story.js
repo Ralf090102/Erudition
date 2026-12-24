@@ -3,7 +3,7 @@
 import {S, address, draw, drawSoon} from "./state.js";
 import {h, btn, bad, muted, fold, flip} from "./dom.js";
 import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
 
 /* Text the page didn't write, beside text it did: neither turns the other's
    direction. */
@@ -102,7 +102,7 @@ async function askUnnamed(thread, one, context, again = false) {
   if (own.asking || own.for === at && !again) return;
   unnamed.set(key, Object.assign(own, {asking: true, for: at, error: null}));
   if (again || !own.said) draw();
-  const said = await call("/api/unnamed", {thread, at: one.at});
+  const said = await read("/api/unnamed", {thread, at: one.at});
   Object.assign(own, {asking: false}, said.error ? {error: said.error} : {said});
   drawSoon();
 }

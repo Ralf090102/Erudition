@@ -154,6 +154,7 @@ class Limits:
     t3_stale: float = 30
     t3_written: float = 26 * 3600
     t3_quiet: float = 3600
+    t3_settles: float = 5
     t3_again: float = 2
     t3_hold: float = 0.8
     split_after: float = 0
@@ -352,9 +353,11 @@ class T3Watch:
 
     An ask starts a program for a second of processor time, so a thread that
     is quiet is left alone: T3 Code said that it is done, and its transcript
-    is as it was at that ask. Its next turn writes there. It is asked about
-    again after `t3_quiet` seconds. A word older than `t3_stale` seconds
-    counts as none, but for a thread that a round found quiet since.
+    is as it was at that ask. Its next turn writes there. An ask less than
+    `t3_settles` seconds after that write makes no thread quiet, as T3 Code
+    may not have heard of the turn yet. A quiet one is asked about again after
+    `t3_quiet` seconds. A word older than `t3_stale` seconds counts as none,
+    but for a thread that a round found quiet since.
 
     Beside that round a listed thread is asked about at once when its
     transcript shows what the kept word doesn't know of: a question opened or
@@ -468,7 +471,8 @@ class T3Watch:
                 if bound.thread in self.asking:
                     continue
                 self.asking.add(bound.thread)
-                self.rounds[bound.thread] = written, time.monotonic()
+                is_settled = written is not None and abs(time.time() - written.mtime / 1e9) >= self.limits.t3_settles
+                self.rounds[bound.thread] = written if is_settled else None, time.monotonic()
             waits.append(threading.Event())
             self.queue.put((bound.thread, waits[-1]))
         self._start_askers()
@@ -1558,7 +1562,7 @@ class Server(ThreadingHTTPServer):
         to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
         pin = Vault.of(self.config).pin.version
         try:
-            updates.begin(vault, pin, to, view is None, _personal_env())
+            updates.begin(vault, pin, to, view is None, _personal_env(), lambda: view and self.view_of(view.account))
         except updates.NotOffered as exc:
             raise Refused(400, str(exc)) from None
         except updates.PersonalOnly:

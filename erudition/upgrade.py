@@ -223,7 +223,8 @@ def _run(
 @dataclass(frozen=True)
 class Page:
     """The vault's page server, to be started again: `config_dir` is the
-    Claude config folder of the account it ran for, None for personal."""
+    Claude config folder of the account it ran for, None for personal, whose
+    own environment this is, as no other account runs `upgrade`."""
 
     vault: Path
     config_dir: Path | None
