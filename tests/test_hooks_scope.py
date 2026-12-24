@@ -491,7 +491,8 @@ def test_version_and_host_status(env, capsys):
 
 
 @pytest.mark.parametrize("pin, said", [
-    ("0.23.0", "Erudition 0.23.0 is held back on this machine; 0.22.0 is in use."), ("0.23.1", "Erudition 0.22.0 differs from the pinned 0.23.1.")])
+    ("0.23.0", "Erudition 0.23.0 is held back on this machine; 0.22.0 is in use."),
+    ("0.23.1", "Erudition 0.23.1 is ready and 0.22.0 is installed: click Install on Erudition's page.")])
 def test_a_version_that_is_held_back_is_said_in_place_of_the_pin(env, capsys, tmp_path, pin, said):
     went_back_to(tmp_path, "0.22.0", "0.23.0", env["mp"])
     manifest = env["vault"] / "System/machines.toml"

@@ -34,6 +34,7 @@ from pathlib import Path
 import page_world
 import pytest
 import ui_world
+import update_world
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
@@ -668,6 +669,20 @@ PAGE_BREAKS = {
 }
 
 
+def plant_upgrade(world: World) -> update_world.Machine:
+    """This Erudition as one of a machine's versions, with a newer one pinned
+    that a click of the personal account's didn't install. Its programs are
+    none, so that a click here can't start one."""
+    machine = update_world.Machine(world.home, world.vault)
+    machine.pins(update_world.NEXT)
+    machine.says()
+    for name, text in (("upgrade.log", "❌ upgrade: nothing can be written in /PERSONAL-why-7f3a/ACME-why-7f3a/TUNDRA-why-7f3a"),
+                       ("upgrade-run.json", json.dumps({"pid": 2**31 - 1, "to": update_world.NEXT, "at": "2026-03-10T09:00:00+01:00",
+                                                        "before": machine.versions.state().text()}))):  # type: ignore[union-attr]
+        (world.vault / ".erudition" / name).write_text(text, encoding="utf-8")
+    return machine
+
+
 def _whole_lines(text: str) -> str:
     """A search answer's lines in one piece: a hit cuts a marker in two."""
     return "".join("\n" + "".join(piece for piece, _ in result["line"]) for result in json.loads(text).get("results", []))
@@ -716,6 +731,7 @@ def sweep_page(world: World, account: str) -> None:
     changes = plant_settings(world)
     planted = {owner: settings_of(world, owner).read_bytes() for owner in SESSIONS}
     env, sent = fake_t3(world)
+    prefix, sys.prefix = sys.prefix, str(plant_upgrade(world).prefix)
     server, ask = page_server(world, account)
     server.t3.refresh()
 
@@ -790,6 +806,8 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"settings theme, {state}", "/api/settings", {"theme": "vault/PERSONAL-file-7f3a"})
         ask(f"look, {state}", "/api/look", {})
         ask(f"count, {state}", "/api/count", {"what": "open"})
+        for to in (update_world.NEXT, update_world.OLD, update_world.LATER):
+            ask(f"upgrade {to}, {state}", "/api/upgrade", {"to": to})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
         captured(state)
         written(state)
@@ -803,6 +821,7 @@ def sweep_page(world: World, account: str) -> None:
             (vault / rel).write_bytes(unbroken)
     finally:
         server.finish()
+        sys.prefix = prefix
         for name, value in env.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -1005,6 +1024,8 @@ THREAD_SHOWS = {
     "undo {own}'s t-{own}": ['{"ok": true}'],
     "compact t-{own}": ['{"asked": true}'],
     "compacted": ["{OWN}-compacted-7f3a"],
+    "home": ["0.23.0 wasn't installed: it couldn't begin. 0.22.0 is still in use."],
+    "upgrade 0.21.0": ["Only the personal account goes back to an older version."],
     "settings of {own}": ['"tidy": "off"', "mcp__weather"],
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
     "image {Own}": ["{OWN}-picture-7f3a"],

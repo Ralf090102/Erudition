@@ -90,7 +90,7 @@ def test_session_start_warns_when_the_installed_version_is_below_the_pin(
 
 @pytest.mark.parametrize(("pin", "said"), [
     ("0.23.0", "↷ Erudition 0.23.0 is held back on this machine; 0.22.0 is in use"),
-    ("0.23.1", "⚠️ Erudition 0.22.0 is installed but this vault pins 0.23.1: run erudition upgrade"),
+    ("0.23.1", "⚠️ Erudition 0.23.1 is ready and 0.22.0 is installed: click Install on Erudition's page, or run erudition upgrade."),
 ])
 def test_session_start_doesnt_ask_for_a_version_that_was_gone_back_from(vault, tmp_path, capsys, monkeypatch, pin, said):
     went_back_to(tmp_path, "0.22.0", "0.23.0", monkeypatch)

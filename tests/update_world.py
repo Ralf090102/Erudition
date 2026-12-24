@@ -91,7 +91,7 @@ class Machine:
 
     def has(self, version: str) -> Path:
         folder = self.versions.folder(version)
-        (folder / SITE / f"erudition_mcp-{version}.dist-info").mkdir(parents=True)
+        (folder / SITE / f"erudition_mcp-{version}.dist-info").mkdir(parents=True, exist_ok=True)
         for name in (versions.PYTHON, versions.PROGRAM):
             (folder / name).parent.mkdir(exist_ok=True)
             (folder / name).write_bytes(b"a program")
