@@ -688,6 +688,11 @@ class Versions:
         if package is None:
             return refused
         cli = package / "cli.py"
+
+        def put_back() -> None:
+            put(cli, launcher.without_bridge(was))
+            (package / launcher.BRIDGE).unlink()
+
         try:
             was = cli.read_bytes()
             put(package / launcher.BRIDGE, launcher.bridge(self.home))
@@ -697,7 +702,7 @@ class Versions:
         except OSError as exc:
             return f"{refused}, nor the bridge {cli} ({_why(exc)})"
         self.step("bridge")
-        return self._put_back_unless_it_runs(place, current, lambda: put(cli, launcher.without_bridge(was)))
+        return self._put_back_unless_it_runs(place, current, put_back)
 
     def _put_back_unless_it_runs(self, place: Path, version: str, put_back: Callable[[], object]) -> str | None:
         """Try what is at `place` now. Why it doesn't run `version`, else None."""

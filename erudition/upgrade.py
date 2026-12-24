@@ -1349,7 +1349,11 @@ class _Beside:
         self.say_problems()
         if self.args.back and (state := self.versions.state()) is not None and state.held:
             print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
-        if self.paths is not None and self.on_the_path() == "launcher" and os.path.lexists(self.paths.folder):
+        there = self.on_the_path()
+        if there == "bridge" and (current := self.versions.current()):
+            print(f"↷ upgrade: a session from before the move keeps uv's {self.place} open. It runs {current} for every new start; "
+                  "the first upgrade after that session has ended puts the launcher in its place")
+        if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
             print("↷ upgrade: uv still holds its old install; once every session from before the move has ended, "
                   f"delete it: {_deletes(self.paths.folder, self.host)}")
         return 0
