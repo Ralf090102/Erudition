@@ -37,7 +37,7 @@ async function askTidy(asked = call("/api/memory-tidy", {})) {
   if (turn !== T.asked) return false;
   T.error = said.error ?? null;
   if (said.state === "reading") setTimeout(() => { if (turn === T.asked && !S.out && S.route.name === "memories") loadTidy(); }, READING_MS);
-  if (!said.error) T.given = said.state === "reading" && T.given?.state === "ready" ? {...said, state: "ready", unopened: T.given.unopened} : said;
+  if (!said.error) T.given = said.state === "reading" && T.given?.state === "ready" ? {...said, state: "ready", unopened: T.given.unopened, untold: T.given.untold} : said;
   return JSON.stringify([T.given, T.error]) !== was;
 }
 async function loadTidy() {
@@ -281,8 +281,9 @@ function tidySection({same, unopened}) {
   const part = (label, ...kids) => h("div", {class: "part"}, muted(label), ...kids);
   const inside = [
     same.length ? part("Nearly the same text, or the same name", same.map(group)) : null,
-    unopened.length || isShort ? part(`Not opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
-      isShort ? h("p", {}, `This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`) : unopened.map(notOpened)) : null,
+    unopened.length || isShort || given.untold ? part(`Not opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
+      isShort ? h("p", {}, `This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`)
+        : given.untold ? h("p", {}, `A command that can't be read, in a thread of ${shortDay(dayOf(new Date(given.untold)))}, may have opened any of them.`) : unopened.map(notOpened)) : null,
     given.kept ? h("div", {class: "acts"}, muted(`${given.kept} kept`), btn("Bring back", keepNone, "bring back", "text"), told("bring back")) : null].filter(Boolean);
   return section(error ? bad(`Not up to date: ${error.replace(/\.$/, "")}.`) : null, inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
 }

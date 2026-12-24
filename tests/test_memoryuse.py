@@ -87,7 +87,7 @@ def answer(tidying: Tidying, view: AccountView | None = None) -> dict:
     until = time.monotonic() + 60
     while time.monotonic() < until:
         said = tidying.document(view)
-        assert said.keys() == {"state", "same", "unopened", "days", "kept"}
+        assert said.keys() == {"state", "same", "unopened", "untold", "days", "kept"}
         if said["state"] == "ready":
             return said
         assert said["unopened"] == [], "told before the sessions are read"
@@ -603,6 +603,29 @@ def test_what_a_search_opened(many, tidying):
         assert opened_by(many, tidying, code, "Grep", {"pattern": "words", **given}) == opened, given
     assert opened_by(many, tidying, place, "Grep", {"pattern": "words"}) == GARDENS
     assert opened_by(many, tidying, code, "Glob", {"pattern": f"{place}/*.md"}) == set()
+
+
+def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(many, tidying):
+    """The day of the newest such session, and only when it is what empties
+    the list."""
+    def untold(*commands: str, view: AccountView | None = None) -> str | None:
+        made = [Session(many).runs(command).ends(days=days) for days, command in enumerate(commands, 3)]
+        said = answer(tidying, view)
+        for path in made:
+            path.unlink()
+        assert not said["untold"] or said["unopened"] == []
+        return said["untold"] and dt.datetime.fromisoformat(said["untold"]).astimezone().date().isoformat()
+
+    def day(days: int) -> str:
+        return dt.date.fromtimestamp(time.time() - days * 86400).isoformat()
+
+    every = "cat ~/.claude/projects/*/memory/*.md", f"cat {(many / 'my-vault/Memory').as_posix()}/*.md"
+    assert untold("cat $X/memory/*.md") == day(3)
+    assert untold("cat $X/src/memory/*.md", "cat $X/memory/*.md", "cat $X/memory/*.md") == day(4)
+    for told in ("ls",), ("cat $X/memory/style.md",), every, ("cat $X/memory/*.md", *every):
+        assert untold(*told) is None, told
+    Session(many).ends("acme", days=80)
+    assert untold("cat $X/memory/*.md", view=acme(many, "Memory/writing.md")) is None
 
 
 IN_POWERSHELL = {

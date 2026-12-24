@@ -258,6 +258,11 @@ def _leads_to(path: str, cwd: str) -> str:
     return re.sub(r"[^\w/:.-]", "?", os.path.realpath(path).replace("\\", "/")) if _is_link(Path(path)) else ""
 
 
+def _is_untold(named: Named) -> bool:
+    """Whether it can be all of any memory folder."""
+    return named[0].startswith(LIVE) and named[0].count("/") == 1 and not named[1]
+
+
 class _TooMuchError(Exception):
     """A command that names more paths than anybody would wait for."""
 
@@ -680,13 +685,14 @@ class _Kept:
 @dataclass(frozen=True)
 class _Known:
     """What some transcripts say: the files and folders `opened` in them;
-    those still to be read; and those of which another state than the present
-    one is known."""
+    those still to be read; those of which another state than the present one
+    is known; and those with a command that can have opened anything."""
 
     opened: set[File]
     folders: set[Named]
     missing: list[_Transcript]
     passing: list[_Transcript]
+    untold: list[_Transcript]
 
 
 class _Sessions:
@@ -739,7 +745,7 @@ class _Sessions:
             self.readers = {name: reader for name, reader in self.readers.items() if name[0] in held}
 
     def known(self, written: Iterable[_Transcript], since: int) -> _Known:
-        found = _Known(set(), set(), [], [])
+        found = _Known(set(), set(), [], [], [])
         for transcript in written:
             kept = self.kept.get(transcript.path)
             if kept is None or not (kept.stamp == transcript.stamp or kept.turn >= since and (kept.stamp or kept.failed >= TRIES)):
@@ -748,6 +754,8 @@ class _Sessions:
                 found.passing.append(transcript)
             found.opened.update(kept.opened if kept else ())
             found.folders.update(kept.folders if kept else ())
+            if kept and any(map(_is_untold, kept.folders)):
+                found.untold.append(transcript)
         return found
 
     def read(self, wanted: Sequence[_Transcript], until: float) -> bool:
@@ -911,7 +919,9 @@ class Tidying:
     def document(self, view: AccountView | None) -> dict[str, Any]:
         """`same`: the ids of the memories that nearly repeat each other, in
         groups; `unopened`: those older than `DAYS` days that no session of
-        the viewer's accounts opened in them; `days`: for how many, `DAYS` at
+        the viewer's accounts opened in them; `untold`: when none is left
+        only for a command that can't be read and may have opened any, how
+        late its session goes; `days`: for how many, `DAYS` at
         most, there are sessions here; `kept`: how many memories and groups
         the viewer keeps out of the two."""
         document = self._ask(view)
@@ -993,10 +1003,10 @@ class Tidying:
         given = self._given(sources)
         old = [one.id for one in held if self._is_old(one, sources) and _lies(one, sources) not in given] if days == DAYS else []
         lying = _Lying(self.vault, held, found.copies(), folders, sources)
-        unopened = self._unopened([id for id in old if id not in kept], lying, written, _viewer(view), sources)
+        unopened, untold = self._unopened([id for id in old if id not in kept], lying, written, _viewer(view), sources)
         sources.beside["texts"] = texts
         return {"state": "reading" if unopened is None else "ready", "same": [group for group in same if group_id(group) not in kept],
-                "unopened": unopened or [], "days": days, "kept": len(kept)}
+                "unopened": unopened or [], "untold": untold, "days": days, "kept": len(kept)}
 
     def _given(self, sources: changes.Sources) -> set[str]:
         """Where the notes lie that Erudition gives every session at its
@@ -1038,8 +1048,10 @@ class Tidying:
         sources.changes_at(old_at)
         return old_at <= sources.now
 
-    def _unopened(self, old: list[str], lying: _Lying, written: list[_Transcript], viewer: str, sources: changes.Sources) -> list[str] | None:
-        """Those of `old` that no session opened; None while that isn't known."""
+    def _unopened(self, old: list[str], lying: _Lying, written: list[_Transcript], viewer: str,
+                  sources: changes.Sources) -> tuple[list[str] | None, str | None]:
+        """Those of `old` that no session opened, None while that isn't
+        known, and `untold` as `document` has it."""
         self.sessions.of(viewer, written)
         since, until, tried, is_late = self.sessions.round(viewer), time.monotonic() + WAIT, set[Path](), False
         while True:
@@ -1055,9 +1067,11 @@ class Tidying:
             for transcript in (*known.missing, *known.passing):
                 sources.asked.lost("file", str(transcript.listed_as))
         if left and known.missing:
-            return None
+            return None, None
         self.sessions.answered(viewer)
-        return left
+        if left or not known.untold or lying.opened(known.opened, itertools.filterfalse(_is_untold, known.folders)).issuperset(old):
+            return left, None
+        return left, _moment(known.untold[0].stamp.mtime / 1e9).isoformat()
 
 
 def _viewer(view: AccountView | None) -> str:

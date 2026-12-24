@@ -1428,7 +1428,7 @@ def check_a_memory_the_account_cant_write_can_only_be_kept(site: Callable[..., S
     page.unroute_all(behavior="ignoreErrors")
 
 
-def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Callable[..., Site]) -> None:
+def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Callable[..., Site], shots: Path) -> None:
     """Each with the list below it. While the page asks again, what was
     known of the sessions stands."""
     s = site(untidy, page_world)
@@ -1453,7 +1453,18 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     told.update(same=[])
     come_back(page)
     page.locator("#tidy summary", has_text="Nothing to tidy.").wait_for()
-    told.update(days=60)
+    told.update(days=60, untold="2026-03-08T12:00:00+00:00")
+    come_back(page)
+    why = "A command that can't be read, in a thread of 8 Mar, may have opened any of them."
+    tidy.get_by_text(why).wait_for()
+    assert tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text("too few to tell").count() == 0
+    shots_at(page, shots, "tidy-untold")
+    told.update(state="reading", untold=None)
+    with page.expect_response("**/api/memory-tidy"):
+        come_back(page)
+    page.wait_for_timeout(300)
+    assert tidy.get_by_text(why).count() == 1, "what was known of the sessions went"
+    told.update(state="ready")
     come_back(page)
     page.locator("#tidy summary").wait_for(state="detached")
     assert squeeze(tidy.inner_text()) == "Nothing to tidy." and page.locator(".memory").count() == 12
