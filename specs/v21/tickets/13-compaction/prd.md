@@ -14,11 +14,14 @@ Facts (2026-12-22 and 23, this account's transcripts): the transcript keeps ever
    - A name counts beside a letter of a script without capitals (`请读plan.md。`), in Markdown's emphasis (`_a.py_`), with its `_` escaped (`a\_b.py`), and with `%20` in a link's target [2026-12-24].
    - When two of the files share a name, the folder before it must stand there too. Where their folders have the same name (two checkouts), the name is enough. A file at the top of the vault, or right in the folder the session started in, has no folder to say: the name without one means it [2026-12-24].
    - One file is one entry, by whatever way it was read: a link to it, a path with `..`. What names or keeps one of its ways settles the file [2026-12-24].
-   - Limits [2026-12-24]. These are listed though a reader sees the name: a file that shares its name, when its folder is said apart from it (a table, a tree, "In v2/: plan.md"); a name written with a non-breaking hyphen or space; braces with a space in them (`{prd, eval}.md`).
+   - Limits [2026-12-24]. These are listed though a reader sees the name: a file that shares its name, when its folder is said apart from it (a table, a tree, "In v2/: plan.md"); a name written with a non-breaking hyphen or space; braces with a space in them (`{prd, eval}.md`); a name that is part of 1,000 longer ones before it stands alone.
    - Until the summary's record has come, nothing is said.
 3. The `compacted` event gets `unnamed`: how many. `POST /api/unnamed {"thread", "at"}` → `{"items": [{"path", "folder", "tokens", "times", "again"}], "more"}`, the largest 40; `again` when it was read again after that compaction.
 4. **The page.** Under "Compacted": "12 notes and files aren't named in the summary", which opens on the list: name and folder as in Story (04), tokens (≈), "read again since" in muted text. A vault note opens the peek. Zero: no line.
 5. Accounts: a path goes through `filesight` (04). What the viewer may not see is left out and not counted.
+   - For an account, the whole way to a file is asked about: the path as it is written, the folder of each link followed on it (those before a `..` too), and where it ends. If the account may not know of one of them, the list and the count are as if the file was never read that way [2026-12-24].
+   - So the list may omit a file that Story says was read. A note read through a link of the person's own to the vault is omitted too: the settings know the vault only by its real path [2026-12-24].
+   - A link above the folders an account's work lies in (its code, its projects, its Claude folder) hides nothing: every path there goes through it [2026-12-24].
 6. `clear` and a session resumed from another are no compaction.
 
 ## Non-goals
