@@ -8,6 +8,7 @@ shows that Claude Code still writes them."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from test_sessions import SESSION, Log
 
 from erudition import subagents
 from erudition.digest import run_digest
+from erudition.sessions import SubagentCall
 from erudition.subagents import Subagent
 from ui_world import link
 
@@ -196,6 +198,27 @@ def test_nothing_is_opened_outside_the_accounts_folder(tmp_path, config_dir, tra
     assert found == ([("", ["/code/widget/a.py"])] if linked == "a meta file" else [])
 
 
+@pytest.mark.parametrize("leads", ["out of it", "inside"])
+def test_a_link_whose_file_cant_be_asked_just_now_is_judged_by_where_it_leads(tmp_path, config_dir, transcript, monkeypatch, leads):
+    """The list has nothing of it but its name, and by the time it is opened
+    its file may answer again."""
+    theirs = put(Log().save(tmp_path / ".claude" if leads == "out of it" else config_dir / "moved"), "a", one_read("/code/widget/a.py"), "toolu_1")
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    link(folder / theirs.name, theirs)
+    ask = os.stat
+
+    def held(path, *args, **kwargs):
+        if Path(os.fspath(path)).name == theirs.name and Path(os.fspath(path)).parent == folder and kwargs.get("follow_symlinks", True):
+            raise PermissionError(13, "held", str(path))
+        return ask(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", held)
+    found: list = []
+    seen = opened(lambda: found.extend(told(transcript, config_dir)), tmp_path / ".claude")
+    assert (seen, found) == (set(), [] if leads == "out of it" else [("", ["/code/widget/a.py"])])
+
+
 @pytest.mark.parametrize("linked", ["the session's folder", "the files"])
 def test_a_link_inside_the_accounts_folder_is_followed(config_dir, transcript, linked):
     moved, folder = config_dir / "moved", transcript.with_suffix("")
@@ -246,20 +269,40 @@ def test_only_so_many_files_are_kept(tmp_path, config_dir, monkeypatch):
     assert [read_again(path) for path in (first, first, second, second, first)] == [2, 0, 2, 0, 2]
 
 
-def test_how_far_the_files_have_got_is_told_without_opening_one(tmp_path, config_dir, transcript):
-    """Their number and size, those of the account's own alone."""
-    assert subagents.grown(transcript, config_dir) == (0, 0)
-    path = put(transcript, "a", one_read("/code/widget/a.py"), "toolu_1")
+def called(minutes_ago: float) -> SubagentCall:
+    at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)
+    return SubagentCall("Agent", "Survey", at.isoformat(), 0)
+
+
+def test_how_far_the_subagents_have_got_is_told_without_opening_a_file(tmp_path, config_dir, transcript):
+    """The open calls, how many of these and of the files are of the last
+    half hour, and the files' number and size: those of the account's own
+    alone."""
+    def told_now(*calls: SubagentCall) -> tuple:
+        return tuple(subagents.progress(transcript, config_dir, calls, dt.datetime.now(dt.timezone.utc)))
+
+    assert told_now() == (0, 0, 0, 0) and told_now(called(29), called(31)) == (2, 1, 0, 0)
+    path = put(transcript, "a", one_read("/code/widget/a.py"), "toolu_1", hours_ago=31 / 60)
     size = path.stat().st_size + path.with_suffix(".meta.json").stat().st_size
     found: list = []
-    assert {how for how, _ in opened(lambda: found.append(subagents.grown(transcript, config_dir)), tmp_path)} == {"listed"}
+    assert {how for how, _ in opened(lambda: found.append(told_now(called(31))), tmp_path)} == {"listed"}
     with path.open("ab") as file:
         file.write(b"{}\n")
-    put(transcript, "b", b"")
-    assert found == [(1, size)] and subagents.grown(transcript, config_dir) == (2, size + 3)
+    put(transcript, "b", b"", hours_ago=31 / 60)
+    assert found == [(1, 0, 1, size)] and told_now(called(31)) == (1, 1, 2, size + 3)
     path.parent.rename(tmp_path / "theirs")
     link(path.parent, tmp_path / "theirs")
-    assert subagents.grown(transcript, config_dir) == (0, 0)
+    assert told_now(called(31)) == (1, 0, 0, 0)
+
+
+@pytest.mark.parametrize("minutes, theirs, is_moving", [
+    (0, (), True), (29, (), True), (31, (), False), (31, (29,), True), (90, (31, 29), True), (90, (31, 45), False), (0, (31,), True)],
+    ids=["just called", "no file yet", "never a file", "its file", "one it started", "all still", "just resumed"])
+def test_a_subagent_moves_while_one_of_its_files_did_or_its_call_is_new(config_dir, transcript, minutes, theirs, is_moving):
+    for n, ago in enumerate(theirs):
+        put(transcript, f"{n}", sub(), "toolu_1", hours_ago=ago / 60)
+    now = dt.datetime.now(dt.timezone.utc)
+    assert subagents.is_moving(called(minutes), subagents.of(transcript, config_dir), now) is is_moving
 
 
 def test_subagents_that_say_they_started_each_other_have_no_call(config_dir, transcript):

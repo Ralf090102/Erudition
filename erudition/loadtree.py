@@ -4,6 +4,8 @@ subagent had for its result (v21/14). No HTTP here, and nothing is stored."""
 
 from __future__ import annotations
 
+import datetime as dt
+import ntpath
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -121,14 +123,24 @@ class _Subagents:
     context any more: its subagent is only counted."""
 
     def __init__(self, session: KeptSession, place: sessions._Vault, shown: _Shown) -> None:
-        self._calls, self._place, self._shown = session.record.subagents, place, shown
+        self._calls, self._place, self._shown, self._now = session.record.subagents, place, shown, dt.datetime.now(dt.timezone.utc)
         self._found = subagents.of(session.bound.transcript, session.bound.config_dir)
         self._by_call: dict[str, list[Subagent]] = {}
         for one in sorted(self._found, key=lambda one: (one.is_nested, one.began)):
             self._by_call.setdefault(one.call, []).append(one)
 
     def has(self, call: str | None) -> bool:
-        return call in self._by_call
+        """Also one that has no file yet and no end."""
+        return call in self._by_call or bool(call and self.state(call))
+
+    def state(self, call: str) -> dict[str, str]:
+        """How the subagent of a call without an end stands: `running`, or
+        `unknown` when it has stood still for too long. Nothing for one that
+        ended."""
+        one = self._calls.get(call)
+        if one is None or not one.is_open:
+            return {}
+        return {"state": "running" if subagents.is_moving(one, self._by_call.get(call, []), self._now) else "unknown"}
 
     def of(self, call: str) -> list[dict[str, Any]]:
         """The window of the subagent this call started, and those of the
@@ -136,9 +148,9 @@ class _Subagents:
         return [{**self._window(one), **({"nested": True, **self._text(one.description)} if one.is_nested else {})} for one in self._by_call.get(call, [])]
 
     def running_in(self, turn: int) -> dict[str, Any]:
-        """Those without a result yet, whose call the turn made, also when
-        they wrote nothing yet."""
-        rows = [{"name": one.name, **self._text(one.says), "own": self.of(call)} for call, one in self._calls.items() if one.turn == turn]
+        """Those that the context holds no result of yet and whose call the
+        turn made, also when they wrote nothing yet."""
+        rows = [{"name": one.name, **self._text(one.says), **self.state(call), "own": self.of(call)} for call, one in self._calls.items() if one.turn == turn]
         return {"running": rows} if rows else {}
 
     def others(self) -> dict[str, Any]:
@@ -160,12 +172,18 @@ class _Subagents:
         read them, then those that were `loaded` for it, `FILES_KEPT` at most
         together. Of each, those that the viewer isn't told of come last, so
         that they take the place of none."""
-        opened = {self._place.relative(path) or path: self._file(one, path) for path in one.reads if path not in one.loaded}
-        loaded = {at: self._file(one, path) for path in one.reads if path in one.loaded and (at := self._place.relative(path) or path) not in opened}
+        opened = {self._key(path): self._file(one, path) for path in one.reads if path not in one.loaded}
+        loaded = {key: self._file(one, path) for path in one.reads if path in one.loaded and (key := self._key(path)) not in opened}
         files, others = (sorted(found.values(), key=lambda path: path in (HIDDEN_NOTE, HIDDEN_FILE)) for found in (opened, loaded))
         listed = others[:max(FILES_KEPT - len(files), 0)]
         return {"tokens": one.tokens, "read": len(files), "files": files[:FILES_KEPT], **({"loaded": listed} if listed else {}),
                 "more": max(len(files) + len(others) - FILES_KEPT, 0)}
+
+    def _key(self, path: str) -> str:
+        """What two spellings of one file share."""
+        # platform: Claude Code's read tool keeps a path as it was given, on Windows with `/` or `\` and either case (2.1.353). Only there does a path's text alone say where a `..` leads.
+        is_of_windows = shellfiles.system_of(path) is ntpath
+        return same_path_key(self._place.relative(path) or (ntpath.normpath(path) if is_of_windows else path))
 
     def _file(self, one: Subagent, path: str) -> str:
         """As `_file` tells one that the session's own shell read; it lies
@@ -192,7 +210,7 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
 def _with_its_window(row: dict[str, Any], theirs: _Subagents) -> dict[str, Any]:
     if "call" not in row:
         return row
-    return {**{key: value for key, value in row.items() if key != "call"}, "own": theirs.of(row["call"])}
+    return {**{key: value for key, value in row.items() if key != "call"}, **theirs.state(row["call"]), "own": theirs.of(row["call"])}
 
 
 def _placed(item: dict[str, Any], place: sessions._Vault, shown: _Shown) -> dict[str, Any]:
@@ -227,7 +245,7 @@ def _unplaced(one: shellfiles.Read, shown: _Shown) -> str:
 
 def _row(item: dict[str, Any], project: _Project, shown: _Shown, theirs: _Subagents) -> dict[str, Any]:
     """An item as a row, with the label of the input that a file the viewer
-    is told of was, and the `call` that a subagent's window is known of."""
+    is told of was, and the `call` that a subagent is known of."""
     kept = ("name", "kind", "tokens", "target", "target_kind", "files", "named_by")
     paths = [item["target"]] if item.get("target_kind") == "path" else []
     declared = project.input_of(list(filter(shown.is_told, [*paths, *item.get("files", [])])))

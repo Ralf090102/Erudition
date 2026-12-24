@@ -1928,7 +1928,7 @@ def test_an_account_is_told_of_its_subagents_without_a_word_or_a_place(world, ac
     [atwork], [lost] = [turn["running"] for turn in tree["turns"] if "running" in turn], tree["others"]["items"]
     for [own] in (done, atwork[0]["own"], lost["own"]):
         assert (own["tokens"], own["read"], sorted(own["files"]), own["more"]) == (1000, 6, ["a file"] * 4 + ["a vault note"] * 2, 0)
-    assert set(atwork[0]) == {"name", "own"} and set(lost) == {"own"} and page_leaks(world, account) == []
+    assert set(atwork[0]) == {"name", "state", "own"} and set(lost) == {"own"} and page_leaks(world, account) == []
 
 
 SUBAGENT_FILTERS = {
@@ -1966,7 +1966,7 @@ def test_the_subagents_behind_a_link_to_another_accounts_are_nobodys(world, monk
         [atwork] = [row for turn in tree["turns"] for row in turn.get("running", [])]
         listed = "others" in tree or bool(atwork["own"]) or any("own" in row for turn in tree["turns"] for row in turn["items"])
         grown = _answer(world, "thread t-load, linked")["subagents"]
-        assert (grown != {"files": 0, "bytes": 0}) is listed
+        assert grown["open"] == 1 and ((grown["files"], grown["bytes"]) != (0, 0)) is listed
         return listed
 
     assert not tells_of_any()

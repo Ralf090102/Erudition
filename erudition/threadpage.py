@@ -301,7 +301,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
-SUBAGENTS_LOOKED_AT = dt.timedelta(seconds=10)
+SUBAGENTS_LOOKED_AT, STILL_ONES_LOOKED_AT = dt.timedelta(seconds=10), dt.timedelta(minutes=5)
 _AFTER = dt.timedelta(milliseconds=1)
 _SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
 
@@ -468,18 +468,20 @@ class Threads:
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view, sources), nothing),
             "story": part("story", lambda: self._story(bound, shown, view, sources), NO_STORY),
             "problems": problems,
-            **(self._at_work(bound, shown, sources) if bound and shown else {}),
+            **(self._at_work(bound, shown, now, sources) if bound and shown else {}),
         }
 
-    def _at_work(self, bound: Bound, record: sessions.Record, sources: Sources) -> dict[str, Any]:
-        """How far the subagents have got while the session waits for one:
-        its own transcript stands still then. Their folder is looked at here
-        and at no question of the page: the clock makes the document old."""
-        if not any(call.is_at_work for call in record.subagents.values()):
+    def _at_work(self, bound: Bound, record: sessions.Record, now: dt.datetime, sources: Sources) -> dict[str, Any]:
+        """How far the subagents have got while one has no end: the session's
+        own transcript can stand still then. Their folder is looked at here
+        and at no question of the page: the clock makes the document old,
+        seldom once they all stand still, as those of a killed session do."""
+        open_calls = [call for call in record.subagents.values() if call.is_open]
+        if not open_calls:
             return {}
-        sources.changes_at(sources.now + SUBAGENTS_LOOKED_AT)
-        files, size = subagents.grown(bound.transcript, bound.config_dir)
-        return {"subagents": {"files": files, "bytes": size}}
+        got = subagents.progress(bound.transcript, bound.config_dir, open_calls, now)
+        sources.changes_at(now + (SUBAGENTS_LOOKED_AT if got.moving else STILL_ONES_LOOKED_AT))
+        return {"subagents": got._asdict()}
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
                said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None,

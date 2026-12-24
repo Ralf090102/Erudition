@@ -10,6 +10,7 @@ an item's tokens are its characters."""
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -22,8 +23,9 @@ from test_subagents import sub as subagents_log
 
 import page_world
 import ui_world
-from erudition import access, inputs, loadtree, roadmap, threadpage
+from erudition import access, inputs, loadtree, manifest, roadmap, threadpage
 from erudition.access import AccountView
+from page_world import ends, launched, messaged
 
 INPUTS = """
 ### Inputs
@@ -450,9 +452,10 @@ def tree_with(world: Path, log: Log, view=None, **subagents: tuple) -> dict:
     return told
 
 
-def starts(log: Log, call: str, says: str, tokens: int = 1_000) -> None:
+def starts(log: Log, call: str, says: str, tokens: int = 1_000, name: str = "Agent", minutes_ago: float = 0) -> None:
     """The call of a subagent that has no result yet."""
-    log.answer(tokens, {"type": "tool_use", "id": call, "name": "Agent", "input": {"description": says, "prompt": "p"}})
+    at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)
+    log.answer(tokens, {"type": "tool_use", "id": call, "name": name, "input": {"description": says, "prompt": "p"}}, timestamp=at.isoformat())
 
 
 def own(tokens: int, *files: str, more: int = 0, **fields) -> dict:
@@ -497,19 +500,70 @@ def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
     log.prompt("One.")
     starts(log, "toolu_a", "Survey")
     log.prompt("Two.")
-    starts(log, "toolu_b", "Nothing written yet")
+    starts(log, "toolu_b", "Nothing written yet", name="Task")
     menu = str(world / "code/Shop-Site/menu.py")
     document = tree_with(world, log, gone=(shop_sub(world), "toolu_1"), long=(shop_sub(world), "toolu_long"),
                          a=(shop_sub(world, "code/Shop-Site/menu.py"), "toolu_a"))
-    not_yet, survey = {"name": "Agent", **text("Nothing written yet"), "own": []}, {"name": "Agent", **text("Survey"), "own": [own(5_000, menu)]}
+    not_yet = {"name": "Task", **text("Nothing written yet"), "state": "running", "own": []}
+    survey, long = ({"name": "Agent", **text(says), "state": "running", "own": [window]} for says, window in (("Survey", own(5_000, menu)), ("Long", own(5_000))))
     assert [(turn.get("text"), turn.get("running")) for turn in document["turns"]] == [
-        ("Two.", [not_yet]), ("One.", [survey]), (None, [{"name": "Agent", **text("Long"), "own": [own(5_000)]}])]
+        ("Two.", [not_yet]), ("One.", [survey]), (None, [long])]
     assert [turn["count"] for turn in document["turns"]] == [1, 2, 1] and "others" not in document
     result = {"type": "tool_result", "tool_use_id": "toolu_long", "content": "r" * 40}
     log.add("user", message={"content": [result]})
     document = tree(world, log)
     assert [turn.get("running") for turn in document["turns"]] == [[not_yet], [survey], None]
     assert document["turns"][-1]["items"][-1]["own"] == [own(5_000)]
+
+
+def standing(document: dict) -> list[tuple]:
+    """Each row of a subagent that has no end, by its turn: whether it is one
+    of the turn's items, and what it says."""
+    return [(turn["kind"], kind, row["state"], len(row["own"])) for turn in document["turns"]
+            for kind in ("items", "running") for row in turn.get(kind, []) if "state" in row]
+
+
+def test_a_subagent_in_the_background_is_at_work_until_its_report(world, acme):
+    """It stands with its answer, which came at once, in the turn that
+    started it, whatever came after. Its answer gone with a compaction, it
+    stands as one without; ended, it is one of those that are counted."""
+    log = shop(world)
+    log.prompt("Look.")
+    launched(log, "toolu_a", "a", tool="Task")
+    log.prompt("And the rest?")
+
+    def told(view=None) -> tuple[list[tuple], int]:
+        transcript = log.save(world / "home/.claude-acme")
+        put(transcript, "a", shop_sub(world), "toolu_a", hours_ago=0)
+        document = tree(world, log, view)
+        return standing(document), document.get("compacted_subagents", 0)
+
+    assert told() == told(acme) == ([("prompt", "items", "running", 1)], 0)
+    ends(log, "a", "toolu_a")
+    ended = told()
+    messaged(log, "a", resumed=True)
+    resumed = told()
+    log.compaction(100_000, 5_000)
+    log.prompt("One.")
+    outlasts = told()
+    ends(log, "a", status="stopped")
+    assert (ended, resumed, outlasts, told()) == (
+        ([], 0), ([("prompt", "items", "running", 1)], 0), ([("compacted", "running", "running", 1)], 0), ([], 1))
+
+
+@pytest.mark.parametrize("minutes, state", [(29, "running"), (31, "unknown")])
+def test_a_subagent_that_stands_still_for_long_has_no_known_end(world, minutes, state):
+    """Whatever killed the session, nothing says so. One in the background
+    that has no file yet is told of too."""
+    log = shop(world)
+    launched(log, "toolu_a", "a")
+    starts(log, "toolu_b", "Waited for", minutes_ago=90)
+    starts(log, "toolu_c", "Never wrote", minutes_ago=minutes)
+    transcript = log.save(world / "home/.claude-acme")
+    put(transcript, "b", shop_sub(world), "toolu_b", hours_ago=minutes / 60)
+    assert standing(tree(world, log)) == [("start", "items", "unknown", 0), ("start", "running", state, 1), ("start", "running", state, 0)]
+    put(transcript, "a", shop_sub(world), "toolu_a", hours_ago=minutes / 60)
+    assert standing(tree(world, log))[0] == ("start", "items", state, 1)
 
 
 def test_subagents_without_a_known_call_come_last(world):
@@ -573,6 +627,54 @@ def test_what_was_loaded_for_a_subagent_is_none_of_what_it_read(world, acme):
         assert rows_of == [[own(5_000, *read_them, loaded=first)], [own(5_000, loaded=second)]]
 
 
+def test_a_note_that_was_loaded_and_opened_by_another_path_is_one_that_it_read(world):
+    log, theirs = shop(world), shop_sub(world)
+    log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
+    attached(theirs, type="instructions", files=[{"path": str(world / "my-vault" / OVEN), "type": "Project", "content": "Hot"}])
+    theirs.tool("mcp__my-notes__read_note", {"path": OVEN}, "Hot")
+    assert subagent_rows(tree_with(world, log, one=(theirs, "toolu_1")))[0]["own"] == [own(5_000, OVEN)]
+
+
+def test_a_file_of_windows_is_one_however_it_was_written(world, acme, monkeypatch):
+    """The read tool's path is kept as it was given, a shell's isn't. Two
+    files of one name are two, and so are those of two drives."""
+    def as_windows_compares(path: str) -> str:
+        with monkeypatch.context() as there:
+            there.setattr(manifest.sys, "platform", "win32")
+            return manifest.same_path_key(path)
+
+    monkeypatch.setattr(loadtree, "same_path_key", as_windows_compares)
+    log = shop(world)
+    for says in ("One", "Three"):
+        log.tool("Agent", {"description": says, "prompt": "p"}, "r" * 40)
+    one, three = (subagents_log("C:\\code\\Shop") for _ in range(2))
+    for theirs, paths in ((one, ["C:\\code\\Shop\\Menu.md", "C:/code/Shop/Menu.md", "c:/code/Shop/Menu.md", "C:\\code\\Shop\\.\\MENU.md"]),
+                          (three, ["C:\\code\\Shop\\Menu.md", "C:/code/Shop/old/Menu.md", "D:/code/Shop/Menu.md"])):
+        theirs.answer(5_000)
+        for path in paths:
+            theirs.tool("Read", {"file_path": path}, "text")
+    one.tool("Bash", {"command": "cat /c/code/Shop/Menu.md"}, "text")
+    one.tool("PowerShell", {"command": "gc C:\\code\\Shop\\Menu.md"}, "text")
+    for view in (None, acme):
+        rows_of = subagent_rows(tree_with(world, log, view, one=(one, "toolu_1"), three=(three, "toolu_2")))
+        assert [row["own"][0]["read"] for row in rows_of] == [1, 3]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows drops the name before a `..` without a look")
+def test_a_file_behind_a_link_and_back_is_another(world):
+    """What `..` leads to is asked of the disk: by its text it is the same."""
+    repo, away = world / "code/Shop-Site", world / "away/deep"
+    away.mkdir(parents=True)
+    (away.parent / "menu.md").write_text("theirs", encoding="utf-8")
+    (repo / "menu.md").write_text("ours", encoding="utf-8")
+    ui_world.link(repo / "docs", away)
+    log, theirs = shop(world), shop_sub(world)
+    log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
+    for path in (f"{repo}/menu.md", f"{repo}/docs/../menu.md"):
+        theirs.tool("Read", {"file_path": path}, "text")
+    assert subagent_rows(tree_with(world, log, one=(theirs, "toolu_1")))[0]["own"][0]["read"] == 2
+
+
 def test_only_so_many_files_and_other_subagents_are_named(world, monkeypatch):
     log = shop(world)
     log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
@@ -616,7 +718,7 @@ def test_an_account_is_told_of_its_subagents_what_it_may_see(world, acme):
     menu = str(world / "code/Shop-Site/menu.py")
     assert subagent_rows(document) == [{"name": "Agent", "times": 1, "own": [
         own(5_000, menu, OVEN, "a file", "a file", "a file", "a vault note"), own(5_000, nested=True)]}]
-    assert document["turns"][0]["running"] == [{"name": "Agent", "own": [own(5_000)]}] and document["others"] == {"more": 0, "items": [{"own": [own(5_000)]}]}
+    assert document["turns"][0]["running"] == [{"name": "Agent", "state": "running", "own": [own(5_000)]}] and document["others"] == {"more": 0, "items": [{"own": [own(5_000)]}]}
     assert "secret" not in str(document) and "Garden" not in str(document)
 
 

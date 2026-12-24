@@ -20,6 +20,7 @@ import page_world
 import ui_world
 from erudition import access, changes, filesight, projectnote, refusals, sessions, threadpage
 from erudition.access import AccountView
+from erudition.threadpage import T3Said
 from page_world import BAKERY, GARDEN
 from test_filesight import short_name
 
@@ -1207,18 +1208,35 @@ def test_before_its_program_has_said_what_fills_it_the_messages_are_named(vault,
 # --- a subagent at work (v21/14) ------------------------------------------------------------
 
 
-def test_a_thread_says_how_far_its_subagents_have_got_only_while_one_is_at_work(vault, acme, tmp_path):
+def test_a_thread_says_how_far_its_subagents_have_got_only_while_one_has_no_end(vault, acme, tmp_path):
     """It is what "How it got here" is asked for again by: the session's own
-    transcript stays as it is until the subagent ends."""
+    transcript stays as it is while one works. The clock makes the document
+    old, soon as long as one of them moves, seldom once none did for half an
+    hour."""
     log, home = page_world.bakery_session(vault, tmp_path / "code"), tmp_path / "home/.claude-acme"
-    path = page_world.subagent(log.save(home), "a", tmp_path / "code/Shop-Site", ["menu.py"], f"toolu_{log.calls}")
-    call = {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Survey the garden"}}
-    ends = {"type": "tool_result", "tool_use_id": "toolu_open", "content": "Done"}
     told = []
-    for kind, block in (("", {}), ("assistant", call), ("user", ends)):
-        if kind:
-            log.add(kind, message={"model": page_world.MODEL, "content": [block], "usage": {"input_tokens": 50_000}})
-            log.save(home)
-        told.append([page(vault, "thread-bakery", view).get("subagents") for view in (None, acme)])
-    size = path.stat().st_size + path.with_suffix(".meta.json").stat().st_size
-    assert told == [[None, None], [{"files": 1, "bytes": size}] * 2, [None, None]]
+
+    def said(minutes_ago: float) -> str:
+        return (ui_world.NOW - dt.timedelta(minutes=minutes_ago)).isoformat()
+
+    def wrote(minutes_ago: float) -> None:
+        at = (ui_world.NOW - dt.timedelta(minutes=minutes_ago)).timestamp()
+        os.utime(path, (at, at))
+
+    def answered() -> None:
+        log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_b", "content": "Done"}]}, toolUseResult={"agentId": "b"})
+
+    waited_for = {"model": page_world.MODEL, "content": [{"type": "tool_use", "id": "toolu_b", "name": "Agent", "input": {}}], "usage": {"input_tokens": 50_000}}
+    path = page_world.subagent(log.save(home), "a", tmp_path / "code/Shop-Site", ["menu.py"], "toolu_a")
+    for step in (lambda: wrote(5), lambda: page_world.launched(log, "toolu_a", "a", timestamp=said(40)), lambda: wrote(31),
+                 lambda: log.add("assistant", message=waited_for, timestamp=said(1)), answered, lambda: page_world.ends(log, "a", "toolu_a")):
+        step()
+        log.save(home)
+        for view in (None, acme):
+            sources = changes.Sources(now=ui_world.NOW)
+            document = threadpage.Threads(ui_world.config()).document("thread-bakery", view, ui_world.NOW, T3Said("idle", 0, (), None, 0), None, sources)
+            told.append((document.get("subagents"), sources.until and round((sources.until - ui_world.NOW).total_seconds())))
+    files = {"files": 1, "bytes": path.stat().st_size + path.with_suffix(".meta.json").stat().st_size}
+    ended, at_work, still, two, one_ended = (None, None), ({"open": 1, "moving": 1, **files}, 10), ({"open": 1, "moving": 0, **files}, 300), (
+        {"open": 2, "moving": 1, **files}, 10), ({"open": 1, "moving": 0, **files}, 300)
+    assert told == [one for one in (ended, at_work, still, two, one_ended, ended) for _ in range(2)]

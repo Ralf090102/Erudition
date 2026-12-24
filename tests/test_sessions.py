@@ -30,6 +30,7 @@ from conftest import approve
 from erudition import commands, sessions
 from erudition.access import AccountView, load_lock
 from erudition.sessions import PROVIDERS, AutoCompaction, Record, Split, compacts_at, known_window, recent, split_for, story
+from page_world import ends, launched, messaged
 from ui_world import link
 
 SESSION = "11111111-2222-4333-8444-555555555555"
@@ -1560,5 +1561,58 @@ def test_a_record_read_before_keeps_which_subagents_were_at_work(tmp_path):
     log.answer(2_000, {"type": "tool_use", "id": "toolu_b", "name": "Agent", "input": {"description": "Look on"}})
     log.save(tmp_path)
     after = reader.read()
-    assert [[(one.says, one.turn is not None) for one in record.subagents.values()] for record in (before, after)] == [
+    assert [[(one.says, one.is_open) for one in record.subagents.values()] for record in (before, after)] == [
         [("Survey", True)], [("Survey", False), ("Look on", True)]]
+
+
+@pytest.mark.parametrize("name", ["Agent", "Task"])
+@pytest.mark.parametrize("then, is_open", [
+    ((), True),
+    ((lambda log: log.prompt("And the rest?"),), True),
+    ((lambda log: ends(log, "a7", "toolu_a"),), False),
+    ((lambda log: log.prompt("And the rest?"), lambda log: ends(log, "a7", "toolu_a", as_attachment=True)), False),
+    ((lambda log: ends(log, "a7", "toolu_a", "failed"),), False),
+    ((lambda log: ends(log, "a7", status="stopped"),), False),
+    ((lambda log: ends(log, "another", "toolu_other"),), True),
+    ((lambda log: messaged(log, "a7", resumed=False),), True),
+    ((lambda log: messaged(log, "a7", resumed=False), lambda log: ends(log, "a7", "toolu_a")), False),
+    ((lambda log: ends(log, "a7", "toolu_a"), lambda log: messaged(log, "a7", resumed=True)), True),
+    ((lambda log: ends(log, "a7", "toolu_a"), lambda log: messaged(log, "a7", resumed=True), lambda log: ends(log, "a7", "toolu_message")), False),
+], ids=["launched", "goes on", "reported", "reported between two answers", "failed", "stopped", "another's report", "a message waits", "and it ends", "resumed", "ends again"])
+def test_a_subagent_in_the_background_ends_with_its_report(tmp_path, name, then, is_open):
+    """Its result only says that it was launched, and stays in the turn."""
+    log = Log()
+    launched(log, "toolu_a", "a7", tool=name)
+    for step in then:
+        step(log)
+    one = read(log.data(), tmp_path).subagents["toolu_a"]
+    assert (one.name, one.is_open, one.turn, one.is_compacted) == (name, is_open, None, False)
+
+
+def test_a_subagent_the_session_waits_for_ends_with_its_result(tmp_path):
+    """A message can resume it all the same; it then ends with a report."""
+    log = Log()
+    log.prompt("Look.")
+    log.answer(1_000, {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {"description": "Survey"}})
+    seen = [read(log.data(), tmp_path).subagents["toolu_a"]]
+    log.lines.pop()
+    launched(log, "toolu_a", "a7", in_the_background=False)
+    for step in (lambda: None, lambda: messaged(log, "a7", resumed=True), lambda: ends(log, "a7", "toolu_message")):
+        step()
+        seen.append(read(log.data(), tmp_path).subagents["toolu_a"])
+    assert [(one.is_open, one.turn) for one in seen] == [(True, 1), (False, None), (True, None), (False, None)]
+    assert seen[0].at == seen[1].at < seen[2].at == seen[3].at, "since the call, then since the message"
+
+
+def test_a_subagent_that_outlasts_a_compaction_is_compacted_once_it_ends(tmp_path):
+    """Its launch went with the summary: until its end it stands in the first
+    turn of what is left, one resumed later in the turn that resumed it."""
+    log = Log()
+    launched(log, "toolu_a", "a7")
+    log.compaction(100_000, 5_000)
+    log.prompt("One.")
+    seen = [read(log.data(), tmp_path).subagents["toolu_a"]]
+    for step in (lambda: ends(log, "a7", "toolu_a"), lambda: messaged(log, "a7", resumed=True), lambda: ends(log, "a7", "toolu_message")):
+        step()
+        seen.append(read(log.data(), tmp_path).subagents["toolu_a"])
+    assert [(one.is_open, one.turn, one.is_compacted) for one in seen] == [(True, 0, False), (False, None, True), (True, 2, False), (False, None, True)]

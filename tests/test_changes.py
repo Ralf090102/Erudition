@@ -1304,18 +1304,20 @@ def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
     assert looks_at_subagents(lambda: server.load_tree({"thread": THREAD[account]}, view), vault.parent) > 0
 
 
+@pytest.mark.parametrize("in_the_background", [False, True])
 @pytest.mark.parametrize("account", ACCOUNTS)
-def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock, account):
+def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock, account, in_the_background):
     """One look at its folder every ten seconds, and none at the questions
-    between. The tag moves when a file grew or came, not when none did."""
+    between. The tag moves when a file grew or came, not when none did. Once
+    all stood still for half an hour, it is one look in five minutes, and a
+    file that moves again is found by that."""
     bound = threadpage.lookup(vault, THREAD[account])
     assert bound is not None
     code, topic = vault.parent / "code/Shop-Site", f"thread:{THREAD[account]}"
-    call = {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Survey"}}
-    said = {"type": "assistant", "timestamp": "2026-03-10T07:59:00.000Z", "message": {
-        "id": "msg_open", "model": page_world.MODEL, "content": [call], "usage": {"input_tokens": 60_000}}}
+    log = page_world.Transcript(bound.transcript.stem, code)
+    page_world.launched(log, "toolu_open", "one", tokens=60_000, timestamp="2026-03-10T07:59:00.000Z")
     with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
-        file.write(json.dumps(said) + "\n")
+        file.write("".join(line + "\n" for line in log.lines[:1 + in_the_background]))
     page = tab(account)
     server, view = page.server, page.server.view_of(account)
     settled(page)
@@ -1325,20 +1327,37 @@ def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock
         tags: list[str] = []
         return looks_at_subagents(lambda: tags.append(server.ask(topic, view, server.documents.look()).tag), vault.parent), tags[0]
 
+    def writes(minutes_ago: float = 0) -> None:
+        with path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write("{}\n")
+        at = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)).timestamp()
+        os.utime(path, (at, at))
+
     looks, first = asked()
     path = page_world.subagent(bound.transcript, "one", code, ["menu.py"], "toolu_open")
+    writes()
     seen = [asked() for _ in range(3)]
     clock.passes(seconds=10)
     came, still = asked(), asked()
     clock.passes(seconds=10)
     same = asked()
-    with path.open("a", encoding="utf-8", newline="\n") as file:
-        file.write("{}\n")
+    writes()
     clock.passes(seconds=10)
     grew = asked()
     assert looks == 1 and seen == [(0, first)] * 3
     assert came[0] == 1 and came[1] != first and still == (0, came[1])
     assert same == (1, came[1]) and grew[0] == 1 and grew[1] not in (first, came[1])
+    clock.passes(minutes=31)
+    stands = asked()
+    clock.passes(minutes=4)
+    writes()
+    between = asked()
+    clock.passes(minutes=1)
+    again = asked()
+    clock.passes(seconds=10)
+    soon = asked()
+    assert stands[0] == 1 and stands[1] != grew[1] and between == (0, stands[1])
+    assert again[0] == 1 and again[1] != stands[1] and soon == (1, again[1])
 
 
 # --- the kept vault under its readers ------------------------------------------------------------

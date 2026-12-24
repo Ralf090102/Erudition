@@ -13,10 +13,11 @@ them only through an account's view.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import threading
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from stat import S_IFREG
 from typing import NamedTuple
@@ -26,6 +27,9 @@ from erudition.vaultscan import Disk, Stamp, isnt_there
 
 MOST = 200
 KEPT = 2_000
+STILL_FOR = dt.timedelta(minutes=30)
+"""How long a subagent that has no end yet may stand still and count as at
+work. Longer pauses are rare: none of 106 in the background, 5 of 289 others."""
 _NAME, _ENDING, _META = "agent-", ".jsonl", ".meta.json"
 
 
@@ -45,7 +49,8 @@ class Subagent:
     is as `sessions.Record`'s, and `by_shell` has the ways to each of those
     files that only shell commands named. `folders` are those it was in.
     `loaded` are the files of `reads` that it opened never itself: Claude
-    Code put them into its context."""
+    Code put them into its context. `moved` is when its file last did, as
+    `datetime.timestamp` has it."""
 
     call: str
     is_nested: bool
@@ -60,11 +65,24 @@ class Subagent:
     by_shell: dict[str, tuple[Way, ...]]
     folders: tuple[str, ...]
     loaded: frozenset[str] = frozenset()
+    moved: float = field(default=0, compare=False)
+
+
+class Progress(NamedTuple):
+    """How far a session's subagents have got, as far as that shows without
+    opening a file: another one once one of them started, wrote on, ended or
+    stood still for too long. `open` are the calls without an end, `moving`
+    how many of these and of the files are new enough (`STILL_FOR`)."""
+
+    open: int
+    moving: int
+    files: int
+    bytes: int
 
 
 class Found(NamedTuple):
     """A session's subagents, and whether the file of one couldn't be opened
-    just now: it is left out, or as it was."""
+    just now, and is left out or as it was, or their folder not listed."""
 
     subagents: list[Subagent]
     one_is_unread: bool
@@ -100,8 +118,9 @@ def of(transcript: Path, config_dir: Path) -> list[Subagent]:
 
 
 def look(transcript: Path, config_dir: Path) -> Found:
-    folder, read, one_is_unread = folder_of(transcript), [], False
-    for name, files in _newest(folder, config_dir):
+    folder, read = folder_of(transcript), []
+    newest, one_is_unread = _newest(folder, config_dir)
+    for name, files in newest:
         path = folder / name
         kept = _kept.get(path)
         if kept is None or kept.files != files:
@@ -117,11 +136,30 @@ def look(transcript: Path, config_dir: Path) -> Found:
     return Found(_each_at_its_call(read), one_is_unread)
 
 
-def grown(transcript: Path, config_dir: Path) -> tuple[int, int]:
-    """How many subagents the session has, as `of`, and how many bytes their
-    files hold: another number once one came or wrote on. It opens none."""
-    found = [files for _, files in _newest(folder_of(transcript), config_dir)]
-    return len(found), sum(stamp.size for files in found for stamp in files if stamp)
+def progress(transcript: Path, config_dir: Path, open_calls: Iterable[sessions.SubagentCall], now: dt.datetime) -> Progress:
+    called, found = [_called_at(call) for call in open_calls], [files for _, files in _newest(folder_of(transcript), config_dir)[0]]
+    moments = [*called, *(_moved(files.transcript) for files in found)]
+    return Progress(len(called), sum(_is_new(moment, now) for moment in moments), len(found),
+                    sum(stamp.size for files in found for stamp in files if stamp))
+
+
+def is_moving(call: sessions.SubagentCall, its: Iterable[Subagent], now: dt.datetime) -> bool:
+    """Whether an open call counts as at work: `its` are its subagent and
+    those that one started. Nothing says when a session was killed."""
+    return any(_is_new(moment, now) for moment in (_called_at(call), *(one.moved for one in its)))
+
+
+def _is_new(moment: float, now: dt.datetime) -> bool:
+    return now.timestamp() - moment < STILL_FOR.total_seconds()
+
+
+def _called_at(call: sessions.SubagentCall) -> float:
+    at = sessions._timestamp(call.at)
+    return at.timestamp() if at else 0
+
+
+def _moved(stamp: Stamp) -> float:
+    return stamp.mtime / 1e9
 
 
 def folder_of(transcript: Path) -> Path:
@@ -136,19 +174,24 @@ def _keep(path: Path, read: _Read) -> None:
             del _kept[next(iter(_kept))]
 
 
-def _newest(folder: Path, config_dir: Path) -> list[tuple[str, _Files]]:
+def _newest(folder: Path, config_dir: Path) -> tuple[list[tuple[str, _Files]], bool]:
+    """And whether the folder couldn't be listed just now."""
     if not access.inside(folder, config_dir):
-        return []
-    there = {name: stamp for name, stamp in Disk().at("folder", str(folder)).entries if stamp and _is_open(stamp, config_dir)}
+        return [], False
+    listing = Disk().at("folder", str(folder))
+    there = {name: stamp for name, stamp in listing.entries if stamp and _is_open(folder / name, stamp, config_dir)}
     found = [(name, _Files(stamp, there.get(name.removesuffix(_ENDING) + _META))) for name, stamp in there.items()
              if name.startswith(_NAME) and name.endswith(_ENDING)]
-    return sorted(found, key=lambda one: (-one[1].transcript.mtime, one[0]))[:MOST]
+    return sorted(found, key=lambda one: (-one[1].transcript.mtime, one[0]))[:MOST], listing.failed != 0
 
 
-def _is_open(stamp: Stamp, config_dir: Path) -> bool:
+def _is_open(path: Path, stamp: Stamp, config_dir: Path) -> bool:
     """Whether it is a file, or can't be asked just now, and no link that
-    leads out of the account's folder."""
-    return stamp.kind in (0, S_IFREG) and (not stamp.place or access.inside(Path(stamp.place), config_dir))
+    leads out of the account's folder. The stamp of one that can't be asked
+    doesn't say whether it is a link."""
+    if stamp.kind == 0:
+        return access.inside(path, config_dir)
+    return stamp.kind == S_IFREG and (not stamp.place or access.inside(Path(stamp.place), config_dir))
 
 
 def _read(path: Path, files: _Files) -> _Read:
@@ -160,7 +203,7 @@ def _read(path: Path, files: _Files) -> _Read:
     return _Read(files, Subagent(
         text["toolUseId"], False, text["description"], text["agentType"], record.model or text["model"], record.most, record.started,
         record.updated, record.compactions, record.reads, _by_shell(record), tuple(record.cwds),
-        frozenset(path for path, times in record.loaded.items() if record.reads[path] == times)), frozenset(record.subagents))
+        frozenset(path for path, times in record.loaded.items() if record.reads[path] == times), _moved(files.transcript)), frozenset(record.subagents))
 
 
 def _said(meta: Path) -> dict[str, object]:
