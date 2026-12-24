@@ -1153,15 +1153,18 @@ def forms_session(world: World, account: str) -> Path:
     """The account's thread `t-forms`: every reader with every form of three
     files that it may not know of, in another's repo, in the home folder and
     in the vault, from its own repo, from the file's folder and from one on
-    the other system; and with three forms of the file of its own that is returned."""
+    the other system; and with three forms of the file of its own that is
+    returned. On Windows a tool that is given `to-0/../a.md` in its own repo
+    opens the `a.md` there, which is the account's: only Bash is asked for that."""
     repo = world.code / SESSIONS[account]
     log, own = page_world.Transcript(SESSION.format(n=7), repo), repo / "docs" / f"{account.upper()}-own-7f3a.md"
     other_system = "/code/widget" if sys.platform == "win32" else "C:\\code\\widget"
 
     def read(name: str, folder: str) -> None:
         log.base["cwd"] = folder
+        is_own = sys.platform == "win32" and "/../" in name and Path(os.path.normpath(os.path.join(folder, name))).parent == repo
         for tool, (key, says) in FILE_READERS.items():
-            if tool == "Bash, bare" and re.search(r"[\s\\]", name):
+            if tool == "Bash, bare" and re.search(r"[\s\\]", name) or is_own and not tool.startswith("Bash"):
                 continue
             log.tool(tool.split(",")[0], {key: says.format(name)}, "text", 10 * len(log.lines))
 
@@ -1197,12 +1200,14 @@ def test_no_form_of_a_path_tells_an_account_of_a_file_it_may_not_know_of(world, 
     """By no reader, in no answer. Of its own file it is told by every one,
     but for a change, a name counted from another folder than the repo's
     (after `cd ..`, and an absolute one in `git show`), and a tool's path
-    with `..` in it."""
+    with `..` in it, which only Windows takes by its text."""
     own = forms_session(world, account)
     ask_for_the_forms(world, account)
     assert page_leaks(world, account) == []
     events = [event for event in _answer(world, "thread t-forms")["story"]["events"] if "folder" in event]
-    assert collections.Counter((Path(event["path"]), event.get("searched", False)) for event in events) == {(own, False): 5 + 5 + 4, (own, True): 3 + 3 + 2}
+    by_a_tool = int(sys.platform == "win32")
+    assert collections.Counter((Path(event["path"]), event.get("searched", False)) for event in events) == {
+        (own, False): 5 + 5 + 4 + by_a_tool, (own, True): 3 + 3 + 2 + by_a_tool}
 
 
 @pytest.mark.parametrize("module, name, broken", [

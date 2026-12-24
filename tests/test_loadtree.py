@@ -10,6 +10,7 @@ an item's tokens are its characters."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -272,7 +273,8 @@ def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world,
     told = [row for row in rows(tree(world, log, acme), "target", "times") if "target" in row]
     assert told == [*({"target": str(world / name), "times": 1} for name in may), {"target": "a file", "times": len(may_not)}]
     everything = [row["target"] for row in rows(tree(world, log), "target") if row["target"] != "Go on."]
-    assert everything == [str(world / name) for name in [*may, *may_not]]
+    spelled = os.path.normpath if os.name == "nt" else str
+    assert everything == [spelled(world / name) for name in [*may, *may_not]]
 
 
 @pytest.mark.parametrize("command, taken_for", [
