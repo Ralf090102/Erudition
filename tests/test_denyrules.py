@@ -1009,16 +1009,34 @@ def test_a_folder_that_cant_be_asked_about_loses_no_rule(world, closed):
     assert set(_deny(world)) == before
 
 
+def _checkout_of(at: Path, shared: Path) -> None:
+    """A worktree by its own files alone, whose repo is said to be `shared`'s."""
+    (at / "own").mkdir(parents=True)
+    (at / ".git").write_text("gitdir: own\n", encoding="utf-8")
+    (at / "own/commondir").write_text(f"{shared / '.git'}\n", encoding="utf-8")
+
+
+INTO_SHUT = {
+    "a link into it": lambda world, shut: _link(world.code / "Odd", shut / "inside"),
+    "a link to it": lambda world, shut: _link(world.code / "Odd", shut),
+    "a repo's own files": lambda world, shut: _checkout_of(world.code / "Odd", shut),
+    "a worktree's own files": lambda world, shut: _checkout_of(world.home / ".t3/worktrees/Odd/one", shut),
+    "a link to a worktree": lambda world, shut: (_checkout_of(world.home / "odd", shut), _link(world.code / "Odd", world.home / "odd")),
+}
+
+
 @needs_modes
-def test_a_link_into_a_shut_folder_keeps_no_other_rule_back(world):
+@pytest.mark.parametrize("leads", INTO_SHUT)
+def test_what_leads_into_a_shut_folder_keeps_no_other_rule_back(world, leads):
     """Any account can make one: what is taken from it is closed all the same."""
     world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
     world.approve()
     _refresh(world)
     kestrel, shut = set(_rules(world.code / "Kestrel")), world.home / "shut"
     assert not kestrel & set(_deny(world))
-    shut.mkdir()
-    _link(world.code / "Odd", shut / "inside")
+    for repo in (shut, shut / "inside"):
+        (repo / ".git").mkdir(parents=True)
+    INTO_SHUT[leads](world, shut)
     world.write_manifest(MANIFEST)
     world.approve()
     shut.chmod(0)

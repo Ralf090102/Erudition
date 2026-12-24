@@ -477,9 +477,11 @@ class _Worktrees:
         return found
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
-        if _kind(checkout / ".git") is None:
+        try:
+            _asked(checkout / ".git")
+            linked = linked_worktree(checkout)
+        except (DenyRulesError, OSError):
             return ("Read", "Edit")
-        linked = linked_worktree(checkout)
         repo = linked[1] if linked else checkout
         if repo not in self._known:
             self._known[repo] = ("Read", "Edit") if access.same_folder(repo, self.vault) else _denied_tools(
@@ -494,9 +496,13 @@ class _Worktrees:
         return access.repo_zone(self.table, repo / ".git", origin_of(repo), repo)
 
     def _top(self, checkout: Path) -> tuple[Path, str | None] | None:
+        """The repo in `projects_root` that holds the checkout, which one
+        that can't be asked about tells by its path alone."""
         if self.root is None:
             return None
-        top = access._top_folder(in_projects_root(checkout, self.root)[0], self.root)
+        with contextlib.suppress(OSError):
+            checkout = in_projects_root(checkout, self.root)[0]
+        top = access._top_folder(checkout, self.root)
         return next((repo for repo in self.repos if repo[0].name == top), None)
 
     def zone(self, folder: Path, origin: str | None) -> str | None:
