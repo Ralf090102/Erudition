@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from erudition import access, programs, review, threads
+from erudition import access, cli, programs, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
 from erudition.vault import Vault
@@ -1194,7 +1194,7 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
     this catches a parent folder typed by mistake (say the projects root),
     which would otherwise be written to the user config and pass every
     check, since a missing manifest is valid."""
-    if not path.is_dir():
+    if not os.path.isdir(path):
         return f"{path} is not a folder"
     if any((path / rel).is_file() for rel in (manifest_path, DEFAULT_MANIFEST_PATH)) or (path / ".obsidian").is_dir():
         return None
@@ -1204,11 +1204,12 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
 def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, home: Path, missing: str,
                    bad: str) -> Manifest | None:
     """The vault's manifest, or None after one `vault` fail: no vault (fix
-    `missing`), not a vault (fix `bad`) or a manifest that doesn't load."""
+    `missing`), not a vault or not this account's to open (fix `bad`), or a
+    manifest that doesn't load."""
     if vault is None:
         fail("vault", "no vault found", missing)
         return None
-    why = not_a_vault(vault, configured_manifest_path(home))
+    why = cli.why_not_opened(vault) or not_a_vault(vault, configured_manifest_path(home))
     if why:
         fail("vault", why, bad)
         return None

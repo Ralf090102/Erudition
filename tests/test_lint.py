@@ -4,7 +4,9 @@ import json
 import os
 import random
 import re
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -663,7 +665,7 @@ def test_stop_size_growth_is_not_new(vault):
 def test_stop_does_nothing_when_nothing_changed(vault, monkeypatch):
     interface = _interface(vault)
     stop_check(vault, interface)
-    monkeypatch.setattr(lint, "lint_vault", lambda *a, **k: pytest.fail("re-linted an unchanged vault"))
+    monkeypatch.setattr(lint, "lint_seen", lambda *a, **k: pytest.fail("re-linted an unchanged vault"))
     assert stop_check(vault, interface) is None
 
 
@@ -869,21 +871,20 @@ def test_l16_says_nothing_of_a_note_the_account_may_not_read(vault, code):
 
     assert len(judged("Nothing")) == 2
     assert judged("03-Resources") == ["[[Alpha#On Mars]]: the note has no such heading"]
-    assert judged("01-Projects/Alpha") == ["[[Alpha-Gotchas#On Mars]]: the note has no such heading"]
+    assert judged("01-Projects/Alpha") == [], "a hidden note is not judged at all"
     _write(vault, "00-Inbox/Alpha-Gotchas.md", "## On Mars\n")
     assert len(judged("00-Inbox")) == 2, "a hidden note of the same name changes nothing"
 
 
 def test_l16_a_stop_check_with_a_path_test_says_nothing_of_what_a_hidden_note_holds(vault, code):
-    def visible(rel):
-        return not rel.startswith("03-Resources")
-
-    stop_check(vault, _interface(vault), visible=visible)
+    reach = lint.Reach(may_read_note=lambda rel: not rel.startswith("03-Resources"))
+    stop_check(vault, _interface(vault), reach=reach)
     path, block = vault / "01-Projects/Alpha/Alpha.md", "### Inputs\n- always: [[Alpha-Gotchas#On Mars]]\n"
     _touch(path, _project() + block)
-    assert stop_check(vault, _interface(vault), visible=visible) is None
+    assert stop_check(vault, _interface(vault), reach=reach).splitlines()[1:] == [
+        "info 01-Projects/Alpha/Alpha.md: L7 link [[Alpha-Gotchas]] can't be checked from this account"]
     _touch(path, _project() + block.replace("Alpha-Gotchas", "Alpha"), bump=20)
-    assert "[[Alpha#On Mars]]" in stop_check(vault, _interface(vault), visible=visible)
+    assert "[[Alpha#On Mars]]" in stop_check(vault, _interface(vault), reach=reach)
 
 
 def test_l16_the_cli_and_the_personal_stop_look_into_this_machines_repo(hook_vault, code, capsys, monkeypatch):
@@ -897,6 +898,309 @@ def test_l16_the_cli_and_the_personal_stop_look_into_this_machines_repo(hook_vau
     assert said in payload["systemMessage"]
     assert lint.run(["--vault", str(hook_vault)]) == 0
     assert said in capsys.readouterr().out
+
+
+# --- a note that can't be read ---------------------------------------------------------
+
+
+def hold(monkeypatch, *names, times=None, error=PermissionError):
+    """Another program has the notes of these names open, as Windows has it:
+    each read of one fails, or only the first `times` of each."""
+    left = dict.fromkeys(names, times)
+
+    def held(read):
+        def wrapper(path, *args, **kwargs):
+            if path.name in left and left[path.name] != 0:
+                if times is not None:
+                    left[path.name] -= 1
+                raise error(13, "it is held", str(path))
+            return read(path, *args, **kwargs)
+        return wrapper
+
+    for name in ("read_text", "read_bytes"):
+        monkeypatch.setattr(Path, name, held(getattr(Path, name)))
+
+
+def _command(vault, capsys, *paths):
+    capsys.readouterr()
+    code = lint.run(["--vault", str(vault), *paths])
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_a_note_held_for_a_moment_is_read(vault, capsys, monkeypatch):
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    free = _command(vault, capsys)
+    hold(monkeypatch, "Alpha.md", times=3)
+    assert _command(vault, capsys) == free and free[0] == 1
+
+
+def test_a_held_note_is_told_of_and_nothing_is_said_of_its_folder(vault, capsys, monkeypatch):
+    _write(vault, "01-Projects/Alpha/more.md", "[[Nowhere]]\n")
+    hold(monkeypatch, "Alpha.md")
+    line = "01-Projects/Alpha/Alpha.md: couldn't be read"
+    assert _command(vault, capsys) == (1, [line, "warn 01-Projects/Alpha/more.md: L7 link [[Nowhere]] points at no note", "0 errors, 1 warning"])
+    assert _command(vault, capsys, "01-Projects/Alpha/Alpha.md") == (1, [line, "0 errors, 0 warnings"])
+    assert _command(vault, capsys, "01-Projects/Alpha/more.md")[0] == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+@pytest.mark.parametrize("what", ["the note", "its folder"])
+def test_a_note_without_the_right_to_read_it(vault, capsys, what):
+    note = _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    locked, mode = (note, 0) if what == "the note" else (note.parent, 0o444)
+    before = locked.stat().st_mode
+    locked.chmod(mode)
+    try:
+        assert _command(vault, capsys) == (1, ["01-Projects/Alpha/Alpha.md: couldn't be read", "0 errors, 0 warnings"])
+        assert stop_check(vault, _interface(vault)) is None
+    finally:
+        locked.chmod(before)
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
+def test_the_next_stop_tells_what_a_held_note_says(vault, monkeypatch):
+    stop_check(vault, _interface(vault))
+    os.utime(_write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope")), (2_000_000_000, 2_000_000_000))
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md")
+        for _ in range(2):
+            assert stop_check(vault, _interface(vault)) is None
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+    assert stop_check(vault, _interface(vault)) is None
+
+
+@pytest.mark.parametrize("state", ["lint", "lint-acme"])
+def test_a_state_that_is_held_for_a_moment_makes_no_first_run(vault, monkeypatch, state):
+    stop_check(vault, _interface(vault), state_name=state)
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    hold(monkeypatch, f"{state}.json", times=3)
+    message = stop_check(vault, _interface(vault), state_name=state)
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
+def test_a_finding_of_a_note_that_is_only_held_is_told_once(vault, monkeypatch):
+    """Something else changes while it is held, and Health keeps its count."""
+    stop_check(vault, _interface(vault))
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    twin = _write(vault, "02-Areas/Alpha.md", "x\n")
+    _write(vault, "Attachments/plan.md", "x\n")
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "status is 'nope'" in message and "shares its name" in message and "not an image" in message
+    told = lint.read_state(vault)
+    assert told is not None
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md", "plan.md")
+        os.utime(twin, (2_000_000_000, 2_000_000_000))
+        assert stop_check(vault, _interface(vault)) is None
+        held = lint.read_state(vault)
+        assert held is not None and sorted(map(str, held["findings"])) == sorted(map(str, told["findings"]))
+    assert stop_check(vault, _interface(vault)) is None
+
+
+TIPS = "---\ntype: resource\n---\n## Summary\n## Details\n## Related\n"
+BY_OTHER_NOTES = {
+    "L6": ("02-Areas/ALPHA.md", "x\n", "Alpha.md"), "L8": ("03-Resources/Tips.md", TIPS, "Home.md"),
+    "L9": ("Attachments/shot.png", b"\x89PNG", "Home.md"),
+    "L16": ("01-Projects/Alpha/Alpha.md", _project() + "### Inputs\n- always: [[Home#On Mars]]\n", "Home.md"),
+}
+"""Per rule that asks other notes: a file with a finding, and the note that
+is held, without which it can't be told."""
+
+
+@pytest.mark.parametrize("rule", BY_OTHER_NOTES)
+def test_a_finding_that_a_held_note_decides_is_told_once(vault, monkeypatch, rule):
+    path, content, held = BY_OTHER_NOTES[rule]
+    _write(vault, "02-Areas/Home.md", "x\n")
+    stop_check(vault, _interface(vault))
+    times = iter(range(1_900_000_000, 2_000_000_000, 60))
+
+    def told(is_held: bool, changes: bool = True) -> int:
+        if changes:
+            time_ = next(times)
+            os.utime(_write(vault, path, content), (time_, time_))
+        with monkeypatch.context() as patch:
+            if is_held:
+                hold(patch, held)
+            return (stop_check(vault, _interface(vault)) or "").count(f" {path}: {rule} ")
+
+    def is_kept() -> bool:
+        state = lint.read_state(vault)
+        assert state is not None
+        return sum(1 for f in state["findings"] if (f["path"], f["rule"]) == (path, rule)) == 1
+
+    assert (told(False), told(True), is_kept(), told(False, changes=False), is_kept()) == (1, 0, True, 0, True), "found before it was held"
+    (vault / path).unlink()
+    told(True, changes=False)
+    assert not is_kept(), "the file went"
+    told(False, changes=False)
+    assert told(True) + told(False, changes=False) == 1 and is_kept(), "it came while the note was held"
+    assert told(False, changes=False) == 0
+    (vault / ".erudition/lint.json").unlink()
+    assert (told(True), told(False, changes=False), is_kept()) == (0, 0, True), "the first run tells nothing"
+
+
+def test_a_finding_goes_with_the_folder_that_is_no_longer_watched(vault, monkeypatch):
+    """Also of a held note: an account whose grant was taken back keeps
+    nothing of what was in it."""
+    for rel in ("00-Free/Held.md", "02-Areas/Too.md"):
+        _write(vault, rel, "[[Nowhere]]\n")
+    stop_check(vault, _interface(vault), only=("00-Free", "02-Areas"))
+    hold(monkeypatch, "Held.md", "Too.md")
+    stop_check(vault, _interface(vault), only=("00-Free",))
+    state = lint.read_state(vault)
+    assert state is not None and [f["path"] for f in state["findings"]] == ["00-Free/Held.md"] and [*state["mtimes"]] == ["00-Free/Held.md"]
+
+
+def test_names_that_a_held_note_shares_are_told_as_when_it_is_read(vault, capsys, monkeypatch):
+    """Its name is known without a look into it, also in the order of three."""
+    for folder in ("00-Free", "02-Areas/more"):
+        _write(vault, f"{folder}/Alpha.md", "x\n")
+
+    def told() -> list[str]:
+        return [line for line in _command(vault, capsys)[1] if ": L6 " in line]
+
+    free = told()
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md")
+        assert len(free) == 3 and told() == free
+    if sys.platform != "win32":
+        (vault / "00-Free").chmod(0o444)
+        try:
+            assert told() == free, "nor a look at its time"
+        finally:
+            (vault / "00-Free").chmod(0o755)
+
+
+@pytest.mark.parametrize("name, value, is_told", [
+    ("findings", lambda findings: ["x", 5, None, [], {}, {"path": "a"}, {**findings[0], "more": "x"}, {**findings[0], "path": ["a"]}, *findings], 1),
+    ("findings", lambda findings: {"x": 1}, 0), ("findings", lambda findings: 5, 0), ("mtimes", lambda mtimes: ["x"], 0)])
+def test_a_state_that_holds_something_else_is_no_end_to_the_stops(vault, monkeypatch, name, value, is_told):
+    """What isn't a finding is skipped. A state that is none at all is as
+    good as not there, and the Stop writes it anew without telling."""
+    _write(vault, "02-Areas/old.md", "[[Nowhere]]\n")
+    stop_check(vault, _interface(vault))
+    path = vault / ".erudition/lint.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**state, name: value(state[name])}), encoding="utf-8")
+    _touch(vault / "02-Areas/old.md", "[[Nowhere]]\n[[Nothing]]\n")
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md")
+        message = stop_check(vault, _interface(vault))
+    assert (message or "").count(": L7 ") == is_told and "Nowhere" not in str(message)
+    told = lint.read_state(vault)
+    assert told is not None and len(told["findings"]) == 2 and stop_check(vault, _interface(vault)) is None
+
+
+def test_what_is_written_into_a_note_while_a_stop_waits_for_it_is_told(vault, monkeypatch):
+    """Another program holds it, writes and lets go: the Stop reads what was
+    written, with the time that belongs to it."""
+    stop_check(vault, _interface(vault))
+    os.utime(_write(vault, "02-Areas/other.md", "x\n"), (2_000_000_000, 2_000_000_000))
+    read, tries = Path.read_text, [0]
+
+    def held(path, *args, **kwargs):
+        if path.name == "Alpha.md":
+            tries[0] += 1
+            if tries[0] == 2:
+                _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+            if tries[0] <= 2:
+                raise PermissionError(13, "it is held", str(path))
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held)
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+    assert stop_check(vault, _interface(vault)) is None
+
+
+@pytest.mark.parametrize("when", ["before it is read", "after it is read"])
+def test_what_is_written_while_a_note_is_read_is_told_once(vault, monkeypatch, when):
+    """Between the look at its time and the one after the read."""
+    stop_check(vault, _interface(vault))
+    os.utime(_write(vault, "02-Areas/other.md", "x\n"), (2_000_000_000, 2_000_000_000))
+    note, read, is_written = vault / "01-Projects/Alpha/Alpha.md", Path.read_text, []
+
+    def write() -> None:
+        if not is_written:
+            is_written.append(True)
+            os.utime(_write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope")), (2_000_000_000, 2_000_000_000))
+
+    def written(path, *args, **kwargs):
+        if path == note and when == "before it is read":
+            write()
+        text = read(path, *args, **kwargs)
+        if path == note:
+            write()
+        return text
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", written)
+        said = [stop_check(vault, _interface(vault))]
+    said += [stop_check(vault, _interface(vault)) for _ in range(2)]
+    assert sum("Alpha.md: L1 status is 'nope'" in str(message) for message in said) == 1 and said[-1] is None
+
+
+def test_a_note_that_cant_be_read_for_another_reason_is_told_of_too(vault, capsys, monkeypatch):
+    hold(monkeypatch, "Alpha.md", error=TimeoutError)
+    assert _command(vault, capsys) == (1, ["01-Projects/Alpha/Alpha.md: couldn't be read", "0 errors, 0 warnings"])
+
+
+def test_a_vault_in_the_home_of_nobody_is_not_a_folder(capsys):
+    assert lint.run(["--vault", "~nobody-here/x"]) == 2
+    assert "Not a folder: " in capsys.readouterr().err
+
+
+def test_a_link_in_a_held_note_may_be_the_one_that_uses_a_file(vault, monkeypatch):
+    _write(vault, "03-Resources/Tips.md", "---\ntype: resource\n---\n")
+    _write(vault, "Attachments/shot.png", b"\x89PNG")
+    _write(vault, "02-Areas/Home.md", "[[Tips]] ![[shot.png]]\n")
+    hold(monkeypatch, "Home.md")
+    assert [f for f in _lint(vault) if f.rule in ("L8", "L9")] == []
+
+
+def test_many_held_notes_share_one_wait_and_none_keeps_another_from_its_own(vault, monkeypatch):
+    """A second for each would make a minute of these."""
+    for n in range(60):
+        _write(vault, f"02-Areas/a{n}.md", "x\n")
+    _write(vault, "02-Areas/z.md", "x\n")
+    hold(monkeypatch, *(f"a{n}.md" for n in range(60)))
+    hold(monkeypatch, "z.md", times=3)
+    begun = time.monotonic()
+    scan = lint.scan_vault(vault)
+    assert time.monotonic() - begun < 20
+    assert scan.unread == tuple(sorted(f"02-Areas/a{n}.md" for n in range(60))) and "02-Areas/z.md" in scan.notes
+    assert {scan.files[rel] for rel in scan.unread} == {0.0}
+
+
+@pytest.mark.parametrize("is_read", [False, True])
+def test_a_note_that_went_while_it_was_read_is_not_there(vault, monkeypatch, is_read):
+    read = Path.read_text
+    _write(vault, "02-Areas/gone.md", "x\n")
+
+    def gone(path, *args, **kwargs):
+        text = read(path, *args, **kwargs) if is_read else ""
+        if path.name == "gone.md":
+            path.unlink()
+        return text if is_read else read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", gone)
+    scan = lint.scan_vault(vault)
+    assert scan.unread == () and "02-Areas/gone.md" not in {*scan.files, *scan.notes}
+
+
+def test_the_personal_state_of_the_version_before_goes_on(vault):
+    """The first Stop after an upgrade tells what is new since the last one,
+    and nothing that was told before."""
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope") + "\n[[Nowhere]]\n")
+    _write(vault, ".erudition/lint.json", json.dumps({
+        "version": 1, "errors": 1, "warnings": 0, "mtimes": {"01-Projects/Alpha/Alpha.md": 1_780_000_000.0},
+        "findings": [{"level": "error", "path": "01-Projects/Alpha/Alpha.md", "rule": "L1", "ident": "",
+                      "message": "status is 'nope'; expected one of building, paused, done"}]}))
+    assert len(_for(vault, "01-Projects/Alpha/Alpha.md")) == 2
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "1 new finding" in message and "[[Nowhere]]" in message, message
 
 
 # --- images in a line ------------------------------------------------------------------

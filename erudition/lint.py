@@ -28,33 +28,48 @@ image or link a resource).
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
 for findings that are new in files that changed.
+
+A work account, at its Stop and by the command, gets what the notes it may
+read say (v21 D18). Each rule is handed a `Seen`, which holds nothing else:
+a hidden note is never opened, and what one could decide is not said. So L7
+is "can't be checked from this account" (`info`) whether the target is hidden
+or missing, L8 and an unused image (L9) are left out, L6 counts what the
+account sees, L13 needs a folder the account may read, and L15 names only
+what no manifest could declare.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import re
 import stat
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from erudition import inputs, pending
-from erudition.dailynote import read_json, write_atomic
+from erudition.dailynote import _retrying, read_json, read_text, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, path_under
 
 if TYPE_CHECKING:
-    from erudition.access import AccountView
+    from argparse import Namespace
+
+    from erudition.access import AccessTable, Account, AccountView, LockProblem
     from erudition.vault import Vault
 
 _STATE_VERSION = 1
+_ACCOUNT_STATE_VERSION = 2
+_HELD_WITHIN = 1.0
+_LONGEST_PATH = 4096
 _MAX_STOP_LINES = 5
 _MAX_INPUTS = 8
 
@@ -76,7 +91,8 @@ Found = Iterator[tuple[str, str, str]]
 
 @dataclass(frozen=True)
 class Finding:
-    """One lint result. `level` is "error" or "warn". `ident` is what makes
+    """One lint result. `level` is "error", "warn", or "info" for what an
+    account can't be told. `ident` is what makes
     two runs' findings "the same" at Stop (default: the message); size
     findings use their level, so a file that grows a little doesn't count
     as new each turn."""
@@ -122,11 +138,14 @@ class Note:
 
 @dataclass
 class VaultScan:
-    """`files`: every file's vault-relative path and mtime. `notes`: every .md file."""
+    """`files`: every file's vault-relative path and mtime. `notes`: every
+    .md file but the `unread`, which are there and couldn't be read. Those
+    have the mtime 0.0, so that the next Stop takes them for changed."""
 
     files: dict[str, float]
     notes: dict[str, Note]
     resolver: "Resolver"
+    unread: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def parse_frontmatter(text: str) -> tuple[dict, int]:
@@ -314,48 +333,91 @@ def is_junction(path: str) -> bool:
         return False
 
 
-def names_by_folder(vault: Path) -> Iterator[tuple[str, str, list[str]]]:
+def names_by_folder(vault: Path, enters: Callable[[str], bool] = lambda folder: True) -> Iterator[tuple[str, str, list[str]]]:
     """Each folder a walk of the vault goes into, as (vault-relative path
     with a `/` at its end, "" for the vault; full path; the names of its
     files), all in name order. No walk goes into a dot folder or through a
-    link, which can lead in a circle."""
+    link, which can lead in a circle, nor where `enters` says no."""
     for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not is_junction(os.path.join(dirpath, d)))
         rel = Path(dirpath).relative_to(vault).as_posix()
-        yield "" if rel == "." else f"{rel}/", dirpath, sorted(filenames)
+        folder = "" if rel == "." else f"{rel}/"
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and enters(f"{folder}{d}")
+                             and not is_junction(os.path.join(dirpath, d)))
+        yield folder, dirpath, sorted(filenames)
 
 
-def _walk(vault: Path) -> Iterator[tuple[str, str, os.stat_result]]:
-    """Every file of `names_by_folder` that can be looked at, as
-    (vault-relative path, full path, stat)."""
-    for folder, dirpath, names in names_by_folder(vault):
+def _walk(vault: Path, reach: Reach) -> Iterator[tuple[str, str, os.stat_result | None]]:
+    """Every file of `names_by_folder` that the run may read and that is
+    there, as (vault-relative path, full path, stat). The stat is None for
+    one whose folder names it and lets nobody look at it."""
+    for folder, dirpath, names in names_by_folder(vault, reach.enters):
         for name in names:
+            if not reach.sees(f"{folder}{name}"):
+                continue
             full = os.path.join(dirpath, name)
+            found: os.stat_result | None = None
             try:
                 found = os.stat(full)
+            except PermissionError:
+                pass
             except OSError:
                 continue
             yield f"{folder}{name}", full, found
 
 
-def file_mtimes(vault: Path) -> dict[str, float]:
+def file_mtimes(vault: Path, reach: Reach | None = None) -> dict[str, float]:
     """Every file's mtime, skipping dot folders: a stat-only walk."""
-    return {rel: found.st_mtime for rel, _, found in _walk(Path(vault))}
+    return {rel: found.st_mtime for rel, _, found in _walk(Path(vault), reach or Reach()) if found}
 
 
-def scan_vault(vault: Path) -> VaultScan:
-    """Read every file in the vault once, skipping dot folders."""
+def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
+    """Read every file in the vault once, skipping dot folders. With an
+    account's `reach` what it may not read is neither opened nor in the scan.
+    Notes that another program holds are waited for all together, for
+    `_HELD_WITHIN` seconds. A note's time is looked at right before it is
+    read and again after: one that was written meanwhile has the time 0.0,
+    so that this Stop and the next take it for changed."""
     files: dict[str, float] = {}
     notes: dict[str, Note] = {}
-    for rel, full, found in _walk(Path(vault)):
-        files[rel] = found.st_mtime
-        if rel.endswith(".md"):
+    left: dict[str, Path] = {}
+    unread: set[str] = set()
+    for rel, full, found in _walk(Path(vault), reach or Reach()):
+        is_a_note = rel.endswith(".md")
+        if found or is_a_note:
+            files[rel] = found.st_mtime if found else 0.0
+        if found and is_a_note:
+            left[rel] = Path(full)
+        elif is_a_note:
+            unread.add(rel)
+
+    def read_what_is_left() -> None:
+        for rel, path in [*left.items()]:
             try:
-                text = Path(full).read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                found = path.stat()
+                text = path.read_text(encoding="utf-8", errors="replace")
+                after = path.stat()
+                is_same = (found.st_mtime_ns, found.st_size) == (after.st_mtime_ns, after.st_size)
+                files[rel] = found.st_mtime if is_same else 0.0
+                notes[rel] = parse_note(rel, text, found.st_size)
+            except PermissionError:
                 continue
-            notes[rel] = parse_note(rel, text, found.st_size)
-    return VaultScan(files=files, notes=notes, resolver=Resolver(files))
+            except (FileNotFoundError, NotADirectoryError):
+                del files[rel]
+            except OSError:
+                unread.add(rel)
+            del left[rel]
+        if left:
+            raise PermissionError
+
+    try:
+        read_what_is_left()
+    except PermissionError:
+        with contextlib.suppress(PermissionError):
+            _retrying(read_what_is_left, Path(vault), within=_HELD_WITHIN)
+        unread.update(left)
+        notes = {rel: notes[rel] for rel in files if rel in notes}
+    files.update(dict.fromkeys(unread, 0.0))
+    return VaultScan(files=files, notes=notes, resolver=Resolver(files), unread=tuple(sorted(unread)))
 
 
 def child_folders(scan: VaultScan, root: str, depth: int) -> list[str]:
@@ -394,77 +456,134 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 
 @dataclass(frozen=True)
 class Reach:
-    """What a run may look at for L16 beyond the note itself. Without a
-    `projects_root` no repo is looked into. A repo is judged by its path,
-    before it is looked for, and a target the run may not read is not
-    mentioned, whether or not it is there."""
+    """What a run may look at. Without a `projects_root` no repo is looked
+    into, and a repo is judged by its path before it is looked for.
+    `may_read_note` says which of the vault's files the run knows of; None is
+    the personal account, which knows them all. `entries` are the folders and
+    files that hold what an account may read: a walk goes nowhere else."""
 
     projects_root: str | None = None
     may_read_repo: Callable[[Path], bool] = lambda repo: True
-    may_read_note: Callable[[str], bool] = lambda rel: True
+    may_read_note: Callable[[str], bool] | None = None
+    entries: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
         """This machine's repos and the vault's notes, as far as the account
-        may read them; None is the personal one."""
+        may read them; None is the personal one. A repo's zone is asked for
+        without the hints that tell a personal repo from one of nobody's:
+        they walk the whole vault, and the account may read neither."""
         root = (vault.manifest.current_host()[1] or {}).get("projects_root")
         if view is None:
             return cls(root)
+        from erudition import access, denyrules
 
+        @cache
         def may_read_repo(repo: Path) -> bool:
-            from erudition import roadmap
+            zone = access.repo_zone(view.table, repo, denyrules.origin_of(repo), Path(root or ""))
+            return zone is not None and view.table.accounts[view.account].allows(zone, "read")
 
-            return roadmap._may_read(repo, Path(root or ""), vault.path, view)
+        def may_read_note(rel: str) -> bool:
+            return access.normalise(rel) == rel and view.may(rel, "read")
 
-        return cls(root, may_read_repo, lambda rel: view.may(rel, "read"))
+        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"))
+
+    @property
+    def is_partial(self) -> bool:
+        """Whether the vault may hold notes that this run isn't told of."""
+        return self.may_read_note is not None
+
+    def sees(self, rel: str) -> bool:
+        return self.may_read_note is None or self.may_read_note(rel)
+
+    def enters(self, folder: str) -> bool:
+        return any(path_under(entry, folder) for entry in self.entries) or self.sees(folder)
 
 
-def lint_vault(
-    vault: Path, interface: Interface, scan: VaultScan | None = None, reach: Reach | None = None
-) -> list[Finding]:
-    scan, reach = scan or scan_vault(vault), reach or Reach()
-    linked = _linked(scan)
-    findings = size_findings(scan, interface)
-    for rel, note in scan.notes.items():
-        rules = [_memory(note, interface)]
-        if is_linted(rel, interface):
-            rules += [_note_rules(note, interface, scan.resolver, linked), _inputs(note, scan, reach)]
-        findings += [Finding(level, rel, rule, message) for found in rules for level, rule, message in found]
-    findings += _duplicate_names(scan, interface)
-    findings += _attachments(scan, interface, linked)
-    findings += _project_folders(scan, interface)
+@dataclass(frozen=True)
+class Seen:
+    """All that a rule is given: the notes and files the run may read, what
+    the vault declares, and the repos the run may look into. What a note the
+    run can't see could decide is asked here (`is_surely_unlinked`,
+    `is_surely_no_account`), and the answer is the same whether there is such
+    a note. `of` makes one, and nothing in it leads back to the vault."""
+
+    scan: VaultScan
+    interface: Interface
+    reach: Reach
+
+    @classmethod
+    def of(cls, vault: Path, interface: Interface, reach: Reach) -> Seen:
+        if reach.is_partial:
+            interface = dataclasses.replace(interface, accounts=None, path=Path(interface.path.name))
+        return cls(scan_vault(vault, reach), interface, reach)
+
+    @cached_property
+    def types(self) -> dict[str, tuple[str | None, str | None]]:
+        """Each linted note's `note_type`."""
+        return {rel: note_type(note, self.interface) for rel, note in self.scan.notes.items() if is_linted(rel, self.interface)}
+
+    def spec(self, note: Note) -> NoteType | None:
+        effective = self.types[note.rel][1]
+        return self.interface.types[effective] if effective else None
+
+    @cached_property
+    def _linked(self) -> set[str | None]:
+        return _linked(self.scan)
+
+    def is_surely_unlinked(self, rel: str) -> bool:
+        """Whether no other note links or embeds a file. Never sure for an
+        account, as a note it can't see may, nor when a note couldn't be read."""
+        return not self.reach.is_partial and not self.scan.unread and rel not in self._linked
+
+    def is_surely_no_account(self, name: str) -> bool:
+        """Whether the manifest declares no work account of this name. An
+        account isn't told which others there are, only what can't be one."""
+        from erudition import access
+
+        if self.reach.is_partial:
+            return name in {access.PERSONAL, *access.RESERVED_ACCOUNT_IDS} or access._NAME.fullmatch(name) is None
+        return self.interface.accounts is not None and name not in self.interface.accounts
+
+
+def lint_vault(vault: Path, interface: Interface, reach: Reach | None = None) -> list[Finding]:
+    return lint_seen(Seen.of(vault, interface, reach or Reach()))
+
+
+def lint_seen(seen: Seen) -> list[Finding]:
+    """The findings of every rule. The command and the Stop both get them
+    here, for the personal account and for a work account."""
+    findings = [finding for rule in VAULT_RULES for finding in rule(seen)]
+    for rel in seen.types:
+        found = (finding for rule in NOTE_RULES for finding in rule(seen.scan.notes[rel], seen))
+        findings += [Finding(level, rel, rule, message) for level, rule, message in found]
     return sorted(findings, key=lambda f: (f.path, f.rule, f.message))
 
 
-def _note_rules(note: Note, interface: Interface, resolver: Resolver, linked: set[str | None]) -> Found:
-    """The findings of one linted note, as (level, rule, message)."""
-    expected, effective = note_type(note, interface)
-    spec = interface.types[effective] if effective else None
-    yield from _frontmatter(note, expected, spec)
-    value = note.frontmatter.get("touched_by")
-    for name in value if isinstance(value, list) else [value] if isinstance(value, str) and value else []:
-        if _undeclared(interface, name):
-            yield "error", "L15", f"touched_by names {name!r}, an account the manifest doesn't declare"
-    if spec:
-        yield from _sections(note, spec)
-    if effective == "daily" or interface.daily_date(note.rel) is not None:
-        yield from _log_lines(note, interface)
-        yield from _pending_lines(note, interface)
-    seen = set()
+def _links(note: Note, seen: Seen) -> Found:
+    """L7. An account isn't told whether a target it can't see is there."""
+    level, said = ("info", "can't be checked from this account") if seen.reach.is_partial else ("warn", "points at no note")
+    told = set()
     for embed, raw in note.links:
         target = link_target(raw)
-        if target and target not in seen and resolver.resolve(target) is None:
-            yield "warn", "L7", f"{'embed' if embed else 'link'} [[{target}]] points at no note"
-        seen.add(target)
-    if effective == "resource" and note.rel not in linked:
+        if target and target not in told and seen.scan.resolver.resolve(target) is None:
+            yield level, "L7", f"{'embed' if embed else 'link'} [[{target}]] {said}"
+        told.add(target)
+
+
+def _unused_resource(note: Note, seen: Seen) -> Found:
+    if seen.types[note.rel][1] == "resource" and seen.is_surely_unlinked(note.rel):
         yield "warn", "L8", "no note links to this resource"
+
+
+def _open_items(note: Note, seen: Seen) -> Found:
     now = section_lines(note.section("Objectives"), note.headings, "Now", level=3)
     count = sum(1 for _, line in now if _OPEN_TASK_RE.match(line))
     if count > 5:
         yield "warn", "L12", f"### Now has {count} open items (keep it to about 5)"
 
 
-def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
+def _inputs(note: Note, seen: Seen) -> Found:
     """L16. Whether a repo or a note is there is said only of one the run
     may read, and only of a repo on this machine."""
     block = inputs.block(note)
@@ -489,23 +608,23 @@ def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
     targets = [target for declared in found for target in declared.targets]
     for target in targets:
         if target.kind == "note" and target.heading:
-            linked = scan.notes.get(scan.resolver.resolve_among(target.path, reach.may_read_note) or "")
+            linked = seen.scan.notes.get(seen.scan.resolver.resolve(target.path) or "")
             if linked and not inputs.holds_heading(linked.text, target.heading):
                 yield "warn", "L16", f"{_short(target.said)}: the note has no such heading"
     in_repo = [target for target in targets if target.kind == "repo"]
-    repo = _repo_of(note, reach) if in_repo else None
+    repo = _repo_of(note, seen.reach) if in_repo else None
     if repo is not None:
         for target in in_repo:
             yield from _repo_file(target, repo)
 
 
 def _repo_of(note: Note, reach: Reach) -> Path | None:
-    """The folder the note's `repo:` names, when the run may read both and
-    it is on this machine. One that can't be looked at is not there."""
+    """The folder the note's `repo:` names, when the run may read it and it
+    is on this machine. One that can't be looked at is not there."""
     from erudition import roadmap
 
     named = note.frontmatter.get("repo")
-    if not isinstance(named, str) or not reach.may_read_note(note.rel):
+    if not isinstance(named, str):
         return None
     repo = roadmap.repo_folder(named, reach.projects_root)
     try:
@@ -527,12 +646,15 @@ def _repo_file(target: inputs.Target, repo: Path) -> Found:
             yield "warn", "L16", f"{_short(target.said)}: the file has no such heading"
 
 
-def _undeclared(interface: Interface, account: str) -> bool:
-    return interface.accounts is not None and account not in interface.accounts
+def _touched_by(note: Note, seen: Seen) -> Found:
+    value = note.frontmatter.get("touched_by")
+    for name in value if isinstance(value, list) else [value] if isinstance(value, str) and value else []:
+        if seen.is_surely_no_account(name):
+            yield "error", "L15", f"touched_by names {name!r}, an account the manifest doesn't declare"
 
 
-def _frontmatter(note: Note, expected: str | None, spec: NoteType | None) -> Found:
-    frontmatter = note.frontmatter
+def _frontmatter(note: Note, seen: Seen) -> Found:
+    frontmatter, expected, spec = note.frontmatter, seen.types[note.rel][0], seen.spec(note)
     declared = frontmatter.get("type")
     if expected and declared != expected:
         what = f"type is {declared!r}" if declared else "no type"
@@ -550,7 +672,10 @@ def _frontmatter(note: Note, expected: str | None, spec: NoteType | None) -> Fou
         yield "warn", "L1", f"repo is an absolute path ({repo}); use the folder name"
 
 
-def _sections(note: Note, spec: NoteType) -> Found:
+def _sections(note: Note, seen: Seen) -> Found:
+    spec = seen.spec(note)
+    if spec is None:
+        return
     actual = [title for _, level, title in note.headings if level == 2]
     required = [t for t in actual if t in spec.sections]
     present = [t for t in spec.sections if t in actual]
@@ -609,15 +734,21 @@ def _allowed_tag(raw: str, interface: Interface) -> re.Match[str] | None:
     return match if match and interface.log.allows(match["source"].strip()) else None
 
 
-def _tag_account(interface: Interface, tag: re.Match[str], short: str) -> Found:
+def _tag_account(seen: Seen, tag: re.Match[str], short: str) -> Found:
     """L15 for a source tag the interface allows: its account, when it has
     one, must be declared."""
     account = split_source(tag["source"])[1]
-    if account and _undeclared(interface, account):
+    if account and seen.is_surely_no_account(account):
         yield "error", "L15", f"Log tag names {account!r}, an account the manifest doesn't declare: {short}"
 
 
-def _log_lines(note: Note, interface: Interface) -> Found:
+def _daily(note: Note, seen: Seen) -> Found:
+    if seen.types[note.rel][1] == "daily" or seen.interface.daily_date(note.rel) is not None:
+        yield from _log_lines(note, seen)
+        yield from _pending_lines(note, seen)
+
+
+def _log_lines(note: Note, seen: Seen) -> Found:
     for index, line in note.section("Log"):
         if not line.strip() or line[0] in " \t" or line.strip() == "-":
             continue
@@ -625,21 +756,21 @@ def _log_lines(note: Note, interface: Interface) -> Found:
         short = _short(raw)
         if not raw.startswith("- [["):
             yield "warn", "L4", f"Log line doesn't start with '- [[': {short}"
-        tag = _allowed_tag(raw, interface)
+        tag = _allowed_tag(raw, seen.interface)
         if not tag:
             yield "warn", "L5", f"Log line has no source tag: {short}"
             continue
         if tag["source"].startswith("auto:") and not tag["id"]:
             yield "warn", "L5", f"automated Log line has no ^id: {short}"
-        yield from _tag_account(interface, tag, short)
+        yield from _tag_account(seen, tag, short)
 
 
-def _pending_lines(note: Note, interface: Interface) -> Found:
+def _pending_lines(note: Note, seen: Seen) -> Found:
     for index, _prose in note.section(pending.PENDING):
         raw = note.lines[index].strip()
-        tag = _allowed_tag(raw, interface)
+        tag = _allowed_tag(raw, seen.interface)
         if tag:
-            yield from _tag_account(interface, tag, _short(raw))
+            yield from _tag_account(seen, tag, _short(raw))
         if raw and not pending.pending_id(raw):
             yield "warn", "L14", f"pending line list_pending can't see (no ^id): {_short(raw)}"
 
@@ -655,11 +786,12 @@ def _linked(scan: VaultScan) -> set[str | None]:
     return linked
 
 
-def _duplicate_names(scan: VaultScan, interface: Interface) -> list[Finding]:
+def _duplicate_names(seen: Seen) -> list[Finding]:
+    """L6. A note that couldn't be read has a name too."""
     by_name: dict[str, list[str]] = {}
-    for rel in scan.notes:
+    for rel in seen.scan.files:
         name = rel.rsplit("/", 1)[-1].lower()
-        if name != "readme.md" and is_linted(rel, interface):
+        if rel.endswith(".md") and name != "readme.md" and is_linted(rel, seen.interface):
             by_name.setdefault(name, []).append(rel)
     return [
         Finding("error", rel, "L6", f"shares its name with {', '.join(p for p in paths if p != rel)}")
@@ -669,15 +801,22 @@ def _duplicate_names(scan: VaultScan, interface: Interface) -> list[Finding]:
     ]
 
 
-def _attachments(scan: VaultScan, interface: Interface, linked: set[str | None]) -> Iterator[Finding]:
-    folder = interface.folders.attachments
-    for rel in scan.files:
-        if not _under(rel, folder) or not is_linted(rel, interface):
+def _attachments(seen: Seen) -> Iterator[Finding]:
+    folder = seen.interface.folders.attachments
+    for rel in seen.scan.files:
+        if not _under(rel, folder) or not is_linted(rel, seen.interface):
             continue
         if PurePosixPath(rel).suffix.lower() not in _IMAGE_SUFFIXES:
             yield Finding("warn", rel, "L9", f"not an image; {folder}/ holds images only")
-        elif rel not in linked:
+        elif seen.is_surely_unlinked(rel):
             yield Finding("warn", rel, "L9", "no note embeds this image")
+
+
+def _memories(seen: Seen) -> Iterator[Finding]:
+    """L10 and L11, for exempt notes too: a vault exempts its memory folder
+    from the rules for notes."""
+    for rel, note in seen.scan.notes.items():
+        yield from (Finding(level, rel, rule, message) for level, rule, message in _memory(note, seen.interface))
 
 
 def _memory(note: Note, interface: Interface) -> Found:
@@ -700,38 +839,75 @@ def _memory(note: Note, interface: Interface) -> Found:
             yield "warn", "L10", f"memory type is {value!r}; expected one of {', '.join(interface.memory.types)}"
 
 
-def _project_folders(scan: VaultScan, interface: Interface) -> Iterator[Finding]:
-    root = interface.folders.projects.strip("/")
-    for name in child_folders(scan, root, depth=1):
+def _project_folders(seen: Seen) -> Iterator[Finding]:
+    """L13. A folder an account may read only a part of can have a note that
+    isn't the account's to see, so nothing is said of it."""
+    root, whose = seen.interface.folders.projects.strip("/"), " this account can read" if seen.reach.is_partial else ""
+    for name in child_folders(seen.scan, root, depth=1):
         folder = f"{root}/{name}"
-        if f"{folder}/{name}.md" not in scan.notes and is_linted(folder, interface):
-            yield Finding("warn", folder + "/", "L13", f"project folder has no {name}.md")
+        if f"{folder}/{name}.md" not in seen.scan.files and is_linted(folder, seen.interface) and seen.reach.sees(folder):
+            yield Finding("warn", folder + "/", "L13", f"project folder has no {name}.md{whose}")
 
 
-def counts(findings: list[Finding]) -> tuple[int, int]:
-    errors = sum(1 for f in findings if f.level == "error")
-    return errors, len(findings) - errors
+def _sizes(seen: Seen) -> list[Finding]:
+    return size_findings(seen.scan, seen.interface)
 
 
-def count_text(errors: int, warnings: int) -> str:
-    return f"{errors} error{'s' if errors != 1 else ''}, {warnings} warning{'s' if warnings != 1 else ''}"
+VAULT_RULES: tuple[Callable[[Seen], Iterable[Finding]], ...] = (
+    _sizes, _memories, _duplicate_names, _attachments, _project_folders)
+NOTE_RULES: tuple[Callable[[Note, Seen], Found], ...] = (
+    _frontmatter, _touched_by, _sections, _daily, _links, _unused_resource, _open_items, _inputs)
+"""Asked of each note that is linted, exempt and archived ones left out."""
+
+
+def counts(findings: list[Finding]) -> tuple[int, int, int]:
+    """(errors, warnings, what couldn't be told)."""
+    errors, warnings = (sum(1 for f in findings if f.level == level) for level in ("error", "warn"))
+    return errors, warnings, len(findings) - errors - warnings
+
+
+def count_text(errors: int, warnings: int, infos: int = 0) -> str:
+    text = f"{errors} error{'s' if errors != 1 else ''}, {warnings} warning{'s' if warnings != 1 else ''}"
+    return f"{text}, {infos} info" if infos else text
+
+
+_ASK_OTHER_NOTES = ("L8", "L9", "L16")
 
 
 def _state_path(vault: Path, state_name: str | None) -> Path:
     return Path(vault) / f".erudition/{state_name or 'lint'}.json"
 
 
+def _state_version(state_name: str | None) -> int:
+    """An account's state has a version of its own since v21, when its Stop
+    stopped looking at the whole vault. One from before holds what hidden
+    notes decided: it isn't read, and the next Stop writes it anew."""
+    return _STATE_VERSION if state_name is None else _ACCOUNT_STATE_VERSION
+
+
 def read_state(vault: Path, state_name: str | None = None) -> dict | None:
+    """The last run's result, None where there is none. What isn't a finding
+    is left out of it: the next Stop writes the file anew."""
     data = read_json(_state_path(vault, state_name))
-    return data if data.get("version") == _STATE_VERSION else None
+    findings = data.get("findings", [])
+    if data.get("version") != _state_version(state_name) or not isinstance(findings, list) or not isinstance(data.get("mtimes", {}), dict):
+        return None
+    return {**data, "findings": [found for found in findings if _is_finding(found)]}
+
+
+def _is_finding(found: object) -> bool:
+    if not isinstance(found, dict) or not all(isinstance(value, str) for value in found.values()):
+        return False
+    fields = {each.name for each in dataclasses.fields(Finding)}
+    return fields - {"ident"} <= found.keys() <= fields
 
 
 def write_state(
     vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None
 ) -> None:
-    errors, warnings = counts(findings)
+    errors, warnings, _ = counts(findings)
     data = {
-        "version": _STATE_VERSION,
+        "version": _state_version(state_name),
         "errors": errors,
         "warnings": warnings,
         "findings": [dataclasses.asdict(f) for f in findings],
@@ -740,9 +916,17 @@ def write_state(
     write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
 
 
+def _wait_until_free(state: Path) -> None:
+    """Wait for a state that another program holds, as long as its write
+    would. Taken for none, it makes this run a first one, which tells nothing
+    of what is new."""
+    with contextlib.suppress(OSError, ValueError):
+        read_text(state)
+
+
 def stop_check(
     vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None,
-    visible: Callable[[str], bool] | None = None, reach: Reach | None = None,
+    reach: Reach | None = None,
 ) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
@@ -750,33 +934,37 @@ def stop_check(
 
     `only` (vault-relative folders) limits the changes watched, the findings
     kept and the state to those folders; `state_name` keeps that state in
-    its own `.erudition/<state_name>.json`, apart from the vault's;
-    `visible` (a vault-relative path test) drops the rest, such as paths an
-    account is denied inside those folders. `reach` is what L16 may look at,
-    without it only the notes that are `visible`."""
+    its own `.erudition/<state_name>.json`, apart from the vault's; `reach`
+    is what the run may look at, the whole vault and no repo without it.
+    While a note can't be read, what was found in it still stands, and so
+    does what it may decide of the other files (`_ASK_OTHER_NOTES`). Those
+    that changed count as changed at the next Stop too, which can judge
+    them; not so after the first run, or that one would tell of old things."""
 
     def kept(rel: str) -> bool:
-        if visible is not None and not visible(rel.rstrip("/")):
-            return False
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
 
+    reach = reach or Reach()
+    _wait_until_free(_state_path(vault, state_name))
     previous = read_state(vault, state_name)
-    if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault).items() if kept(k)}:
+    if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}:
         return None
-    scan = scan_vault(vault)
-    reach = reach or (Reach(may_read_note=visible) if visible else Reach())
-    findings = [f for f in lint_vault(vault, interface, scan, reach) if kept(f.path)]
-    mtimes = {rel: mtime for rel, mtime in scan.files.items() if kept(rel)}
+    seen = Seen.of(vault, interface, reach)
+    findings = [f for f in lint_seen(seen) if kept(f.path)]
+    mtimes = {rel: mtime for rel, mtime in seen.scan.files.items() if kept(rel)}
+    old_mtimes = (previous or {}).get("mtimes", {})
+    changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
+    before = [Finding(**f) for f in (previous or {}).get("findings", [])]
+    if previous is not None and seen.scan.unread:
+        known = {f.key for f in findings}
+        findings += [f for f in before if f.key not in known and f.path in mtimes
+                     and (f.path in seen.scan.unread or f.rule in _ASK_OTHER_NOTES)]
+        mtimes.update(dict.fromkeys(changed, 0.0))
     write_state(vault, findings, mtimes, state_name)
     if previous is None:
         return None
 
-    old_mtimes = previous.get("mtimes", {})
-    changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
-    old_keys = {
-        (f.get("path"), f.get("rule"), f.get("ident") or f.get("message"))
-        for f in previous.get("findings", [])
-    }
+    old_keys = {f.key for f in before}
 
     def in_changed(path: str) -> bool:
         if path.endswith("/"):
@@ -793,46 +981,92 @@ def stop_check(
     return f"Lint: {len(new)} new {noun} (erudition lint)\n" + "\n".join(lines)
 
 
+_OFF = "Lint is off: the vault declares no note interface ([notes] interface in its manifest)."
+
+
 def run(argv: list[str]) -> int:
-    """`erudition lint [paths…] [--vault <dir>]`. Exit 1 when any error."""
+    """`erudition lint [paths…] [--vault <dir>] [--scope <account>]`. Exit 1
+    when any error, or when this process may not run as that account."""
     import argparse
 
-    from erudition.config import EruditionConfigError, from_working_folder
-    from erudition.vault import Vault
+    from erudition import access
+    from erudition.config import EruditionConfigError
 
     parser = argparse.ArgumentParser(prog="erudition lint", description="Check notes against the vault's interface.")
     parser.add_argument("paths", nargs="*", help="files or folders to report on (default: the whole vault)")
     parser.add_argument("--vault", help="the vault folder (default: the configured vault)")
+    parser.add_argument("--scope", metavar="ACCOUNT", help="lint as this account: only what it may read")
     args = parser.parse_args(argv)
 
     try:
+        return _run_whole(args) if access.env_config_dir() is None and args.scope is None else _run_as(args)
+    except access.AccessRefused as exc:
+        print(f"Refused: {exc}.")
+        return 1
+    except _NotAFolder as exc:
+        print(f"Not a folder: {exc}", file=sys.stderr)
+    except EruditionConfigError as exc:
+        print(f"⚠️ {exc}", file=sys.stderr)
+    return 2
+
+
+class _NotAFolder(Exception):
+    """What `--vault` names is no folder."""
+
+
+def _folder(given: str) -> Path:
+    try:
+        vault = Path(given).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _NotAFolder(given) from exc
+    if not os.path.isdir(vault):
+        raise _NotAFolder(vault)
+    return vault
+
+
+def _ask(vault: Path) -> None:
+    from erudition import access, cli
+
+    if why := cli.why_not_opened(vault):
+        raise access.AccessRefused(why)
+
+
+def _run_whole(args: Namespace) -> int:
+    """The personal account's run."""
+    from erudition.config import from_working_folder
+    from erudition.vault import Vault
+
+    try:
         if args.vault:
-            vault = Path(args.vault).expanduser().resolve()
-            if not vault.is_dir():
-                print(f"Not a folder: {vault}", file=sys.stderr)
-                return 2
-            manifest_path = None
+            vault, manifest_path = _folder(args.vault), None
         else:
             config = from_working_folder()
             vault, manifest_path = config.vault_path, config.manifest_path
+        _ask(vault)
         declared = Vault(vault, manifest_path or DEFAULT_MANIFEST_PATH)
         interface = declared.interface
-    except (EruditionConfigError, ManifestError, InterfaceError) as exc:
+    except (ManifestError, InterfaceError) as exc:
         print(f"⚠️ {exc}", file=sys.stderr)
         return 2
     if interface is None:
-        print("Lint is off: the vault declares no note interface ([notes] interface in its manifest).")
+        print(_OFF)
         return 0
 
-    findings = lint_vault(vault, interface, reach=Reach.of(declared))
-    wanted = [_vault_relative(vault, p) for p in args.paths]
-    if wanted:
-        findings = [f for f in findings if any(f.path.rstrip("/") == w or _under(f.path, w) for w in wanted)]
-    for finding in findings:
-        print(finding)
-    errors, warnings = counts(findings)
-    print(count_text(errors, warnings))
-    return 1 if errors else 0
+    seen, asked = Seen.of(vault, interface, Reach.of(declared)), [_vault_relative(vault, given) for given in args.paths]
+    return _report(seen, lambda rel: not asked or any(rel == path or _under(rel, path) for path in asked))
+
+
+def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = None) -> int:
+    """Print what is found in the `wanted` paths, the `summary` and the
+    counts; the exit code. A note that couldn't be read may hold an error,
+    so the run ends as with one."""
+    unread = [rel for rel in seen.scan.unread if wanted(rel)]
+    findings = [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
+    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *([summary] if summary else [])):
+        print(line)
+    errors, warnings, infos = counts(findings)
+    print(count_text(errors, warnings, infos))
+    return 1 if errors or unread else 0
 
 
 def _vault_relative(vault: Path, given: str) -> str:
@@ -844,3 +1078,110 @@ def _vault_relative(vault: Path, given: str) -> str:
         return (path if path.is_absolute() else Path.cwd() / path).resolve().relative_to(vault).as_posix()
     except ValueError:
         return given.replace("\\", "/").strip("/")
+
+
+def _run_as(args: Namespace) -> int:
+    """A run by a process with a Claude config folder of its own, or with
+    `--scope`. Raises AccessRefused when it may not run as that account."""
+    from erudition import access, cli
+    from erudition.config import from_machine
+    from erudition.vault import Vault
+
+    named, is_whole = cli.named_vault(args.vault), (args.scope or "").strip() in ("", access.PERSONAL)
+    given = named[0] if named else None
+    account = cli.account_here(named, cli.working_folders_vault() if is_whole and not named else ())
+    is_personal = account.kind == "personal"
+    if is_personal and is_whole:
+        return _run_whole(args)
+    lock: AccessTable | LockProblem
+    vault: Path | None
+    if is_personal:
+        vault = _folder(args.vault) if given else from_machine().vault_path
+        _ask(vault)
+        lock = access.load_lock(vault)
+    else:
+        own, lock, vault = _on_this_machine(given)
+        if own.kind == "foreign" and is_whole and not given and isinstance(lock, access.LockProblem):
+            raise access.AccessRefused(cli.NOBODY_SAYS)
+        if own.kind == "personal":
+            raise access.AccessRefused(f"the vault this would read knows this Claude account as {account.id}, not as the personal one")
+        account = own
+    name = access.run_as(account, args.scope, lock)
+    assert name is not None and vault is not None and isinstance(lock, access.AccessTable)
+    if given and not is_personal and not access.same_folder(given, vault):
+        raise access.AccessRefused(f"{name} can lint this machine's vault only")
+    try:
+        declared = Vault(vault, DEFAULT_MANIFEST_PATH if given and is_personal else from_machine(vault).manifest_path)
+        return _lint_as(access.AccountView(name, lock, declared.path), declared, args.paths)
+    except Exception as exc:  # noqa: BLE001
+        from erudition.hook_account import scoped_error
+
+        print(f"⚠️ {scoped_error(exc, name, 'lint', vault)}", file=sys.stderr)
+        return 2
+
+
+def _on_this_machine(given: Path | None) -> tuple[Account, AccessTable | LockProblem, Path | None]:
+    """What this machine's own vault calls an account that isn't personal
+    everywhere (`cli.account_here`), with that vault's lock and the vault.
+    Only on a machine without one is it the vault named with `--vault`; an
+    `erudition.toml` in the working folder, which a session can write, never
+    says it."""
+    from erudition import access
+    from erudition.config import configured_vault_path
+
+    vault: Path | None = None
+    lock: AccessTable | LockProblem = access.LockProblem("missing", "no vault")
+    try:
+        if vault := configured_vault_path() or given:
+            lock = access.load_lock(vault)
+            if vault.resolve(strict=True) != vault:
+                raise ValueError(f"{vault} leads elsewhere now")
+    except (OSError, RuntimeError, ValueError) as exc:
+        lock = access.LockProblem("unreadable", str(exc))
+    return access.current_account(Path("."), lock=lock), lock, vault
+
+
+def _lint_as(view: AccountView, declared: Vault, paths: list[str]) -> int:
+    """Lint the notes the account may read, or those of them that `paths`
+    name. A path that names none gets one line, whatever the reason."""
+    if declared.interface is None:
+        print(_OFF)
+        return 0
+    seen = Seen.of(declared.path, declared.interface, Reach.of(declared, view))
+    asked = [_named(declared.path, given) for given in paths]
+    for given, named in zip(paths, asked, strict=True):
+        if not any(_is_named(rel, named) for rel in seen.scan.files):
+            print(f"{_on_one_line(given)}: not a note this account can lint")
+
+    def wanted(rel: str) -> bool:
+        return not paths or any(_is_named(rel, named) for named in asked)
+
+    notes = sum(1 for rel in seen.scan.notes if wanted(rel))
+    return _report(seen, wanted, f"as {view.account}: {notes} note{'s' if notes != 1 else ''}")
+
+
+def _named(vault: Path, given: str) -> str | None:
+    """The vault-relative path that a text on an account's command line
+    spells ("" for the vault), None when it leads out of the vault. From the
+    vault's own folder on only the text counts: following a link in it, or
+    looking whether something is there, could tell of a file it can't see. A
+    text longer than any path names nothing: each folder on the way is looked
+    at, and that takes the square of the length."""
+    from erudition import access
+
+    if len(given) > _LONGEST_PATH:
+        return None
+    try:
+        full = Path(os.path.abspath(Path(given).expanduser()))
+        root = next((folder for folder in (*reversed(full.parents), full) if access.same_folder(folder, vault)), None)
+    except (OSError, RuntimeError, ValueError):
+        root = None
+    return access.normalise(full.relative_to(root)) if root else access.normalise(given) or None
+
+
+def _is_named(rel: str, named: str | None) -> bool:
+    return named is not None and (not named or path_under(rel, named))
+
+
+def _on_one_line(given: str) -> str:
+    return "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in given)

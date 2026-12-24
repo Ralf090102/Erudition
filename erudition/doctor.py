@@ -290,6 +290,8 @@ def check_user_config(r: Report, vault: Path) -> None:
     configured = data.get("vault_path")
     if not configured:
         r.fail("user_config", f"{path} has no vault_path", BOOTSTRAP)
+    elif not _can_be_a_path(configured):
+        r.fail("user_config", f"{path} has no vault_path that is a path", BOOTSTRAP)
     elif not _same_path(configured, vault):
         r.fail("user_config", f"vault_path is {configured}, not this vault", BOOTSTRAP)
     else:
@@ -815,6 +817,10 @@ def _fields(text: str) -> dict[str, str]:
     return out
 
 
+def _can_be_a_path(value: object) -> bool:
+    return isinstance(value, str) and "\x00" not in value
+
+
 def _same_path(a: str | Path, b: str | Path) -> bool:
     try:
         return os.path.samefile(a, b)
@@ -836,7 +842,7 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
     if here is not None and not home_given:
         return here
     configured = bootstrap.user_config(home).get("vault_path")
-    return Path(configured).expanduser() if configured else here
+    return Path(configured).expanduser().resolve() if configured and _can_be_a_path(configured) else here
 
 
 def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None], *args: object) -> None:
