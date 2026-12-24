@@ -26,6 +26,7 @@ that `shellread` finds in it: asked for second, so it can only add a refusal.
 
 from __future__ import annotations
 
+import math
 import os
 import posixpath
 import re
@@ -57,6 +58,8 @@ class Answers(dict):
     machine starts git late. Once the judgement is `over`, a question ends the thread that still works on it."""
 
     waited = 0.0
+    since = math.inf
+    """When the question that has no answer yet was asked, without the time of those that it asked itself."""
     over = False
 
 
@@ -81,10 +84,12 @@ def asked(question: Callable, *about):
     if answers.over:
         raise SystemExit
     if (question, *about) not in answers:
-        begun = time.monotonic()
+        before, begun = answers.since, time.monotonic()
+        answers.since = begun
         try:
             answers[question, *about] = question(*about)
         finally:
+            answers.since = before + time.monotonic() - begun
             answers.waited += min(time.monotonic() - begun, 0.02)
     return answers[question, *about]
 

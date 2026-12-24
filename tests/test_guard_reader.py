@@ -540,9 +540,16 @@ def where_git_hangs(monkeypatch, tmp_path):
         pipes = [_winapi.CreateNamedPipe(f"\\\\.\\pipe\\{name}", _winapi.PIPE_ACCESS_DUPLEX, 0, 64, 4096, 4096, 0, 0) for _ in range(64)]
         with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
             config.write(f"[include]\n\tpath = //./pipe/{name}\n")
+
+        def end_all() -> None:
+            while pipes:
+                _winapi.CloseHandle(pipes.pop())
+
+        in_any_case = threading.Timer(20, end_all)
+        in_any_case.start()
         yield repo, lambda: ({state(pipe) for pipe in pipes} != {"never came"}, [pipe for pipe in pipes if state(pipe) == "there"])
-        for pipe in pipes:
-            _winapi.CloseHandle(pipe)
+        in_any_case.cancel()
+        end_all()
     else:
         started = tmp_path / "started"
         started.touch()
@@ -555,16 +562,20 @@ def where_git_hangs(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(("command", "who"), [
-    ("gh 'p'r 'mer'ge 5", "work"), ("gh 'p'r 'mer'ge 5", "personal"), ("gh pr merge 5", "work"),
+    (command, who) for command in ("gh 'p'r 'mer'ge 5", "gh pr merge 5", "git push") for who in ("work", "personal")
 ])
 def test_a_git_that_hangs_does_not_outlive_the_judgement(world, capsys, monkeypatch, where_git_hangs, command, who):
-    """Whichever module started it. The quotes hide the merge from the raw text."""
+    """Whichever module started it, and whichever reading found it: the quotes hide the merge from the raw text."""
     repo, look = where_git_hangs
+    monkeypatch.setattr(hook_guard, "WAITS", 1.5, raising=False)
     monkeypatch.setattr(hook_guard, "SECONDS", 1_000.0)
     monkeypatch.setattr(hook_guard, "LONGEST", 1.5)
     code, err = _judged(world, capsys, command, world.work_transcript if who == "work" else world.personal_transcript, repo)
     began, left = look()
-    assert TOO_SLOW in err and code == (2 if who == "work" else 0), err
+    for thread in _what_is_left():
+        thread.join(10)
+    err += capsys.readouterr().err
+    assert TOO_SLOW in err and code == (2 if who == "work" else 0) and len(err.splitlines()) == 1, err
     assert began and left == []
 
 
@@ -649,6 +660,19 @@ def test_what_0_20_0_refused_needs_no_time(world, capsys, monkeypatch):
         assert _judged(world, capsys, command, world.personal_transcript)[0] == 2, command
     code, err = _judged(world, capsys, "git -C 'a b' push --force", world.personal_transcript)
     assert code == 0 and "too much to judge at once" in err
+
+
+def test_many_slow_answers_lose_the_personal_account_no_refusal(world, capsys, monkeypatch):
+    """Each comes in time, on a slow machine: only one that doesn't come ends its first reading."""
+    def policy(*args):
+        for n in range(6):
+            git_guard.asked(time.sleep, 0.3 + n / 1e9)
+        return review.REQUIRED
+
+    monkeypatch.setattr(hook_guard, "WAITS", 1.2)
+    monkeypatch.setattr(review, "policy", policy)
+    code, err = _judged(world, capsys, "gh pr merge 5 -R tundra/playground", world.personal_transcript)
+    assert code == 2 and "needs a reviewer" in err, err
 
 
 def test_a_long_message_and_a_long_file_still_run(world, capsys):
