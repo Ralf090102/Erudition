@@ -42,6 +42,7 @@ import own_temp
 from erudition import doctor, launch, launcher, pins, upgrade, versions
 from erudition.versions import State, Versions
 from pace import SLOW, passes
+from test_doctor_json import a_claude, what_bootstrap_takes
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
 from test_ui_server import keeps_a_port_of_its_own
 from test_upgrade import (  # noqa: F401  (elsewhere, real and world are fixtures)
@@ -3400,16 +3401,38 @@ def among_releases(real, shelf, built, monkeypatch) -> dict:  # noqa: F811
     upgrade.stop_page(real["vault"])
 
 
-@pytest.fixture
-def released(among_releases, shelf) -> Machine:
-    """A machine with the first of them in a folder of its own."""
-    machine = Machine(among_releases, shelf)
+def with_only(version: str, world: dict, shelf: Path) -> Machine:
+    """A machine with this release in a folder of its own."""
+    machine = Machine(world, shelf)
     with pytest.MonkeyPatch.context() as unchecked:
         unchecked.setattr(versions, "check", lambda *args: [])
-        machine.versions.take(pins.judged(FIRST), REAL_UV, [], None, ())
-    machine.versions.switch(FIRST)
+        machine.versions.take(pins.judged(version), REAL_UV, [], None, ())
+    machine.versions.switch(version)
     machine.versions.put_launcher(machine.program)
     return machine
+
+
+@pytest.fixture
+def released(among_releases, shelf) -> Machine:
+    return with_only(FIRST, among_releases, shelf)
+
+
+@pytest.fixture(scope="session")
+def published() -> tuple[str, bytes]:
+    """The newest release on PyPI and its wheel: what the people who upgrade
+    to this one have, and what decides whether it may be taken."""
+    try:
+        with urllib.request.urlopen("https://pypi.org/pypi/erudition-mcp/json", timeout=60) as answer:
+            said = json.load(answer)
+        [listed] = [one for one in said["urls"] if one["packagetype"] == "bdist_wheel"]
+        with urllib.request.urlopen(listed["url"], timeout=60) as answer:
+            wheel = answer.read()
+    except OSError as exc:
+        if "CI" in os.environ:
+            raise
+        pytest.skip(f"needs the network ({exc})")
+    assert hashlib.sha256(wheel).hexdigest() == listed["digests"]["sha256"]
+    return said["info"]["version"], wheel
 
 
 @pytest.fixture
@@ -3465,6 +3488,28 @@ def everything_works(machine: Machine, version: str) -> None:
     anyio.run(a_session, machine, asks)
 
 
+def accounts_are_set_up(machine: Machine) -> None:
+    """`erudition bootstrap` of the version in use, for both accounts."""
+    for account in ([], ["--scope", "acme"]):
+        done = by_itself(machine, "bootstrap", "--yes", *account)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
+def doctors_say(machine: Machine) -> tuple[set[str], str]:
+    """What each account's doctor fails, and how the second account's hooks
+    stand. Left out: the version, which the vault pins otherwise, and what
+    the stand-in for `claude` can't answer the first account."""
+    said = {account: json.loads(by_itself(machine, "doctor", "--json", *(["--scope", account] if account else [])).stdout)["checks"] for account in ("", "acme")}
+    failing = {f"{account} {one['id']}: {one['detail']}" for account, checks in said.items() for one in checks
+               if one["status"] == "fail" and one["id"] != "version" and (account, one["id"]) != ("", "mcp")}
+    return failing, next(one["status"] for one in said["acme"] if one["id"] == "hooks")
+
+
+def by_itself(machine: Machine, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(machine.program), *args, "--vault", str(machine.world["vault"])], capture_output=True, text=True, encoding="utf-8",
+                          timeout=120, cwd=machine.world["tmp"], stdin=subprocess.DEVNULL)
+
+
 def pins_now(machine: Machine) -> str:
     return upgrade._pin(machine.world["vault"], strict=True).version or "nothing"
 
@@ -3491,6 +3536,28 @@ class TestReleases:
             assert out[-2:] == [f"✅ upgrade: {version} installed; a session that is open keeps {before} until it ends", upgrade.NEXT], out
             everything_works(released, version)
         assert released.names() == list(RELEASES)
+
+    def test_the_newest_release_takes_this_one_beside_an_account_it_set_up(self, among_releases, shelf, published, monkeypatch):
+        """The code that decides is the published one's, and the settings that
+        this one's doctor judges are those which the published one wrote."""
+        before, wheel = published
+        what_bootstrap_takes(among_releases["vault"])
+        a_claude(among_releases["tmp"] / "programs")
+        monkeypatch.setenv("FAKE_CLAUDE_LOG", str(among_releases["tmp"] / "claude-calls.jsonl"))
+        release_of(among_releases["pypi"], before, wheel)
+        machine = with_only(before, among_releases, shelf)
+        accounts_are_set_up(machine)
+        assert doctors_say(machine) == (set(), "ok")
+
+        upgraded(machine, THIRD)
+
+        everything_works(machine, THIRD)
+        assert doctors_say(machine)[0] == set()
+        accounts_are_set_up(machine)
+        assert doctors_say(machine) == (set(), "ok")
+        for back, left in ((before, THIRD), (THIRD, before)):
+            assert upgraded(machine, back, "--back") == went(back, left)
+            assert doctors_say(machine)[0] == set()
 
     def test_a_running_server_answers_through_the_upgrades_and_keeps_its_folder(self, released):
         """Two small versions lie between, so that its own is soon too old to be kept."""

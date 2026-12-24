@@ -784,6 +784,11 @@ SCOPE_HOOKS = (
     ("PostToolUse", threads.MATCHER, "thread-filter"),
     ("UserPromptSubmit", None, "prompt"),
 )
+NEW_HOOKS = (("PreToolUse", "PowerShell", "git-guard"),)
+"""Those of SCOPE_HOOKS that an account set up by an earlier version lacks
+until `bootstrap` runs for it again. Doctor warns of them and fails nothing:
+an upgrade takes no version whose doctor fails more than that of the one in
+use. A hook joins both lists."""
 
 
 def scope_config_dir(home: Path, home_overridden: bool, raw: str | None) -> Path | None:
@@ -902,9 +907,9 @@ def scope_hooks_missing(settings: dict, name: str) -> list[str]:
     return [hook for event, matcher, hook in SCOPE_HOOKS if not runs(event, matcher, hook)]
 
 
-def scope_hooks(name: str) -> dict:
+def scope_hooks(name: str, but: tuple[tuple[str, str | None, str], ...] = ()) -> dict:
     hooks: dict[str, list] = {}
-    for event, matcher, hook in SCOPE_HOOKS:
+    for event, matcher, hook in (one for one in SCOPE_HOOKS if one not in but):
         group: dict = {"hooks": [{"type": "command", "command": scope_hook_command(hook, name)}]}
         if matcher:
             group = {"matcher": matcher, **group}

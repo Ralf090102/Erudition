@@ -675,6 +675,9 @@ def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
         r.fail("hooks", "runs without --scope (personal mode): " + ", ".join(unscoped), fix)
     elif bootstrap._merge(hooks, {"hooks": bootstrap.scope_hooks(name)}) == hooks:
         r.ok("hooks", f"carry --scope {name}")
+    elif bootstrap._merge(hooks, {"hooks": bootstrap.scope_hooks(name, but=bootstrap.NEW_HOOKS)}) == hooks:
+        new = ", ".join(f"{hook} on {matcher or event}" for event, matcher, hook in bootstrap.NEW_HOOKS)
+        r.warn("hooks", f"settings.json lacks {new}, new since this account was set up ({fix} adds it)")
     else:
         r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
 

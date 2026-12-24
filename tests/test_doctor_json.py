@@ -18,7 +18,7 @@ import pytest
 
 import erudition
 from conftest import approve
-from erudition import access, bootstrap, doctor
+from erudition import access, bootstrap, doctor, review, threads
 from test_bootstrap import setup  # noqa: F401  (a fixture healthy uses)
 from test_bootstrap_scope import FAKE_CLAUDE as SCOPE_FAKE_CLAUDE
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
@@ -27,6 +27,32 @@ from test_doctor import _executable, healthy  # noqa: F401  (a fixture)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "doctor_golden"
 ACCOUNT = "acme"
+
+
+def what_bootstrap_takes(vault: Path) -> None:
+    """The files that SCOPE_MANIFEST names for both accounts, and `acme`'s zones."""
+    claude_dir = vault / "System" / "Claude"
+    for skill in ("eru-catchup", "tdd"):
+        (claude_dir / "skills" / skill).mkdir(parents=True)
+        (claude_dir / "skills" / skill / "SKILL.md").write_text(f"{skill}\n", encoding="utf-8")
+    (claude_dir / "CLAUDE.md").write_text("# Global\n", encoding="utf-8")
+    (claude_dir / "CLAUDE.scope.md").write_text(TEMPLATE, encoding="utf-8")
+    (claude_dir / "settings.fragment.json").write_text(json.dumps({"env": {"P": "1"}}), encoding="utf-8")
+    (claude_dir / "settings.scope.json").write_text(json.dumps(SCOPE_FRAGMENT), encoding="utf-8")
+    (vault / "01-Projects" / "Acme").mkdir(parents=True)
+    (vault / "01-Projects" / "Acme" / "Acme.md").write_text("---\ntype: project\n---\n", encoding="utf-8")
+    (vault / "00-Inbox" / "Acme").mkdir(parents=True)
+
+
+def a_claude(folder: Path) -> None:
+    """A stand-in for the `claude` command in `folder`."""
+    (folder / "fake_claude.py").write_text(SCOPE_FAKE_CLAUDE, encoding="utf-8")
+    if os.name == "nt":
+        (folder / "claude.cmd").write_text(f'@"{sys.executable}" "{folder / "fake_claude.py"}" %*\n', encoding="utf-8")
+    else:
+        script = folder / "claude"
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{folder / "fake_claude.py"}" "$@"\n')
+        script.chmod(0o755)
 
 
 @pytest.fixture
@@ -40,30 +66,14 @@ def scoped(tmp_path, monkeypatch):
     vault, home, root, bin_dir = (tmp_path / n for n in ("vault", "home dir", "Code", "bin"))
     for folder in (home, root, bin_dir):
         folder.mkdir()
-    claude_dir = vault / "System" / "Claude"
-    for skill in ("eru-catchup", "tdd"):
-        (claude_dir / "skills" / skill).mkdir(parents=True)
-        (claude_dir / "skills" / skill / "SKILL.md").write_text(f"{skill}\n", encoding="utf-8")
-    (claude_dir / "CLAUDE.md").write_text("# Global\n", encoding="utf-8")
-    (claude_dir / "CLAUDE.scope.md").write_text(TEMPLATE, encoding="utf-8")
-    (claude_dir / "settings.fragment.json").write_text(json.dumps({"env": {"P": "1"}}), encoding="utf-8")
-    (claude_dir / "settings.scope.json").write_text(json.dumps(SCOPE_FRAGMENT), encoding="utf-8")
+    what_bootstrap_takes(vault)
     manifest = SCOPE_MANIFEST.replace("tundra", ACCOUNT).replace("Tundra", "Acme")
     (vault / "System" / "machines.toml").write_text(
         manifest.format(root=root, version=erudition.__version__), encoding="utf-8"
     )
-    (vault / "01-Projects" / "Acme").mkdir(parents=True)
-    (vault / "01-Projects" / "Acme" / "Acme.md").write_text("---\ntype: project\n---\n", encoding="utf-8")
-    (vault / "00-Inbox" / "Acme").mkdir(parents=True)
     approve(vault)
 
-    (bin_dir / "fake_claude.py").write_text(SCOPE_FAKE_CLAUDE, encoding="utf-8")
-    if os.name == "nt":
-        (bin_dir / "claude.cmd").write_text(f'@"{sys.executable}" "{bin_dir / "fake_claude.py"}" %*\n', encoding="utf-8")
-    else:
-        script = bin_dir / "claude"
-        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{bin_dir / "fake_claude.py"}" "$@"\n')
-        script.chmod(0o755)
+    a_claude(bin_dir)
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude-calls.jsonl"))
     monkeypatch.setattr(doctor, "_git_value",
@@ -558,6 +568,53 @@ def _gh_that_cannot_start(world, monkeypatch):
     gh.parent.mkdir()
     gh.write_text("not a program\n", encoding="utf-8")  # found on PATH, but the OS won't run it
     gh.chmod(0o755)
+
+
+SET_UP_BY_0_23 = {
+    "SessionStart": [(None, "session-start")], "Stop": [(None, "stop")], "SessionEnd": [(None, "session-end")],
+    "PreToolUse": [("Bash", "git-guard"), (review.MERGE_MATCHER, "git-guard"), ("Edit|Write|NotebookEdit", "ticket-gate")],
+    "PostToolUse": [(threads.MATCHER, "thread-filter")], "UserPromptSubmit": [(None, "prompt")]}
+"""The hooks that 0.23.0's `bootstrap --scope` writes, by event."""
+
+
+def _set_up_by_0_23(world) -> dict:
+    """The account's settings as that version left them."""
+    path = world["config"] / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["hooks"] = {event: [{**({"matcher": matcher} if matcher else {}),
+                                  "hooks": [{"type": "command", "command": f"erudition hook {hook} --scope {ACCOUNT}"}]} for matcher, hook in groups]
+                         for event, groups in SET_UP_BY_0_23.items()}
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    return settings
+
+
+def test_an_account_that_an_earlier_version_set_up_is_warned_and_fails_nothing(scoped, capsys):
+    """An upgrade runs the new version's doctor before it takes it, and takes
+    none that fails what the version in use doesn't: a hook that is new here
+    would keep every machine with a second account on the old one."""
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    _set_up_by_0_23(scoped)
+
+    code, out = _text(scoped, capsys, "--scope", ACCOUNT)
+
+    assert code == 0 and [line for line in out.splitlines() if " hooks: " in line and "vault" not in line] == [
+        "⚠️ hooks: settings.json lacks git-guard on PowerShell, new since this account was set up (erudition bootstrap --scope acme adds it)"], out
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    assert "✅ hooks: carry --scope acme" in _text(scoped, capsys, "--scope", ACCOUNT)[1].splitlines()
+
+
+@pytest.mark.parametrize("event", SET_UP_BY_0_23)
+def test_an_account_that_lacks_an_older_hook_still_fails(scoped, capsys, event):
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    settings = _set_up_by_0_23(scoped)
+    settings["hooks"][event].pop(0)
+    (scoped["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    code, out = _text(scoped, capsys, "--scope", ACCOUNT)
+
+    assert code == 1 and "❌ hooks: settings.json lacks the --scope acme hooks → erudition bootstrap --scope acme" in out.splitlines(), out
 
 
 @pytest.mark.parametrize(("breaks", "scope", "expected"), [
