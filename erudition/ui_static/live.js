@@ -19,52 +19,38 @@ let shown = () => [], timer = 0, asking = false, atOnce = false;
 export const follow = topics => { shown = topics; };
 
 const loadOf = name => {
-  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, failed: false, tried: undefined, refused: false, limit: LIMIT_MS});
+  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, tried: undefined, refused: false, limit: LIMIT_MS});
   return loads.get(name);
 };
 /* The answer to a load of the topic `name`, which every load of it goes
-   through. `tried` is the tag that asked for a load which failed: only
+   through, or null when it doesn't count. One counts although a newer load is
+   on its way, and one older than the newest answer doesn't. A load that nobody
+   answered stands in no answer's way, and counts only while none came since it
+   was asked. `tried` is the tag that asked for a load which failed: only
    another tag asks for the next. A load that nobody answered tried nothing.
    One that isn't answered within the `limit` is given up, so what changes
    after it isn't held up; one that took longer than usual, answered or given
    up, gives the next twice that time. */
 export async function loading(name, answer) {
-  const load = loadOf(name), at = performance.now();
+  const load = loadOf(name), at = performance.now(), turn = ++load.asked, before = load.answers;
   load.under++;
   load.at = at;
   try {
-    const said = await answer, took = performance.now() - at;
-    load.failed = !!said.error;
+    const said = await answer, took = performance.now() - at, isAnswer = !said.error || !!said.status;
     load.limit = took < LIMIT_MS ? LIMIT_MS : Math.min(2 * took, LONGEST_MS);
+    if (isAnswer ? turn < load.newest : load.answers !== before) return null;
+    if (isAnswer) counted(load, turn);
+    load.failed = !!said.error;
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
-    else if (load.failed && !said.status) load.tried = undefined;
+    else if (!isAnswer) load.tried = undefined;
     return said;
   } finally {
     load.under--;
   }
 }
-
-/* The order of the answers to one question that is asked again and again. An
-   answer counts although a newer question is on its way, and one that is
-   older than the newest answer is dropped. A question that nobody answered
-   stands in no answer's way, and says so only while none came since it was
-   asked. `lost`: the server said meanwhile that the document is gone. */
-export function turns() {
-  let asked = 0, newest = 0, answers = 0;
-  return {
-    ask: () => ({turn: ++asked, before: answers}),
-    takes({turn, before}, said) {
-      if (said.error && !said.status) return answers === before;
-      if (turn < newest) return false;
-      newest = turn;
-      answers++;
-      return true;
-    },
-    lost() {
-      newest = asked;
-      answers++;
-    },
-  };
+function counted(load, turn) {
+  load.newest = turn;
+  load.answers++;
 }
 
 const seen = () => document.visibilityState === "visible" && S.key && S.entry && !S.out && !S.gone;
@@ -108,7 +94,9 @@ function changed(topic, had, now) {
   const load = loadOf(topic.name);
   if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
-    if (had) topic.lost();
+    if (!had) return EVERY_MS;
+    counted(load, load.asked + 1);
+    topic.lost();
     return EVERY_MS;
   }
   if (now === load.tried || now === had && !load.failed) return EVERY_MS;

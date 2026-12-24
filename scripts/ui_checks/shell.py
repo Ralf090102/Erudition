@@ -1419,6 +1419,8 @@ def check_a_slow_rail_answer_doesnt_undo_a_newer_home(site: Callable[..., Site])
     older = json.loads(json.dumps(given))
 
     def hold(route: Route) -> None:
+        if given["counts"]["waiting"] == 5:
+            return route.fallback()
         got = route.fetch()
         held.append((route, got, {**got.json(), "rail": older}))
     page.route(POLLED, hold)
@@ -2261,9 +2263,9 @@ def check_a_space_bar_let_go_beside_option_holds_nothing_back(site: Callable[...
 def takes(page: Page, path: str, ms: int) -> None:
     """Every answer to `path` comes `ms` later than the server gives it."""
     def late(route: Route) -> None:
-        got = route.fetch()
-        page.wait_for_timeout(ms)
         with contextlib.suppress(PlaywrightError):
+            got = route.fetch()
+            page.wait_for_timeout(ms)
             route.fulfill(response=got)
 
     page.route(f"**{path}", late)
@@ -2376,6 +2378,124 @@ def check_a_threads_answers_count_in_turn(site: Callable[..., Site]) -> None:
 def check_a_threads_settings_count_in_turn(site: Callable[..., Site]) -> None:
     an_answer_counts_unless_a_newer_one_came(site, f"#/thread/{SHOP}", r"/api/context-settings\?", "#fills",
                                              lambda text, new: json.dumps({**json.loads(text), "refused": new}))
+
+
+def a_failure_is_asked_about_again(site: Callable[..., Site], at: str, path: str) -> None:
+    """The newest of two questions was refused, and the older one is answered
+    after that. Its answer is dropped, and the page doesn't take it for the
+    end of the failure: it loads the document again."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    comes_back_to(page, at)
+    settled(page)
+    page.route(re.compile(path), lambda route: held.append(route) if len(held) < 2 else route.fallback())
+    for n in (1, 2):
+        comes_back_to(page, at)
+        soon(page, lambda n=n: len(held) == n)
+    before = held[0].fetch()
+    held[1].fulfill(status=500, json={"error": "The disk is busy"})
+    said = page.get_by_text(re.compile("The disk is busy")).first
+    said.wait_for()
+    held[0].fulfill(response=before)
+    said.wait_for(state="hidden", timeout=3 * WITHIN)
+    expected_trouble(s, "500")
+
+
+def check_home_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, "#/", r"/api/home$")
+
+
+def check_the_threads_that_failed_are_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, "#/", r"/api/active$")
+
+
+def check_a_project_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, f"#/project/{BAKERY}", r"/api/project$")
+
+
+def check_a_thread_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, f"#/thread/{SHOP}", r"/api/thread$")
+
+
+def a_late_visit_is_no_news(site: Callable[..., Site], refusal: dict | None) -> None:
+    """Home was gone back to, and its answer comes after that of a poll which
+    was asked later: once the visit has been under way for its 5 s."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    settled(page)
+    page.route(re.compile(r"/api/home$"), held.append)
+    comes_back_to(page, "#/")
+    soon(page, lambda: bool(held))
+    answer = refusal or {"response": held[0].fetch()}
+    log_line(s, "Greased the tins")
+    line = page.locator("#today li", has_text="Greased the tins")
+    line.wait_for(timeout=20_000)
+    held[0].fulfill(**answer)  # type: ignore[arg-type]
+    for _ in range(10):
+        page.wait_for_timeout(100)
+        assert line.is_visible() and page.get_by_text("The disk is busy").count() == 0
+    expected_trouble(s, "500")
+
+
+def check_threads_that_nobody_answers_about_are_said_and_come(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    page.route("**/api/active", lambda route: route.abort())
+    page.reload()
+    said = page.locator("#working").get_by_text(re.compile("^Threads couldn't be read: "))
+    said.wait_for()
+    page.unroute("**/api/active")
+    page.locator("#working .feature h3").wait_for(timeout=20_000)
+    assert said.count() == 0
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_late_visit_takes_nothing_from_a_newer_poll(site: Callable[..., Site]) -> None:
+    a_late_visit_is_no_news(site, None)
+
+
+def check_a_late_visit_that_failed_says_nothing_after_a_newer_poll(site: Callable[..., Site]) -> None:
+    a_late_visit_is_no_news(site, {"status": 500, "json": {"error": "The disk is busy"}})
+
+
+def check_a_first_visit_that_was_overtaken_draws_home(site: Callable[..., Site]) -> None:
+    """Home is opened, left for the Log and opened again. The Log's answer is
+    newer than the first one to Home, which comes last: Home draws from the
+    Log's and doesn't wait for the third."""
+    page, held = site(shop, page_world).beside(SHOP, at="#/log"), list[Route]()
+    settled(page)
+    page.route(re.compile(r"/api/home$"), held.append)
+    for n, at in enumerate(("#/", "#/log", "#/")):
+        page.evaluate("at => { location.hash = at; }", at)
+        soon(page, lambda n=n: len(held) == n + 1)
+    held[1].fulfill(response=held[1].fetch())
+    held[0].fulfill(response=held[0].fetch())
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert page.locator("#today .skeleton").count() == 0 and page.locator("#today li").count() > 0
+    held[2].fulfill(response=held[2].fetch())
+
+
+def check_a_note_that_is_gone_stays_gone_for_the_newest_question(site: Callable[..., Site]) -> None:
+    """The only question under way is answered with what stood in the note
+    before the server said that there is none any more."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", held.append)
+    comes_back_to(page, f"#/project/{BAKERY}")
+    soon(page, lambda: len(held) == 1)
+    before = held[0].fetch()
+    (s.vault / BAKERY).unlink()
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    page.evaluate("""() => { new MutationObserver(() => { window.cameBack ||= !document.body.innerText.includes("Nothing is at this address"); })
+        .observe(document.getElementById("app"), {childList: true, subtree: true}); }""")
+    held[0].fulfill(response=before)
+    page.wait_for_timeout(1_500)
+    assert gone.is_visible() and not page.evaluate("window.cameBack ?? false")
+    expected_trouble(s, "404")
 
 
 def check_a_note_that_is_gone_stays_gone(site: Callable[..., Site]) -> None:

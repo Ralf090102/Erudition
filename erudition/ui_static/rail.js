@@ -8,24 +8,20 @@ import {S, $, address, drawSoon} from "./state.js";
 import {h} from "./dom.js";
 import {plural} from "./format.js";
 import {read} from "./server.js";
-import {loading, redraw, turns} from "./live.js";
+import {loading, redraw} from "./live.js";
 import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
-const R = {turns: turns(), doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
+const R = {doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
 
-/* The newest `/api/home` answer, from the rail's own asking or from Home's:
-   every asker takes a turn from `asking()` before it asks, so an answer that
-   is older than the one drawn is dropped, whoever asked. */
+/* The newest `/api/home` answer, from the rail's own asking or from Home's. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
-export const asking = () => R.turns.ask();
-export function heard(doc, turn) {
-  if (doc.error || !R.turns.takes(turn, doc)) return;
+export function heard(doc) {
   R.doc = doc;
   R.failed = null;
   news();
@@ -35,8 +31,8 @@ export function heard(doc, turn) {
    they are polls. */
 export async function refresh(visit = false, limit = undefined) {
   if (!S.key || S.out || !S.entry) return;
-  const turn = asking(), said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1", undefined, limit));
-  if (S.out || !R.turns.takes(turn, said)) return;
+  const said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1", undefined, limit));
+  if (S.out || !said) return;
   if (said.error) R.failed = said.error;
   else [R.doc, R.failed] = [said, null];
   news();

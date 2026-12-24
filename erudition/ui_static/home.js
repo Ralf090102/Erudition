@@ -9,28 +9,29 @@ import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
 import {read} from "./server.js";
-import {loading, turns} from "./live.js";
+import {loading} from "./live.js";
 import {bar, legend, ridge, threadCard} from "./ridge.js";
 import {compactControl, isWritten, seen} from "./compact.js";
 import {waitingPart, total, asked, openInT3} from "./waiting.js";
 import {syncLine, watch} from "./sync.js";
-import {heard, asking, homeDoc, homeFailed, refresh as poll} from "./rail.js";
+import {heard, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
 const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
-const H = {turns: turns(), error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeTurns: turns(), panel: null};
+const H = {error: null, timer: 0, active: null, activeDoc: null, activeError: null, panel: null};
 
 function load(refresh) {
   loadHome(refresh === true);
   loadActive();
 }
+/* When a newer poll was answered before the first load, Home draws from that. */
 async function loadHome(refresh = false, limit = undefined) {
-  const turn = H.turns.ask(), railTurn = asking();
-  const home = await loading("home", read(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined, limit));
-  if (!H.turns.takes(turn, home)) return;
+  const said = await loading("home", read(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined, limit));
+  const home = said ?? (S.home ? null : homeDoc());
+  if (!home) return;
   H.error = home.error ?? null;
   if (!home.error) {
     S.home = home;
-    heard(home, railTurn);
+    heard(home);
     watch(home.sync);
     clearTimeout(H.timer);
     if (home.doctor_running) H.timer = setTimeout(loadHome, DOCTOR_MS);
@@ -39,9 +40,8 @@ async function loadHome(refresh = false, limit = undefined) {
 }
 /* What fails here leaves the rows drawn before, marked as not up to date. */
 async function loadActive(limit = undefined) {
-  const turn = H.activeTurns.ask();
   const said = await loading("active", read("/api/active", {}, limit));
-  if (!H.activeTurns.takes(turn, said)) return;
+  if (!said) return;
   H.activeError = said.error ?? null;
   if (!said.error) {
     [H.active, H.activeDoc] = [said.threads ?? [], said];

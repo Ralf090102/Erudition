@@ -11,7 +11,7 @@ import {S, $, address, draw, drawSoon, edits, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
-import {loading, turns} from "./live.js";
+import {loading} from "./live.js";
 import {notify} from "./toasts.js";
 import {threadCard} from "./ridge.js";
 import {asked, openInT3} from "./waiting.js";
@@ -26,18 +26,18 @@ const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", chec
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
 
-/* `docs`, `failures` and `turns`, the order of the answers, by path; `host`,
-   the machine the cards were drawn for; `earlier`, the Activity pages after the
-   first that were opened; `ticking`, the ticks sent and not yet read back;
-   `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
-   until answered; `decisions`, every one of a project whose list was opened,
-   `{items, error, isAsking}`, `items` null until answered;
-   `linksAs`, "graph" or "list" once a person picked one for the Links;
-   `goals`, the objectives as they were drawn last, since a box that keeps
-   the focus may be from an older drawing; `drafts`, by path, the ids of the
-   drafts that waited on the project so far; `card`, what its card shows, and
-   `isKept`, whether that is no longer the first thing. */
-const P = {turns: new Map(), docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+/* `docs` and `failures`, by path; `host`, the machine the cards were drawn
+   for; `earlier`, the Activity pages after the first that were opened;
+   `ticking`, the ticks sent and not yet read back; `roadmaps` and `inputs`,
+   each `{asked, given, error}`, `given` undefined until answered;
+   `decisions`, every one of a project whose list was opened, `{items, error,
+   isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
+   a person picked one for the Links; `goals`, the objectives as they were
+   drawn last, since a box that keeps the focus may be from an older drawing;
+   `drafts`, by path, the ids of the drafts that waited on the project so far;
+   `card`, what its card shows, and `isKept`, whether that is no longer the
+   first thing. */
+const P = {docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -50,10 +50,9 @@ const shown = route => P.docs.get(pathOf(route));
 export const load = (route = S.route) => bring(route);
 async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
-  const path = pathOf(route), order = P.turns.get(path) ?? turns(), turn = order.ask(), from = S.changes;
-  P.turns.set(path, order);
+  const path = pathOf(route), from = S.changes;
   const [said, goals] = await both(path, limit);
-  if (from !== S.changes || !order.takes(turn, said)) return;
+  if (from !== S.changes || !said) return;
   if (said.error) {
     P.failures.set(path, said);
     if (said.status === 404 || said.status === 400) P.docs.delete(path);
@@ -76,7 +75,6 @@ function both(path, limit) {
 const topicOf = path => `project:${path}`;
 /* An address without a path names no project to ask about. */
 export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(route)), held: () => shown(route), load: limit => bring(route, limit), lost: () => {
-  P.turns.get(pathOf(route)).lost();
   P.failures.set(pathOf(route), {error: "This note isn't there any more", status: 404});
   P.docs.delete(pathOf(route));
   drawSoon();
