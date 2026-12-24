@@ -193,6 +193,21 @@ def test_a_repo_on_the_share_one_stands_on_is_placed(asked):
     assert set(repos) == {"//nas/code/other", "//nas/code/r/sub"}
 
 
+@pytest.mark.parametrize("command", ["cat ../vault/.erudition/ui.json", "find .. -name ui.json -exec cat {} +", "cd ../vault && rg x"])
+def test_the_vault_is_known_from_the_drives_own_share(asked, command):
+    for share in ("//localhost/C$", f"//{THIS_MACHINE}/c$", "\\\\127.0.0.1\\C$"):
+        assert _reason(command, here=f"{share}/Users/me/code"), share
+        assert _reason("cat ../x.md; rg x ../code", here=f"{share}/Users/me/code") is None
+
+
+def test_a_vault_on_a_share_of_this_machine_is_known(asked):
+    home, drive = f"//{THIS_MACHINE}/home", f"//{THIS_MACHINE}/C$"
+    for command in (f"cat {home}/vault/.erudition/ui.json", f"cp -r {home}/vault x", f"find {home} -name ui.json -exec cat {{}} +"):
+        assert _reason(command, f"{home}/vault"), command
+    assert _reason("cat ../vault/.erudition/ui.json", f"{home}/vault", here=f"{home}/code")
+    assert _reason("cat ../vault/.erudition/ui.json", f"{drive}/vault", here=f"{drive}/code")
+
+
 def test_a_link_on_a_share_that_answers_is_followed(asked, monkeypatch):
     real = os.path.realpath
     monkeypatch.setattr(os.path, "realpath", lambda path, **options: real(str(path).replace("//nas/code/r/link", VAULT)))

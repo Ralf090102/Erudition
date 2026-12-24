@@ -501,8 +501,9 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
 
 def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
     """What only the reader's words show, last code for a shell that can't be read."""
+    stands = tuple(dict.fromkeys((_slashed(cwd), _from(cwd, cwd).replace(LIVE, _slashed(cwd))))) if cwd else (LIVE,)
     for whole in shellread.scripts(command):
-        calls = list(_calls(whole.pipelines, None, (cwd or LIVE,)))
+        calls = list(_calls(whole.pipelines, None, stands))
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
                    _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
         for call in calls:
@@ -557,7 +558,7 @@ def _from(start: str, path: str) -> str:
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
     # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x`, `///c/x` and what follows `file:` open what the plain path does
-    named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*" if sys.platform == "win32" else ""
+    named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)" if sys.platform == "win32" else ""
     path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{named})(?=/)", "", re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path)))
     path = re.sub(r"^(?://+[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
     path = re.sub(r"^/(?!/[^/]).*", lambda whole: posixpath.normpath(whole[0]), path, flags=re.DOTALL)
