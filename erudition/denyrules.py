@@ -296,6 +296,14 @@ def survey(root: Path | None) -> Survey:
     return [(folder, origin_of(folder)) for folder in repo_folders(root)]
 
 
+def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
+    """`repos` as they are now, as far as the `stale` rules hang on them: git
+    takes its time for each origin and the vault's lock is held meanwhile, so
+    only a folder that is new or that one of those rules names is asked."""
+    known = {folder: origin for folder, origin in repos if stale.isdisjoint(_repo_rules(folder))}
+    return [(folder, known[folder] if folder in known else origin_of(folder)) for folder in repo_folders(root)]
+
+
 def live_manifest(vault: Path, table: AccessTable | None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
     it is missing or empty though accounts were approved from it. `table` is
@@ -674,12 +682,16 @@ def _with_noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) 
     return live._replace(noteless=frozenset(folder.name for folder in noteless(table, vault, repos, live)))
 
 
+def _repo_rules(folder: Path) -> list[str]:
+    """On a folder in `projects_root`, as it is written and where that leads."""
+    return [*path_rules(folder), *path_rules(_real(folder.parent) / folder.name)]
+
+
 def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey, seen: Seen,
             live: _Live) -> list[str]:
     rules, judge = path_rules(vault), _Worktrees(table, account_id, vault, host, repos, live)
     for folder, origin in repos:
-        written = [*path_rules(folder), *path_rules(_real(folder.parent) / folder.name)]
-        rules += [rule for rule in written if rule.startswith(_denied_tools(table, account_id, judge.zone(folder, origin)))]
+        rules += [rule for rule in _repo_rules(folder) if rule.startswith(_denied_tools(table, account_id, judge.zone(folder, origin)))]
     rules += outside_rules(table, account_id, vault, host, repos, seen, live)
     return list(dict.fromkeys(rules))
 
@@ -814,10 +826,13 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     DenyRulesError for a file it can't read, once the others are written. When
     those are the live hints or the lock, the rules it is sure of are added
     first and none dropped. Nor is one dropped while the lock doesn't hold
-    `table`: not yet, or another was approved since."""
+    `table`: not yet, or another was approved since. The repos in `found` were
+    looked through before the vault's lock was held; another run may have
+    closed one since, so what a rule to be dropped hangs on is looked at again."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
-    repos, live, unread = found or _Found.on(host, vault, table)
+    found = found or _Found.on(host, vault, table)
+    repos, live, unread = found
     changes: list[Change] = []
     failed: list[DenyRulesError | OSError] = []
     with logline.vault_lock(vault):
@@ -851,6 +866,10 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
             stale, stamp = set(), None
+        if stale:
+            now = _Found.on(host, vault, table, _asked_again(repos, table.projects_root(host), stale))
+            if now != found:
+                return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was)
         for file in files:
             file.turn(want, stale)
 

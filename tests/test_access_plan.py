@@ -1277,6 +1277,50 @@ def test_nobody_waits_for_the_look_through_the_repos(world, monkeypatch):
     assert held == [False, False]
 
 
+def test_only_a_repo_whose_rule_is_dropped_is_asked_while_the_vaults_lock_is_held(world, monkeypatch):
+    origin_of, held = denyrules.origin_of, []
+
+    def asked(folder):
+        held.extend([folder.name] if (world.vault / ".erudition/log.lock").exists() else [])
+        return origin_of(folder)
+
+    monkeypatch.setattr(denyrules, "origin_of", asked)
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    assert held == ["Garden"]
+
+
+def _shed_is_the_persons_now(world: World) -> None:
+    subprocess.run(["git", "-C", str(world.home / "Code/Shed"), "remote", "remove", "origin"], check=True)
+
+
+CLOSED_MEANWHILE: dict[str, tuple[str, Callable[[World], object]]] = {
+    "a new repo": ("Late", lambda world: _a_repo_of(world, "Late", str(world.home / "elsewhere"))),
+    "a repo that was open": ("Shed", _shed_is_the_persons_now),
+}
+
+
+@pytest.mark.parametrize("name", CLOSED_MEANWHILE)
+def test_a_repo_that_a_hook_closed_since_the_look_through_them_stays_closed(world, monkeypatch, name):
+    """The repos are looked through before the vault's lock is taken. What the
+    approval drops, it asks about again."""
+    repo, change = CLOSED_MEANWHILE[name]
+    _a_repo_of(world, "Shed", "https://github.com/yard/shed.git")
+    denyrules.refresh(world.vault)
+    closed = set(denyrules.path_rules(world.home / "Code" / repo))
+    assert not closed & _denied_in(world.acme)
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"])
+
+    def meanwhile() -> None:
+        change(world)
+        denyrules.refresh(world.vault)
+        assert closed <= _denied_in(world.acme)
+
+    _once(monkeypatch, denyrules, "survey", meanwhile)
+    _both(plan)
+    assert not set(denyrules.path_rules(world.home / "Code/Garden")) & _denied_in(world.acme)
+    assert closed <= _denied_in(world.acme)
+
+
 def test_an_approval_that_lands_meanwhile_keeps_its_own_deny_rules(world, monkeypatch):
     """The second one takes the repo's zone away again, and is through before
     the first one's rules are written."""
