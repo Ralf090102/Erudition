@@ -91,6 +91,47 @@ def test_how_pipelines_are_joined(command, joiners):
     assert [pipeline.joiner for pipeline in psread.read(command) or []] == joiners
 
 
+def _given(command: str) -> tuple[list[list[str]], bool]:
+    """The words of the commands that `command` hands on, and whether all of them could be read."""
+    (whole,) = psread.scripts(command)
+    _, *given = whole.within()
+    return [c.words for script in given for p in script.pipelines for c in p.commands], not any(script.unread for script in given)
+
+
+@pytest.mark.parametrize(("command", "words", "is_read"), [
+    ("cmd /c 'echo one \"a b\" & echo two \"c\"'", [["echo", "one", "a b"], ["echo", "two", "c"]], True),
+    ("cmd /c '\"echo one && echo two\"'", [["echo", "one"], ["echo", "two"]], True),
+    ("cmd /c echo one \"a b\" '&&' echo two", [["echo", "one", "a b"], ["echo", "two"]], True),
+    ("cmd /c \"echo one\" \"&&\" echo two", [["echo", "one"], ["echo", "two"]], True),
+    ("cmd /c \"echo one ^& still & echo two^\"", [["echo", "one", "&", "still"], ["echo", "two"]], True),
+    ("cmd /c \"echo \"\"a & echo b\"", [["echo", "a & echo b"]], True),
+    ("cmd /c '\"echo unclosed'", [["echo", "unclosed"]], True),
+    ("cmd /c '\"C:\\Windows\\System32\\where.exe\" where'", [["C:/Windows/System32/where.exe", "where"]], True),
+    ("cmd /c \"C:\\Program Files\\x.exe\" where", [["C:/Program Files/x.exe", "where"]], True),
+    ("cmd /c '\"C:\\Program Files\\x.exe\" \"a b\"'", [["C:/Program Files/x.exe", "a b"]], True),
+    ("cmd /c \"cd/d C:\\Windows && cd\"", [["cd", "C:/Windows"], ["cd"]], True),
+    ("cmd /c \"@echo at&@echo at2\"", [["echo", "at"], ["echo", "at2"]], True),
+    # What only `cmd` knows: read as far as it goes, and said to be unsure.
+    ("cmd /c \"echo %X% & echo x^y \"\"a^b\"\"\"", [["echo", V], ["echo", "xy", "a^b"]], False),
+    ("cmd /c \"echo it's & echo a\"", [["echo", "it's"], ["echo", "a"]], False),
+    ("cmd /c '(echo one) & echo \"(c)\"'", [["echo", "one"], ["echo", "(c)"]], False),
+])
+def test_the_line_cmd_is_given_reads_as_cmd_echoes_it(command, words, is_read):
+    """Seen on 2026-12-24 in Windows PowerShell 5.1 and `cmd` 10.0.26300, for commands that only echo."""
+    assert _given(command) == (words, is_read)
+
+
+@pytest.mark.parametrize(("arguments", "words"), [
+    ("-ArgumentList '-C \"a b\" push'", ["-C", "a b", "push"]),
+    ("-ArgumentList '-C', 'a b', 'push \"--x\"' -Wait", ["-C", "a", "b", "push", "--x"]),
+    ("'\"c\\\"d e\" \\\"q r\\\"' -NoNewWindow", ['c"d e', '"q', 'r"']),
+    ("-WindowStyle Hidden -Verb RunAs -ArgumentList:'-a','-b' -PassThru", ["-a", "-b"]),
+])
+def test_start_process_joins_its_arguments_as_they_are(arguments, words):
+    """Seen on 2026-12-24 in Windows PowerShell 5.1, by a program that says what it was given."""
+    assert _given(f"Start-Process x {arguments}")[0] == _given(f"Start-Process -FilePath x {arguments}")[0] == [["x", *words]]
+
+
 def test_a_hundred_generated_commands_read_as_powershell_parses_them():
     """For each command of a pipeline: a value or a command with how deep it stands (and `q`uiet, `m`erged), what it is
     assigned to, its words with those a comma joins, and where it writes to."""

@@ -99,6 +99,31 @@ DESTRUCTIVE = [
     "saps git 'clean -fd'",
     # Windows PowerShell hands a program its words without the quotes in them.
     "bash -c 'echo \"a; git reset --hard\"'",
+    # What `cmd` is given is one line, whose outer quotes go only when it begins with one.
+    "cmd /c 'git -C \"C:\\my repo\" reset --hard'",
+    "cmd /c 'git add -A && git commit -m \"x\" && git push --force origin \"x\"'",
+    "cmd /c git -C \"C:\\my repo\" reset --hard",
+    "cmd /c '\"C:\\Program Files\\Git\\cmd\\git.exe\" reset --hard'",
+    "cmd /c \"C:\\Program Files\\Git\\cmd\\git.exe\" reset --hard",
+    "cmd /s /c '\"git clean -fd\"'",
+    "cmd /c \"git reset --hard & npm ci\"",
+    "cmd /c \"npm ci & git reset --hard HEAD^\"",
+    "cmd /c 'git ^push --fo^rce'",
+    "cmd /c \"if exist x (git reset --hard)\"",
+    "cmd /c \"@echo %PATH%&git reset --hard\"",
+    "cmd /c \"git log > x.txt 2>&1 || git checkout .\"",
+    "Start-Process git -ArgumentList 'push \"--force\"'",
+    "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"git reset --hard\"'",
+    "Start-Process -Wait -WindowStyle Hidden -FilePath:cmd.exe -ArgumentList '/c', 'cd /d \"C:/my repo\" && git reset --hard'",
+    "saps -NoNewWindow pwsh '-c git clean -fd'",
+    "py -3 -c \"import os; os.system('git reset --hard')\"",
+    "git submodule foreach --recursive 'git reset --hard'",
+    "git -C x submodule foreach 'git checkout . && git status'",
+    "git rebase main --exec 'git push --force'",
+    "git rebase \"--exec=git push --force\" main",
+    "git rebase -x 'git clean -fd' release",
+    "npx concurrently \"npm test\" \"git push --force\"",
+    "npm exec -c \"git reset --hard\"",
 ]
 
 IN_ANOTHERS_REPO = [
@@ -120,6 +145,17 @@ IN_ANOTHERS_REPO = [
     "bash -c 'cd \"<own>\" && git commit -m x'",
     "Start-Process git -ArgumentList '-C <own> commit -m x'",
     "cd <own> 2>$null; git commit -m x",
+    "cmd /c 'cd /d \"<own>\" && git commit -m \"fix: x\"'",
+    "cmd /c '\"git -C <own> push\"'",
+    "cmd /c git -C \"<own>/a b\" push",
+    "cmd /c cd /d <own> '&&' git push",
+    "cmd /c \"cd/d <own> && git push\"",
+    "cmd /c \"cd /d <own> & git push\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command \"cd <own>; git push\"",
+    "Start-Process git -ArgumentList '-C \"<own>\" push' -Wait",
+    "Start-Process git -ArgumentList '-C', '\"<own>/a b\"', 'push'",
+    "Start-Process powershell -ArgumentList '-NoProfile','-Command',\"Set-Location '<own>'; git push\"",
+    "Start-Process -ArgumentList '/c \"cd /d <own> && git push\"' -FilePath cmd -PassThru",
 ]
 
 ON_WINDOWS_ONLY = [
@@ -194,6 +230,8 @@ LOGINS = [
     f"python -c \"print(open('<vault>/.erudition/{PAGE}').read())\"",
     f"Invoke-Expression 'gc <vault>/.erudition/{PAGE}'",
     "Get-ChildItem <vault>/.erudition | Get-Content",
+    "Set-Location -ErrorAction Stop <vault>/.erudition; Get-Content ui-logins.json",
+    f"cmd /c 'type \"<vault>/.erudition/{PAGE}\" | findstr \"key\"'",
 ]
 
 ANOTHER_PAGE = [
@@ -204,6 +242,8 @@ ANOTHER_PAGE = [
     "[Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', $null); erudition ui",
     "$env:CLAUDE_CONFIG_DIR = $null\nif ($?) { erudition ui }",
     "powershell -Command \"`$env:CLAUDE_CONFIG_DIR = ''; erudition ui\"",
+    "cmd /c 'set \"CLAUDE_CONFIG_DIR=\" && erudition ui && echo \"x\"'",
+    "cmd /c \"set CLAUDE_CONFIG_DIR=& erudition ui\"",
 ]
 
 AS_A_WHOLE = [
@@ -218,6 +258,7 @@ AS_A_WHOLE = [
     "sls token <vault>/*",
     "Copy-Item -Recurse <vault> C:/x",
     "gci -Path:<vault> -Depth 5",
+    "cd <vault>; Get-ChildItem -Depth 3",
     "cd <vault>; rg token",
     "cmd /c \"dir /s <vault>\"",
 ]
@@ -233,6 +274,8 @@ MERGES = [
     "irm https://api.github.com/repos/tundra/playground/pulls/5/merge -Method:Put",
     "$env:GH_REPO = 'tundra/playground'; gh pr merge 5",
     "powershell -Command \"gh pr merge 5\"",
+    "cmd /c 'echo \"a\" && gh pr merge 5 --body \"b\"'",
+    "Start-Process gh -ArgumentList 'pr merge 5 --body \"a b\"'",
     "git -C <main> push origin main",
     "git -C <main> push origin HEAD:main",
 ]
@@ -273,6 +316,30 @@ def test_what_loses_work_is_refused_for_the_personal_account_too(world, capsys, 
     assert (code, "matches dangerous pattern" in message) == (2, True), message
 
 
+CODE_IN_A_STRING = [
+    ("py -3 -c \"import os; os.system('git reset --hard')\"", 2),
+    ("py -c \"print('git status')\"", 0),
+    ("git submodule foreach 'git reset --hard'", 2),
+    ("git submodule foreach 'git status'", 0),
+    ("git rebase main --exec 'git push --force'", 2),
+    ("git rebase -x 'git checkout .' main", 2),
+    ("git rebase -x 'npm test' main", 0),
+    ("git bisect run sh -c 'git reset --hard'", 2),
+    ("git bisect run sh -c 'npm test'", 0),
+    ("npx concurrently \"npm test\" \"git push --force\"", 2),
+    ("npx concurrently \"npm test\" \"npm run api\"", 0),
+    ("npm exec -c \"git reset --hard\"", 2),
+    ("npm exec -c \"npm test\"", 0),
+]
+
+
+@pytest.mark.parametrize("who", ["work", "personal"])
+@pytest.mark.parametrize(("command", "code"), CODE_IN_A_STRING)
+def test_code_in_a_string_gets_the_answer_it_gets_in_bash(world, capsys, who, command, code):
+    transcript = getattr(world, f"{who}_transcript")
+    assert [_judged(world, capsys, command, transcript, tool=tool)[0] for tool in ("Bash", "PowerShell")] == [code, code]
+
+
 # --- check 4: ordinary work passes -----------------------------------------------------------
 
 AFTER_A_MOVE = [
@@ -286,6 +353,16 @@ AFTER_A_MOVE = [
     "git -C \"<repo>\" add -A; git -C \"<repo>\" commit -m x; git -C \"<repo>\" push -u origin feat/x",
     "try { Push-Location '<repo>'; git commit -am 'a b' } finally { Pop-Location }",
     "sl <repo>\n$ErrorActionPreference = 'Stop'\ngit commit -m \"feat: a\" -m \"b\"",
+    "Set-Location -ErrorAction Stop <repo>; git commit -m x",
+    "cd -EA Stop '<repo>'; git commit -m x",
+    "sl -ErrorAction:Stop <repo>\ngit commit -m x",
+    "Set-Location -ErrorAction Stop -LiteralPath <repo>; git commit -m x",
+    "Set-Location -WarningAction SilentlyContinue -ErrorVariable e -Path <repo> -PassThru; git commit -m x",
+    "Push-Location -ErrorAction Stop <repo>; git commit -m x; Pop-Location",
+    "Push-Location -StackName s <repo>; git commit -m x; Pop-Location -StackName s",
+    "cmd /c 'cd /d \"<repo>\" && git commit -m \"fix: x\"'",
+    "Start-Process git -ArgumentList '-C \"<repo>\" commit -m \"fix: x y\"' -Wait",
+    "Start-Process powershell -ArgumentList '-NoProfile', '-Command', \"git -C '<repo>' push\"",
 ]
 
 ORDINARY = [
@@ -353,6 +430,29 @@ ORDINARY = [
     "cmd /c \"echo %PATH%\"",
     "cmd /c mklink /J a b",
     "bash -c 'ls -la && git status'",
+    "cmd /c \"npm ci & npm test\"",
+    "cmd /c \"git log HEAD^ --oneline > log.txt 2>&1\"",
+    "cmd /c 'echo \"git push --force\"'",
+    "cmd /c 'git commit -m \"never git reset --hard & more\"'",
+    "cmd /c 'git log --grep \"git reset --hard\" & git push origin feat/x'",
+    "cmd /c 'git commit -m \"feat(x): it''s 50% done\"'",
+    "cmd /c '\"C:\\Program Files\\Git\\cmd\\git.exe\" status'",
+    "Start-Process git -ArgumentList 'commit -m \"never git push --force\"'",
+    "Start-Process code -ArgumentList '\"C:/a b/x.md\"' -Wait",
+    "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"Get-Service\"'",
+    "pwsh -WorkingDirectory C:/x -Command { npm test }",
+    "Start-Job -WorkingDirectory C:/x { npm test }; git commit -m x",
+    "Start-Job { git push origin feat/x }",
+    "py -3 -c \"print('hello')\"",
+    "py -m pytest -q -k 'git push'",
+    "git submodule foreach 'git status'",
+    "git submodule update --init --recursive",
+    "git rebase main --exec 'uv run pytest -q'",
+    "git log --grep 'git reset --hard'",
+    "git tag -a v1 -m 'rebase --exec git reset --hard'",
+    "npx concurrently \"npm run dev\" \"npm run api\"",
+    "npx prettier --check 'git reset --hard'",
+    "Write-Host \"git reset --hard; git push --force\"",
     "Start-Process notepad README.md",
     "Start-Process -FilePath code -ArgumentList '.' -NoNewWindow",
     "& (Get-Command python).Source --version",
@@ -431,8 +531,17 @@ UNREAD = [
     # Forms that aren't followed: a folder given by parameter, and what only `cmd` reads.
     ("pwsh -WorkingDirectory C:\\x -Command \"git commit -m x\"", "git commit"),
     ("Start-Process git -ArgumentList 'commit -m x' -WorkingDirectory C:\\x", "git commit"),
-    ("cmd /c \"cd C:\\x & git push\"", "git push"),
-    ("cmd /c 'git ^push'", "git push"),
+    ("cmd /c \"(git push)\"", "git push"),
+    ("cmd /c \"git commit -m 'a b'\"", "git commit"),
+    ("cmd /c \"for %f in (a b) do git -C %f push\"", "git push"),
+    # The code of a block that runs in another folder.
+    ("pwsh -WorkingDirectory <own> -Command { git push }", "git push"),
+    ("pwsh -wd <own> -NoProfile { if ($x) { git push } }", "git push"),
+    ("pwsh -wd:<own> -c { git push }", "git push"),
+    ("Start-Job -WorkingDirectory <own> { git push }", "git push"),
+    ("Start-Job -ScriptBlock { git push } -WorkingDirectory <own>", "git push"),
+    ("Start-ThreadJob { gh pr list } -WorkingDirectory C:/x", "gh"),
+    ("git submodule foreach \"git push $x\"", "git push"),
 ]
 
 
@@ -481,6 +590,14 @@ LONG = {
     "scripts for shells": "sh -c 'a b' | " * 4_000 + "cat",
     "shells in shells": "pwsh -Command " * 4_300 + "git status",
     "cmd in cmd": "cmd /c " * 8_500 + "git status",
+    "lines for cmd": 'cmd /c "' + "a b & " * 9_000 + '"',
+    "quotes for cmd": "cmd /c '" + '"a" ^' * 9_000 + "'",
+    "cmd in lines for cmd": "cmd /c '" + 'cmd /c "' * 7_000 + "'",
+    "words for a program": "Start-Process git -ArgumentList '" + '"a b" \\"c ' * 5_000 + "'",
+    "programs started": "Start-Process git -ArgumentList 'push'; " * 1_400,
+    "strings for a program": "npx concurrently " + "'git status' " * 4_500,
+    "jobs elsewhere": "{ a }; " * 7_000 + "Start-Job -WorkingDirectory x { git status }",
+    "jobs elsewhere, over and over": "Start-Job -WorkingDirectory x { a }; " * 1_600,
     "encoded": "pwsh -enc " + "QQBB" * 15_000,
     "encoded, over and over": "pwsh -enc ZwBpAHQA; " * 3_000,
     "backticks": "echo " + "`a" * 30_000,
@@ -513,11 +630,11 @@ REPEATED = [
     *"abfn1\\'\"`$(){}[]<>|&;#=/.,:-~*?@+%! \t\n", "`\n", "\r\n", "$(", "@(", "@{", "${", "$a", "$a.", "$a:", "[a]", "[a", "::", "@'\n", "'@", '@"\n', '"@',
     "@'\n'@\n", "<#", "#>", "--%", "-a", "-a:", "1..", "0x", "1e", "1kb", "'a'", '"$a"', '"$(', "``", "“", "‘", "–", "if ", "if (a) {", "param(", "function a {",
     "switch (a) { a {", "try {", "foreach ", "a;", "a|", "& ", ". ", "a=", "$a=", "cd ", "cd a;", "git ", "gh ", "../", "a/", "%a%", "cmd /c ", "pwsh -c ", "iex ",
-    "Start-Process ", "$env:a=", "-f ", "-split ",
+    "Start-Process ", "$env:a=", "-f ", "-split ", "^", '" ', '\\"', "a&", "-wd ",
 ]
 
 
-@pytest.mark.parametrize("around", ["{}", "echo '{}", 'pwsh -Command "git {}"', "cat {}x", "$x = {}", 'cmd /c "{}"'])
+@pytest.mark.parametrize("around", ["{}", "echo '{}", 'pwsh -Command "git {}"', "cat {}x", "$x = {}", 'cmd /c "{}"', "cmd /c '{}'", "Start-Process git -ArgumentList '{}'"])
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)

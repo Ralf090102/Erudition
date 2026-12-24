@@ -14,6 +14,7 @@ import re
 import sys
 from collections.abc import Iterator
 from functools import lru_cache
+from itertools import takewhile
 
 from erudition import shellread
 from erudition.shellread import LIVE, Command, Pipeline, program
@@ -71,7 +72,7 @@ ENCODED = "-EncodedCommand"
 _MEANS = {name: means for means, names in {
     "cd": "set-location push-location sl chdir pushd cd", "popd": "pop-location popd", "ls": "get-childitem gci dir ls", "grep": "select-string sls",
     "export": "set-item si new-item ni set-content sc", "unset": "remove-item ri rm del erase rd rmdir clear-item cli",
-    "start": "start-process saps start", "iex": "invoke-expression iex", "echo": "write-output write echo", "powershell": "powershell pwsh",
+    "start": "start-process saps start", "iex": "invoke-expression iex", "echo": "write-output write echo", "powershell": "powershell pwsh", "python": "py",
 }.items() for name in names.split()}
 _MOVES_BY_NAME = re.compile(r"(?:cd|chdir)([.~/\\].*)|([A-Za-z]:)")
 _AN_OPTION = re.compile(rf"(-[A-Za-z]\w*):([^{LIVE}]?.*)", re.DOTALL)
@@ -81,9 +82,17 @@ _IN_ENV = re.compile(r"(?:env|\$env|\$\{env):[\\/]*(\w+)\}?", re.IGNORECASE)
 _SET_BY_NAME = re.compile(r"CLAUDE_CONFIG_DIR|GIT_\w+|GH_REPO", re.IGNORECASE)
 _HOLDS_A_MESSAGE = frozenset("commit tag merge notes stash pr issue release".split())
 _IS_A_MESSAGE = re.compile(r"-[a-z]*m|-[bt]|--(?:message|body|title|notes)")
+_OF_A_MOVE = re.compile(r"(?i)-(?:e(?:a|v|r\w*)|w(?:a\w*|v)|i(?:v|nf\w*)|o(?:v|b|ut\w*)|p(?:v|i\w*|r\w*)|s\w*)")
+_ELSEWHERE = re.compile(r"(?is)[-/]w(?:d|or?k?(?:ing\w*)?)(?::.*)?")
 _RUNS_CODE, _IS_ENCODED = re.compile(r"(?i)[-/]c(?:o(?!nf)\w*|wa)?"), re.compile(r"(?i)[-/]e(?:c|nc?\w*)?")
 _SHELL_TAKES = re.compile(r"(?i)[-/](?:e[px]|i[nf]|o|w|cu|conf|se|ps|v)\w*")
-_WORDS_OF_CMD, _ONLY_CMD_READS = re.compile(r'(?:"[^"]*"?|[^\s"])+'), re.compile(rf"[%^$`'#;@(){{}}\r\n{LIVE}]|(?<!&)&(?!&)")
+_STARTS = re.compile(r"(?is)-([a-z]\w*)(?::(.*))?")
+_ARGUMENT, _QUOTED = re.compile(r'(?:\\"|"(?:\\"|[^"])*"?|[^\s"])+'), re.compile(r'"[^"]*"?')
+_OF_CMD = re.compile(r'(\d?>(?:>|&\d)?|<|&&?|\|\|?)|((?:"[^"]*"?|\^[\s\S]?|[^\s"^&|<>()])+)')
+_ONLY_CMD_READS, _A_PROGRAM = re.compile(r"[%'()\r\n]"), re.compile(r'(?i)"[^"&<>()@^|]+\.(?:exe|com|bat|cmd)"[^"]*')
+_TAKES_STRINGS = {"git": re.compile("submodule|bisect|rebase"), **dict.fromkeys(
+    "npm npx pnpm pnpx yarn bunx concurrently".split(), re.compile(r"(?s)-c|--call(?:=.*)?|concurrently"))}
+_NOTHING = re.compile(r"(?!)")
 
 
 class UnreadableError(Exception):
@@ -105,13 +114,19 @@ def commands(command: str) -> Iterator[Command]:
 
 
 def _script(code: str, source: str, level: int) -> Script:
-    pipelines = read(code) if level <= shellread._DEEPEST else None
-    if pipelines is None:
+    return _composed(read(code) if level <= shellread._DEEPEST else None, source, LIVE in code, level)
+
+
+def _composed(pipelines: list[Pipeline] | None, source: str, is_unsure: bool, level: int) -> Script:
+    if pipelines is None or level > shellread._DEEPEST:
         return Script([], _without_quotes(source))
-    script = Script(pipelines, _without_quotes(source) if LIVE in code else "")
-    for pipeline in pipelines:
+    script = Script(pipelines, _without_quotes(source) if is_unsure else "")
+    for i, pipeline in enumerate(pipelines):
         for at, command in enumerate(pipeline.commands):
             command.scripts = list(_handed_on(pipeline, at, level + 1)) if command.words and not command.is_value else []
+            if any(map(_ELSEWHERE.fullmatch, command.args)):
+                blocks = takewhile(lambda p, depth=command.depth: p.commands[0].depth > depth, (pipelines[j] for j in range(i - 1, -1, -1)))
+                command.scripts.append(Script([], _without_quotes(" ".join(p.said() for p in (pipeline, *blocks)))))
             if any(script.unread for script in command.scripts):
                 script.unread = script.unread or " ".join(word for p in pipelines for c in p.commands if c.is_value for word in c.words)
     script.pipelines = [told for pipeline in pipelines for told in _as_rules_know(pipeline)]
@@ -132,15 +147,49 @@ def _handed_on(pipeline: Pipeline, at: int, level: int) -> Iterator[shellread.Sc
     elif name == "powershell":
         yield from _given_to_powershell(program(args[0]), rest, _fed(pipeline, at), source, level)
     elif name == "cmd" and (n := next((i for i, word in enumerate(rest) if word[:2].lower() in ("/c", "/k", "/r")), None)) is not None:
-        code = re.sub(r'(?s)"(.*)"', r"\1", " ".join([rest[n][2:], *rest[n + 1 :]]).strip())
-        yield Script([], _without_quotes(source)) if _ONLY_CMD_READS.search(code) else _script(f"& {code}", source, level)
+        yield _given_to_cmd([rest[n][2:], *rest[n + 1 :]], source, level)
     elif name == "start":
-        words = [word for word in " ".join(rest).split() if not re.fullmatch(r"(?i)-(?:fi|ar)\w*", word)]
-        is_elsewhere = any(re.fullmatch(r"(?i)-wo\w*:?.*", word) for word in words)
-        yield Script(_as_rules_know(Pipeline([Command(words or [LIVE])])), _without_quotes(source) if is_elsewhere else "")
+        yield _composed([Pipeline([Command(_started(values(command)[len(command.args) - len(rest) :]))])], source, False, level)
     elif any(shellread.TAKES_CODE.fullmatch(program(word)) for word in args):
         for words in (args, [word.replace('"', "") for word in args]):
             yield from shellread._handed_over(Pipeline([Command(words, texts=[_fed(pipeline, at)] if at else [])]), 0, source, level)
+    taker, others = _TAKES_STRINGS.get(name, _NOTHING), _HOLDS_A_MESSAGE if name == "git" else ()
+    if taker.fullmatch(next((word for word in args if word in others or taker.fullmatch(word)), "")):
+        yield from (shellread._script(re.sub(r"\A(?:--\w+=|-x)", "", word), source, level) for word in rest if re.search(r"\s", word))
+
+
+def _given_to_cmd(words: list[str], source: str, level: int) -> Script:
+    """`cmd` gets one line, in which PowerShell puts quotes around a word with a blank outside its own. Of a line that begins
+    with a quote it takes that one and the last away, unless the only two there are name a program."""
+    line = " ".join(f'"{word}"' if re.search(r"\s", _QUOTED.sub("", word)) else word for word in words).strip()
+    line = line if _A_PROGRAM.fullmatch(line) else re.sub(r'\A"(?:([\s\S]*)")?', r"\1", line)
+    code, begins = "", True
+    for sign, word in _OF_CMD.findall(re.sub(r"%[^%\s]+%", LIVE, line)):
+        plain = re.sub(r'"([^"]*)"?|\^([\s\S]?)', r"\1\2", word).lstrip("@" * begins)
+        code += {"&": ";"}.get(sign, sign) + " " if sign else "& " * begins + "'" + re.sub(f"([{_SINGLE}])", r"\1\1", plain) + "' "
+        begins = sign[:1] in ("&", "|") if sign else False
+    script = _script(code, source, level)
+    script.unread = script.unread or (_without_quotes(source) if _ONLY_CMD_READS.search(_QUOTED.sub("", line)) else "")
+    return script
+
+
+def _started(groups: list[list[str]]) -> list[str]:
+    """What `Start-Process` starts: the program, and the words that it finds in the line PowerShell makes of its arguments."""
+    given: dict[str, list[str]] = {"fi": [], "ar": []}
+    name = ""
+    for word, *more in groups:
+        option = None if name or more and ":" not in word else _STARTS.fullmatch(word)
+        if option is None or option[2]:
+            given.setdefault(option[1][:2].lower() if option else name or ("ar" if given["fi"] else "fi"), []).extend([option[2] if option else word, *more])
+            name = ""
+        elif not re.fullmatch(r"(?i)(?:wa|no|p|lo|us|verbo|wh|co|db|vb|de)\w*", option[1]):
+            name = option[1][:2].lower()
+    return ["".join(given["fi"]) or LIVE, *_arguments(" ".join(given["ar"]))]
+
+
+def _arguments(line: str) -> list[str]:
+    """The words of a line as a program on Windows finds them."""
+    return [re.sub(r'(\\)?"', lambda quote: '"' if quote[1] else "", word) for word in _ARGUMENT.findall(line)]
 
 
 def _fed(pipeline: Pipeline, at: int) -> str:
@@ -166,8 +215,6 @@ def _given_to_powershell(name: str, rest: list[str], fed: str, source: str, leve
             return
         if _SHELL_TAKES.fullmatch(word):
             next(options, None)
-        if re.fullmatch(r"(?i)[-/]w(?:d|or\w*)", word):
-            yield Script([], _without_quotes(source))
     if fed:
         yield _script(fed, source, level)
 
@@ -196,15 +243,16 @@ def _in_bash_words(args: list[str], is_worked_out: bool) -> list[str]:
         return args if at is None else ["export", f"{args[at]}={''.join(args[at + 1 : at + 2])}", *args]
     if "--%" in args:
         at = args.index("--%")
-        args = [*args[:at], *(word.replace('"', "") for word in _WORDS_OF_CMD.findall(" ".join(args[at + 1 :])))]
+        args = [*args[:at], *_arguments(" ".join(args[at + 1 :]))]
     if name in ("git", "gh"):
         begun = next((i for i, word in enumerate(args) if word in _HOLDS_A_MESSAGE), len(args)) + 1
         return [*args[:begun], *("message" if re.search(r"\s", word) or _IS_A_MESSAGE.fullmatch(before) else word
                                  for before, word in zip(args[begun - 1 :], args[begun:], strict=False))]
     if moves := _MOVES_BY_NAME.fullmatch(first):
-        return ["cd", moves[1] or LIVE]
+        return ["cd", "".join(args[1:2] if moves[1] in ("/d", "/D") else moves[1] or LIVE)]
     rest = [part for word in args[1:] for found in [_AN_OPTION.fullmatch(word)] for part in (found.groups() if found else [word])]
     if means == "cd":
+        rest = [word for before, word in zip(["", *rest], rest, strict=False) if not _OF_A_MOVE.fullmatch(before)]
         return ["cd", *(LIVE if word in ("-", "+") else word for word in rest[rest[0].lower() == "/d" if rest[1:] else 0 :])]
     if name == "set" and "=" in "".join(rest):
         return ["export", " ".join(rest)]
@@ -219,7 +267,7 @@ def _in_bash_words(args: list[str], is_worked_out: bool) -> list[str]:
         if means == "ls":
             return ["ls", *["-R"] * any(map(_BELOW.fullmatch, rest)), *kept]
         return ["grep", *(rest[pattern : pattern + 1] if pattern else []), *(word for word in kept if not pattern or word != "".join(rest[pattern : pattern + 1]))]
-    return [first, *rest]
+    return ["python" if means == "python" else first, *rest]
 
 
 def read(command: str) -> list[Pipeline] | None:
