@@ -103,7 +103,8 @@ _NOT_A_LIST = "so no rule is checked: restore it, or write it anew from the pers
 _NO_LIST = (f"rules: {RULES_BASELINE} isn't there, so every rule without a check counts as new; "
             "the personal account accepts those of now with `erudition lint --accept-rules`")
 _OWN_FILE = "own file "
-_HELD = "held"
+_READ, _NONE, _HELD, _BROKEN = "read", "none", "held", "broken"
+_ACCOUNTS = "accounts"
 _ABOUT_RULES = "Rule lines without a check that the personal account accepted with `erudition lint --accept-rules`, by digest."
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
@@ -523,23 +524,35 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 class TermsRead:
     """What was read of a run's files of client terms. `said` is what the
     command says of them. `broken` has a finding for each that no waiting
-    mends. `is_held` when one couldn't be read just now. With either, nobody
-    knows what the rule would find."""
+    mends. `found` says what became of each file, by the digest of whose it
+    is, and of the list of accounts (`_ACCOUNTS`): `_READ`; `_NONE`, not there
+    or without a term; `_HELD`, not to be read just now; or `_BROKEN`."""
 
     texts: tuple[str, ...] = field(default=(), repr=False)
     said: tuple[str, ...] = ()
     broken: tuple[Finding, ...] = ()
-    is_held: bool = False
+    found: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_held(self) -> bool:
+        return _HELD in self.found.values()
 
     @property
     def is_whole(self) -> bool:
+        """Without it nobody knows what the rule would find."""
         return not (self.broken or self.is_held)
 
+    def became_of(self, which: str) -> str:
+        """Of a file that this run didn't come across, too: it may be one of an
+        account that couldn't be read."""
+        is_known = self.found.get(_digest(_ACCOUNTS)) not in (_HELD, _BROKEN)
+        return self.found.get(which, _NONE if is_known else _HELD)
 
-def _of_its_own_file(path: str, rule: str, message: str, which: object = "", shown: str = "") -> Finding:
+
+def _of_its_own_file(path: str, rule: str, message: str, which: str = "", shown: str = "") -> Finding:
     """An error about a file that a rule reads for itself, which no waiting
     mends. Two runs know it by `which` file it is and why."""
-    return Finding("error", path, rule, message, f"{_OWN_FILE}{_digest(f'{which} {message}')}", shown)
+    return Finding("error", path, rule, message, f"{_OWN_FILE}{_digest(which)} {_digest(message)}", shown)
 
 
 @dataclass(frozen=True)
@@ -555,13 +568,12 @@ class TermFile:
 
 @dataclass(frozen=True)
 class TermFiles:
-    """Where a run looks for client terms. With an `unknown`, the file that
-    names the approved accounts couldn't be read, and there may be more;
-    `is_held` when that may be over soon."""
+    """Where a run looks for client terms. `accounts` is what became of the
+    file that names the approved accounts (`TermsRead.found`): while it is
+    `_HELD` or `_BROKEN` there may be more."""
 
     files: tuple[TermFile, ...] = ()
-    unknown: str = ""
-    is_held: bool = False
+    accounts: str = _READ
 
     @classmethod
     def of(cls, vault: Path, view: AccountView | None) -> TermFiles:
@@ -577,13 +589,14 @@ class TermFiles:
             has_clients = any(table.zones[grant.zone].kind == "professional" for grant in table.accounts[name].grants)
             if view or folder and os.path.isdir(folder):
                 files.append(TermFile(folder and folder / CLIENT_TERMS, "" if view else f" for {name}", has_clients))
-        problem = None if isinstance(lock, access.AccessTable) or lock.kind == "missing" else lock
-        return cls(tuple(files), access.LOCK_PATH if problem else "", bool(problem and problem.transient))
+        if isinstance(lock, access.AccessTable):
+            return cls(tuple(files))
+        return cls(tuple(files), _NONE if lock.kind == "missing" else _HELD if lock.transient else _BROKEN)
 
     def stamp(self) -> str:
         """Another one when a file changed, without a word of whose or what it
         holds. "" when there is none."""
-        found: list[tuple[object, ...]] = [(self.unknown, self.is_held)] if self.unknown else []
+        found: list[tuple[object, ...]] = [(self.accounts,)] if self.accounts in (_HELD, _BROKEN) else []
         for number, file in enumerate(self.files):
             with contextlib.suppress(OSError, ValueError):
                 looked = os.lstat(file.path or "")
@@ -592,27 +605,33 @@ class TermFiles:
 
     def read(self) -> TermsRead:
         """All that are held by another program share one wait."""
+        from erudition import access
+
         texts: list[str] = []
         said: list[str] = []
         broken: list[Finding] = []
-        is_held, ends = self.is_held, time.monotonic() + _HELD_WITHIN
-        if self.unknown:
-            why = "the approved accounts can't be read, so only the personal account's client terms are looked for"
-            said += [f"client terms: {why}"] if is_held else []
-            broken += [] if is_held else [_of_its_own_file(self.unknown, "L17", why)]
-        for number, file in enumerate(self.files):
+        found, ends = {_digest(_ACCOUNTS): self.accounts}, time.monotonic() + _HELD_WITHIN
+        why = "the approved accounts can't be read, so only the personal account's client terms are looked for"
+        if self.accounts == _HELD:
+            said.append(f"client terms: {why}")
+        elif self.accounts == _BROKEN:
+            broken.append(_of_its_own_file(access.LOCK_PATH, "L17", why, _ACCOUNTS))
+        for file in self.files:
+            which = _digest(file.whose)
             try:
                 text = _terms_text(file.path, ends - time.monotonic()) if file.path else ""
             except _NotRead as exc:
-                broken.append(_of_its_own_file(CLIENT_TERMS, "L17", f"{exc}, {_NOT_USED}", number, f"{CLIENT_TERMS}{file.whose}"))
+                broken.append(_of_its_own_file(CLIENT_TERMS, "L17", f"{exc}, {_NOT_USED}", file.whose, f"{CLIENT_TERMS}{file.whose}"))
+                found[which] = _BROKEN
             except (OSError, ValueError):
                 said.append(f"client terms: {CLIENT_TERMS}{file.whose} can't be read just now, so it isn't used")
-                is_held = True
+                found[which] = _HELD
             else:
                 texts.append(text)
-                if file.has_clients and _RUN_RE.search(text) is None:
+                found[which] = _READ if _RUN_RE.search(text) else _NONE
+                if file.has_clients and found[which] == _NONE:
                     said.append(f"client terms: none on this machine{file.whose}")
-        return TermsRead(tuple(texts), tuple(said), tuple(broken), is_held)
+        return TermsRead(tuple(texts), tuple(said), tuple(broken), found)
 
 
 class _NotRead(Exception):
@@ -985,6 +1004,12 @@ class Seen:
     def broken(self) -> tuple[Finding, ...]:
         """What is wrong with the files that rules read for themselves."""
         return (*self.terms_read.broken, *self.rules.broken)
+
+    def may_be_broken_still(self, finding: Finding) -> bool:
+        """Whether nobody could look just now if what an earlier run said of
+        a rule's own file is over."""
+        which = finding.ident.removeprefix(_OWN_FILE).split(" ")[0]
+        return self.rules.is_held if finding.rule == "L18" else self.terms_read.became_of(which) == _HELD
 
     def quoted(self, value: Any) -> Any:
         return self.terms.masked(value)
@@ -1493,12 +1518,13 @@ def read_state(vault: Path, state_name: str | None = None) -> dict | None:
     """The last run's result, None where there is none. What isn't a finding
     is left out of it: the next Stop writes the file anew."""
     data = read_json(_state_path(vault, state_name))
-    findings, waiting = data.get("findings", []), data.get("waiting")
+    findings, waiting, awaited = data.get("findings", []), data.get("waiting"), data.get("awaited")
     if data.get("version") != _state_version(state_name) or not isinstance(findings, list) or not isinstance(data.get("mtimes", {}), dict):
         return None
     waiting = {rule: [rel for rel in files if isinstance(rel, str)]
                for rule, files in waiting.items() if isinstance(files, list)} if isinstance(waiting, dict) else {}
-    return {**data, "findings": [found for found in findings if _is_finding(found)], "waiting": waiting}
+    awaited = [which for which in awaited if isinstance(which, str)] if isinstance(awaited, list) else []
+    return {**data, "findings": [found for found in findings if _is_finding(found)], "waiting": waiting, "awaited": awaited}
 
 
 def _is_finding(found: object) -> bool:
@@ -1510,11 +1536,12 @@ def _is_finding(found: object) -> bool:
 
 def write_state(
     vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None, terms: str = "",
-    waiting: dict[str, list[str]] | None = None,
+    waiting: dict[str, list[str]] | None = None, awaited: Iterable[str] = (),
 ) -> None:
-    """`terms` is the `TermFiles.stamp` the findings go with, `_HELD` for one
-    that the next Stop is not to take for its own. `waiting` has the files
-    that changed while a rule couldn't be asked."""
+    """`terms` is the `_stamp` the findings go with, `_HELD` for one that the
+    next Stop is not to take for its own. `waiting` has the files that changed
+    while a rule couldn't be asked, `awaited` the digests of the files of
+    terms that L17 waits for."""
     errors, warnings, _ = counts(findings)
     data = {
         "version": _state_version(state_name),
@@ -1524,8 +1551,20 @@ def write_state(
         "mtimes": mtimes,
         "terms": terms,
         "waiting": waiting or {},
+        "awaited": [*awaited],
     }
     write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
+
+
+def _stamp(vault: Path, reach: Reach) -> str:
+    """Another one when a file changed that a rule reads for itself and the
+    vault's files don't show it. Of the list of accepted rules that is whether
+    it may be read, or a folder in its place."""
+    stamp = reach.term_files.stamp()
+    if reach.sees(RULES_BASELINE):
+        with contextlib.suppress(OSError):
+            stamp = _digest(f"{stamp} {os.stat(Path(vault) / RULES_BASELINE).st_mode}")
+    return stamp
 
 
 def _wait_until_free(state: Path) -> None:
@@ -1555,7 +1594,8 @@ def stop_check(
     them; not so after the first run, or that one would tell of old things.
     When no waiting mends a rule's own file (`Seen.broken`), that is told once
     and counted, an unchanged vault isn't read again, and what changed
-    meanwhile waits for the rule. A file of client terms that changed is a
+    meanwhile waits for the rule, also while a broken file of terms is gone
+    and no new one is there. A file of client terms that changed is a
     reason to lint and none to tell of a note that didn't. A rule of which
     nobody can say here whether it is new (L18 as `info`) is kept, not told."""
 
@@ -1564,7 +1604,7 @@ def stop_check(
 
     reach = reach or Reach()
     _wait_until_free(_state_path(vault, state_name))
-    previous, stamp = read_state(vault, state_name), reach.term_files.stamp()
+    previous, stamp = read_state(vault, state_name), _stamp(vault, reach)
     has_these_terms = (previous or {}).get("terms", "") == stamp
     if (previous is not None and has_these_terms
             and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}):
@@ -1577,6 +1617,8 @@ def stop_check(
     changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
     before = [Finding(**f) for f in (previous or {}).get("findings", [])]
     old_keys = {key for f in before for key in f.keys}
+    told = {f.key for f in broken}
+    broken += [f for f in before if f.ident.startswith(_OWN_FILE) and f.key not in told and seen.may_be_broken_still(f)]
     before = [f for f in before if not f.ident.startswith(_OWN_FILE)]
     if not has_these_terms:
         before = [dataclasses.replace(f, message=seen.quoted(f.message)) for f in before]
@@ -1586,11 +1628,15 @@ def stop_check(
         known = {key for f in findings for key in f.keys}
         findings += [f for f in before if not f.keys <= known and f.path in mtimes
                      and (f.path in seen.scan.unread or f.rule in unjudged)]
-    waited = (previous or {}).get("waiting", {})
-    waiting = {rule: sorted(mtimes.keys() & {*waited.get(rule, ()), *changed}) for rule in seen.unjudged if previous is not None}
-    if previous is not None and (seen.scan.unread or seen.terms_read.is_held or seen.rules.is_held):
+    waited, terms_read = (previous or {}).get("waiting", {}), seen.terms_read
+    were_awaited = {*(previous or {}).get("awaited", ())}
+    awaited = sorted(which for which in {*were_awaited, *terms_read.found} if (became := terms_read.became_of(which)) in (_HELD, _BROKEN)
+                     or became == _NONE and which in were_awaited)
+    waiting = {rule: sorted(mtimes.keys() & {*waited.get(rule, ()), *(changed if rule in seen.unjudged else ())})
+               for rule in {*seen.unjudged, *(["L17"] if awaited else [])} if previous is not None}
+    if previous is not None and (seen.scan.unread or terms_read.is_held or seen.rules.is_held):
         mtimes.update(dict.fromkeys(changed, 0.0))
-    write_state(vault, [*broken, *findings], mtimes, state_name, _HELD if seen.terms_read.is_held else stamp, waiting)
+    write_state(vault, [*broken, *findings], mtimes, state_name, _HELD if terms_read.is_held else stamp, waiting, awaited)
 
     def is_asked(finding: Finding) -> bool:
         path = finding.path

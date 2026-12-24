@@ -1660,6 +1660,56 @@ def test_a_file_of_terms_that_no_waiting_mends_is_told_by_the_first_stop_and_cou
     assert _stop_told(vault) == told, "and again once it was mended"
 
 
+def _errors(vault):
+    state = lint.read_state(vault)
+    assert state is not None
+    return state["errors"]
+
+
+@pytest.mark.parametrize("gone", ["deleted", "emptied"])
+def test_a_note_waits_while_the_broken_file_of_terms_is_gone(vault, monkeypatch, gone):
+    """It is mended by hand, step by step. Once it was read nothing waits."""
+    note, still = (_write(vault, f"02-Areas/{name}.md", "x\n") for name in ("note", "still"))
+    still.write_text(f"{TERM}\n", encoding="utf-8")
+    _terms("nobody\n")
+    assert _stop_told(vault) == []
+    path = _terms(b"\xff")
+    os.utime(_write(vault, "02-Areas/note.md", f"{TERM} and {FIRST}\n"), (2_000_000_000, 2_000_000_000))
+    assert _stop_told(vault) == [NOT_USED.format("isn't UTF-8 text")]
+    path.unlink() if gone == "deleted" else path.write_bytes(b"")
+    assert _stop_told(vault) == [] and _errors(vault) == 0 and not _reads(monkeypatch, vault)
+    os.utime(_write(vault, "02-Areas/other.md", "x\n"), (2_000_000_000, 2_000_000_000))
+    assert _stop_told(vault) == []
+    _terms(f"{TERM}\n")
+    assert _stop_told(vault) == ["error 02-Areas/note.md: L17 line 1 holds a client term"] and _errors(vault) == 2
+    _terms(f"{FIRST}\n")
+    assert _stop_told(vault) == [] and note.is_file()
+
+
+def test_a_file_of_terms_that_was_broken_and_is_held_once_is_told_once(vault, monkeypatch):
+    _terms(b"\xff")
+    assert len(_stop_told(vault)) == 1
+    with monkeypatch.context() as patch:
+        hold(patch, TERMS_FILE)
+        os.utime(_write(vault, "02-Areas/note.md", "x\n"), (2_000_000_000, 2_000_000_000))
+        assert _stop_told(vault) == [] and _errors(vault) == 1
+    assert _stop_told(vault) == [] and _errors(vault) == 1
+
+
+def test_a_file_of_terms_that_is_broken_in_another_way_is_told_again(vault):
+    for content, said in ((b"\xff", "isn't UTF-8 text"), (b"nobody\n" * 150_000, "is larger than 1 MB"), (b"\xff\xff", "isn't UTF-8 text")):
+        _terms(content)
+        assert _stop_told(vault) == [NOT_USED.format(said)] and _errors(vault) == 1
+
+
+def test_a_file_of_terms_that_was_broken_at_the_first_stop_tells_of_no_old_note_once_mended(vault):
+    _write(vault, "02-Areas/note.md", f"{TERM}\n")
+    _terms(b"\xff")
+    assert _stop_told(vault) == [NOT_USED.format("isn't UTF-8 text")]
+    _terms(f"{TERM}\n")
+    assert _stop_told(vault) == [] and _errors(vault) == 1
+
+
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
 def test_a_file_of_terms_without_the_right_to_read_it_is_not_waited_for(vault, monkeypatch):
     path = _terms(f"{TERM}\n")
@@ -1951,6 +2001,57 @@ def test_a_list_that_cant_be_read_loses_no_finding_and_tells_none_twice(rules, c
     assert not _reads(monkeypatch, rules)
 
 
+def test_a_list_that_stays_broken_is_counted_once(rules, capsys, monkeypatch):
+    """Broken anew, and held once between two Stops."""
+    _write(rules, SKILL, "Never a.\n")
+    told = [BROKEN_LIST.format("is no list of accepted rules")]
+    for n, (content, said) in enumerate((("{", told), ("[]", []))):
+        os.utime(_write(rules, BASELINE, content), (2_000_000_000 + n, 2_000_000_000 + n))
+        assert _stop_told(rules) == said and _errors(rules) == 1
+    os.utime(_write(rules, SKILL, "Never a.\n\nmust b\n"), (2_000_000_000, 2_000_000_000))
+    with monkeypatch.context() as patch:
+        hold(patch, "rules-baseline.json")
+        assert _stop_told(rules) == [] and _errors(rules) == 1
+    assert _stop_told(rules) == [] and _errors(rules) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+def test_a_list_that_gets_its_right_to_be_read_back_is_read(rules, capsys, monkeypatch):
+    """Nothing else changes with it, its time neither."""
+    _write(rules, SKILL, "Never a.\n")
+    _accept(rules, capsys)
+    assert _stop_told(rules) == []
+    (rules / BASELINE).chmod(0)
+    try:
+        assert _stop_told(rules) == [BROKEN_LIST.format("can't be read")] and _errors(rules) == 1 and not _reads(monkeypatch, rules)
+    finally:
+        (rules / BASELINE).chmod(0o644)
+    assert _stop_told(rules) == [] and _errors(rules) == 0 and not _reads(monkeypatch, rules)
+
+
+def test_a_folder_in_the_place_of_the_list_is_told_and_forgotten_with_the_folder(rules):
+    """An empty folder changes no file of the vault."""
+    _write(rules, SKILL, "Never a.\n")
+    assert _stop_told(rules) == []
+    (rules / BASELINE).mkdir()
+    assert _stop_told(rules) == [BROKEN_LIST.format("is a folder")] and _errors(rules) == 1
+    (rules / BASELINE).rmdir()
+    assert _stop_told(rules) == [] and _errors(rules) == 0
+
+
+def test_a_file_that_waits_for_one_rule_is_not_told_of_by_another(rules, capsys):
+    """The skill changed while the terms couldn't be read. Its old rule is new
+    only because the list was cut, and of that no Stop tells."""
+    os.utime(_write(rules, SKILL, "Never a.\n"), (2_000_000_000, 2_000_000_000))
+    _accept(rules, capsys)
+    assert _stop_told(rules) == []
+    _terms(b"\xff")
+    os.utime(_write(rules, SKILL, "Never a.\n\nplan\n"), (2_000_000_001, 2_000_000_001))
+    assert _stop_told(rules) == [NOT_USED.format("isn't UTF-8 text")]
+    _write(rules, BASELINE, '{"version": 1, "accepted": []}')
+    assert _stop_told(rules) == [] and _l18(rules, capsys) == [(1, "never")]
+
+
 def test_both_files_that_rules_read_can_be_broken_and_are_mended_one_by_one(rules, capsys):
     """What changed meanwhile is judged by each rule as soon as it can."""
     skill = _write(rules, SKILL, "Never a.\n")
@@ -2042,6 +2143,16 @@ def test_without_a_list_it_is_said_how_the_old_rules_are_accepted(rules, capsys)
     _accept(rules, capsys)
     os.utime(_write(rules, SKILL, skill.read_text(encoding="utf-8") + "\n\nmust b\n"), (2_000_000_001, 2_000_000_001))
     assert len(_stop_told(rules)) == 1 and NO_LIST not in _command(rules, capsys)[1]
+
+
+def test_skills_without_an_open_rule_are_accepted_as_an_empty_list(rules, capsys):
+    """Without the list, the first open rule would be told with the hint to
+    accept the old ones, of which there are none."""
+    skill = _write(rules, SKILL, "Never a (enforced: x).\n")
+    assert _accept(rules, capsys) == (0, [f"accepted: 0 rule lines without a check, listed in {BASELINE}"])
+    assert json.loads((rules / BASELINE).read_text(encoding="utf-8"))["accepted"] == []
+    skill.write_text("must b\n", encoding="utf-8")
+    assert _l18(rules, capsys) == [(1, "must")] and NO_LIST not in _command(rules, capsys)[1]
 
 
 def test_a_vault_without_skills_accepts_nothing(vault, capsys):

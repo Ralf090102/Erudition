@@ -1135,6 +1135,51 @@ def test_accounts_that_cant_be_read_just_now_are_asked_for_again(new_world, monk
     assert personal_stop(world, monkeypatch, capsys) == [NAMED] and counted(world) == 1
 
 
+@pytest.mark.parametrize("own", [b"\xff", "nobody\n", None], ids=["the personal one is broken too", "it is good", "there is none"])
+def test_a_broken_file_is_not_told_again_after_the_accounts_were_held_once(new_world, monkeypatch, capsys, own):
+    """Meanwhile nobody knows whose files there are, and it is counted still."""
+    home: dict[str, str | bytes] = {f".claude-acme/{TERMS_FILE}": b"\xff"} | ({f".claude/{TERMS_FILE}": own} if own else {})
+    world = new_world("box", {NOTE: "x\n"}, TWIN, home=home)
+    told = [BROKEN.replace(TERMS_FILE, f"{TERMS_FILE} for {name}") for name in (["personal"] if own == b"\xff" else []) + ["acme"]]
+    assert personal_stop(world, monkeypatch, capsys) == told and counted(world) == len(told)
+    with monkeypatch.context() as patch:
+        hold(patch, access.LOCK_PATH.rsplit("/", 1)[-1])
+        assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == len(told)
+    assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == len(told)
+    lock = (world.vault / access.LOCK_PATH).read_bytes()
+    _spoil(world)
+    assert personal_stop(world, monkeypatch, capsys) == [UNKNOWN] and counted(world) == len(told) + 1
+    _write(world.vault / access.LOCK_PATH, lock)
+    _write(world.home / f".claude-acme/{TERMS_FILE}", "nobody\n")
+    assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == len(told) - 1
+
+
+def test_a_note_waits_for_the_file_that_was_broken_and_not_for_another(new_world, monkeypatch, capsys):
+    """The other account's good file is read at each Stop and settles nothing."""
+    world = new_world("box", {NOTE: "x\n"}, WITH_TUNDRA, home={f".claude-tundra/{TERMS_FILE}": "nobody\n"})
+    assert personal_stop(world, monkeypatch, capsys) == []
+    acmes = _write(world.home / f".claude-acme/{TERMS_FILE}", b"\xff")
+    os.utime(_write(world.vault / NOTE, f"{CLIENT}\n{OTHERS_CLIENT}\n"), (1_790_000_060, 1_790_000_060))
+    assert personal_stop(world, monkeypatch, capsys) == [BROKEN.replace(TERMS_FILE, f"{TERMS_FILE} for acme")]
+    acmes.unlink()
+    assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == 0
+    _write(acmes, f"{CLIENT}\n")
+    assert personal_stop(world, monkeypatch, capsys) == [NAMED]
+    _write(acmes, f"{CLIENT}\n{OTHERS_CLIENT}\n")
+    assert personal_stop(world, monkeypatch, capsys) == [], "the personal account never had a file, and nothing waits for one"
+
+
+def test_a_lock_that_is_mended_in_its_old_time_is_read(new_world, monkeypatch, capsys):
+    """With no file of terms on the machine, nothing else says that it changed."""
+    world = new_world("box", {NOTE: "x\n"}, TWIN)
+    (world.home / f".claude-acme/{TERMS_FILE}").unlink()
+    lock = (world.vault / access.LOCK_PATH).read_bytes()
+    _spoil(world)
+    assert personal_stop(world, monkeypatch, capsys) == [UNKNOWN] and counted(world) == 1
+    _write(world.vault / access.LOCK_PATH, lock)
+    assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == 0
+
+
 def test_a_held_file_of_terms_loses_an_account_no_finding(new_world, monkeypatch, capsys):
     world = new_world("box", SEEN, TWIN)
     _at(world, monkeypatch)
