@@ -1109,18 +1109,21 @@ class Tidying:
             known = self.sessions.known(written, since)
             opened = lying.opened(known.opened, known.folders)
             left = [id for id in old if id not in opened]
+            is_by_commands = not left and bool(known.untold) and not lying.opened(
+                known.opened, itertools.filterfalse(_is_untold, known.folders)).issuperset(old)
+            is_open = bool(left) or is_by_commands
             wanted = [transcript for transcript in known.missing if transcript.path not in tried]
-            if not left or not wanted or is_late:
+            if not is_open or not wanted or is_late:
                 break
             tried.update(transcript.path for transcript in wanted)
             is_late = not self.sessions.read(wanted, until)
-        if left and sources.asked is not None:
+        if is_open and sources.asked is not None:
             for transcript in (*known.missing, *known.passing):
                 sources.asked.lost("file", str(transcript.listed_as))
-        if left and known.missing:
+        if is_open and known.missing:
             return None, None
         self.sessions.answered(viewer)
-        if left or not known.untold or lying.opened(known.opened, itertools.filterfalse(_is_untold, known.folders)).issuperset(old):
+        if not is_by_commands:
             return left, None
         return left, _moment(known.untold[0].stamp.mtime / 1e9).isoformat()
 

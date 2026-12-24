@@ -9,11 +9,13 @@ import json
 import subprocess
 from pathlib import Path
 
-from erudition import hooks
+from erudition import hook_guard, hooks
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
 HOST = "testbox"
+LONGEST = hook_guard.LONGEST
+"""As shipped, for a test about the limit itself."""
 
 MANIFEST = """\
 [notes]
@@ -104,6 +106,8 @@ def clone(code: Path, name: str, origin: str | None) -> Path:
 
 
 def build(tmp: Path, monkeypatch) -> World:
+    """The guard's two limits by the clock are lifted: a slow machine's git may take seconds to start, and what a test
+    asks for is the verdict. The limit of processor time stays."""
     world = World(tmp / "vault", tmp / "home", tmp / "Code")
     for rel, text in {
         "System/note-interface.toml": '[folders]\nprojects = "01-Projects"\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n'
@@ -124,6 +128,8 @@ def build(tmp: Path, monkeypatch) -> World:
     monkeypatch.setenv("USERPROFILE", str(world.home))
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world.vault))
     monkeypatch.setenv("ERUDITION_HOST", HOST)
+    monkeypatch.setattr(hook_guard, "LONGEST", 60.0)
+    monkeypatch.setattr(hook_guard, "WAITS", 60.0)
     return world
 
 

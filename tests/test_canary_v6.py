@@ -24,6 +24,8 @@ import io
 import json
 import os
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -706,7 +708,9 @@ def _whole_lines(text: str) -> str:
 
 def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, str, object], None]]:
     """`erudition ui` with `account` logged in, and how to ask it: each
-    answer goes to `world.outputs` as `page <surface>`."""
+    answer goes to `world.outputs` as `page <surface>`. A connection is
+    dropped, not closed: a sweep makes 1,500, and Windows keeps the port of
+    each closed one for minutes and has 16,384."""
     server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"))
     server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
@@ -714,6 +718,8 @@ def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, s
 
     def ask(surface: str, path: str, body: object = None) -> None:
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+        connection.connect()
+        connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
         headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         answer = connection.getresponse()
