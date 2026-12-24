@@ -443,7 +443,7 @@ class Versions:
         if not os.path.lexists(folder):
             return None
         if is_link(folder):
-            raise Failed("files", _no_folder(folder))
+            raise Failed("files", no_folder(folder))
         try:
             if why := self._unlike(version, data):
                 raise Failed("files", why)
@@ -564,7 +564,7 @@ class Versions:
         renamed first, since one whose delete is cut short can look whole."""
         folder, old = self.folder(version), self.folders / f"{OLD}{version}-{secrets.token_hex(4)}"
         if is_link(folder):
-            self.problems.append(_no_folder(folder))
+            self.problems.append(no_folder(folder))
             return False
         if not self._rename(folder, old):
             return False
@@ -585,7 +585,7 @@ class Versions:
 
     def _delete(self, folder: Path) -> None:
         if is_link(folder):
-            self.problems.append(_no_folder(folder))
+            self.problems.append(no_folder(folder))
             return
         try:
             _patiently(lambda: (folder / PROGRAM).unlink(missing_ok=True))
@@ -765,7 +765,7 @@ def _why(exc: OSError) -> str:
     return str(OSError(exc.errno, exc.strerror)) if exc.strerror else str(exc)
 
 
-def _no_folder(link: Path) -> str:
+def no_folder(link: Path) -> str:
     return f"{link} is a link and no folder of Erudition's; delete the link"
 
 

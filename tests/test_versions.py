@@ -968,7 +968,7 @@ ABOVE, FAILING = "0.12.5", "0.13.0"
 def ended_at(machine: Machine, step: str | None, *args: str, uv: str | None = None) -> list[str]:
     """An upgrade in a process of its own that ends at this step without
     another word, as a killed one does; the steps it came to."""
-    said = {"pypi": machine.world["pypi"].url, "killed": step, "prefix": str(machine.versions.folder(machine.versions.current())),
+    said = {"pypi": machine.world["pypi"].url, "killed": step, "prefix": str(machine.host().prefix),
             "tmp": str(machine.world["tmp"]), "running": str(machine.running), "uv": uv or REAL_UV, "args": [*args, "--vault", str(machine.world["vault"])]}
     done = subprocess.run([sys.executable, "-c", UPGRADES, json.dumps(said)], capture_output=True, text=True, encoding="utf-8", timeout=120,
                           env=os.environ | {"PYTHONIOENCODING": "utf-8"})
@@ -2009,6 +2009,300 @@ def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, pin):
     assert without_compiled(_tree(unmoved.tool)) == before and _tree(unmoved.cache / "archive-v0").items() >= cached.items()
     nothing_is_there_that_nobody_compared(unmoved, out)
     assert unmoved.upgrade(capsys) == (0, [f"✅ upgrade: {pin} installed (pypi), matches the pin", unmoved.holds()])
+
+
+def refuses_to_write(monkeypatch, name: str) -> str:
+    """No file of this name can be put anywhere; what is said of it."""
+    put, take = versions.put, Versions._take_the_place
+
+    def refused(path, *args):
+        if path.name == name:
+            raise PermissionError(13, "Permission denied", f"{path}-{secrets.token_hex(4)}.new")
+
+    monkeypatch.setattr(versions, "put", lambda path, *args: (refused(path), put(path, *args)))
+    monkeypatch.setattr(Versions, "_take_the_place", lambda self, place, data: (refused(place), take(self, place, data)))
+    return "[Errno 13] Permission denied"
+
+
+def a_move_that_fails(unmoved: BeforeTheMove, monkeypatch, how: str) -> str:
+    """Have the move to NEW fail in this way; what it says of it."""
+    if how == "nobody published it":
+        unmoved.world["pypi"].answers[f"/pypi/erudition-mcp/{NEW}/json"] = NOT_FOUND
+        return f"PyPI doesn't prove who published it (erudition-mcp {NEW} is not on PyPI (yet?))"
+    if how == "its server":
+        unmoved.release(NEW, breaks="server")
+        return "its MCP server doesn't answer (ImportError: no server here)"
+    if how == "current":
+        return f"it couldn't be installed ({refuses_to_write(monkeypatch, 'current')}"
+    if how == "the launcher":
+        why = refuses_to_write(monkeypatch, unmoved.program.name)
+        return f"it couldn't be installed (couldn't write the launcher {unmoved.program} ({why}))"
+    text = b"no program" if WINDOWS else b"#!/bin/sh\necho no such thing >&2\nexit 3\n"
+    monkeypatch.setattr(launcher, "for_windows" if WINDOWS else "for_posix", lambda *args: text)
+    return f"it couldn't be installed ({unmoved.program} didn't run {NEW} ({'' if WINDOWS else 'no such thing'}"
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("how", ["nobody published it", "its server", "current", "the launcher", "a launcher that doesn't run"])
+def test_a_move_that_fails_leaves_uvs_install_as_it_was_and_the_next_one_moves(unmoved, capsys, monkeypatch, how):
+    before, program = without_compiled(_tree(unmoved.tool)), _tree(unmoved.bin)
+    with pytest.MonkeyPatch.context() as broken:
+        said = a_move_that_fails(unmoved, broken, how)
+        code, out = unmoved.upgrade(capsys)
+
+    assert code == 1 and out[-1].startswith(f"❌ upgrade: {NEW} wasn't installed: {said}"), out
+    assert out[-1].endswith(f"; uv's {OLD} is still in use") and not any(line.startswith("✅") for line in out)
+    assert unmoved.says() == f"erudition {OLD}" and not (unmoved.home / "current").exists()
+    assert without_compiled(_tree(unmoved.tool)) == before and _tree(unmoved.bin) == program
+    assert (unmoved.told()["result"], unmoved.told()["from"], unmoved.told()["previous"]) == ("failed", OLD, None)
+    assert unmoved.upgrade(capsys, "--check")[1] == ([f"↷ upgrade: would install {NEW} in a folder of its own, beside uv's {OLD}"]
+                                                     if how != "nobody published it" else [f"❌ upgrade: erudition-mcp {NEW} is not on PyPI (yet?)"])
+
+    unmoved.release(NEW)
+    assert unmoved.upgrade(capsys)[0] == 0 and unmoved.says() == f"erudition {NEW}"
+    assert unmoved.told() == {"result": "installed", "from": OLD, "to": NEW, "check": None, "previous": None, "held": None}
+
+
+MOVES = STEPS[:-1]
+
+
+@pytest.mark.timeout(300)
+def test_every_step_of_the_move_is_one_that_the_tests_stop_it_at(unmoved):
+    assert list(dict.fromkeys(ended_at(unmoved, None))) == MOVES
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("target", [OLD, NEW], ids=["the same version", "a newer one"])
+@pytest.mark.parametrize("step", MOVES)
+def test_a_move_that_is_killed_leaves_a_working_program_and_the_next_run_ends_it(unmoved, capsys, step, target):
+    _set_pin(unmoved.world, target)
+    before = without_compiled(_tree(unmoved.tool))
+
+    ended_at(unmoved, step)
+    moved = MOVES.index(step) >= MOVES.index("launcher")
+    assert unmoved.says() == f"erudition {target if moved else OLD}" and without_compiled(_tree(unmoved.tool)) == before
+    nothing_is_there_that_nobody_compared(unmoved, [])
+
+    there = _tree(unmoved.home, unmoved.bin)
+    code, out = unmoved.upgrade(capsys, "--check")
+    assert code == 0 and _tree(unmoved.home, unmoved.bin) == there
+    assert moved or not any(line.startswith("✅") for line in out), out
+
+    code, out = unmoved.upgrade(capsys)
+    assert code == 0 and unmoved.says() == f"erudition {target}" and out[-1] == unmoved.holds(), out
+    nothing_is_there_that_nobody_compared(unmoved, out)
+    assert (unmoved.names(), unmoved.current()) == ([target], f"{target}\n".encode())
+    assert unmoved.told() == {"result": "installed", "from": OLD, "to": target, "check": None, "previous": None, "held": None}
+    assert sorted(os.listdir(unmoved.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert os.listdir(unmoved.bin) == [unmoved.program.name] and without_compiled(_tree(unmoved.tool)) == before
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("target", [OLD, NEW], ids=["the same version", "a newer one"])
+def test_a_killed_move_whose_launcher_cannot_be_written_later_either_is_taken_back(unmoved, capsys, target):
+    _set_pin(unmoved.world, target)
+    ended_at(unmoved, "switched")
+    with pytest.MonkeyPatch.context() as broken:
+        why = refuses_to_write(broken, unmoved.program.name)
+        code, out = unmoved.upgrade(capsys)
+
+    assert (code, out) == (1, [f"❌ upgrade: {target} wasn't installed: it couldn't be installed (couldn't write the launcher {unmoved.program} ({why})); "
+                               f"uv's {OLD} is still in use"])
+    assert unmoved.says() == f"erudition {OLD}" and not (unmoved.home / "current").exists()
+    assert (unmoved.told()["result"], unmoved.told()["check"]) == ("failed", "install")
+    assert unmoved.upgrade(capsys)[0] == 0 and unmoved.says() == f"erudition {target}"
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("pin", [NEW, ABOVE], ids=["the pin is in use", "a newer pin"])
+def test_the_launcher_comes_back_after_uv_has_put_its_program_there_again(unmoved, capsys, pin):
+    assert unmoved.upgrade(capsys)[0] == 0
+    unmoved.uv_installs(OLD, "--force")
+    assert unmoved.says() == f"erudition {OLD}", "uv's program is on the PATH again"
+    unmoved.release(ABOVE)
+    _set_pin(unmoved.world, pin)
+    cut = f"↷ upgrade: {unmoved.program} was another program; it runs {NEW} again"
+    before = _tree(unmoved.home, unmoved.bin)
+
+    code, out = unmoved.upgrade(capsys, "--check")
+    assert code == 0 and out[0] == f"↷ upgrade: would put Erudition's launcher at {unmoved.program}, which isn't there now"
+    assert len(out) == (1 if pin == NEW else 2) and _tree(unmoved.home, unmoved.bin) == before
+
+    code, out = unmoved.upgrade(capsys)
+    assert code == 0 and out[0] == cut and out[-1] == unmoved.holds() and unmoved.says() == f"erudition {pin}"
+    assert unmoved.told()["previous"] == (None if pin == NEW else NEW)
+
+
+@pytest.mark.timeout(300)
+def test_where_uvs_program_cannot_be_replaced_again_nothing_is_called_installed(unmoved, capsys):
+    assert unmoved.upgrade(capsys)[0] == 0
+    unmoved.uv_installs(OLD, "--force")
+    with pytest.MonkeyPatch.context() as broken:
+        why = refuses_to_write(broken, unmoved.program.name)
+        code, out = unmoved.upgrade(capsys)
+    assert (code, out) == (1, [f"❌ upgrade: couldn't write the launcher {unmoved.program} ({why}), and what is there isn't Erudition's: "
+                               f"it may run another version than {NEW}"])
+    assert unmoved.says() == f"erudition {OLD}" and unmoved.current() == f"{NEW}\n".encode()
+
+
+@pytest.mark.timeout(300)
+def test_a_program_that_is_gone_from_the_path_is_written_again(unmoved, capsys):
+    assert unmoved.upgrade(capsys)[0] == 0
+    unmoved.program.unlink()
+    code, out = unmoved.upgrade(capsys, prefix=unmoved.versions.folder(NEW))
+    assert (code, out) == (0, [f"↷ upgrade: {unmoved.program} was gone; it runs {NEW} again", f"✅ upgrade: {NEW} installed (pypi), matches the pin",
+                               unmoved.holds()])
+    assert unmoved.says() == f"erudition {NEW}"
+
+
+# --- back to the version before (26) ----------------------------------------
+
+
+def moved_on(machine: Machine, capsys, *names: str) -> None:
+    """The last two of `names`, one after the other by an upgrade, the others there before."""
+    machine.install(*names[:-1])
+    machine.release(names[-1])
+    _set_pin(machine.world, names[-1])
+    assert machine.upgrade(capsys)[0] == 0
+
+
+def went(to: str, was: str) -> list[str]:
+    return [f"↷ upgrade: going back from {was} to {to}", f"✅ upgrade: {to} in use again; a session that is open keeps {was} until it ends",
+            f"↷ upgrade: {was} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back"]
+
+
+@pytest.mark.timeout(300)
+def test_back_takes_the_version_before_without_the_network_and_back_again_the_one_left(machine, capsys):
+    moved_on(machine, capsys, OLD, NEW)
+    machine.world["pypi"].asked.clear()
+    checked = len(machine.calls())
+
+    assert machine.upgrade(capsys, "--back", which=lambda name: None) == (0, went(OLD, NEW))
+    assert machine.says() == f"erudition {OLD}" and machine.current() == f"{OLD}\n".encode()
+    assert machine.told() == {"result": "back", "from": NEW, "to": OLD, "check": None, "previous": NEW, "held": NEW}
+    asked = [call["argv"][:1] for call in machine.calls()[checked:] if call["version"] == OLD]
+    assert asked[:4] == [["--version"], [], ["doctor"], ["doctor"]], "09's check, and for each account"
+
+    assert machine.upgrade(capsys, "--back") == (0, went(NEW, OLD))
+    assert machine.says() == f"erudition {NEW}"
+    assert machine.told() == {"result": "back", "from": OLD, "to": NEW, "check": None, "previous": OLD, "held": OLD}
+    assert machine.world["pypi"].asked == [] and machine.names() == [OLD, NEW]
+
+
+@pytest.mark.timeout(300)
+def test_a_version_before_that_fails_its_check_is_not_gone_back_to(machine, capsys):
+    machine.install("0.10.5", OLD, breaks="server")
+    machine.install(NEW)
+    machine.versions.tell(State("installed", OLD, NEW, previous=OLD))
+
+    code, out = machine.upgrade(capsys, "--back")
+
+    assert (code, out) == (1, [f"↷ upgrade: going back from {NEW} to {OLD}",
+                               f"❌ upgrade: {OLD} isn't in use again: its MCP server doesn't answer (ImportError: no server here); {NEW} is still in use"])
+    assert machine.says() == f"erudition {NEW}" and machine.names() == ["0.10.5", OLD, NEW]
+    assert machine.told() == {"result": "failed", "from": NEW, "to": OLD, "check": "server", "previous": OLD, "held": None}
+
+
+NO_WAY_BACK = {
+    "no state": lambda machine: (machine.home / "state.json").unlink(),
+    "no version before": lambda machine: machine.versions.tell(State("installed", OLD, NEW)),
+    "the one in use": lambda machine: machine.versions.tell(State("installed", OLD, NEW, previous=NEW)),
+    "its folder is gone": lambda machine: shutil.rmtree(machine.versions.folder(OLD)),
+    "its program is gone": lambda machine: (machine.versions.folder(OLD) / versions.PROGRAM).unlink(),
+    "its folder is a link": lambda machine: (machine.versions.folder(OLD).rename(machine.home / "elsewhere"),
+                                             linked(machine.versions.folder(OLD), machine.home / "elsewhere")),
+}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", NO_WAY_BACK)
+def test_without_a_version_before_back_says_so_and_changes_nothing(machine, capsys, case):
+    moved_on(machine, capsys, OLD, NEW)
+    NO_WAY_BACK[case](machine)
+    folder = machine.versions.folder(OLD)
+    said = {"its folder is gone": f"{OLD} was in use before {NEW}, and its folder is gone ({folder})",
+            "its program is gone": f"{OLD} was in use before {NEW}, and it can't run any more ({folder} isn't whole)",
+            "its folder is a link": f"{folder} is a link and no folder of Erudition's; delete the link",
+            }.get(case, f"there is no version before {NEW} to go back to")
+    before = _tree(machine.home, machine.bin)
+
+    assert machine.upgrade(capsys, "--back", "--check") == (1, [f"❌ upgrade: {said}"])
+    assert machine.upgrade(capsys, "--back") == (1, [f"❌ upgrade: {said}"])
+    assert _tree(machine.home, machine.bin) == before and machine.says() == f"erudition {NEW}"
+
+
+@pytest.mark.timeout(300)
+def test_right_after_the_move_there_is_no_version_to_go_back_to(unmoved, capsys):
+    said = "❌ upgrade: there is no version before {} to go back to"
+    assert unmoved.upgrade(capsys, "--back") == (1, [said.format(f"uv's {OLD}")])
+    assert unmoved.upgrade(capsys)[0] == 0
+    assert unmoved.upgrade(capsys, "--back") == (1, [said.format(NEW)])
+
+
+def test_back_takes_no_version_by_name(machine, capsys):
+    for more in (["--to", OLD], ["--older"]):
+        with pytest.raises(SystemExit) as end:
+            machine.upgrade(capsys, "--back", *more)
+        assert end.value.code == 2
+
+
+@pytest.mark.timeout(300)
+def test_back_after_an_upgrade_that_was_killed_goes_to_the_version_that_one_left(machine, capsys):
+    """While it says `installing`, `state.json` names the version before that."""
+    machine.install("0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.10.5", OLD, previous="0.10.5"))
+    machine.release(NEW)
+    ended_at(machine, "switched")
+    assert machine.told()["previous"] == "0.10.5"
+
+    code, out = machine.upgrade(capsys, "--back")
+
+    assert (code, out) == (0, [f"↷ upgrade: finished an earlier run, which had installed {NEW}", *went(OLD, NEW)])
+    assert machine.says() == f"erudition {OLD}"
+
+
+BACKS = ["locked", "swept", "begun", "checked", "switched", "launcher", "page stopped", "page started", "told"]
+
+
+@pytest.mark.timeout(300)
+def test_every_step_back_is_one_that_the_tests_stop_it_at(machine, capsys):
+    moved_on(machine, capsys, OLD, NEW)
+    assert list(dict.fromkeys(ended_at(machine, None, "--back"))) == BACKS
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("then", ["--back", None], ids=["and again", "and then an upgrade"])
+@pytest.mark.parametrize("step", BACKS)
+def test_a_step_back_that_is_killed_is_ended_by_the_next_run(machine, capsys, step, then):
+    """Another `--back` ends the one that was cut short: it doesn't go
+    forward again. Once that one had ended it does, as ever."""
+    moved_on(machine, capsys, OLD, NEW)
+
+    ended_at(machine, step, "--back")
+    in_use = OLD if BACKS.index(step) >= BACKS.index("switched") else NEW
+    assert machine.says() == f"erudition {in_use}"
+    before = _tree(machine.home, machine.bin)
+    assert machine.upgrade(capsys, "--back", "--check")[0] == 0 and _tree(machine.home, machine.bin) == before
+
+    code, out = machine.upgrade(capsys, *([then] if then else []))
+
+    assert code == 0, out
+    last = NEW if then is None or step == "told" else OLD
+    assert machine.says() == f"erudition {last}" and machine.names() == [OLD, NEW]
+    left = OLD if last == NEW else NEW
+    told = machine.told()
+    assert (told["previous"], told["held"]) == (left if then or in_use == OLD else OLD, left if then else None), told
+    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+
+
+@pytest.mark.timeout(300)
+def test_an_upgrade_that_has_nothing_to_install_ends_the_hold(machine, capsys):
+    moved_on(machine, capsys, OLD, NEW)
+    assert machine.upgrade(capsys, "--back")[0] == 0
+    _set_pin(machine.world, OLD)
+    assert machine.upgrade(capsys, "--check")[0] == 0 and machine.told()["held"] == NEW
+    assert machine.upgrade(capsys) == (0, [f"✅ upgrade: {OLD} installed (pypi), matches the pin"])
+    assert machine.told()["held"] is None and machine.told()["previous"] == NEW
 
 
 # --- on Windows alone ------------------------------------------------------
