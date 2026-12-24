@@ -799,6 +799,7 @@ def test_a_kept_count_follows_what_the_account_may_know_of(vault, acme, tmp_path
     long_ago = ui_world.NOW.timestamp()
     for path in (log.save(tmp_path / "home/.claude-acme"), repo, repo / "specs"):
         os.utime(path, (long_ago, long_ago))
+    ui_world.let_the_clock_tick()
     documents, threads, judged = changes.Documents(vault), threadpage.Threads(ui_world.config()), []
     may_see, repo_of = filesight.FileSight.may_see, projectnote.repo_of
     monkeypatch.setattr(filesight.FileSight, "may_see", lambda self, path: judged.append(path) or may_see(self, path))

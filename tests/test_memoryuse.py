@@ -478,7 +478,7 @@ FOLDER_READ = {
     "git -C <V> diff -- Memory/": VAULTS, "git -C <V> log -p -3 -- Memory": VAULTS, "git -C <V> show HEAD -- Memory": VAULTS, "git -C <V> grep -n words Memory/": VAULTS,
     "git -C <V> diff HEAD~3 -- 'Memory/*.md'": VAULTS, 'V=<V>; git -C "$V" diff -- Memory': VAULTS, "git --git-dir=<V>/.git --work-tree=<V> diff -- Memory": VAULTS,
     "git -C ../../my-vault diff -- Memory": VAULTS, 'git -C "$SOMEWHERE" diff -- Memory': PROJECTS | VAULTS, "git -C <V> add Memory && git -C <V> diff --cached -- Memory": VAULTS,
-    "tar czf m.tgz -C <P> memory": GARDENS, "tar -cf - -C<P> memory | gzip > m.tgz": GARDENS, "tar -C <P> -cf - memory | tar xf - -C /tmp": GARDENS,
+    "tar czf m.tgz -C <P> memory": GARDENS, "tar -cf - -C<P> memory | gzip > m.tgz": GARDENS, "tar -C <P> -cf - memory | tar xf - -C /opt": GARDENS,
     "env -C <P> cat memory/*.md": GARDENS, "env -C <F> cat *.md": GARDENS, "uv run --directory <P> python tool.py memory": GARDENS,
     "npm --prefix <P> exec prettier memory": GARDENS, "rg --glob 'memory/*.md' words <P>": GARDENS, "bash -c 'git -C <V> diff -- Memory'": VAULTS,
     "bash -c 'cd <V> && cat Memory/*.md'": VAULTS, 'V=<V>; sh -c "cd $V && cat Memory/*.md"': VAULTS, 'sh -c "cd $SOMEWHERE && cat memory/*.md"': PROJECTS | VAULTS,
