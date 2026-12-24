@@ -588,14 +588,17 @@ class _Worktrees:
 
     def _keeps_open(self, real: Path) -> bool:
         """Whether a link to the repo at `real` closes nothing there: it holds
-        the projects folder, the home folder or the account's config folder,
-        or is in the last; it is T3 Code's home or in it; or it holds a
-        repo that the account is granted. Nothing an account can make itself
-        counts: T3 Code's home only where it is without a link or a variable,
-        a repo only by what is at its own place, and not one around `real`."""
+        the projects folder, the home folder or an account's config folder,
+        or is in the account's own; it is T3 Code's home or in it; or it holds
+        a repo that the account is granted. No link and no variable that an
+        account can make counts: T3 Code's home only where it is without one,
+        a repo only by what is at its own place, and not one around `real`.
+        A clone of a granted repo in it does count, also one that the account
+        made: a deny rule has no exception, so the person's own would close."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
+        configs = [access.account_config_dir(self.table, account, self.host) for account in self.table.accounts]
         if (own is not None and access.inside(real, own)) or any(
-                access.inside(place, real) for place in (self.root, Path.home(), own) if place is not None):
+                access.inside(place, real) for place in (self.root, Path.home(), *configs) if place is not None):
             return True
         if _holds(_real(Path.home()) / _default_t3_home().name, real):
             return True

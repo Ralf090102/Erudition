@@ -1193,6 +1193,9 @@ STEERED = {
 
     "its config folder": lambda world: world.work_config,
     "a repo in its config folder": _own_plugin,
+    "another account's config folder": lambda world: _as_a_repo(_made(world.home / ".claude")),
+    "a repo that holds another account's config folder": lambda world: _as_a_repo(
+        _moved(_made(world.home / ".claude"), world.home / "dotfiles/claude").parent),
     "a repo it is granted": lambda world: world.code / "Kestrel",
     "where that repo's link leads": lambda world: _kestrel_in_a_store(world) / "Kestrel",
     "a checkout of that repo": lambda world: _t3_worktree(world, world.code / "Kestrel", "one"),
@@ -1241,9 +1244,9 @@ HELD_OPEN = {
 
 
 @pytest.mark.parametrize("held", HELD_OPEN)
-def test_nothing_an_account_can_make_opens_a_personal_repo_where_its_link_leads(world, monkeypatch, held):
+def test_no_link_and_no_variable_opens_a_personal_repo_where_its_link_leads(world, monkeypatch, held):
     """What keeps such a repo open is a granted one at its own place, by what
-    is there: no link, no variable and no name that is only said to be one."""
+    is there: a clone in it does, whoever made it."""
     monkeypatch.setenv("T3CODE_HOME", "")
     world.write_manifest(with_grant("shared/tool", '"read", "write"',
                                     extra='\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Tool"]\n'))
