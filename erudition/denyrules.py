@@ -239,8 +239,12 @@ def _kind(path: Path) -> int | None:
 
 def _real(path: Path) -> Path:
     """Where links, junctions and short names on the way to `path` lead;
-    `path` itself when only the letters' case differs."""
-    real = Path(os.path.realpath(path))
+    `path` itself when only the letters' case differs, or when no file can
+    have such a path."""
+    try:
+        real = Path(os.path.realpath(path))
+    except ValueError:
+        return path
     return path if same_path_key(str(real)) == same_path_key(str(path)) else real
 
 
