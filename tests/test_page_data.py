@@ -305,8 +305,8 @@ def test_turns_left_is_the_room_over_the_median_step_of_the_last_ten(record, lim
     assert threadpage.turns_left(record, limit) == (None if left is None else {"turns": left, "mark": "≈"})
 
 
-ROW_KEYS = ["thread", "title", "project", "machine", "state", "since", "waiting_known", "tokens", "compacts_at", "share", "near",
-            "groups", "reserve", "frees", "turns_left", "ridge"]
+ROW_KEYS = ["thread", "title", "project", "machine", "state", "since", "waiting_known", "tokens", "compactions", "compacts_at", "share",
+            "near", "groups", "reserve", "frees", "turns_left", "ridge"]
 
 
 def test_a_row_has_the_contracts_keys_and_only_the_fullest_has_its_ridge(vault):
@@ -321,6 +321,7 @@ def test_a_row_has_the_contracts_keys_and_only_the_fullest_has_its_ridge(vault):
     assert garden["frees"]["mark"] == "≈" and 0 < garden["frees"]["tokens"] < garden["tokens"]
     assert garden["turns_left"]["turns"] >= 0 and bakery["ridge"] is None
     marks = garden["ridge"]["marks"]
+    assert (garden["compactions"], bakery["compactions"]) == (1, 0)
     assert [mark["kind"] for mark in marks].count("compaction") == 1 and [mark["kind"] for mark in marks].count("step") == 3
     assert next(mark for mark in marks if mark["kind"] == "compaction")["tokens"] == 167_000
     assert all(mark["label"] and mark["at"] for mark in marks)

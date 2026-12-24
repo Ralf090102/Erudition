@@ -8,29 +8,30 @@
 import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
+import {loading} from "./live.js";
 import {bar, legend, ridge, threadCard} from "./ridge.js";
-import {compactControl, seen} from "./compact.js";
+import {compactControl, isWritten, seen} from "./compact.js";
 import {waitingPart, total, asked, openInT3} from "./waiting.js";
 import {syncLine, watch} from "./sync.js";
-import {heard, asking, homeDoc} from "./rail.js";
+import {heard, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
-const DOCTOR_MS = 5_000, ACTIVE_AGAIN_MS = 10_000, YESTERDAY_LINES = 3;
-const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeError: null, activeAsked: 0, activeAt: 0};
+const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
+const H = {error: null, timer: 0, active: null, activeDoc: null, activeError: null, panel: null};
 
 function load(refresh) {
   loadHome(refresh === true);
   loadActive();
 }
-async function loadHome(refresh = false) {
-  const turn = ++H.asked, railTurn = asking();
-  const home = await call(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined);
-  if (turn < H.drawn) return;
-  H.drawn = turn;
+/* When a newer poll was answered before the first load, Home draws from that. */
+async function loadHome(refresh = false, limit = undefined) {
+  const said = await loading("home", read(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined, limit));
+  const home = said ?? (S.home ? null : homeDoc());
+  if (!home) return;
   H.error = home.error ?? null;
   if (!home.error) {
     S.home = home;
-    heard(home, railTurn);
+    heard(home);
     watch(home.sync);
     clearTimeout(H.timer);
     if (home.doctor_running) H.timer = setTimeout(loadHome, DOCTOR_MS);
@@ -38,38 +39,32 @@ async function loadHome(refresh = false) {
   drawSoon();
 }
 /* What fails here leaves the rows drawn before, marked as not up to date. */
-async function loadActive() {
-  const turn = ++H.activeAsked;
-  H.activeAt = Date.now();
-  const said = await call("/api/active", {});
-  if (turn !== H.activeAsked) return;
+async function loadActive(limit = undefined) {
+  const said = await loading("active", read("/api/active", {}, limit));
+  if (!said) return;
   H.activeError = said.error ?? null;
   if (!said.error) {
-    H.active = said.threads ?? [];
-    H.active.filter(row => row.ridge).forEach(row => seen(row.thread, compactions(row)));
+    [H.active, H.activeDoc] = [said.threads ?? [], said];
+    H.active.forEach(row => seen(row.thread, row.compactions));
   }
   drawSoon();
 }
-/* The rail's poll brings a newer `/api/home`; the threads are asked again
-   with it. A poll records no visit, so Home draws first from its own load,
-   and when that load failed, a poll the server answered asks it again. */
+/* What changes comes with the rail's poll. That records no visit, so Home
+   draws first from its own load, and asks for that again when it failed. */
+const follows = () => [
+  {name: "home", held: () => S.home, load: limit => S.home ? poll(false, limit) : loadHome(false, limit), lost() {}},
+  {name: "active", held: () => H.activeDoc, load: loadActive, lost() {}},
+];
 addEventListener("home-changed", () => {
-  if (S.route.name !== "home" || !homeDoc()) return;
-  if (!S.home) {
-    if (H.error) loadHome();
-    return;
-  }
-  S.home = homeDoc();
-  if (Date.now() - H.activeAt > ACTIVE_AGAIN_MS) loadActive();
+  if (S.route.name !== "home" || !S.home) return;
+  [S.home, H.error] = [homeDoc(), homeFailed()];
   drawSoon();
 });
 
 /* --- Working now --- */
 
-/* `ridge.marks` names every compaction, and the ridge is given with the fullest thread. */
-const compactions = row => (row.ridge?.marks ?? []).filter(mark => mark.kind === "compaction").length;
 const letterOf = project => String(project?.letter ?? project?.name ?? "").slice(0, 1).toUpperCase();
-const STATES = {working: ["ok", () => "Working"], waiting: ["accent", () => "Waiting on your answer"]};
+const STATES = {working: ["ok", () => "Working"], waiting: ["accent", () => "Waiting on your answer"], gone: ["quiet", () => "Not running any more"]};
 function stateLine(row) {
   const [dot, words] = STATES[row.state] ?? ["quiet", () => row.since ? `Idle since ${time(row.since)}` : "Idle"];
   return h("p", {class: "state mono muted"}, h("span", {class: `dot ${dot}`, "aria-hidden": "true"}), words());
@@ -79,14 +74,27 @@ function compactsLine(row) {
   const turns = row.turns_left?.turns;
   return `Compacts by itself at ${size(row.compacts_at)}${turns ? `, in about ${plural(turns, "turn")}` : ""}.`;
 }
-/* The fullest thread, on the view's one panel. When it waits on an answer
-   the panel shows the question and its button, and Waiting on you leaves
-   it out. */
+/* The panel shows the fullest thread. What a person types there and the
+   button they stand on are for the thread they see, so it keeps that one
+   while its text isn't sent or the focus is in it, also when the thread is
+   off the list: then as it was last. */
+function onPanel() {
+  const rows = H.active ?? [], had = H.panel;
+  H.panel = had && (isWritten(had.thread) || isOnPanel()) ? rows.find(row => row.thread === had.thread) ?? {...had, state: "gone"} : rows[0] ?? null;
+  return H.panel;
+}
+const isOnPanel = () => !!document.activeElement?.closest("#working .feature");
+const isFullest = row => row.thread === H.active?.[0]?.thread;
+document.addEventListener("focusout", () => setTimeout(() => { if (S.route.name === "home" && H.panel && !isFullest(H.panel) && !isOnPanel()) drawSoon(); }));
+
+/* The view's one panel. When its thread waits on an answer it shows the
+   question and its button, and Waiting on you leaves it out. */
 function feature(row, question) {
   const where = [row.project?.name, row.machine].filter(Boolean).join(" \u00b7 "), letter = letterOf(row.project);
   const of = row.tokens == null ? null : row.compacts_at ? `${size(row.tokens)} of ${size(row.compacts_at)}` : `${size(row.tokens)} tokens`;
   const reserve = row.reserve > 0 ? row.reserve : 0;
-  return h("article", {class: "feature thread-card on-panel", "aria-label": `The fullest thread: ${row.title || "Untitled"}`},
+  const name = row.title || "Untitled";
+  return h("article", {class: "feature thread-card on-panel", "aria-label": isFullest(row) ? `The fullest thread: ${name}` : name},
     h("div", {class: "top"},
       h("div", {class: "lead"},
         where ? h("p", {class: "where mono muted"}, letter ? [h("i", {class: "tile", "aria-hidden": "true"}, letter), " "] : null, where) : null,
@@ -100,20 +108,20 @@ function feature(row, question) {
     question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: t3Link(question.link) ?? row.link}, true))
       : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), openInT3({thread: row.thread, link: row.link}, true)) : null,
     h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
-      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: compactions(row)}, row.frees?.tokens ?? null),
+      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: row.compactions}, row.frees?.tokens ?? null),
         h("a", {class: "button", href: address("thread", row.thread), "data-k": `open ${row.thread}`}, "Open thread"))));
 }
 function nothingRunning(hours) {
   return `Nothing is running. Threads show here while they work${hours > 0 ? ` and for ${plural(hours, "hour")} after` : ""}.`;
 }
-function working(home) {
-  const rows = H.active, loading = !rows && !H.activeError;
-  const fullest = rows?.[0], question = fullest?.state === "waiting" ? questionOf(home, fullest.thread) : null;
+function working(home, panel) {
+  const rows = H.active, loading = !rows && !H.activeError, others = (rows ?? []).filter(row => row.thread !== panel?.thread);
+  const question = panel?.state === "waiting" ? questionOf(home, panel.thread) : null;
   const trouble = H.activeError ? bad(rows ? `Not up to date: ${H.activeError}.` : `Threads couldn't be read: ${H.activeError}.`) : null;
   return h("section", {id: "working", class: "working", "aria-labelledby": "working-title", "aria-busy": loading ? "true" : null},
     h("div", {class: "head"}, h("h2", {id: "working-title", class: "section-label"}, "Working now"), h("span", {class: "mono muted"}, "Fullest first")),
-    trouble, loading ? skeletonPanel() : fullest ? [feature(fullest, question),
-      rows.length > 1 ? h("div", {class: "cards"}, rows.slice(1).map(row => threadCard(row))) : null]
+    trouble, loading ? skeletonPanel() : panel ? [feature(panel, question),
+      others.length ? h("div", {class: "cards"}, others.map(row => threadCard(row))) : null]
       : rows ? h("p", {class: "muted"}, nothingRunning(home?.settings?.idle_hours ?? 2)) : null);
 }
 const questionOf = (home, thread) => (home?.waiting?.items ?? []).find(item => item.kind === "question" && item.thread === thread) ?? null;
@@ -190,15 +198,15 @@ function band() {
 }
 
 function view() {
-  const home = S.home, fullest = H.active?.[0];
-  const skip = fullest?.state === "waiting" ? fullest.thread : null;
-  const panelFilled = !!skip && !!(t3Link(questionOf(home, skip)?.link) || t3Link(fullest.link));
+  const home = S.home, panel = onPanel();
+  const skip = panel?.state === "waiting" ? panel.thread : null;
+  const panelFilled = !!skip && !!(t3Link(questionOf(home, skip)?.link) || t3Link(panel.link));
   const loading = !home && !H.error || !H.active && !H.activeError;
   return [loading ? h("p", {class: "unseen", role: "status"}, "Loading") : null,
-    h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip, !panelFilled), today(home))), foot(home)];
+    h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home, panel), waitingPart(home, H.error, skip, !panelFilled), today(home))), foot(home)];
 }
 export default {
-  load, view, band, enter: () => load(),
-  ready: () => (H.drawn > 0 || !!H.error) && !!(H.active || H.activeError),
+  load, follows, view, band, enter: () => load(),
+  ready: () => !!(S.home || H.error) && !!(H.active || H.activeError),
   title: () => "",
 };

@@ -122,7 +122,7 @@ TEXT_OF = {
     ("index.html", "q"): "in the address",
     ("index.html", "capture-text"): "waited for until it is sent",
     ("dom.js", "`${name} ${edit.key}`"): "an open edit",
-    ("compact.js", '"compact text"'): "an open edit",
+    ("compact.js", "`compact text ${thread.thread}`"): "an open edit",
     ("search.js", '"only project"'): "in the address",
     ("memories.js", '"filter"'): "waited for while it is typed, then given up with the page",
     ("settings.js", "key"): "saved when the field is left",

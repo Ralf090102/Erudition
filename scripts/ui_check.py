@@ -23,6 +23,7 @@ import json
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -31,7 +32,7 @@ import time
 import traceback
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import ModuleType
 
@@ -41,7 +42,7 @@ sys.path[:0] = [str(REPO), str(REPO / "tests")]
 import page_world  # noqa: E402
 import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
-from playwright.sync_api import Browser, Locator, Page, Route, sync_playwright  # noqa: E402
+from playwright.sync_api import Browser, Locator, Page, Request, Route, sync_playwright  # noqa: E402
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 
 from erudition import logline, pending, themes, threadpage, ui, verdicts  # noqa: E402
@@ -57,14 +58,28 @@ import erudition
 from erudition import ui
 erudition.__version__ = os.environ.get("UI_CHECK_VERSION") or erudition.__version__
 first = int(os.environ["UI_CHECK_PORTS"])
-ui.PORTS = range(first, first + 100)
+ui.PORTS = range(first, first + 99)
 sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(split_after=float(os.environ["UI_CHECK_SPLIT_AFTER"])), (sys.executable, "-c", "print('{}')")))
 """
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
-PORTS = 23_000 + os.getpid() % 80 * 100
-"""The first of this run's hundred ports. No run beside it, and no real vault's
-page, takes one that a stopped server is to come back on."""
+
+
+def own_ports() -> tuple[socket.socket, int]:
+    """A hundred ports of this run's own: the first one stays bound for as long
+    as it runs, so no run beside it and no real vault's page takes a port that
+    a stopped server is to come back on. Returns that socket and the next port."""
+    for n in range(80):
+        first, held = 23_000 + (os.getpid() + n) % 80 * 100, socket.socket()
+        try:
+            held.bind(("127.0.0.1", first))
+            return held, first + 1
+        except OSError:
+            held.close()
+    raise SystemExit("80 other runs have every port")
+
+
+HELD, PORTS = own_ports()
 
 
 class Env:
@@ -424,8 +439,35 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
 
 
 def come_back(page: Page) -> None:
-    """What a browser sends when a hidden tab is shown again."""
-    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    """What a browser sends when a hidden tab is shown again. A tab that
+    reloads at that moment has already asked by itself."""
+    try:
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    except PlaywrightError as error:
+        if "because of a navigation" not in str(error):
+            raise
+
+
+def close_tab(page: Page) -> float:
+    """Closes a tab once it answers at once, and says how many seconds that
+    took. Chrome gives a closing tab half a second to say goodbye and then
+    ends it unheard, so one that a busy machine holds up says none."""
+    def answers() -> bool:
+        asked = time.monotonic()
+        page.evaluate("0")
+        return time.monotonic() - asked < 0.1
+
+    until(answers)
+    began = time.monotonic()
+    page.close()
+    return time.monotonic() - began
+
+
+def ends_with(s: Site, page: Page) -> None:
+    """The server ends by itself after `page`, its last tab, was closed."""
+    took = close_tab(page)
+    ended = s.ended(15)
+    assert ended and s.process.returncode == 0, f"ended: {ended}, {s.process.returncode}; closing the tab took {took:.2f} s, and from 0.5 s on it says no goodbye"
 
 
 def soon(page: Page, holds: Callable[[], bool]) -> None:
@@ -534,12 +576,22 @@ def agent(site: Site, size: int, rel: str = BAKERY, log: page_world.Transcript |
 
 
 def drawn_after(page: Page, happens: Callable[[], object]) -> None:
-    """`happens`, and the page has asked for the thread again since."""
+    """`happens`, and the page has loaded what it changed."""
     happens()
-    for _ in range(2):
-        with page.expect_response("**/api/thread", timeout=12_000):
-            pass
+    up_to_date(page)
     page.wait_for_timeout(150)
+
+
+def up_to_date(page: Page) -> None:
+    """The page has every document as it is now: a question sent from here
+    on is answered with the tags it named. The first answer may be to one
+    that was on its way."""
+    for n in range(20):
+        with page.expect_response("**/api/changes", timeout=12_000) as answered:
+            page.clock.fast_forward(1_000)
+        if n and answered.value.json()["tags"] == answered.value.request.post_data_json["have"]:
+            return
+    raise AssertionError("the page never caught up")
 
 
 ANSWERS_HANDLED = """() => {
@@ -758,9 +810,93 @@ def red_uses(page: Page, allowed: dict[str, str] | None = None) -> list[dict]:
     }""", [list(RED_ROLES), allowed or {}])
 
 
+LOADS = {"home": "/api/home?poll=1", "active": "/api/active", "thread": "/api/thread", "settings": "/api/context-settings", "project": "/api/project"}
+polls: dict[Page, Callable[[], None]] = {}
+
+
 def poll(page: Page) -> None:
-    """The rail's next look at `/api/home`, without waiting for it."""
-    page.clock.fast_forward(31_000)
+    """The page loads all it follows again, as when each had changed, without
+    waiting for it: its questions are answered with tags of no document. The
+    page pays no heed to an answer that crosses a load of its own, so it is
+    told until each document was asked for, four times at most."""
+    polls.pop(page, lambda: None)()
+    tag_of_none, told, asked, times = f"changed {time.monotonic_ns()}", set[str](), set[str](), []
+
+    def heard(request: Request) -> None:
+        asked.update(kind for kind in told if LOADS[kind] in request.url)
+
+    def stop() -> None:
+        page.unroute("**/api/changes", other)
+        page.remove_listener("request", heard)
+
+    def other(route: Route) -> None:
+        try:
+            if len(times) == 4 or told and asked >= told:
+                polls.pop(page, stop)()
+                return route.fallback()
+            got = route.fetch()
+            tags = got.json()["tags"]
+            told.update(topic.partition(":")[0] for topic, tag in tags.items() if tag)
+            times.append(1)
+            route.fulfill(response=got, json={"tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
+        except PlaywrightError as error:
+            if "disposed" not in str(error) and not page.is_closed():
+                raise
+
+    polls[page] = stop
+    page.on("request", heard)
+    page.route("**/api/changes", other)
+    page.clock.fast_forward(2_000)
+
+
+@contextmanager
+def maybe_given_up() -> Iterator[None]:
+    """For answering a load that was held: the page waits for one it starts
+    by itself no longer than a few seconds, and then it is gone."""
+    try:
+        yield
+    except PlaywrightError as error:
+        if "already handled" not in str(error):
+            raise
+
+
+# --- a page that is left open (v21/25) ------------------------------------------
+
+WITHIN = 2_000
+"""What changed is on an open page this many ms later."""
+QUESTIONS = {"/api/changes", "/api/hello"}
+"""What a tab sends to ask whether anything changed: the question, and the
+proof the server gives before it gets the key."""
+
+
+def requests_of(page: Page) -> list[tuple[float, str]]:
+    """Every request `page` sends from now on: when, and its path with the query."""
+    sent: list[tuple[float, str]] = []
+    page.on("request", lambda request: sent.append((time.monotonic(), "/" + request.url.split("/", 3)[3])))
+    return sent
+
+
+def set_seen(page: Page, seen: bool) -> None:
+    """Hides or shows the tab. Headless Chromium never hides one: the check
+    sets what the page reads and sends the browser's event."""
+    page.evaluate("""seen => { for (const [name, value] of [['visibilityState', seen ? 'visible' : 'hidden'], ['hidden', !seen]])
+        Object.defineProperty(document, name, {value, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); }""", seen)
+
+
+def log_line(site: Site, words: str) -> None:
+    """Another program adds a line to today's Log."""
+    note = site.vault / MARCH_10
+    text = note.read_text(encoding="utf-8").replace("\n## Log (pending)", f"- [[Bakery]] {words} (manual)\n\n## Log (pending)", 1)
+    fresh = note.with_suffix(".new")
+    fresh.write_text(text, encoding="utf-8", newline="\n")
+    fresh.replace(note)
+
+
+def all_the_while(page: Page, seconds: int, change: Callable[[int], object]) -> None:
+    """`change`, once a second."""
+    for n in range(seconds):
+        change(n)
+        page.wait_for_timeout(1_000)
 
 
 # --- running ------------------------------------------------------------------
@@ -802,6 +938,18 @@ def all_checks() -> list[tuple[str, Callable[..., None]]]:
     return found
 
 
+@contextmanager
+def pictured(browser: Browser, path: Path) -> Iterator[None]:
+    """Every page as it is when a check fails."""
+    try:
+        yield
+    except Exception:
+        for n, page in enumerate(page for context in browser.contexts for page in context.pages):
+            with suppress(PlaywrightError):
+                page.screenshot(path=f"{path}-{n}.png", full_page=True)
+        raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "erudition-ui-shots")
@@ -815,11 +963,8 @@ def main() -> int:
         for name, check in checks:
             started = time.monotonic()
             try:
-                with world(browser) as site:
-                    if "shots" in check.__annotations__:
-                        check(site, args.shots)
-                    else:
-                        check(site)
+                with world(browser) as site, pictured(browser, args.shots / f"failed-{name}"):
+                    check(*[site, args.shots][: 1 + ("shots" in check.__annotations__)])
                 print(f"ok   {name.replace('_', ' ')} ({time.monotonic() - started:.0f} s)", flush=True)
             except Exception:  # noqa: BLE001
                 red += 1

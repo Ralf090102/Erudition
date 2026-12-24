@@ -341,14 +341,18 @@ function allUnused(context, servers, live) {
   const settings = live?.settings;
   if (!settings || !live.offAll) return null;
   /* While it works the button stays, so the focus stays on it. */
-  if (live.turningOff) return h("p", {class: "unused-all"}, h("button", {type: "button", "aria-disabled": "true", "data-k": "turn off unused"},
+  if (live.turningOff) return h("p", {class: "unused-all"}, h("button", {type: "button", "aria-disabled": "true", "data-k": unusedKey([])},
     "Turning off the unused\u2026"));
   const off = servers.filter(node => node.unused && node.setting && !fixed(settings, "server", node.setting.key)
     && settingOf(settings, live.moving, "server", node.setting.key) !== "off");
   if (!off.length) return null;
   const words = off.length === 1 ? `Turn off the unused one \u00b7 frees ${tokens(sum(off))}` : `Turn off the ${off.length} unused \u00b7 frees ${tokens(sum(off))}`;
-  return h("p", {class: "unused-all"}, h("button", {type: "button", "data-k": "turn off unused", onclick: () => live.offAll(off.map(node => node.setting.key))}, words));
+  const keys = off.map(node => node.setting.key);
+  return h("p", {class: "unused-all"}, h("button", {type: "button", "data-k": unusedKey(keys), onclick: () => live.offAll(keys)}, words));
 }
+/* Another set of servers is another control: the same words can stand for
+   both, and a press meant for one turns nothing of the other off. */
+export const unusedKey = keys => ["turn off unused", ...[...keys].sort()].join(" ");
 const STATE_WORDS = {off: "off", "name-only": "name only"};
 function changedHere(live) {
   const settings = live?.settings;
