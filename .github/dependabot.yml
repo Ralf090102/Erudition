@@ -1,0 +1,40 @@
+version: 2
+
+# Small updates come together, in the groups below. A daily run merges those of `uv` that pass its check
+# (.github/workflows/dependencies.yml); a major update comes alone and waits for a person, and so does every
+# update of an action.
+# `cooldown` counts from a version's release. platform: it doesn't hold back security updates; the check does.
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    # uv.lock alone. The ranges in pyproject.toml are for whoever installs the package.
+    versioning-strategy: lockfile-only
+    # platform: a package goes into the first group that matches it.
+    groups:
+      # The packages of the dev group whose releases name no publisher on PyPI, so that
+      # https://pypi.org/integrity/<name>/<version>/<file>/provenance answers 404. Each of their updates waits
+      # for a person, so they come apart from those that can merge. A package leaves this list once its
+      # releases name a publisher.
+      no-publisher:
+        patterns: [ruff, mypy, hypothesis, pytest-split, pytest-timeout]
+        update-types: [minor, patch]
+      small:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      small:
+        patterns: ["*"]
+        update-types: [minor, patch]
