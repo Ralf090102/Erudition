@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
-from ui_checks.shell import ANSWER_503, add_line, expected_trouble
+from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
 
 import erudition
+from erudition.access import load_lock
 
 
 def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None:
@@ -789,3 +790,529 @@ def check_signing_out_takes_no_approval_it_cant_send(site: Callable[..., Site]) 
     toast(page, "Approved.").wait_for()
     assert draft(s, "Labelled").count() == 0
     expected_trouble(s, "503")
+
+
+# --- who may do what (v21/20) -----------------------------------------------------
+
+OTHER_ZONES = '\n[zones."shared/recipes"]\nnotes = ["01-Projects/Garden"]\n\n[zones."shared/tools"]\nnotes = ["01-Projects/Tools"]\n'
+WAITING_GRANT = ', { zone = "shared/recipes", allow = ["read"] }'
+BOTH_OPENED = {"professional/acme": ("read", "write", "log"), "shared/recipes": ("read", "write")}
+PLAN_REDS = {".counted p.accent, .counted li, .access-part > p.accent": "what a plan opens, and what it found (v21/20)"}
+NOT_KNOWN = "No answer came, so it isn't known whether this was done."
+
+
+def manifest_of(vault: Path) -> Path:
+    return vault / ui_world.DEFAULT_MANIFEST_PATH
+
+
+def approve_all(vault: Path) -> None:
+    ui_world.write_lock(vault, load_manifest(vault).access)
+
+
+def granting(vault: Path) -> None:
+    """Nothing waits. acme has its own zone and nobody the other two; the
+    garden's note links to a note of the one and to one in no zone, which
+    holds a mail address."""
+    text = manifest_of(vault).read_text(encoding="utf-8")
+    ui_world.write(vault, "System/machines.toml", text.replace(WAITING_GRANT, "").replace(ui_world.RECIPES, OTHER_ZONES))
+    garden = vault / "01-Projects/Garden/Garden.md"
+    ui_world.write(vault, "01-Projects/Garden/Garden.md", garden.read_text(encoding="utf-8") + "\nSee [[Compost plan]] and [[Tools]].\n")
+    ui_world.write(vault, "01-Projects/Garden/Beds.md", "# Beds\n\nAsk someone@example.com about the wood.\n")
+    ui_world.write(vault, "Ideas/Compost plan.md", "# Compost plan\n\nWritten with someone@example.com.\n")
+    ui_world.write(vault, "01-Projects/Tools/Tools.md", ui_world.project("active", "", "- [ ] Sharpen the spade\n"))
+    approve_all(vault)
+    if (vault / ".git").is_dir():
+        page_world.git(vault, "add", "-A")
+        page_world.git(vault, "commit", "-qm", "more notes")
+        page_world.git(vault, "push", "-q")
+
+
+def access_files(s: Site) -> tuple[bytes, bytes]:
+    return manifest_of(s.vault).read_bytes(), (s.vault / ui_world.LOCK_PATH).read_bytes()
+
+
+def has_now(s: Site, account: str = "acme") -> dict[str, tuple[str, ...]]:
+    """What the manifest grants `account`, once that is what was approved."""
+    table = load_manifest(s.vault).access
+    assert table is not None and load_lock(s.vault) == table, "the manifest and what is approved differ"
+    return {grant.zone: grant.allow for grant in table.accounts[account].grants}
+
+
+def access_tab(s: Site, page: Page | None = None) -> Page:
+    page = page or s.page
+    go(page, "#/settings/access")
+    page.get_by_role("heading", name="Other accounts").wait_for()
+    return page
+
+
+def box(page: Page, zone: str, action: str, account: str = "acme") -> Locator:
+    return page.get_by_role("checkbox", name=f"{account}: {action} {zone}", exact=True)
+
+
+def access_part(page: Page, name: str) -> Locator:
+    return page.locator(".access-part", has=page.get_by_role("heading", name=name, exact=True))
+
+
+def look_at_it(page: Page) -> str:
+    """The plan's words, once "See what changes" brought it."""
+    page.get_by_role("button", name="See what changes").click()
+    access_part(page, "What changes").wait_for()
+    return squeeze(access_part(page, "What changes").inner_text())
+
+
+def apply_it(page: Page) -> str:
+    page.get_by_role("button", name="Apply", exact=True).click()
+    access_part(page, "Applied").wait_for()
+    return squeeze(access_part(page, "Applied").inner_text())
+
+
+def in_order(text: str, *words: str) -> None:
+    at = [text.find(word) for word in words]
+    assert -1 not in at and at == sorted(at), (dict(zip(words, at, strict=True)), text)
+
+
+def seen_at_every_width(page: Page, shots: Path, name: str) -> None:
+    """The tab night and day at three widths: it fits, axe finds nothing
+    serious, and nothing is red but what DIRECTION.md and a plan may mark."""
+    for scheme in ("dark", "light"):
+        page.emulate_media(color_scheme=scheme)
+        for width in (1280, 768, 400):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            fits(page, f"{name} {scheme}")
+            page.screenshot(path=shots / f"access-{name}-{scheme}-{width}.png", full_page=True)
+        no_findings(page)
+        stray = [use for use in red_uses(page, {**RED_ALLOWED, **PLAN_REDS}) if not use["allowed"]]
+        assert not stray, (name, scheme, stray)
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+
+def check_access_is_granted_from_the_page(site: Callable[..., Site], shots: Path) -> None:
+    """Two ticks, the plan in words with what was found first, one linked
+    file ticked, Apply: the manifest and the approval hold just that, and
+    acme's open tab reads the note."""
+    s = site(granting, page_world)
+    page, before = access_tab(s), access_files(s)
+    theirs = s.beside("thread-bakery", "acme", at="#/note/01-Projects/Garden/Garden.md")
+    not_found(s)
+    assert "The oven" not in theirs.locator("body").inner_text() and "Check the two beds" not in theirs.locator("body").inner_text()
+    assert box(page, "professional/acme", "read").is_checked() and not box(page, "shared/recipes", "read").is_checked()
+    assert page.get_by_role("button", name="See what changes").count() == 0, "nothing is ticked and nothing waits"
+    seen_at_every_width(page, shots, "table")
+    box(page, "shared/recipes", "read").check()
+    box(page, "shared/recipes", "write").check()
+    assert page.get_by_text("Changed here, not applied yet").count() == 1
+    seen_at_every_width(page, shots, "ticked")
+
+    text = look_at_it(page)
+    in_order(text, "Your change", "acme gets access to shared/recipes: read, write", "Look at", "someone@example.com", "acme can read",
+             "acme can change", "Linked from what becomes readable, and closed", "Let acme read all of shared/tools",
+             "Add Ideas/Compost plan.md to shared/recipes", "Apply")
+    assert "This waited" not in text
+    offers = access_part(page, "What changes").get_by_role("checkbox")
+    assert offers.count() == 2 and not any(one.is_checked() for one in offers.all())
+    assert focused(page) == "access plan", focused(page)
+    seen_at_every_width(page, shots, "plan")
+    assert access_files(s) == before, "a look wrote something"
+
+    offers.nth(1).check()
+    said = apply_it(page)
+    assert "The new access is in force." in said and focused(page) == "access done", (said, focused(page))
+    assert has_now(s) == BOTH_OPENED
+    zone = load_manifest(s.vault).access.zones  # type: ignore[union-attr]
+    assert zone["shared/recipes"].notes == ("01-Projects/Garden", "Ideas/Compost plan.md") and zone["shared/tools"].notes == ("01-Projects/Tools",)
+    soon(page, lambda: box(page, "shared/recipes", "write").is_checked())
+    assert page.get_by_text("Changed here, not applied yet").count() == 0
+    seen_at_every_width(page, shots, "applied")
+    theirs.reload()
+    theirs.get_by_text("Check the two beds").first.wait_for()
+
+
+def check_what_waits_is_seen_before_it_is_approved(site: Callable[..., Site], shots: Path) -> None:
+    """A change somebody made to the manifest waits. It leads from Home to
+    the tab, is listed before anything is ticked and first in every plan;
+    "Not now" approves nothing, Apply takes both."""
+    s = site(granting_and_waiting, page_world)
+    page, before = s.page, access_files(s)
+    item = page.locator("#needs li", has_text="An access change waits for your approval")
+    assert "New zone" not in item.inner_text() and "acme gets access to shared/recipes: read" in item.inner_text(), item.inner_text()
+    assert item.get_by_role("button", name="Copy command").count() == 0
+    item.get_by_role("link", name="Look at it").click()
+    page.wait_for_url("**/#/settings/access")
+    access_part(page, "Waiting for your approval").wait_for()
+    assert "acme gets access to shared/recipes: read" in access_part(page, "Waiting for your approval").inner_text()
+    assert "Waits for your approval. In force now: nothing" in squeeze(page.locator(".access-of tbody tr", has_text="shared/recipes").inner_text())
+    seen_at_every_width(page, shots, "waiting")
+
+    box(page, "shared/tools", "read").check()
+    text = look_at_it(page)
+    in_order(text, "This waited for your approval already", "acme gets access to shared/recipes: read", "And this is your change",
+             "acme gets access to shared/tools: read", "acme can read", "Add Ideas/Compost plan.md to shared/recipes", "Apply")
+    seen_at_every_width(page, shots, "waiting-plan")
+    page.get_by_role("button", name="Not now").click()
+    assert access_part(page, "What changes").count() == 0 and focused(page) == "access look", focused(page)
+    assert access_files(s) == before, "Not now wrote something"
+
+    page.get_by_role("button", name="Undo the ticks").click()
+    assert not box(page, "shared/tools", "read").is_checked()
+    text = look_at_it(page)
+    assert "shared/tools: read" not in text and "Your change" not in text, text
+    apply_it(page)
+    assert has_now(s) == {"professional/acme": ("read", "write", "log"), "shared/recipes": ("read",)}
+    soon(page, lambda: access_part(page, "Waiting for your approval").count() == 0)
+    go(page, "#/")
+    soon(page, lambda: page.locator("#needs li", has_text="An access change").count() == 0)
+
+
+def granting_and_waiting(vault: Path) -> None:
+    granting(vault)
+    ui_world.write(vault, "System/machines.toml", manifest_of(vault).read_text(encoding="utf-8").replace(
+        'allow = ["read", "write", "log"] }]', f'allow = ["read", "write", "log"] }}{WAITING_GRANT}]'))
+
+
+def check_a_tick_takes_the_place_of_what_waited(site: Callable[..., Site]) -> None:
+    """What a tick replaces is named, not shown as approved."""
+    s = site(granting_and_waiting)
+    page = access_tab(s)
+    box(page, "shared/recipes", "read").uncheck()
+    text = look_at_it(page)
+    in_order(text, "This waited too, and your change takes its place", "acme gets access to shared/recipes: read")
+    assert "This waited for your approval already" not in text, text
+    page.get_by_role("button", name="Apply", exact=True).click()
+    access_part(page, "Applied").get_by_text("What waited is taken back. Access stays as it was approved.").wait_for()
+    assert has_now(s) == {"professional/acme": ("read", "write", "log")}
+
+
+def check_access_is_taken_away_from_the_page(site: Callable[..., Site], shots: Path) -> None:
+    """The same steps the other way: what closes is named, and acme's open
+    tab is out at its next request for the note it had."""
+    s = site(granting, page_world)
+    page = access_tab(s)
+    theirs = s.beside("thread-bakery", "acme", at=f"#/note/{BAKERY_NOTE}")
+    theirs.get_by_text("Holiday menu page").first.wait_for()
+    for action in ("read", "write", "log"):
+        box(page, "professional/acme", action).uncheck()
+    text = look_at_it(page)
+    in_order(text, "Your change", "acme loses its access to professional/acme: read, write, add Log lines", "acme can no longer read",
+             "It opens nothing that is closed now.", "Apply")
+    assert access_part(page, "What changes").get_by_role("checkbox").count() == 0
+    seen_at_every_width(page, shots, "revoke")
+    apply_it(page)
+    assert has_now(s) == {}
+    theirs.reload()
+    theirs.wait_for_selector("#app[aria-busy=false]")
+    assert "Holiday menu page" not in theirs.locator("body").inner_text()
+    expected_trouble(s, "404", "403")
+
+
+BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"
+
+
+def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], shots: Path) -> None:
+    """Somebody edits the manifest while a plan is open: Apply is refused and
+    writes nothing, and a page that hears of it first takes the plan away.
+    The ticks stay."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    text = manifest_of(s.vault).read_text(encoding="utf-8")
+    ui_world.write(s.vault, "System/machines.toml", text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'))
+    before = access_files(s)
+    page.get_by_role("button", name="Apply", exact=True).click()
+    page.get_by_text("Access changed since you looked. Look again.").wait_for()
+    expected_trouble(s, "409")
+    assert access_files(s) == before and access_part(page, "What changes").count() == 0
+    assert box(page, "shared/tools", "read").is_checked()
+    access_part(page, "Waiting for your approval").wait_for()
+    seen_at_every_width(page, shots, "changed-meanwhile")
+
+    in_order(look_at_it(page), "This waited for your approval already", "shared/recipes", "And this is your change", "shared/tools")
+    ui_world.write(s.vault, "System/machines.toml", text)
+    poll(page)
+    page.get_by_text("Access changed since you looked. Look again.").wait_for()
+    assert access_part(page, "What changes").count() == 0 and box(page, "shared/tools", "read").is_checked()
+
+
+def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:
+    """The server keeps one plan for a login: another look, asked behind the
+    page's back, ends the first as ten minutes do."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    before = access_files(s)
+    status = page.evaluate("""fetch('/api/access/plan', {method: 'POST', body: '{"grants": []}',
+        headers: {'X-Erudition-Key': sessionStorage.getItem('key'), 'Content-Type': 'application/json'}}).then(answer => answer.status)""")
+    assert status == 200, status
+    page.get_by_role("button", name="Apply", exact=True).click()
+    page.get_by_text("This was applied already, or you looked at it more than 10 minutes ago. Look again.").wait_for()
+    assert access_files(s) == before
+    expected_trouble(s, "409")
+
+
+def check_a_busy_button_takes_no_second_press(site: Callable[..., Site]) -> None:
+    """Looking and applying say so, are asked once, and hold the boxes that
+    are being applied. A tick made while a look is on its way ends it."""
+    s = site(granting)
+    page, held = access_tab(s), []
+    box(page, "shared/tools", "read").check()
+    page.route("**/api/access/plan", held.append)
+    page.get_by_role("button", name="See what changes").click()
+    busy = page.get_by_role("button", name="Looking…")
+    busy.click()
+    busy.press("Enter")
+    page.wait_for_timeout(200)
+    assert len(held) == 1, len(held)
+    box(page, "shared/tools", "log").check()
+    held[0].continue_()
+    page.get_by_role("button", name="See what changes").wait_for()
+    page.wait_for_timeout(200)
+    assert access_part(page, "What changes").count() == 0, "a plan for other ticks is shown"
+    page.unroute("**/api/access/plan")
+    held.clear()
+    look_at_it(page)
+    page.route("**/api/access/apply", held.append)
+    page.get_by_role("button", name="Apply", exact=True).click()
+    busy = page.get_by_role("button", name="Applying…")
+    busy.click()
+    busy.press("Enter")
+    page.wait_for_timeout(200)
+    assert len(held) == 1 and box(page, "shared/tools", "read").is_disabled(), len(held)
+    assert page.get_by_role("button", name="Not now").count() == 0
+    held[0].continue_()
+    access_part(page, "Applied").wait_for()
+    assert has_now(s)["shared/tools"] == ("read", "log")
+
+
+def check_an_apply_without_an_answer_says_it_isnt_known(site: Callable[..., Site], shots: Path) -> None:
+    """The answer is lost after the server did it, and before. Either way the
+    page says it isn't known, and shows the table as it is now."""
+    s = site(granting)
+    page = access_tab(s)
+
+    def lost(route: Route) -> None:
+        route.fetch()
+        route.abort()
+
+    for handle, zone, is_done in ((lost, "shared/tools", True), (lambda route: route.abort(), "shared/recipes", False)):
+        box(page, zone, "read").check()
+        look_at_it(page)
+        page.route("**/api/access/apply", handle)
+        page.get_by_role("button", name="Apply", exact=True).click()
+        page.get_by_text(NOT_KNOWN).wait_for()
+        page.unroute("**/api/access/apply")
+        soon(page, lambda zone=zone, is_done=is_done: (page.get_by_text("Changed here, not applied yet").count() == 0) is is_done)
+        assert (zone in has_now(s)) is is_done and access_part(page, "Applied").count() == 0
+    seen_at_every_width(page, shots, "no-answer")
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_what_wasnt_done_is_said_first(site: Callable[..., Site], shots: Path) -> None:
+    """The failed line is made up here; tests/test_accesspage.py has the real one."""
+    s = site(granting)
+    page = access_tab(s)
+    answers(page, "/api/access/apply", lambda said: said["failed"].append("The rules for acme's Claude folder couldn't be written: it is open in another program."))
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    said = apply_it(page)
+    in_order(said, "couldn't be written: it is open in another program", "The new access is in force, but this part of it wasn't done.", "erudition access")
+    failed = access_part(page, "Applied").locator("p.bad").first
+    assert style(failed, "color") == page.evaluate("""() => { const probe = document.createElement('i'); probe.style.color = 'var(--error)';
+        document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; }""")
+    seen_at_every_width(page, shots, "failed-line")
+
+
+def one_account(vault: Path) -> None:
+    text = manifest_of(vault).read_text(encoding="utf-8")
+    ui_world.write(vault, "System/machines.toml", text[:text.index("[accounts.acme]")])
+    approve_all(vault)
+
+
+def thirty_zones(vault: Path) -> None:
+    more = "".join(f'\n[zones."shared/area-{n:02}"]\nlabel = "Area {n}"\nnotes = ["Areas/{n:02}", "Areas/{n:02}-more", "Areas/{n:02}-old", "Areas/{n:02}-new"]\n' for n in range(28))
+    granting(vault)
+    ui_world.write(vault, "System/machines.toml", manifest_of(vault).read_text(encoding="utf-8") + more)
+    for n in range(28):
+        ui_world.write(vault, f"Areas/{n:02}/Area {n}.md", f"# Area {n}\n")
+    for n in range(30):
+        ui_world.write(vault, f"Areas/27/A long name for note number {n} of this area.md", "# A note\n")
+    approve_all(vault)
+
+
+def check_a_vault_without_another_account_says_so(site: Callable[..., Site], shots: Path) -> None:
+    s = site(one_account)
+    page = access_tab(s)
+    text = squeeze(page.locator(".settings-tab").inner_text())
+    assert "There's no other account yet, so nobody else reads anything here." in text and page.get_by_role("checkbox").count() == 0, text
+    assert page.get_by_role("button", name="See what changes").count() == 0
+    seen_at_every_width(page, shots, "no-other-account")
+
+
+def check_a_vault_that_approved_nothing_yet(site: Callable[..., Site], shots: Path) -> None:
+    """Without a lock all there would be is listed and nothing is in force;
+    an unreadable one is approved anew the same way."""
+    for name, change in (("no-lock", lambda vault: (vault / ui_world.LOCK_PATH).unlink()), ("broken-lock", ui_world.break_lock)):
+        def before(vault: Path, change: Callable[[Path], object] = change) -> None:
+            granting(vault)
+            change(vault)
+
+        s = site(before)
+        page = access_tab(s)
+        waits = access_part(page, "Waiting for your approval")
+        waits.wait_for()
+        assert "so this lists all the access there would be." in waits.inner_text(), waits.inner_text()
+        assert box(page, "professional/acme", "read").is_checked()
+        assert "Waits for your approval. In force now: nothing" in squeeze(page.locator(".access-of tbody tr", has_text="professional/acme").inner_text())
+        seen_at_every_width(page, shots, name)
+        text = look_at_it(page)
+        in_order(text, "This waited for your approval already", "acme gets access to professional/acme", "acme can read")
+        apply_it(page)
+        assert has_now(s) == {"professional/acme": ("read", "write", "log")}
+
+
+def check_a_broken_manifest_gives_its_reason_and_no_boxes(site: Callable[..., Site], shots: Path) -> None:
+    s = site(granting)
+    page, text = access_tab(s), manifest_of(s.vault).read_text(encoding="utf-8")
+    ui_world.write(s.vault, "System/machines.toml", text + "\n[zones.\n")
+    poll(page)
+    page.get_by_text("Access can't be changed here until the vault's list of accounts", exact=False).wait_for()
+    shown = squeeze(page.locator(".settings-tab").inner_text())
+    assert "System/machines.toml" in shown and "line" in shown and page.get_by_role("checkbox").count() == 0, shown
+    seen_at_every_width(page, shots, "broken-manifest")
+    ui_world.write(s.vault, "System/machines.toml", text)
+    page.get_by_role("button", name="Try again").click()
+    box(page, "shared/tools", "read").wait_for()
+
+
+def check_many_zones_stay_readable(site: Callable[..., Site], shots: Path) -> None:
+    """Thirty zones: the account's own first, ten of them, the rest a click
+    away, and a ticked one stays in sight. A long list of notes is counted,
+    named in part, and opens to the rest."""
+    s = site(thirty_zones)
+    page = access_tab(s)
+    rows = page.locator(".access-of tbody tr")
+    assert rows.count() == 10 and "professional/acme" in rows.first.inner_text(), rows.count()
+    seen_at_every_width(page, shots, "thirty-zones")
+    page.get_by_role("button", name="Show all (31)").click()
+    assert rows.count() == 31, rows.count()
+    box(page, "shared/area-27", "read").check()
+    text = look_at_it(page)
+    assert "acme can read 31 more notes" in text and "Show all (31)" in text, text
+    gained = access_part(page, "What changes").locator(".counted", has_text="acme can read 31 more notes")
+    assert gained.locator("li").count() == 20
+    seen_at_every_width(page, shots, "thirty-zones-plan")
+    gained.get_by_role("button", name="Show all (31)").click()
+    assert gained.locator("li").count() == 31
+
+
+def check_a_plan_that_opens_nothing_says_so(site: Callable[..., Site], shots: Path) -> None:
+    """A zone whose folder isn't there yet: granted, and nothing opens."""
+    def empty(vault: Path) -> None:
+        granting(vault)
+        shutil.rmtree(vault / "01-Projects/Tools")
+
+    s = site(empty)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    text = look_at_it(page)
+    in_order(text, "acme gets access to shared/tools: read", "It opens nothing that is closed now.", "Apply")
+    seen_at_every_width(page, shots, "opens-nothing")
+
+
+def check_a_work_sessions_page_changes_no_access_until_taken_over(site: Callable[..., Site], shots: Path) -> None:
+    """The server a work session started tells the owner's tab how to take
+    over; once `erudition ui` ran in the owner's terminal the same tab has
+    the boxes, and acme's tab is still acme's."""
+    s = site(granting)
+    folder = str(Path(os.environ["HOME"]) / ".claude-acme")
+    s.kill()
+    s.env["CLAUDE_CONFIG_DIR"] = folder
+    s.start()
+    theirs, works = s.open(s.link), s.process
+    page = s.page
+    page.reload()
+    go(page, "#/settings/access")
+    page.get_by_text("Access can't be changed here: this page was started by a work session. Run erudition ui in your own terminal, and this page takes over.").wait_for()
+    assert page.get_by_role("checkbox").count() == 0 and "Reads Everything in the vault" in squeeze(page.locator(".settings-tab").inner_text())
+    seen_at_every_width(page, shots, "work-sessions-page")
+    del s.env["CLAUDE_CONFIG_DIR"]
+    s.start()
+    works.wait(15)
+    box(page, "shared/tools", "read").wait_for()
+    assert "Access is set in the vault's machine manifest and approved from the personal account." in tab_text(theirs, "access")
+    assert theirs.get_by_role("checkbox").count() == 0
+    without_a_server(s)
+
+
+def check_no_address_and_no_other_key_changes_access(site: Callable[..., Site]) -> None:
+    """Opening the tab by any address asks for nothing but the table; Enter
+    on a box does nothing. Then the whole of it by keyboard alone."""
+    s = site(granting)
+    page, before, asked = s.page, access_files(s), []
+    page.on("request", lambda request: asked.append(request.url) if "/api/access/" in request.url else None)
+    for at in ("#/settings/access", "#/settings/access/plan", "#/settings/access?apply=1", "#/settings/access/shared/tools/read"):
+        go(page, at)
+        page.wait_for_timeout(100)
+        assert not any(one.is_checked() for one in page.get_by_role("checkbox", name=re.compile("shared")).all()), at
+    access_tab(s)
+    box(page, "shared/tools", "read").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    assert not asked and not box(page, "shared/tools", "read").is_checked() and access_files(s) == before
+
+    page.keyboard.press("Space")
+    assert focused(page) == "tick acme shared/tools read" and box(page, "shared/tools", "read").is_checked()
+    page.keyboard.press("Enter")
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        if focused(page) == "access look":
+            break
+    page.keyboard.press("Enter")
+    access_part(page, "What changes").wait_for()
+    soon(page, lambda: focused(page) == "access plan")
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        if focused(page) == "access apply":
+            break
+    assert access_files(s) == before and len(asked) == 1
+    page.keyboard.press("Enter")
+    access_part(page, "Applied").wait_for()
+    soon(page, lambda: focused(page) == "access done")
+    assert has_now(s)["shared/tools"] == ("read",) and len(asked) == 2
+
+
+def check_ticks_hold_back_the_reload_for_another_version(site: Callable[..., Site]) -> None:
+    """What is ticked and not applied is an open edit: it stays while the
+    person looks elsewhere, and another version waits for it."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    go(page, "#/")
+    access_tab(s)
+    assert box(page, "shared/tools", "read").is_checked()
+    reloads = loads(page)
+    with another_version(s, page):
+        pass
+    page.wait_for_timeout(3_000)
+    assert not reloads and box(page, "shared/tools", "read").is_checked()
+    box(page, "shared/tools", "read").uncheck()
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    without_a_server(s)
+
+
+def check_a_tab_that_was_reloaded_shows_what_is_true(site: Callable[..., Site]) -> None:
+    """A plan doesn't outlive the page that asked for it. The browser asks
+    first, as with any open edit; this tab answers yes."""
+    s = site(granting)
+    page, before = s.context.new_page(), access_files(s)
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(s.new_link())
+    page.wait_for_selector("#app[aria-busy=false]")
+    access_tab(s, page)
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    page.reload()
+    page.get_by_role("heading", name="Other accounts").wait_for()
+    assert not box(page, "shared/tools", "read").is_checked() and access_part(page, "What changes").count() == 0
+    assert access_files(s) == before

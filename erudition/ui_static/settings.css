@@ -67,6 +67,24 @@
 .number input { width: 76px; text-align: right; }
 .set input[role="switch"] { width: 18px; height: 18px; margin: 0; }
 
+/* Account and access: a table of boxes per account, and under it the plan. */
+.access-part { display: grid; gap: 12px; justify-items: start; padding: 24px 0 0; margin-top: 8px; }
+.access-part > *, .access-of, .counted, .offer { min-width: 0; max-width: 100%; }
+.access-part > .acts { margin-top: 4px; }
+.access-part h4, .access-of h4 { font-size: 13px; font-weight: 600; margin: 0; }
+.access-part p, .access-part .bad, .access-part .muted { margin: 0; }
+.access-of { display: grid; gap: 6px; width: 100%; justify-items: start; padding-top: 8px; }
+.access-of th { font-weight: 400; }
+.access-of thead th { color: var(--text-muted); font-size: var(--typography-small-font-size); }
+.access-of tbody th > * { display: block; }
+.access-of :is(td, thead th + th) { width: 64px; min-width: 0; }
+.access-of .pick { min-width: 24px; min-height: 24px; align-items: center; }
+.counted { display: grid; gap: 4px; justify-items: start; }
+.counted li { overflow-wrap: anywhere; }
+.offers, .offer, .offer .about { display: grid; gap: 8px; justify-items: start; }
+.offers { gap: 12px; }
+.offer .about { padding-left: 24px; }
+
 @media (max-width: 899.98px) {
   .settings-tabs { margin: 0 calc(-1 * var(--spacing-page-narrow)); padding: 0 var(--spacing-page-narrow); gap: 22px; }
 }
@@ -74,6 +92,7 @@
   .set { grid-template-columns: minmax(0, 1fr); }
   .set .how { justify-content: flex-start; }
   .set .said { text-align: left; }
+  .access-of :is(td, thead th + th) { width: 48px; padding-right: 4px; }
 }
 
 /* The preview's cards: each sets the roles of its own ground (settings.js). */
