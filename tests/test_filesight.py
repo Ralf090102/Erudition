@@ -164,7 +164,10 @@ def test_a_file_that_is_a_link_is_no_other_by_its_short_name(world, acme, monkey
     shop = world / "code/Shop-Site"
     for name, target in {"hidden-by-a-long-name.md": world / "code/Garden/plan.md", "own-by-a-long-name.md": shop / "a.md"}.items():
         target.write_text("x", encoding="utf-8")
-        ui_world.link(shop / name, target)
+        try:
+            (shop / name).symlink_to(target)
+        except OSError:
+            pytest.skip("a link to a file needs a right on Windows: an administrator's, or developer mode")
     short = {name: short_name(shop / name) for name in ("hidden-by-a-long-name.md", "own-by-a-long-name.md")}
     if sys.platform != "win32":
         real, long = filesight.followed, {str(shop / one): str(shop / name) for name, one in short.items()}
