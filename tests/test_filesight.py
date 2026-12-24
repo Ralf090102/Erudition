@@ -157,6 +157,22 @@ def test_a_path_that_isnt_whole_here_is_told_to_no_account_and_never_followed(wo
     assert path not in asked
 
 
+@pytest.mark.parametrize("folder", ["//server/share/Shop-Site", "\\\\server\\share\\Shop-Site"])
+def test_a_folder_on_another_machine_is_never_asked_for(world, acme, monkeypatch, folder):
+    """A page that waits for that machine takes seconds to open."""
+    asked: list[str] = []
+    for module, name in ((os.path, "isdir"), (os, "stat"), (os, "lstat"), (os, "scandir")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda path, *rest, real=real, **more: (asked.append(str(path)), real(path, *rest, **more))[1])
+    shop = str(world / "code/Shop-Site")
+    for view in (acme, None):
+        for cwds in ([folder], [folder, shop], [shop, folder]):
+            seen = filesight.of(ui_world.config(), Record("s", cwd=cwds[0], cwds=cwds), view, world / "home/.claude-acme")
+            assert seen.may_see(f"{folder}/a.md") is (view is None)
+    assert [path for path in asked if "server" in path] == []
+    assert sight(world, acme, *SHOP).may_see(f"{shop}/a.md")
+
+
 def test_a_file_that_is_a_link_is_no_other_by_its_short_name(world, acme, monkeypatch):
     """Windows gives a long name a short one, `HIDDEN~1.MD`, that no list of
     the folder holds. Elsewhere there is none, so there the disk's answer is

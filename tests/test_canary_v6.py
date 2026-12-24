@@ -1210,8 +1210,12 @@ def test_no_form_of_a_path_tells_an_account_of_a_file_it_may_not_know_of(world, 
     (shellfiles, "reach", lambda name, folder, system: name if system.isabs(name) else f"{folder}/{name}"),
 ])
 def test_a_form_of_a_path_that_is_told_is_caught(world, monkeypatch, module, name, broken):
-    """In the Story, in what fills the context and in how it got there."""
+    """In the Story, in what fills the context and in how it got there. On
+    Windows a form that has a place by mistake is still stopped where the
+    disk is asked, so that says yes too."""
     monkeypatch.setattr(module, name, broken)
+    if sys.platform == "win32":
+        monkeypatch.setattr(shellfiles, "is_whole", lambda path, system=os.path: True)
     forms_session(world, "acme")
     ask_for_the_forms(world, "acme")
     thread, tree = _answer(world, "thread t-forms"), _answer(world, "load-tree t-forms")

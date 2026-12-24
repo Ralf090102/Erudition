@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ntpath
 import posixpath
+import sys
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -104,6 +105,8 @@ def test_the_way_to_a_file_keeps_its_steps_back():
 @settings(max_examples=300, deadline=None)
 @example("/", "c/x.md")
 @example("//", "x.md")
+@example("", "/ /")
+@example("/", "c /")
 @given(st.text("/\\:~. cx$?\x00", max_size=9), st.text("/\\:~. cx$?\x00", max_size=9))
 def test_no_place_names_another_machine_or_needs_the_folder_of_the_moment(folder, name):
     for system in (posixpath, ntpath):
@@ -497,7 +500,8 @@ def test_a_command_that_cannot_be_read_reads_nothing(command):
 
 
 def test_without_a_folder_only_a_whole_path_is_told():
-    assert read_by("cat a.md /abs/b.md", "") == ["/abs/b.md"]
+    whole = r"C:\abs\b.md" if sys.platform == "win32" else "/abs/b.md"
+    assert read_by(f"cat a.md '{whole}'", "") == [whole]
     assert read_by("git show HEAD:a.md; cd /abs && cd specs; git show HEAD:specs/b.md", "") == []
 
 

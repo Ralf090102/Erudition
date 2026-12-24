@@ -193,7 +193,7 @@ def place(name: str, folder: str | None, system: ModuleType) -> str | None:
     absolute path of the one that very call ran in, None for one that isn't
     known."""
     found = reach(name, folder, system)
-    return found and system.normpath(found)
+    return _whole_or_none(system.normpath(found), system) if found else None
 
 
 def reach(name: str, folder: str | None, system: ModuleType) -> str | None:
@@ -212,7 +212,13 @@ def reach(name: str, folder: str | None, system: ModuleType) -> str | None:
         return None
     if folder is None or not is_whole(folder, system) or not _is_plain(name, system):
         return None
-    return str((PureWindowsPath if is_windows else PurePosixPath)(folder) / name)
+    return _whole_or_none(str((PureWindowsPath if is_windows else PurePosixPath)(folder) / name), system)
+
+
+def _whole_or_none(path: str, system: ModuleType) -> str | None:
+    """`path`, whose end is another one once slashes and dots are folded, if
+    it still has a place."""
+    return path if is_whole(path, system) else None
 
 
 def _is_plain(name: str, system: ModuleType) -> bool:

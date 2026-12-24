@@ -51,16 +51,18 @@ _NO_REPO = _Repo("", ())
 def of(config: EruditionConfig, record: Record, view: AccountView | None, config_dir: Path,
        sources: Sources | None = None) -> FileSight:
     """What `view` sees of the files of the session `record`, which ran with
-    `config_dir`. All it looks at is named on `sources`."""
+    `config_dir`. All it looks at is named on `sources`. A folder that isn't
+    whole here, as one on another machine, isn't asked about: the page would
+    wait for that machine."""
     sources = sources or Sources()
     declared = sources.scan.setup.declared if sources.scan else Vault.of(config)
-    folders = tuple(dict.fromkeys((record.cwd, *record.cwds)))
+    folders = tuple(filter(shellfiles.is_whole, dict.fromkeys((record.cwd, *record.cwds))))
     on = _version(sources), tuple((sources.value(("is there", folder), partial(os.path.isdir, folder)), _above(folder, sources))
                                   for folder in folders)
 
     def own() -> _Repo:
-        found = sessionrepo.of(config, record.cwd, view)
-        return _Repo(found.repo, sessionrepo.roots(config, found.repo, record.cwds)) if found else _NO_REPO
+        found = sessionrepo.of(config, record.cwd, view) if record.cwd in folders else None
+        return _Repo(found.repo, sessionrepo.roots(config, found.repo, folders)) if found else _NO_REPO
 
     try:
         repo = sources.parts.once(("own repo", folders), on, own)
