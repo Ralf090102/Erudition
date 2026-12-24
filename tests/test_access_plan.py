@@ -1114,6 +1114,25 @@ def _garden_closed_in_each(world: World, monkeypatch) -> list[bool]:
     return closed
 
 
+def test_a_repo_that_only_the_projects_map_closes_is_named_with_the_reason(world, capsys):
+    """So that a person sees where its rules come from, also when there is
+    nothing to approve."""
+    assert access_plan.plan_approve(world.vault).closed_by_map == ()
+    repo = world.home / "Code/Lib"
+    for words in (["init", "-q", str(repo)], ["-C", str(repo), "remote", "add", "origin", "https://github.com/else/lib.git"]):
+        subprocess.run(["git", *words], check=True, capture_output=True)
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + '\n[automation.projects]\nLib = "Gone"\nGarden = "Gone"\n',
+                              encoding="utf-8")
+    plan = access_plan.plan_approve(world.vault)
+    line = (f'{repo} is closed to every other account: [automation.projects] maps it to "Gone", '
+            "whose project note can't be found, and no zone claims it.")
+    assert plan.closed_by_map == (line,) and plan.lines == ()
+    assert access_cli.run(["approve", "--vault", str(world.vault)]) == 0
+    assert line in capsys.readouterr().out.splitlines() and set(denyrules.path_rules(repo)) <= _deny_of(world, "acme")
+    world.write("01-Projects/Gone/Gone.md", "---\ntype: project\n---\n\n# Gone\n")
+    assert access_plan.plan_approve(world.vault).closed_by_map == ()
+
+
 class _Cut(BaseException):
     """The end of the process, as far as its files go."""
 

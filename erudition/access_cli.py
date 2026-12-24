@@ -153,6 +153,8 @@ def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> lis
 
 def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     plan = access_plan.plan_approve(vault)
+    for line in plan.closed_by_map:
+        _say(line)
     if not plan.lines:
         return _done(access_plan.apply(plan, approve=True))
     _say(*plan.lines)

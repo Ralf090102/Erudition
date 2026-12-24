@@ -761,6 +761,41 @@ def hinted(world):
     return world
 
 
+def test_a_repo_that_only_the_projects_map_names_stays_closed_without_its_note(hinted):
+    """The note is gone while another rule change is written."""
+    (hinted.vault / "01-Projects/Side/Side.md").unlink()
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    _refresh(hinted)
+    assert _closed(hinted, hinted.code / "ThirdParty", hinted.code / "Kestrel") == [True, False]
+    record = json.loads(denyrules.record_path(hinted.vault, "tundra").read_text(encoding="utf-8"))
+    assert set(_rules(hinted.code / "ThirdParty")) <= set(record["owned"]) and not set(_rules(hinted.code / "Kestrel")) & set(record["owned"])
+
+
+def test_a_mapped_repo_opens_as_soon_as_a_note_says_it_is_no_personal_one(world):
+    """Nothing else changes: neither the lock, nor the repos, nor the map."""
+    world.write_manifest(MANIFEST + SIDE.replace("Side", "Later"))
+    world.approve()
+    _refresh(world)
+    checkout = _t3_worktree(world, world.code / "ThirdParty", "one")
+    assert _refresh(world) and _closed(world, world.code / "ThirdParty", checkout) == [True, True]
+    assert _refresh(world) == []
+    (world.vault / "01-Projects/Tundra/Later").mkdir()
+    (world.vault / "01-Projects/Tundra/Later/Later.md").write_text("---\ntype: project\n---\n\n# Later\n", encoding="utf-8")
+    _refresh(world)
+    assert _closed(world, world.code / "ThirdParty", checkout) == [False, False]
+
+
+def test_the_projects_map_alone_closes_no_repo_that_a_zone_claims_and_tells_the_guards_nothing(world):
+    """What the guards, `review.policy` and the pages ask is `folder_zone`."""
+    world.write_manifest(MANIFEST + '\n[automation.projects]\nThirdParty = "Nowhere"\nPlayground = "Nowhere"\n')
+    world.approve()
+    _refresh(world)
+    assert _closed(world, world.code / "ThirdParty", world.code / "Playground") == [True, False]
+    lock = load_lock(world.vault)
+    assert denyrules.folder_zone(lock, world.code / "ThirdParty", world.code, world.vault) is None
+
+
 def _interface(world):
     return world.vault / "System/note-interface.toml"
 

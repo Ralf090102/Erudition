@@ -639,6 +639,18 @@ class Plan:
         when it is approved already."""
         return _since(self.lock, self.table)
 
+    @functools.cached_property
+    def closed_by_map(self) -> tuple[str, ...]:
+        """A line for each repo of this machine that the deny rules close to
+        every account but the personal one for one reason alone: the manifest
+        maps it to a project whose note can't be found."""
+        try:
+            found = denyrules.closed_by_map(self.table, self.vault, host_key())
+        except (OSError, ValueError, RuntimeError):
+            return ()
+        return tuple(f'{repo} is closed to every other account: [automation.projects] maps it to "{project}", '
+                     "whose project note can't be found, and no zone claims it." for repo, project in found.items())
+
     @property
     def gains(self) -> Moves:
         """The notes each account can newly reach once the plan is approved.

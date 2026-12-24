@@ -37,7 +37,9 @@ write there. A rule is dropped only while the lock holds that table: a run
 that is late, or early, can add rules and takes none away. The live manifest's
 `[automation.projects]` map is read only to find personal repos, so it can
 add a deny rule but never drop one. While it can't be read no rule is dropped
-at all: the repo of any rule may be a personal one that only it names.
+at all: the repo of any rule may be a personal one that only it names. A repo
+that only the map names is personal here while its project note can't be found
+(v21/19); such a repo is judged anew by every run, since a note can come back.
 """
 
 from __future__ import annotations
@@ -274,11 +276,13 @@ class HintsUnread(DenyRulesError):
 
 
 class _Live(NamedTuple):
-    """The live hints, and what a repo that no zone claims counts as."""
+    """The live hints, what a repo that no zone claims counts as, and the
+    `noteless` repos, which only the deny rules ask for."""
 
     projects: Mapping[str, str]
     notes: str
     unclaimed: str | None = None
+    noteless: frozenset[str] = frozenset()
 
 
 def survey(root: Path | None) -> Survey:
@@ -344,6 +348,29 @@ def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> st
     its origin and the vault's live hints. While those can't be read, a repo
     that no zone claims is personal: they may be what says so."""
     return _survey_zone(table, folder, origin_of(folder), root, vault, _hints_or_closed(vault, table))
+
+
+def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dict[Path, str]:
+    """The repos that nothing but `[automation.projects]` names, each with
+    the project it is mapped to, where that project's note can't be found.
+    Whose they are isn't known, so their deny rules are a personal repo's;
+    the guards leave them unjudged."""
+    mapped = {same_path_key(repo): project for repo, project in live.projects.items() if project}
+    return {folder: project for folder, origin in repos if (project := mapped.get(same_path_key(folder.name)))
+            and access.repo_zone(table, folder, origin, folder.parent) is None
+            and access.project_note(table, vault, project, live.notes) is None}
+
+
+def closed_by_map(table: AccessTable, vault: Path, host: str | None) -> dict[Path, str]:
+    """`noteless` on this machine; none while the live hints can't be read,
+    since every repo that nobody claims is closed then."""
+    try:
+        live = _repo_hints(vault, table)
+    except HintsUnread:
+        return {}
+    mapped = {same_path_key(repo) for repo in live.projects}
+    folders = [folder for folder in repo_folders(table.projects_root(host)) if same_path_key(folder.name) in mapped]
+    return noteless(table, vault, [(folder, origin_of(folder)) for folder in folders], live)
 
 
 def path_rules(path: Path | str, inside: str = "**") -> list[str]:
@@ -471,7 +498,8 @@ class _Worktrees:
     def zone(self, folder: Path, origin: str | None) -> str | None:
         """Of a folder right in `projects_root`."""
         assert self.root is not None
-        return _survey_zone(self.table, folder, origin, self.root, self.vault, self.live)
+        zone = _survey_zone(self.table, folder, origin, self.root, self.vault, self.live)
+        return PERSONAL if zone is None and folder.name in self.live.noteless else zone
 
     def where(self, folder: Path, origin: str | None, tools: tuple[str, ...]) -> list[str]:
         """The rules on a folder in `projects_root` that `tools` are denied
@@ -541,8 +569,13 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
     `Edit` alone on a folder in a zone it can read but not write, then
     `outside_rules`. Unclaimed folders and writable zones get no rule; while
     the live hints can't be read, an unclaimed folder counts as personal."""
-    return _wanted(table, account_id, vault, host, survey(table.projects_root(host)), Seen().with_this_process(vault),
-                   _hints_or_closed(vault, table))
+    repos = survey(table.projects_root(host))
+    live = _with_noteless(table, vault, repos, _hints_or_closed(vault, table))
+    return _wanted(table, account_id, vault, host, repos, Seen().with_this_process(vault), live)
+
+
+def _with_noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> _Live:
+    return live._replace(noteless=frozenset(folder.name for folder in noteless(table, vault, repos, live)))
 
 
 def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey, seen: Seen,
@@ -635,6 +668,8 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         if (stamp and same_target and record.get("fingerprint") == stamp and "wanted" in record
                 and _strings(record, "wanted") <= set(deny)):
             return []
+        if not unread and (live := _with_noteless(table, vault, repos, live)).noteless:
+            stamp = None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         stale = set() if unread else owned - set(want)
         approved = approved_now(vault)
@@ -655,7 +690,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             perms["deny"] = [r for r in deny if r not in drop] + add
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
-        if add or cut_off or stamp:
+        if changes or cut_off or stamp:
             _write_record(vault, record_file, after)
     if unread:
         raise unread
