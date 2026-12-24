@@ -606,11 +606,14 @@ def test_the_inputs_are_what_each_viewer_may_see(visit, vault):
 
 
 def test_the_route_answers_what_a_compactions_summary_does_not_name(visit, vault):
+    """And nothing to an account whose thread it isn't, not even of a note
+    that account may read."""
     bound = threadpage.lookup(vault, "thread-garden")
     assert bound
     log = page_world.Transcript(page_world.GARDEN, vault.parent / "code/Garden")
     log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x" * 400, 20_000)
     log.tool("Read", {"file_path": str(vault.parent / "code/Garden/beds.py")}, "x" * 40, 30_000)
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/Oven.md"}, "x" * 20, 35_000)
     log.compaction(167_000, 12_000)
     log.add("user", isCompactSummary=True, message={"role": "user", "content": "Nothing is named."})
     log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x", 40_000)
@@ -618,8 +621,9 @@ def test_the_route_answers_what_a_compactions_summary_does_not_name(visit, vault
     server = visit(thread="thread-garden")
     _, document = post(server, "/api/thread", {"thread": "thread-garden"})
     [compacted] = [event for event in document["story"]["events"] if event["kind"] == "compacted"]
-    assert compacted["unnamed"] == 2
+    assert compacted["unnamed"] == 3
     assert post(server, "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [
         {"path": "01-Projects/Garden/Beds.md", "tokens": 100, "times": 1, "again": True},
-        {"path": str(vault.parent / "code/Garden/beds.py"), "folder": "Garden", "tokens": 10, "times": 1, "again": False}], "more": 0})
+        {"path": str(vault.parent / "code/Garden/beds.py"), "folder": "Garden", "tokens": 10, "times": 1, "again": False},
+        {"path": "01-Projects/Bakery/Oven.md", "tokens": 5, "times": 1, "again": False}], "more": 0})
     assert post(visit("acme"), "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [], "more": 0})
