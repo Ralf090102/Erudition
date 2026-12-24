@@ -54,12 +54,23 @@ So the first answer takes about 1.7 times as long, and more on a busy machine: i
 | 31 | 30 MB | 0.6 s | 8 to 12 ms |
 | 25 | 15 MB | 0.3 to 0.4 s | 16 to 69 ms |
 
-The target is 2 s for 40 subagents. No question that the page asks every second looks at a subagent's folder or file (`tests/test_changes.py`). While a call of the session has no result, its thread's document looks at the folder once in ten seconds, by the clock: 1 to 2 ms for the 68. A thread without an open call never does.
+The target is 2 s for 40 subagents. No question that the page asks every second looks at a subagent's folder or file (`tests/test_changes.py`). While a subagent has no known end, its thread's document looks at the folder once in ten seconds, by the clock: 1 to 2 ms for the 68, up to 11 ms if all of them were open. Then the document is built anew: 28 to 186 ms on the three largest sessions with nothing kept from the build before. Once all stood still for half an hour it is one look in five minutes. A thread without an open call never looks.
 
 ## The files as Claude Code writes them
 
-435 files in 81 sessions, all of this account: 416 have a meta file that names the call, 398 of those a call in the session's own transcript and 18 one in another subagent's; 19 name none. 45 ran in a worktree of their own, 7 were compacted. None is a fork.
+435 files in 38 sessions, all of this account: 416 have a meta file that names the call, 398 of those a call in the session's own transcript and 18 one in another subagent's; 19 name none. 45 ran in a worktree of their own, 7 were compacted. None is a fork.
 
 - Of the 5,962 files that came into their windows, 984 were only loaded by Claude Code. 94 subagents had nothing else, 9 had no file at all.
 - In the ten sessions with the most subagents, 221 of 290 are from before the last compaction, so they are counted and not listed.
-- Of the 398 calls in the sessions' own transcripts none stayed without a result, so none says "still running" for good. A session killed in the middle of a call would.
+
+## How a subagent ends
+
+Of the 398 calls in the sessions' own transcripts, none stayed without a result.
+
+- 292 were waited for: the result is the end. 106 went to the background, 8 of them though the call didn't ask for it. They get a result at once, with `toolUseResult.isAsync` and an `agentId`.
+- The end of one in the background is a message of its own (90 of the 106 first ends, one of them of a stopped one) or an attachment between two answers (16), both with the origin `task-notification`. Its `<task-id>` is the `agentId` in every case. `<tool-use-id>` names the call, but after a message that resumed the subagent it names that message's call, and for one that was stopped it is missing. So Erudition goes by the `task-id`.
+- 21 messages went to 12 subagents. 15 resumed one that had ended (`resumedAgentId`), 6 waited for one at work. Five were stopped; each was reported.
+- From launch to report it took 5.2 minutes in the middle and 75.6 at most.
+- The sessions were replayed line by line: all 395 calls with an `agentId` close when the raw records say so, and the 15 resumes open them again. The other 3 calls failed. No session ended without a report, and none had a compaction between launch and report, so those two are only known from made-up transcripts.
+- The longest pause in a subagent's file: at most 24 minutes for the 106 in the background; for 289 that were waited for, 5 were over 30 minutes, the longest 290. Hence the half hour after which "still running" becomes "no end known".
+- 7 of the 106 wrote on after their report, woken by a background task of their own, and reported again (13 seconds to 23 minutes).
