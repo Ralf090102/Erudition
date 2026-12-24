@@ -450,6 +450,26 @@ def test_what_the_guard_says_is_handed_on(tmp_path, form, args, ends, code):
 
 
 @posix_only
+@pytest.mark.parametrize("ends", ["return 0", "return 2"])
+def test_a_machine_with_no_room_for_a_process_lets_no_work_command_through(tmp_path, ends):
+    """The guard's launcher waits for its version, so it needs one more."""
+    machine = Machine(tmp_path, "posix", "0.22.0")
+    _cli_is(SAYS.format(ends=ends))(machine)
+    argv = ["/bin/sh", "-c", 'ulimit -u 1; exec "$0" "$@"', *machine.command, *GUARD[0]]
+    done = subprocess.run(argv, input=b"x", capture_output=True, timeout=60, cwd=machine.repo)
+    assert (done.returncode, done.stdout) == (2, b"") and b"ork" in done.stderr, done
+
+
+@posix_only
+def test_a_current_that_is_a_pipe_keeps_nobody_waiting(tmp_path):
+    machine = Machine(tmp_path, "posix", "0.22.0")
+    (machine.home / "current").unlink()
+    os.mkfifo(machine.home / "current")
+    done = machine.run("--version")
+    assert done.stdout == b"erudition 0.22.0\n" and b"names no installed version" in done.stderr, done
+
+
+@posix_only
 def test_a_shell_command_that_the_environment_replaces_lets_nothing_through(tmp_path):
     """bash takes functions from the environment, macOS' `/bin/sh` too, and
     one of them can carry the name of a test."""

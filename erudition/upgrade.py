@@ -255,6 +255,8 @@ def uv_failure(argv: list[str], cwd: Path | None = None, env: dict[str, str] | N
     if unknown := re.search(r"unexpected argument '(--[a-z-]+)'", result.stderr):
         since = f", which came with {UV_SINCE[unknown[1]]}" if unknown[1] in UV_SINCE else ""
         return f"this uv doesn't know {unknown[1]}{since}; update uv"
+    if "Hash mismatch" in result.stderr:
+        return "the file that uv read isn't the one that PyPI names: its SHA-256 differs"
     return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
 
 
@@ -1033,7 +1035,8 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
             return failed(missing)
         if was != seen:
             raise Refusal(f"another run has installed {was} meanwhile; run it again")
-        versions.tell(begun)
+        if not versions.tell(begun):
+            return failed(Failed("install", "what it does can't be written down"))
         versions.step("begun")
         print(f"↷ upgrade: installing {target} beside {was}{', downgrading' if older(target, was) else ''}", flush=True)
         try:
@@ -1135,10 +1138,20 @@ def _after_the_switch(versions: Versions, begun: State, place: Path | None, host
 def _page_server_anew(versions: Versions, host: Host, vault: Path | None, program: Sequence[str]) -> None:
     """Stop `vault`'s page server and have `program` start it again, and one
     that a run stopped which was then cut short. It is written down before it
-    is stopped, as far as its `ui.json` tells: it gets a while to end."""
+    is stopped, as far as its `ui.json` tells: it gets a while to end. Only
+    one can be written down, so that of another vault is started first."""
     from erudition.dailynote import WORKDIR, read_json
 
+    def start(vault: Path, account: object) -> None:
+        page = _page_of(vault, account)
+        problem = PAGE_UNKNOWN if page is None else host.start_page(program, page)
+        if problem:
+            print(f"⚠️ upgrade: {problem}")
+
     left = versions.page_left()
+    if left is not None and vault is not None and left[0] != vault:
+        start(*left)
+        left = None
     if vault is not None:
         if left is None and (written := read_json(vault / WORKDIR / "ui.json")):
             versions.keep_page(vault, written.get("account"))
@@ -1147,10 +1160,7 @@ def _page_server_anew(versions: Versions, host: Host, vault: Path | None, progra
             versions.keep_page(*left)
     versions.step("page stopped")
     if left is not None:
-        page = _page_of(*left)
-        problem = PAGE_UNKNOWN if page is None else host.start_page(program, page)
-        if problem:
-            print(f"⚠️ upgrade: {problem}")
+        start(*left)
     versions.forget_page()
 
 

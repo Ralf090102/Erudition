@@ -40,14 +40,16 @@ become() {
   e_bin=$e_home/versions/$1/bin
   shift
   is_guard || exec "$e_bin/python" -P "$e_bin/erudition" "$@"
+  # platform: bash 3.2, which is macOS' sh, ends the script with 128 when it can't start another process.
+  trap 'exit 2' 0
   e_said=0
   "$e_bin/python" -P -c "$e_ask" "$e_bin/erudition" "$@" || e_said=$?
   # platform: Claude Code lets a command through unless its hook exits 2, whatever else went wrong.
-  case $e_said in @YES@) exit 0 ;; *) exit 2 ;; esac
+  case $e_said in @YES@) trap - 0 && exit 0 ;; *) exit 2 ;; esac
 }
 
 e_version='' e_more=''
-if { { IFS= read -r e_version && ! IFS= read -r e_more; } <"$e_home/current"; } 2>/dev/null &&
+if [ -f "$e_home/current" ] && { { IFS= read -r e_version && ! IFS= read -r e_more; } <"$e_home/current"; } 2>/dev/null &&
   [ -z "$e_more" ] && is_version "$e_version" && is_whole "$e_version"; then
   become "$e_version" "$@"
 fi

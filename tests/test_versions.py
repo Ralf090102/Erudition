@@ -204,6 +204,9 @@ def own_processes(root):
 """
 
 
+EVERY_PROCESS = versions._commands
+
+
 def only_own_processes(monkeypatch, root: Path) -> None:
     """Of what `ps` lists, the lines that name this test's folder: another
     program of this machine that was started as `bin/python` counts for each
@@ -516,6 +519,56 @@ def test_a_wheel_that_is_exchanged_on_the_way_is_not_installed(machine, capsys, 
 
     assert (code, machine.names(), machine.told()["check"]) == (1, [OLD], "files"), out
     assert machine.says() == f"erudition {OLD}"
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("put_back", [False, True])
+def test_nothing_of_a_wheel_that_was_exchanged_runs(machine, capsys, monkeypatch, put_back):
+    """uv starts the new folder's Python to compile what it has installed,
+    before anything of it can be compared."""
+    machine.install(OLD)
+    judged, ran = machine.release(NEW), machine.world["tmp"] / "it ran"
+    other = a_wheel(NEW, more={"at_once.pth": f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n"})
+    asked = Versions._uv
+
+    def between(self, argv):
+        wheels = list(self.folders.glob(".new-*.wheel/*.whl")) if "pip" in argv else []
+        for wheel in wheels:
+            wheel.write_bytes(other)
+        try:
+            asked(self, argv)
+        finally:
+            for wheel in wheels if put_back else []:
+                wheel.write_bytes(judged)
+
+    monkeypatch.setattr(Versions, "_uv", between)
+
+    code, out = machine.upgrade(capsys)
+
+    assert (code, machine.names(), ran.exists()) == (1, [OLD], False), out
+    assert ("the file that uv read isn't the one that PyPI names" if put_back else "isn't the file any more that PyPI names") in out[-1]
+
+
+def test_an_upgrade_that_can_write_nothing_down_installs_nothing(machine, capsys):
+    """`state.json` would go on naming the upgrade before it, and with it the
+    version to go back to."""
+    machine.install(OLD)
+    machine.release(NEW)
+    (machine.home / "state.json").mkdir()
+    code, out = machine.upgrade(capsys)
+    assert (code, machine.names(), machine.says()) == (1, [OLD], f"erudition {OLD}")
+    assert any("(what it does can't be written down)" in line for line in out) and any("couldn't write" in line for line in out), out
+
+
+@pytest.mark.timeout(300)
+def test_an_upgrade_that_was_started_through_a_link_writes_the_real_folder(machine, capsys):
+    """The launcher would end with the link."""
+    machine.install(OLD)
+    machine.release(NEW)
+    link, launcher_text = machine.world["tmp"] / "a link", machine.program.read_bytes()
+    link.symlink_to(machine.home, target_is_directory=True)
+    assert machine.upgrade(capsys, prefix=link / "versions" / OLD)[0] == 0
+    assert (machine.program.read_bytes(), machine.says()) == (launcher_text, f"erudition {NEW}")
 
 
 MISSING, UNREADABLE = ("hooks", "Stop", "Stop isn't wired", None), ("vault_hooks", None, "can't be read", "acme")
@@ -851,6 +904,23 @@ def test_a_page_server_that_a_killed_run_had_stopped_is_started_by_the_next_one(
     assert machine.upgrade(capsys)[0] == 0 and len(machine.pages) <= 1, "once"
 
 
+@pytest.mark.timeout(300)
+def test_the_page_of_another_vault_that_a_killed_run_had_stopped_is_started_too(machine, capsys):
+    machine.install(OLD)
+    machine.release(NEW)
+    here, another = machine.world["vault"].resolve(), machine.world["tmp"] / "another vault"
+    machine.versions.keep_page(another, "personal")
+    known = []
+
+    def start(program, page):
+        known.append((page.vault, machine.versions.page_left()))
+
+    machine.upgrade(capsys, stop_page=lambda vault: {"account": "personal"}, start_page=start)
+
+    assert known == [(another, (another, "personal")), (here, (here, "personal"))]
+    assert machine.versions.page_left() is None
+
+
 def test_a_page_server_is_known_before_it_is_stopped(machine, capsys):
     """It gets ten seconds to end, in which the run can be killed too."""
     machine.install(OLD)
@@ -979,7 +1049,11 @@ COMMANDS = {
     "another program's python": ("{other}/bin/python -m http.server", False),
     "two paths in one command": ("/usr/bin/env -S {other}/bin/python {home}/versions/0.9.1/bin/erudition", False),
     "no folder": ("vim {home}/versions/0.9.0.txt", False),
-    "a word": ("grep erudition notes about python", False),
+    "with one more slash": ("{link}/versions/0.9.0/bin//python -P x", True),
+    "with a dot between": ("{link}/versions/0.9.0/./bin/./python -P x", True),
+    "options in one word": ("python -Pm erudition hook stop", True),
+    "a module right after its option": ("python -merudition", True),
+    "another module": ("python -m eruditions", False),
 }
 
 
@@ -994,12 +1068,80 @@ def test_which_command_lines_name_a_version(tmp_path, monkeypatch, command, name
     aside.symlink_to(home / "versions/0.9.0")
     line = command.format(home=home, link=link, aside=aside, other=other)
     monkeypatch.setattr(upgrade, "_run", lambda argv, *_, **__: subprocess.CompletedProcess(argv, 0, f"    1 /sbin/launchd\n  612 {line}\n", ""))
+    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: {})
     there = Versions(home)
     assert there.is_in_use("0.9.0") is in_use
 
     put_aside = home / "versions/.old-0.9.0-1a2b3c4d"
     os.rename(there.folder("0.9.0"), put_aside)
     assert there.is_in_use("0.9.0", put_aside) is in_use, "a session keeps the path it was started by"
+
+
+@posix_only
+def test_a_path_in_other_letters_is_the_versions_where_the_disk_says_so(tmp_path, monkeypatch):
+    (tmp_path / "versions/0.9.0/bin").mkdir(parents=True)
+    monkeypatch.setattr(versions, "_commands", lambda: f"  612 {tmp_path}/VERSIONS/0.9.0/BIN/PYTHON -P x\n")
+    assert Versions(tmp_path).is_in_use("0.9.0") is (tmp_path / "VERSIONS").exists()
+
+
+STANDS = {
+    "in its bin": ("./python -P ./erudition", "a home/versions/0.9.0/bin", True),
+    "in its bin, found by name": ("python -P erudition hook stop", "a home/versions/0.9.0/bin", True),
+    "in its folder": ("bin/python -P bin/erudition", "a home/versions/0.9.0", True),
+    "beside it": ("../0.9.0/bin/python -P x", "a home/versions/0.9.1", True),
+    "in the home": ("versions/0.9.0/bin/python -P x", "a home", True),
+    "above a folder with a space": ("a home/versions/0.9.0/bin/python -P x", "", True),
+    "through a link": ("/usr/bin/env -S link/bin/python", "", True),
+    "where nobody can tell": ("./python -P ./erudition", None, True),
+    "in a folder that is written in another way": ("./python -P ./erudition", "G\\xc3\\xbcnter", True),
+    "another repo's environment": (".venv/bin/python -m http.server", "other", False),
+    "another repo's environment that is gone": ("gone/bin/python -m http.server", "other", False),
+    "in the folder of another environment": ("bin/python -P bin/erudition", "other", False),
+    "in the bin of another": ("./python ./erudition", "other/bin", False),
+    "in another version": ("bin/python -P bin/erudition", "a home/versions/0.9.1", False),
+    "another machine's versions": ("versions/0.9.0/bin/python x", "other", False),
+    "a word": ("grep erudition notes about python", "other", False),
+}
+
+
+@posix_only
+@pytest.mark.parametrize("command, stands, in_use", STANDS.values(), ids=STANDS)
+def test_a_path_that_begins_nowhere_begins_where_its_process_stands(tmp_path, monkeypatch, command, stands, in_use):
+    """A developer's machine is full of `.venv/bin/python`."""
+    home = tmp_path / "a home"
+    for folder in (home / "versions/0.9.0/bin", home / "versions/0.9.1/bin", *(tmp_path / "other" / name for name in ("versions/0.9.0/bin", "bin", ".venv/bin"))):
+        folder.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(home / "versions/0.9.0")
+    folders, asked = {} if stands is None else {"612": str(tmp_path / stands)}, []
+    monkeypatch.setattr(versions, "_commands", lambda: f"    1 /sbin/launchd\n  612 {command}\n  613 /usr/bin/python3 x\n")
+    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: asked.extend(pids) or folders)
+    assert (Versions(home).is_in_use("0.9.0"), asked) == (in_use, ["612"])
+
+
+@posix_only
+@pytest.mark.timeout(300)
+def test_a_session_started_where_its_program_lies_is_told_from_another_python_beside(machine, monkeypatch):
+    """With real processes: the system says where each of them stands."""
+    machine.install("0.9.0", "0.10.0")
+    other = machine.world["tmp"] / "a repo"
+    (other / "bin").mkdir(parents=True)
+    (other / "bin/python").symlink_to(sys.executable)
+    waits = "import sys; print('waiting', flush=True); sys.stdin.read()"
+    own: list[str] = []
+    monkeypatch.setattr(versions, "_commands", lambda: "\n".join(line for line in (EVERY_PROCESS() or "").splitlines() if line.split()[0] in own))
+
+    def runs(argv: list[str], cwd: Path) -> subprocess.Popen:
+        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=cwd)
+        assert process.stdout is not None and process.stdout.readline().strip() == b"waiting"
+        own.append(str(process.pid))
+        return process
+
+    with runs(["./python", "-P", "./erudition", "wait"], machine.versions.folder("0.9.0") / "bin") as session:
+        assert (machine.versions.is_in_use("0.9.0"), machine.versions.is_in_use("0.10.0")) == (True, False)
+        session.communicate(timeout=30)
+    with runs(["bin/python", "-c", waits], other) as process:
+        assert not machine.versions.is_in_use("0.9.0")
+        process.communicate(timeout=30)
 
 
 @posix_only

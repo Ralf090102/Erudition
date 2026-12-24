@@ -37,7 +37,7 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -141,7 +141,9 @@ def home_of(prefix: Path) -> Path | None:
     """The folder of the versions that the program with this `sys.prefix`
     runs from, None for any other install. The folder has the number of the
     Erudition in it: pyenv keeps each Python in a `versions/<x.y.z>` too, and
-    an upgrade there would delete the older ones."""
+    an upgrade there would delete the older ones. By its real path, since a
+    launcher keeps it: a link that the program was started by can go."""
+    prefix = Path(os.path.realpath(prefix))
     ours = prefix.parent.name == "versions" and rank(prefix.name) and _info(prefix, prefix.name).is_dir()
     return prefix.parent.parent if ours else None
 
@@ -238,14 +240,16 @@ class Versions:
     def state(self) -> State | None:
         return State.of(read(str(self.home / "state.json")))
 
-    def tell(self, state: State) -> None:
-        self._write("state.json", state.text())
+    def tell(self, state: State) -> bool:
+        return self._write("state.json", state.text())
 
-    def _write(self, name: str, text: str) -> None:
+    def _write(self, name: str, text: str) -> bool:
         try:
             put(self.home / name, text.encode())
         except OSError as exc:
             self.problems.append(f"couldn't write {self.home / name} ({_why(exc)})")
+            return False
+        return True
 
     def keep_page(self, vault: Path, account: object) -> None:
         """Have the next run know that `vault`'s page server was stopped for
@@ -383,8 +387,9 @@ class Versions:
         """Make the folder `new` with uv and compare it with the wheel. Given
         by its path, the wheel is what uv takes: no index is asked for this
         package, and the path is a new one, so uv's cache knows nothing of it.
-        The file is read again once uv has read it, and what uv made of it is
-        compared with the bytes that were judged."""
+        uv gets its hash too, since it runs the new folder's Python before
+        anything can be compared. The file is read again once uv has read it,
+        and what uv made of it is compared with the bytes that were judged."""
         from erudition import upgrade
 
         # platform: uv takes the first Python it finds, and macOS' own 3.9 often is that; the wheel would then be refused.
@@ -392,8 +397,14 @@ class Versions:
         asked = ["--python", wanted] if wanted else []
         self._uv([uv, "venv", "--relocatable", "--no-project", "--no-config", *asked, str(new)])
         self.step("venv")
-        self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
-                  "--python", str(new / PYTHON), str(holder / wheel.name)])
+        given = holder / "judged.txt"
+        given.write_text(f"{upgrade.PACKAGE} @ {(holder / wheel.name).as_uri()} --hash=sha256:{wheel.sha256}\n", encoding="utf-8")
+        try:
+            self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
+                      "--python", str(new / PYTHON), "-r", str(given)])
+        except Failed:
+            _held_to(wheel, holder / wheel.name)
+            raise
         self.step("installed")
         _held_to(wheel, holder / wheel.name)
         if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True):
@@ -594,8 +605,10 @@ def _commands() -> str | None:
 
 # platform: without a UTF-8 locale `ps` writes ü as \\M-C\\M-< on macOS and as ?? on Linux, and a backslash as two.
 _CHANGED = re.compile(r"[\\?\ufffd]")
-_STARTED = re.compile(r"(?:/|(?<!\S))bin/(?:python|erudition)")
-_BY_NAME = re.compile(r"\s-m erudition(?!\S)")
+_SAME = re.compile(r"/(?:\.?/)+")
+_STARTED = re.compile(r"(?:/|(?<!\S))bin/(?:python|erudition)", re.IGNORECASE)
+_BESIDE = re.compile(r"(?<!\S)(?:\./python[\d.]*|(?:\./)?erudition)(?!\S)", re.IGNORECASE)
+_BY_NAME = re.compile(r"\s-[a-zA-Z]*m\s*erudition(?!\S)")
 LONGEST_PATH, MOST_STARTS = 4096, 32
 
 
@@ -603,8 +616,11 @@ def _is_named(commands: str, folders: Path, version: str, place: Path) -> bool:
     """Whether a command line starts the version, whose folder is `place` now,
     by any path that leads there; also when that can't be told. What stands
     before `/bin/python` or `/bin/erudition` is the folder that a program was
-    started from. A command that starts the module by a Python without such a
-    path could be any version's."""
+    started from; a path that doesn't begin at the root begins where its
+    process stands. A command that starts the module by a Python without such
+    a path could be any version's. A Python found by its name alone that does
+    something else isn't seen."""
+    commands = _SAME.sub("/", commands)
     if f"{os.path.realpath(folders)}/{version}/" in commands:
         return True
     known: dict[str, bool | None] = {}
@@ -614,31 +630,73 @@ def _is_named(commands: str, folders: Path, version: str, place: Path) -> bool:
             known[path] = _leads_to(path, folders, version, place)
         return known[path]
 
+    from_where_it_stands: dict[str, set[str]] = {}
     for line in commands.splitlines():
+        pid, _, line = line.strip().partition(" ")
         ends = 0
         for found in _STARTED.finditer(line):
             begin, ends = max(ends, found.start() - LONGEST_PATH), found.end()
-            if not found[0].startswith("/") or _starts_here(line[begin:found.start()], begin == 0, leads_here):
+            before = line[begin : found.start()]
+            here = _starts_here(before, found[0].startswith("/"), begin == 0, leads_here)
+            if here:
                 return True
+            if here is None:
+                words = [word.start() for word in re.finditer(r"(?<!\S)[^\s/]", before)] if found[0].startswith("/") else []
+                from_where_it_stands.setdefault(pid, set()).update([before[start:] for start in words[-MOST_STARTS:]] or ["."])
+        if _BESIDE.search(line):
+            from_where_it_stands.setdefault(pid, set()).add("..")
         if not ends and _BY_NAME.search(line):
             return True
-    return False
+    stands = _where_they_stand(from_where_it_stands)
+    return any(pid not in stands or _CHANGED.search(stands[pid]) or any(
+        leads_here(os.path.join(stands[pid], path)) for path in paths) for pid, paths in from_where_it_stands.items())
 
 
-def _starts_here(before: str, is_all: bool, leads_here: Callable[[str], bool | None]) -> bool:
+def _where_they_stand(pids: Collection[str]) -> dict[str, str]:
+    """The folder that each of these processes stands in, without those of
+    which the system doesn't tell it."""
+    from erudition import upgrade
+
+    if not pids:
+        return {}
+    found: dict[str, str] = {}
+    if os.path.isdir("/proc/self"):
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                found[pid] = os.readlink(f"/proc/{pid}/cwd")
+        return found
+    try:
+        listed = upgrade._run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-p", ",".join(pids), "-Fpn"], 30).stdout
+    except (OSError, ValueError, upgrade.subprocess.SubprocessError):
+        return {}
+    pid = ""
+    for line in listed.splitlines():
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("n"):
+            found[pid] = line[1:]
+    return found
+
+
+def _starts_here(before: str, has_folder: bool, is_all: bool, leads_here: Callable[[str], bool | None]) -> bool | None:
     """Whether the path that ends with `before` is the version's folder, or
-    can't be told. A path can hold spaces, so it may begin with each word that
-    begins at the root. When none of those is there, the last word tells: a
-    path from the root is gone, and any other one could be here."""
+    can't be told; None when only the folder that its process stands in tells.
+    A path can hold spaces, so it may begin with each word that begins at the
+    root. When none of those is there, the last word tells: a path from the
+    root is gone, and any other one begins elsewhere."""
+    if not has_folder:
+        return None
     starts = [found.start() for found in re.finditer(r"(?<!\S)/", before)]
     if len(starts) > MOST_STARTS:
         return True
     there = [leads_here(before[start:]) for start in starts]
     if any(there) or False in there:
         return any(there)
+    if _CHANGED.search(before):
+        return True
     word = re.split(r"\s", before)[-1]
     at_the_root = word.startswith("/") or (not word and (is_all or before != ""))
-    return not at_the_root or _CHANGED.search(before) is not None
+    return False if at_the_root else None
 
 
 def _leads_to(path: str, folders: Path, version: str, place: Path) -> bool | None:
