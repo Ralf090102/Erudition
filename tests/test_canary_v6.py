@@ -1854,11 +1854,33 @@ def load_session(world: World, account: str) -> list[str]:
     log.tool("Skill", {"skill": "PERSONAL-skillname-7f3a"}, "Launching", 1000)
     log.add("assistant", attributionSkill="PERSONAL-skillname-7f3a", message={
         "model": page_world.MODEL, "content": [{"type": "text", "text": "PERSONAL-replied-7f3a"}], "usage": {"input_tokens": 1000}})
+    log.tool("Agent", {"description": "PERSONAL-calltext-7f3a", "prompt": "PERSONAL-callprompt-7f3a"}, "text", 1000)
     log.prompt("Go on.")
-    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 1001}})
+    log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 1001}, "content": [
+        {"type": "tool_use", "id": "toolu_atwork", "name": "Agent", "input": {"description": "PERSONAL-calltext-7f3a"}}]})
     threadpage.bind(world.vault, "t-load", str(log.save(folder)))
-    return ["PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
+    theirs = plant_subagents(world, log.save(folder), {"done": f"toolu_{log.calls}", "atwork": "toolu_atwork", "lost": ""}, other)
+    return [*theirs, "PERSONAL-calltext-7f3a", "PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
             "PERSONAL-skillname-7f3a", "PERSONAL-replied-7f3a", *(m.group(0) for path in (*hidden, *map(str, outside)) for m in MARKER.finditer(path))]
+
+
+def plant_subagents(world: World, transcript: Path, calls: dict[str, str], other: str) -> list[str]:
+    """A subagent for each of `calls`, that worked in the personal repo, with
+    a marker in its file's name, in every field of its meta file and in what
+    it read, by a tool and by a command. Returns those that the personal
+    page names: of one whose call isn't known it says the type, and of the
+    others what the call says."""
+    told = []
+    for name, call in calls.items():
+        read = [world.vault / f"05-Self/PERSONAL-{name}note-7f3a.md", world.code / f"Personal-Repo/PERSONAL-{name}file-7f3a.md",
+                world.code / SESSIONS[other.lower()] / f"{other}-{name}file-7f3a.md"]
+        ran = [world.home / f"PERSONAL-{name}ran-7f3a.md", world.vault / f"01-Projects/{other.title()}/{other}-{name}ran-7f3a.md"]
+        says = {"description": f"PERSONAL-{name}says-7f3a"} if call else {}
+        page_world.subagent(transcript, f"PERSONAL-{name}id-7f3a", world.code / "Personal-Repo", read, call, ran=[
+            f"cat '{ran[0].as_posix()}' '{ran[1].as_posix()}'", f"cat PERSONAL-{name}here-7f3a.md"],
+            agentType=f"PERSONAL-{name}type-7f3a", worktreePath=str(world.code / f"PERSONAL-{name}tree-7f3a"), **says)
+        told += [*(path.stem for path in (*read, *ran)), f"PERSONAL-{name}here-7f3a", *([] if call else [f"PERSONAL-{name}type-7f3a"])]
+    return told
 
 
 def sweep_load_tree(world: World, account: str, viewer: str) -> list[str]:
@@ -1917,6 +1939,63 @@ def test_a_load_tree_without_a_filter_is_caught(world, monkeypatch, part):
     assert page_leaks(world, "tundra") != []
 
 
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_an_account_is_told_of_its_subagents_without_a_word_or_a_place(world, account):
+    """What each held and read is counted, whatever it was: two notes and four
+    files of others."""
+    sweep_load_tree(world, account, account)
+    tree = _answer(world, "load t-load, whole")["tree"]
+    [done] = [row["own"] for turn in tree["turns"] for row in turn["items"] if "own" in row]
+    [atwork], [lost] = [turn["running"] for turn in tree["turns"] if "running" in turn], tree["others"]["items"]
+    for [own] in (done, atwork[0]["own"], lost["own"]):
+        assert (own["tokens"], own["read"], sorted(own["files"]), own["more"]) == (1000, 6, ["a file"] * 4 + ["a vault note"] * 2, 0)
+    assert set(atwork[0]) == {"name", "state", "own"} and set(lost) == {"own"} and page_leaks(world, account) == []
+
+
+SUBAGENT_FILTERS = {
+    "its words": (ui.loadtree._Subagents, "_text", lambda self, said: {"target": said}),
+    "its files": (ui.loadtree._Subagents, "_file", lambda self, one, path: path),
+}
+
+
+@pytest.mark.parametrize("part", list(SUBAGENT_FILTERS))
+def test_the_subagents_of_a_load_tree_without_a_filter_are_caught(world, monkeypatch, part):
+    module, name, put = SUBAGENT_FILTERS[part]
+    monkeypatch.setattr(module, name, put)
+    sweep_load_tree(world, "tundra", "tundra")
+    assert page_leaks(world, "tundra") != []
+
+
+def test_the_subagents_behind_a_link_to_another_accounts_are_nobodys(world, monkeypatch):
+    """The session's folder is its own, and what is linked there isn't: its
+    call is still running, and how far that one got isn't said."""
+    sweep_load_tree(world, "tundra", "tundra")
+    [folder] = world.config("tundra").glob(f"projects/*/{SESSION.format(n=7)}/subagents")
+    theirs = world.home / ".claude/projects/theirs/subagents"
+    theirs.parent.mkdir(parents=True)
+    folder.rename(theirs)
+    ui_world.link(folder, theirs)
+
+    def tells_of_any() -> bool:
+        server, ask = page_server(world, "tundra")
+        try:
+            ask("load t-load, linked", "/api/load-tree", {"thread": "t-load"})
+            ask("thread t-load, linked", "/api/thread", {"thread": "t-load"})
+        finally:
+            server.finish()
+        tree = _answer(world, "load t-load, linked")["tree"]
+        [atwork] = [row for turn in tree["turns"] for row in turn.get("running", [])]
+        listed = "others" in tree or bool(atwork["own"]) or any("own" in row for turn in tree["turns"] for row in turn["items"])
+        grown = _answer(world, "thread t-load, linked")["subagents"]
+        assert grown["open"] == 1 and ((grown["files"], grown["bytes"]) != (0, 0)) is listed
+        return listed
+
+    assert not tells_of_any()
+    inside = access.inside
+    monkeypatch.setattr(access, "inside", lambda child, parent: inside(child, theirs) or inside(child, parent))
+    assert tells_of_any(), "and only the account's folder keeps them out"
+
+
 # --- declared inputs against what was read (v20/05) -----------------------------------------
 
 
@@ -1927,7 +2006,8 @@ def plant_reads(world: World) -> None:
     """Each project note names its own repo and declares every owner's note
     and file, by path and by name. Three sessions of each account in each
     repo read every owner's note, and there the file with their own
-    account's marker."""
+    account's marker. A subagent of each, whose files hold that marker
+    wherever they can, read the plan, which no session did itself."""
     links = [f"[[{form}]]" for rel in LINKED.values() for form in (rel, Path(rel).stem)]
     items = ", ".join(["`docs/plan.md`", *links])
     for owner, repo in SESSIONS.items():
@@ -1941,7 +2021,11 @@ def plant_reads(world: World) -> None:
             for rel in LINKED.values():
                 log.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
             log.tool("Read", {"file_path": str(world.code / repo / READ_FILES[reader_of.upper()])}, "text", 1000)
-            log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of))
+            marked = f"{reader_of.upper()}-sub{{}}-7f3a".format
+            page_world.subagent(
+                log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of)), marked("id"), world.code / repo,
+                [world.code / repo / "docs/plan.md", world.code / repo / f"docs/{marked('file')}.md"], marked("call"),
+                description=marked("says"), agentType=marked("type"), worktreePath=str(world.code / marked("tree")))
 
 
 def ask_inputs(world: World, account: str, paths: tuple[str, ...]) -> dict[str, str]:
@@ -1996,6 +2080,31 @@ def test_the_personal_account_gets_every_sessions_reads(world):
     plant_reads(world)
     said = ask_inputs(world, "personal", every_path())["01-Projects/Tundra/Tundra.md"]
     assert [marker for marker in (*(Path(rel).stem for rel in LINKED.values()), *READ_FILES.values()) if marker not in said] == []
+
+
+def subagents_that_read_the_plan(world: World, account: str) -> tuple[int, int]:
+    """In how many sessions the account is told that the plan of its own
+    project was read, by the session and by a subagent alone."""
+    path = f"01-Projects/{account.title()}/{account.title()}.md"
+    ask_inputs(world, account, (path,))
+    [item] = _answer(world, f"inputs {path}")["inputs"]["inputs"]
+    return item["targets"][0]["read"], item["targets"][0]["by_subagent"]
+
+
+@pytest.mark.parametrize(("viewer", "told"), [("personal", (0, 9)), ("tundra", (0, 3)), ("acme", (0, 3))])
+def test_only_the_accounts_own_subagents_are_counted(world, viewer, told):
+    """The three sessions of each other account in its repo aren't."""
+    plant_reads(world)
+    assert subagents_that_read_the_plan(world, viewer) == told
+    if viewer != "personal":
+        assert page_leaks(world, viewer) == []
+
+
+def test_the_subagents_of_other_accounts_without_the_filter_are_caught(world, monkeypatch):
+    module, name, at = INPUT_FILTERS["whose sessions"]
+    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    plant_reads(world)
+    assert subagents_that_read_the_plan(world, "tundra") == (0, 9)
 
 
 def test_an_unreadable_repo_gives_one_answer_whatever_is_there(world):

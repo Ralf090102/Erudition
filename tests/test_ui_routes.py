@@ -588,7 +588,7 @@ def test_the_inputs_are_what_each_viewer_may_see(visit, vault):
 
     def told(sessions: int, version: int, oven: int, plan: int) -> list[dict]:
         def target(said: str, kind: str, read: int, **more: object) -> dict:
-            return {"said": said, "kind": kind, "read": read, **more}
+            return {"said": said, "kind": kind, "read": read, "by_subagent": 0, **more}
 
         return [
             {"label": "always", "why": "how it bakes", "matched": sessions, "targets": [

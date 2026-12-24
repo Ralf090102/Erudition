@@ -24,18 +24,20 @@ What each builder of this release proposes. The release's ticket puts them in, i
 
 **README, How it got here:**
 
-> What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it read. One still at work stands in the turn that started it.
+In Limits, the line "How it got here starts at the last compaction … isn't listed" becomes:
+
+> - How it got here starts at the last compaction, whose summary is its first turn. What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it opened, by a tool or a command. Files that Claude Code loaded for it by itself (a `CLAUDE.md`, a rule) come last, are marked "Claude Code" and don't count as read. A subagent still at work, in the background too, stands in the turn that started it and says "still running"; its numbers follow within some ten seconds (on Windows up to about 25). It says "no end known" when nothing told of its end and it has written nothing for half an hour, as after a session that was killed. Subagents from before the last compaction aren't listed; one line says how many they are.
 
 **README, Inputs:**
 
-> Sessions in which only a subagent read a target are counted apart. "Never read" means neither did.
+"A search in a file counts as reading it; what a subagent or a failed shell command read isn't counted." becomes:
 
-Drop "a subagent or" from "what a subagent or a failed shell command read isn't counted".
+> A search in a file counts as reading it; what a failed shell command read isn't counted. Sessions in which only a subagent read a target are counted apart ("by a subagent alone in 2 more"), and "never read" means that no subagent did either.
 
 **DESIGN, How it got here:**
 
-> - A subagent's own window is one muted line under its row, with a twisty when it read files. Its numbers are never cut.
+> - A subagent's own window is one muted line under its row, with a twisty when it held files. Its numbers are never cut. What isn't listed is one muted line too, where the others stand. "Still running" and "no end known" stand in the muted line under the row.
 
 **CLAUDE.md:**
 
-> - `subagents.py` reads a session's subagents, only when asked; no once-a-second question may.
+> - `subagents.py` reads a session's subagents, only when asked; no once-a-second question looks into their folder, so it is never named on `changes.Sources`. A call `is_open` until the subagent's end is known: its result, or, for one in the background or one that a message resumed, the report whose `task-id` is its `agentId`. While a call is open, `threadpage._at_work` puts how far the subagents got into the thread's document, which the clock makes old every ten seconds (every five minutes once all stood still for `subagents.STILL_FOR`), and `thread.js` asks for the tree again when that changed.
