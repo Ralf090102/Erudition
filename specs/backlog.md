@@ -252,7 +252,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 ## Digest drafts from T3-relayed messages (raised 2026-12-19, user approved for the backlog)
 
-- **Fixed 2026-12-22 (ships with 0.19.0): such a session gets no draft.** On 2026-12-19 the digest wrote 13 `auto:session@mac` drafts for the tuncarp account whose text was only T3's relay header ("T3 Code: the agent in T3 thread…", "this message came through T3 Code's tools…"); all 13 were discarded. A session whose user turns are all T3-relayed messages (another thread or a tool, not the user typing) should yield no draft, or a draft summarising the work, never the header. Test: a transcript of relayed turns only produces no pending line.
+- **Fixed 2026-12-22 (ships with 0.19.0): such a session gets no draft.** On 2026-12-19 the digest wrote 13 `auto:session@mac` drafts for a work account whose text was only T3's relay header ("T3 Code: the agent in T3 thread…", "this message came through T3 Code's tools…"); all 13 were discarded. A session whose user turns are all T3-relayed messages (another thread or a tool, not the user typing) should yield no draft, or a draft summarising the work, never the header. Test: a transcript of relayed turns only produces no pending line.
 
 ## From v18 planning (2026-12-21)
 
@@ -445,3 +445,6 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **What `bootstrap` says for a work account** (v21/24): its dry run doesn't say what it would change in the settings, and a run ends with how to log in, also for an account that is set up long since.
 - **"The page wasn't ready in 5 s"** (v21/24): a week of hooks counted 37 of these and 8 of "the page's server didn't start in time" on one machine. The page's server used most of a core then, for the reasons that 0.24.1 fixes; count again a week after it.
 - **A document that is built while threads write is built whole** (v21/24): with 380 threads and one line written in one of them, Home takes about 30 ms and the list of threads 20, and each tab's load may start one. Only the changed thread's card would have to be made anew.
+- **An objective is sent to the project's page twice** (v21/24): its line, which a tick names, and its text. In the largest project 7 KB of the page's 45. A project whose note keeps its ticked objectives goes past the target when ten threads begin at once.
+- **A start of the page right after its server was killed takes 6 s on Windows** (v21/24), where 0.5 s is usual. Probably it waits for the dead server's address; a server that ends by itself leaves none.
+- **The rail says "0.24" for every 0.24.x** (v21/24): only Health and Settings tell 0.24.0 from 0.24.1.
