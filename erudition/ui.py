@@ -151,6 +151,7 @@ class Limits:
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
+    t3_quiet: float = 3600
     t3_again: float = 2
     t3_hold: float = 0.8
     split_after: float = 0
@@ -341,11 +342,17 @@ class T3Watch:
     """T3 Code's word on this machine's bound threads, asked beside the
     server, never while a request waits: every `t3_every` seconds while a
     page asks for anything, and at once when the kept word is older than
-    that. A word older than `t3_stale` seconds counts as none. Threads whose
-    transcript was written in the last `t3_written` seconds are asked about,
-    and those whose last word was that they work or wait, which write
-    nothing while they wait on a question. `T3_ASKS_AT_ONCE` asks run at a
-    time, the threads of accounts whose pages asked lately first.
+    that. Threads whose transcript was written in the last `t3_written`
+    seconds are asked about, and those whose last word was that they work or
+    wait, which write nothing while they wait on a question.
+    `T3_ASKS_AT_ONCE` asks run at a time, the threads of accounts whose pages
+    asked lately first, then what was written last.
+
+    An ask starts a program for a second of processor time, so a thread that
+    is quiet is left alone: T3 Code said that it is done, and its transcript
+    is as it was at that ask. Its next turn writes there. It is asked about
+    again after `t3_quiet` seconds. A word older than `t3_stale` seconds
+    counts as none, but for a thread that a round found quiet since.
 
     Beside that round a listed thread is asked about at once when its
     transcript shows what the kept word doesn't know of: a question opened or
@@ -366,10 +373,13 @@ class T3Watch:
         self.asked_at = 0.0
         self.refreshed_at = float("-inf")
         self.followed: dict[str, _Followed] = {}
+        self.rounds: dict[str, tuple[Stamp | None, float]] = {}
+        self.quiet: tuple[float, frozenset[str]] = float("-inf"), frozenset()
 
     def said(self, thread: str) -> threadpage.T3Said | None:
-        found = self.kept.get(thread)
-        return found if found and time.monotonic() - found.at <= self.limits.t3_stale else None
+        found, (looked, quiet), now = self.kept.get(thread), self.quiet, time.monotonic()
+        holds = found and now - (looked if thread in quiet else found.at) <= self.limits.t3_stale
+        return found if holds else None
 
     def asked(self, account: str = access.PERSONAL) -> None:
         """A page of `account` asked for something: keep the word fresh while
@@ -451,26 +461,33 @@ class T3Watch:
         kept when it comes."""
         self.refreshed_at = time.monotonic()
         waits = []
-        for thread in self._to_ask():
+        for bound, written in self._to_ask():
             with self.lock:
-                if thread in self.asking:
+                if bound.thread in self.asking:
                     continue
-                self.asking.add(thread)
+                self.asking.add(bound.thread)
+                self.rounds[bound.thread] = written, time.monotonic()
             waits.append(threading.Event())
-            self.queue.put((thread, waits[-1]))
+            self.queue.put((bound.thread, waits[-1]))
         self._start_askers()
         until = time.monotonic() + self.limits.t3_every
         for answered in waits:
             if not answered.wait(max(until - time.monotonic(), 0)):
                 return
 
-    def _to_ask(self) -> list[str]:
-        lately = time.monotonic() - self.limits.page_silent
+    def _to_ask(self) -> list[tuple[threadpage.Bound, Stamp | None]]:
+        """Whom this round asks about, each with its transcript as it is now."""
+        now = time.monotonic()
         with self.lock:
-            viewers = {account for account, at in self.viewers.items() if at >= lately}
+            viewers = {account for account, at in self.viewers.items() if at >= now - self.limits.page_silent}
             busy = {thread for thread, found in self.kept.items() if threadpage.busy(found)}
-        watched = self.threads.to_watch(self.limits.t3_written, busy)
-        return [bound.thread for bound in sorted(watched, key=lambda bound: bound.account not in viewers)]
+            done = self.kept.keys() - busy
+        watched = [(bound, changes.stamp(bound.transcript)) for bound in self.threads.to_watch(self.limits.t3_written, busy)]
+        asked = {bound.thread: self.rounds[bound.thread][1] for bound, written in watched
+                 if bound.thread in done and written is not None and self.rounds.get(bound.thread, (None, 0))[0] == written}
+        self.quiet = now, frozenset(asked)
+        due = [(bound, written) for bound, written in watched if now - asked.get(bound.thread, float("-inf")) >= self.limits.t3_quiet]
+        return sorted(due, key=lambda one: (one[0].account not in viewers, -(one[1].mtime if one[1] else 0)))
 
     def _start_askers(self) -> None:
         with self.lock:
