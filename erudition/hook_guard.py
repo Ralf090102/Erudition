@@ -12,6 +12,7 @@ Only a question without an answer ends the personal account's first."""
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import subprocess
@@ -172,8 +173,9 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
     account, `guard.account_block`. Both again on the composed commands when
     the raw text shows nothing, after `check`. A failure blocks a
     non-personal account (it raises to `git_guard`) and allows the personal
-    account with one line on stderr."""
-    from erudition import guard, psread, review
+    account with one line, on stderr and in `systemMessage`: Claude Code shows
+    the person only that one."""
+    from erudition import guard, review, shellread
 
     vault, lock, account = hook_account.account_of(hook_input, quiet=True)
     table = lock if isinstance(lock, access.AccessTable) else None
@@ -215,7 +217,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
             reason = guard.account_block(text, cwd, account.id, can_write, vault, as_read, reader) if strict else None
             if reason := reason or review.command_block(text, cwd, vault, policy_of, strict, as_read, reader):
                 return guard.BLOCK, f"BLOCKED: {reason}."
-        named = next(filter(None, map(guard.unread, reader.scripts(command))), None) if composed and reader is psread and not strict else None
+        named = next(filter(None, map(guard.unread, reader.scripts(command))), None) if composed and reader is not shellread and not strict else None
         return guard.ALLOW, f"the command runs, though code in it can't be read, which names {named}" if named else ""
 
     def both() -> Verdict:
@@ -232,7 +234,8 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         except ANY_FAILURE as exc:  # noqa: BLE001
             failed.append(f"{what} (allowing): {type(exc).__name__}: {exc}")
     if failed:
-        err(f"erudition hook git-guard: {failed[0]}")
+        err(line := f"erudition hook git-guard: {failed[0]}")
+        print(json.dumps({"systemMessage": line}))
     return guard.ALLOW, ""
 
 

@@ -44,7 +44,7 @@ from pathlib import Path, PureWindowsPath
 from types import ModuleType
 from urllib.parse import unquote
 
-from erudition import access, psread, shellread
+from erudition import access, shellread
 from erudition.manifest import folded
 from erudition.shellread import LIVE, Pipeline
 from erudition.shellread import program as _program
@@ -111,7 +111,11 @@ def _on_disk(question: Callable, path: str):
 
 def reader_of(hook_input: dict) -> ModuleType:
     """What reads the call's command: `shellread`, or `psread` for Claude Code's `PowerShell` tool."""
-    return psread if hook_input.get("tool_name") == "PowerShell" else shellread
+    if hook_input.get("tool_name") != "PowerShell":
+        return shellread
+    from erudition import psread
+
+    return psread
 
 
 def to_judge(command: str, composed: bool, reader: ModuleType) -> list[tuple[str, bool]]:
@@ -223,6 +227,7 @@ _ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
 _GUARDED = (("git", r"\b(?:commit|push|reset|clean|branch|checkout|restore|remote|config)\b"),
             ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""))
+_ENCODED = "-EncodedCommand"
 _ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
 _LEAVES_IT = re.compile(
     rf"-|-[0v]*i.*|--ignore-environment|(?:-\w*u|--unset=)?(?:{_ACCOUNT_FOLDER}|{LIVE}(?:=.*)?)", re.DOTALL)
@@ -548,7 +553,12 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
 def unread(whole: shellread.Script) -> str | None:
     """What a rule is about that the code in a script names which can't be read, else None."""
     codes = dict.fromkeys(script.unread for script in whole.within())
-    return psread.ENCODED if psread.ENCODED in codes else next(filter(None, map(_guarded_name, codes)), None)
+    return _ENCODED if _ENCODED in codes else next(filter(None, map(_guarded_name, codes)), None)
+
+
+def _is_of_bash(script: shellread.Script) -> bool:
+    """`psread` gives a kind of its own. It isn't loaded for a Bash command."""
+    return type(script) is shellread.Script
 
 
 def _guarded_name(code: str) -> str | None:
@@ -930,7 +940,7 @@ def composed_calls(command: str, cwd: str | None, reader: ModuleType = shellread
 
 
 def _calls_of(script: shellread.Script, here: Path | None, stands: tuple[str, ...]) -> Iterator[Call]:
-    return _in_order(script, stands) if isinstance(script, psread.Script) else _calls(script.pipelines, here, stands)
+    return _calls(script.pipelines, here, stands) if _is_of_bash(script) else _in_order(script, stands)
 
 
 def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = False,
@@ -947,10 +957,10 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
                 here = None if LIVE in stand else Path(stand)
                 yield Call("", args, here, False, raw, command, (stand,), at > 0, left, gives)
                 for inner in command.scripts:
-                    if not isinstance(inner, psread.Script):
+                    if _is_of_bash(inner):
                         yield from _calls(inner.pipelines, here, (stand,), is_left, gives)
             for inner in command.scripts:
-                if isinstance(inner, psread.Script):
+                if not _is_of_bash(inner):
                     places = yield from _in_order(inner, places, is_left, gives)
             if args[:1] == ["cd"]:
                 target = next((word for word in args[1:] if word[:1] != "-"), "~")
