@@ -2326,6 +2326,54 @@ def test_what_uvx_does_not_move_is_said_and_stays(unmoved, capsys, monkeypatch, 
     assert _tree(unmoved.tool, unmoved.bin) == before and not (unmoved.home / "current").exists()
 
 
+def makes_a_folder_of_the_lock(machine: Machine) -> str:
+    (machine.home / "upgrade.lock").unlink(missing_ok=True)
+    (machine.home / "upgrade.lock").mkdir(parents=True)
+    return f"{machine.home / 'upgrade.lock'} is a folder and no file; delete it and try again"
+
+
+def cannot_write(folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o555)
+    return folder
+
+
+CHECK_REFUSES = {
+    "a lock that is none": makes_a_folder_of_the_lock,
+    "no room for the versions": lambda one: f"nothing can be written in {cannot_write(one.home)}",
+    "no room for the launcher": lambda one: f"nothing can be written in {cannot_write(one.bin)}, where the launcher has to be",
+}
+
+
+@posix_only
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", CHECK_REFUSES)
+def test_a_move_that_check_refuses_is_the_one_that_the_run_refuses(unmoved, capsys, case):
+    said = CHECK_REFUSES[case](unmoved)
+    try:
+        outs = [unmoved.upgrade(capsys, *asked) for asked in (["--check"], [], ["--back", "--check"], ["--back"])]
+    finally:
+        for folder in filter(Path.exists, (unmoved.home, unmoved.bin)):
+            folder.chmod(0o755)
+    assert [(code, len(out)) for code, out in outs] == [(1, 1)] * 4
+    assert all(out[0].startswith(f"❌ upgrade: {said}") for _, out in outs), outs
+    assert unmoved.says() == f"erudition {OLD}" and not (unmoved.home / "versions").exists()
+
+
+def test_a_launcher_that_is_held_for_a_moment_is_still_known_as_one(machine, monkeypatch):
+    machine.install(OLD)
+    monkeypatch.setattr(versions, "HELD_SECONDS", 5)
+    refusals, read = [1, 2, 3], Path.read_bytes
+
+    def held(path: Path) -> bytes:
+        if path == machine.program and refusals and refusals.pop():
+            raise PermissionError(13, "in use")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", held)
+    assert machine.versions.on_the_path(machine.program) == "launcher" and not refusals
+
+
 # --- the bridge, for a session on Windows that holds uv's program (26) ------
 
 

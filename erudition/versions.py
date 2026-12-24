@@ -361,7 +361,10 @@ class Versions:
         go of it when the process ends in whatever way. Raises Busy after
         `wait` seconds, else after LOCK_SECONDS, and NoLock when there can't
         be one."""
-        self.folders.mkdir(parents=True, exist_ok=True)
+        try:
+            self.folders.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise NoLock(f"nothing can be written in {self.home} ({_why(exc)})") from exc
         until = time.monotonic() + (LOCK_SECONDS if wait is None else wait)
         fd = self._lock_file(os.O_CREAT)
         try:
@@ -385,6 +388,18 @@ class Versions:
             if how and not os.path.lexists(place):
                 raise NoLock(f"nothing can be written in {self.home} ({_why(exc)})") from exc
             raise NoLock(f"{place} can't be opened ({_why(exc)}); delete it and try again") from exc
+
+    def no_lock(self) -> str | None:
+        """Why no upgrade can begin here, as far as that is seen without
+        changing anything."""
+        if os.path.lexists(self.home / "upgrade.lock"):
+            try:
+                os.close(self._lock_file())
+            except NoLock as why:
+                return str(why)
+            return None
+        there = next(path for path in (self.home, *self.home.parents) if path.exists())
+        return None if os.access(there, os.W_OK) else f"nothing can be written in {there}"
 
     def is_busy(self) -> bool:
         """Whether an upgrade runs now."""
@@ -645,8 +660,8 @@ class Versions:
             except OSError as exc:
                 self.problems.append(f"couldn't write the launcher {place} ({_why(exc)})")
             return None
-        put_back = _as_it_is(place)
         try:
+            put_back = _as_it_is(place)
             self._take_the_place(place, wanted)
         except OSError as exc:
             refused = f"couldn't write the launcher {place} ({_why(exc)})"
@@ -731,10 +746,18 @@ class Versions:
 
 
 def _bytes_of(path: Path) -> bytes:
-    try:
-        return path.read_bytes()
-    except OSError:
-        return b""
+    """What the file at `path` holds, nothing for what can't be read: one
+    that another program holds is waited for as long as a write would be."""
+    until = time.monotonic() + HELD_SECONDS
+    while True:
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if time.monotonic() >= until:
+                return b""
+            time.sleep(0.05)
+        except OSError:
+            return b""
 
 
 def _as_it_is(path: Path) -> Callable[[], object]:

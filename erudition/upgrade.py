@@ -1038,7 +1038,7 @@ class _Beside:
             raise Refusal(f"{target} is from before versions had folders of their own; to go back to it: uv tool install --force {PACKAGE}=={target}")
         if args.to is None and pin.problem:
             print(f"⚠️ upgrade: {pin.problem}")
-        self.refuse_another_place()
+        self.refuse_what_cannot_begin()
         if args.check:
             return self.say_what_would_happen(target)
         with _alone(versions):
@@ -1096,7 +1096,7 @@ class _Beside:
         from erudition.versions import Failed, State, check, command
 
         versions = self.versions
-        self.refuse_another_place()
+        self.refuse_what_cannot_begin()
         if self.args.check:
             return self.say_what_back_would_do()
         with _alone(versions):
@@ -1203,10 +1203,15 @@ class _Beside:
         return (found is not None and place is not None and os.path.basename(found).lower() == place.name
                 and access.same_folder(Path(found).parent, place.parent))
 
-    def refuse_another_place(self) -> None:
-        """Until the first move `erudition` can be uv's link in a folder that
-        uv doesn't use any more. The launcher would lie beside it, and the link
-        would end with uv's install."""
+    def refuse_what_cannot_begin(self) -> None:
+        """Refusal for what stops each run, as far as it is seen before it
+        has changed anything. Until the first move `erudition` can also be uv's
+        link in a folder that uv doesn't use any more: the launcher would lie
+        beside it, and the link would end with uv's install."""
+        if why := self.versions.no_lock():
+            raise Refusal(why)
+        if self.place and self.place.parent.is_dir() and not os.access(self.place.parent, os.W_OK) and self.on_the_path() != "launcher":
+            raise Refusal(f"nothing can be written in {self.place.parent}, where the launcher has to be")
         found = self.host.found(self.host.prefix) if self.runs_from_uv() else None
         if found is None or self.paths is None or self.is_the_place(found):
             return
