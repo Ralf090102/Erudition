@@ -447,9 +447,10 @@ def test_a_look_asks_no_file_the_list_tells_of_but_links_and_every_fifteen_secon
 @pytest.mark.parametrize("tick, behind, waits", [(2.0, 0, 2.1), (2.0, 0.0156, 2.1), (0.0156, 0, 0.06)])
 def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, lists_tell, tick, behind, waits):
     """A file system whose times move in steps of 2 s (FAT) or 15.6 ms
-    (Windows), by a clock that is a little `behind` Python's."""
-    step, late = int(tick * 1e9), int(behind * 1e9)
-    Dated(monkeypatch, vault, lambda name, at: (at - late) // step * step)
+    (Windows), by a clock that is a little `behind` Python's. Only the first
+    dates a file at a whole second, which is how the two are told apart."""
+    step, late, off = int(tick * 1e9), int(behind * 1e9), int(tick < 1)
+    Dated(monkeypatch, vault, lambda name, at: (at - late) // step * step + off)
     kept, n, until = vaultscan.Kept(vault), 0, time.monotonic() + 2 * tick
     while n < 20 or time.monotonic() < until:
         n += 1

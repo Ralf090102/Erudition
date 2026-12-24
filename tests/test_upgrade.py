@@ -235,6 +235,7 @@ def _host(world, **overrides) -> upgrade.Host:
         "launch": lambda argv, log_root: launched.append((argv, log_root)),
         "base_python": lambda: "C:/uv/python/cpython-3.13/python.exe",
         "in_use": lambda path: False,
+        "found": lambda prefix: str(world["bin"] / "erudition"),
     }
     fields.update(overrides)
     host = upgrade.Host(**fields)
@@ -541,17 +542,20 @@ def test_a_version_someone_else_published_is_refused_before_uv_installs(world, c
 
 
 @pytest.mark.parametrize("version, why", [
-    ("9.9.9", "erudition-mcp 9.9.9 is not on PyPI (yet?)"),
+    ("9.9.9", "9.9.9 wasn't installed: PyPI didn't prove who published it (erudition-mcp 9.9.9 is not on PyPI (yet?)); "),
     ("0.12.0", "erudition-mcp 0.12.0 was taken back (yanked)"),
 ])
 def test_a_pin_of_what_pypi_would_not_give_is_a_refusal_and_no_install(world, capsys, version, why):
+    """The first is one that would get a folder of its own: what it says of the
+    `erudition` that runs then is in test_versions.py, where that one answers."""
     release_of(world["pypi"], "0.12.0")
     world["pypi"].answers["/pypi/erudition-mcp/0.12.0/json"]["info"]["yanked"] = True
     _file_pins(world, version)
     before = _tree(world["tools"].parent, world["bin"])
 
-    assert _upgrade(world, capsys) == (1, [f"❌ upgrade: {why}"])
+    code, (refusal,) = _upgrade(world, capsys)
 
+    assert code == 1 and refusal.startswith(f"❌ upgrade: {why}")
     assert _installs(world) == [] and _tree(world["tools"].parent, world["bin"]) == before
 
 
@@ -1603,7 +1607,7 @@ def test_after_an_install_uv_and_the_next_upgrade_still_work(real):
     assert result.returncode == 0, result.stderr
     assert _what_is_installed(real) == OURS
     paths = _child_paths(real)
-    assert upgrade._source(paths, _host(real), paths.folder) == "pypi"
+    assert upgrade._source(paths.folder) == "pypi"
     assert _for_real(real, "0.12.5") == upgrade.Outcome(True, "installed 0.12.5")
 
 

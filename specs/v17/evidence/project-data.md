@@ -106,6 +106,7 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    "error": 0,
    "check": 0,
    "access": 0,
+   "update": 0,
    "blocked": 1,
    "machine": 0,
    "draft": 1

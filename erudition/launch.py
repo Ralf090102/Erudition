@@ -59,11 +59,12 @@ def launch_server(vault: Path) -> None:
 
 def launch_detached(
     argv: list[str], vault: Path, env: dict[str, str] | None = None, log_name: str = LOG_NAME, cwd: Path | None = None,
-) -> None:
+) -> subprocess.Popen[bytes]:
     """Start `argv` so it outlives the hook, logging to `.erudition/`. It gets
     the vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR) as
     ERUDITION_VAULT_PATH, so the digest can't fall back to another one.
-    `env` replaces the hook's environment when given."""
+    `env` replaces the hook's environment when given. Gives the process, for
+    which nobody waits here."""
     log = Path(vault) / ".erudition" / log_name
     ensure_workdir(log.parent)
     _trim(log)
@@ -81,11 +82,11 @@ def launch_detached(
             # platform: DETACHED_PROCESS has no console, so Windows opens a visible one for each child (claude, git)
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             try:
-                subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+                return subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
             except OSError:
                 # platform: the hook's Windows job forbids breakaway; a kill-on-close job then ends the digest too
-                subprocess.Popen(argv, creationflags=flags, **kwargs)
+                return subprocess.Popen(argv, creationflags=flags, **kwargs)
         else:
-            subprocess.Popen(argv, start_new_session=True, **kwargs)
+            return subprocess.Popen(argv, start_new_session=True, **kwargs)
     finally:
         out.close()

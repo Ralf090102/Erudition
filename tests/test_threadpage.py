@@ -1034,7 +1034,7 @@ def test_a_project_an_account_may_not_read_is_none(vault, acme, tmp_path):
 
 
 DEFAULT_SETTINGS = {"open_in_threads": True, "theme": "ridge", "appearance": "system", "accent": "", "idle_hours": 2,
-                    "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest"}
+                    "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest", "new_versions": "daily"}
 
 
 def test_settings_are_kept_per_account_and_default_to_on(vault):
