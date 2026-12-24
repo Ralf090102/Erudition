@@ -513,6 +513,7 @@ What changes by itself never moves under a person: while one types, selects, hol
 ## Components
 
 - **Buttons:** plain is outlined in the text colour, 4 px corners, 8 by 12 px, Montserrat 12/600. One filled accent button a view at most, for the view's one action. Compact is always plain.
+- **A question before an action** stands in place, on its own line above two plain buttons; Escape and Not now lead back to the button.
 - **A button that loads what it opens** reads "Loading" until it is there. A failure is said under the list, which stays.
 - **Bar over the page:** `error` when Erudition has stopped or another program has its address, `panel` with `panel-text` when it was updated and waits for the person's text.
 - **Card:** surface, a 1 px border, 8 px corners, 16 px padding.
@@ -526,6 +527,7 @@ What changes by itself never moves under a person: while one types, selects, hol
 - **Inputs:** a declared input is its label in 600 with the why muted, then a line per target with its size at the right edge and its count in mono below; hairlines between inputs. "never read" is ordinary text: nothing here is red.
 - **Peek:** a note read beside the view that names it: surface, 480 px wide at the right edge with a 1 px border on its left, the whole width under 900 px, over a scrim of the canvas at 60 %. Its two or three plain buttons stay at the top while it scrolls. It lies over the page and under the toasts, and casts no shadow.
 - **Add to inbox:** a second field under Search, on the rail's own ground; over the last 100 of its 500 characters, a muted count at its right end.
+- **To tidy:** a card with one fold, its count in the head. Memories of a group stand side by side from 230 px each, the group's Keep at the right edge above them; hairlines between groups. Red only on the Delete that confirms and on Save.
 - **Project tile:** a 20 px square in the text colour with the project's letter in Anton.
 - **Focus ring:** 2 px in the focus role, 2 px off the element, on every control.
 
