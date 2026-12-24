@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 import erudition
+import pace
 import page_world
 import ui_world
 from erudition import doctor, home, ui
@@ -921,7 +922,8 @@ def test_a_ctrl_c_at_any_moment_of_the_wait_stays_a_ctrl_c():
             sys.settrace(outer)
         return ""
 
-    ends = list(itertools.takewhile(bool, map(ended, itertools.count(1))))
+    with pace.no_tidying():
+        ends = list(itertools.takewhile(bool, map(ended, itertools.count(1))))
     assert len(ends) > 20 and set(ends) == {"KeyboardInterrupt()"}
 
 

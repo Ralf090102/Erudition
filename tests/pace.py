@@ -26,15 +26,16 @@ ENOUGH = 0.15 if sys.platform == "win32" else 0.0
 
 def seconds(work: Callable[[], object]) -> float:
     """The best of three runs of `work`, in processor time."""
-    with _no_tidying():
+    with no_tidying():
         return min(_a_run(work) for _ in range(3))
 
 
 @contextlib.contextmanager
-def _no_tidying() -> Iterator[None]:
+def no_tidying() -> Iterator[None]:
     """Python looks for objects that nobody uses while work makes new ones,
     and the look takes as long as the process is large: after 3,800 tests it
-    took most of a run on CI (2026-12-24)."""
+    took most of a run on CI (2026-12-24). It also calls whom it finds in
+    `gc.callbacks`, Hypothesis among them, and drops an error raised there."""
     was_on = gc.isenabled()
     gc.disable()
     try:
