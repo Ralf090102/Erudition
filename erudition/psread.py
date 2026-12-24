@@ -446,7 +446,9 @@ class _Reader:
             words, is_plain = [self._string()], True
         elif number := self._takes(_NUMBER):
             words, is_plain = [number[0]], True
-        elif self._takes(r"[$@]?\("):
+        elif opened := self._takes(rf"[$@]?\({_LINES.pattern}"):
+            if opened[0][0] == "(" and (_WITH_A_BLOCK.match(self.text, self.at) or _LEAVES.match(self.text, self.at)):
+                raise UnreadableError
             words, is_plain = self._gives(r"\)")
         elif self._takes(r"@\{"):
             self._table()

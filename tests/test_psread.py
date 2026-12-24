@@ -64,7 +64,7 @@ def test_the_words_powershell_sees(command, words):
 
 
 @pytest.mark.parametrize("command", ["git 'push", 'git "push', "git @'\npush", "git (push", "if (a) { git push", "git push }", "a )", "'git' push", "$x git", "<# git",
-                                     "| git", "@{a", "git push && ", "class A { b() { git push } }"])
+                                     "| git", "@{a", "git push && ", "class A { b() { git push } }", "echo (if (a) { git push })"])
 def test_what_powershell_refuses_or_this_reader_does_not_know_is_not_read(command):
     assert psread.read(command) is None
 
