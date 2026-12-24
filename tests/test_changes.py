@@ -1276,6 +1276,24 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
     assert statistics.median(questions) < a_pass / 9
 
 
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
+    """However many there are: only "How it got here" and the Inputs ask for
+    them, and neither is among what the page asks for every second."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    page_world.subagent(bound.transcript, "one", vault.parent / "code/Shop-Site", [vault / BAKERY])
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+
+    def looked_at(work: Callable[[], object]) -> bool:
+        return any("subagents" in path.parts for _, path in opened(work, vault.parent))
+
+    for topic in page.topics():
+        assert not looked_at(lambda topic=topic: (server.ask(topic, view, server.documents.look()), server.ask(topic, view))), topic
+    assert looked_at(lambda: server.load_tree({"thread": THREAD[account]}, view))
+
+
 # --- the kept vault under its readers ------------------------------------------------------------
 
 
