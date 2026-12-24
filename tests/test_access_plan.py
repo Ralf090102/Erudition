@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import errno
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -901,31 +902,42 @@ def test_a_config_folder_that_closes_during_the_approval_is_named_once(world, mo
     assert [line.partition(": can't read its config folder: ")[0] for line in outcome.failed] == [step]
 
 
-HELD_FOR = range(1, 10)
+HOLDS = [(first, reads) for first in range(1, 9) for reads in (1, 2, 100)]
 
 
-def _approve_while_held(world: World, monkeypatch, reads: int) -> access_plan.Outcome:
-    """Every step after the read-back reads the lock anew: the first `reads`
-    of them find it held."""
-    plan, held = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), []
+def _approve_while_held(world: World, monkeypatch, first: int, reads: int) -> access_plan.Outcome:
+    """Every step after the read-back reads the lock anew: `reads` of them,
+    from the `first` one on, find it held."""
+    plan, asked = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), itertools.count(1)
+
+    def held(read):
+        def refusing(self, *args, **kwargs):
+            if self == world.lock and first <= next(asked) < first + reads:
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            return read(self, *args, **kwargs)
+
+        return refusing
+
+    def begins() -> None:
+        for name in ("read_bytes", "read_text"):
+            patch.setattr(Path, name, held(getattr(Path, name)))
+
     with monkeypatch.context() as patch:
-        _once(patch, access_plan, "_read_back", lambda: held.append(refused(patch, world.lock, reads)))
-        outcome = _both(plan)
-    assert len(held) == 1
-    return outcome
+        _once(patch, access_plan, "_read_back", begins)
+        return _both(plan)
 
 
-@pytest.mark.parametrize("reads", HELD_FOR)
-def test_a_claude_md_left_as_it_was_is_named_however_long_the_lock_is_held(world, monkeypatch, reads):
+@pytest.mark.parametrize(("first", "reads"), HOLDS)
+def test_a_claude_md_left_as_it_was_is_named_whenever_the_lock_is_held(world, monkeypatch, first, reads):
     """An account whose access can't be read looks like one with nothing to do."""
-    failed = _approve_while_held(world, monkeypatch, reads).failed
+    failed = _approve_while_held(world, monkeypatch, first, reads).failed
     assert _rendered(world, "acme") or any(line.startswith(("CLAUDE.md: acme ", access.LOCK_PATH)) for line in failed)
 
 
-@pytest.mark.parametrize("reads", HELD_FOR)
-def test_a_lock_held_for_a_moment_leaves_no_claude_md_as_it_was(world, monkeypatch, reads):
+@pytest.mark.parametrize(("first", "reads"), HOLDS)
+def test_a_lock_held_for_a_moment_leaves_no_claude_md_as_it_was(world, monkeypatch, first, reads):
     monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
-    outcome = _approve_while_held(world, monkeypatch, reads)
+    outcome = _approve_while_held(world, monkeypatch, first, reads)
     assert outcome.failed == () and "CLAUDE.md: re-rendered for acme" in outcome.lines and _rendered(world, "acme")
 
 

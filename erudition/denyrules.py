@@ -230,28 +230,22 @@ def survey(root: Path | None) -> Survey:
     return [(folder, origin_of(folder)) for folder in repo_folders(root)]
 
 
-def live_manifest(vault: Path, table: AccessTable | None = None) -> Manifest:
+def live_manifest(vault: Path, table: AccessTable | None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
-    it is missing or empty though accounts were approved from it. A caller
-    that holds the approved `table` passes it: read again, the lock may be gone
-    as well. Without one, a lock that can't be read may name accounts."""
+    it is missing or empty though accounts were approved from it. `table` is
+    the approved one that the caller judges by (None: there is none), since
+    the lock, read again, may be gone in the same checkout."""
     path = vault / DEFAULT_MANIFEST_PATH
 
     def read() -> Manifest:
         with contextlib.suppress(FileNotFoundError):
             path.stat()
         manifest = Vault(vault).manifest
-        if manifest == Manifest() and not manifest.access_source and _has_accounts(table or access.load_lock(vault)):
+        if manifest == Manifest() and not manifest.access_source and table and set(table.accounts) - {PERSONAL}:
             raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} is missing or empty")
         return manifest
 
     return when_free(read, path)
-
-
-def _has_accounts(approved: AccessTable | access.LockProblem) -> bool:
-    if isinstance(approved, access.LockProblem):
-        return approved.kind != "missing"
-    return bool(set(approved.accounts) - {PERSONAL})
 
 
 def live_hints(vault: Path, table: AccessTable | None = None) -> Hints:

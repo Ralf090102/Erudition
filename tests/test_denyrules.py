@@ -830,9 +830,9 @@ def test_a_broken_note_interface_changes_no_rule_when_the_manifest_maps_no_repo(
     world.write_manifest(MANIFEST)
     world.approve()
     UNREAD[why](world, monkeypatch)
-    with pytest.raises(denyrules.HintsUnread):
-        denyrules.live_hints(world.vault)
     lock = load_lock(world.vault)
+    with pytest.raises(denyrules.HintsUnread):
+        denyrules.live_hints(world.vault, lock)
     assert denyrules.folder_zone(lock, world.code / "ThirdParty", world.code, world.vault) is None
     capsys.readouterr()
     _refresh(world)
@@ -938,7 +938,7 @@ def test_a_file_that_stays_held_is_waited_for_once(hinted, monkeypatch, held):
 
 
 def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):
-    assert denyrules.live_hints(tmp_path) == ({}, "01-Projects")
+    assert denyrules.live_hints(tmp_path, None) == ({}, "01-Projects")
 
 
 @pytest.mark.parametrize("held", ["manifest", "settings"])
