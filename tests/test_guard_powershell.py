@@ -118,6 +118,8 @@ DESTRUCTIVE = [
     "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"git reset --hard\"'",
     "Start-Process -Wait -WindowStyle Hidden -FilePath:cmd.exe -ArgumentList '/c', 'cd /d \"C:/my repo\" && git reset --hard'",
     "saps -NoNewWindow pwsh '-c git clean -fd'",
+    "Start-Process -nnw git 'push --force'",
+    "Start-Process -Wait git 'push --force'",
     "py -3 -c \"import os; os.system('git reset --hard')\"",
     "git submodule foreach --recursive 'git reset --hard'",
     "git -C x submodule foreach 'git checkout . && git status'",
@@ -268,6 +270,10 @@ AS_A_WHOLE = [
     "cd <vault>; Get-ChildItem -Depth 3",
     "cd <vault>; rg token",
     "cmd /c \"dir /s <vault>\"",
+    "cd <vault>; findstr /s /i token *.md",
+    "cd <vault>; findstr /sin /c:\"a token\" *.md",
+    "cmd /c \"cd /d <vault> && findstr /s token *.md\"",
+    "findstr /s token <vault>/*",
 ]
 
 MERGES = [
@@ -338,6 +344,8 @@ CODE_IN_A_STRING = [
     ("npx concurrently \"npm test\" \"npm run api\"", 0),
     ("npm exec -c \"git reset --hard\"", 2),
     ("npm exec -c \"npm test\"", 0),
+    ("npx -c \"git push --force\"", 2),
+    ("npx concurrently -c \"blue,red\" \"npm test\" \"git push --force\"", 2),
 ]
 
 
@@ -454,6 +462,14 @@ ORDINARY = [
     "Start-Job -WorkingDirectory C:/x { npm test }; git commit -m x",
     "git commit -m x; Start-Job -WorkingDirectory C:/x { npm test }",
     "Start-Job { git push origin feat/x }",
+    "if ($LASTEXITCODE -eq 0) { git push origin feat/x }\nStart-Process npm.cmd -ArgumentList 'run dev' -WorkingDirectory C:/x",
+    "1..2 | ForEach-Object { git commit -m x }; pwsh -wd C:/x -c 'npm test'",
+    "Start-Process npm.cmd -ArgumentList 'run dev' -WorkingDirectory C:\\git\\my-config",
+    "Start-Process git -ArgumentList 'fetch' -WorkingDirectory:C:\\repos\\remote-agent",
+    "docker run --rm -v \"${PWD}:/work\" -w /work alpine/git branch -a",
+    "rg -wo 'git push' docs",
+    "findstr /s /i token *.md",
+    "netstat -ano | findstr :8000",
     "py -3 -c \"print('hello')\"",
     "py -m pytest -q -k 'git push'",
     "git submodule foreach 'git status'",
@@ -464,6 +480,7 @@ ORDINARY = [
     "git tag -a v1 -m 'rebase --exec git reset --hard'",
     "npx concurrently \"npm run dev\" \"npm run api\"",
     "npx prettier --check 'git reset --hard'",
+    "npx jest -c jest.config.js -t 'refuses git reset --hard'",
     "Write-Host \"git reset --hard; git push --force\"",
     "Start-Process notepad README.md",
     "Start-Process -FilePath code -ArgumentList '.' -NoNewWindow",
@@ -540,6 +557,7 @@ UNREAD = [
     ("$c = @'\ngit commit -m x\n'@\n$c + ' -a' | powershell -Command -", "git commit"),
     ("cmd /c \"git push %FLAGS%\"", "git push"),
     ("bash -c \"git push $x\"", "git push"),
+    ("cmd /c 'git push \"%FLAGS%\"'", "git push"),
     # Forms that aren't followed: a folder given by parameter, and what only `cmd` reads.
     ("pwsh -WorkingDirectory C:\\x -Command \"git commit -m x\"", "git commit"),
     ("Start-Process git -ArgumentList 'commit -m x' -WorkingDirectory C:\\x", "git commit"),
@@ -553,6 +571,7 @@ UNREAD = [
     ("pwsh -wd:<own> -c { git push }", "git push"),
     ("Start-Job -WorkingDirectory <own> { git push }", "git push"),
     ("Start-Job -ScriptBlock { git push } -WorkingDirectory <own>", "git push"),
+    ("npm test; if ($?) { npm run api }; sajb { git push } -WorkingDirectory <own>", "git push"),
     ("Start-ThreadJob { gh pr list } -WorkingDirectory C:/x", "gh"),
     ("git submodule foreach \"git push $x\"", "git push"),
 ]

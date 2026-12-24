@@ -50,4 +50,8 @@ Claude Code 2.1.356, `claude -p`, a throwaway repo, a command of `echo` alone th
 
 ## Size
 
-`erudition/` against its base: 753 lines in, 196 out, 557 net.
+`erudition/` against its base: 753 lines in, 196 out, 557 net, and 21 more for the second review's findings. The coordinator allowed it (2026-12-24): the first review's findings on `cmd` and `Start-Process` needed the room, and the forms the ticket would drop first are the ones agents write on Windows.
+
+## The second review's small findings
+
+It passed the ticket at 49057b4 with 640 rows of its own, and named seven small points. All are cured, each with rows that failed before: a block or a folder's name beside `Start-Process -WorkingDirectory` was read as its code; `/work` and `-wo` of other programs counted as that parameter; every string after an `npx … -c` counted as code; `-nnw` hid the program; `findstr /s` in the vault passed; two rules had no row that failed without them.

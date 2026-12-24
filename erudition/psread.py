@@ -69,14 +69,15 @@ for _ in range(4):
 ENCODED = "-EncodedCommand"
 """What `Script.unread` says of code that is in no letters to read."""
 _MEANS = {name: means for means, names in {
-    "cd": "set-location push-location sl chdir pushd cd", "popd": "pop-location popd", "ls": "get-childitem gci dir ls", "grep": "select-string sls",
+    "cd": "set-location push-location sl chdir pushd cd", "popd": "pop-location popd", "ls": "get-childitem gci dir ls", "grep": "select-string sls findstr",
     "export": "set-item si new-item ni set-content sc", "unset": "remove-item ri rm del erase rd rmdir clear-item cli",
-    "start": "start-process saps start", "iex": "invoke-expression iex", "echo": "write-output write echo", "powershell": "powershell pwsh", "python": "py",
+    "start": "start-process saps start", "start-job": "start-job sajb start-threadjob", "iex": "invoke-expression iex", "echo": "write-output write echo", "powershell": "powershell pwsh", "python": "py",
 }.items() for name in names.split()}
 _MOVES_BY_NAME = re.compile(r"(?:cd|chdir)([.~/\\].*)|([A-Za-z]:)")
 _AN_OPTION = re.compile(rf"(-[A-Za-z]\w*):([^{LIVE}]?.*)", re.DOTALL)
 _WITH_A_VALUE = re.compile(r"-(?:fi(?!le$)|inc|exc|d(?!i)|a|enc|er|cont|cu)\w*", re.IGNORECASE)
 _BELOW = re.compile(r"(?i)-r\w*|-s|-d(?!i)\w*|/s")
+_OF_FINDSTR = re.compile(r"(?is)/(?:([belrsixvnmop]+|off(?:line)?)|[a-z]:(.*))")
 _IN_ENV = re.compile(r"(?:env|\$env|\$\{env):[\\/]*(\w+)\}?", re.IGNORECASE)
 _SET_BY_NAME = re.compile(r"CLAUDE_CONFIG_DIR|GIT_\w+|GH_REPO", re.IGNORECASE)
 _HOLDS_A_MESSAGE = frozenset("commit tag merge notes stash pr issue release".split())
@@ -124,13 +125,25 @@ def _composed(pipelines: list[Pipeline] | None, source: str, is_unsure: bool, le
     for i, pipeline in enumerate(pipelines):
         for at, command in enumerate(pipeline.commands):
             command.scripts = list(_handed_on(pipeline, at, level + 1)) if command.words and not command.is_value else []
-            if any(map(_ELSEWHERE.fullmatch, command.args)):
-                blocks = next((j for j in range(i, 0, -1) if pipelines[j - 1].commands[0].depth <= command.depth), 0)
-                command.scripts.append(Script([], _without_quotes(" ".join(p.said() for p in pipelines[blocks : i + 1]))))
+            if words := _runs_elsewhere(command):
+                others = [other for other in pipeline.commands if other is not command]
+                said = [p.said() for p in (*pipelines[command.begun : i], Pipeline([*others, Command(words)]))]
+                command.scripts.append(Script([], _without_quotes(" ".join(said))))
             if any(script.unread for script in command.scripts):
                 script.unread = script.unread or " ".join(word for p in pipelines for c in p.commands if c.is_value for word in c.words)
     script.pipelines = [told for pipeline in pipelines for told in _as_rules_know(pipeline)]
     return script
+
+
+def _runs_elsewhere(command: Command) -> list[str]:
+    """The words of a command that runs something in the folder its parameter names, but for that folder, which is no code.
+    None of any other command."""
+    args = command.args[shellread.program_at(command.args) :]
+    if _MEANS.get(program("".join(args[:1]))) not in ("powershell", "start", "start-job"):
+        return []
+    kept = [word for before, word in zip(["", *args], args, strict=False) if not _ELSEWHERE.fullmatch(word)
+            and (":" in before or not _ELSEWHERE.fullmatch(before))]
+    return kept if len(kept) < len(args) else []
 
 
 def _without_quotes(text: str) -> str:
@@ -154,8 +167,10 @@ def _handed_on(pipeline: Pipeline, at: int, level: int) -> Iterator[shellread.Sc
         for words in (args, [word.replace('"', "") for word in args]):
             yield from shellread._handed_over(Pipeline([Command(words, texts=[_fed(pipeline, at)] if at else [])]), 0, source, level)
     taker, others = _TAKES_STRINGS.get(name, _NOTHING), _HOLDS_A_MESSAGE if name == "git" else ()
-    if taker.fullmatch(next((word for word in args if word in others or taker.fullmatch(word)), "")):
-        yield from (shellread._script(re.sub(r"\A(?:--\w+=|-x)", "", word), source, level) for word in rest if re.search(r"\s", word))
+    taken = next((i for i, word in enumerate(args) if word in others or taker.fullmatch(word)), None)
+    if taken is not None and taker.fullmatch(option := args[taken]):
+        given = args[taken : taken + 2 - ("=" in option)] if option[0] == "-" else rest
+        yield from (shellread._script(re.sub(r"\A(?:--\w+=|-x)", "", word), source, level) for word in given if re.search(r"\s", word))
 
 
 def _given_to_cmd(words: list[str], source: str, level: int) -> Script:
@@ -182,7 +197,7 @@ def _started(groups: list[list[str]]) -> list[str]:
         if option is None or option[2]:
             given.setdefault(option[1][:2].lower() if option else name or ("ar" if given["fi"] else "fi"), []).extend([option[2] if option else word, *more])
             name = ""
-        elif not re.fullmatch(r"(?i)(?:wa|no|p|lo|us|verbo|wh|co|db|vb|de)\w*", option[1]):
+        elif not re.fullmatch(r"(?i)(?:wa|n[on]|p|l[ou]|us|verbo|wh|co|db|vb|de)\w*", option[1]):
             name = option[1][:2].lower()
     return ["".join(given["fi"]) or LIVE, *_arguments(" ".join(given["ar"]))]
 
@@ -266,6 +281,10 @@ def _in_bash_words(args: list[str], is_worked_out: bool) -> list[str]:
         at = next((i for i, word in enumerate(rest) if _IN_ENV.fullmatch(word)), None)
         if at is not None and (named := _IN_ENV.fullmatch(rest[at])):
             return ["unset", named[1]] if means == "unset" else ["export", f"{named[1]}={rest[-1] if at + 1 < len(rest) else LIVE}"]
+    if name == "findstr":
+        options = [found for word in rest for found in [_OF_FINDSTR.fullmatch(word)] if found]
+        return ["grep", *["-r"] * any("s" in (found[1] or "").lower() for found in options), *(f"-e{found[2]}" for found in options if found[2]),
+                *(word for word in rest if not _OF_FINDSTR.fullmatch(word))]
     if means in ("ls", "grep"):
         pattern = next((i + 1 for i, word in enumerate(rest) if re.fullmatch(r"(?i)-pat(?!h$)\w*", word)), None)
         kept = [f"-{before}={word}" if _WITH_A_VALUE.fullmatch(before) else word for before, word in zip(["", *rest], rest, strict=False)
@@ -377,7 +396,7 @@ class _Reader:
                 return
 
     def _command(self, value: Command | None, assigned: str) -> Command:
-        command = value or Command(depth=self.depth, assigned=assigned)
+        command = value or Command(depth=self.depth, begun=len(self.done), assigned=assigned)
         if value is None and not self._takes(_CALLS) and self.here not in tuple("]<"):
             command.words.append(self._bare(is_literal=True))
         no_more_parameters = False
