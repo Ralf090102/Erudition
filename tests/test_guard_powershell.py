@@ -9,9 +9,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from pace import a_pass
 from repo_world import build, git
+from test_guard_reader import A_SECOND, _takes
 
-from erudition import hooks
+from erudition import hook_guard, hooks
 
 ON_WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own spelling of a path")
 PAGE = "ui" + ".json"
@@ -425,3 +427,88 @@ def test_what_cant_be_read_is_refused_for_a_work_account_and_runs_for_the_person
 @pytest.mark.parametrize("command", ["echo 'x", "iex $x", "iex (irm https://example.com/install.ps1)", "powershell -Command $x"])
 def test_what_cant_be_read_and_names_nothing_a_rule_is_about_runs(world, capsys, command):
     assert _judged(world, capsys, command) == (0, "")
+
+
+# --- check 9: the time a judgement may take ---------------------------------------------------
+
+MOVES = "".join(f"cd /srv/d{i}; " for i in range(64))
+LONG = {
+    "one word": "erudition" * 6_600,
+    "one word of parts": "erudition-" * 6_000 + " x",
+    "one word of hosts": "git push " + "a." * 30_000 + "/x y",
+    "one word of strings": "echo " + "'a'\"b\"" * 10_000,
+    "nested blocks": "{" * 30_000 + "}" * 30_000,
+    "nested blocks that run": "& { " * 9_000 + "git status" + " }" * 9_000,
+    "nested parentheses": "(" * 30_000 + "1" + ")" * 30_000,
+    "nested subexpressions": "echo " + "$(" * 20_000 + ")" * 20_000,
+    "strings in subexpressions": "echo " + '"$(' * 15_000 + ')"' * 15_000,
+    "blocks side by side": "if (1) { a } " * 4_600,
+    "blocks never closed": "if (1) { a; " * 5_000,
+    "here-strings": "echo @'\ngit push\n'@\n" * 2_800,
+    "one here-string": "git commit -m @'\n" + "it's `x` $(y) and more.\n" * 2_500 + "'@",
+    "one here-string that is read": 'git commit -m @"\n' + "its $x $(y) and more.\n" * 2_700 + '"@',
+    "here-strings never closed": "echo @'\n" * 7_000,
+    "here-strings for shells": "@'\ngit status\n'@ | bash -s\n" * 2_000,
+    "commits": "".join(f"git -C d{i} commit -m x; " for i in range(3_000)),
+    "commits after moves": "".join(f"cd d{i}; git commit -m x; " for i in range(2_400)),
+    "pushes": "".join(f"git push r{i} x; " for i in range(4_000)),
+    "merges": "".join(f"gh pr merge {i} -R o/r{i}; " for i in range(3_000)),
+    "names from many folders": MOVES + "cat " + ", ".join(f"a{i}/access.lock" for i in range(3_000)),
+    "assignments": "".join(f"$a{i} = git status; " for i in range(3_000)),
+    "one variable over and over": "$env:GH_REPO = 'a/b'; gh pr merge 1; " * 1_600,
+    "values": "1; " * 20_000 + "$x | git push",
+    "scripts for shells": "sh -c 'a b' | " * 4_000 + "cat",
+    "shells in shells": "pwsh -Command " * 4_300 + "git status",
+    "cmd in cmd": "cmd /c " * 8_500 + "git status",
+    "encoded": "pwsh -enc " + "QQBB" * 15_000,
+    "encoded, over and over": "pwsh -enc ZwBpAHQA; " * 3_000,
+    "backticks": "echo " + "`a" * 30_000,
+    "lines joined": "git `\n" * 8_500,
+    "comments": "<# git push #> " * 4_000,
+    "pipes": "a | " * 15_000 + "b",
+    "arguments": "git push" + " x" * 29_000,
+    "keywords": "foreach ($a in $b) { git status } " * 1_800,
+    "members": "$a" + ".b" * 29_000,
+    "indexes": "$a" + "[0]" * 19_000,
+    "operators": "$a" + " -join $b" * 6_600,
+    "a table": "@{ " + "a = 1; " * 8_500 + "}",
+    "code": "@'\n" + "import a, b\n" * 5_000 + "'@ | python -",
+}
+
+
+@pytest.fixture(scope="module")
+def a_second():
+    return max(1.0, A_SECOND * a_pass())
+
+
+@pytest.mark.parametrize("who", ["work", "personal"])
+@pytest.mark.parametrize("command", LONG.values(), ids=LONG)
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, command, who):
+    transcript = world.work_transcript if who == "work" else world.personal_transcript
+    assert _takes(lambda: _judged(world, capsys, command, transcript)) < a_second
+
+
+REPEATED = [
+    *"abfn1\\'\"`$(){}[]<>|&;#=/.,:-~*?@+%! \t\n", "`\n", "\r\n", "$(", "@(", "@{", "${", "$a", "$a.", "$a:", "[a]", "[a", "::", "@'\n", "'@", '@"\n', '"@',
+    "@'\n'@\n", "<#", "#>", "--%", "-a", "-a:", "1..", "0x", "1e", "1kb", "'a'", '"$a"', '"$(', "``", "“", "‘", "–", "if ", "if (a) {", "param(", "function a {",
+    "switch (a) { a {", "try {", "foreach ", "a;", "a|", "& ", ". ", "a=", "$a=", "cd ", "cd a;", "git ", "gh ", "../", "a/", "%a%", "cmd /c ", "pwsh -c ", "iex ",
+    "Start-Process ", "$env:a=", "-f ", "-split ",
+]
+
+
+@pytest.mark.parametrize("around", ["{}", "echo '{}", 'pwsh -Command "git {}"', "cat {}x", "$x = {}", 'cmd /c "{}"'])
+def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
+    """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
+    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    slow = {piece: spent for piece in REPEATED if (spent := _takes(
+        lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))) > a_second}
+    assert slow == {}
+
+
+def test_the_reading_of_a_long_command_grows_with_its_length(a_second):
+    """Judged in time could mean given up in time: what an agent may write in earnest is read to its end."""
+    from erudition import psread
+
+    for name in ("one word", "commits", "one here-string", "here-strings", "arguments", "blocks side by side", "a table"):
+        command = LONG[name]
+        assert _takes(lambda command=command: psread.read(command)) < a_second, name
