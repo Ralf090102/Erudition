@@ -7,6 +7,7 @@ tests/fixtures/page/; the account sweep is tests/test_canary_v6.py."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime as dt
 import http.client
 import json
@@ -523,6 +524,86 @@ def test_a_thread_whose_last_word_was_waiting_or_working_is_asked_about_however_
     watch.refresh()
     assert sorted(told) == (["thread-bakery", "thread-garden"] if asked else ["thread-bakery"])
     assert (watch.said("thread-garden") is not None) is asked
+
+
+def watching(answers: dict[str, threadpage.T3Said | None], **limits) -> tuple[ui.T3Watch, list[str]]:
+    """A watch over the world's threads and the list of whom it asked about,
+    which the test empties. `answers` stands in for `t3 thread show`; a
+    thread without one is done."""
+    told: list[str] = []
+
+    def ask(thread: str) -> threadpage.T3Said | None:
+        told.append(thread)
+        word = answers.get(thread, said())
+        return dataclasses.replace(word, at=time.monotonic()) if word else None
+
+    return ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(**limits), ask), told
+
+
+def round_of(watch: ui.T3Watch, told: list[str]) -> list[str]:
+    told.clear()
+    watch.refresh()
+    return sorted(told)
+
+
+def test_a_thread_that_is_done_is_asked_about_again_only_once_it_writes(vault):
+    """Each ask starts a program for a second of processor time, and a day
+    of delegates leaves a hundred threads that are done."""
+    ui_world.let_the_clock_tick()
+    watch, told = watching({})
+    assert round_of(watch, told) == ["thread-bakery", "thread-garden"]
+    assert round_of(watch, told) == round_of(watch, told) == []
+    append(vault, "thread-garden", ASKED)
+    assert round_of(watch, told) == ["thread-garden"]
+
+
+@pytest.mark.parametrize("word", [said("running"), said("waiting"), said("completed", pending=1), None],
+                         ids=["working", "waiting", "asking", "nothing said"])
+def test_a_thread_that_may_change_without_writing_is_asked_about_each_round(vault, word):
+    ui_world.let_the_clock_tick()
+    watch, told = watching({"thread-garden": word})
+    assert round_of(watch, told) == ["thread-bakery", "thread-garden"]
+    assert round_of(watch, told) == round_of(watch, told) == ["thread-garden"]
+
+
+def test_a_done_threads_word_holds_until_it_writes_and_only_while_the_watch_looks(vault):
+    """`t3_stale` is over at once here: what holds the word is that the round
+    found the transcript as it was. A watch that has rested knows nothing of
+    what was written since."""
+    ui_world.let_the_clock_tick()
+    watch, told = watching({}, t3_stale=0.3)
+    watch.refresh()
+    for _ in range(2):
+        time.sleep(0.4)
+        assert watch.said("thread-garden") is None, "no round has looked since"
+        assert round_of(watch, told) == [] and watch.said("thread-garden") is not None
+    append(vault, "thread-garden", ASKED)
+    watch.ask = lambda thread: None
+    watch.refresh()
+    assert watch.said("thread-garden") is None and watch.said("thread-bakery") is not None
+
+
+def test_a_done_threads_word_is_asked_for_again_after_an_hour_and_holds_meanwhile(vault):
+    ui_world.let_the_clock_tick()
+    watch, told = watching({}, t3_stale=0.3, t3_quiet=0.5)
+    watch.refresh()
+    time.sleep(0.6)
+    kept_meanwhile = []
+    answer, watch.ask = watch.ask, lambda thread: kept_meanwhile.append(watch.said(thread)) or answer(thread)
+    assert round_of(watch, told) == ["thread-bakery", "thread-garden"]
+    assert len(kept_meanwhile) == 2 and None not in kept_meanwhile
+
+
+def test_the_first_round_asks_about_what_was_written_last_first(vault, tmp_path):
+    planted = plant_threads(vault, tmp_path, 8)
+    for n, thread in enumerate(planted):
+        bound = threadpage.lookup(vault, thread)
+        assert bound is not None
+        os.utime(bound.transcript, (time.time() - 3600 * (n % 4 + 1), time.time() - 3600 * (n % 4 + 1)))
+    watch, _ = watching({})
+    asked = [bound.thread for bound, _ in watch._to_ask()]
+    hours = [int(thread.removeprefix("thread-planted-")) % 4 for thread in asked if "planted" in thread]
+    assert len(hours) == 8 and hours == sorted(hours)
 
 
 def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none(vault, tmp_path):
