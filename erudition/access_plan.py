@@ -34,7 +34,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -477,6 +477,7 @@ def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]])
 
 
 _NOT_SCANNED = ": not scanned: "
+_RENDERS = 3
 
 
 @dataclasses.dataclass(frozen=True, repr=False)
@@ -951,26 +952,32 @@ def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None
     return Outcome(tuple(lines), after, (*failed, *stopped))
 
 
-def _refresh_claude_mds(vault: Path, table: AccessTable, named: Collection[str]) -> tuple[list[str], list[str]]:
+def _refresh_claude_mds(vault: Path, table: AccessTable, named: Mapping[str, str]) -> tuple[list[str], list[str]]:
     """Re-render the CLAUDE.md of each non-personal account in `table`, the
-    approved one, whose config folder is on this host. One line per file
-    written, template missing or write failed, nothing for an unchanged
-    account; and those of the lines that tell of a failure. A config folder
-    that can't be reached is told of unless its account is `named` already."""
+    approved one, whose config folder is on this host. One line per file that
+    isn't what it was (another approval may have written it), template missing
+    or write failed, nothing for an unchanged account; and those of the lines
+    that tell of a failure. A config folder that can't be reached is told of
+    unless its account is `named` for that very reason already."""
     manifest = denyrules.live_manifest(vault, table)
     said: list[str] = []
     failed: list[str] = []
     for account_id in sorted(set(table.accounts) - {PERSONAL}):
         problem = ""
         try:
-            folder = denyrules.config_folder(table, account_id, host_key())
-            if folder is None or not table.accounts[account_id].claude_md:
+            folder, template = denyrules.config_folder(table, account_id, host_key()), table.accounts[account_id].claude_md
+            if folder is None or not template:
                 continue
-            step = functools.partial(_refresh_claude_md, vault, manifest, account_id, folder / "CLAUDE.md")
-            line, problem = denyrules.when_free(step, vault / access.LOCK_PATH)
-            said += filter(None, [line])
+            path = folder / "CLAUDE.md"
+            was = _text_before(path)
+            text = denyrules.when_free(
+                functools.partial(_refresh_claude_md, vault, manifest, account_id, path, vault / template), folder)
+            if text is None:
+                problem = f"CLAUDE.md: {account_id} has no template at {template}"
+            elif text != was:
+                said.append(f"CLAUDE.md: re-rendered for {account_id}")
         except denyrules.DenyRulesError as exc:
-            problem = "" if account_id in named else f"CLAUDE.md: {account_id} not re-rendered: {exc}"
+            problem = "" if named.get(account_id) == str(exc) else f"CLAUDE.md: {account_id} not re-rendered: {exc}"
         except (OSError, UnicodeError) as exc:
             problem = f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}"
         if problem:
@@ -979,17 +986,31 @@ def _refresh_claude_mds(vault: Path, table: AccessTable, named: Collection[str])
     return said, failed
 
 
-def _refresh_claude_md(vault: Path, manifest: Manifest, account_id: str, path: Path) -> tuple[str, str]:
-    """What was done to the account's CLAUDE.md at `path`, and what couldn't
-    be; both empty when it is up to date. `bootstrap` reads the lock anew in
-    each step and has the same answer for "nothing to do" and "can't be read".
-    So up to date is only a file that equals its render, and anything else
-    raises PermissionError."""
-    if bootstrap.refresh_scope_claude_md(vault, manifest, account_id):
-        return f"CLAUDE.md: re-rendered for {account_id}", ""
-    if rel := bootstrap.missing_scope_template(vault, manifest, account_id):
-        return "", f"CLAUDE.md: {account_id} has no template at {rel}"
-    rendered = bootstrap.render_scope_claude_md(vault, manifest, account_id)
-    if rendered is None or bootstrap._read(path) != rendered:
-        raise PermissionError(f"it or {access.LOCK_PATH} changed or couldn't be read meanwhile")
-    return "", ""
+def _text_before(path: Path) -> str | None:
+    """The CLAUDE.md as it is: "" when there is none, None when it can't be
+    read, which its render replaces all the same."""
+    try:
+        return denyrules.when_free(lambda: path.read_text(encoding="utf-8"), path.parent)
+    except FileNotFoundError:
+        return ""
+    except PermissionError:
+        return None
+
+
+def _refresh_claude_md(vault: Path, manifest: Manifest, account_id: str, path: Path, template: Path) -> str | None:
+    """The text of the account's CLAUDE.md at `path`, brought up to date; None
+    when its `template` isn't there. `bootstrap` reads the lock anew in each
+    step and has the same answer for "nothing to do" and "can't be read", and
+    another approval may land between its render and its write. So up to date
+    is only a file that equals its render, and anything else raises
+    PermissionError."""
+    for _ in range(_RENDERS):
+        bootstrap.refresh_scope_claude_md(vault, manifest, account_id)
+        rendered = bootstrap.render_scope_claude_md(vault, manifest, account_id)
+        if rendered is not None and bootstrap._read(path) == rendered:
+            return rendered
+    try:
+        template.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    raise PermissionError(f"it or {access.LOCK_PATH} changed or couldn't be read meanwhile")

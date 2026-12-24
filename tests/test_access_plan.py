@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from test_access_runs import (
-    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, really_held, refused, wider,
+    ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, clock, placed, played, really_held, refused, wider,
 )
 
 from erudition import access, access_cli, access_plan, bootstrap, dailynote, denyrules, lint, suggest
@@ -903,6 +903,94 @@ def test_a_config_folder_that_closes_during_the_approval_is_named_once(world, mo
     assert [line.partition(": can't read its config folder: ")[0] for line in outcome.failed] == [step]
 
 
+@needs_modes
+def test_a_config_folder_that_shuts_while_the_rules_are_made_has_its_claude_md_named_too(world, monkeypatch):
+    """The rules' line names the settings: that says nothing of the CLAUDE.md."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    _once_approved(monkeypatch, lambda: _once(
+        monkeypatch, denyrules, "regenerate_account", lambda: world.acme.parent.chmod(0), before=True))
+    try:
+        failed = _both(plan).failed
+    finally:
+        world.acme.parent.chmod(0o700)
+    assert [line.partition(f": can't read {world.acme}")[0].partition(": can't read its config folder")[0] for line in failed] == [
+        "Deny rules: acme not updated", "CLAUDE.md: acme not re-rendered"]
+
+
+def test_an_approval_that_lands_between_a_render_and_its_write_leaves_no_older_claude_md(world, monkeypatch):
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    second: list[access_plan.Outcome] = []
+    _once(monkeypatch, bootstrap, "write_atomic", before=True, does=lambda: second.append(
+        _both(access_plan.plan_grant(world.vault, "acme", "shared/beta", ["read"]))))
+    first = _both(plan)
+    for outcome in (first, *second):
+        assert outcome.failed == () and "CLAUDE.md: re-rendered for acme" in outcome.lines
+    assert _rendered(world, "acme") and "shared/beta" in str(access.load_lock(world.vault))
+
+
+def test_a_claude_md_that_another_approval_brought_up_to_date_is_told_of(world, monkeypatch):
+    """Whoever wrote it: it isn't what it was before this approval."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    _once(monkeypatch, bootstrap, "refresh_scope_claude_md", before=True, does=lambda: _both(
+        access_plan.plan_grant(world.vault, "acme", "shared/beta", ["read"])))
+    outcome = _both(plan)
+    assert outcome.failed == () and "CLAUDE.md: re-rendered for acme" in outcome.lines and _rendered(world, "acme")
+
+
+def test_a_claude_md_that_never_equals_its_render_is_named(world, monkeypatch):
+    """An editor's plugin that saves it anew each time: no approval waits for
+    the end of that."""
+    write = bootstrap.write_atomic
+    monkeypatch.setattr(bootstrap, "write_atomic", lambda vault, path, text, newline: write(vault, path, text + "x", newline))
+    assert [line.partition(": PermissionError: ")[0] for line in _both(access_plan.plan_grant(
+        world.vault, "acme", "shared/alpha", ["read"])).failed] == ["CLAUDE.md: acme not re-rendered"]
+
+
+def _held_claude_md(world: World, monkeypatch) -> None:
+    """acme's CLAUDE.md stays held, and the lock for a moment while zed's is made."""
+    replace, refresh = os.replace, bootstrap.refresh_scope_claude_md
+
+    def held(source, target):
+        if Path(target) == world.acme / "CLAUDE.md":
+            raise PermissionError(13, "Permission denied", str(target))
+        replace(source, target)
+
+    def for_zed(vault, manifest, account):
+        if account == "zed" and not lock:
+            lock.append(refused(monkeypatch, world.lock, 100))
+        return refresh(vault, manifest, account)
+
+    lock: list[list[int]] = []
+    monkeypatch.setattr(os, "replace", held)
+    monkeypatch.setattr(bootstrap, "refresh_scope_claude_md", for_zed)
+
+
+def test_a_claude_md_that_stays_held_costs_no_other_its_wait(world, monkeypatch):
+    """What was waited for in vain is that file, and not the lock beside it."""
+    world.swap('config_dir = "~/.claude-zed/.claude"\n', 'config_dir = "~/.claude-zed/.claude"\nclaude_md = "System/Claude/CLAUDE.scope.md"\n')
+    world.approve()
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    clock(monkeypatch)
+    _held_claude_md(world, monkeypatch)
+    assert [line.partition(": PermissionError: ")[0] for line in _both(plan).failed] == ["CLAUDE.md: acme not re-rendered"]
+    assert _rendered(world, "zed")
+
+
+@pytest.mark.parametrize("reads", [100, 100_000], ids=["for a moment", "for good"])
+def test_a_template_that_is_held_is_waited_for_and_never_called_missing(world, monkeypatch, reads):
+    plan, template = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), world.vault / "System/Claude/CLAUDE.scope.md"
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    clock(monkeypatch)
+    refused(monkeypatch, template, reads)
+    failed = _both(plan).failed
+    if reads == 100:
+        assert failed == () and _rendered(world, "acme")
+    else:
+        assert [line.partition(": PermissionError: ")[0] for line in failed] == ["CLAUDE.md: acme not re-rendered"]
+        assert str(template) in failed[0]
+
+
 HOLDS = [(first, reads) for first in range(1, 9) for reads in (1, 2, 100)]
 
 
@@ -1029,8 +1117,7 @@ def test_a_template_that_is_gone_is_a_failure_too(world):
                          ids=lambda error: type(error).__name__)
 @pytest.mark.parametrize(("module", "name"), [
     (denyrules, "regenerate"), (denyrules, "survey"), (denyrules, "config_folder"), (denyrules, "_read_json"),
-    (bootstrap, "scope_claude_md_path"), (bootstrap, "refresh_scope_claude_md"), (bootstrap, "missing_scope_template"),
-    (bootstrap, "render_scope_claude_md"),
+    (bootstrap, "scope_claude_md_path"), (bootstrap, "refresh_scope_claude_md"), (bootstrap, "render_scope_claude_md"),
 ], ids=lambda it: it if isinstance(it, str) else it.__name__.rpartition(".")[2])
 def test_nothing_after_the_lock_raises(world, monkeypatch, module, name, error):
     """Whatever `apply` asks once the lock is written."""
@@ -1038,8 +1125,6 @@ def test_nothing_after_the_lock_raises(world, monkeypatch, module, name, error):
         raise error
 
     plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
-    if name == "missing_scope_template":
-        (world.vault / "System/Claude/CLAUDE.scope.md").unlink()
     monkeypatch.setattr(module, name, broken)
     outcome = _both(plan)
     assert outcome.lines[0].startswith("Approved: wrote ") and outcome.failed
