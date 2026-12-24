@@ -14,6 +14,8 @@ A work account can lint the notes it may read (D18).
 4. The lint at a work session's Stop gives the same findings as the command for the same files (one function).
 5. `lint` leaves the list in `cli.py` that only the personal account may run; an account the lock doesn't hold is refused as everywhere. The guard's lists stay.
 6. The closing skill's hand-over line ("lint these from the personal account") goes, for versions that have this; the vault's skill is edited at 23.
+7. (Added 2026-12-24, from the reviews.) One config folder can be the personal account's in one vault and a work account's in another. `lint`, `doctor`, `bootstrap`, `pending`, `upgrade` and `digest --stats` run as the personal account only where every vault concerned says so: this machine's own and the one the command opens. A configured vault that isn't there holds nothing and says nothing, so the config of a moved vault can still be mended. A vault without an approved lock says it of no folder but Claude Code's own default: the first approval of a second vault is made without `CLAUDE_CONFIG_DIR`.
+8. (Added 2026-12-24, from the reviews.) A note that can't be read is named, the exit code is 1, and at a Stop what was found in it before still stands. A Stop with such a note takes about a second more.
 
 ## Non-goals
 
@@ -21,7 +23,7 @@ Fixing; the whole vault's rules for an account; `--json`; L17 and L18 (21); the 
 
 ## Files
 
-**May touch:** `erudition/lint.py`, `erudition/cli.py`, `erudition/hook_stop.py`, `tests/test_lint.py`, `test_lint_scope.py` (new), `test_hooks_scope.py`.
+**May touch:** `erudition/lint.py`, `erudition/cli.py`, `erudition/hook_stop.py`, `erudition/doctor.py` (the path it finds is the one that is asked), `tests/test_cli_account.py` (new), `tests/test_lint.py`, `test_lint_scope.py` (new), `test_hooks_scope.py`.
 **Must not touch:** `access*.py`, `guard.py`, `ui.py`, `home.py`.
 
 ## Depends on

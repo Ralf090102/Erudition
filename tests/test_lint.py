@@ -971,6 +971,57 @@ def test_the_next_stop_tells_what_a_held_note_says(vault, monkeypatch):
     assert stop_check(vault, _interface(vault)) is None
 
 
+def test_a_finding_of_a_note_that_is_only_held_is_told_once(vault, monkeypatch):
+    """Something else changes while it is held, and Health keeps its count."""
+    stop_check(vault, _interface(vault))
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    twin = _write(vault, "02-Areas/Alpha.md", "x\n")
+    _write(vault, "Attachments/plan.md", "x\n")
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "status is 'nope'" in message and "shares its name" in message and "not an image" in message
+    told = lint.read_state(vault)
+    assert told is not None
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md", "plan.md")
+        os.utime(twin, (2_000_000_000, 2_000_000_000))
+        assert stop_check(vault, _interface(vault)) is None
+        held = lint.read_state(vault)
+        assert held is not None and sorted(map(str, held["findings"])) == sorted(map(str, told["findings"]))
+    assert stop_check(vault, _interface(vault)) is None
+
+
+def test_what_is_written_into_a_note_while_a_stop_waits_for_it_is_told(vault, monkeypatch):
+    """Another program holds it, writes and lets go: the Stop reads what was
+    written, with the time that belongs to it."""
+    stop_check(vault, _interface(vault))
+    os.utime(_write(vault, "02-Areas/other.md", "x\n"), (2_000_000_000, 2_000_000_000))
+    read, tries = Path.read_text, [0]
+
+    def held(path, *args, **kwargs):
+        if path.name == "Alpha.md":
+            tries[0] += 1
+            if tries[0] == 2:
+                _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+            if tries[0] <= 2:
+                raise PermissionError(13, "it is held", str(path))
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held)
+    message = stop_check(vault, _interface(vault))
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+    assert stop_check(vault, _interface(vault)) is None
+
+
+def test_a_note_that_cant_be_read_for_another_reason_is_told_of_too(vault, capsys, monkeypatch):
+    hold(monkeypatch, "Alpha.md", error=TimeoutError)
+    assert _command(vault, capsys) == (1, ["01-Projects/Alpha/Alpha.md: couldn't be read", "0 errors, 0 warnings"])
+
+
+def test_a_vault_in_the_home_of_nobody_is_not_a_folder(capsys):
+    assert lint.run(["--vault", "~nobody-here/x"]) == 2
+    assert "Not a folder: " in capsys.readouterr().err
+
+
 def test_a_link_in_a_held_note_may_be_the_one_that_uses_a_file(vault, monkeypatch):
     _write(vault, "03-Resources/Tips.md", "---\ntype: resource\n---\n")
     _write(vault, "Attachments/shot.png", b"\x89PNG")

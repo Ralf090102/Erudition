@@ -56,7 +56,9 @@ def account_here(named: Sequence[Path], found: Sequence[Path | None] = ()) -> Ac
     each of them says so, and else what the first of them that doesn't calls
     it. One that is `found` can take that away and never give it. None is a
     vault that can't be told: like a lock that can't be read, it says it of
-    no folder but Claude Code's own default."""
+    no folder but Claude Code's own default. A configured vault that isn't
+    there holds nothing to read, so where another vault is named that one
+    answers: `bootstrap` mends the config of a vault that was moved."""
     from erudition.config import configured_vault_path
 
     vouching: list[Path | None] = [*named]
@@ -64,7 +66,7 @@ def account_here(named: Sequence[Path], found: Sequence[Path | None] = ()) -> Ac
         if own := configured_vault_path():
             vouching.insert(0, own)
     except (OSError, RuntimeError, ValueError):
-        vouching.insert(0, None)
+        pass
     said = [_account_in(vault) for vault in (*(vouching or [None]), *found)]
     return next((account for account in said if account.kind != "personal"), said[0])
 
@@ -87,8 +89,22 @@ def named_vault(given: str | None) -> list[Path]:
     and `doctor`, `bootstrap` and `upgrade` for a folder of that name."""
     if not given:
         return []
-    from_home, as_it_is = Path(os.path.expanduser(given)), Path(given)
+    from_home, as_it_is = _as_opened(given), _resolved(Path(given))
     return [from_home, as_it_is] if from_home != as_it_is and as_it_is.is_dir() else [from_home]
+
+
+def _as_opened(given: str) -> Path:
+    """The folder a command opens for this text. What it says is settled only
+    as a path: `./~/x` is in the home folder too, and Windows opens the
+    folder `x` for `x ` at the end of a path but not within one."""
+    return _resolved(Path(os.path.expanduser(Path(given))))
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return path
 
 
 def working_folders_vault() -> list[Path | None]:
@@ -122,12 +138,14 @@ def _options(rest: list[str]) -> tuple[list[Path], Path]:
 
 def _vaults_doctor_finds(home: Path) -> list[Path]:
     """Where `doctor`, `bootstrap` and `upgrade` look without `--vault`: the
-    current folder when it is a vault, and the one `home`'s config names."""
+    current folder when it is a vault, and the one `home`'s config names, if
+    it is there."""
     from erudition import bootstrap
 
     here, configured = Path.cwd(), bootstrap.user_config(home).get("vault_path")
     found = [here] if bootstrap.not_a_vault(here, bootstrap.configured_manifest_path(home)) is None else []
-    return [*found, Path(os.path.expanduser(configured))] if isinstance(configured, str) and configured else found
+    named = _as_opened(configured) if isinstance(configured, str) and configured else None
+    return [*found, named] if named and named.is_dir() else found
 
 
 def refusal(what: str, account_id: str) -> str:

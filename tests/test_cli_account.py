@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -126,7 +127,7 @@ SAID = {
     ("mine", "spoiled"): "foreign", ("mine", "gone"): "foreign", ("mine", None): "runs",
     ("works", "mine"): "acme", ("works", "works"): "acme", ("works", "strange"): "acme", ("works", None): "acme",
     ("strange", "mine"): "foreign", ("strange", "works"): "foreign", ("bare", "mine"): "foreign", ("spoiled", "mine"): "foreign",
-    ("spoiled", None): "foreign", ("gone", "mine"): "foreign", ("gone", None): "foreign",
+    ("spoiled", None): "foreign", ("gone", "mine"): "runs", ("gone", "works"): "acme", ("gone", None): "foreign",
     (None, "mine"): "runs", (None, "works"): "acme", (None, "spoiled"): "foreign", (None, None): "foreign",
 }
 """Per (this machine's own vault, the one named with `--vault`) what comes of it."""
@@ -153,6 +154,21 @@ def test_a_shell_is_personal_only_where_every_vault_says_so(machine, monkeypatch
             for options in ways:
                 assert outcome(capsys, command, *options) == expected, (own, options)
         (Path.home() / ".config/erudition/erudition.toml").unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("command", ["bootstrap", "doctor", "upgrade"])
+def test_the_config_of_a_vault_that_was_moved_can_be_mended(machine, monkeypatch, capsys, command):
+    """In the vault's new place, or naming it: the old place holds nothing."""
+    config = Path.home() / ".config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True)
+    for text in (f"vault_path = '{machine.vault('gone')}'\n", "vault_path = \n"):
+        config.write_text(text, encoding="utf-8")
+        for name, said in (("mine", "runs"), ("works", "acme"), ("bare", "foreign")):
+            assert outcome(capsys, command, "--vault", str(machine.vault(name))) == said
+            with monkeypatch.context() as patch:
+                patch.chdir(machine.vault(name))
+                assert outcome(capsys, command) == said
+        assert outcome(capsys, command) == "foreign"
 
 
 @pytest.mark.parametrize("own, expected", [(own, said) for (own, named), said in SAID.items() if named is None])
@@ -208,6 +224,34 @@ def test_a_folder_named_with_a_tilde_is_asked_in_both_its_readings(machine, monk
         (folder / "v" / access.LOCK_PATH).write_bytes((machine.vault(name) / access.LOCK_PATH).read_bytes())
     assert outcome(capsys, "doctor", "--vault=~/v") == "acme"
     assert outcome(capsys, "doctor", "--vault=~nobody-here/v") == "foreign"
+
+
+def lint_says(capsys, *options: str) -> tuple[object, str]:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as end:
+        cli.main(["lint", *options])
+    return end.value.code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("given, beside", [
+    ("./~/v", "{here}/~/v"), (".//~/v", "{here}/~/v"),
+    pytest.param("{home}/v ", "\\\\?\\{home}\\v ",
+                 marks=pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the space is part of the name"))])
+def test_the_folder_that_is_opened_is_the_one_that_is_asked(machine, monkeypatch, capsys, given, beside):
+    """The home's `v` calls this account acme; the folder that the text could
+    be taken for calls it personal, as this machine's own vault does."""
+    names_its_vault(monkeypatch, "ERUDITION_VAULT_PATH", machine.vault("mine"))
+    places = {"here": Path.cwd(), "home": Path.home()}
+    for folder, name in ((str(Path.home() / "v"), "works"), (beside.format(**places), "mine")):
+        os.makedirs(os.path.join(folder, "System"))
+        with open(os.path.join(folder, *access.LOCK_PATH.split("/")), "wb") as lock:
+            lock.write((machine.vault(name) / access.LOCK_PATH).read_bytes())
+    code, out = lint_says(capsys, "--vault", given.format(**places))
+    assert code == 1 and out.startswith("Refused: "), out
+    config = Path.home() / ".config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"vault_path = '{given.format(**places)}'\n", encoding="utf-8")
+    assert outcome(capsys, "doctor") == "acme"
 
 
 def test_the_default_folder_stays_personal_where_no_lock_gives_it_away(machine, monkeypatch, capsys):

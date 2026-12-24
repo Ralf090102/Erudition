@@ -374,24 +374,28 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
     """Read every file in the vault once, skipping dot folders. With an
     account's `reach` what it may not read is neither opened nor in the scan.
     Notes that another program holds are waited for all together, for
-    `_HELD_WITHIN` seconds."""
+    `_HELD_WITHIN` seconds. A note's time is looked at right before it is
+    read: with an older one, a Stop would take what was written since for
+    something it had told of already."""
     files: dict[str, float] = {}
     notes: dict[str, Note] = {}
-    left: dict[str, tuple[Path, int]] = {}
+    left: dict[str, Path] = {}
     unread: set[str] = set()
     for rel, full, found in _walk(Path(vault), reach or Reach()):
         is_a_note = rel.endswith(".md")
         if found:
             files[rel] = found.st_mtime
         if found and is_a_note:
-            left[rel] = Path(full), found.st_size
+            left[rel] = Path(full)
         elif is_a_note:
             unread.add(rel)
 
     def read_what_is_left() -> None:
-        for rel, (path, size) in [*left.items()]:
+        for rel, path in [*left.items()]:
             try:
-                notes[rel] = parse_note(rel, path.read_text(encoding="utf-8", errors="replace"), size)
+                found = path.stat()
+                files[rel] = found.st_mtime
+                notes[rel] = parse_note(rel, path.read_text(encoding="utf-8", errors="replace"), found.st_size)
             except PermissionError:
                 continue
             except (FileNotFoundError, NotADirectoryError):
@@ -904,7 +908,8 @@ def stop_check(
     `only` (vault-relative folders) limits the changes watched, the findings
     kept and the state to those folders; `state_name` keeps that state in
     its own `.erudition/<state_name>.json`, apart from the vault's; `reach`
-    is what the run may look at, the whole vault and no repo without it."""
+    is what the run may look at, the whole vault and no repo without it.
+    What was found in a note that can't be read now still stands."""
 
     def kept(rel: str) -> bool:
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
@@ -915,6 +920,9 @@ def stop_check(
         return None
     seen = Seen.of(vault, interface, reach)
     findings = [f for f in lint_seen(seen) if kept(f.path)]
+    known = {f.key for f in findings}
+    before = [Finding(**f) for f in (previous or {}).get("findings", []) if f.get("path") in seen.scan.unread]
+    findings += [f for f in before if kept(f.path) and f.key not in known]
     mtimes = {rel: mtime for rel, mtime in seen.scan.files.items() if kept(rel)}
     write_state(vault, findings, mtimes, state_name)
     if previous is None:
@@ -976,7 +984,10 @@ class _NotAFolder(Exception):
 
 
 def _folder(given: str) -> Path:
-    vault = Path(given).expanduser().resolve()
+    try:
+        vault = Path(given).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _NotAFolder(given) from exc
     if not vault.is_dir():
         raise _NotAFolder(vault)
     return vault
