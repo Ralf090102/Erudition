@@ -25,6 +25,7 @@ image or link a resource).
 | L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
 | L16 | a project note's `### Inputs` (`inputs`): a line that can't be read, a target that isn't there | warn |
 | L17 | a line that holds a client term, a word of `erudition-client-terms.txt` in an account's Claude config folder | error |
+| L18 | a line of a skill or a CLAUDE.md template that says must, never, always or don't, and names no check | warn |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
@@ -36,7 +37,9 @@ a hidden note is never opened, and what one could decide is not said. So L7
 is "can't be checked from this account" (`info`) whether the target is hidden
 or missing, L8 and an unused image (L9) are left out, L6 counts what the
 account sees, L13 needs a folder the account may read, and L15 names only
-what no manifest could declare.
+what no manifest could declare. L17 looks for the account's own terms alone,
+and an account that may not read the list of accepted rules can't check
+whether a line of L18 is new (`info`).
 """
 
 from __future__ import annotations
@@ -89,6 +92,10 @@ _SPELLED_OUT = frozenset("\u00df\u0149\u017f\u1e9a\u1e9e\u212a\ufb00\ufb01\ufb02
 """Every letter outside ASCII that `folded` makes ASCII letters of, as `ss` of
 a sharp s, but for those it makes one ASCII letter with its marks of."""
 
+RULES_BASELINE = "System/rules-baseline.json"
+_RULES_VERSION = 1
+_ABOUT_RULES = "Rule lines without a check that the personal account accepted with `erudition lint --accept-rules`, by digest."
+
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
 _WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]+?)\]\]")
 _TARGET_END_RE = re.compile(r"[)>]")
@@ -102,6 +109,11 @@ _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\
 _PROVENANCE_RE = re.compile(r"\((?:stated|adopted)\s+\d{4}-\d{2}-\d{2}\)")
 _RUN_RE = re.compile(r"[^\W_]+")
 _ASCII_RUN_RE = re.compile(r"[a-z0-9]+")
+_RULE_WORD_RE = re.compile(r"(?<![^\W_])(?:must|never|always|do[\s*_]+not|don['\u2019]t)(?![^\W_])", re.IGNORECASE)
+_CHECK_RE = re.compile(r"(?<![^\W_])(?:enforced[*_]*:[\s*_`'\"(\[./~]*[^\W_]|prose\s+only(?![^\W_]))", re.IGNORECASE)
+_LIST_ITEM_RE = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+_RULER_RE = re.compile(r"(?:[-*_=]\s*){3,}")
+_DIGEST_RE = re.compile(r"[0-9a-f]{16}")
 _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)")
 
 Found = Iterator[tuple[str, str, str]]
@@ -463,9 +475,14 @@ def _under(rel: str, folder: str) -> bool:
     return bool(folder) and (rel == folder or rel.startswith(folder + "/"))
 
 
-def is_linted(rel: str, interface: Interface) -> bool:
+def _is_authored(rel: str, interface: Interface) -> bool:
+    """Neither rendered nor in the archive."""
     rendered = {interface.render.current, interface.render.dashboard, interface.render.installed}
-    return not (_under(rel, interface.folders.archive) or interface.is_exempt(rel) or rel in rendered)
+    return not (_under(rel, interface.folders.archive) or rel in rendered)
+
+
+def is_linted(rel: str, interface: Interface) -> bool:
+    return _is_authored(rel, interface) and not interface.is_exempt(rel)
 
 
 def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]:
@@ -742,13 +759,15 @@ class Reach:
     `may_read_note` says which of the vault's files the run knows of; None is
     the personal account, which knows them all. `entries` are the folders and
     files that hold what an account may read: a walk goes nowhere else.
-    `term_files` are the run's own files of client terms."""
+    `term_files` are the run's own files of client terms, `rule_places` the
+    folders and files that hold rules for agents."""
 
     projects_root: str | None = None
     may_read_repo: Callable[[Path], bool] = lambda repo: True
     may_read_note: Callable[[str], bool] | None = None
     entries: tuple[str, ...] = ()
     term_files: TermFiles = TermFiles()
+    rule_places: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
@@ -757,9 +776,10 @@ class Reach:
         without the hints that tell a personal repo from one of nobody's:
         they walk the whole vault, and the account may read neither."""
         root = (vault.manifest.current_host()[1] or {}).get("projects_root")
-        term_files = TermFiles.of(vault.path, view)
+        term_files, setup = TermFiles.of(vault.path, view), vault.manifest.bootstrap
         if view is None:
-            return cls(root, term_files=term_files)
+            templates = [setup.claude_md_import, *(account.claude_md for account in vault.manifest.access.accounts.values())]
+            return cls(root, term_files=term_files, rule_places=_places(setup.skills_dir, *templates))
         from erudition import access, denyrules
 
         @cache
@@ -770,7 +790,9 @@ class Reach:
         def may_read_note(rel: str) -> bool:
             return access.normalise(rel) == rel and view.may(rel, "read")
 
-        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"), term_files)
+        reach = cls(root, may_read_repo, may_read_note, view.zone_notes("read"), term_files)
+        places = _places(setup.skills_dir, view.table.accounts[view.account].claude_md)
+        return dataclasses.replace(reach, rule_places=tuple(filter(reach.enters, places)))
 
     @property
     def is_partial(self) -> bool:
@@ -782,6 +804,43 @@ class Reach:
 
     def enters(self, folder: str) -> bool:
         return any(path_under(entry, folder) for entry in self.entries) or self.sees(folder)
+
+
+def _places(*declared: str | None) -> tuple[str, ...]:
+    from erudition import access
+
+    return tuple(dict.fromkeys(place for rel in declared if rel and (place := access.normalise(rel))))
+
+
+@dataclass(frozen=True)
+class RulesRead:
+    """The skills and templates among the files of a run, and the digests of
+    the lines in them that the personal account accepted without a check.
+    Without `is_shown` the run may not read that list, without `is_whole` it
+    couldn't be read."""
+
+    files: tuple[str, ...] = ()
+    accepted: frozenset[str] = frozenset()
+    is_shown: bool = True
+    is_whole: bool = True
+
+    @classmethod
+    def of(cls, vault: Path, scan: VaultScan, interface: Interface, reach: Reach) -> RulesRead:
+        files = tuple(rel for rel in scan.files if rel.endswith(".md") and _is_authored(rel, interface)
+                      and any(path_under(rel, place) for place in reach.rule_places))
+        if not files or not reach.sees(RULES_BASELINE):
+            return cls(files, is_shown=not files)
+        path = Path(vault) / RULES_BASELINE
+        try:
+            listed = json.loads(_retrying(path.read_bytes, path, _HELD_WITHIN))
+        except (FileNotFoundError, NotADirectoryError):
+            return cls(files)
+        except (OSError, ValueError, RecursionError):
+            return cls(files, is_whole=False)
+        accepted = listed.get("accepted") if isinstance(listed, dict) and listed.get("version") == _RULES_VERSION else None
+        if not isinstance(accepted, list) or not all(isinstance(line, str) and _DIGEST_RE.fullmatch(line) for line in accepted):
+            return cls(files, is_whole=False)
+        return cls(files, frozenset(accepted))
 
 
 @dataclass(frozen=True)
@@ -798,18 +857,20 @@ class Seen:
     reach: Reach
     terms: ClientTerms
     terms_read: TermsRead
+    rules: RulesRead
 
     @classmethod
     def of(cls, vault: Path, interface: Interface, reach: Reach) -> Seen:
         if reach.is_partial:
             interface = dataclasses.replace(interface, accounts=None, path=Path(interface.path.name))
         scan, read = scan_vault(vault, reach), reach.term_files.read()
-        return cls(scan, interface, reach, ClientTerms(read.texts, _project_names(scan, interface)), read)
+        terms = ClientTerms(read.texts, _project_names(scan, interface))
+        return cls(scan, interface, reach, terms, read, RulesRead.of(vault, scan, interface, reach))
 
     @property
     def unjudged(self) -> tuple[str, ...]:
         """The rules whose own file couldn't be read."""
-        return () if self.terms_read.is_whole else ("L17",)
+        return (*(() if self.terms_read.is_whole else ("L17",)), *(() if self.rules.is_whole else ("L18",)))
 
     def quoted(self, value: Any) -> Any:
         return self.terms.masked(value)
@@ -851,12 +912,13 @@ def lint_vault(vault: Path, interface: Interface, reach: Reach | None = None) ->
 
 def lint_seen(seen: Seen) -> list[Finding]:
     """The findings of every rule. The command and the Stop both get them
-    here, for the personal account and for a work account."""
+    here, for the personal account and for a work account. Those of L18 come
+    in the order of their lines."""
     findings = [finding for rule in VAULT_RULES for finding in rule(seen)]
     for rel in seen.types:
         found = (finding for rule in NOTE_RULES for finding in rule(seen.scan.notes[rel], seen))
         findings += [Finding(level, rel, rule, message) for level, rule, message in found]
-    return sorted(findings, key=lambda f: (f.path, f.rule, f.message))
+    return sorted(findings, key=lambda f: (f.path, f.rule, "" if f.rule == "L18" else f.message))
 
 
 def _links(note: Note, seen: Seen) -> Found:
@@ -1180,12 +1242,68 @@ def _lines_said(numbers: list[str], has_more: bool) -> str:
     return f"lines {', '.join(numbers)} and {last} hold"
 
 
+@dataclass(frozen=True)
+class _Rule:
+    """A line that says a rule and names no check: its number, the first word
+    in it that says so, and the digest it is accepted by."""
+
+    number: int
+    word: str
+    digest: str
+
+
+def _paragraphs(note: Note) -> Iterator[list[tuple[int, str, str]]]:
+    """The note's prose in parts, as (line index, line, line with its inline
+    code), without the marks of a quote: a paragraph or an item of a list
+    each, and a heading, a row of a table and a ruler by itself. A fence ends
+    one too."""
+    part: list[tuple[int, str, str]] = []
+    lines, is_alone = note.lines, False
+    for index, line in note.prose:
+        said, written = line.lstrip("> \t"), lines[index].lstrip("> \t")
+        was_alone, is_alone = is_alone, bool(said.startswith("|") or _HEADING_LINE_RE.match(said) or _RULER_RE.fullmatch(said))
+        if part and (was_alone or is_alone or not written.strip() or index > part[-1][0] + 1 or _LIST_ITEM_RE.match(said)):
+            yield part
+            part = []
+        if written.strip():
+            part.append((index, said, written))
+    if part:
+        yield part
+
+
+def _rules_without_a_check(note: Note) -> Iterator[_Rule]:
+    """At most one for a line. A check is named in the same paragraph or list
+    item, in inline code too, where no word makes a rule."""
+    lines = note.lines
+    for part in _paragraphs(note):
+        said, at, end = "\n".join(line for _, line, _ in part), 0, 0
+        first: dict[int, str] = {}
+        for found in _RULE_WORD_RE.finditer(said):
+            at, end = at + said.count("\n", end, found.start()), found.start()
+            first.setdefault(part[at][0], found[0])
+        if first and not _CHECK_RE.search("\n".join(written for _, _, written in part)):
+            for index, word in first.items():
+                spelled = " ".join(re.split(r"[\s*_]+", word.lower().replace("\u2019", "'")))
+                yield _Rule(index + 1, spelled, _digest(lines[index]))
+
+
+def _unchecked_rules(seen: Seen) -> Iterator[Finding]:
+    """L18, for exempt files too: a vault exempts its skills from the rules
+    for notes. Without the list every such line counts as new."""
+    level, said = ("warn", "") if seen.rules.is_shown else ("info", "; whether it is new can't be checked from this account")
+    for rel in seen.rules.files if seen.rules.is_whole else ():
+        for rule in _rules_without_a_check(seen.scan.notes[rel]) if rel in seen.scan.notes else ():
+            if rule.digest not in seen.rules.accepted:
+                message = f"line {rule.number} says {rule.word}, and names no check (`enforced: <what>`) or `prose only`{said}"
+                yield Finding(level, rel, "L18", message, rule.digest)
+
+
 def _sizes(seen: Seen) -> list[Finding]:
     return size_findings(seen.scan, seen.interface)
 
 
 VAULT_RULES: tuple[Callable[[Seen], Iterable[Finding]], ...] = (
-    _sizes, _memories, _duplicate_names, _attachments, _project_folders, _client_terms)
+    _sizes, _memories, _duplicate_names, _attachments, _project_folders, _client_terms, _unchecked_rules)
 NOTE_RULES: tuple[Callable[[Note, Seen], Found], ...] = (
     _frontmatter, _touched_by, _sections, _daily, _links, _unused_resource, _open_items, _inputs)
 """Asked of each note that is linted, exempt and archived ones left out."""
@@ -1318,8 +1436,9 @@ _OFF = "Lint is off: the vault declares no note interface ([notes] interface in 
 
 
 def run(argv: list[str]) -> int:
-    """`erudition lint [paths…] [--vault <dir>] [--scope <account>]`. Exit 1
-    when any error, or when this process may not run as that account."""
+    """`erudition lint [paths…] [--vault <dir>] [--scope <account>]`, and
+    `erudition lint --accept-rules [--vault <dir>]`. Exit 1 when any error,
+    or when this process may not run as that account."""
     import argparse
 
     from erudition import access
@@ -1329,7 +1448,11 @@ def run(argv: list[str]) -> int:
     parser.add_argument("paths", nargs="*", help="files or folders to report on (default: the whole vault)")
     parser.add_argument("--vault", help="the vault folder (default: the configured vault)")
     parser.add_argument("--scope", metavar="ACCOUNT", help="lint as this account: only what it may read")
+    parser.add_argument("--accept-rules", action="store_true",
+                        help=f"list the rules that name no check now in {RULES_BASELINE} and tell of new ones only (the personal account's)")
     args = parser.parse_args(argv)
+    if args.accept_rules and args.paths:
+        parser.error("--accept-rules takes no paths: it lists the rules of the whole vault")
 
     try:
         return _run_whole(args) if access.env_config_dir() is None and args.scope is None else _run_as(args)
@@ -1386,7 +1509,28 @@ def _run_whole(args: Namespace) -> int:
         return 0
 
     seen, asked = Seen.of(vault, interface, Reach.of(declared)), [_vault_relative(vault, given) for given in args.paths]
+    if args.accept_rules:
+        return _accept_rules(vault, seen)
     return _report(seen, lambda rel: not asked or any(rel == path or _under(rel, path) for path in asked))
+
+
+def _accept_rules(vault: Path, seen: Seen) -> int:
+    """Write the list of the rules that name no check now. It holds no file's
+    name and no text, and is the same on every machine with the same files."""
+    files = seen.rules.files
+    if not files:
+        print("nothing to accept: the vault holds no skill and no CLAUDE.md template that its manifest names")
+        return 0
+    if unread := [rel for rel in files if rel not in seen.scan.notes]:
+        print("\n".join([*(f"{rel}: couldn't be read" for rel in unread), "nothing is accepted"]))
+        return 1
+    accepted = sorted({rule.digest for rel in files for rule in _rules_without_a_check(seen.scan.notes[rel])})
+    path = vault / RULES_BASELINE
+    if not (seen.rules.is_whole and path.is_file() and seen.rules.accepted == {*accepted}):
+        listed = {"about": _ABOUT_RULES, "version": _RULES_VERSION, "accepted": accepted}
+        write_atomic(vault, path, json.dumps(listed, indent=1) + "\n", newline="\n")
+    print(f"accepted: {len(accepted)} rule line{'s' if len(accepted) != 1 else ''} without a check, listed in {RULES_BASELINE}")
+    return 0
 
 
 def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = None) -> int:
@@ -1395,12 +1539,14 @@ def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = Non
     and so may any note when a file of client terms couldn't, so the run
     ends as with one."""
     unread = [rel for rel in seen.scan.unread if wanted(rel)]
+    if not seen.rules.is_whole and any(map(wanted, seen.rules.files)):
+        unread.append(RULES_BASELINE)
     findings = [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
     for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *([summary] if summary else []), *seen.terms_read.said):
         print(line)
     errors, warnings, infos = counts(findings)
     print(count_text(errors, warnings, infos))
-    return 1 if errors or unread or seen.unjudged else 0
+    return 1 if errors or unread or not seen.terms_read.is_whole else 0
 
 
 def _vault_relative(vault: Path, given: str) -> str:
@@ -1427,6 +1573,8 @@ def _run_as(args: Namespace) -> int:
     is_personal = account.kind == "personal"
     if is_personal and is_whole:
         return _run_whole(args)
+    if args.accept_rules:
+        raise access.AccessRefused("only the personal account accepts rules, and for the whole vault")
     lock: AccessTable | LockProblem
     vault: Path | None
     if is_personal:

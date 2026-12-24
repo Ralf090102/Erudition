@@ -1550,3 +1550,173 @@ def test_no_file_of_terms_makes_a_run_much_longer(terms):
     client_terms = lint.ClientTerms([MANY[terms]()])
     searched = pace.seconds(lambda: [client_terms.lines(note) for note in notes])
     assert searched < pace.seconds(lambda: [lint.parse_note("a.md", note, 1) for note in notes]) / 2
+
+
+# --- L18: rules without a check ----------------------------------------------------------------
+
+
+SKILL = "System/Claude/skills/plan/SKILL.md"
+BASELINE = "System/rules-baseline.json"
+
+
+@pytest.fixture
+def rules(vault):
+    """The vault with skills, and a CLAUDE.md that the personal one imports."""
+    _write(vault, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n'
+           '[bootstrap]\nskills_dir = "System/Claude/skills"\nclaude_md_import = "System/Claude/CLAUDE.md"\n')
+    return vault
+
+
+def _l18(vault, capsys, rel=SKILL):
+    """The lines of a file that L18 tells of, with the word each one says."""
+    said = re.compile(rf"warn {re.escape(rel)}: L18 line (\d+) says (.+), and names no check \(`enforced: <what>`\) or `prose only`")
+    return [(int(found[1]), found[2]) for line in _command(vault, capsys)[1] if (found := said.fullmatch(line))]
+
+
+@pytest.mark.parametrize("line, word", [
+    ("You must ask.", "must"), ("Never push.", "never"), ("ALWAYS look first.", "always"), ("Do not push.", "do not"),
+    ("- don't push", "don't"), ("Don\u2019t push.", "don't"), ("Do **not** push.", "do not"), ("_Never_ push", "never"),
+    ("1. a must-have", "must"), ("> you must", "must"), ("| must | x |", "must"), ("## Never push", "never"), ("do\nnot push", "do not"),
+    ("never and always", "never")])
+def test_l18_tells_of_a_rule_that_names_no_check(rules, capsys, line, word):
+    _write(rules, SKILL, f"\n{line}\n")
+    assert _l18(rules, capsys) == [(2, word)]
+
+
+@pytest.mark.parametrize("text", [
+    "mustard, nevertheless, don'ts and dont", "`never` is a value", "```\nnever push\n```", "We push.", "do so, not that",
+    "You must ask (enforced: `tests/test_a.py`).", "You must ask. `enforced: git-guard`", "Never push. Enforced: .github/main.yml",
+    "Never push.\nIt breaks.\nProse only.", "Never push (prose\nonly).", "- never push\n  enforced: git-guard", "> never push\n> prose only",
+    "never push\n`enforced: git-guard`\nand always ask"])
+def test_l18_leaves_a_rule_with_its_check_alone(rules, capsys, text):
+    _write(rules, SKILL, text + "\n")
+    assert _l18(rules, capsys) == []
+
+
+@pytest.mark.parametrize("text, lines", [
+    ("must a\n\nenforced: x", [1]), ("- must a\n- enforced: x", [1]), ("- must a\n  - enforced: x", [1]), ("must a\n- enforced: x", [1]),
+    ("| must a | enforced: x |\n| never b | |", [2]), ("## Never a\nprose only", [1]), ("must a\n---\nprose only", [1]),
+    ("must a\n```\nenforced: x\n```", [1]), ("must a\n```\nx\n```\nprose only", [1]), ("must a (enforced: )", [1]), ("must a (enforced: <what>)", [1]),
+    ("must a, unenforced: x", [1]), ("must a in prose-only", [1]), ("must a\nfree\nnever b", [1, 3]),
+    ("---\nname: plan\ndescription: Always plan.\n---\nmust a", [3, 5])])
+def test_l18_reads_a_check_in_the_rules_own_paragraph_or_item(rules, capsys, text, lines):
+    _write(rules, SKILL, text + "\n")
+    assert [line for line, _ in _l18(rules, capsys)] == lines
+
+
+def test_l18_reads_the_skills_and_the_templates_and_nothing_else(rules, capsys):
+    """In a folder that is exempt too: the note types' rules don't fit there."""
+    interface = rules / "System/note-interface.toml"
+    interface.write_text(INTERFACE.replace("[exempt]\npaths = [", '[exempt]\npaths = ["System/", '), encoding="utf-8")
+    read = [SKILL, "System/Claude/skills/plan/more/deep.md", "System/Claude/skills/loose.md", "System/Claude/CLAUDE.md"]
+    for rel in [*read, "02-Areas/note.md", "CLAUDE.md", "System/Claude/skills/plan/run.py", "System/Claude/skills-old/x.md"]:
+        _write(rules, rel, "You must ask.\n")
+    assert sorted(line.split()[1][:-1] for line in _command(rules, capsys)[1] if ": L18 " in line) == sorted(read)
+
+
+def test_l18_tells_its_lines_in_their_order(rules, capsys):
+    _write(rules, SKILL, "\n\n".join(f"{n} must" for n in range(12)))
+    assert [line for line, _ in _l18(rules, capsys)] == [*range(1, 25, 2)]
+
+
+def _accept(vault, capsys):
+    return _command(vault, capsys, "--accept-rules")
+
+
+def test_accepted_rules_are_told_no_more_and_a_changed_one_is_new(rules, capsys):
+    skill = _write(rules, SKILL, "Never a.\n\n  - must b\n\nalways c (enforced: x)\n")
+    assert _l18(rules, capsys) == [(1, "never"), (3, "must")]
+    assert _accept(rules, capsys) == (0, [f"accepted: 2 rule lines without a check, listed in {BASELINE}"])
+    assert _command(rules, capsys) == (0, ["0 errors, 0 warnings"])
+    skill.write_text("- must b\n\nNever a!\n\nalways c\n\nNever a.\n\nnever d (prose only)\n", encoding="utf-8")
+    assert _l18(rules, capsys) == [(3, "never"), (5, "always")]
+    _accept(rules, capsys)
+    skill.write_text("Never a.\n\n  - must b\n\nalways c (enforced: x)\n", encoding="utf-8")
+    assert _l18(rules, capsys) == []
+    assert _accept(rules, capsys)[1][0].startswith("accepted: 2 rule lines")
+
+
+def test_the_list_of_accepted_rules_names_no_file_and_no_text(rules, capsys):
+    """Every account that may read System/ can read it."""
+    _write(rules, SKILL, "Never call Nobody.\n")
+    _write(rules, "System/Claude/skills/other/SKILL.md", "Never call Nobody.\n\nmust b\n")
+    _accept(rules, capsys)
+    listed = json.loads((rules / BASELINE).read_text(encoding="utf-8"))
+    assert listed.keys() == {"about", "version", "accepted"} and listed["version"] == 1
+    assert len(listed["accepted"]) == 2 and all(re.fullmatch("[0-9a-f]{16}", digest) for digest in listed["accepted"])
+    assert listed["accepted"] == sorted(listed["accepted"])
+
+
+def test_two_machines_read_the_list_alike(rules, tmp_path, capsys):
+    """Git on Windows can write every file with other line ends."""
+    text = "\ufeffNever a.\n\nmust b\u00e9\n\nalways c\n"
+    _write(rules, SKILL, text)
+    _accept(rules, capsys)
+    listed = (rules / BASELINE).read_bytes()
+    other = tmp_path / "other"
+    for path in rules.rglob("*"):
+        if path.is_file() and ".erudition" not in path.parts:
+            _write(other, path.relative_to(rules).as_posix(), path.read_bytes().replace(b"\n", b"\r\n"))
+    assert _command(other, capsys) == _command(rules, capsys) == (0, ["0 errors, 0 warnings"])
+    before = (other / BASELINE).stat().st_mtime_ns
+    assert _accept(other, capsys)[0] == 0 and (other / BASELINE).stat().st_mtime_ns == before
+    (other / BASELINE).unlink()
+    _accept(other, capsys)
+    assert (other / BASELINE).read_bytes() == listed and b"\r" not in listed
+    for vault in (other, rules):
+        _write(vault, SKILL, text.replace("must b", "must not b"))
+    assert _command(other, capsys) == _command(rules, capsys) and _l18(rules, capsys) == [(3, "must")]
+
+
+BROKEN = {"not json": "{", "a conflict": '<<<<<<< a\n{"version": 1, "accepted": []}\n>>>>>>> b\n', "a list": "[]", "another version": '{"version": 2, "accepted": []}',
+          "no digests": '{"version": 1, "accepted": [1]}', "nested": "[" * 100_000}
+
+
+@pytest.mark.parametrize("broken", [*BROKEN, "held"])
+def test_a_list_that_cant_be_read_loses_no_finding_and_tells_none_twice(rules, capsys, monkeypatch, broken):
+    """Every old rule would count as new. It is accepted anew only when the
+    personal account asks for it."""
+    skill = _write(rules, SKILL, "Never a.\n")
+    _accept(rules, capsys)
+    good = (rules / BASELINE).read_bytes()
+    skill.write_text("Never a.\n\nmust b\n", encoding="utf-8")
+    assert _stop_told(rules) == []
+    told = lint.read_state(rules)
+    with monkeypatch.context() as patch:
+        if broken == "held":
+            hold(patch, "rules-baseline.json")
+        else:
+            _write(rules, BASELINE, BROKEN[broken])
+        os.utime(_write(rules, SKILL, "Never a.\n\nmust b\n\nalways c\n"), (2_000_000_000, 2_000_000_000))
+        assert _command(rules, capsys) == (1, [f"{BASELINE}: couldn't be read", "0 errors, 0 warnings"])
+        assert _command(rules, capsys, "01-Projects") == (0, ["0 errors, 0 warnings"])
+        assert _stop_told(rules) == []
+        kept = lint.read_state(rules)
+        assert told is not None and kept is not None and kept["findings"] == told["findings"] != []
+    os.utime(_write(rules, BASELINE, good), (2_000_000_001, 2_000_000_001))
+    assert [line.partition(": L18 ")[2][:18] for line in _stop_told(rules)] == ["line 5 says always"]
+    assert _stop_told(rules) == []
+
+
+def test_nothing_is_accepted_while_a_rule_file_cant_be_read(rules, capsys, monkeypatch):
+    """Its rules would be missing in the list, and be told as new."""
+    _write(rules, SKILL, "Never a.\n")
+    _accept(rules, capsys)
+    before = (rules / BASELINE).read_bytes()
+    _write(rules, "System/Claude/CLAUDE.md", "must b\n")
+    hold(monkeypatch, "SKILL.md")
+    assert _accept(rules, capsys) == (1, [f"{SKILL}: couldn't be read", "nothing is accepted"])
+    assert (rules / BASELINE).read_bytes() == before
+
+
+def test_a_vault_without_skills_accepts_nothing(vault, capsys):
+    code, lines = _accept(vault, capsys)
+    assert code == 0 and lines == ["nothing to accept: the vault holds no skill and no CLAUDE.md template that its manifest names"]
+    assert not (vault / BASELINE).exists()
+
+
+def test_rules_are_accepted_for_the_whole_vault_or_not_at_all(rules, capsys):
+    with pytest.raises(SystemExit) as end:
+        _command(rules, capsys, "--accept-rules", SKILL)
+    assert end.value.code == 2 and "--accept-rules takes no paths" in capsys.readouterr().err
+    assert not (rules / BASELINE).exists()

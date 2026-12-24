@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -67,6 +68,10 @@ MANIFEST = """\
 [notes]
 interface = "System/note-interface.toml"
 
+[bootstrap]
+skills_dir = "System/skills"
+claude_md_import = "System/CLAUDE.md"
+
 [hosts.box]
 projects_root = '{code}'
 
@@ -75,6 +80,7 @@ schema = 2
 
 [accounts.acme]
 config_dir = "~/.claude-acme"
+claude_md = "Templates/CLAUDE.acme.md"
 grants = [
   {{ zone = "professional/acme", allow = ["read", "write", "log"] }},
   {{ zone = "shared/reference", allow = ["read"] }},
@@ -92,6 +98,9 @@ notes = ["Memory/writing.md", "Memory/threads.md", "Templates"]
 CLIENT, OTHERS_CLIENT = _made_up(), _made_up()
 """A client of `acme`'s, which its config folder names in every world, and
 one of another account's."""
+
+RULE = "Never plan alone."
+"""A line of a skill that names no check."""
 
 SETUP = ("System/machines.toml", "System/access.lock", "System/note-interface.toml")
 
@@ -354,11 +363,12 @@ repo: Side-Tool
     "03-Resources/Acme/Tips.md": "---\ntype: resource\n---\n",
     "Attachments/Acme/shot.png": b"\x89PNG",
     "Memory/writing.md": "Write plainly.\n",
+    "System/skills/plan/SKILL.md": f"{RULE}\n",
 }
 """What both twins hold and `acme` may read. A note it can't see could settle
 each link, name, picture and heading here."""
 
-TWIN = MANIFEST.replace('"Memory/threads.md", ', "")
+TWIN = MANIFEST.replace('"Memory/threads.md", ', "").replace('"Templates"', '"Templates", "System/skills/plan"')
 WITH_TUNDRA = TWIN + """
 [accounts.tundra]
 config_dir = "~/.claude-tundra"
@@ -401,6 +411,8 @@ HIDDEN = {
     "L16": Hidden({"05-Self/Kept.md": "# Other\n", "00-First/Plan.md": "## Part\n"}, code={"Side-Tool/README.md": "# Mine\n"}),
     "L17": Hidden({"05-Self/Called.md": f"{CLIENT}\n", f"01-Projects/{CLIENT}/{CLIENT}.md": A_PROJECT.format("")}, manifest=WITH_TUNDRA,
                   home={f".claude-tundra/{TERMS_FILE}": f"{OTHERS_CLIENT}\nPlan\n", f".claude/{TERMS_FILE}": "Part\n"}),
+    "L18": Hidden({"System/skills/home/SKILL.md": f"{RULE}\n\nAlways ask at home.\n", "System/CLAUDE.md": "You must rest.\n",
+                   lint.RULES_BASELINE: json.dumps({"version": 1, "accepted": [hashlib.sha256(RULE.encode()).hexdigest()[:16]]})}),
 }
 """For each rule what it would tell of, if it looked at the whole vault."""
 
@@ -427,6 +439,7 @@ MORE = {
     "all at once": Hidden({rel: text for hidden in HIDDEN.values() for rel, text in hidden.files.items()},
                           code=HIDDEN["L16"].code, manifest=WITH_TUNDRA, home=HIDDEN["L17"].home),
 }
+MORE["a broken list of rules"] = Hidden({lint.RULES_BASELINE: "<<<<<<< a\n"})
 MORE["the folder a zone lies in"] = Hidden({"01-Projects/Shared/other/Target.md": "[[Tips]]\n", "01-Projects/loose.md": "x\n",
                                             "loose.md": "![[shot.png]]\n"})
 
@@ -445,7 +458,7 @@ def told(world: World, monkeypatch, capsys) -> dict[str, object]:
         path.write_text(text.replace("[[Target]]", "[[Diary]], [[Target]]") + "- more\n", encoding="utf-8")
         os.utime(path, (1_790_000_060, 1_790_000_060))
     said["second stop"], said["kept"] = stop(capsys), (world.vault / ".erudition/lint-acme.json").read_text(encoding="utf-8")
-    assert str(said["all"]).count("as acme: 7 notes") == 1 and "Lint: " in str(said["second stop"]), said
+    assert str(said["all"]).count("as acme: 8 notes") == 1 and "Lint: " in str(said["second stop"]), said
     return said
 
 
@@ -649,7 +662,7 @@ def test_a_held_note_is_told_of_to_whoever_may_see_it(new_world, monkeypatch, ca
     code, out, err = command(capsys)
     assert (code, err) == (1, "") and out.splitlines()[:2] == [
         "01-Projects/Acme/Acme.md: couldn't be read", "03-Resources/Acme/Tips.md: couldn't be read"]
-    assert out.count("couldn't be read") == 2 and "L13" not in out and "\nas acme: 5 notes\n" in out
+    assert out.count("couldn't be read") == 2 and "L13" not in out and "\nas acme: 6 notes\n" in out
     assert command(capsys, "01-Projects/Acme/Acme.md") == (
         1, "01-Projects/Acme/Acme.md: couldn't be read\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
 
@@ -685,7 +698,7 @@ def linked(new_world, monkeypatch) -> World:
 
 
 NOT_THE_ACCOUNTS = [
-    "05-Self/Target.md", "05-Self/None.md", "05-Self", "05-None", "05-self/target.md", "05-SELF/NONE.md", "05-Self/", "System",
+    "05-Self/Target.md", "05-Self/None.md", "05-Self", "05-None", "05-self/target.md", "05-SELF/NONE.md", "05-Self/", "System/skills/home",
     "05-Self/Caf\u00e9.md", "05-Self/Cafe\u0301.md", "05-Self/Th\u00e9.md", "05-Self/The\u0301.md",
     "{vault}/05-Self/Target.md", "{vault}/05-Self/None.md", "{root}/outside.md", "{root}/none.md", "{root}/shortcut.md", "{root}",
     "", ".", "none/..", "..", "../outside.md", "../..", "01-Projects/Acme/../../05-Self/Target.md", "01-Projects/Acme/../../05-Self/None.md",
@@ -726,10 +739,10 @@ def test_the_line_comes_first_in_the_order_given_and_changes_no_exit_code(linked
 
 
 @pytest.mark.parametrize("where, given, notes", [
-    ("shell", "01-Projects/Acme/Plan.md", 1), ("shell", "{vault}/01-Projects/Acme/Plan.md", 1), ("shell", "{vault}", 11),
+    ("shell", "01-Projects/Acme/Plan.md", 1), ("shell", "{vault}/01-Projects/Acme/Plan.md", 1), ("shell", "{vault}", 12),
     ("shell", "{root}/alias/01-Projects/Acme/Plan.md", 1), ("shell", "../vault/01-Projects/Acme", 8), ("shell", "01-Projects", 9),
     ("shell", "01-Projects\\Acme\\Plan.md", 1), ("shell", "01-Projects/Acme/more/../Plan.md", 1), ("shell", "Attachments", 0),
-    ("vault", ".", 11), ("vault/01-Projects/Acme", "Plan.md", 1), ("vault/01-Projects/Acme/more", "..", 8),
+    ("vault", ".", 12), ("vault/01-Projects/Acme", "Plan.md", 1), ("vault/01-Projects/Acme/more", "..", 8),
     ("vault/05-Self", "../01-Projects/Acme/more/", 1), ("shell", "01-Projects/Acme/Caf\u00e9.md", 1)])
 def test_a_path_names_the_accounts_notes_however_it_is_spelled(linked, monkeypatch, capsys, where, given, notes):
     _write(linked.vault / "01-Projects/Acme/a.md", "x\n")
@@ -812,7 +825,7 @@ def test_an_account_lints_as_itself_and_this_machines_vault_only(new_world, monk
 def test_the_personal_account_names_the_account_and_the_vault(new_world, monkeypatch, capsys):
     world, other = new_world("box", SEEN, TWIN), new_world("other", FAULTY, code=FAULTY_CODE)
     _at(world, monkeypatch, account=None)
-    assert "as acme: 7 notes" in command(capsys, "--scope", "acme")[1]
+    assert "as acme: 8 notes" in command(capsys, "--scope", "acme")[1]
     assert "as acme: 9 notes" in command(capsys, "--scope", "acme", "--vault", str(other.vault))[1]
     assert command(capsys, "--scope", "personal") == command(capsys)
     assert command(capsys, "--scope", "nobody") == (1, "Refused: unknown account 'nobody'; approved accounts: acme.\n", "")
@@ -884,7 +897,7 @@ def test_no_vault_that_calls_the_account_personal_opens_another(new_world, monke
         (world.root / "shell/erudition.toml").write_text(f"vault_path = '{vault}'\n", encoding="utf-8")
         for scope in ([], ["--scope", "personal"]):
             assert command(capsys, *scope) == (1, refused, "")
-        assert "as acme: 7 notes" in command(capsys, "--scope", "acme")[1]
+        assert "as acme: 8 notes" in command(capsys, "--scope", "acme")[1]
 
 
 @pytest.mark.parametrize("spoil", [_spoil, lambda world: (world.vault / access.LOCK_PATH).unlink()])
@@ -906,7 +919,7 @@ def test_on_a_machine_without_a_vault_the_working_folder_names_no_account(new_wo
     assert refused[0] == 1 and refused[1].startswith("Refused: ")
     (world.root / "shell/erudition.toml").write_text(f"vault_path = '{decoy.vault}'\n", encoding="utf-8")
     assert command(capsys) == refused
-    assert "as acme: 7 notes" in command(capsys, "--vault", str(world.vault))[1]
+    assert "as acme: 8 notes" in command(capsys, "--vault", str(world.vault))[1]
 
 
 @pytest.mark.parametrize("broken", [
@@ -1041,3 +1054,50 @@ def test_a_held_file_of_terms_loses_an_account_no_finding(new_world, monkeypatch
         assert command(capsys)[0] == 1
     assert l17(stop(capsys)[0]) == [NAMED]
     assert stop(capsys) == ("", "")
+
+
+# --- L18: rules without a check -------------------------------------------------------------
+
+
+def test_an_account_cant_check_whether_a_rule_is_new(new_world, monkeypatch, capsys):
+    """Of a skill it may read, and of its own template: what the personal
+    account's own template is, an account isn't told."""
+    files: dict[str, str | bytes] = {rel: f"{RULE}\n" for rel in (
+        "System/skills/plan/SKILL.md", "Templates/CLAUDE.acme.md", "Templates/other.md", "01-Projects/Acme/a.md")}
+    world = new_world("box", files, TWIN.replace('import = "System/CLAUDE.md"', 'import = "Templates/other.md"'))
+    _at(world, monkeypatch)
+    said = "L18 line 1 says never, and names no check (`enforced: <what>`) or `prose only`; whether it is new can't be checked from this account"
+    assert [line for line in command(capsys)[1].splitlines() if "L18" in line] == [
+        f"info System/skills/plan/SKILL.md: {said}", f"info Templates/CLAUDE.acme.md: {said}"]
+    _at(world, monkeypatch, account=None)
+    assert sorted(line.split()[1] for line in command(capsys)[1].splitlines() if "L18" in line) == [
+        "System/skills/plan/SKILL.md:", "Templates/CLAUDE.acme.md:", "Templates/other.md:"]
+
+
+SHARES_THE_LIST = TWIN.replace('"System/skills/plan"', f'"System/skills/plan", "{lint.RULES_BASELINE}"').replace(
+    'allow = ["read"] }}', 'allow = ["read", "write"] }}')
+
+
+def test_an_account_that_may_read_the_list_is_told_of_new_rules(new_world, monkeypatch, capsys):
+    """By the command and at its Stop, as the personal account is."""
+    world = new_world("box", {"System/skills/plan/SKILL.md": f"{RULE}\n"}, SHARES_THE_LIST)
+    _at(world, monkeypatch, account=None)
+    assert command(capsys, "--accept-rules")[0] == 0
+    _at(world, monkeypatch)
+    assert stop(capsys) == ("", "") and command(capsys) == (0, "as acme: 1 note\n0 errors, 0 warnings\n", "")
+    os.utime(_write(world.vault / "System/skills/plan/SKILL.md", f"{RULE}\n\nAlways ask.\n"), (1_790_000_060, 1_790_000_060))
+    new = "warn System/skills/plan/SKILL.md: L18 line 3 says always, and names no check (`enforced: <what>`) or `prose only`"
+    assert command(capsys) == (0, f"{new}\nas acme: 1 note\n0 errors, 1 warning\n", "")
+    assert stop(capsys) == (f"Lint: 1 new finding (erudition lint)\n{new}", "") and kept_at_stop(world) == [new]
+    _write(world.vault / lint.RULES_BASELINE, "{")
+    assert command(capsys) == (1, f"{lint.RULES_BASELINE}: couldn't be read\nas acme: 1 note\n0 errors, 0 warnings\n", "")
+
+
+@pytest.mark.parametrize("account, given", [("acme", []), ("acme", ["--scope", "acme"]), ("acme", ["--scope", "personal"]),
+                                            ("nobody", []), (None, ["--scope", "acme"])])
+def test_only_the_personal_account_accepts_rules(new_world, monkeypatch, capsys, account, given):
+    world = new_world("box", {"System/skills/plan/SKILL.md": f"{RULE}\n"}, SHARES_THE_LIST)
+    _at(world, monkeypatch, account)
+    code, out, err = command(capsys, "--accept-rules", *given)
+    assert (code, err) == (1, "") and out.startswith("Refused: ") and out.count("\n") == 1
+    assert not (world.vault / lint.RULES_BASELINE).exists()
