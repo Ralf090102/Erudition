@@ -10,16 +10,18 @@ import itertools
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from pace import a_pass
 from repo_world import build, git, guard
 
 from erudition import guard as git_guard
-from erudition import hook_guard, review, shellread
+from erudition import hook_guard, logline, review, shellread, summarise
 
 A_SECOND = 25
 """Passes (`pace`) in a second of the Mac this was written on, where one took
@@ -517,32 +519,91 @@ def _in_a_thread(n: int) -> None:
     reader.join()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for git is a script")
-@pytest.mark.parametrize("who", ["work", "personal"])
-def test_a_git_that_hangs_does_not_outlive_the_judgement(world, capsys, monkeypatch, tmp_path, who):
-    """Whichever module started it. The stand-in writes down each process it is, and never ends."""
-    started = tmp_path / "started"
-    (tmp_path / "git").write_text(f"#!/bin/sh\necho $$ >> '{started}'\nexec sleep 300\n", encoding="utf-8")
-    (tmp_path / "git").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+@pytest.fixture
+def where_git_hangs(monkeypatch, tmp_path):
+    """A repo where git never ends, and a look at whether one began there and which of them are left. On Windows it is the
+    real git, whose wrapper starts another: it reads a config from a pipe where nobody writes. Elsewhere a script stands in
+    for it and writes down each process it is."""
+    repo = tmp_path / "hangs"
+    git(tmp_path, "init", "-q", "hangs")
+    if sys.platform == "win32":
+        import _winapi
+
+        def state(pipe: int) -> str:
+            try:
+                _winapi.PeekNamedPipe(pipe, 0)
+            except OSError as exc:
+                return "gone" if exc.winerror == 109 else "never came"
+            return "there"
+
+        name = f"{tmp_path.name}-{os.getpid()}"
+        pipes = [_winapi.CreateNamedPipe(f"\\\\.\\pipe\\{name}", _winapi.PIPE_ACCESS_DUPLEX, 0, 64, 4096, 4096, 0, 0) for _ in range(64)]
+        with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write(f"[include]\n\tpath = //./pipe/{name}\n")
+        yield repo, lambda: ({state(pipe) for pipe in pipes} != {"never came"}, [pipe for pipe in pipes if state(pipe) == "there"])
+        for pipe in pipes:
+            _winapi.CloseHandle(pipe)
+    else:
+        started = tmp_path / "started"
+        started.touch()
+        (tmp_path / "git").write_text(f"#!/bin/sh\necho $$ >> '{started}'\nexec sleep 300\n", encoding="utf-8")
+        (tmp_path / "git").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+        yield repo, lambda: (started.stat().st_size > 0, _still_there(started))
+        for pid in _still_there(started):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize(("command", "who"), [
+    ("gh 'p'r 'mer'ge 5", "work"), ("gh 'p'r 'mer'ge 5", "personal"), ("gh pr merge 5", "work"),
+])
+def test_a_git_that_hangs_does_not_outlive_the_judgement(world, capsys, monkeypatch, where_git_hangs, command, who):
+    """Whichever module started it. The quotes hide the merge from the raw text."""
+    repo, look = where_git_hangs
     monkeypatch.setattr(hook_guard, "SECONDS", 1_000.0)
     monkeypatch.setattr(hook_guard, "LONGEST", 1.5)
-    # Only the composed words show the merge, so that the personal account's is judged against the clock too.
-    code, err = _judged(world, capsys, "gh 'p'r 'mer'ge 5", world.work_transcript if who == "work" else world.personal_transcript)
-    left = [int(pid) for pid in started.read_text(encoding="utf-8").split() if _is_there(int(pid))]
-    for pid in left:
-        os.kill(pid, signal.SIGKILL)
-    _stop_what_is_left()
+    code, err = _judged(world, capsys, command, world.work_transcript if who == "work" else world.personal_transcript, repo)
+    began, left = look()
     assert TOO_SLOW in err and code == (2 if who == "work" else 0), err
-    assert left == [] and started.read_text(encoding="utf-8")
+    assert began and left == []
 
 
-def _is_there(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+@pytest.mark.parametrize("slow", ["the next to start", "one to end"])
+def test_no_program_a_rule_waits_for_outlives_the_judgement(world, capsys, monkeypatch, tmp_path, slow):
+    """The reader stands in for a rule that runs one program after another, as a look for a merge runs git."""
+    started, end, over = tmp_path / "started", summarise._kill_tree, threading.Event()
+    program = f"import os, time; print(os.getpid(), file=open({str(started)!r}, 'a'), flush=True); time.sleep(300)"
+
+    def three_programs(command: str) -> list:
+        for _ in range(3):
+            if not over.is_set():
+                subprocess.run([sys._base_executable, "-c", program], stdin=subprocess.DEVNULL)
+                time.sleep(0.1 if slow == "the next to start" else 0)
+        return []
+
+    if slow == "one to end":
+        monkeypatch.setattr(summarise, "_kill_tree", lambda process: time.sleep(1.2) or end(process))
+    monkeypatch.setattr(hook_guard, "SECONDS", 1_000.0)
+    monkeypatch.setattr(hook_guard, "LONGEST", 1.5)
+    monkeypatch.setattr(shellread, "scripts", three_programs)
+    code, err = _judged(world, capsys, "ls")
+    for thread in _what_is_left():
+        thread.join(3)
+    over.set()
+    left = _still_there(started)
+    for pid in left:
+        os.kill(pid, signal.SIGTERM)
+    _stop_what_is_left()
+    assert (code, err) == (2, f"BLOCKED: {TOO_SLOW}.\n") and left == []
+
+
+def _still_there(started: Path) -> list[int]:
+    """The programs of a file that run on, seconds after they were ended: the system takes a moment for it."""
+    left = [int(pid) for pid in started.read_text(encoding="utf-8").split()]
+    until = time.monotonic() + 5
+    while (left := [pid for pid in left if logline._pid_alive(pid)]) and time.monotonic() < until:
+        time.sleep(0.1)
+    return left
 
 
 @pytest.mark.parametrize("ends", [SystemExit(0), SystemExit("no"), RecursionError(), MemoryError(), UnicodeError("x")], ids=repr)

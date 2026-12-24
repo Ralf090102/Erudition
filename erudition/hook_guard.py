@@ -84,19 +84,22 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
 
 
 def _end_what_it_waits_for(working: threading.Thread) -> None:
-    """Ends the program that a thread runs with `subprocess.run`, whichever module called it, and one that comes right
-    after it. Half a second is enough for all but a program the system itself can't end."""
-    latest = time.monotonic() + 0.5
+    """Ends the program that a thread runs with `subprocess.run`, whichever module called it, and each that comes after
+    it. Two seconds for each, as a busy machine may take one to start it, are enough for all but a program the system
+    itself can't end."""
+    latest, ended = time.monotonic() + 2, None
     while working.is_alive() and time.monotonic() < latest:
         frame = sys._current_frames().get(working.ident or 0)
         while frame and frame.f_code is not subprocess.run.__code__:
             frame = frame.f_back
-        if frame is None:
+        if frame is None and ended is None:
             return
-        if process := frame.f_locals.get("process"):
+        if process := frame and frame.f_locals.get("process"):
             from erudition import summarise
 
             summarise._kill_tree(process)
+            if process is not ended:
+                latest, ended = time.monotonic() + 2, process
         working.join(0.02)
 
 
