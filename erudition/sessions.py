@@ -554,9 +554,9 @@ class Files:
     """Which files a session's paths are, for one viewer; each path is asked
     once, and so is how many a compaction's summary doesn't name. `leads`
     gives where a whole path really leads, and `knows` whether the viewer may
-    know of one outside the vault."""
+    know of one outside the vault, by the path and where that leads."""
 
-    def __init__(self, vault: Path, cwd: str = "", view: AccountView | None = None, knows: Callable[[str], bool] = lambda path: True,
+    def __init__(self, vault: Path, cwd: str = "", view: AccountView | None = None, knows: Callable[[str, str], bool] = lambda path, real: True,
                  leads: Callable[[str], str | None] | None = None) -> None:
         self._vault, self._view, self._knows, self._leads = _Vault(vault), view, knows, leads or followed
         self._found: dict[str, File | None] = {}
@@ -588,7 +588,7 @@ class Files:
         if rel is not None:
             return self._note(rel)
         key = _as_key(real)
-        return File(key, way, False, _folder_of(key) == self._cwd) if self._knows(way) else None
+        return File(key, way, False, _folder_of(key) == self._cwd) if self._knows(way, real) else None
 
     def _note(self, rel: str | None) -> File | None:
         if not rel or self._view is not None and not self._view.may(rel, "read"):
@@ -612,7 +612,7 @@ class Files:
 def _without_ups(path: str) -> str:
     """The whole path without `..` in it: a link is followed before the `..`
     behind it."""
-    if ".." not in re.split(r"[\\/]", path):
+    if ".." not in path:
         return path
     plain = os.path.normpath(path)
     return plain if leads_to(path, plain) else followed(path)

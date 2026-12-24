@@ -1048,11 +1048,11 @@ class _Outside:
     def _may_be_told(self, path: str) -> bool:
         return self._shown._relative(path) is None and self._sight.may_see(path)
 
-    def _knows(self, path: str) -> bool:
+    def _knows(self, path: str, real: str) -> bool:
         """`_may_be_told` turns on the folder a file lies in and the one it
         really lies in, so one file answers for all that share both: a count
         asks for thousands."""
-        lies = os.path.dirname(path), os.path.dirname(self._sight.real(path) or "")
+        lies = os.path.dirname(path), os.path.dirname(real)
         if lies not in self._told:
             self._told[lies] = self._may_be_told(path)
         return self._told[lies]

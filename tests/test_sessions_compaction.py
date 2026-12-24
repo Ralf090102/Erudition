@@ -415,7 +415,7 @@ def test_a_file_the_viewer_may_not_know_of_takes_no_place(tmp_path, hidden):
     log.sums_up("Nothing is named.")
     record = read(log.data(), tmp_path)
     [at] = [event["at"] for event in record.events if event["kind"] == "compacted"]
-    told = sessions.unnamed(record, at, sessions.Files(vault, record.cwd, knows=lambda path: "secret" not in path), posixpath.dirname)
+    told = sessions.unnamed(record, at, sessions.Files(vault, record.cwd, knows=lambda path, real: "secret" not in path), posixpath.dirname)
     assert sorted(one["path"] for one in told) == sorted(f"{CODE}/own{n}.py" for n in range(20))
 
 
