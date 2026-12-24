@@ -15,6 +15,13 @@ Settings' Access tab lets the owner approve, grant and revoke (D16). **Not merge
 5. After Apply: the outcome's lines, and above them each line of `Outcome.failed` in the bad colour (what the approval stands without, such as an account's deny rules); the sync pushes the access files as "Approve" in "Waiting on you" does today, which now leads to this tab.
 6. Revoking has the same steps as granting. A revoked account's tabs are out at their next request, as today.
 7. Nothing is ticked, planned or applied by a link or an address; no key does it but Enter on the button.
+8. (Added 2026-12-24, from 19 as built.)
+   - A row's boxes are one plan: `plan_grants` sets each pair of account and zone to exactly what is ticked. A plan names several rows when several were changed.
+   - `Plan.opens`, the repos that open to accounts no grant names, stands with what is gained: in the accent colour, above "Apply", never folded away.
+   - `Reach.paths`, `Reach.repos` and the offers hold names as they are on the disk; each goes through `access.shown` before it leaves the server. `lines`, `opens` and the outcome's lines are ready.
+   - A list of more than 20 paths or repos shows its count and the first 20, and opens to the rest that the plan holds (200).
+   - Working out a plan reads the notes of a zone and asks git for each repo, and applying one writes each account's settings: both can take seconds. The button says so meanwhile, a second press does nothing, and a tab that was closed or reloaded in between shows what is true then. An apply whose answer never came says that it isn't known whether it was done, and shows the table as it is now.
+   - What is ticked and not yet applied is an open edit (`edits` in `state.js`).
 
 ## States
 
