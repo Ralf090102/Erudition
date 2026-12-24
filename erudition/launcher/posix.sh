@@ -98,8 +98,6 @@ if [ -n "$e_newest" ]; then
   become "$e_newest" "$@"
 fi
 say "no version under $e_home/versions can run; install one: uv tool install --force erudition-mcp"
-is_guard && exit 2
-is_filter && hide
 exit 127
 '''
 # platform: a start that began with uv's program while this file took its place has Python open the file again.

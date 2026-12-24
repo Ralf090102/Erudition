@@ -241,6 +241,7 @@ def test_each_shell_that_can_be_the_systems_reads_the_launcher(tmp_path, shell, 
     assert is_hidden(subprocess.run(asked, input=b"", capture_output=True, timeout=60))
     shutil.rmtree(machine.versions)
     assert is_hidden(subprocess.run(asked, input=b"", capture_output=True, timeout=60))
+    assert subprocess.run([*asked[:2], *GUARD[0]], input=b"", capture_output=True, timeout=60).returncode == 2
 
 
 # --- the folder a session was opened in ------------------------------------

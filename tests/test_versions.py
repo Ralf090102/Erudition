@@ -2389,9 +2389,10 @@ def test_a_launcher_that_is_right_needs_no_room_in_its_folder(machine, capsys):
     machine.release(NEW)
     machine.bin.chmod(0o555)
     try:
-        assert machine.upgrade(capsys)[0] == 0
+        code, out = machine.upgrade(capsys)
     finally:
         machine.bin.chmod(0o755)
+    assert code == 0 and not any("couldn't" in line for line in out), out
     assert machine.says() == f"erudition {NEW}"
 
 
@@ -2751,7 +2752,7 @@ def test_a_launcher_that_finds_no_way_in_leaves_uvs_program_where_it_was(unmoved
     program = what_is(unmoved.program)
     code, out, _ = ran(unmoved, None, session=session)
     assert (code, out[-1], unmoved.says()) == (0, bridge_line(unmoved, NEW), f"erudition {NEW}"), out
-    assert what_is(unmoved.program) == program
+    assert what_is(unmoved.program) == program and (WINDOWS or os.listdir(unmoved.bin) == [unmoved.program.name])
     for _ in range(2):
         assert ran(unmoved, None, session="none")[1][-1] == unmoved.holds()
     assert os.listdir(unmoved.bin) == [unmoved.program.name] and unmoved.says() == f"erudition {NEW}"
