@@ -103,11 +103,13 @@ def test_each_form_is_refused_with_its_file_line_and_name(judged, repo, form):
 
 
 def test_what_a_manual_writes_for_a_token_passes(judged, repo):
-    for line in ("gh" + "p_" + "x" * 36, "AK" + "IA" + "X" * 16, "AK" + "IA" + "IOSFODNN7EXAMPLE", "github" + "_pat_" + "0" * 40):
+    for line in ("gh" + "p_" + "Fa1" * 4 + "0" * 12 + "Fa1" * 4, "gh" + "p_" + "x" * 36, "AK" + "IA" + "X" * 16, "AK" + "IA" + "IOSFODNN7EXAMPLE", "github" + "_pat_" + "0" * 40):
         _changes(repo, "kept.txt", f"key = '{line}'")
         assert judged("git commit -am x", repo) == (0, "", ""), line
     _changes(repo, "kept.txt", f"not {'AK' + 'IA' + 'X' * 16} but {TOKENS['aws-key']}")
     assert "kept.txt:2 (aws-key)" in judged("git commit -am x", repo)[1]
+    _changes(repo, "kept.txt", f"key = '{'gh' + 'p_' + 'Fa1' * 8 + '00000000xxxx'}'")
+    assert "kept.txt:2 (github-token)" in judged("git commit -am x", repo)[1], "eight in a row are no placeholder"
 
 
 def test_the_newer_form_of_githubs_tokens_is_known(judged, repo):
@@ -197,6 +199,12 @@ def test_a_commit_in_a_repo_that_cant_be_told_is_said(judged, repo, command):
     assert (code, err.strip(), json.loads(out)) == (0, said, {"systemMessage": said})
     assert "can't tell which repo" in judged(command, repo)[1]
     assert judged(command.replace("commit -am x", "status"), repo, "personal") == (0, "", "")
+
+
+def test_of_two_commits_the_one_that_cant_be_searched_is_said_beside_the_others_token(judged, repo):
+    _changes(repo, "kept.txt", f"key = '{GITHUB}'")
+    code, err, _ = judged('git commit -am x; cd "$X" && git commit -am y', repo, "personal")
+    assert code == 2 and "kept.txt:2 (github-token)" in err and "(one commit isn't searched for tokens (can't tell in which repo it is))" in err, err
 
 
 def test_a_message_may_name_a_variable_of_git(judged, repo):

@@ -292,7 +292,7 @@ def _searched(command: str, cwd: str | None, reader: ModuleType) -> Verdict:
         if (read := read + len(line) + 1) >= MOST_READ:
             break
     more = "only the first 2 MB of the commit were searched for tokens" if read >= MOST_READ else (
-        "the commit isn't searched for tokens (can't tell in which repo it is)" if None in commits else "")
+        f"{'the' if len(commits) == 1 else 'one'} commit isn't searched for tokens (can't tell in which repo it is)" if None in commits else "")
     if not found:
         return guard.ALLOW, more and f"erudition hook git-guard: {more}"
     return guard.BLOCK, (f"BLOCKED: the commit would add what looks like a token: {', '.join(dict.fromkeys(found[:5]))}"
