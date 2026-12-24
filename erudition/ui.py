@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
+from erudition import logline, memories, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
@@ -991,8 +991,8 @@ class Server(ThreadingHTTPServer):
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
-        self.inputs = inputsread.Comparison(config)
         self.documents = changes.Documents(config.vault_path, config.manifest_path)
+        self.inputs = inputsread.Comparison(config, self.documents)
         self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
         self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
@@ -1326,6 +1326,15 @@ class Server(ThreadingHTTPServer):
         if not isinstance(page, int) or isinstance(page, bool) or page < 0:
             raise Refused(400, "page is a whole number from 0.")
         return self._project(*self._look_now(view), path, page) if page else self.ask(f"project:{path}", view)
+
+    def decisions(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Every decision of a project, of which its document has the newest."""
+        path = _text(body, "path")
+        sources, seeing = self._look_now(view)
+        try:
+            return project.decisions(self.config, path, seeing, sources)
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
 
     def roadmap(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """What the project's repo plans, `roadmap` null when it has none the
@@ -1706,7 +1715,7 @@ _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] |
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
-    "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
+    "/api/note": Server.note, "/api/project": Server.project, "/api/decisions": Server.decisions, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
@@ -2107,8 +2116,24 @@ def _remove_state(path: Path, lock: Path, control: str) -> None:
             path.unlink()
 
 
+def _open(link: str) -> bool:
+    """Open `link` in the person's browser. On Windows a process of its own
+    does it, with the environment this one was given and away from its folder:
+    a browser that starts now runs on for days and hands its environment to
+    each program that is opened from it."""
+    if sys.platform != "win32":
+        return webbrowser.open(link)
+    argv = [sys.executable, "-I", "-c", "import sys, webbrowser; sys.exit(not webbrowser.open(sys.argv[1]))", link]
+    try:
+        done = subprocess.run(argv, env=programs.environment_given(), cwd=programs.of_windows(), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
 def _show(link: str, no_open: bool, opened: str) -> None:
-    if not no_open and webbrowser.open(link):
+    if not no_open and _open(link):
         print(opened, flush=True)
     else:
         print(f"Open this link in your browser (it works once, for a minute):\n{link}", flush=True)

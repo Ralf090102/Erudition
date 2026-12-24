@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from erudition import programs
 from erudition.bootstrap import _is_link
 from erudition.dailynote import read_json
 from erudition.interface import Interface
@@ -197,7 +197,7 @@ def cli_version(command: str) -> str:
     grandchild keeps a pipe open after the shim is killed, and reading it
     would hang past the timeout.
     """
-    path = shutil.which(command)
+    path = programs.find(command)
     if path is None:
         return "missing"
     with tempfile.TemporaryFile() as out:

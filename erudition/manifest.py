@@ -188,12 +188,26 @@ def _automation(raw: object) -> AutomationSpec:
 
 
 def same_path_key(rel: str) -> str:
-    """The form two vault-relative paths are compared in, equal for two
-    spellings of one file: case-insensitive where the filesystem is (Windows,
-    macOS), and in one Unicode form where it opens a name in either (macOS)."""
+    """The form two vault-relative paths are compared in, equal only for two
+    spellings that open one file: case-insensitive where the filesystem is
+    (Windows, macOS), and in one Unicode form where it opens a name in either
+    (macOS)."""
     if sys.platform == "darwin":
         return folded(rel)
-    return rel if sys.platform.startswith("linux") else rel.casefold()
+    if sys.platform.startswith("linux"):
+        return rel
+    return rel.lower() if rel.isascii() else rel.translate(_small_letters())
+
+
+@functools.cache
+def _small_letters() -> dict[int, str]:
+    """Each capital letter's small one, where that one's capital is the same
+    letter again. Letters newer than Unicode 3.2 are left alone, though NTFS
+    knows some of them: a grant is then narrower than the disk, never wider."""
+    # platform: NTFS pairs one letter with one (`ß` is no `ss`), none past U+FFFF, by a table older than Python's.
+    known = unicodedata.ucd_3_2_0.category
+    return {ord(big): small for big in map(chr, range(0x10000))
+            if (small := big.lower()) != big and small.upper() == big and "Cn" not in (known(big), known(small))}
 
 
 def folded(name: str) -> str:
@@ -205,16 +219,22 @@ def folded(name: str) -> str:
 
 def path_under(rel: str, folder: str) -> bool:
     """True when vault-relative `rel` is `folder` or inside it."""
-    rel, folder = same_path_key(rel), same_path_key(folder)
-    return rel == folder or rel.startswith(folder + "/")
+    return _under(same_path_key(rel), same_path_key(folder))
 
 
 def path_refused_under(rel: str, folder: str) -> bool:
-    """`path_under` for an entry that refuses access: it covers both Unicode
-    forms of a name on every system. Two forms of one name look the same, so
-    where they are two files a refusal of either means both. An entry that
-    grants access uses `path_under`, which never covers the other file."""
-    return path_under(*(unicodedata.normalize("NFD", path) for path in (rel, folder)))
+    """`path_under` for an entry that refuses access: it covers every form of
+    a name that some system takes for the same, on every system that ignores
+    case, and both Unicode forms on Linux. Such names look alike, so where
+    they are two files a refusal of either means both. An entry that grants
+    access uses `path_under`, which never covers the other file."""
+    if sys.platform.startswith("linux"):
+        return _under(unicodedata.normalize("NFD", rel), unicodedata.normalize("NFD", folder))
+    return _under(folded(rel), folded(folder))
+
+
+def _under(rel: str, folder: str) -> bool:
+    return rel == folder or rel.startswith(folder + "/")
 
 
 def _macos_local_host_name() -> str | None:
@@ -224,7 +244,7 @@ def _macos_local_host_name() -> str | None:
     try:
         result = subprocess.run(
             ["/usr/sbin/scutil", "--get", "LocalHostName"],
-            capture_output=True, text=True, encoding="utf-8",
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
             timeout=2.0, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

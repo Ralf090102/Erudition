@@ -18,6 +18,7 @@ second reading would come.
 from __future__ import annotations
 
 import errno
+import functools
 import io
 import itertools
 import os
@@ -31,7 +32,7 @@ from pathlib import Path
 from stat import S_IFMT, S_ISREG
 from typing import Any, Literal, NamedTuple, TypeVar, cast
 
-from erudition import access, lint
+from erudition import access, dailynote, lint
 from erudition.interface import Interface
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, folded
 from erudition.vault import Vault
@@ -39,8 +40,14 @@ from erudition.vault import Vault
 T = TypeVar("T")
 
 _SECOND = 1_000_000_000
-_FINE_TICK, _COARSE_TICK = _SECOND // 20, 2 * _SECOND
+_FINE_TICK = _SECOND // 20
+_COARSE_TICK = 2 * _SECOND + _FINE_TICK
 _LOOKS = itertools.count(1)
+# platform: only Windows refuses to open a file while another program replaces it, and only briefly.
+_REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
+# platform: Windows' list of a folder comes with each file's time and size, and asking the file for them takes many times as long, most of all in Python 3.11, which opens it.
+_LISTS_TELL = sys.platform == "win32"
+_ASK_EACH_EVERY = 15.0
 
 
 class Stamp(NamedTuple):
@@ -60,7 +67,7 @@ class Stamp(NamedTuple):
 
 def stamp_of(stat: os.stat_result, before: int, after: int, place: str = "") -> Stamp:
     """`before`, `after`: `time.time_ns()` on either side of the look."""
-    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere.
+    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere. Windows dates files by a clock up to 16 ms behind `time.time_ns()` (Python 3.13 and newer).
     tick = _FINE_TICK if stat.st_mtime_ns % _SECOND else _COARSE_TICK
     may_hide_a_write = before - tick < stat.st_mtime_ns < after + tick
     return Stamp(stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, S_IFMT(stat.st_mode), place, next(_LOOKS) if may_hide_a_write else 0)
@@ -75,6 +82,49 @@ def isnt_there(exc: BaseException) -> bool:
     failure can be over at the next one."""
     return isinstance(exc, ValueError | FileNotFoundError | NotADirectoryError) or (
         isinstance(exc, OSError) and exc.errno in (errno.ELOOP, errno.EINVAL, errno.ENAMETOOLONG))
+
+
+Ask = Callable[[os.DirEntry[str], bool], os.stat_result]
+"""A file's time and size by its entry in a list; with True, whatever the
+entry says, as the file itself has them. Raises OSError as `os.stat` does."""
+
+
+class _Files:
+    """How the files of some folders are looked at, from one look to the next:
+    by the lists of the folders where those tell a file's time and size, else
+    each for itself.
+
+    A list can be behind: for a file that a program still has open, and for
+    one that was changed under a second hard link. So every `_ASK_EACH_EVERY`
+    seconds each file is asked, and one whose entry was behind then is asked
+    at each look until the next such time."""
+
+    def __init__(self) -> None:
+        self._each_asked = float("-inf")
+        self._behind: set[str] = set()
+
+    def look(self) -> Ask:
+        if not _LISTS_TELL:
+            return lambda entry, itself: os.stat(entry.path)
+        now = time.monotonic()
+        if now - self._each_asked < _ASK_EACH_EVERY:
+            known = self._behind
+            return lambda entry, itself: os.stat(entry.path) if itself or entry.path in known else entry.stat()
+        self._each_asked, self._behind = now, set()
+        return functools.partial(_asked_beside_its_entry, self._behind)
+
+
+def _asked_beside_its_entry(behind: set[str], entry: os.DirEntry[str], itself: bool) -> os.stat_result:
+    found = os.stat(entry.path)
+    if not itself:
+        told = entry.stat()
+        if (told.st_mtime_ns, told.st_size, told.st_ctime_ns) != (found.st_mtime_ns, found.st_size, found.st_ctime_ns):
+            behind.add(entry.path)
+    return found
+
+
+_FOLDERS: dict[str, _Files] = {}
+"""How each folder that `Disk` listed with stamps is looked at."""
 
 
 class Listing(NamedTuple):
@@ -109,10 +159,18 @@ class Disk:
         return self._found[name]
 
     def _file(self, path: str) -> Stamp | None:
-        return _stamp(path, self.at("file place", path))
+        return _stamp(lambda: os.stat(path), self.at("file place", path), time.time_ns())
 
     def _folder(self, path: str) -> Listing:
-        return self._list(path, lambda entry: _stamp(entry.path, os.path.realpath(entry.path) if entry.is_symlink() else ""))
+        ask, before = _FOLDERS.setdefault(path, _Files()).look(), time.time_ns()
+
+        def say(entry: os.DirEntry[str]) -> Stamp | None:
+            is_link = _is_link(entry)
+            # platform: Windows brings a file's entry up to date when it is closed, and nobody closes a folder.
+            itself = is_link or _is_folder(entry)
+            return _stamp(lambda: ask(entry, itself), os.path.realpath(entry.path) if is_link else "", before)
+
+        return self._list(path, say)
 
     def _names(self, path: str) -> Listing:
         return self._list(path, _is_folder)
@@ -128,7 +186,7 @@ class Disk:
         """Not asked of the disk as a whole path: a look asks for hundreds,
         and most share their folder."""
         folder, name = os.path.split(path)
-        if not folder or name in ("", ".", "..") or os.path.islink(path):
+        if not folder or name in ("", ".", "..") or _leads_on(path):
             return self._folder_place(path)
         return os.path.join(self.at("folder place", folder), name)
 
@@ -144,10 +202,9 @@ _LOOK: dict[What, Callable[[Disk, str], Any]] = {
     "folder place": Disk._folder_place, "opens": lambda disk, path: None}
 
 
-def _stamp(path: str, place: str) -> Stamp | None:
-    before = time.time_ns()
+def _stamp(ask: Callable[[], os.stat_result], place: str, before: int) -> Stamp | None:
     try:
-        found = os.stat(path)
+        found = ask()
     except (OSError, ValueError) as exc:
         return None if isnt_there(exc) else _unknown()
     return stamp_of(found, before, time.time_ns(), place)
@@ -343,7 +400,7 @@ class Scan(lint.VaultScan):
         path = str(self.vault / rel)
         self.asked.at("file", path)
         try:
-            return Path(path).read_bytes()
+            return _bytes(Path(path), _REPLACED_WITHIN)
         except OSError:
             self.asked.lost("file", path)
             raise
@@ -360,6 +417,11 @@ class Scan(lint.VaultScan):
         return tuple(name for name, is_folder in found.entries if is_folder)
 
 
+def _bytes(path: Path, within: float) -> bytes:
+    """What the file holds; one that is in use is waited for `within` seconds."""
+    return cast(bytes, dailynote._retrying(path.read_bytes, path, within)) if within > 0 else path.read_bytes()
+
+
 def _parsed(rel: str, data: bytes) -> lint.Note:
     return lint.parse_note(rel, io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace").read(), len(data))
 
@@ -367,9 +429,10 @@ def _parsed(rel: str, data: bytes) -> lint.Note:
 class _Walk:
     """The vault's folders as `lint._walk` goes through them, with what it
     leaves out by name. `stamps` and `mtimes` have each file, folder by
-    folder, each in name order."""
+    folder, each in name order. `ask`: how this look learns of each."""
 
-    def __init__(self, vault: Path):
+    def __init__(self, vault: Path, ask: Ask):
+        self._ask = ask
         self.folders: dict[str, Folder] = {}
         self.links = {"": os.path.realpath(vault)}
         self.mtimes: dict[str, float] = {}
@@ -381,6 +444,7 @@ class _Walk:
 
     def _through(self, folder: str, path: str) -> Iterable[tuple[str, str]]:
         """Look at the folder's files; the folders in it to go on with."""
+        before = time.time_ns()
         try:
             entries = _entries(path)
         except OSError:
@@ -388,21 +452,20 @@ class _Walk:
         folders, files = [], []
         for entry in entries:
             rel = f"{folder}/{entry.name}" if folder else entry.name
-            if _is_link(entry):
+            if is_link := _is_link(entry):
                 self.links[rel] = os.path.realpath(entry.path)
             if _is_folder(entry):
                 folders.append(entry.name)
-                if not entry.name.startswith(".") and not entry.is_symlink():
+                if not entry.name.startswith(".") and not (is_link and (entry.is_symlink() or lint.is_junction(entry.path))):
                     yield rel, entry.path
             else:
                 files.append(entry.name)
-                self._file(rel, entry.path)
+                self._file(rel, entry, is_link, before)
         self.folders[folder] = Folder(tuple(folders), tuple(files))
 
-    def _file(self, rel: str, path: str) -> None:
-        before = time.time_ns()
+    def _file(self, rel: str, entry: os.DirEntry[str], is_link: bool, before: int) -> None:
         try:
-            found = os.stat(path)
+            found = self._ask(entry, is_link)
         except OSError:
             self.nowhere.append(rel)
             return
@@ -411,10 +474,22 @@ class _Walk:
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
+    """Whether it can lead elsewhere, or be kept elsewhere: only the first
+    is a link a walk stops at."""
     if sys.platform == "win32":
-        # platform: a junction is no symlink on Windows, and `os.walk` goes into it.
+        # platform: a junction is no symlink on Windows, and a cloud drive marks its files and folders with a tag too.
         return entry.is_symlink() or bool(entry.stat(follow_symlinks=False).st_reparse_tag)
     return entry.is_symlink()
+
+
+def _leads_on(path: str) -> bool:
+    """`_is_link` for a path no folder was listed for."""
+    if sys.platform == "win32":
+        try:
+            return bool(os.lstat(path).st_reparse_tag)
+        except (OSError, ValueError):
+            return False
+    return os.path.islink(path)
 
 
 class _Read(NamedTuple):
@@ -434,6 +509,9 @@ class Kept:
         self._walked = float("-inf")
         self._read: dict[str, _Read] = {}
         self._others: dict[str, Stamp] = {}
+        self._wait_until = 0.0
+        self._in_use: set[str] = set()
+        self._files = _Files()
         self._scan: Scan | None = None
 
     def scan(self, max_age: float = 0) -> Scan:
@@ -442,14 +520,17 @@ class Kept:
         it, and share the next one."""
         since = time.monotonic() - max_age
         with self._lock:
-            if self._scan is None or self._walked < since:
+            # platform: Windows' clock stands still for 15.6 ms at a time (Python 3.11 and 3.12), so a walk that began at `since` can be older.
+            if self._scan is None or self._walked <= since:
                 self._walked = time.monotonic()
                 self._scan = self._walk(self._scan)
             return self._scan
 
     def _walk(self, before: Scan | None) -> Scan:
         self.walks += 1
-        disk, walk = Disk(), _Walk(self.vault)
+        disk, walk = Disk(), _Walk(self.vault, self._files.look())
+        self._wait_until = time.monotonic() + _REPLACED_WITHIN
+        self._in_use &= walk.stamps.keys()
         others = {rel: stamp for rel, stamp in walk.stamps.items() if not rel.endswith(".md")}
         read = {rel: found for rel, stamp in walk.stamps.items() if rel.endswith(".md") and (found := self._note(rel, stamp))}
         same_notes = [(rel, one.data) for rel, one in read.items()] == [(rel, one.data) for rel, one in self._read.items()]
@@ -470,15 +551,18 @@ class Kept:
 
     def _note(self, rel: str, stamp: Stamp) -> _Read | None:
         """The note of now, opened only when its stamp changed; None when it
-        can't be read, and the next walk tries again."""
+        can't be read, and the next walk tries again. A walk waits for those
+        in use together, and for none that was so at the last one."""
         kept = self._read.get(rel)
         if kept and kept.stamp == stamp:
             return kept
         self.files_read += 1
         try:
-            data = (self.vault / rel).read_bytes()
+            data = _bytes(self.vault / rel, 0 if rel in self._in_use else self._wait_until - time.monotonic())
         except OSError:
+            self._in_use.add(rel)
             return None
+        self._in_use.discard(rel)
         if kept and kept.data == data:
             return kept._replace(stamp=stamp)
         return _Read(stamp, data, _parsed(rel, data))

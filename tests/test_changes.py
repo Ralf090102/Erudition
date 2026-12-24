@@ -356,14 +356,15 @@ def opened(work: Callable[[], object], root: Path) -> set[tuple[str, Path]]:
 def touched(path: Path, how: str) -> None:
     """The file or folder as another program changes it: a file is written
     anew or appears, a folder gets one more file. Of the lines a visit
-    showed, what the file says counts and not its time."""
+    showed, what the file says counts and not its time. The new time lies
+    back: when now comes near one ahead, its file counts as just written."""
     target = path / "zz-new.md" if how == "listed" else path
     if target.name.startswith("ui-seen"):
         target.write_text(json.dumps({"schema": 1, "baseline": {}, "shown": {}, "visit": "2026-03-09", "previous_visit": "2026-03-08",
                                       "last_build": "2026-03-09T08:00:00+00:00"}), encoding="utf-8")
     elif target.exists():
         found = target.stat()
-        os.utime(target, ns=(found.st_atime_ns, found.st_mtime_ns + 1_234_567_890))
+        os.utime(target, ns=(found.st_atime_ns, found.st_mtime_ns - 1_234_567_890))
     elif target.parent.is_dir():
         target.write_text("{}", encoding="utf-8")
 
@@ -883,6 +884,53 @@ def test_a_folder_that_was_moved_away_and_linked_back_is_judged_where_it_lies(va
     assert "Garden tools" not in json.dumps(page.get("/api/memories", {})[2])
 
 
+def relinked(place: Path, target: Path) -> None:
+    """`place`, a link or a folder, now leads to `target`; what was there is
+    left beside it."""
+    place.rename(next(aside for n in itertools.count(1) if not (aside := place.with_name(f"{place.name}-{n}")).exists()))
+    ui_world.link(place, target)
+
+
+def test_a_session_that_comes_to_lie_in_two_accounts_folders_is_nobodys_but_the_personal_ones(vault, tab, clock):
+    """The personal account's folder of sessions becomes a link to acme's."""
+    page = tab("acme")
+    assert settled(page)[f"thread:{THREAD['acme']}"]
+    relinked(personal_config_dir() / "projects", Path.home() / ".claude-acme/projects")
+    as_a_new_server(page, tab)
+    assert page.tags(*page.topics())[f"thread:{THREAD['acme']}"] == ""
+
+
+def test_a_repo_behind_a_link_that_comes_to_lead_elsewhere_shows_the_other_ones_board(vault, tab, clock):
+    repo = vault.parent / "code/Shop-Site"
+    ui_world.write(vault.parent / "other", "specs/board.md", "# Board\n")
+    relinked(repo, repo.with_name("Shop-Site-1"))
+    page = tab()
+    before = settled(page)
+    relinked(repo, vault.parent / "other")
+    as_a_new_server(page, tab)
+    assert page.tags("home")["home"] != before["home"]
+
+
+def test_a_note_behind_a_link_that_comes_to_lead_to_a_hidden_folder_is_named_no_more(vault, tab, clock):
+    """A large step of acme's thread read it through a link in its own
+    project."""
+    link = vault / "01-Projects/Bakery/current"
+    for folder in ("01-Projects/Bakery/old", "01-Projects/Cellar"):
+        ui_world.write(vault, f"{folder}/Prices.md", "# Prices\n")
+    ui_world.link(link, vault / "01-Projects/Bakery/old")
+    log = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Shop-Site")
+    log.prompt("Look at the list")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/current/Prices.md"}, "x" * 100_000, 10_000)
+    log.tool("Bash", {"command": "ls"}, "ok", 60_000)
+    log.save(Path.home() / ".claude-acme")
+    page = tab("acme")
+    settled(page)
+    assert "Prices.md" in json.dumps(page.load("active")[2])
+    relinked(link, vault / "01-Projects/Cellar")
+    as_a_new_server(page, tab)
+    assert "Prices.md" not in json.dumps([page.load(topic)[2] for topic in page.topics()])
+
+
 def approve(vault: Path, old: str, new: str) -> None:
     replaced(vault / "System/machines.toml", old, new)
     ui_world.write_lock(vault, load_manifest(vault).access)
@@ -908,6 +956,19 @@ def test_a_grant_taken_away_is_gone_from_the_kept_documents(vault, tab, clock):
     after = page.tags(*page.topics())
     assert after[f"project:{BAKERY}"] == "" and after["home"] != before["home"]
     assert "Holiday menu" not in json.dumps(page.load("home")[2])
+
+
+def test_an_inbox_an_account_may_no_longer_write_is_gone_at_its_next_question(vault, tab, clock):
+    """However lately the server looked: what a viewer may do is kept with
+    the access it was judged by."""
+    approve(vault, 'notes = ["01-Projects/Bakery"]', 'notes = ["01-Projects/Bakery", "00-Inbox/acme"]')
+    page = tab("acme", look_every=3600)
+    assert page.load("home")[2]["rail"]["capture"] is True
+    page.tags("home")
+    approve(vault, '"professional/acme", allow = ["read", "write", "log"]', '"professional/acme", allow = ["read", "log"]')
+    told = page.tags("home")
+    assert page.load("home")[2]["rail"]["capture"] is False
+    assert told == page.tags("home") == tab("acme").tags("home")
 
 
 def test_a_note_an_account_may_no_longer_read_is_gone_from_the_thread_it_keeps(vault, tab, clock):
@@ -1067,6 +1128,27 @@ def test_those_who_wait_for_a_build_that_fails_get_its_failure(vault, tab, clock
     assert page.tags("active") != first and len(tried) == 2
 
 
+def test_a_question_goes_by_now_though_the_clock_didnt_move_since_the_last_one(vault, monkeypatch):
+    """Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12). A
+    build that failed is tried again, and a change since the last look seen."""
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    documents, broken = changes.Documents(vault), [RuntimeError("the list is broken")]
+
+    def text() -> str:
+        def build(sources: changes.Sources) -> dict[str, object]:
+            if broken:
+                raise broken.pop()
+            return {"text": sources.scan.text(BAKERY)}
+
+        return documents.ask("personal", "home", None, build).content["text"]
+
+    with pytest.raises(changes.NotBuilt):
+        text()
+    assert "price list" in text()
+    replaced(vault / BAKERY, "price list", "oven")
+    assert "price list" not in text()
+
+
 def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
     """Nor is one the account may not read, or a note that is no project."""
     ui_world.write(vault, "01-Projects/Bakery/Prices.md", "---\ntype: note\n---\n\n# Prices\n")
@@ -1135,9 +1217,17 @@ def spent(work: Callable[[], object]) -> float:
     return time.process_time() - began
 
 
+def usual(times: list[float]) -> float:
+    """The mean without the fastest and the slowest fifth: one run can meet a
+    collection of all of pytest's garbage, and Windows counts in steps of
+    15.6 ms, of which a median is one."""
+    aside = len(times) // 5
+    return statistics.mean(sorted(times)[aside:-aside])
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
-    """The median of ten. D7's 50 ms, on a Mac whose bare walk of this vault
+    """The `usual` one of ten. D7's 50 ms, on a Mac whose bare walk of this vault
     takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
     took 12. The limit is the machine's own, in processor time."""
     vault, page = a_thousand_notes, tab(account)
@@ -1150,7 +1240,7 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
         took.append(spent(lambda: page.load("home")))
         assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
     assert page.server.documents.vault.files_read <= read + 20
-    assert statistics.median(took) < 1.5 * walk + pace.a_pass() / 3
+    assert usual(took) < 1.5 * walk + pace.a_pass() / 3
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -1181,7 +1271,7 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
 
     seconds = [spent(second) for _ in range(20)]
     assert (documents.vault.files_read, documents.built) == counted
-    assert statistics.mean(seconds) < 1.5 * walk + a_pass / 6
+    assert usual(seconds) < 1.5 * walk + a_pass / 6
     assert statistics.median(questions) < a_pass / 9
 
 

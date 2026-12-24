@@ -205,3 +205,22 @@ def link(path: Path, target: Path) -> None:
         _winapi.CreateJunction(str(target), str(path))  # type: ignore[attr-defined]
     else:
         pytest.skip("a link to a file needs a right the CI account hasn't got")
+
+
+def link_in_a_circle(one: Path, two: Path) -> None:
+    """Each leads to the other, and so nowhere."""
+    if sys.platform != "win32":
+        one.symlink_to(two)
+        two.symlink_to(one)
+        return
+    import _winapi
+
+    two.mkdir()
+    link(one, two)
+    two.rmdir()
+    _winapi.CreateJunction(str(one), str(two))  # type: ignore[attr-defined]
+
+
+def is_link(path: Path) -> bool:
+    """Whether something like what `link` makes lies there, wherever it leads."""
+    return path.is_symlink() or (sys.platform == "win32" and bool(os.lstat(path).st_reparse_tag))

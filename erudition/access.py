@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
-from erudition import dailynote
+from erudition import dailynote, programs
 from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
 
 if TYPE_CHECKING:
@@ -276,8 +276,8 @@ def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
 def _folders_in(scan: Scan, folder: Path) -> list[Path]:
     """The folders right in a folder of the vault, dot folders and linked
     ones too, in the order a listing of the disk is gone through."""
-    return scan.derived.once(("folders in", folder), None, lambda: sorted(
-        folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix())))
+    rel = "" if folder == Path() else folder.as_posix()
+    return scan.derived.once(("folders in", rel), None, lambda: sorted(folder / name for name in scan.folders_in(rel)))
 
 
 def _is_project_in(scan: Scan, rel: str) -> bool:
@@ -291,16 +291,14 @@ def _is_project_in(scan: Scan, rel: str) -> bool:
 
 def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
     """(vault-relative path, `folded` stem) of every `.md` file outside
-    dot folders, folder by folder, each in name order."""
+    dot folders and behind no link, folder by folder, each in name order."""
+    from erudition.lint import names_by_folder
+
     if scan is not None:
         yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in (*scan.files, *scan.nowhere) if rel.endswith(".md"))
         return
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        rel_dir = Path(dirpath).relative_to(vault).as_posix()
-        for filename in sorted(filenames):
-            if filename.endswith(".md"):
-                yield filename if rel_dir == "." else f"{rel_dir}/{filename}", folded(filename[:-3])
+    for folder, _, names in names_by_folder(vault):
+        yield from ((f"{folder}{name}", folded(name[:-3])) for name in names if name.endswith(".md"))
 
 
 def _is_project(note: Path) -> bool:
@@ -364,7 +362,8 @@ def _ssh_config(alias: str) -> str | None:
     """`ssh -G <alias>` output, or None without an ssh binary or on failure."""
     try:
         result = subprocess.run(
-            ["ssh", "-G", "--", alias], capture_output=True, text=True, encoding="utf-8", timeout=5.0, check=False,
+            [programs.require("ssh"), "-G", "--", alias], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+            timeout=5.0, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -973,9 +972,9 @@ class LockCache:
         self._settled: tuple[tuple[int, int, int, int] | None, AccessTable | LockProblem] | None = None
 
     def get(self) -> AccessTable | LockProblem:
-        stamp = self._stat()
-        if self._settled and self._settled[0] == stamp:
-            return self._settled[1]
+        stamp, kept = self._stat(), self._settled
+        if kept and kept[0] == stamp:
+            return kept[1]
         value = load_lock(self.vault)
         settled = not (isinstance(value, LockProblem) and value.transient) and self._stat() == stamp
         self._settled = (stamp, value) if settled else None
