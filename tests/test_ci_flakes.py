@@ -7,6 +7,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+import pytest
+
 from conftest import with_git_background_off
 
 
@@ -108,6 +110,29 @@ def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, 
     assert len(failed) == git_utils._COMMIT_ATTEMPTS
     assert all(c.returncode != 0 and "nothing" in c.stdout for c in failed)
     assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("times", [1, 100])
+def test_stop_commits_though_another_git_emptied_the_file_with_its_message(tmp_path, times):
+    """Every git in a repo writes its message to the one `COMMIT_EDITMSG` and
+    reads it again, so one that begins meanwhile empties another's. The hook
+    stands in for it, once or at each attempt."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    hook, before = vault / ".git/hooks/commit-msg", _remote_head(vault)
+    hook.write_text(f'#!/bin/sh\necho x >> .git/begun\n[ $(wc -l < .git/begun) -gt {times} ] || : > "$1"\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+
+    said = git_utils.sync_at_stop(vault)
+    begun = (vault / ".git/begun").read_text(encoding="utf-8").count("x")
+    if times == 1:
+        assert said == [] and begun == 2
+        assert _git(vault, "log", "-1", "--format=%s").startswith("erudition: stop ")
+        assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD") != before
+    else:
+        assert said == ["⚠️ git commit failed: Aborting commit due to empty commit message."]
+        assert begun == git_utils._COMMIT_ATTEMPTS and _remote_head(vault) == before
 
 
 def test_stop_warns_when_a_pre_commit_hook_rejects_with_race_words_on_stderr(tmp_path):

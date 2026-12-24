@@ -18,6 +18,9 @@ from erudition import access, home, logline, pending, render
 from erudition.manifest import load_manifest
 from ui_world import NOW
 
+FROM_SOURCE = {"state": "source", "message": None, "fix": None, "line": "Runs from source; update it there.", "installed": erudition.__version__, "to": None, "button": None, "looked": None}
+"""What this machine's row says of the Erudition that runs the tests."""
+
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
@@ -153,6 +156,7 @@ def test_the_document_of_a_work_account(vault):
     by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
     assert {key: value for key, value in doc.items() if key not in ("rail", "waiting", "about")} == {
+        "update": FROM_SOURCE,
         "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [

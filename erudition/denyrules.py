@@ -56,7 +56,7 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
@@ -170,12 +170,23 @@ def _origin_settings(folder: Path, *options: str) -> list[_Setting] | None:
     return [_Setting(scope, *named.partition("\n")[::2]) for scope, named in zip(fields[::2], fields[1::2], strict=False)]
 
 
+def _asked_apart(folder: Path) -> list[_Setting]:
+    """The same with the person's includes followed and the repo's not, from
+    a git that can't say where a setting stands."""
+    # platform: git has no `--show-scope` before 2.26.
+    said = ((scope, git_output(folder, "config", f"--{scope}", f"--{includes}", "-z", "--get-regexp", _ORIGIN_SETTINGS) or "")
+            for scope, includes in (("system", "includes"), ("global", "includes"), ("local", "no-includes")))
+    return [_Setting(scope, *named.partition("\n")[::2]) for scope, settings in said for named in settings.split("\0")[:-1]]
+
+
 def _without_the_repos_includes(folder: Path) -> list[_Setting]:
     """The same settings when the repo's config includes a file, or can't be
     read for one: only the person's config has its includes followed. Each
     is read on its own, since a file the repo includes can change which of
     the person's conditional includes apply."""
-    plain = _origin_settings(folder, "--no-includes") or []
+    plain = _origin_settings(folder, "--no-includes")
+    if plain is None:
+        return _asked_apart(folder)
     persons: list[_Setting] = []
     for scope in ("system", "global"):
         own = [setting for setting in plain if setting.scope == scope]
@@ -314,33 +325,33 @@ def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
     return [(folder, known[folder] if folder in known else origin_of(folder)) for folder in repo_folders(root)]
 
 
-def live_manifest(vault: Path, table: AccessTable | None) -> Manifest:
+def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
-    it is missing or empty though accounts were approved from it. `table` is
-    the approved one that the caller judges by (None: there is none), since
-    the lock, read again, may be gone in the same checkout."""
+    it is missing or empty though accounts were `approved` from it: those of
+    the table that the caller judges by (None: there is none), since the lock,
+    read again, may be gone in the same checkout."""
     path = vault / DEFAULT_MANIFEST_PATH
 
     def read() -> Manifest:
         with contextlib.suppress(FileNotFoundError):
             path.stat()
         manifest = Vault(vault).manifest
-        if manifest == Manifest() and not manifest.access_source and table and set(table.accounts) - {PERSONAL}:
+        if manifest == Manifest() and not manifest.access_source and set(approved or ()) - {PERSONAL}:
             raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} is missing or empty")
         return manifest
 
     return when_free(read, path)
 
 
-def live_hints(vault: Path, table: AccessTable | None = None) -> Hints:
+def live_hints(vault: Path, approved: Collection[str] | None = None) -> Hints:
     """The live manifest's `[automation.projects]` and the note interface's
     projects folder. Raises HintsUnread when either can't be read: without
-    them a personal repo may look like one nobody claims. `table` as in
+    them a personal repo may look like one nobody claims. `approved` as in
     `live_manifest`."""
     known: Hints = {}, access.DEFAULT_PROJECTS_NOTES
     hides_repos = True
     try:
-        manifest = live_manifest(vault, table)
+        manifest = live_manifest(vault, approved)
         known = manifest.automation.projects, access.DEFAULT_PROJECTS_NOTES
         hides_repos = bool(manifest.automation.projects)
         interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / (manifest.notes_interface or ""))
@@ -353,7 +364,7 @@ def _repo_hints(vault: Path, table: AccessTable) -> _Live:
     """`live_hints` for judging repos. The projects folder is where a mapped
     repo's note is looked for: with no repo mapped, none hangs on it."""
     try:
-        return _Live(*live_hints(vault, table))
+        return _Live(*live_hints(vault, table.accounts))
     except HintsUnread as exc:
         if exc.hides_repos:
             raise

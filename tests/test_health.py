@@ -12,9 +12,11 @@ from pathlib import Path
 
 import pytest
 
+import erudition
 from erudition import access, doctor, health
 from erudition.git_utils import run_git, sync_at_stop
-from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH
+from erudition.vault import Vault
 from test_doctor_json import ACCOUNT, scoped  # noqa: F401  (a fixture)
 
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -45,7 +47,7 @@ def run_doctor(vault: Path, *extra: str) -> int:
 
 
 def read_all(vault: Path, now: dt.datetime = NOW) -> list[health.MachineHealth]:
-    return health.read_all(vault, load_manifest(vault), DEFAULT_MANIFEST_PATH, now)
+    return health.read_all(Vault(vault), DEFAULT_MANIFEST_PATH, now)
 
 
 def write(vault: Path, host: str, checked_at: str, failed=(), warned=()) -> None:
@@ -178,7 +180,7 @@ def test_every_state_this_machine_first_then_by_name(synced, capsys):
     assert [m.this_machine for m in machines] == [True] + [False] * 6
     zed = machines[-1]
     assert zed.accounts["personal"].failed == ["host"] and zed.erudition == "0.13.0"
-    assert zed.pin == load_manifest(vault).erudition_version
+    assert zed.pin == erudition.__version__
 
 
 @pytest.mark.parametrize("text", [

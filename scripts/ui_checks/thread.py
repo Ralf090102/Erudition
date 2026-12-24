@@ -5,6 +5,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 from __future__ import annotations
 
 from ui_check import *  # noqa: F403
+from ui_checks.shell import settled
 from ui_checks.views import peek_of, peeks
 
 
@@ -63,6 +64,7 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
     ):
         now.clear()
         now.update(change)
+        poll(page)
         soon(page, lambda number=number: panel.locator(".numeral").inner_text() == number)
         assert squeeze(panel.locator(".of").inner_text()).startswith(words.split(" COMPACTED")[0]) and squeeze(panel.locator(".of").inner_text()).endswith(words.split(" ")[-1]), panel.locator(".of").inner_text()
         assert page.locator(".thread-panel .bar > .unknown").count() == 1 and page.locator(".thread-panel .bar > .system").count() == 0
@@ -71,6 +73,9 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
 
 
 def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> None:
+    """With nothing changed the thread is neither drawn nor asked for; a note
+    it writes is one load, or two when the note is seen before the
+    transcript, and one split."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(KNOWN).wait_for(timeout=12_000)
@@ -79,14 +84,15 @@ def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> No
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
     page.wait_for_timeout(11_000)
-    assert page.evaluate("drawn") == 0 and asked.count("thread") >= 2 and "split" not in asked, (page.evaluate("drawn"), asked)
+    assert page.evaluate("drawn") == 0 and set(asked) <= {"changes", "hello", "look"}, (page.evaluate("drawn"), asked)
     log = talk(s.vault)
     log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Prices.md", "content": "# Prices"}, "Written: 01-Projects/Bakery/Prices.md", 99_000)
     save(s.vault, log)
     page.get_by_text("Wrote Prices").wait_for(timeout=8_000)
     numeral(page, "59%").wait_for()
     page.wait_for_timeout(500)
-    assert asked.count("split") == 1 and page.locator(KNOWN).count() == 1
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    assert asked.count("split") == 1 and asked.count("thread") <= 2 and page.locator(KNOWN).count() == 1, asked
 
 
 def check_the_story(site: Callable[..., Site]) -> None:
@@ -106,6 +112,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
             for i in range(70)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True, "commands": [], "commands_more": 0}))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     assert page.locator("#story .story > li").count() == 30 and page.locator("#story h3").first.inner_text() == "Yesterday"
     page.get_by_role("button", name="Show more").click()
@@ -173,6 +180,7 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
         ("2026-03-01T05:00:00Z", "make oldest"))]
     story = {"events": events, "more": False, "commands": ran, "commands_more": 50}
     answers(page, "/api/thread", lambda said: said.update(story=story))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     rows, codes = page.locator("#story .story > li"), page.locator("#story code")
     shown = inner_texts(rows)
@@ -188,9 +196,313 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
     assert page.get_by_text("earlier commands").count() == 0 and rows.count() == 70
     page.get_by_role("button", name="Show commands").click()
     story.update(events=[], commands=ran[:1], commands_more=0)
+    poll(page)
     soon(page, lambda: inner_texts(codes) == ["make newest"] and rows.count() == 1)
     page.get_by_role("button", name="Hide commands").click()
     assert rows.count() == 0 and page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
+
+
+def every_look(page: Page, name: str, shots: Path) -> None:
+    """The Story by day and by night, at every width."""
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
+            fits(page, f"{name} at {width}")
+            page.locator("#story").screenshot(path=shots / f"{name}-{scheme}-{width}.png")
+    page.emulate_media(color_scheme="light")
+
+
+def check_the_story_names_the_files_a_command_read(site: Callable[..., Site], shots: Path) -> None:
+    """A note of the vault keeps its link. A file outside it has its folder
+    beside it and no link. One that was only searched says so, and a run
+    counts both kinds (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    before = [squeeze(text) for text in inner_texts(page.locator("#story .story > li"))]
+    long = "specs/v2/tickets/a-ticket-with-a-rather-long-name/" + "words-without-a-space-" * 3 + ".md"
+    log, repo = talk(s.vault), s.vault.parent / "code/Shop-Site"
+    for commands, line in ((["cat README.md"], "One"), (["grep -n oven specs/v2/plan.md"], "Two"), ([f"head -5 '{s.vault / OVEN}'"], "Three"),
+                           (["cat specs/v2/plan.md", "cat specs/v2/plan.md", "grep x specs/v2/plan.md", "rg x specs/v2/notes.md",
+                             f"cat '{s.vault / OVEN}'", f"cat '{long}'"], "Four"),
+                           ([f"grep x '{s.vault / OVEN}'", f"grep x '{s.vault / BAKERY}'"], "Five"),
+                           ([f"cat '{s.vault / OVEN}'", f"cat '{s.vault / BAKERY}'", f"grep x '{s.vault / BEDS}'"], "Six")):
+        for command in commands:
+            log.tool("Bash", {"command": command}, "text", 89_000)
+        log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": line, "outcome": ""}, "Logged to x", 89_000)
+    log.tool("Grep", {"pattern": "x", "path": str(repo / "docs/prices.md")}, "3", 89_100)
+    save(s.vault, log)
+    page.locator("#story li", has_text="prices.md").wait_for(timeout=8_000)
+    rows = page.locator("#story .story > li")
+    told = [squeeze(text) for text in inner_texts(rows)]
+    assert told[-len(before):] == before, "the rows of before say something else"
+    new = [row.split(" ", 1)[1] for row in told[:-len(before)] if "Logged" not in row]
+    assert new == ["Searched prices.md \u00b7 docs", "Read 2 notes, searched 1", "Searched 2 notes", "Read 3 files, searched 1", "Read Oven",
+                   "Searched plan.md \u00b7 specs/v2", "Read README.md \u00b7 Shop-Site"], new
+    for file, folder in (("README.md", "Shop-Site"), ("prices.md", "docs")):
+        row = page.locator("#story .story > li", has_text=file)
+        assert row.get_by_role("link").count() == 0, f"{file} has a link"
+        assert style(row.get_by_text(folder), "color") == style(row.locator(".at"), "color") != style(row.locator("p"), "color")
+    page.locator("summary", has_text="Read 3 files, searched 1").click()
+    run = page.locator("#story details[open]")
+    assert [squeeze(text) for text in inner_texts(run.locator("li"))] == [
+        long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name", "Oven",
+        "notes.md \u00b7 specs/v2 \u00b7 searched", "plan.md \u00b7 specs/v2"], inner_texts(run.locator("li"))
+    assert inner_texts(run.get_by_role("link")) == ["Oven"]
+    every_look(page, "reads", shots)
+    peeks(page, run.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
+
+
+LEFT_TO_RIGHT = """line => {
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), range = document.createRange(), lefts = [];
+  while (walk.nextNode()) { range.selectNodeContents(walk.currentNode); lefts.push(range.getBoundingClientRect().left); }
+  return lefts.every((left, at) => !at || left > lefts[at - 1]);
+}"""
+
+
+def check_a_name_turns_nothing_around_it(site: Callable[..., Site], shots: Path) -> None:
+    """A name written from right to left, or with a mark that turns what
+    follows it, stands for itself in a row of the Story: its folder and the
+    words after it stay behind it, in their own direction (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator(".change").wait_for()
+    turned, hebrew = "\u202e", "\u05d2\u05df"
+    names = [("read", f"/x/{turned}plan.md", {"folder": "specs/v2"}), ("logged", "", {"project": "Bakery", "what": f"{turned}One", "outcome": "Live"}),
+             ("read", f"/x/{hebrew}.md", {"folder": f"{turned}{hebrew}/2026"}), ("read", f"/x/{turned}b.md", {"folder": f"{turned}specs", "searched": True}),
+             ("read", f"{turned}Oven.md", {"searched": True}), ("read", "Beds.md", {}),
+             ("setting", "", {"item_kind": "skill", "item": f"{turned}tidy", "state": "name-only"})]
+    events = [{"kind": kind, "at": f"2026-03-09T10:{59 - n}:00Z", "path": path, **more} for n, (kind, path, more) in enumerate(names)]
+    ran = [{"kind": "command", "at": "2026-03-09T10:20:00Z", "said": f"./{turned}open.sh", "failed": True}]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": events, "more": False, "commands": ran, "commands_more": 0, "routine": 0}))
+    page.locator("#story li", has_text="plan.md").wait_for(timeout=8_000)
+    page.get_by_role("button", name="Show commands").click()
+    page.locator("#story summary").click()
+    page.locator("#story").screenshot(path=shots / "names-that-turn.png")
+    lines = page.locator("#story .story p, #story details li")
+    assert lines.count() == 9, inner_texts(lines)
+    turned_around = lines.evaluate_all(f"lines => lines.filter(line => !({LEFT_TO_RIGHT})(line)).map(line => line.innerText)")
+    assert turned_around == [], turned_around
+
+
+def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
+    """A button at the end of the open list says how many there are and
+    brings them, muted, to their places by time. It says so while it asks and
+    when it can't. A closed list never asks; both choices outlive a reload
+    (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    asked, held = [], []
+    page.on("request", lambda request: asked.append(1) if request.url.endswith("/api/routine") else None)
+    page.route("**/api/routine", held.append)
+    log = talk(s.vault)
+    for command, failed in (("ls -la", False), ("make build", False), ("grep x menu.py", True), ("cat menu.py | head", False), ("./open.sh", True)):
+        log.tool("Bash", {"command": command}, "Exit code 1" if failed else "ok", 89_000, error=failed)
+    save(s.vault, log)
+    rows = page.locator("#story .story > li")
+    toggle = page.locator("#story .section-head").get_by_role("button", name=re.compile("commands"))
+    routine, last = page.locator("#story").get_by_role("button", name=re.compile("routine command")), page.locator("#story > *").last
+    aloud = page.locator("#story .routine [role=status]")
+
+    def told() -> list[str]:
+        return [squeeze(text).split(" ", 1)[1] for text in inner_texts(rows)]
+
+    toggle.wait_for(timeout=8_000)
+    closed = told()
+    assert routine.count() == 0 and "routine" not in page.locator("#story").inner_text()
+    toggle.click()
+    assert told() == ["./open.sh failed", "make build", *closed]
+    assert inner_texts(routine) == ["3 routine commands"] and "3 routine commands" in last.inner_text() and not asked
+    assert routine.get_attribute("aria-expanded") == "false" and inner_texts(aloud) == [""], "nothing to announce yet, and no place to do it"
+
+    routine.focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert routine.get_attribute("aria-expanded") == "true"
+    assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["Hide routine commands"]
+    page.locator("#story").screenshot(path=shots / "routine-loading.png")
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The routine commands couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    assert "Something went wrong" in aloud.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
+    every_look(page, "routine-failed", shots)
+    page.unroute("**/api/routine")
+    page.locator("#story").get_by_role("button", name="Try again").click()
+    whole = ["./open.sh failed", "cat menu.py | head", "grep x menu.py", "make build", "ls -la", *closed]
+    soon(page, lambda: told() == whole)
+    times = inner_texts(rows.locator("> .at"))
+    assert times == sorted(times, reverse=True), times
+    assert page.get_by_text("couldn't be loaded").count() == 0 and inner_texts(routine) == ["Hide routine commands"]
+    muted, plain = style(rows.first.locator(".at"), "color"), style(rows.first.locator("code"), "color")
+    assert [style(rows.nth(n).locator("code"), "color") for n in range(5)] == [plain, muted, muted, plain, muted] and muted != plain
+    every_look(page, "routine", shots)
+
+    page.route("**/api/routine", held.append)
+    log.tool("Bash", {"command": "wc -l menu.py"}, "ok", 89_100)
+    save(s.vault, log)
+    soon(page, lambda: held)
+    page.get_by_role("button", name="Show all 2 changes").click()
+    page.get_by_role("button", name="Show less").click()
+    assert told() == whole and inner_texts(aloud) == [""], "the page says what it does by itself"
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The routine commands couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    page.locator("#story").get_by_role("button", name="Try again").click()
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert told() == whole and routine.get_attribute("aria-expanded") == "true", "the older list left while a newer one is asked for"
+    page.locator("#story").screenshot(path=shots / "routine-loading-again.png")
+    held.pop().continue_()
+    page.unroute("**/api/routine")
+    soon(page, lambda: told() == ["wc -l menu.py", *whole] and inner_texts(aloud) == [""])
+    page.reload()
+    page.locator(".change").wait_for()
+    soon(page, lambda: told() == ["wc -l menu.py", *whole])
+    routine.focus()
+    page.keyboard.press("Enter")
+    assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["4 routine commands"]
+    assert page.evaluate("document.activeElement.textContent") == "4 routine commands"
+    routine.click()
+    page.get_by_role("button", name="Hide commands").click()
+    asked.clear()
+    assert told() == closed and routine.count() == 0
+    log.tool("Bash", {"command": "pwd"}, "ok", 89_200)
+    save(s.vault, log)
+    page.reload()
+    page.locator(".change").wait_for()
+    assert told() == closed and toggle.text_content() == "Show commands" and not asked
+    toggle.click()
+    soon(page, lambda: told() == ["pwd", "wc -l menu.py", *whole])
+
+
+def check_a_story_of_only_routine_commands_or_only_reads(site: Callable[..., Site], shots: Path) -> None:
+    """Routine commands alone give the way to them, with or without an event.
+    Those cut off are counted, and one older than the oldest event shown
+    waits with it. A thread of reads has no such button (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    events = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
+              for i in range(40)]
+    ran = [{"kind": "command", "at": at, "said": said, "failed": False, "routine": True} for at, said in (
+        ("2026-03-09T10:45:30Z", "ls near"), ("2026-03-01T05:00:00Z", "ls old"))]
+    story = {"events": events, "more": False, "commands": [], "commands_more": 0, "routine": 1}
+    answers(page, "/api/thread", lambda said: said.update(story={**story}))
+    answers(page, "/api/routine", lambda said: said.update(commands=ran, more=300))
+    poll(page)
+    page.get_by_text("Line 29").wait_for(timeout=8_000)
+    rows, codes = page.locator("#story .story > li"), page.locator("#story code")
+    page.get_by_role("button", name="Show commands").click()
+    assert rows.count() == 30 and page.get_by_role("button", name="1 routine command", exact=True).count() == 1
+    page.get_by_role("button", name="1 routine command").click()
+    soon(page, lambda: inner_texts(codes) == ["ls near"])
+    assert page.get_by_text("earlier routine commands").count() == 0
+    page.get_by_role("button", name="Show more").click()
+    assert inner_texts(codes) == ["ls near", "ls old"] and page.get_by_text("300 earlier routine commands").count() == 1
+    story.update(events=[], routine=302)
+    poll(page)
+    soon(page, lambda: rows.count() == 2)
+    page.get_by_role("button", name="Hide routine commands").click()
+    assert page.get_by_role("button", name="302 routine commands").count() == 1 and rows.count() == 0
+    assert page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
+    every_look(page, "only-routine", shots)
+    story.update(events=[{"kind": "read", "at": "2026-03-09T10:45:30Z", "path": "/x/specs/plan.md", "folder": "specs"}], routine=0)
+    poll(page)
+    page.locator("#story li", has_text="Read plan.md").wait_for(timeout=8_000)
+    assert page.locator("#story").get_by_role("button").count() == 0 and squeeze(page.locator("#story").inner_text()).endswith("Read plan.md \u00b7 specs")
+    every_look(page, "only-reads", shots)
+
+
+def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -> None:
+    """A compaction says how many notes and files its summary doesn't name,
+    once there is a summary and when there are any. The line opens on them,
+    the largest first, each as the Story names it with its tokens at the right
+    edge, whose unit a screen reader hears at each and a line below says.
+    They are asked for when it is opened, and again while it stands open
+    and the thread goes on (v21/13)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    asked, held = [], []
+    page.on("request", lambda request: asked.append(1) if request.url.endswith("/api/unnamed") else None)
+    page.route("**/api/unnamed", held.append)
+    log, repo = talk(s.vault), s.vault.parent / "code/Shop-Site"
+    long = "specs/v2/tickets/a-ticket-with-a-rather-long-name/" + "words-without-a-space-" * 3 + ".md"
+    for file, chars in (("menu.py", 8_000), (long, 2_000), ("specs/v2/plan.md", 400), ("README.md", 800)):
+        log.tool("Read", {"file_path": str(repo / file)}, "x" * chars, 89_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 48_000, 89_000)
+    log.compaction(160_000, 20_000)
+    save(s.vault, log)
+    compactions = page.locator("#story .story > li", has_text="Compacted")
+    line = page.locator("#story summary", has_text="named in the summary")
+    compactions.nth(1).wait_for(timeout=8_000)
+    assert line.count() == 0, "a summary that hasn't come"
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": "The plan is good. README.md says how."})
+    save(s.vault, log)
+    line.wait_for(timeout=8_000)
+    assert inner_texts(line) == ["5 notes and files aren't named in the summary"] and "summary" not in compactions.last.inner_text()
+    assert not asked
+
+    rows, aloud = page.locator("#story .unnamed li"), page.locator("#story .unnamed [role=status]")
+    line.focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    page.locator("#story").screenshot(path=shots / "unnamed-loading.png")
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The list couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    assert "Something went wrong" in aloud.inner_text() and rows.count() == 0 and focused(page) == line.get_attribute("data-k")
+    every_look(page, "unnamed-failed", shots)
+    page.unroute("**/api/unnamed")
+    asked.clear()
+    page.locator("#story .unnamed").get_by_role("button", name="Try again").click()
+    whole = ["Oven 12k tokens \u2248", "Bakery 6k tokens \u2248", "menu.py \u00b7 Shop-Site 2k tokens \u2248",
+             long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 tokens \u2248", "plan.md \u00b7 specs/v2 100 tokens \u2248"]
+    soon(page, lambda: [squeeze(text) for text in inner_texts(rows)] == whole)
+    assert inner_texts(aloud) == [""] and len(asked) == 1
+    key = page.locator("#story .unnamed p", has_text="In tokens. \u2248: Erudition's estimate.")
+    assert key.is_visible() and rows.locator(".mark").first.get_attribute("title") == "Erudition's estimate"
+    assert inner_texts(rows.get_by_role("link")) == ["Oven", "Bakery"]
+    row = rows.filter(has_text="menu.py")
+    muted, plain = style(page.locator("#story .story .at").first, "color"), style(row, "color")
+    assert muted != plain and [style(row.get_by_text(text), "color") for text in ("Shop-Site", "2k", "\u2248")] == [muted, plain, muted]
+    ends = page.locator("#story .unnamed, #story .unnamed .line, #story .unnamed .mark")
+    right = "all => all.map(one => Math.round(one.getBoundingClientRect().right))"
+    assert ends.count() == 11 and len(set(ends.evaluate_all(right))) == 1, ends.evaluate_all(right)
+    every_look(page, "unnamed", shots)
+    peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
+    page.wait_for_timeout(6_000)
+    assert len(asked) == 1, "asked again for a thread that stands still"
+
+    log.tool("Read", {"file_path": str(repo / "menu.py")}, "x", 90_000)
+    save(s.vault, log)
+    page.get_by_text("read again since").wait_for(timeout=8_000)
+    assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k tokens \u2248" and page.get_by_text("read again since").count() == 1
+    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 2
+    every_look(page, "unnamed-again", shots)
+    line.click()
+    log.tool("Read", {"file_path": str(repo / "README.md")}, "x", 90_100)
+    save(s.vault, log)
+    page.locator("#story li", has_text="Read README.md").wait_for(timeout=8_000)
+    assert len(asked) == 2 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
+
+    said = {"unnamed": 1}
+    answers(page, "/api/thread", lambda document: [event.update(said) for event in document["story"]["events"] if "unnamed" in event])
+    answers(page, "/api/unnamed", lambda answer: answer.update(items=answer["items"][:1], more=7))
+    poll(page)
+    page.get_by_text("1 note or file isn't named in the summary", exact=True).wait_for(timeout=8_000)
+    line.click()
+    page.get_by_text("7 more not listed").wait_for()
+    assert ends.count() == 3 and len(set(ends.evaluate_all(right))) == 1, "a list of short names stands apart from the edge"
+    page.locator("#story").screenshot(path=shots / "unnamed-more.png")
+    said["unnamed"] = 0
+    poll(page)
+    line.wait_for(state="detached", timeout=8_000)
+    assert compactions.count() == 2
 
 
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
@@ -204,7 +516,9 @@ def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=8_000)
+    go(page, "#/log")
+    go(page, "#/thread")
+    page.get_by_text("The story couldn't be read. disk full").wait_for()
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -316,6 +630,43 @@ def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> Non
     page.get_by_role("button", name="Save").click()
     page.get_by_text("Reworded.").wait_for()
     assert "- [ ] Zero\n- [x] First, in my words ✅ 2026-03-10\n- [ ] Second" in note_of(s)
+
+
+def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(site: Callable[..., Site]) -> None:
+    """Nothing was typed, so there is nothing to copy: the note's own line
+    isn't shown once the note is gone, or no longer the viewer's to read."""
+    s, page = working(site)
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, (s.vault / BAKERY).unlink)
+    objective(page, "Second").wait_for(state="hidden")
+    assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
+
+
+def check_a_reword_that_was_only_opened_goes_with_its_line(site: Callable[..., Site]) -> None:
+    """The note stands, the line is gone: nothing was typed, so nothing is
+    offered as lost. What was typed is, and so is the answer to a "Save"."""
+    s, page = working(site)
+    changed = page.get_by_text("This changed meanwhile.")
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", ""))
+    objective(page, "First").wait_for(state="hidden")
+    assert changed.count() == 0 and page.locator(".edit").count() == 0
+    reword(page, "Second", "Second, in my words")
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] Second\n", ""))
+    changed.wait_for()
+    assert page.get_by_label("Objective", exact=True).input_value() == "Second, in my words"
+    page.get_by_role("button", name="Close").click()
+    page.get_by_role("button", name="Change: Third").click()
+    page.get_by_role("button", name="Reword").click()
+    write_objectives(s.vault, "- [ ] Third\n", "- [ ] Fourth\n")
+    page.keyboard.press("Enter")
+    changed.wait_for()
+    assert "- [ ] Fourth\n" in note_of(s) and "Third" not in note_of(s)
 
 
 def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
@@ -480,6 +831,7 @@ def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
 
     many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False, "commands": [], "commands_more": 0}))
+    poll(page)
     more = page.get_by_role("button", name="Show more")
     page.get_by_text("N29").wait_for(timeout=8_000)
     more.press("Enter")
@@ -529,11 +881,13 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     groups = {"conversation": 300_000, "tools": 20_000, "servers": 30_000, "memory": 9_000, "system": 11_000}
     now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "groups": groups}
     answers(page, "/api/thread", lambda said: said["context"].update(now))
+    poll(page)
     soon(page, lambda: page.locator(".thread-panel .numeral").inner_text() == "100%")
     shares = [int(text.rstrip("%")) for text in inner_texts(page.locator(".thread-panel .legend-row .share"))]
     free = page.locator("#fills .free .line")
     assert sum(shares) in (99, 100, 101) and free.get_attribute("data-tokens") == "0" and "0%" in free.inner_text(), shares
     now.update(limit=None, share=None, tokens=370_000)
+    poll(page)
     soon(page, lambda: page.locator("#fills .free").count() == 0)
     assert page.locator(".thread-panel .bar > .free").count() == 0
 
@@ -923,7 +1277,76 @@ def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Ca
     assert checked(switch(page, "calendar"))
     assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
     page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
-    assert focused(page) == "turn off unused", focused(page)
+    assert focused(page) == "turn off unused calendar", focused(page)
+
+
+def check_a_refusal_moves_no_focus_in_another_thread(site: Callable[..., Site]) -> None:
+    """The person has opened a thread with the same unused servers when the
+    refusal comes: its button, which acts, doesn't get the focus."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+
+    def as_garden(route: Route) -> None:
+        got = route.fetch(post_data=json.dumps({"thread": GARDEN}))
+        said = json.loads(got.text().replace(GARDEN, SHOP))
+        calendar(said)
+        route.fulfill(response=got, json=said)
+
+    page.route("**/api/thread", as_garden)
+    page.route("**/api/context-settings?*", lambda route: route.continue_(url=route.request.url.replace(SHOP, GARDEN)))
+    go(page, f"#/thread/{SHOP}")
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for(timeout=8_000)
+    before = focused(page)
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert focused(page) == before and not before.startswith("turn off unused"), (before, focused(page))
+
+
+def check_a_refusal_moves_no_focus_in_another_view(site: Callable[..., Site]) -> None:
+    """Home was opened meanwhile. The thread is still the tab's, but its
+    button isn't on the page."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+    go(page, "#/")
+    page.evaluate("document.activeElement.blur()")
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement === document.body"), focused(page)
+
+
+def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable[..., Site]) -> None:
+    """News puts another server in the place of one that is unused: the
+    button's words are the same, the focus doesn't go to it, and its press
+    turns off the two that are shown."""
+    names = ["calendar"]
+
+    def renamed(said: dict) -> None:
+        text = json.dumps(said).replace("calendar", names[-1])
+        said.clear()
+        said.update(json.loads(text))
+
+    s, page = opened_setup(site, before=lambda s: answers(s.context, "/api/thread", lambda said: (calendar(said), renamed(said))))
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.focus()
+    names.append("diary")
+    log_line(s, "Greased the tins")
+    switch(page, "diary").wait_for(timeout=2 * WITHIN)
+    assert switch(page, "calendar").count() == 0 and not focused(page).startswith("turn off unused"), focused(page)
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.post_data_json["key"]) if request.url.endswith("/api/context-setting") else None)
+    button.click()
+    toast(page, "2 servers off for this account")
+    assert sorted(asked) == ["diary", "weather"], asked
 
 
 def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:
@@ -1052,6 +1475,7 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     form.get_by_role("button", name="Compact", exact=True).click()
     form.get_by_text("Compaction asked").wait_for()
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
     page.set_viewport_size({"width": 400, "height": 900})
@@ -1104,6 +1528,7 @@ def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callabl
     no_findings(page)
     page.screenshot(path=shots / "compact-unsure-400.png")
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert button.get_attribute("aria-disabled") is None
     s.close()
@@ -1187,10 +1612,9 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
         context = said["context"]
         context.update(compactions=context["compactions"] + 1, tokens=context["tokens"] + next(turns))
     answers(page, "/api/thread", compacted_and_working)
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            poll(page)
     page.wait_for_timeout(200)
     assert form.evaluate("el => el.dataset.held") == "yes", "the form was drawn again: its count isn't the old one"
     box.press("Enter")
@@ -1198,7 +1622,7 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
     page.keyboard.press("Tab")
     for _ in range(2):
         with page.expect_response("**/api/thread", timeout=12_000):
-            pass
+            poll(page)
     page.wait_for_timeout(300)
     assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()
 
@@ -1264,6 +1688,7 @@ def check_a_peek_gives_the_focus_back_to_its_own_event(site: Callable[..., Site]
     assert page.evaluate("document.activeElement.closest('details') === document.querySelector('#story details')"), "its twin in the older run has it"
     page.locator("#story li", has_text="Changed Oven").get_by_role("link").click()
     answers(page, "/api/thread", lambda said: said["story"].update(events=[one for one in said["story"]["events"] if one["kind"] == "started"]))
+    poll(page)
     page.locator("#story li", has_text="Changed Oven").wait_for(state="detached", timeout=10_000)
     page.keyboard.press("Escape")
     assert focused(page) == "title", focused(page)
@@ -1401,7 +1826,7 @@ def check_how_it_got_here(site: Callable[..., Site]) -> None:
     opened(page, "And the photos")
     assert told(0) == [] and told(1) == FIRST, "a turn a person folded stays folded"
     said = squeeze(page.locator(".how .key").inner_text())
-    assert said == ("\u2248 is Erudition's guess: a file named earlier is likely what led there. A subagent's own reading isn't here."), said
+    assert said == ("\u2248 is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window."), said
 
 
 def check_a_note_in_how_it_got_here_opens_a_peek(site: Callable[..., Site]) -> None:
@@ -1409,6 +1834,29 @@ def check_a_note_in_how_it_got_here_opens_a_peek(site: Callable[..., Site]) -> N
     opened(page, "Plan the holiday")
     peeks(page, page.locator(".how .turn").nth(1).get_by_role("link", name=OVEN), "Oven", "It stays hot for an hour.")
     assert page.locator(".how a", has_text="plan.md").count() == 0, "a repo file is a link"
+
+
+def check_a_file_nobody_can_place_is_only_a_name(site: Callable[..., Site], shots: Path) -> None:
+    """What a command read under another person's home, and a Read of a
+    drive that isn't named: the Story and "How it got here" say the name,
+    with no folder and no link, though the vault has a note `Oven.md`
+    (v21/04)."""
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log = led(vault)
+        log.tool("Bash", {"command": f"cat '~me/{OVEN}'"}, "x" * 8_000, 57_000)
+        log.tool("Read", {"file_path": "\\Users\\lost.md"}, "x" * 8_000, 61_000)
+        save(vault, log)
+
+    _, page = how_open(site, world=world)
+    assert told_rows(page)[-3:-1] == [
+        ('cat \u00b7 "Oven.md"', "the model \u00b7 \u2248 likely from hook: SessionStart"), ("Read \u00b7 \\Users\\lost.md", "the model")], told_rows(page)
+    assert page.locator(".how .turn").first.get_by_role("link").count() == 1, "only the note that was edited has a link"
+    page.locator("#story summary").first.click()
+    rows = page.locator("#story details[open] li")
+    assert [squeeze(text) for text in inner_texts(rows)][:2] == ["lost.md", "Oven.md"], inner_texts(rows)
+    assert rows.get_by_role("link").count() == 0
+    page.locator("#story").screenshot(path=shots / "files-without-a-place.png")
 
 
 def check_swapping_what_fills_it_keeps_the_page_where_it_is(site: Callable[..., Site]) -> None:
@@ -1470,9 +1918,6 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     save(s.vault, log)
     page.wait_for_timeout(6_500)
     assert len(asked) == count, "asked after it was swapped out"
-    with page.expect_response(lambda answer: answer.url.endswith("/api/thread")):
-        pass
-    page.wait_for_timeout(3_000)
     log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 72_000)
     save(s.vault, log)
     page.get_by_role("button", name=HOW).click()
@@ -1488,6 +1933,7 @@ def check_how_it_got_here_is_asked_again_when_the_agent_starts(site: Callable[..
     log.prompt("Now the invoices")
     save(s.vault, log)
     answers(page, "/api/thread", lambda said: said.update(thread_state="working"))
+    poll(page)
     page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=12_000)
 
 
@@ -1513,6 +1959,7 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     page.locator(".how .turn").first.wait_for()
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
     answers(page, "/api/thread", lambda said: said["context"].update(messages=None))
+    poll(page)
     page.locator(".how").wait_for(state="detached", timeout=8_000)
     assert page.locator("#fills h2").inner_text().upper() == WHAT.upper() and page.get_by_role("button", name=HOW).count() == 0
 
@@ -1571,7 +2018,7 @@ def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site])
     soon(page, lambda: len(held) == 1)
     answers(page, "/api/thread", lambda said: said["context"].update(tokens=said["context"]["tokens"] + 1_000))
     with page.expect_response(lambda answer: answer.url.endswith("/api/thread"), timeout=12_000):
-        pass
+        poll(page)
     page.wait_for_timeout(300)
     go(page, "#/memories")
     held[0].fulfill(json={"tree": late})
@@ -1639,6 +2086,306 @@ def check_an_account_reads_no_text_in_how_it_got_here(site: Callable[..., Site])
     assert {link.get_attribute("href") for link in page.locator(".how a").all()} == {f"#/note/{OVEN}"}
 
 
+LONG_CALL = "Read every order of the last nine years and say which cakes were asked for in the week before a holiday, and by whom " * 3
+
+
+def delegating(vault: Path) -> page_world.Transcript:
+    """A session with a subagent of each kind in its last two turns, their
+    results far smaller than the file it read beside them. One is in the
+    background, and one stands still since long."""
+    log = led(vault)
+    log.prompt("Look into the rest")
+    log.tool("Read", {"file_path": "every-order.txt"}, "x" * 40_000, 53_900)
+    for says in ("Survey the forms", LONG_CALL, "Read every photo"):
+        log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 64_000)
+    page_world.launched(log, "toolu_oven", "h", "Look at the oven", tokens=64_100)
+    log.add("assistant", timestamp="2026-03-10T07:05:00.000Z", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_200}, "content": [
+        {"type": "tool_use", "id": "toolu_gone", "name": "Agent", "input": {"description": "Count the trays", "prompt": "p"}}]})
+    log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_300}, "content": [
+        {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Taste them all", "prompt": "p"}}]})
+    return log
+
+
+def subagents_world(vault: Path) -> None:
+    led_world(vault)
+    log = delegating(vault)
+    save(vault, log)
+    transcript, code = vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", vault.parent / "code/Shop-Site"
+    calls = [f"toolu_{log.calls - n}" for n in (2, 1, 0)]
+    loaded = [code / "CLAUDE.md", vault / "Memory/style.md"]
+    page_world.subagent(transcript, "a", code, [code / "menu.py", vault / OVEN, vault / BEDS], calls[0], 163_000, loaded=loaded, description="Survey the forms")
+    page_world.subagent(transcript, "b", code, [], calls[1], 0, description=LONG_CALL)
+    page_world.subagent(transcript, "c", code, [code / f"photos/{n:02}.txt" for n in range(63)], calls[2], 40_000, description="Read every photo")
+    page_world.subagent(transcript, "d", code, [code / "form.py"], "toolu_open", 9_400, description="Taste them all")
+    starts = page_world.Transcript(TALK, code)
+    starts.base = {**starts.base, "isSidechain": True}
+    starts.add("assistant", message={"model": page_world.MODEL, "content": [{"type": "tool_use", "id": "toolu_deep", "name": "Agent", "input": {}}]})
+    with (transcript.with_suffix("") / "subagents/agent-a.jsonl").open("a", encoding="utf-8", newline="\n") as file:
+        file.write(starts.lines[0] + "\n")
+    page_world.subagent(transcript, "e", code, [code / "cakes.py"], "toolu_deep", 21_000, description=f"Deeper: {LONG_CALL}")
+    page_world.subagent(transcript, "f", code, [code / "old.py"], "toolu_nobody", 7_000, description="Asked by nobody")
+    page_world.subagent(transcript, "g", code, [], "", 3_000, loaded=[*loaded, *(code / f"rules/{n:02}.md" for n in range(61))])
+    page_world.subagent(transcript, "h", code, [code / "oven.py"], "toolu_oven", 31_000)
+    stands = page_world.subagent(transcript, "i", code, [code / "trays.py"], "toolu_gone", 11_000)
+    os.utime(stands, (ui_world.NOW.timestamp() - 40 * 60,) * 2)
+
+
+def windows_of(page: Page, name: str) -> list[str]:
+    """What stands under a subagent's row of its own window and those of the
+    subagents that it started."""
+    return [squeeze(text) for text in inner_texts(subagent_row(page, name).locator(":scope > .own"))]
+
+
+def under(page: Page, name: str) -> str:
+    """The line under a subagent's row: what brought it, and how it stands."""
+    return squeeze(subagent_row(page, name).locator(":scope > .why").inner_text())
+
+
+def subagent_row(page: Page, name: str) -> Locator:
+    return page.locator(".how .turn .tree > li").filter(has=page.locator(":scope > .line .name", has_text=name)).first
+
+
+def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
+    """Under what it gave back: how full it got and what it read, which opens
+    on the files. One at work stands in the turn that started it. Other small
+    items of their turn are in "the rest", and none of them is."""
+    s, page = how_open(site, world=subagents_world)
+    assert page.locator(".how .turn").first.locator(":scope > .tree > .rest").count() == 1, "what is small folds in this turn"
+    assert windows_of(page, "Survey the forms") == ["its own window: 163k tokens at most, read 3 files",
+                                                    squeeze(f"Deeper: {LONG_CALL}: 21k tokens at most, read 1 file")]
+    assert windows_of(page, "Read every order") == ["its own window: no answer yet, read no file"]
+    assert subagent_row(page, "Read every order").locator(".twisty").count() == 0, "nothing to open"
+    row = subagent_row(page, "Survey the forms")
+    row.locator(":scope > .own .twisty").first.click()
+    files = subagent_row(page, "Survey the forms").locator(":scope > .own-files")
+    assert [Path(name).name for name in inner_texts(files.locator(".name"))] == ["menu.py", "Oven.md", "Beds.md", "CLAUDE.md", "style.md"]
+    assert [squeeze(text) for text in inner_texts(files.locator("li:has(.why) .why"))] == ["Claude Code"] * 2 and files.locator("li").nth(2).locator(".why").count() == 0
+    peeks(page, files.get_by_role("link", name=OVEN), "Oven", "It stays hot for an hour.")
+    subagent_row(page, "Read every photo").locator(":scope > .own .twisty").click()
+    many = subagent_row(page, "Read every photo").locator(":scope > .own-files")
+    assert many.locator("li").count() == 60 and many.get_by_text("3 more not listed", exact=True).count() == 1
+    assert under(page, "Taste them all") == "still running" and under(page, "Look at the oven") == "the model \u00b7 still running"
+    assert under(page, "Count the trays") == "no end known" and under(page, "Survey the forms") == "the model"
+    assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
+    assert page.locator(".how .turn").first.locator(":scope > .tree > li").last.locator(".name").first.inner_text() == "Agent \u00b7 Taste them all"
+    assert page.locator(".how > *").last.get_attribute("class") == "small muted key"
+    others = page.locator(".how .others")
+    assert squeeze(others.inner_text()) == "Other subagents 2", others.inner_text()
+    others.locator(".twisty").first.click()
+    alone = [squeeze(text) for text in inner_texts(others.locator(".tree > li"))]
+    assert alone == ["general-purpose its own window: 3k tokens at most, read no file, 63 loaded by Claude Code",
+                     "Asked by nobody its own window: 7k tokens at most, read 1 file"], alone
+    before = page.locator(".how .turn").nth(1).locator(":scope > .line .twisty")
+    assert before.get_attribute("aria-expanded") == "false", "the turn before the newest stands open"
+
+
+def check_a_subagent_at_work_goes_on_in_an_open_view(site: Callable[..., Site]) -> None:
+    """While the session waits for two, its own transcript stands still: one
+    subagent reads on, the other writes its first line. Then both end."""
+    log: list[page_world.Transcript] = []
+
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log.append(led(vault))
+        log[0].prompt("Look into the rest")
+        log[0].add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 54_300}, "content": [
+            {"type": "tool_use", "id": f"toolu_{name}", "name": "Agent", "input": {"description": says, "prompt": "p"}}
+            for name, says in (("grows", "Taste them all"), ("comes", "Count them all"))]})
+        save(vault, log[0])
+        works(vault, "grows", 1, 9_000)
+
+    def works(vault: Path, name: str, files: int, tokens: int) -> None:
+        code = vault.parent / "code/Shop-Site"
+        page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", name, code, [code / f"cake-{n}.txt" for n in range(files)],
+                            f"toolu_{name}", tokens)
+
+    s, page = how_open(site, world=world)
+    asked = requests_of(page)
+    assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
+    assert windows_of(page, "Count them all") == [] and squeeze(subagent_row(page, "Count them all").locator(":scope > .why").inner_text()) == "still running"
+    page.wait_for_timeout(16_000)
+    assert [path for _, path in asked].count("/api/load-tree") == 0, "asked for, though nothing moved"
+    answers(page, "/api/thread", lambda document: document["subagents"].update(moving=1))
+    poll(page)
+    soon(page, lambda: [path for _, path in asked].count("/api/load-tree") == 1)
+    page.unroute_all(behavior="ignoreErrors")
+    works(s.vault, "grows", 40, 120_000)
+    page.locator(".how .own", has_text="120k tokens at most, read 40 files").wait_for(timeout=18_000)
+    works(s.vault, "comes", 2, 7_000)
+    page.locator(".how .own", has_text="7k tokens at most, read 2 files").wait_for(timeout=18_000)
+    assert page.locator(".how .why", has_text="still running").count() == 2
+    log[0].add("user", message={"content": [{"type": "tool_result", "tool_use_id": f"toolu_{name}", "content": "x" * 4_000} for name in ("grows", "comes")]})
+    log[0].add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 60_000}})
+    save(s.vault, log[0])
+    page.locator(".how .why", has_text="still running").first.wait_for(state="detached", timeout=15_000)
+    assert windows_of(page, "Taste them all") == ["its own window: 120k tokens at most, read 40 files"] and page.locator(".how .why", has_text="still running").count() == 0
+
+
+def check_a_subagent_in_the_background_goes_on_in_an_open_view(site: Callable[..., Site]) -> None:
+    """Its call was answered at once and the session stands idle: its numbers
+    follow all the same, until its end is reported."""
+    log: list[page_world.Transcript] = []
+
+    def works(vault: Path, files: int, tokens: int) -> None:
+        code = vault.parent / "code/Shop-Site"
+        page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", "a", code, [code / f"cake-{n}.txt" for n in range(files)], "toolu_a", tokens)
+
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log.append(led(vault))
+        log[0].prompt("Look into the rest")
+        page_world.launched(log[0], "toolu_a", "a", "Taste them all", tokens=54_000)
+        log[0].add("assistant", message={"model": page_world.MODEL, "content": [{"type": "text", "text": "It is on its way."}], "usage": {"input_tokens": 54_300}})
+        save(vault, log[0])
+        works(vault, 1, 9_000)
+
+    s, page = how_open(site, world=world)
+    assert under(page, "Taste them all") == "the model \u00b7 still running"
+    assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
+    works(s.vault, 60, 150_000)
+    page.locator(".how .own", has_text="150k tokens at most, read 60 files").wait_for(timeout=18_000)
+    assert under(page, "Taste them all") == "the model \u00b7 still running"
+    page_world.ends(log[0], "a", "toolu_a")
+    save(s.vault, log[0])
+    page.locator(".how .why", has_text="still running").wait_for(state="detached", timeout=15_000)
+    turn = page.locator(".how .turn").nth(1)
+    if turn.locator(":scope > .line .twisty").get_attribute("aria-expanded") == "false":
+        turn.locator(":scope > .line .twisty").click()
+    assert under(page, "Taste them all") == "the model" and windows_of(page, "Taste them all") == ["its own window: 150k tokens at most, read 60 files"]
+
+
+def check_one_of_two_subagents_ends_while_the_other_stands_still(site: Callable[..., Site]) -> None:
+    """The session writes the one's result and waits on for the other: its
+    context has the same size, and no file of a subagent grew."""
+    log: list[page_world.Transcript] = []
+
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log.append(led(vault))
+        log[0].prompt("Look into the rest")
+        log[0].add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 54_300}, "content": [
+            {"type": "tool_use", "id": f"toolu_{name}", "name": "Agent", "input": {"description": says, "prompt": "p"}}
+            for name, says in (("a", "Taste them all"), ("b", "Count them all"))]})
+        save(vault, log[0])
+        for name in ("a", "b"):
+            page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", name, vault.parent / "code/Shop-Site", [], f"toolu_{name}", 9_000)
+
+    s, page = how_open(site, world=world)
+    assert under(page, "Taste them all") == under(page, "Count them all") == "still running"
+    log[0].add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "x" * 4_000}]}, toolUseResult={"agentId": "a"})
+    save(s.vault, log[0])
+    page.locator(".how .why", has_text="still running").nth(1).wait_for(state="detached", timeout=15_000)
+    assert under(page, "Count them all") == "still running"
+
+
+def check_subagents_from_before_the_last_compaction_are_one_line(site: Callable[..., Site], shots: Path) -> None:
+    def world(vault: Path, count: int) -> None:
+        led_world(vault)
+        log = led(vault)
+        for n in range(count):
+            log.tool("Agent", {"description": f"Survey {n}", "prompt": "p"}, "x" * 100, 54_000)
+        calls = [f"toolu_{log.calls - n}" for n in range(count)]
+        log.compaction(167_000, 12_000)
+        log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
+        save(vault, log)
+        for n, call in enumerate([*calls, ""]):
+            page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", str(n), vault.parent / "code/Shop-Site", [], call)
+
+    for count, says in ((1, "1 subagent from before the last compaction isn't listed"), (3, "3 subagents from before the last compaction aren't listed")):
+        s, page = how_open(site, world=lambda vault, count=count: world(vault, count))
+        line = page.locator(".how").get_by_text(says, exact=True)
+        assert line.count() == 1 and page.locator(".how .others").count() == 1
+        above, below = page.locator(".how .others").bounding_box(), line.bounding_box()
+        assert above and below and above["y"] < below["y"]
+        no_findings(page)
+        page.locator("#fills").screenshot(path=shots / f"subagents-compacted-{count}.png")
+        s.close()
+
+
+def check_a_subagent_that_ends_keeps_what_a_person_opened(site: Callable[..., Site]) -> None:
+    """Its row becomes that of its result, at the same place on the page and
+    with the focus."""
+    s, page = how_open(site, world=subagents_world)
+    toggle = subagent_row(page, "Taste them all").locator(":scope > .own .twisty")
+    toggle.focus()
+    page.keyboard.press("Enter")
+    key = focused(page)
+    log = delegating(s.vault)
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_open", "content": "x" * 4_000}]})
+    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 70_000}})
+    save(s.vault, log)
+    subagent_row(page, "Taste them all").locator(":scope > .why", has_text="still running").wait_for(state="detached", timeout=15_000)
+    row = subagent_row(page, "Taste them all")
+    assert squeeze(row.locator(":scope > .why").inner_text()) == "the model" and row.locator(":scope > .own-files li").count() == 1
+    assert focused(page) == key and key, (key, focused(page))
+
+
+def check_a_turn_that_only_started_a_subagent_is_the_open_one(site: Callable[..., Site]) -> None:
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log = led(vault)
+        log.prompt("Look into the rest")
+        log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 54_300}, "content": [
+            {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Taste them all", "prompt": "p"}}]})
+        save(vault, log)
+        page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", "a", vault.parent / "code/Shop-Site", [], "toolu_open")
+
+    _, page = how_open(site, world=world)
+    assert [toggle.get_attribute("aria-expanded") for toggle in page.locator(".how .turn > .line .twisty").all()] == ["true", "false", "false", "false"]
+    assert subagent_row(page, "Agent").locator(":scope > .why").inner_text() == "still running"
+    assert page.locator(".how .others").count() == 0
+
+
+def check_an_account_reads_no_words_of_its_subagents(site: Callable[..., Site]) -> None:
+    def world(vault: Path) -> None:
+        normal(vault)
+        home, code = vault.parent / "home", vault.parent / "code"
+        transcript = next((home / ".claude-acme/projects").rglob("*.jsonl"))
+        log = [json.loads(line) for line in transcript.read_text(encoding="utf-8").splitlines()]
+        call = {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {"description": "Ask the Garden", "prompt": "p"}}
+        more = [{**log[1], "type": "assistant", "message": {"model": page_world.MODEL, "content": [call], "usage": {"input_tokens": 60_000}}},
+                {**log[1], "type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "x" * 4_000}]}}]
+        with transcript.open("a", encoding="utf-8", newline="\n") as file:
+            file.write("".join(json.dumps(line) + "\n" for line in more))
+        files = [code / "Garden/plan.md", code / "Shop-Site/menu.py", vault / BEDS]
+        page_world.subagent(transcript, "a", code / "Shop-Site", files, "toolu_a", description="Ask the Garden")
+        page_world.subagent(transcript, "b", code / "Shop-Site", files, description="Ask the Garden", agentType="garden-agent")
+
+    s = site(world, page_world)
+    page = s.beside("thread-bakery", "acme")
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    row = subagent_row(page, "Agent")
+    row.locator(":scope > .own .twisty").click()
+    names = inner_texts(subagent_row(page, "Agent").locator(":scope > .own-files .name"))
+    assert [Path(name).name for name in names] == ["menu.py", "a file", "a vault note"], names
+    page.locator(".how .others .twisty").first.click()
+    assert squeeze(page.locator(".how .others .tree > li").first.inner_text()) == "Subagent its own window: 1k tokens at most, read 3 files"
+    assert "garden" not in page.locator(".how").inner_text().lower()
+
+
+def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    """A long description is cut with its end out of sight, never the
+    numbers behind it, and nothing makes the page scroll sideways."""
+    for scheme in ("light", "dark"):
+        s, page = how_open(site, scheme, world=subagents_world)
+        for name in ("Survey the forms", "Read every photo"):
+            subagent_row(page, name).locator(":scope > .own .twisty").first.click()
+        page.locator(".how .others .twisty").first.click()
+        for width in (1280, 760, 400, 340):
+            page.set_viewport_size({"width": width, "height": 1100})
+            page.wait_for_timeout(100)
+            fits(page, "a subagent's row")
+            no_findings(page)
+            assert [use for use in red_uses(page) if ".how" in use["at"]] == [], (scheme, width)
+            cut = page.evaluate("""() => { const right = document.querySelector('.how').getBoundingClientRect().right + 1;
+                return [...document.querySelectorAll('.how .own span:not(.chevron, .leaf, .name)')]
+                    .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
+            assert cut == [] and page.locator(".how .own").count() == 9, (width, cut)
+            page.screenshot(path=shots / f"subagents-{scheme}-{width}.png", full_page=True)
+        s.close()
+
+
 def check_the_head_of_what_fills_it_keeps_each_part_on_one_line(site: Callable[..., Site], shots: Path) -> None:
     s = site(led_world, page_world)
     page = s.beside(SHOP)
@@ -1670,3 +2417,165 @@ def check_how_it_got_here_at_every_width(site: Callable[..., Site], shots: Path)
             assert [use for use in red_uses(page) if ".how" in use["at"]] == [], (scheme, width)
         shots_at(page, shots, f"how-it-got-here-{scheme}")
         s.close()
+
+
+def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Site]) -> None:
+    """Only the page asks for the split here: once for a compaction, and once
+    for the turn after it, which is also when it asks how it got here."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.wait_for_timeout(WITHIN + 500)
+    asked = requests_of(page)
+    count = lambda route: [path for _, path in asked].count(route)  # noqa: E731
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
+    save(s.vault, log)
+    numeral(page, "12%").wait_for(timeout=WITHIN)
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == 1 and count("/api/load-tree") == 0, asked
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked.clear()
+    log.prompt("Now the invoices")
+    log.tool("mcp__my-notes__read_note", {"path": BEDS}, "x" * 4_000, 24_000)
+    save(s.vault, log)
+    page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == count("/api/load-tree") == 1, asked
+
+
+
+def writes_on(s: Site, log: page_world.Transcript, tokens: int) -> None:
+    """The agent of the thread reads one more note, which leaves it at `tokens`."""
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, tokens)
+    save(s.vault, log)
+
+
+def check_a_button_held_with_the_space_bar_is_pressed(site: Callable[..., Site]) -> None:
+    """As one held with the pointer: news waits until the bar is let go. A
+    bar let go in another program holds nothing back for good."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    settled(page)
+    button = page.get_by_role("button", name=HOW)
+    button.focus()
+    page.keyboard.down("Space")
+    before = page.locator(".thread-panel .numeral").inner_text()
+    writes_on(s, log, 120_000)
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.locator(".thread-panel .numeral").inner_text() == before, "it moved under the press"
+    page.keyboard.up("Space")
+    page.get_by_role("button", name="What fills it").wait_for(timeout=1_000)
+    numeral(page, "72%").wait_for(timeout=WITHIN)
+
+    page.keyboard.down("Space")
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    writes_on(s, log, 130_000)
+    numeral(page, "78%").wait_for(timeout=2 * WITHIN)
+
+
+def check_a_mark_of_the_ridge_keeps_the_focus_and_its_tip(site: Callable[..., Site]) -> None:
+    """While the thread writes on, on its own page and on Home: by its place
+    in time, so the tip moves with it. One closed with Escape stays closed,
+    and one that is gone gives the focus to the mark before it."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    tokens = iter(range(100_000, 160_000, 5_000))
+    for at in ("#/thread", "#/"):
+        go(page, at)
+        settled(page)
+        marks, tip = page.locator("#app .ridge .at"), page.locator("#app .ridge .tip")
+        for dot in (marks.first, marks.last):
+            dot.focus()
+            had, words = focused(page), tip.inner_text()
+            assert words
+            for _ in range(2):
+                size = next(tokens)
+                writes_on(s, log, size)
+                soon(page, lambda size=size: f"{round(size / 1000)}k" in (page.locator("#app .ridge svg").get_attribute("aria-label") or ""))
+            assert focused(page) == had and tip.is_visible(), (at, had, focused(page))
+            now = f"\u00b7 {round(size / 1000)}k"
+            assert now in tip.inner_text() if had == "mark now" else tip.inner_text() == words, (words, tip.inner_text())
+            spot, point = tip.evaluate("tip => [tip.style.left, tip.style.top]"), page.evaluate("[document.activeElement.style.left, document.activeElement.style.top]")
+            assert spot == point, "the tip stands beside another mark"
+        page.keyboard.press("Escape")
+        writes_on(s, log, next(tokens))
+        page.wait_for_timeout(WITHIN)
+        assert focused(page) == "mark now" and not tip.is_visible(), "a tip that was closed came back"
+
+
+def check_what_is_typed_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:
+    """An objective, a draft and a word about compacting, typed on a thread's
+    page and left. The thread isn't known here any more, or is but has no
+    project and nothing to compact: each text can be copied. The server's
+    answers stand in for a thread that goes."""
+    s = site(shop, page_world)
+    page, gone, bare = s.beside(SHOP), "This is gone. Your text is still here to copy.", {"on": False, "lost": False}
+    settled(page)
+
+    def tags(route: Route) -> None:
+        got = route.fetch()
+        said = got.json()["tags"]
+        route.fulfill(response=got, json={"tags": {topic: "" if bare["lost"] and topic.startswith("thread:") else tag for topic, tag in said.items()}})
+
+    def without(route: Route) -> None:
+        got = route.fetch()
+        doc = got.json()
+        route.fulfill(response=got, json={**doc, "project": None, "context": {**doc["context"], "compact": False}, "drafts": []} if bare["on"] else doc)
+
+    page.route("**/api/changes", tags)
+    page.route("**/api/thread", without)
+    page.get_by_label("What the compaction should keep, if anything").fill("keep the prices")
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    page.locator("#needs .item").first.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("half an outcome")
+    page.locator("#fills .twisty").first.focus()
+    typed = ("keep the prices", "Half a thought", "half an outcome")
+    shown = lambda: [text for text in typed if page.evaluate(  # noqa: E731
+        "text => [...document.querySelectorAll('#app input, #app textarea')].filter(el => el.value === text && el.offsetParent).length === 1", text)]
+    assert shown() == list(typed), shown()
+    for way in ("on", "lost"):
+        bare[way] = True
+        writes_on(s, talk(s.vault), 90_000 + len(way))
+        page.locator("#project").wait_for(state="detached", timeout=2 * WITHIN) if way == "on" else page.get_by_text("It isn't known here any more").wait_for(timeout=2 * WITHIN)
+        assert shown() == list(typed), (way, shown())
+        assert page.get_by_text(gone).count() >= 2, way
+        no_findings(page)
+    bare.update(on=False, lost=False)
+    page.locator("#project").wait_for(timeout=3 * WITHIN)
+    assert shown() == list(typed) and page.get_by_text(gone).count() == 0, shown()
+
+
+def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> None:
+    """A press leaves what is selected elsewhere selected. Here nothing is
+    drawn before the answer is there: it shows all the same, over the
+    selection. One made after the press is kept until it is let go."""
+    s, page = opened_setup(site)
+    weather, pick = switch(page, "weather"), "getSelection().selectAllChildren(document.querySelector('h1'))"
+    held: list[Route] = []
+    for later in (False, True):
+        settled(page)
+        weather.click()
+        undo = toast(page, "Off for this account").get_by_role("button", name="Undo")
+        soon(page, lambda: not checked(weather))
+        page.wait_for_timeout(500)
+        page.route("**/api/context-setting/undo", held.append, times=1)
+        if not later:
+            page.evaluate(pick)
+            page.wait_for_timeout(100)
+        undo.click()
+        soon(page, lambda: len(held) == 1)
+        if later:
+            page.wait_for_timeout(100)
+            page.evaluate(pick)
+        held.pop().continue_()
+        if later:
+            page.wait_for_timeout(1_500)
+            assert not checked(weather) and page.evaluate("String(getSelection())"), "it was drawn over what was selected since"
+            page.evaluate("getSelection().removeAllRanges()")
+        soon(page, lambda: checked(weather))

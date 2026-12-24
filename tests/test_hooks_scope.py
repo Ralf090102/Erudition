@@ -6,6 +6,8 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from conftest import approve
 
 from erudition import access, bootstrap, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
 from erudition.summarise import Summary
+from test_doctor import went_back_to
 
 TODAY = dt.date.today()
 D0 = TODAY.isoformat()
@@ -478,15 +481,26 @@ def test_held_commit_is_a_fixed_string(env, synced, capsys):
 
 def test_version_and_host_status(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
-    manifest.write_text('erudition_version = "0.0.1"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    manifest.write_text('erudition_version = "99.0.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     env["mp"].setenv("ERUDITION_HOST", "stranger")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     lines = _context(out).splitlines()
     import erudition
 
     assert lines[0] == "Scope tundra · repo Tundra-Playground → [[Tundra]]"
-    assert f"Erudition {erudition.__version__} differs from the pinned 0.0.1." in lines
+    assert f"Erudition {erudition.__version__} differs from the pinned 99.0.0." in lines
     assert "Unknown host stranger in the manifest." in lines
+
+
+@pytest.mark.parametrize("pin, said", [
+    ("0.23.0", "Erudition 0.23.0 is held back on this machine; 0.22.0 is in use."),
+    ("0.23.1", "Erudition 0.23.1 is ready and 0.22.0 is installed: click Install on Erudition's page.")])
+def test_a_version_that_is_held_back_is_said_in_place_of_the_pin(env, capsys, tmp_path, pin, said):
+    went_back_to(tmp_path, "0.22.0", "0.23.0", env["mp"])
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(f'erudition_version = "{pin}"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
+    assert [line for line in _context(out).splitlines() if line.startswith("Erudition ")] == [said]
 
 
 # --- session-end -----------------------------------------------------------
@@ -518,6 +532,24 @@ def test_launch_detached_uses_the_given_env(env, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "x")
     launch.launch_detached(["x"], env["vault"], {"A": "1"})
     assert seen == {"A": "1", "ERUDITION_VAULT_PATH": str(env["vault"])}
+
+
+def test_launch_detached_gives_the_process_and_does_not_wait_for_it(env):
+    """On macOS and Linux a child that ended still counts as running until the
+    one that started it waits for it, so whoever goes by its number does so
+    (`updates.begin`). On Windows it is gone once it ended."""
+    from erudition import launch, logline
+
+    ended = env["vault"].parent / "ended"
+    process = launch.launch_detached([sys.executable, "-c", f"open({str(ended)!r}, 'w').close()"], env["vault"])
+    until = time.monotonic() + 30
+    while not ended.exists() and time.monotonic() < until:
+        time.sleep(0.05)
+    time.sleep(0.3)
+    if sys.platform != "win32":
+        assert logline._pid_alive(process.pid)
+    assert process.wait(30) == 0
+    assert not logline._pid_alive(process.pid)
 
 
 # --- ticket gate -----------------------------------------------------------
@@ -847,6 +879,25 @@ def test_scoped_stop_never_commits_changed_access_files(env, synced, capsys, rel
         "stop: access files changed outside the personal account; not committed"
     )
     assert _head_files(synced).startswith("init")
+
+
+@pytest.mark.parametrize("scope", [(), ("--scope", "tundra")], ids=["personal", "account"])
+def test_a_stop_pushes_a_changed_pins_file(env, synced, capsys, scope):
+    """It is an ordinary note to the sync, where the manifest is the owner's:
+    changed beside the pin, an account's Stop holds both."""
+    vault = env["vault"]
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.0.0"\n')
+    _hook(capsys, "stop", *scope)
+    assert "System/pins.toml" in _head_files(synced)
+    if not scope:
+        return
+    pushed = _head_files(synced)
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.1.0"\n')
+    manifest = vault / "System/machines.toml"
+    manifest.write_text('erudition_version = "99.1.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    _, out, _ = _hook(capsys, "stop", *scope)
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert _head_files(synced) == pushed
 
 
 def test_personal_stop_commits_a_changed_lock(env, synced, capsys):

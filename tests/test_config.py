@@ -1,8 +1,11 @@
 """Unit tests for erudition/config.py — resolution order, not the server itself."""
 
+import os
+import sys
+
 import pytest
 
-from erudition.config import EruditionConfigError, load_config
+from erudition.config import EruditionConfigError, configured_vault_path, load_config
 
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
@@ -43,6 +46,29 @@ def test_raises_for_a_vault_path_that_does_not_exist(tmp_path, monkeypatch):
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(tmp_path / "does-not-exist"))
     with pytest.raises(EruditionConfigError, match="does not exist"):
         load_config()
+
+
+@pytest.mark.parametrize("value", ["5", "true", '["vault"]', "2026-12-24"])
+def test_raises_for_a_vault_path_that_is_no_text(tmp_path, value):
+    (tmp_path / "home/.config/erudition").mkdir(parents=True)
+    (tmp_path / "home/.config/erudition/erudition.toml").write_text(f"vault_path = {value}\n", encoding="utf-8")
+    for read in (load_config, configured_vault_path):
+        with pytest.raises(EruditionConfigError, match="vault_path must be a path in quotes"):
+            read()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 closes a folder only for a non-root POSIX user")
+def test_raises_for_a_vault_under_a_closed_folder(tmp_path, monkeypatch):
+    """Python 3.11 to 3.13 raise PermissionError when asked whether it is a folder."""
+    (tmp_path / "closed/vault").mkdir(parents=True)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(tmp_path / "closed/vault"))
+    (tmp_path / "closed").chmod(0)
+    try:
+        for read in (load_config, configured_vault_path):
+            with pytest.raises(EruditionConfigError, match="does not exist or is not a directory"):
+                read()
+    finally:
+        (tmp_path / "closed").chmod(0o755)
 
 
 def test_resolves_vault_path_from_env_var(tmp_path, monkeypatch):

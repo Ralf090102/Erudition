@@ -519,21 +519,47 @@ def test_a_report_and_a_relayed_message_are_no_prompt_of_the_persons(tmp_path):
         ("prompt", "Your prompt", "And the docs", 1), ("prompt", "Your prompt", "Go on.", 1)]
 
 
-def test_a_relayed_message_still_titles_its_session(tmp_path):
+@pytest.mark.parametrize("prompts, title", [
+    ([RELAYED], "Build the second part."),
+    ([RELAYED, "Paint the fence"], "Paint the fence"),
+    ([RELAYED, "[Request interrupted by user]", "<command-name>/context</command-name>"], "Build the second part."),
+    (["<command-name>/context</command-name>", RELAYED], "Build the second part."),
+    (["Paint the fence", RELAYED], "Paint the fence"),
+    (["[T3 Code: sent by a tool, not the user.]"], "[T3 Code: sent by a tool, not the user.]"),
+    (["[T3 Code: sent by a tool, not the user.]\n\n", RELAYED], "Build the second part."),
+    (["[T3 Code: sent by a tool, not the user.]", RELAYED, "Paint the fence"], "Paint the fence"),
+    (["<command-name>/context</command-name>", "[T3 Code: sent by a tool, not the user.]"], "[T3 Code: sent by a tool, not the user.]"),
+    (["<command-name>/context</command-name>"], "/context"),
+])
+@pytest.mark.parametrize("tail", [2_000_000, 300])
+def test_a_session_is_called_by_the_first_prompt_a_person_typed(tmp_path, monkeypatch, prompts, title, tail):
+    """Without one by the text T3 Code relayed. The long tail of the listing
+    holds the whole file, the short one only its last answer."""
+    monkeypatch.setattr(sessions.ClaudeCode, "TAIL_BYTES", tail)
     log = Log()
-    log.prompt(RELAYED)
+    for prompt in prompts:
+        log.prompt(prompt)
     log.answer(5_000)
     path = log.save(tmp_path)
-    assert CLAUDE.open(path).read().title == CLAUDE.glance(path).title == " ".join(RELAYED.split())[:79].rstrip() + "…"
+    assert (CLAUDE.open(path).read().title, CLAUDE.glance(path).title) == (title, title)
+
+
+def test_a_sessions_own_title_stands_over_every_prompt(tmp_path):
+    log = Log()
+    log.prompt(RELAYED)
+    log.prompt("Paint the fence")
+    log.raw(json.dumps({"type": "ai-title", "aiTitle": "The fence"}))
+    path = log.save(tmp_path)
+    assert (CLAUDE.open(path).read().title, CLAUDE.glance(path).title) == ("The fence", "The fence")
 
 
 def test_the_items_are_those_of_the_steps(tmp_path):
     record = read(before_the_compaction().data(), tmp_path)
     in_steps = [item for step in CLAUDE.steps(record, SETUP) for item in step["items"]]
-    in_turns = [{key: value for key, value in item.items() if key not in ("cause", "named_by", "files")}
+    in_turns = [{key: value for key, value in item.items() if key not in ("cause", "named_by", "files", "shell")}
                 for turn in loads(CLAUDE, record, SETUP) for item in turn["items"]]
     assert sorted(map(str, in_turns)) == sorted(map(str, in_steps))
-    assert not any({"cause", "named_by", "files"} & item.keys() for item in in_steps)
+    assert not any({"cause", "named_by", "files", "shell"} & item.keys() for item in in_steps)
 
 
 def test_growth_no_record_explains_is_in_the_latest_turn_before_it(tmp_path):
@@ -572,9 +598,9 @@ def test_turns_read_in_pieces_are_the_turns_read_in_one_go(tmp_path_factory, cut
         with path.open("ab") as f:
             f.write(WHOLE[begin:end])
         before = reader.read()
-        kept = json.dumps(loads(CLAUDE, before))
+        kept = json.dumps(loads(CLAUDE, before), default=repr)
         reader.read()
-        assert json.dumps(loads(CLAUDE, before)) == kept
+        assert json.dumps(loads(CLAUDE, before), default=repr) == kept
     one_go = tmp / "one"
     one_go.mkdir()
     assert reader.read() == read(WHOLE, one_go)
@@ -594,3 +620,31 @@ def test_a_record_read_before_more_came_in_stays_as_it_was(tmp_path):
     path.write_bytes(log.data())
     assert len(reader.read().turns) == 3
     assert json.dumps([loads(CLAUDE, before), before.reads, sorted(before.words), before.cwds]) == kept
+
+
+# --- what no result spells out (v21/15) ----------------------------------------------------------
+
+
+def test_the_files_the_program_showed_and_the_commands_that_ran(tmp_path):
+    """The files of attachments other than the instructions, and the shell
+    commands and searches with the folder each started in. They are no
+    `reads`, and a record that was taken doesn't change."""
+    log = Log()
+    log.prompt("Go on")
+    attached(log, type="file", filename="/notes/a.md", displayPath="a.md", content={"type": "text"})
+    attached(log, type="edited_text_file", filename="/notes/b.md", snippet="1\ttext")
+    attached(log, type="compact_file_reference", filename="/notes/c.md", displayPath="c.md", pathOnly=True)
+    attached(log, type="directory", path="/notes", content="a.md")
+    attached(log, type="file", filename=4)
+    reader = CLAUDE.open(log.save(tmp_path))
+    before = reader.read()
+    assert (before.shown, before.ran, before.reads) == ({"/notes/a.md", "/notes/b.md", "/notes/c.md"}, [], {})
+    calls = [("Bash", {"command": "cat /notes/*.md"}), ("Grep", {"pattern": "x", "path": "/notes"}), ("PowerShell", {"command": "gc /notes/*.md"})]
+    for tool, asked in calls:
+        log.tool(tool, asked, "text")
+    log.tool("Read", {"file_path": "/notes/d.md"}, "text")
+    log.tool("Bash", {"command": "cat /notes/of-a-subagent.md"}, "text", isSidechain=True)
+    log.save(tmp_path)
+    after = reader.read()
+    assert after.ran == [(tool, asked, "/code/widget") for tool, asked in calls]
+    assert (before.ran, after.shown, after.reads) == ([], before.shown, {"/notes/d.md": 1})

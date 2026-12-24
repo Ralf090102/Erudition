@@ -28,13 +28,18 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, programs, refusals, summarise
+from erudition import access, bootstrap, programs, refusals, summarise, versions
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
+from erudition.pins import Pin, older
 from erudition.vault import Vault
 
 BOOTSTRAP = "erudition bootstrap"
+UPGRADE = "run erudition upgrade"
+"""How to install the pinned version, for doctor's fix and the session-start
+warning. Never a command that installs it by its number: a work account may
+have written that, and `erudition upgrade` asks who published it."""
 
 
 SCHEMA = 1
@@ -67,6 +72,7 @@ CHECK_IDS: dict[str, str] = {
     "credential_helper": "credential helper",
     "gh_login": "gh login",
     "identity": "identity",
+    "launcher": "launcher",
 }
 """Every check ID doctor may record, with the name its text line shows. IDs
 are schema 1's interface: adding one keeps the schema number, renaming or
@@ -217,25 +223,58 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
         r.ok("summarizer", automation.summarizer)
 
 
-def upgrade_fix(pin: str) -> str:
-    """How to install the pinned version, for doctor's fix and the
-    session-start warning. `erudition upgrade` refuses on Windows while any
-    `erudition` runs (every open Claude session holds one), so there the fix
-    is the raw line; it also refuses outside a uv tool install, so the POSIX
-    fix names that line."""
-    if sys.platform == "win32":
-        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
-    return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={pin})"
-
-
-def check_version(r: Report, manifest: Manifest) -> None:
-    pin, mine = manifest.erudition_version, erudition.__version__
-    if pin is None:
-        r.warn("version", f"{mine}; the manifest pins no erudition_version")
-    elif pin != mine:
-        r.fail("version", f"{mine} installed, the vault expects {pin}", upgrade_fix(pin))
+def check_version(r: Report, pin: Pin) -> None:
+    """The one line on the installed version: only one below the pin fails."""
+    mine, beside = erudition.__version__, f"; {pin.problem}" if pin.problem else ""
+    if pin.version is None:
+        r.warn("version", mine + (beside or "; the vault pins no erudition_version"))
+    elif older(mine, pin.version):
+        if held := versions.held_back(pin.version):
+            r.warn("version", f"{mine} installed; {held} is held back on this machine{beside}")
+        else:
+            r.fail("version", f"{mine} installed, the vault expects {pin.version}{beside}", UPGRADE)
     else:
-        r.ok("version", mine)
+        said = mine if mine == pin.version else f"{mine} installed, the vault pins {pin.version}"
+        r.add("warn" if beside else "ok", "version", said + beside)
+
+
+def check_launcher(r: Report) -> None:
+    """A line only when each version has a folder of its own and the
+    `erudition` on the PATH runs another one: uv puts its program back when a
+    person installs with it. Neither the launcher nor the bridge needs one."""
+    from erudition import upgrade
+
+    prefix = Path(sys.prefix)
+    there = versions.Versions(versions.home_of(prefix) or Path(os.path.realpath(versions.home_folder())))
+    try:
+        current = there.current()
+    except upgrade.Refusal as why:
+        r.warn("launcher", str(why))
+        return
+    if current is None:
+        return
+    found = upgrade.found_on_the_path(prefix)
+    if found is not None and there.on_the_path(Path(found)) == "launcher":
+        return
+    paths = upgrade.uvs_paths(upgrade.Host())
+    place = paths.shim(sys.platform == "win32") if paths else None
+    if found is None:
+        writes = f"erudition upgrade writes the launcher {place}" if place else "with uv on the PATH, erudition upgrade writes the launcher"
+        r.warn("launcher", f"no erudition is on the PATH, so a new session doesn't find {current}; {writes}")
+        return
+    runs = there.on_the_path(Path(found), paths.folder if paths else None)
+    if runs == "bridge":
+        return
+    if runs == "unread":
+        r.warn("launcher", f"the erudition on the PATH ({found}) can't be read, so nobody can tell what a new session runs")
+        return
+    if place is None:
+        cure = "with uv on the PATH, erudition upgrade puts the launcher back"
+    elif access.same_folder(Path(found).parent, place.parent):
+        cure = "erudition upgrade puts the launcher back"
+    else:
+        cure = f"the launcher is {place}, which has to come first"
+    r.warn("launcher", f"the erudition on the PATH ({found}) is another program, so a new session may not run {current}; {cure}")
 
 
 def check_user_config(r: Report, vault: Path) -> None:
@@ -251,6 +290,8 @@ def check_user_config(r: Report, vault: Path) -> None:
     configured = data.get("vault_path")
     if not configured:
         r.fail("user_config", f"{path} has no vault_path", BOOTSTRAP)
+    elif not _can_be_a_path(configured):
+        r.fail("user_config", f"{path} has no vault_path that is a path", BOOTSTRAP)
     elif not _same_path(configured, vault):
         r.fail("user_config", f"vault_path is {configured}, not this vault", BOOTSTRAP)
     else:
@@ -482,7 +523,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     else:
         r.fail("mcp", f"{mcp} has the wrong command or env", fix)
     check_reach(r, vault, name, config_dir, settings)
-    check_version(r, manifest)
+    check_version(r, Vault.with_manifest(vault, manifest).pin)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
     personal_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
@@ -776,6 +817,10 @@ def _fields(text: str) -> dict[str, str]:
     return out
 
 
+def _can_be_a_path(value: object) -> bool:
+    return isinstance(value, str) and "\x00" not in value
+
+
 def _same_path(a: str | Path, b: str | Path) -> bool:
     try:
         return os.path.samefile(a, b)
@@ -797,7 +842,7 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
     if here is not None and not home_given:
         return here
     configured = bootstrap.user_config(home).get("vault_path")
-    return Path(configured).expanduser() if configured else here
+    return Path(configured).expanduser().resolve() if configured and _can_be_a_path(configured) else here
 
 
 def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None], *args: object) -> None:
@@ -812,7 +857,9 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     setup = manifest.bootstrap
     check_listed(r, "commands", manifest.check_commands, programs.find, "install it: ")
     check_summarizer(r, manifest)
-    check_version(r, manifest)
+    check_version(r, Vault.with_manifest(vault, manifest).pin)
+    if not r.home_overridden:
+        check_launcher(r)
     check_user_config(r, vault)
     check_host(r, manifest)
     _if_set(r, "mcp", setup.mcp and setup.mcp_name, check_mcp)

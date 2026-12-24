@@ -1,6 +1,6 @@
 """`session-start`: what a session in the vault, or a work account's session in
-any repo, is told first. The pull comes before the note is rendered; the
-manifest read before it says whether to pull, and judges the pin and the host."""
+any repo, is told first. The pull comes before the note is rendered and the pin
+is read; the manifest read before it says whether to pull, and judges the host."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from erudition.hook_account import (
     err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context,
 )
 from erudition.manifest import ManifestError, host_key
+from erudition.pins import older
 from erudition.vault import Vault
 
 
@@ -85,6 +86,16 @@ def _render_session_note(config, lines: list[str]) -> str:
     return target
 
 
+def _pin_now(config) -> str | None:
+    """The version the vault wants, by the files a pull may have just
+    brought. A manifest that no longer loads is told where the note is rendered."""
+    try:
+        return Vault.of(config).pin.version
+    except Exception as exc:  # noqa: BLE001
+        err(f"the pin wasn't read: {type(exc).__name__}")
+        return None
+
+
 def _status_lines(config, manifest, scoped: bool) -> list[str]:
     """The git sync result, then the version pin and unknown host warnings.
     The pull runs first, so the note injected after it is the pulled one.
@@ -95,15 +106,27 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
     if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
         pulled = one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
         lines.extend(scope_sync_status(pulled) if scoped else pulled)
-    installed, pinned = erudition.__version__, manifest.erudition_version
-    if pinned and pinned != installed:
-        from erudition.doctor import upgrade_fix
+    installed, pinned = erudition.__version__, _pin_now(config)
+    if pinned and older(installed, pinned):
+        from erudition.doctor import UPGRADE
+        from erudition.updates import this_install
+        from erudition.versions import held_back
 
-        lines.append(
-            hook_account.scope_status("version", installed=installed, pin=pinned)
-            if scoped
-            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix(pinned)}"
-        )
+        if held := held_back(pinned):
+            lines.append(
+                hook_account.scope_status("held_back", held=held, installed=installed)
+                if scoped
+                else f"↷ Erudition {held} is held back on this machine; {installed} is in use"
+            )
+        elif this_install().home is not None:
+            ready = hook_account.scope_status("ready", installed=installed, pin=pinned)
+            lines.append(ready if scoped else f"⚠️ {ready.rstrip('.')}, or {UPGRADE}.")
+        else:
+            lines.append(
+                hook_account.scope_status("version", installed=installed, pin=pinned)
+                if scoped
+                else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {UPGRADE}"
+            )
     key, section = manifest.current_host()
     if manifest.hosts and section is None:
         lines.append(

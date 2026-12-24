@@ -42,6 +42,7 @@ The route reads kept data only: the transcript (read on from where the last read
  "since": "2026-03-10T07:39:00.000Z",
  "waiting_known": true,
  "tokens": 56500,
+ "compactions": 1,
  "compacts_at": 167000,
  "share": 0.3383,
  "near": false,
@@ -362,7 +363,7 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
 
 ## Waiting on you: `GET /api/home` → `waiting`
 
-A panel. `items` in this order (R7): `question` (a listed thread waiting on an answer: `title`, `question` as in the thread document, `thread`, `link`, `project`), `error` (a source that couldn't be read), `check` (doctor's failed checks), `access` (the access change; personal account only), `blocked`, `machine` (quiet machines), `draft`. `blocked`, `machine` and `draft` show their first 5; the others are never cut. `totals` counts every kind whole, `total` all of them. Every item keeps 0.17's `needs_you` fields; `blocked` and `draft` carry `project`. 0.17's `needs_you` stays as it was until 06 lands.
+A panel. `items` in this order (R7): `question` (a listed thread waiting on an answer: `title`, `question` as in the thread document, `thread`, `link`, `project`), `error` (a source that couldn't be read), `check` (doctor's failed checks), `access` (the access change; personal account only), `update` (v21/10: a version that is ready or that wasn't installed, with `state` and `button` as in `/api/home`'s own `update`), `blocked`, `machine` (quiet machines), `draft`. `blocked`, `machine` and `draft` show their first 5; the others are never cut. `totals` counts every kind whole, `total` all of them. Every item keeps 0.17's `needs_you` fields; `blocked` and `draft` carry `project`. 0.17's `needs_you` stays as it was until 06 lands.
 
 <!-- example: waiting on you -->
 ```json
@@ -424,6 +425,7 @@ A panel. `items` in this order (R7): `question` (a listed thread waiting on an a
   "error": 0,
   "check": 2,
   "access": 0,
+  "update": 0,
   "blocked": 1,
   "machine": 0,
   "draft": 1

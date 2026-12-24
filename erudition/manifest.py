@@ -1,11 +1,11 @@
 """The per-vault machine manifest.
 
 A vault can carry one TOML file (default `System/machines.toml`) that says
-which Erudition version it expects, holds per-machine values (one section
+the lowest Erudition version it takes, holds per-machine values (one section
 per host), and lists what `erudition bootstrap` sets up and what
 `erudition doctor` checks, and where the vault's note interface lives
-(`[notes] interface`, read by `erudition.interface`). Every part is optional: a vault with no manifest
-gets defaults and nothing is enabled.
+(`[notes] interface`, read by `erudition.interface`). Every part is optional: a
+vault with no manifest gets defaults and nothing is enabled.
 """
 
 from __future__ import annotations
@@ -77,6 +77,9 @@ class AutomationSpec:
 
 @dataclass(frozen=True)
 class Manifest:
+    """`erudition_version` is the floor under the version `System/pins.toml`
+    names; `Vault.pin` weighs the two, and nothing else reads it."""
+
     erudition_version: str | None = None
     hosts: dict[str, dict[str, str]] = field(default_factory=dict)
     bootstrap: BootstrapSpec = field(default_factory=BootstrapSpec)

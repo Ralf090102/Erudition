@@ -227,7 +227,10 @@ def read(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | No
     come under the name None. Raises NoNote. `scan`: the vault's notes when
     the caller has them read."""
     clean = _readable(vault, rel, view)
-    page = _load(vault / clean) if scan is None else _parsed(scan.raw(clean))
+    try:
+        page = _load(vault / clean) if scan is None else _parsed(scan.raw(clean))
+    except FileNotFoundError:
+        raise NoNote from None
     return _listed(*page, _may_write(clean, view))
 
 

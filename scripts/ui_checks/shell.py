@@ -12,8 +12,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
+import pace
 from ui_check import *  # noqa: F403
 from ui_checks.views import read_on
+
+from erudition import lint
 
 
 def check_a_stopped_server_is_said(site: Callable[..., Site], shots: Path) -> None:
@@ -259,8 +262,9 @@ def answer_at(origin: str, method: str, path: str, **headers: str) -> int:
 
 
 def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[..., Site]) -> None:
-    """Another program has the address, and the tab hasn't asked since. What
-    it sends instead of its key opens nothing but what it sends it for."""
+    """Another program has the address, and the tab hasn't heard from it: its
+    question of this second is still on its way. What it sends instead of its
+    key opens nothing but what it sends it for."""
     s = site(shop, page_world)
     port = int(s.origin.rsplit(":", 1)[1])
     s.page.close()
@@ -272,6 +276,7 @@ def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[...
         page.locator("#capture-text").fill("Buy string")
         page.locator("#capture-text").press("Enter")
         page.locator("#needs .item").get_by_role("button", name="Discard").first.click()
+        page.route("**/api/hello", lambda route: None)
         s.kill()
         theirs = StandIn(port)
         assert not page.locator("#gone").is_visible() and not theirs.asked, "the tab asked already: this checks nothing"
@@ -390,6 +395,21 @@ def loads(page: Page) -> list[str]:
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url) if request.is_navigation_request() else None)
     return asked
+
+
+@contextmanager
+def another_version(s: Site, page: Page) -> Iterator[None]:
+    """Another version runs from here on, and `page` learns of it at the end
+    of the block: it asks every second, and would reload before a click."""
+    held: list[Route] = []
+    page.route("**/api/hello", held.append)
+    s.kill()
+    s.start("99.0.0")
+    yield
+    page.unroute("**/api/hello")
+    for route in held:
+        with maybe_given_up():
+            route.continue_()
 
 
 def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> None:
@@ -560,10 +580,9 @@ def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., 
     sure = page.get_by_role("button", name="Delete", exact=True)
     sure.wait_for()
     reloads = loads(page)
-    s.kill()
-    s.start("99.0.0")
     page.route("**/api/memories/delete", lambda route: (time.sleep(1), route.continue_()))
-    sure.click()
+    with another_version(s, page):
+        sure.click()
     undo = page.locator("#toasts").get_by_role("button", name="Undo")
     undo.wait_for()
     assert not tools.exists() and not reloads, reloads
@@ -576,11 +595,10 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
     """Its undo time is over, so the message has no button, and the server
     hasn't answered yet."""
     s = reviewing(site)
-    s.kill()
-    s.start("99.0.0")
     reloads, held = loads(s.page), []
     s.page.route("**/api/drafts", held.append)
-    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    with another_version(s, s.page):
+        draft(s, "Labelled").get_by_role("button", name="Approve").click()
     until(lambda: s.page.wait_for_timeout(50) or bool(held), 9)
     toast(s.page, "Saving")
     s.page.wait_for_timeout(1_500)
@@ -589,6 +607,22 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
     reloads_once(s.page, reloads)
     s.page.wait_for_selector("#needs .item")
     assert draft(s, "Labelled").count() == 0
+    without_a_server(s)
+
+
+def check_another_version_waits_for_no_list_that_is_only_looked_at(site: Callable[..., Site]) -> None:
+    """Its server can take long over them, and the next page asks again."""
+    s = site(shop, page_world)
+    page, held = s.beside(SHOP, at="#/memories"), []
+    page.route("**/api/memories", held.append)
+    page.route("**/api/memory-tidy", held.append)
+    come_back(page)
+    until(lambda: page.wait_for_timeout(50) or len(held) == 2, 5)
+    reloads = loads(page)
+    with another_version(s, page):
+        pass
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    page.unroute_all(behavior="ignoreErrors")
     without_a_server(s)
 
 
@@ -618,10 +652,9 @@ def check_a_tab_that_waits_to_reload_stays_while_no_server_runs(site: Callable[.
 
 def check_another_version_waits_for_a_draft_in_its_undo_time(site: Callable[..., Site]) -> None:
     s = reviewing(site)
-    s.kill()
-    s.start("99.0.0")
     reloads = loads(s.page)
-    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    with another_version(s, s.page):
+        draft(s, "Labelled").get_by_role("button", name="Approve").click()
     come_back(s.page)
     bar(s.page, UPDATED).wait_for(timeout=2_000)
     s.page.wait_for_timeout(2_000)
@@ -638,10 +671,9 @@ def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site])
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not s.ended(12), "a reload stopped the server"
     second = s.open(s.new_link())
-    s.page.close()
+    close_tab(s.page)
     assert not s.ended(12), "closing one of two tabs stopped the server"
-    second.close()
-    assert s.ended(15) and s.process.returncode == 0
+    ends_with(s, second)
 
 
 def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
@@ -650,7 +682,8 @@ def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
     s.page.reload()
     s.page.wait_for_selector("#needs .item")
     given: list[str] = []
-    s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
+    s.context.on("response", lambda answer: given.append(answer.url)
+                 if "/api/" in answer.url and answer.status == 200 and answer.frame.page != s.page else None)
     second = s.open()
     second.wait_for_timeout(500)
     assert squeeze(second.locator("body").inner_text()) == LOGGED_OUT
@@ -701,7 +734,9 @@ def check_a_work_session_clears_the_personal_tab_in_every_view(site: Callable[..
 def check_a_tab_that_is_shown_again_asks_at_once(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/search")
-    with page.expect_request("**/api/ping", timeout=1_000):
+    with page.expect_response("**/api/changes"):
+        pass
+    with page.expect_request("**/api/changes", timeout=500):
         come_back(page)
     bound_by(s, "acme", SHOP)
     come_back(page)
@@ -737,8 +772,7 @@ def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Call
 def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
     s = site(normal)
     s.open()
-    s.page.close()
-    assert s.ended(15) and s.process.returncode == 0
+    ends_with(s, s.page)
 
 
 def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
@@ -1116,14 +1150,14 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
 
     page.route(ASKED_HOME, without_rail)
     with page.expect_response(ASKED_HOME):
-        come_back(page)
+        poll(page)
     page.locator(".memory").first.wait_for()
     assert inner_texts(rail.locator(".places .name")) == NAV
     assert rail.locator(".places .count").count() == rail.locator(".projects, .machines").count() == 0
     page.unroute(ASKED_HOME)
     page.route(ASKED_HOME, lambda route: route.fulfill(status=500, json={"error": "disk full"}))
     with page.expect_response(ASKED_HOME):
-        come_back(page)
+        poll(page)
     page.locator(".memory").first.wait_for()
     assert inner_texts(rail.locator(".places .name")) == NAV
     page.unroute(ASKED_HOME)
@@ -1349,7 +1383,7 @@ def check_the_nearest_ridge_mark_wins_the_hover(site: Callable[..., Site]) -> No
 
 ROW = {"thread": "thread-shop", "title": "Order form and prices", "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"},
        "machine": "This Mac", "state": "working", "since": "2026-03-10T09:12:00+01:00", "waiting_known": True, "tokens": 324_000,
-       "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
+       "compactions": 0, "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
        "reserve": 100_000, "frees": 210_000, "turns_left": None, "ridge": None}
 
 
@@ -1402,17 +1436,20 @@ def check_a_slow_rail_answer_doesnt_undo_a_newer_home(site: Callable[..., Site])
     older = json.loads(json.dumps(given))
 
     def hold(route: Route) -> None:
+        if given["counts"]["waiting"] == 5:
+            return route.fallback()
         got = route.fetch()
         held.append((route, got, {**got.json(), "rail": older}))
     page.route(POLLED, hold)
     poll(page)
-    soon(page, lambda: len(held) == 1)
+    soon(page, lambda: bool(held))
     given["counts"]["waiting"] = 5
     with page.expect_response(re.compile(r"/api/home$")):
         come_back(page)
     soon(page, lambda: page.title() == "(5) Erudition")
     for route, got, document in held:
-        route.fulfill(response=got, json=document)  # type: ignore[arg-type]
+        with maybe_given_up():
+            route.fulfill(response=got, json=document)  # type: ignore[arg-type]
     page.wait_for_timeout(300)
     assert page.title() == "(5) Erudition", page.title()
 
@@ -1920,3 +1957,1011 @@ def check_a_capture_from_the_sheet_at_400_px(site: Callable[..., Site], shots: P
         page.locator("#rail").wait_for()
         assert field.input_value() == "Ask about the seeds" and page.evaluate("document.activeElement.id") == "capture-text"
         s.close()
+
+
+# --- a page that is left open shows what changes (v21/25) -------------------------
+
+
+def sowing(site: Site, name: str = "Sow the winter seeds") -> page_world.Transcript:
+    """An agent starts in a thread of its own."""
+    log = page_world.Transcript(SOWING, site.vault.parent / "code" / "Garden")
+    log.prompt(name)
+    threadpage.bind(site.vault, "thread-sowing", str(log.save(site.vault.parent / "home" / ".claude")))
+    return log
+
+
+def settled(page: Page) -> None:
+    """The view has all of its documents, and none was asked for in the last 2 s."""
+    page.wait_for_selector("#app[aria-busy=false]")
+    page.wait_for_timeout(WITHIN + 500)
+
+
+def check_an_open_home_shows_a_new_thread_then_a_log_line(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    settled(s.page)
+    sowing(s)
+    s.page.locator("#working").get_by_role("link", name="Sow the winter seeds").first.wait_for(timeout=WITHIN)
+    settled(s.page)
+    log_line(s, "Greased the tins")
+    s.page.locator("#today li", has_text="Greased the tins").wait_for(timeout=WITHIN)
+
+
+def check_an_open_project_shows_an_objective_ticked_in_the_file(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    go(s.page, f"#/project/{BAKERY}")
+    box = s.page.get_by_role("checkbox", name="Holiday menu page")
+    box.wait_for()
+    assert not box.is_checked()
+    settled(s.page)
+    write_objectives(s.vault, "- [ ] Holiday menu page", "- [x] Holiday menu page ✅ 2026-03-10")
+    s.page.locator(".objective input:checked").and_(box).wait_for(timeout=WITHIN)
+
+
+def check_an_open_thread_shows_a_server_switched_off_in_a_terminal(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    settled(page)
+    path = s.vault.parent / "home/.claude/settings.json"
+    path.write_text(json.dumps({**settings_json(s), "permissions": {"deny": ["mcp__weather"]}}), encoding="utf-8")
+    page.locator("#fills [role=switch][aria-checked=false]").and_(switch(page, "weather")).wait_for(timeout=WITHIN)
+
+
+def check_an_open_tab_shows_a_question_asked_in_a_transcript(site: Callable[..., Site]) -> None:
+    """Both the thread's own page and Home, which stand open one after the
+    other. The stand-in for T3 Code knows of the question when the transcript
+    does; how long the real one takes isn't known from this."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    s.page.close()
+    for at, shown in (("#/thread", page.locator("#app").get_by_text("aiting on your answer").first),
+                      ("#/", page.locator("#needs, #working").get_by_text("Which oven do we heat?").first)):
+        go(page, at)
+        settled(page)
+        assert not shown.is_visible()
+        log = asks_which_oven(s)
+        shown.wait_for(timeout=WITHIN)
+        for name in ("t3-pending", "t3-questions"):
+            (s.vault.parent / "bin" / name).unlink()
+        answers_it(s, log)
+        shown.wait_for(state="hidden", timeout=2 * WITHIN)
+
+
+def asks_which_oven(s: Site) -> page_world.Transcript:
+    log = talk(s.vault)
+    given = {"questions": [{"question": "Which oven do we heat?", "options": [{"label": "The left one"}, {"label": "The right one"}]}]}
+    log.add("assistant", message={"model": page_world.MODEL, "content": [{"type": "tool_use", "id": "toolu_ask", "name": "AskUserQuestion", "input": given}],
+                                  "usage": {"input_tokens": 88_600}})
+    (s.vault.parent / "bin/t3-pending").write_text("1", encoding="utf-8")
+    (s.vault.parent / "bin/t3-questions").write_text("toolu_ask", encoding="utf-8")
+    save(s.vault, log)
+    return log
+
+
+def answers_it(s: Site, log: page_world.Transcript) -> None:
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_ask", "content": "The left one"}]})
+    save(s.vault, log)
+
+
+def check_what_a_person_holds_survives_ten_seconds_of_changes(site: Callable[..., Site]) -> None:
+    """A selection, a half-typed text and an opened list on a project's page,
+    while a line is added to its Log each second. The page moves once each is
+    let go."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    first_version, activity = page.locator(".roadmap details", has_text="Order form"), page.locator("section.activity")
+    first_version.locator("summary").click()
+    ticket = first_version.get_by_text("mail").first
+    ticket.wait_for()
+    settled(page)
+
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('.project .fact p'))")
+    chosen = page.evaluate("String(getSelection())")
+    all_the_while(page, 10, lambda n: log_line(s, f"Tray {n}"))
+    assert chosen and page.evaluate("String(getSelection())") == chosen
+    assert activity.get_by_text("Tray").count() == 0, "it moved under the selection"
+    page.evaluate("getSelection().removeAllRanges()")
+    activity.get_by_text("Tray 9").wait_for(timeout=WITHIN)
+
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a th")
+    all_the_while(page, 10, lambda n: log_line(s, f"Mould {n}"))
+    field = page.get_by_label("New objective")
+    assert field.input_value() == "Half a th" and activity.get_by_text("Mould").count() == 0
+    page.keyboard.type("ought")
+    assert field.input_value() == "Half a thought"
+    page.get_by_role("button", name="Cancel").focus()
+    activity.get_by_text("Mould 9").wait_for(timeout=WITHIN)
+    assert field.input_value() == "Half a thought" and ticket.is_visible(), "the opened list closed"
+
+
+def chosen(page: Page) -> str:
+    return page.evaluate("String(getSelection())")
+
+
+def check_a_selection_dragged_while_news_comes_is_kept(site: Callable[..., Site]) -> None:
+    """What waited for the end of the press waits on for what the press
+    leaves behind: the news of the page itself, and the answer to something
+    the person did before. It is drawn once the selection is let go."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    activity = page.locator("section.activity")
+    answers_late = "import('/state.js').then(state => state.draw())"
+    for what in ("news before the drag", "news within the drag", "an answer before the drag", "an answer after the drag"):
+        settled(page)
+        line = f"Told by {what}"
+        box = page.locator(".project .fact p").first.bounding_box()
+        assert box
+        page.mouse.move(box["x"] + 2, box["y"] + 8)
+        page.mouse.down()
+        if what == "news within the drag":
+            page.mouse.move(box["x"] + 60, box["y"] + 8)
+        if what != "an answer after the drag":
+            log_line(s, line)
+            page.wait_for_timeout(WITHIN)
+        if what == "an answer before the drag":
+            page.evaluate(answers_late)
+        page.mouse.move(box["x"] + 160, box["y"] + 8, steps=5)
+        held = chosen(page)
+        page.mouse.up()
+        if what == "an answer after the drag":
+            log_line(s, line)
+            page.wait_for_timeout(WITHIN)
+            page.evaluate(answers_late)
+        page.wait_for_timeout(300)
+        assert held and chosen(page) == held, f"{what}: {held!r} became {chosen(page)!r}"
+        assert activity.get_by_text(line).count() == 0, f"{what}: it moved under the selection"
+        page.evaluate("getSelection().removeAllRanges()")
+        activity.get_by_text(line).wait_for(timeout=WITHIN)
+
+
+def check_a_control_with_the_focus_holds_nothing_back(site: Callable[..., Site]) -> None:
+    """Only a field a person types text in does. Each kind of control the
+    page uses, as a click leaves it: a radio button and a switch of Settings, a
+    drop-down that is closed again, and an objective's box."""
+    s = site(shop, page_world)
+    page = s.page
+    lines = page.locator("#rail .places a", has_text="Log").locator(".count")
+    counted = lambda: int(lines.inner_text().split()[0])  # noqa: E731
+    for at, kind, control in (("#/settings/appearance", "radio", page.locator("#app label:has(input[type=radio])").first),
+                              ("#/settings/home", "checkbox", page.get_by_role("switch").first),
+                              ("#/settings/appearance", "select-one", page.get_by_role("combobox", name="Theme")),
+                              (f"#/project/{BAKERY}", "checkbox", page.get_by_role("checkbox", name="Holiday menu page"))):
+        go(page, at)
+        control.wait_for()
+        settled(page)
+        control.click()
+        if kind == "select-one":
+            control.click()
+        page.wait_for_timeout(1_200)
+        had = page.evaluate("[document.activeElement.type, document.activeElement.dataset.k]")
+        assert had[0] == kind, had
+        before = counted()
+        log_line(s, f"Tray beside a {kind}")
+        soon(page, lambda now=before: counted() == now + 1)
+        assert page.evaluate("[document.activeElement.type, document.activeElement.dataset.k]") == had
+
+
+def listen_in(page: Page) -> None:
+    """What a screen reader would read out by itself from now on: `focused`
+    counts each time an element gets the focus, `spoken` holds each message
+    that is put in a live region of the page or comes with one."""
+    page.evaluate("""() => { window.spoken = []; window.focused = 0; const live = '[role=status], [role=alert], [aria-live]';
+        addEventListener('focusin', () => { focused++; }, true);
+        new MutationObserver(all => { for (const {addedNodes} of all) for (const node of addedNodes) {
+            const el = node.nodeType === 1 ? node : node.parentElement;
+            for (const region of [el?.closest(live), ...(el?.querySelectorAll(live) ?? [])]) if (region?.textContent.trim()) spoken.push(region.textContent.trim());
+        } }).observe(document.body, {childList: true, subtree: true, characterData: true}); }""")
+
+
+def stands_on(site: Callable[..., Site], at: str, stops: Callable[[Locator], dict[str, Locator]]) -> tuple[Page, Callable[[int], None]]:
+    """The focus stands on each of the `stops` in the view `at` for three
+    changes of the vault and of the thread beside: it is never set again and
+    nothing is said. What a screen reader really says isn't known from this."""
+    s = site(shop, page_world)
+    page, log, more = s.beside(SHOP), talk(s.vault), iter(range(1, 1_000))
+    s.page.close()
+
+    def change(_: int) -> None:
+        n = next(more)
+        log_line(s, f"Tray {n}")
+        log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 89_000 + 100 * n)
+        save(s.vault, log)
+
+    go(page, at)
+    settled(page)
+    for what, stop in stops(page.locator("#app")).items():
+        stop.focus()
+        had = focused(page)
+        listen_in(page)
+        all_the_while(page, 4, change)
+        assert page.evaluate("[focused, spoken]") == [0, []] and focused(page) == had, (at, what, page.evaluate("[focused, spoken]"), focused(page))
+    return page, change
+
+
+def check_nothing_is_read_out_twice_on_home(site: Callable[..., Site]) -> None:
+    stands_on(site, "#/", lambda app: {
+        "a link": app.get_by_role("link", name="Whole log"), "a button": app.get_by_role("button", name="Compact", exact=True),
+        "the end of the ridge": app.locator(".ridge .at").last, "a draft's button": app.get_by_role("button", name="Approve").first})
+
+
+def check_nothing_is_read_out_twice_on_a_thread(site: Callable[..., Site]) -> None:
+    stands_on(site, "#/thread", lambda app: {
+        "the title": app.locator("h1"), "a part that opens": app.locator("#fills .twisty").first,
+        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a button": app.get_by_role("button", name="How it got here")})
+
+
+def check_nothing_is_read_out_twice_on_a_project(site: Callable[..., Site]) -> None:
+    """Nor is a message that stays, such as that a tick wasn't saved."""
+    page, change = stands_on(site, f"#/project/{BAKERY}", lambda app: {
+        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a note of the graph": app.locator(".graph .node-link[tabindex='0']")})
+    page.route("**/api/objectives", lambda route: route.fulfill(json={"state": "changed", "warnings": []})
+               if "request" in (route.request.post_data or "") else route.continue_())
+    page.get_by_role("checkbox", name="Holiday menu page").click()
+    page.get_by_text("This changed meanwhile, so it wasn't saved.").wait_for()
+    settled(page)
+    listen_in(page)
+    all_the_while(page, 4, change)
+    assert page.evaluate("[focused, spoken]") == [0, []], page.evaluate("[focused, spoken]")
+    assert page.get_by_text("This changed meanwhile, so it wasn't saved.").is_visible()
+
+
+def check_a_number_left_with_the_back_button_is_saved_and_the_view_before_it_shows(site: Callable[..., Site]) -> None:
+    """The field goes in the middle of the redraw that shows the other view,
+    says then that it changed, and saving it asks for a redraw of its own."""
+    s = site(normal)
+    page = s.page
+    go(page, "#/settings/home")
+    page.get_by_label("Idle threads").press("ControlOrMeta+a")
+    page.keyboard.type("5")
+    page.go_back()
+    page.locator("#needs").wait_for(timeout=2_000)
+    settled(page)
+    assert page.locator("#needs").count() == 1 and page.get_by_label("Idle threads").count() == 0
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["idle_hours"] == 5)
+
+
+def check_a_control_that_keeps_the_focus_acts_on_what_it_shows(site: Callable[..., Site]) -> None:
+    """The page was drawn around it: its press is for the note, the thread
+    and the lines as they are now."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    box = page.get_by_role("checkbox", name="Photos of the cakes")
+    settled(page)
+    box.focus()
+    page.evaluate("window.pressed = document.activeElement")
+    write_objectives(s.vault, "- [ ] Photos of the cakes", "- [ ] Photos of the cakes ^cakes")
+    log_line(s, "Greased the tins")
+    page.locator("section.activity").get_by_text("Greased the tins").wait_for(timeout=WITHIN)
+    assert page.evaluate("pressed === document.activeElement"), "the box didn't stay"
+    page.keyboard.press("Space")
+    toast(page, "Ticked.")
+    assert re.search(r"^- \[x\] Photos of the cakes .*\^cakes$", (s.vault / BAKERY).read_text(encoding="utf-8"), re.MULTILINE)
+
+
+def check_a_control_that_had_the_focus_acts_for_the_thread_it_shows(site: Callable[..., Site]) -> None:
+    """The browser's Back leads to another thread, whose page has the same
+    button: the press asks for that thread, not for the one that was left."""
+    s = site(shop, page_world)
+    page = s.page
+    for thread in (SHOP, GARDEN):
+        go(page, f"#/thread/{thread}")
+        page.get_by_role("button", name="How it got here").wait_for()
+        settled(page)
+    page.get_by_role("button", name="How it got here").focus()
+    page.evaluate("window.pressed = document.activeElement")
+    page.go_back()
+    title(page, "Order form and prices")
+    settled(page)
+    assert page.evaluate("pressed.isConnected") is False, "the other thread's button stayed"
+    asked = []
+    page.on("request", lambda request: asked.append((request.url.rsplit("/", 1)[1], request.post_data_json)) if request.url.endswith("/api/load-tree") else None)
+    page.get_by_role("button", name="How it got here").focus()
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="What fills it").wait_for()
+    soon(page, lambda: bool(asked))
+    assert {body["thread"] for _, body in asked} == {SHOP}, asked
+
+
+def check_a_space_bar_let_go_beside_option_holds_nothing_back(site: Callable[..., Site]) -> None:
+    """On a Mac the release of the space bar then types another character."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    page.get_by_role("link", name="Whole log").focus()
+    page.keyboard.down("Space")
+    page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keyup', {key: '\\u00a0', code: 'Space', altKey: true, bubbles: true}))")
+    log_line(s, "Greased the tins")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    page.keyboard.up("Space")
+
+
+def takes(page: Page, path: str, ms: int) -> None:
+    """Every answer to `path` comes `ms` later than the server gives it."""
+    def late(route: Route) -> None:
+        with contextlib.suppress(PlaywrightError):
+            got = route.fetch()
+            page.wait_for_timeout(ms)
+            route.fulfill(response=got)
+
+    page.route(f"**{path}", late)
+
+
+def check_a_project_whose_reads_take_long_together_appears(site: Callable[..., Site]) -> None:
+    """Each of the two answers well within the limit, both together after it."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    for path in ("/api/project", "/api/objectives"):
+        takes(page, path, 3_200)
+    page.evaluate("at => { location.hash = at; }", f"#/project/{BAKERY}")
+    page.get_by_role("checkbox", name="Holiday menu page").wait_for(timeout=9_000)
+    page.wait_for_timeout(12_000)
+    assert page.get_by_role("checkbox", name="Holiday menu page").is_visible()
+    assert page.get_by_text("Not up to date").count() == 0
+
+
+def check_threads_that_take_long_appear_when_they_are_there(site: Callable[..., Site]) -> None:
+    """The first answer counts although a second question was asked meanwhile,
+    and that one's end without an answer is no news."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    takes(page, "/api/active", 7_000)
+    page.reload()
+    began = time.monotonic()
+    page.locator("#working .feature h3").wait_for(timeout=9_500)
+    print(f"  threads that take 7 s show after {time.monotonic() - began:.1f} s")
+    for _ in range(6):
+        page.wait_for_timeout(2_000)
+        assert page.get_by_text("Not up to date").count() == 0
+
+
+def replaced(words: str) -> Callable[[str, str], str]:
+    return lambda text, new: text.replace(words, new)
+
+
+def comes_back_to(page: Page, at: str) -> None:
+    """By way of another view, which is seen in between."""
+    page.evaluate("location.hash = '#/memories'")
+    title(page, "What agents remember")
+    page.evaluate("at => { location.hash = at; }", at)
+
+
+def an_answer_counts_unless_a_newer_one_came(site: Callable[..., Site], at: str, path: str, place: str, says: Callable[[str, str], str]) -> None:
+    """Two questions for the document of the view at `at` are under way, as
+    when a person leaves it and comes back. One that nobody answers takes
+    nothing from the other, whichever ends first. `says` puts new words into
+    an answer, which stand in `place` then."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    log_line(s, "Greased the tins")
+    settled(page)
+    page.route(re.compile(path), held.append)
+
+    def asks() -> Route:
+        before = len(held)
+        comes_back_to(page, at)
+        soon(page, lambda: len(held) > before)
+        return held[-1]
+
+    def answered(route: Route, new: str) -> None:
+        got = route.fetch()
+        route.fulfill(response=got, json=json.loads(says(got.text(), new)))
+
+    def shows(new: str) -> bool:
+        page.wait_for_timeout(300)
+        return page.locator(place, has_text=new).count() > 0 and page.get_by_text(re.compile("Not up to date|couldn't be")).count() == 0
+
+    first, second = asks(), asks()
+    second.abort()
+    page.wait_for_timeout(200)
+    answered(first, "Came after nothing")
+    assert shows("Came after nothing"), "the answer was dropped for a question nobody answered"
+    first, second = asks(), asks()
+    answered(first, "Came before nothing")
+    assert shows("Came before nothing")
+    second.abort()
+    assert shows("Came before nothing"), "the question nobody answered was news"
+    first, second = asks(), asks()
+    answered(second, "Newest")
+    assert shows("Newest")
+    answered(first, "Too late")
+    assert shows("Newest"), "an older answer took the place of a newer one"
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_homes_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/", r"/api/home$", "#today", replaced("Greased the tins"))
+
+
+def check_the_threads_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/", r"/api/active$", "#working", replaced("Order form and prices"))
+
+
+def check_the_sidebars_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/log", r"/api/home$", "main", replaced("Greased the tins"))
+
+
+def check_a_projects_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/project/{BAKERY}", r"/api/project$", ".activity", replaced("Greased the tins"))
+
+
+def check_a_threads_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/thread/{SHOP}", r"/api/thread$", "h1", replaced("Order form and prices"))
+
+
+def check_a_threads_settings_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/thread/{SHOP}", r"/api/context-settings\?", "#fills",
+                                             lambda text, new: json.dumps({**json.loads(text), "refused": new}))
+
+
+def a_failure_is_asked_about_again(site: Callable[..., Site], at: str, path: str) -> None:
+    """The newest of two questions was refused, and the older one is answered
+    after that. Its answer is dropped, and the page doesn't take it for the
+    end of the failure: it loads the document again."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    comes_back_to(page, at)
+    settled(page)
+    page.route(re.compile(path), lambda route: held.append(route) if len(held) < 2 else route.fallback())
+    for n in (1, 2):
+        comes_back_to(page, at)
+        soon(page, lambda n=n: len(held) == n)
+    before = held[0].fetch()
+    held[1].fulfill(status=500, json={"error": "The disk is busy"})
+    said = page.get_by_text(re.compile("The disk is busy")).first
+    said.wait_for()
+    held[0].fulfill(response=before)
+    said.wait_for(state="hidden", timeout=3 * WITHIN)
+    expected_trouble(s, "500")
+
+
+def check_home_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, "#/", r"/api/home$")
+
+
+def check_the_threads_that_failed_are_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, "#/", r"/api/active$")
+
+
+def check_a_project_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, f"#/project/{BAKERY}", r"/api/project$")
+
+
+def check_a_thread_that_failed_is_asked_for_again(site: Callable[..., Site]) -> None:
+    a_failure_is_asked_about_again(site, f"#/thread/{SHOP}", r"/api/thread$")
+
+
+def a_change_is_loaded_after_all(site: Callable[..., Site], at: str, path: str, place: str) -> None:
+    """The page itself asked for what changed. A visit asked later is
+    refused, without a tag, and then the first answer comes: it is dropped,
+    and the change counts as not loaded."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    comes_back_to(page, at)
+    settled(page)
+    page.route(re.compile(path), lambda route: held.append(route) if len(held) < 2 else route.fallback())
+    log_line(s, "Greased the tins")
+    soon(page, lambda: len(held) == 1)
+    comes_back_to(page, at)
+    soon(page, lambda: len(held) == 2)
+    before = held[0].fetch()
+    held[1].fulfill(status=500, json={"error": "The disk is busy"})
+    page.get_by_text(re.compile("The disk is busy")).first.wait_for()
+    held[0].fulfill(response=before)
+    page.locator(place, has_text="Greased the tins").first.wait_for(timeout=3 * WITHIN)
+    assert page.get_by_text("Not up to date").count() == 0
+    expected_trouble(s, "500")
+
+
+def check_a_change_on_home_is_loaded_after_all(site: Callable[..., Site]) -> None:
+    a_change_is_loaded_after_all(site, "#/", r"/api/home(\?poll=1)?$", "#today")
+
+
+def check_a_change_of_a_project_is_loaded_after_all(site: Callable[..., Site]) -> None:
+    a_change_is_loaded_after_all(site, f"#/project/{BAKERY}", r"/api/project$", ".activity")
+
+
+def a_late_visit_is_no_news(site: Callable[..., Site], refusal: dict | None) -> None:
+    """Home was gone back to, and its answer comes after that of a poll which
+    was asked later: once the visit has been under way for its 5 s."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    settled(page)
+    page.route(re.compile(r"/api/home$"), held.append)
+    comes_back_to(page, "#/")
+    soon(page, lambda: bool(held))
+    answer = refusal or {"response": held[0].fetch()}
+    log_line(s, "Greased the tins")
+    line = page.locator("#today li", has_text="Greased the tins")
+    line.wait_for(timeout=20_000)
+    held[0].fulfill(**answer)  # type: ignore[arg-type]
+    for _ in range(10):
+        page.wait_for_timeout(100)
+        assert line.is_visible() and page.get_by_text("The disk is busy").count() == 0
+    expected_trouble(s, "500")
+
+
+def check_threads_that_nobody_answers_about_are_said_and_come(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    page.route("**/api/active", lambda route: route.abort())
+    page.reload()
+    said = page.locator("#working").get_by_text(re.compile("^Threads couldn't be read: "))
+    said.wait_for()
+    page.unroute("**/api/active")
+    page.locator("#working .feature h3").wait_for(timeout=20_000)
+    assert said.count() == 0
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_late_visit_takes_nothing_from_a_newer_poll(site: Callable[..., Site]) -> None:
+    a_late_visit_is_no_news(site, None)
+
+
+def check_a_late_visit_that_failed_says_nothing_after_a_newer_poll(site: Callable[..., Site]) -> None:
+    a_late_visit_is_no_news(site, {"status": 500, "json": {"error": "The disk is busy"}})
+
+
+def check_a_first_visit_that_was_overtaken_draws_home(site: Callable[..., Site]) -> None:
+    """Home is opened, left for the Log and opened again. The Log's answer is
+    newer than the first one to Home, which comes last: Home draws from the
+    Log's and doesn't wait for the third."""
+    page, held = site(shop, page_world).beside(SHOP, at="#/log"), list[Route]()
+    settled(page)
+    page.route(re.compile(r"/api/home$"), held.append)
+    for n, at in enumerate(("#/", "#/log", "#/")):
+        page.evaluate("at => { location.hash = at; }", at)
+        soon(page, lambda n=n: len(held) == n + 1)
+    held[1].fulfill(response=held[1].fetch())
+    held[0].fulfill(response=held[0].fetch())
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert page.locator("#today .skeleton").count() == 0 and page.locator("#today li").count() > 0
+    held[2].fulfill(response=held[2].fetch())
+
+
+def check_a_note_that_is_gone_stays_gone_for_the_newest_question(site: Callable[..., Site]) -> None:
+    """The only question under way is answered with what stood in the note
+    before the server said that there is none any more."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", held.append)
+    comes_back_to(page, f"#/project/{BAKERY}")
+    soon(page, lambda: len(held) == 1)
+    before = held[0].fetch()
+    (s.vault / BAKERY).unlink()
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    page.evaluate("""() => { new MutationObserver(() => { window.cameBack ||= !document.body.innerText.includes("Nothing is at this address"); })
+        .observe(document.getElementById("app"), {childList: true, subtree: true}); }""")
+    held[0].fulfill(response=before)
+    page.wait_for_timeout(1_500)
+    assert gone.is_visible() and not page.evaluate("window.cameBack ?? false")
+    expected_trouble(s, "404")
+
+
+def check_a_note_that_is_gone_stays_gone(site: Callable[..., Site]) -> None:
+    """Two questions about it were under way when the server said so: one
+    ends without an answer, the other brings what stood in it before."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", held.append)
+    for n in (1, 2):
+        comes_back_to(page, f"#/project/{BAKERY}")
+        soon(page, lambda n=n: len(held) == n)
+    before = held[0].fetch()
+    (s.vault / BAKERY).unlink()
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    for ends in (held[1].abort, lambda: held[0].fulfill(response=before)):
+        ends()
+        page.wait_for_timeout(300)
+        assert gone.is_visible()
+    expected_trouble(s, "ERR_FAILED", "404")
+
+
+def a_note_comes_back_as_it_was(site: Callable[..., Site], is_late: bool) -> None:
+    """A change of it was being loaded when it was deleted, and the load is
+    answered before (its own 404) or after (`is_late`, what stood in it) the
+    page was told that it is gone. Put back with that change it shows again."""
+    s = site(shop, page_world)
+    page, held, note = s.page, list[Route](), s.vault / BAKERY
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", lambda route: route.fallback() if held else held.append(route))
+    text = note.read_text(encoding="utf-8").replace("Prices come next.", "Prices are in.")
+    note.write_text(text, encoding="utf-8", newline="\n")
+    soon(page, lambda: len(held) == 1)
+    before = held[0].fetch() if is_late else None
+    note.unlink()
+    if before is None:
+        held[0].fallback()
+    else:
+        comes_back_to(page, f"#/project/{BAKERY}")
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    if before is not None:
+        held[0].fulfill(response=before)
+    page.wait_for_timeout(WITHIN)
+    assert gone.is_visible()
+    note.write_text(text, encoding="utf-8", newline="\n")
+    page.get_by_text("Prices are in.").first.wait_for(timeout=3 * WITHIN)
+    assert gone.count() == 0
+    expected_trouble(s, "404")
+
+
+def check_a_note_that_is_gone_comes_back_as_it_was(site: Callable[..., Site]) -> None:
+    a_note_comes_back_as_it_was(site, is_late=False)
+
+
+def check_a_note_that_is_gone_comes_back_after_a_late_answer(site: Callable[..., Site]) -> None:
+    a_note_comes_back_as_it_was(site, is_late=True)
+
+
+def check_after_a_slow_answer_the_next_gets_the_time_it_needs(site: Callable[..., Site]) -> None:
+    """A page that was opened waited 7 s for its threads, and nothing was
+    given up meanwhile. What changes then isn't given up after the
+    usual 5 s."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    takes(page, "/api/active", 7_000)
+    page.route("**/api/changes", lambda route: route.fulfill(json={"tags": route.request.post_data_json["have"]}))
+    page.reload()
+    page.locator("#working .feature h3").wait_for(timeout=9_500)
+    page.unroute("**/api/changes")
+    settled(page)
+    given_up: list[str] = []
+    page.on("requestfailed", lambda request: given_up.append(request.url))
+    sowing(s)
+    page.locator("#working").get_by_role("link", name="Sow the winter seeds").first.wait_for(timeout=2 * 10_500)
+    assert given_up == []
+
+
+def check_an_unchanged_bar_is_left_alone(site: Callable[..., Site]) -> None:
+    """Each answer says that the server is there. The bar for when it isn't
+    is touched only when that changes."""
+    s = site(normal)
+    settled(s.page)
+    s.page.evaluate("""() => { window.touched = 0; new MutationObserver(all => { touched += all.length; })
+        .observe(document.getElementById('gone'), {attributes: true, childList: true, characterData: true, subtree: true}); }""")
+    asked = requests_of(s.page)
+    s.page.wait_for_timeout(3_000)
+    assert len(asked) > 3 and s.page.evaluate("touched") == 0, s.page.evaluate("touched")
+
+
+def check_a_dropped_down_list_stays_while_things_change(site: Callable[..., Site]) -> None:
+    """The page's one drop-down, in Settings, which draws again with Home's
+    answer. Its element has to stay while the list is down: the browser
+    closes the list of one that is replaced. Closed, it holds nothing back,
+    also with the focus still on it."""
+    s = site(shop, page_world)
+    go(s.page, "#/settings/appearance")
+    theme = s.page.get_by_role("combobox", name="Theme")
+    lines = s.page.locator("#rail .places a", has_text="Log").locator(".count")
+    settled(s.page)
+    before = int(lines.inner_text().split()[0])
+    theme.click()
+    theme.evaluate("el => { window.dropped = el; }")
+    all_the_while(s.page, 5, lambda n: log_line(s, f"Tray {n}"))
+    assert s.page.evaluate("dropped.isConnected && dropped.matches(':open')"), "the list was closed"
+    assert lines.inner_text().split()[0] == str(before)
+    theme.click()
+    soon(s.page, lambda: lines.inner_text().split()[0] == str(before + 5))
+    assert s.page.evaluate("document.activeElement.dataset.k") == "theme"
+    log_line(s, "Tray 5")
+    lines.get_by_text(str(before + 6)).wait_for(timeout=2 * WITHIN)
+
+
+def check_a_hidden_tab_asks_nothing_but_its_ping(site: Callable[..., Site]) -> None:
+    """For a minute of the page's clock with changes in the vault. Shown, it
+    has them at once."""
+    s = site(shop, page_world)
+    settled(s.page)
+    set_seen(s.page, False)
+    s.page.wait_for_timeout(500)
+    asked = requests_of(s.page)
+    for n in range(12):
+        log_line(s, f"Tray {n}")
+        s.page.clock.run_for(5_000)
+        s.page.wait_for_timeout(60)
+    assert {path for _, path in asked} == {"/api/ping", "/api/hello"}, asked
+    assert s.page.locator("#today li", has_text="Tray 11").count() == 0
+    set_seen(s.page, True)
+    s.page.locator("#today li", has_text="Tray 11").wait_for(timeout=WITHIN)
+
+
+def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> None:
+    """Home, a thread, a project and a thread bound to nobody, side by side
+    for 20 s. The look at the theme every 5 s is `settings.js`'s own and stays."""
+    s = site(shop, page_world)
+    tabs = {"home": s.page, "thread": s.beside(SHOP), "project": s.beside(SHOP, at=f"#/project/{BAKERY}"),
+            "nobody's": s.open(s.new_link())}
+    go(tabs["nobody's"], "#/thread/thread-of-nobody")
+    for tab in tabs.values():
+        settled(tab)
+    asked = {name: requests_of(tab) for name, tab in tabs.items()}
+    s.page.wait_for_timeout(20_000)
+    for name, sent in asked.items():
+        paths = [path for _, path in sent]
+        others = [path for path in paths if path not in {*QUESTIONS, "/api/look"}]
+        assert not others, f"{name} asked for {others}"
+        assert 14 <= paths.count("/api/changes") <= 21, f"{name} asked {paths.count('/api/changes')} times in 20 s"
+
+
+def check_what_changes_ten_times_a_second_is_loaded_every_two(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    settled(s.page)
+    asked = requests_of(s.page)
+    for n in range(100):
+        log_line(s, f"Tray {n}")
+        s.page.wait_for_timeout(100)
+    s.page.locator("#today li", has_text="Tray 99").wait_for(timeout=2 * WITHIN)
+    for topic in ("/api/home", "/api/active"):
+        at = [when for when, path in asked if path.startswith(topic)]
+        assert all(later - earlier > 1.95 for earlier, later in zip(at, at[1:], strict=False)), (topic, [round(when - at[0], 2) for when in at])
+    homes = [path for _, path in asked if path.startswith("/api/home")]
+    assert 4 <= len(homes) <= 8 and set(homes) == {"/api/home?poll=1"}, homes
+
+
+def check_an_answer_older_than_the_document_loads_nothing(site: Callable[..., Site]) -> None:
+    """A question and a load cross: the answer says that Home changed, and
+    Home was loaded with the change before it came, long enough ago that it
+    could be loaded again."""
+    s = site(shop, page_world)
+    page, held = s.page, []
+    settled(page)
+    page.route("**/api/changes", held.append, times=1)
+    soon(page, lambda: len(held) == 1)
+    page.wait_for_timeout(WITHIN)
+    log_line(s, "Greased the trays")
+    got = held[0].fetch()
+    assert got.json()["tags"]["home"] != held[0].request.post_data_json["have"]["home"]
+    page.evaluate("import('/state.js').then(state => state.reload())")
+    page.locator("#today li", has_text="Greased the trays").wait_for()
+    page.wait_for_timeout(2_500)
+    asked = requests_of(page)
+    held[0].fulfill(response=got)
+    page.wait_for_timeout(3_000)
+    assert {path for _, path in asked} <= {*QUESTIONS, "/api/look"}, asked
+
+
+def check_an_answer_about_a_view_that_was_left_is_dropped(site: Callable[..., Site]) -> None:
+    """The project changed, and the person has gone on to the search meanwhile."""
+    s = site(shop, page_world)
+    page, held = s.page, []
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/changes", held.append, times=1)
+    soon(page, lambda: len(held) == 1)
+    page.wait_for_timeout(WITHIN)
+    write_objectives(s.vault, "- [ ] Holiday menu page", "- [ ] Winter menu page")
+    got = held[0].fetch()
+    assert got.json()["tags"][f"project:{BAKERY}"] != held[0].request.post_data_json["have"][f"project:{BAKERY}"]
+    go(page, "#/search")
+    asked = requests_of(page)
+    held[0].fulfill(response=got)
+    page.wait_for_timeout(1_500)
+    assert not [path for _, path in asked if path in ("/api/project", "/api/objectives")], asked
+
+
+def check_a_document_that_fails_is_asked_for_once_a_tag(site: Callable[..., Site]) -> None:
+    """The routes stand in for a server that can't build the project's
+    document: its question and its load name the same tag, made of what is
+    wrong (`ui.failed_tag`). The page says it once and leaves it at that
+    until something else is wrong, or nothing: then the document is loaded
+    although it is the one the page has."""
+    s = site(shop, page_world)
+    page, wrong = s.page, [""]
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+
+    def told(route: Route) -> None:
+        got = route.fetch()
+        said = got.json()["tags"]
+        route.fulfill(response=got, json={"tags": {topic: wrong[0] if topic.startswith("project:") and wrong[0] else tag for topic, tag in said.items()}})
+
+    page.route("**/api/changes", told)
+    page.route("**/api/project", lambda route: route.fulfill(status=500, json={"error": wrong[0]}, headers={"X-Erudition-Tag": wrong[0]}) if wrong[0] else route.continue_())
+    asked = requests_of(page)
+    loads_of = lambda: [path for _, path in asked].count("/api/project")  # noqa: E731
+    for n, what in enumerate(("The note is locked", "The disk is full"), 1):
+        wrong[0] = what
+        page.get_by_text(f"Not up to date: {what}.").wait_for(timeout=2 * WITHIN)
+        log_line(s, f"Tray {n}")
+        page.wait_for_timeout(5_000)
+        assert loads_of() == n, asked
+    wrong[0] = ""
+    page.get_by_text("Not up to date").wait_for(state="hidden", timeout=2 * WITHIN)
+    page.wait_for_timeout(3_000)
+    assert loads_of() == 3, asked
+    expected_trouble(s, "500")
+
+
+def check_a_question_that_is_refused_loads_each_document_once(site: Callable[..., Site]) -> None:
+    """The server answers the question with an error, for whatever reason, and
+    each document as ever. It is loaded once, not again and again; what
+    changes is shown once the question works again, and the next refusal is
+    another one."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    refusal = {"status": 500, "json": {"error": "The disk is full"}}
+    page.route("**/api/changes", lambda route: route.fulfill(**refusal))
+    asked = requests_of(page)
+    page.wait_for_timeout(8_000)
+    loads_of = lambda: {path: [one for _, one in asked].count(path) for path in ("/api/home?poll=1", "/api/active")}  # noqa: E731
+    assert loads_of() == {"/api/home?poll=1": 1, "/api/active": 1}, loads_of()
+    assert [path for _, path in asked].count("/api/changes") >= 6, "it stopped asking"
+    log_line(s, "Greased the tins")
+    page.unroute("**/api/changes")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(WITHIN)
+    asked.clear()
+    page.route("**/api/changes", lambda route: route.fulfill(**refusal))
+    page.wait_for_timeout(4_000)
+    assert loads_of() == {"/api/home?poll=1": 1, "/api/active": 1}, loads_of()
+    expected_trouble(s, "500")
+
+
+def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Site]) -> None:
+    """A project's address without a project. The sidebar beside it goes on
+    following the vault."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/project/")
+    settled(page)
+    asked = requests_of(page)
+    lines = page.locator("#rail .places a", has_text="Log").locator(".count")
+    before = int(lines.inner_text().split()[0])
+    page.wait_for_timeout(3_000)
+    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look"}], asked
+    log_line(s, "Greased the tins")
+    soon(page, lambda: int(lines.inner_text().split()[0]) == before + 1)
+    expected_trouble(s, "400")
+
+
+def check_a_load_that_nobody_answers_holds_nothing_up_for_long(site: Callable[..., Site]) -> None:
+    """One load hangs while the questions are answered. What changes after it
+    shows as soon as that load is given up, and the next change as ever."""
+    s = site(shop, page_world)
+    page, held = s.page, []
+    settled(page)
+    page.route(POLLED, held.append, times=1)
+    log_line(s, "Hung one")
+    soon(page, lambda: len(held) == 1)
+    log_line(s, "Hung two")
+    began = time.monotonic()
+    page.locator("#today li", has_text="Hung two").wait_for(timeout=9_000)
+    print(f"  a load hangs: the change after it shows after {time.monotonic() - began:.1f} s")
+    settled(page)
+    log_line(s, "Hung three")
+    page.locator("#today li", has_text="Hung three").wait_for(timeout=WITHIN)
+    assert not page.locator("#gone").is_visible()
+
+
+def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) -> None:
+    """Every load takes 8 s, longer than the first may take: the next is
+    given twice as long, so the page gets there."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+
+    def late(route: Route) -> None:
+        got = route.fetch()
+        page.wait_for_timeout(8_000)
+        with contextlib.suppress(PlaywrightError):
+            route.fulfill(response=got)
+
+    page.route(POLLED, late)
+    log_line(s, "Slow but sure")
+    page.locator("#today li", has_text="Slow but sure").wait_for(timeout=22_000)
+
+
+def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., Site]) -> None:
+    """Another request says at once whether the server is there, so the one
+    look of the page beside its questions is held here."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    refused: list[Route] = []
+    page.route("**/api/look", lambda route: None)
+    page.route("**/api/changes", lambda route: refused.append(route) or route.abort())
+    questions = lambda: len(refused)  # noqa: E731
+    soon(page, lambda: questions() == 2)
+    page.wait_for_timeout(500)
+    assert not page.locator("#gone").is_visible(), "one question that fails is no news"
+    bar(page, STOPPED).wait_for(timeout=2_000)
+    page.route("**/api/hello", lambda route: route.abort())
+    assert questions() == 3
+    page.wait_for_timeout(2_500)
+    assert questions() == 3, "it goes on asking while the server is gone"
+    page.unroute("**/api/changes")
+    page.unroute("**/api/hello")
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    log_line(s, "Greased the trays")
+    page.locator("#today li", has_text="Greased the trays").wait_for(timeout=2 * WITHIN)
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
+def check_another_version_reloads_a_tab_that_asks_every_second(site: Callable[..., Site]) -> None:
+    """While the vault goes on changing, and with a load on its way that
+    nobody answers: neither a question nor a load holds the reload back."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    reloads = loads(page)
+    page.route(POLLED, lambda route: None)
+    log_line(s, "Tray 0")
+    page.wait_for_timeout(WITHIN)
+    s.kill()
+    s.start("99.0.0")
+    started = time.monotonic()
+    for n in range(1, 30):
+        if reloads:
+            break
+        log_line(s, f"Tray {n}")
+        page.wait_for_timeout(200)
+    assert len(reloads) == 1, f"no reload in {time.monotonic() - started:.1f} s"
+    print(f"  the page reloaded {time.monotonic() - started:.1f} s after the server was back as another version")
+    page.wait_for_selector("#app[aria-busy=false]")
+    without_a_server(s)
+
+
+
+def a_thousand_notes(vault: Path) -> None:
+    """Forty projects among them, and links between all."""
+    shop(vault)
+    for n in range(960):
+        links = " ".join(f"[[Note {(n * k + 7) % 960}]]" for k in range(1, 6))
+        ui_world.write(vault, f"{f'01-Projects/P{n % 40}' if n % 5 == 0 else f'02-Areas/A{n % 60}'}/Note {n}.md",
+                       f"---\ntype: note\n---\n\n# Note {n}\n\n{links}\n" + "Some text of the note, a line.\n" * 40)
+    for n in range(40):
+        ui_world.write(vault, f"01-Projects/P{n}/P{n}.md", ui_world.project("building", "", "### Now\n- [ ] One\n- [ ] Two\n"))
+
+
+def check_five_open_tabs_cost_next_to_nothing(site: Callable[..., Site]) -> None:
+    """Five tabs of one login on a vault of 1,000 notes, each asking for
+    itself over 20 s in which nothing changes. The limit is D6's 3% of a
+    core on a Mac whose walk of the vault takes 6 ms and whose pass 90. Both
+    are taken here once a second beside the server: what a machine does now
+    and then takes it up to twice as long as the same work back to back."""
+    s = site(a_thousand_notes, page_world)
+    tabs = [s.page, s.beside(SHOP), s.beside(GARDEN), s.beside(SHOP, at=f"#/project/{BAKERY}"), s.beside(GARDEN, at="#/memories")]
+    tabs[1].locator(KNOWN).wait_for(timeout=12_000)
+    for page in tabs:
+        settled(page)
+
+    def spent() -> float:
+        """The server's processor time so far, in seconds."""
+        said = subprocess.run(["ps", "-o", "cputime=", "-p", str(s.process.pid)], capture_output=True, text=True, check=True).stdout
+        return sum(float(part) * 60 ** n for n, part in enumerate(reversed(said.strip().split(":"))))
+
+    walks: list[float] = []
+    passes: list[float] = []
+
+    def paced(_: int) -> None:
+        for took, work in ((walks, lambda: lint.file_mtimes(s.vault)), (passes, lambda: re.findall(r"\w+|\W", pace.MEGABYTE))):
+            began = time.process_time()
+            work()
+            took.append(time.process_time() - began)
+
+    asked = [requests_of(page) for page in tabs]
+    began, before = time.monotonic(), spent()
+    all_the_while(s.page, 20, paced)
+    seconds = time.monotonic() - began
+    share = (spent() - before) / seconds
+    questions = [[path for _, path in one].count("/api/changes") for one in asked]
+    walk, a_pass = (sum(took) / len(took) for took in (walks, passes))
+    limit = 2 * walk + a_pass / 5
+    print(f"  the server took {share:.1%} of a core for five tabs' {sum(questions)} questions in {seconds:.0f} s; the limit is {limit:.1%}, "
+          f"for a walk of {1000 * walk:.0f} ms and a pass of {1000 * a_pass:.0f}")
+    assert all(0.7 * seconds <= many <= seconds + 1 for many in questions), questions
+    assert share < limit

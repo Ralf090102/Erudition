@@ -106,6 +106,7 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    "error": 0,
    "check": 0,
    "access": 0,
+   "update": 0,
    "blocked": 1,
    "machine": 0,
    "draft": 1
@@ -160,6 +161,7 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    "since": "2026-03-10T07:49:00.000Z",
    "waiting_known": true,
    "tokens": 48500,
+   "compactions": 0,
    "compacts_at": 167000,
    "share": 0.2904,
    "near": false,

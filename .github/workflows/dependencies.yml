@@ -1,0 +1,71 @@
+name: Dependencies
+
+# Looks at Dependabot's open PRs once a day. A small update that passes merges; any other gets a comment that
+# says why it waits for a person. scripts/dependency_check.py holds the rules.
+#
+#   judge  reads the PRs' commits as data: it checks none of them out and runs nothing of theirs. Its token
+#          can only read.
+#   act    merges the commit that was judged, or comments. It holds main's copy of the repository, no PR's.
+#
+# Nothing stays turned on between two runs, so a commit that comes later is judged by the next one.
+#
+# platform: `schedule` always runs the default branch's copy of this file. GitHub turns it off in a public
+# repository that had no activity for 60 days: the workflow's page under Actions then says so, with a button to
+# enable it again (or `gh workflow enable dependencies.yml`).
+# platform: a run at the start of an hour may come late or be dropped, so it isn't at one.
+# platform: a merge made with the workflow's own token starts no run on main; the next merge's run covers it.
+# No other token is made for this.
+# platform: that token can't merge a change of a workflow file, so an action's update always waits.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependencies
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      plan: ${{ steps.judge.outputs.plan }}
+    steps:
+      # main's files, and every branch's commits beside them
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Judge Dependabot's open PRs
+        id: judge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/dependency_check.py judge --repo "$GITHUB_REPOSITORY"
+
+  act:
+    needs: judge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Merge what passed, and say why the rest waits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.judge.outputs.plan }}
+        run: python3 scripts/dependency_check.py act --repo "$GITHUB_REPOSITORY"

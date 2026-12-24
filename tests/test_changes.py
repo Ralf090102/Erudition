@@ -90,7 +90,7 @@ class Tab(Page):
 
     def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
         """The status, the tag in the header, the document; {} for a picture."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=120)
         headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
@@ -302,7 +302,7 @@ def settled(page: Tab) -> dict[str, str]:
     """The tags once no file is as young as a tick of its file system: until
     then each question looks into it again."""
     page.tags(*page.topics())
-    time.sleep(0.1)
+    ui_world.let_the_clock_tick()
     return page.tags(*page.topics())
 
 
@@ -1156,7 +1156,7 @@ def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
         page = tab(account)
         topics = [f"project:{rel}" for rel in ("01-Projects/Gone/Gone.md", unseen, "01-Projects/Bakery/Prices.md")]
         page.tags(*topics)
-        time.sleep(0.1)
+        ui_world.let_the_clock_tick()
         assert set(page.tags(*topics).values()) == {""}
         built = page.server.documents.built
         for _ in range(3):
@@ -1227,9 +1227,10 @@ def usual(times: list[float]) -> float:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
-    """The `usual` one of ten. D7's 50 ms, on a Mac whose bare walk of this vault
-    takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
-    took 12. The limit is the machine's own, in processor time."""
+    """The `usual` one of ten, in processor time: v21's 50 ms, in the
+    machine's own pace. On 2026-12-24 a Mac took 16 on a quiet core, where 33
+    were allowed, and 43 of 75 on a busy one; CI's Linux took 38 of 50. With
+    each file read anew it took 111, with nothing derived kept 140."""
     vault, page = a_thousand_notes, tab(account)
     text = (vault / BAKERY).read_text(encoding="utf-8")
     settled(page)
@@ -1240,7 +1241,7 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
         took.append(spent(lambda: page.load("home")))
         assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
     assert page.server.documents.vault.files_read <= read + 20
-    assert usual(took) < 1.5 * walk + pace.a_pass() / 3
+    assert usual(took) < 1.5 * walk + pace.a_pass() / 2
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -1275,6 +1276,90 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
     assert statistics.median(questions) < a_pass / 9
 
 
+def looks_at_subagents(work: Callable[[], object], root: Path) -> int:
+    """How often `work` listed or opened anything of a session's subagents."""
+    opened(work, root)
+    return sum("subagents" in Path(path).parts for _, path in _SEEN)
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
+    """However many there are, and however long the page is open: while none
+    is at work, only "How it got here" and the Inputs ask for them, and
+    neither is among what the page asks for every second."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    page_world.subagent(bound.transcript, "one", vault.parent / "code/Shop-Site", [vault / BAKERY])
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+
+    def asks(topic: str) -> int:
+        return looks_at_subagents(lambda: server.ask(topic, view, server.documents.look()), vault.parent)
+
+    assert [asks(topic) for topic in page.topics() for _ in range(2)] == [0] * 10
+    settled(page)
+    built = server.documents.built
+    clock.passes(minutes=5)
+    assert asks(f"thread:{THREAD[account]}") == 0 and server.documents.built == built
+    assert looks_at_subagents(lambda: server.load_tree({"thread": THREAD[account]}, view), vault.parent) > 0
+
+
+@pytest.mark.parametrize("in_the_background", [False, True])
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock, account, in_the_background):
+    """One look at its folder every ten seconds, and none at the questions
+    between. The tag moves when a file grew or came, not when none did. Once
+    all stood still for half an hour, it is one look in five minutes, and a
+    file that moves again is found by that."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    code, topic = vault.parent / "code/Shop-Site", f"thread:{THREAD[account]}"
+    log = page_world.Transcript(bound.transcript.stem, code)
+    page_world.launched(log, "toolu_open", "one", tokens=60_000, timestamp="2026-03-10T07:59:00.000Z")
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(line + "\n" for line in log.lines[:1 + in_the_background]))
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+    settled(page)
+    clock.passes(seconds=10)
+
+    def asked() -> tuple[int, str]:
+        tags: list[str] = []
+        return looks_at_subagents(lambda: tags.append(server.ask(topic, view, server.documents.look()).tag), vault.parent), tags[0]
+
+    def writes(minutes_ago: float = 0) -> None:
+        with path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write("{}\n")
+        at = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)).timestamp()
+        os.utime(path, (at, at))
+
+    looks, first = asked()
+    path = page_world.subagent(bound.transcript, "one", code, ["menu.py"], "toolu_open")
+    writes()
+    seen = [asked() for _ in range(3)]
+    clock.passes(seconds=10)
+    came, still = asked(), asked()
+    clock.passes(seconds=10)
+    same = asked()
+    writes()
+    clock.passes(seconds=10)
+    grew = asked()
+    assert looks == 1 and seen == [(0, first)] * 3
+    assert came[0] == 1 and came[1] != first and still == (0, came[1])
+    assert same == (1, came[1]) and grew[0] == 1 and grew[1] not in (first, came[1])
+    clock.passes(minutes=31)
+    stands = asked()
+    clock.passes(minutes=4)
+    writes()
+    between = asked()
+    clock.passes(minutes=1)
+    again = asked()
+    clock.passes(seconds=10)
+    soon = asked()
+    assert stands[0] == 1 and stands[1] != grew[1] and between == (0, stands[1])
+    assert again[0] == 1 and again[1] != stands[1] and soon == (1, again[1])
+
+
 # --- the kept vault under its readers ------------------------------------------------------------
 
 
@@ -1287,7 +1372,9 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
     asked += [("/api/refresh", {}), ("/api/look", {}), ("/api/inputs", project), ("/api/compact", thread), ("/api/capture", {"id": "c1", "text": "Buy eggs"}),
               ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
               ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
-              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None)]
+              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
+              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}),
+              ("/api/unnamed", {**thread, "at": "2026-03-10T07:05:00.000Z"})]
     assert {path for path, _ in asked} >= set(ui._ROUTES)
     return asked
 

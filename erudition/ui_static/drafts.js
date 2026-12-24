@@ -76,8 +76,9 @@ function editor(item, edit) {
 }
 export function bulkBar(drafts) {
   const ticked = drafts.filter(item => D.ticked.has(item.id));
-  return ticked.length ? h("div", {class: "bulk"}, `${ticked.length} selected:`, btn("Approve", () => act("approve", ticked), "bulk approve"),
-    btn("Discard", () => act("discard", ticked), "bulk discard")) : null;
+  const own = ticked.map(item => item.id).join(" ");
+  return ticked.length ? h("div", {class: "bulk"}, `${ticked.length} selected:`, btn("Approve", () => act("approve", ticked), `bulk approve ${own}`),
+    btn("Discard", () => act("discard", ticked), `bulk discard ${own}`)) : null;
 }
 
 /* --- acting --- */

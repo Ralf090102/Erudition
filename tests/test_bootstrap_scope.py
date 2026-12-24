@@ -17,7 +17,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import bootstrap, doctor
+from erudition import access, bootstrap, doctor
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 FAKE_CLAUDE = textwrap.dedent(
@@ -443,7 +443,14 @@ def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
 # --- personal guard --------------------------------------------------------
 
 
-def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
+@pytest.fixture
+def as_the_lock_says(monkeypatch):
+    """The approved lock calls the shell's config folder the personal one,
+    whatever a manifest that isn't approved yet says of it."""
+    monkeypatch.setattr(access, "current_account", lambda *args, **kwargs: access.PERSONAL_IDENTITY)
+
+
+def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _run(setup, capsys)
     assert code == 1
@@ -453,14 +460,14 @@ def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch)
     assert _calls(setup) == []
 
 
-def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
+def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _doctor(setup, capsys)
     assert code == 1
     assert "Refused: this shell is scope 'tundra'" in out
 
 
-def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkeypatch):
+def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["tmp"] / "elsewhere"))
     code, out = _run(setup, capsys)
     assert code == 0, out

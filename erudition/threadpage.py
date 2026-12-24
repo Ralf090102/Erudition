@@ -30,21 +30,25 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, summarise, themes, threads,
+    programs, shellfiles, subagents, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key, same_path_key
+from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
+
+if TYPE_CHECKING:
+    from erudition.filesight import FileSight
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -55,7 +59,8 @@ KEEP_DAYS = 60
 COUNT_DAYS = 7
 STORY_LIMIT = 300
 COMMANDS_LIMIT = 200
-NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0}
+UNNAMED_LIMIT = 40
+NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0, "routine": 0}
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
 ITEMS_KEPT = 500
@@ -64,6 +69,7 @@ LARGEST_STEPS = 20
 STEP_ITEMS = 5
 TOP_ITEMS = 10
 HIDDEN_NOTE = "a vault note"
+HIDDEN_FILE = "a file"
 OPEN_SECONDS = 5.0
 NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
@@ -76,17 +82,18 @@ Setting = bool | str | int
 DEFAULTS: dict[str, Setting] = {
     "open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": "",
     "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest",
+    "new_versions": "daily",
 }
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
     "accent": "a hex colour, or empty for the theme's own",
     "idle_hours": "a whole number from 0 to 24", "today_lines": "a whole number from 5 to 50",
     "near_limit": "a whole number from 50 to 95", "motion": "system, on or reduced",
-    "breakdown_open": "largest, all or none",
+    "breakdown_open": "largest, all or none", "new_versions": "daily or off",
 }
 _WHOLE_SETTINGS = {"idle_hours": (0, 24), "today_lines": (5, 50), "near_limit": (50, 95)}
 _CHOICE_SETTINGS = {"appearance": ("system", "light", "dark"), "motion": ("system", "on", "reduced"),
-                    "breakdown_open": ("largest", "all", "none")}
+                    "breakdown_open": ("largest", "all", "none"), "new_versions": ("daily", "off")}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
@@ -295,6 +302,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
+SUBAGENTS_LOOKED_AT, STILL_ONES_LOOKED_AT = dt.timedelta(seconds=10), dt.timedelta(minutes=5)
 _AFTER = dt.timedelta(milliseconds=1)
 _SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
 
@@ -445,7 +453,7 @@ class Threads:
         state, known = thread_state(said, last, now) if last else (None, False)
         if last and not known:
             sources.changes_at(last + WORKING_WRITE)
-        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"]), sources),
+        fills = part("context", lambda: self._fills(bound, shown, int((kept or DEFAULTS)["near_limit"]), sources),
                      None) if bound and shown else None
         return {
             "thread": thread,
@@ -461,7 +469,20 @@ class Threads:
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view, sources), nothing),
             "story": part("story", lambda: self._story(bound, shown, view, sources), NO_STORY),
             "problems": problems,
+            **(self._at_work(bound, shown, now, sources) if bound and shown else {}),
         }
+
+    def _at_work(self, bound: Bound, record: sessions.Record, now: dt.datetime, sources: Sources) -> dict[str, Any]:
+        """How far the subagents have got while one has no end: the session's
+        own transcript can stand still then. Their folder is looked at here
+        and at no question of the page: the clock makes the document old,
+        seldom once they all stand still, as those of a killed session do."""
+        open_calls = [call for call in record.subagents.values() if call.is_open]
+        if not open_calls:
+            return {}
+        got = subagents.progress(bound.transcript, bound.config_dir, open_calls, now)
+        sources.changes_at(now + (SUBAGENTS_LOOKED_AT if got.moving else STILL_ONES_LOOKED_AT))
+        return {"subagents": got._asdict()}
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
                said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None,
@@ -477,7 +498,7 @@ class Threads:
         sources = sources or Sources()
         problems = [] if problems is None else problems
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
-        rows = []
+        rows, seen = [], {}
         for bound in self._bound(view, sources):
             word, written = said(bound.thread), sources.stamp(bound.transcript)
             if not busy(word) and not _written_since(bound.transcript, now - idle_for):
@@ -496,10 +517,12 @@ class Threads:
             if not known:
                 sources.changes_at(last + WORKING_WRITE)
             rows.append(self._row(bound, record, view, word, state, known, int(kept["near_limit"]), problems, sources))
+            seen[bound.thread] = bound, record
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
-        return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
+        return [{**row, "ridge": _ridge(row["ridge"], self._shown(*seen[row["thread"]], view, sources)) if n == 0 else None}
+                for n, row in enumerate(rows)]
 
     def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
              known: bool, near_limit: int, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any]:
@@ -511,27 +534,26 @@ class Threads:
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
         project = _project_row(note, view)
-        fills = self._fills(bound, record, Shown(self.vault, view), near_limit, sources)
+        fills = self._fills(bound, record, near_limit, sources)
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
-            "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
+            "compactions": record.compactions, "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
             "link": said.link if said else None,
         }
 
-    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, sources: Sources) -> dict[str, Any]:
+    def _fills(self, bound: Bound, record: sessions.Record, near_limit: int, sources: Sources) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
         split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
-        marked; the caller keeps it for one thread. A step names a note, and
-        whether the viewer may read that can turn on where a link leads."""
+        marked; the caller keeps it for one thread and names its steps with
+        `_ridge`, since who may know of a file can change while the
+        transcript stays as it is."""
         provider, cache, kept = self._cached(bound, record, sources)
-        links = sources.scan.links if sources.scan else None
-        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit, links),
-                                  lambda: self._filled(bound, record, shown, near_limit, provider, cache))
+        return sources.parts.once(("fills", bound.transcript), (sources.file(bound.transcript), kept, near_limit),
+                                  lambda: self._filled(bound, record, near_limit, provider, cache))
 
-    def _filled(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int, provider: sessions.Provider,
-                cache: Path) -> dict[str, Any]:
+    def _filled(self, bound: Bound, record: sessions.Record, near_limit: int, provider: sessions.Provider, cache: Path) -> dict[str, Any]:
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
         split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
@@ -540,10 +562,9 @@ class Threads:
         found = groups(record.tokens, split, items) if split and scaled is not None else None
         window = record.window or sessions.known_window(provider, record.model, cache)
         largest = sorted(scaled or [], key=lambda step: -step["growth"])[:RIDGE_STEPS]
-        marks = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
-                 for event in record.events if event["kind"] == "compacted"]
-        marks += [{"at": step["at"], "tokens": step["tokens"], "label": _label(step, shown), "kind": "step"}
-                  for step in sorted(largest, key=lambda step: step["at"])]
+        marks: list[dict[str, Any]] = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
+                                       for event in record.events if event["kind"] == "compacted"]
+        marks += [{"at": step["at"], "tokens": step["tokens"], "label": step, "kind": "step"} for step in sorted(largest, key=lambda step: step["at"])]
         return {
             "limit": limit, "share": share, "near": share is not None and share * 100 >= near_limit, "groups": found,
             "reserve": window - limit if window and limit and window > limit else None,
@@ -620,7 +641,7 @@ class Threads:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.account, folder, self._cache(), vault=self.vault)
-        return _split_json(split, Shown(self.vault, view)) if split else None
+        return _split_json(split, self._shown(bound, record, view)) if split else None
 
     def session(self, thread: str, view: AccountView | None) -> KeptSession | None:
         """The thread's session as its transcript has it, with the split
@@ -788,7 +809,7 @@ class Threads:
         provider, cache, _ = self._cached(bound, record, sources)
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, bound.account, cache)
-        shown = Shown(self.vault, view)
+        shown = self._shown(bound, record, view, sources)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
         messages = _merged([{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])])
@@ -812,22 +833,67 @@ class Threads:
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any]:
         """The session's events and the setting changes made from this
-        thread's page, newest first, and apart from them its commands. What
-        has no time is left out."""
+        thread's page, newest first, and apart from them its commands: those
+        that aren't `routine`, and how many are. What has no time is left
+        out."""
         if bound is None or record is None:
             return NO_STORY
-        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-
-        def when(event: dict[str, Any]) -> dt.datetime:
-            return sessions._timestamp(event["at"]) or never
-
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
-        found = [*sessions.story(record, self.vault, view, self._projects_root(sources)), *setting_events(self.vault, bound)]
-        dated = sorted((event for event in found if when(event) > never), key=when)
-        commands = [event for event in dated if event["kind"] == "command"]
-        told = [event for event in dated if event["kind"] != "command"]
-        return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
-                "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
+        outside = self._outside(bound, record, view, sources)
+
+        def leads(*way: Any) -> bool:
+            return sources.value(("leads to", *way), functools.partial(sessions.leads_to, *way))
+
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside.folder, outside.is_top, leads)
+        told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
+        return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, outside.files), "more": len(told) > STORY_LIMIT,
+                "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
+                "routine": len(routine)}
+
+    def routine(self, thread: str, view: AccountView | None) -> dict[str, Any]:
+        """The thread's routine commands, the newest first, and in `more` how
+        many were cut beyond `COMMANDS_LIMIT`."""
+        record = self._record(lookup(self.vault, thread, view))
+        _, _, routine = _by_time(sessions.story(record, self.vault, view) if record else [])
+        return {"commands": routine[:COMMANDS_LIMIT], "more": max(0, len(routine) - COMMANDS_LIMIT)}
+
+    def unnamed(self, thread: str, at: str, view: AccountView | None) -> dict[str, Any]:
+        """What was in the thread's context at the compaction of the moment
+        `at` and its summary doesn't name (`sessions.unnamed`), the largest
+        first, and in `more` how many were cut beyond `UNNAMED_LIMIT`. A file
+        in the vault that is no note has its `folder` too: the page opens
+        only what has none."""
+        from erudition import filesight
+
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        if bound is None or record is None:
+            return {"items": [], "more": 0}
+        outside = self._outside(bound, record, view, Sources())
+        found = sessions.unnamed(record, at, outside.files, outside.folder)
+        return {"items": [one if "folder" in one or sessions._is_md(one["path"])
+                          else {**one, "folder": filesight._short(posixpath.dirname(one["path"]) or self.vault.name)} for one in found[:UNNAMED_LIMIT]],
+                "more": max(0, len(found) - UNNAMED_LIMIT)}
+
+    def _shown(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources | None = None) -> Shown:
+        """How the thread's items are said to the viewer. The caller names
+        nothing for it: what it looks at is named on `sources`."""
+        from erudition import filesight
+
+        return Shown(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, sources) if view else None)
+
+    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> _Outside:
+        """The one of the document's last build, while the vault and all it
+        asked for are as they were."""
+        from erudition import filesight
+
+        on = sources.scan.version if sources.scan else None, bound.config_dir, record.cwd, tuple(record.cwds)
+        kept: list[_Outside] = sources.parts.once(("outside", bound.transcript), on, list)
+        if not kept or not kept[0].asked.holds(sources):
+            asked = _Asked()
+            asked.holds(sources)
+            kept[:] = [_Outside(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, asked), record.cwd, asked)]
+        return kept[0]
 
     def _projects_root(self, sources: Sources | None = None) -> str:
         interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
@@ -852,6 +918,17 @@ class Threads:
             return home.where_the_error_is(view.account)
         self._told.add(key)
         return home.scoped_error(self.vault, view.account, exc)
+
+
+def _by_time(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The events with a time, the newest first: those that are no command,
+    the commands, and the routine ones."""
+    never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    dated = [(sessions._timestamp(event["at"]) or never, event) for event in events]
+    told = [event for when, event in sorted(dated, key=lambda one: one[0]) if when > never][::-1]
+    commands = [event for event in told if event["kind"] == "command"]
+    return ([event for event in told if event["kind"] != "command"],
+            [event for event in commands if "routine" not in event], [event for event in commands if "routine" in event])
 
 
 def _question(record: sessions.Record | None, said: T3Said | None) -> str | None:
@@ -886,14 +963,15 @@ def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
 class Shown:
     """Items as one viewer may see them. A path in the vault is its vault
     path, or `HIDDEN_NOTE` when the viewer may not read it; a path outside
-    the vault is as it was given: it is the thread's own account's. A text
+    the vault is as it was given, or `HIDDEN_FILE` to an account that
+    `sight`, or its absence, doesn't let know of the file. A text
     target (a Grep pattern, a prompt's first line) is shown to the personal
     account only. A path counts as in the vault however it is spelled:
     with either separator, `..`, another letter case or Unicode form, or
     through a link; a relative path is a vault path."""
 
-    def __init__(self, vault: Path, view: AccountView | None) -> None:
-        self.view = view
+    def __init__(self, vault: Path, view: AccountView | None, sight: FileSight | None = None) -> None:
+        self.view, self.sight = view, sight
         self.roots = [_folded_parts(str(vault)), _folded_parts(os.path.realpath(vault))]
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -917,7 +995,7 @@ class Shown:
     def path(self, path: str) -> str:
         rel = self._relative(path)
         if rel is None:
-            return path
+            return path if self.view is None or self.sight and self.sight.may_see(path) else HIDDEN_FILE
         if self.view is None:
             return rel or path
         return rel if rel and self.view.may(rel, "read") else HIDDEN_NOTE
@@ -930,12 +1008,138 @@ class Shown:
         slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
-        for spelling in (slashed, Path(sessions.followed(slashed)).as_posix()):
+        spellings = [slashed]
+        if shellfiles.is_whole(slashed):
+            spellings.append(Path(self.sight and self.sight.real(slashed) or sessions.followed(slashed)).as_posix())
+        for spelling in spellings:
             parts = _parts(spelling)
             for root in self.roots:
                 if [folded(part) for part in parts[: len(root)]] == root:
                     return access.normalise("/".join(parts[len(root):])) or ""
         return None
+
+
+class _Asked(Sources):
+    """The sources of a part that is kept over the builds of a document. It
+    asks those of the latest build, and remembers what it asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._answers: dict[Hashable, tuple[Callable[[], object], object]] = {}
+        self._failed = False
+        self._latest = Sources()
+
+    def holds(self, sources: Sources) -> bool:
+        """Asks `sources` from now on, first of all what was asked before,
+        so that it is named there too: whether every answer is the same."""
+        vars(self).update(vars(sources))
+        self._latest = sources
+        return not self._failed and all(ask() == found for ask, found in self._answers.values())
+
+    def value(self, name: Hashable, see: Callable[[], T]) -> T:
+        found = super().value(name, see)
+        self._answers[name] = functools.partial(super().value, name, see), found
+        return found
+
+    def stamp(self, path: Path) -> Stamp | None:
+        found = super().stamp(path)
+        self._answers["stamp", path] = functools.partial(super().stamp, path), found
+        return found
+
+    def part_failed(self, why: BaseException) -> None:
+        self._failed = True
+        self._latest.part_failed(why)
+
+
+_DOTS = re.compile(r"[\\/]\.\.(?=[\\/])" if os.name == "nt" else r"/\.\.(?=/)")
+
+
+class _Outside:
+    """The files that a session read, which started in `cwd`, as `view` may
+    know of them, and the folders of those outside the vault. All that is
+    found out is `asked`, by folder as `FileSight` asks: a count is of
+    thousands of files."""
+
+    def __init__(self, vault: Path, view: AccountView | None, sight: FileSight, cwd: str, asked: _Asked) -> None:
+        self.asked, self._view, self._sight, self._shown = asked, view, sight, Shown(vault, view, sight)
+        self._told: dict[tuple[str, str], bool] = {}
+        self.folder, self._way_to = functools.cache(self._folder), functools.cache(self._find_way_to)
+        self.is_top = sight.is_top
+        self.files = sessions.Files(vault, cwd, self._knows, self._way_of, self.is_top)
+
+    def _folder(self, path: str) -> str | None:
+        """The folder a file is named with, None for one the viewer may not
+        know of and for a note of the vault that only a link or another
+        spelling leads to."""
+        return self._sight.folder(path) if self._may_be_told(path) else None
+
+    def _may_be_told(self, path: str) -> bool:
+        return self._shown._relative(path) is None and self._sight.may_see(path)
+
+    def _knows(self, path: str, end: str, links: tuple[str, ...]) -> bool:
+        """An account may know of a file when it may of where that really lies
+        and of each link on the way, by where the link lies: whatever one of
+        them would tell, its name among it, is hidden when that one is. A path
+        without links is its own end. Outside the vault a path is judged as it
+        is written too (`FileSight`), and one file answers for all that lie
+        and really lie in the same two folders."""
+        if self.files.in_vault(path) is None and self.files.in_vault(end) is None:
+            lies = os.path.dirname(path), os.path.dirname(end)
+            if lies not in self._told:
+                self._told[lies] = self._may_be_told(path)
+            if not self._told[lies]:
+                return False
+        return self._view is None or all(self._is_open(place, self._view) for place in (end, *links))
+
+    def _is_open(self, place: str, view: AccountView) -> bool:
+        rel = self.files.in_vault(place)
+        return self._sight._is_open(os.path.dirname(place), view) if rel is None else view.may(rel, "read")
+
+    def _way_of(self, path: str) -> sessions.Way:
+        """`sessions.way_of`, without the links that lead to all an account
+        has: they lie above it. To an account no way can be told that steps
+        back from a folder which is gone: that can have been a link."""
+        first, *parts = _DOTS.split(str(_pure(path)))
+        if not os.path.isabs(first):
+            return self._walked(path)
+        end, links = self._followed(first)
+        for part in parts:
+            if self._view is not None and not self._sight._look(end)[0]:
+                return sessions.Way("", ())
+            end = os.path.dirname(end)
+            if part:
+                end, more = self._followed(os.path.join(end, part[1:]))
+                links += more
+        return sessions.Way(end, tuple(link for link in links if same_path_key(link) not in self._above) if links else ())
+
+    def _followed(self, path: str) -> sessions.Way:
+        folder, name = os.path.split(path)
+        place, links = self._way_to(folder)
+        end, here = self._sight.real(path) or self._walked(path).end, os.path.join(place, name)
+        return sessions.Way(end, links if end == here else links + self._walked(here).links)
+
+    def _find_way_to(self, folder: str) -> sessions.Way:
+        """A folder's. Only for one with a link below all an account has are
+        the links looked for."""
+        place = os.path.dirname(self._sight.real(os.path.join(folder, "")) or "") or self._walked(folder).end
+        is_plain = place == folder or any(place == os.path.join(self._sight._leads_to(root), *below)
+                                          for root in self._roots if (below := _inside(folder, root)) is not None)
+        return sessions.Way(place, () if is_plain or self._view is None else self._walked(folder).links)
+
+    def _walked(self, path: str) -> sessions.Way:
+        return self.asked.value(("way of", path), functools.partial(sessions.way_of, path))
+
+    @functools.cached_property
+    def _roots(self) -> tuple[str, ...]:
+        """All an account has, but for the vault."""
+        sight = self._sight
+        projects = sight._readable(lambda: (sight.declared.manifest.current_host()[1] or {}).get("projects_root"), None)
+        return (sight.config_dir, *sight.own.roots, *([str(Path(projects).expanduser())] if projects else []))
+
+    @functools.cached_property
+    def _above(self) -> frozenset[str]:
+        # platform: macOS' own folder for temporary files is a link, and no one but the system makes links beside it.
+        return frozenset(("/tmp", "/var", *(same_path_key(link) for root in self._roots for link in self._walked(root).links)))
 
 
 def _unprefixed(path: str) -> str:
@@ -1101,6 +1305,12 @@ def _switchable(server: dict[str, Any]) -> dict[str, Any]:
     if contextsettings.switchable_server(server.get("key", "")):
         return server
     return {**server, "switchable": False}
+
+
+def _ridge(ridge: dict[str, Any], shown: Shown) -> dict[str, Any]:
+    """A kept ridge with its steps named as the viewer may see them."""
+    marks = [{**mark, "label": _label(mark["label"], shown)} if mark["kind"] == "step" else mark for mark in ridge["marks"]]
+    return {**ridge, "marks": marks}
 
 
 def _label(step: sessions.Step, shown: Shown) -> str:

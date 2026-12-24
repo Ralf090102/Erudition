@@ -7,26 +7,21 @@
 import {S, $, address, drawSoon} from "./state.js";
 import {h} from "./dom.js";
 import {plural} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
+import {loading, redraw} from "./live.js";
 import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
-const POLL_MS = 30_000;
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
-const R = {asked: 0, drawn: 0, doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
+const R = {doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
 
-/* The newest `/api/home` answer, from the rail's own asking or from Home's:
-   every asker takes a turn from `asking()` before it asks, and an answer to
-   an older turn than the one drawn is dropped. */
+/* The newest `/api/home` answer, from the rail's own asking or from Home's. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
-export const asking = () => ++R.asked;
-export function heard(doc, turn) {
-  if (!doc || doc.error || turn < R.drawn) return;
-  R.drawn = turn;
+export function heard(doc) {
   R.doc = doc;
   R.failed = null;
   news();
@@ -34,22 +29,20 @@ export function heard(doc, turn) {
 /* The server records each `/api/home` call as a visit that showed the Log
    lines; a view that shows them asks with `visit`, the rail's own looks say
    they are polls. */
-export async function refresh(visit = false) {
+export async function refresh(visit = false, limit = undefined) {
   if (!S.key || S.out || !S.entry) return;
-  const turn = asking(), said = await call(visit ? "/api/home" : "/api/home?poll=1");
-  if (turn < R.drawn || S.out) return;
-  R.drawn = turn;
+  const said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1", undefined, limit));
+  if (S.out || !said) return;
   if (said.error) R.failed = said.error;
   else [R.doc, R.failed] = [said, null];
   news();
 }
+/* app.js draws the rail with it, once nothing would move under a person. */
 function news() {
-  drawRail();
   document.title = tabTitle(R.part);
   dispatchEvent(new Event("home-changed"));
 }
-setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+export const followed = {name: "home", held: homeDoc, load: limit => refresh(false, limit), lost() {}};
 
 const rail = () => R.doc?.rail ?? null;
 const counts = () => rail()?.counts ?? {};
@@ -85,8 +78,8 @@ export function drawRail() {
 }
 function keepFocus(el, build) {
   const had = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  el.replaceChildren(...build().flat(Infinity).filter(Boolean));
-  if (had) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
+  redraw(el, build());
+  if (had && !el.contains(document.activeElement)) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
 }
 const current = place => place === currentPlace() ? "page" : null;
 /* A place chosen in the sheet closes it; the new view's drawing takes the

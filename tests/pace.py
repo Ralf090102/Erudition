@@ -5,11 +5,13 @@ took up to 100 times as long over a large text as a fast one (2026-12-23)."""
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import itertools
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 MEGABYTE = "a/b.c [d] `e` " * 75_000
 SLOW = 40
@@ -24,7 +26,22 @@ ENOUGH = 0.15 if sys.platform == "win32" else 0.0
 
 def seconds(work: Callable[[], object]) -> float:
     """The best of three runs of `work`, in processor time."""
-    return min(_a_run(work) for _ in range(3))
+    with _no_tidying():
+        return min(_a_run(work) for _ in range(3))
+
+
+@contextlib.contextmanager
+def _no_tidying() -> Iterator[None]:
+    """Python looks for objects that nobody uses while work makes new ones,
+    and the look takes as long as the process is large: after 3,800 tests it
+    took most of a run on CI (2026-12-24)."""
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_on:
+            gc.enable()
 
 
 def _a_run(work: Callable[[], object]) -> float:

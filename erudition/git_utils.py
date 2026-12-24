@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -149,25 +150,62 @@ def _unmerged(vault_path: Path) -> list[str]:
     return [name for name in listed.stdout.split("\0") if name]
 
 
-def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str | None:
-    """Best-effort `git add` + `git commit` for a single written note.
+def commit_write(vault_path: Path, vault_relative_path: str, action: str, *, quoting: bool = True) -> str | None:
+    """Best-effort `git add` + `git commit` for a single written note, and for
+    nothing that is staged beside it.
 
     Returns None on success, or a short human-readable warning string on failure.
     Never raises — a broken git setup should never block a write from succeeding.
+
+    `quoting`: the warning holds git's own words. Those name other notes of
+    the vault, so whoever may not see all of it is told without them.
     """
+
+    def skipped(what: str, said: str) -> str:
+        return f"auto-commit skipped: {what} ({said})" if quoting else f"auto-commit skipped: {what}"
+
+    note = _as_the_disk_has_it(vault_path, Path(vault_relative_path).as_posix())
+    # platform: where the disk takes `notes/a.md` for `Notes/a.md` (macOS, Windows), git's index still tells them apart.
+    fold = ",icase" if (vault_path / _in_the_other_case(note)).exists() else ""
     try:
         if operation := operation_in_progress(vault_path):
             return f"auto-commit skipped: {unfinished(operation).removeprefix('⚠️ ')}"
-        add = run_git(vault_path, "add", "--", vault_relative_path, grace=_GRACE_SECONDS)
+        add = run_git(vault_path, "add", "--", f":(literal){note}", grace=_GRACE_SECONDS)
         if add.returncode != 0:
-            return f"auto-commit skipped: git add failed ({add.stderr.strip() or 'unknown error'})"
+            return skipped("git add failed", add.stderr.strip() or "unknown error")
 
-        commit = run_git(vault_path, "commit", "-m", f"erudition: {action} {vault_relative_path}", grace=_GRACE_SECONDS)
+        commit = run_git(vault_path, "commit", "-m", f"erudition: {action} {vault_relative_path}",
+                         "--", f":(literal{fold}){note}", grace=_GRACE_SECONDS)
         if commit.returncode != 0:
-            return f"auto-commit skipped: git commit failed ({_output(commit)})"
+            return skipped("git commit failed", _output(commit))
         return None
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"auto-commit skipped: {_not_run(exc, 'git command timed out (possible lock contention)')}"
+        if quoting or isinstance(exc, FileNotFoundError | subprocess.TimeoutExpired):
+            return f"auto-commit skipped: {_not_run(exc, 'git command timed out (possible lock contention)')}"
+        return "auto-commit skipped: git could not run"
+
+
+def _as_the_disk_has_it(vault_path: Path, note: str) -> str:
+    """`note` with each part in the letter case of the folder or file it
+    leads to; a part that nothing there is called by stays as it is."""
+    found = list[str]()
+    for part in note.split("/"):
+        try:
+            names = os.listdir(vault_path.joinpath(*found))
+        except OSError:
+            names = []
+        same = [] if part in names else [name for name in names if _letters(name) == _letters(part)]
+        found.append(same[0] if same and unicodedata.normalize("NFC", same[0]) != unicodedata.normalize("NFC", part) else part)
+    return "/".join(found)
+
+
+def _in_the_other_case(note: str) -> str:
+    """`ß` stays: its capital is `SS`, which Windows takes for another name."""
+    return "".join(letter if len(letter.swapcase()) > 1 else letter.swapcase() for letter in note)
+
+
+def _letters(name: str) -> str:
+    return unicodedata.normalize("NFC", name).lower()
 
 
 _PUSH_TIMEOUT_SECONDS = 20
@@ -293,7 +331,9 @@ def _nothing_staged(vault_path: Path) -> bool:
 
 
 _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
-_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
+# platform: every git in a repo writes its message to one file and reads it again; another that begins meanwhile empties it.
+_MESSAGE_LOST = "empty commit message"
+_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
 
 
 def commit_all(vault_path: Path) -> tuple[bool, str | None]:
@@ -330,9 +370,9 @@ def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None
     With nothing staged it still pushes when HEAD is ahead of its upstream:
     another git process (obsidian-git) committed the turn's changes, or an
     earlier push failed. A failed commit is retried only while it lost a race
-    with another git process (that one committed the index, or still holds a
-    lock); any other failure (a hook's rejection, signing, identity) would
-    fail the same way again. A commit that answered "nothing to commit" on
+    with another git process (that one committed the index, still holds a
+    lock, or emptied the file with the message); any other failure (a hook's
+    rejection, signing, identity) would fail the same way again. A commit that answered "nothing to commit" on
     every attempt is no failure: the changes are in the other process's
     commits. Only stdout counts there: git prints that status on stdout,
     while hooks, locks and other errors go to stderr.

@@ -12,7 +12,7 @@ from __future__ import annotations
 import shutil
 
 from ui_check import *  # noqa: F403
-from ui_checks.shell import from_the_top
+from ui_checks.shell import from_the_top, settled
 from ui_checks.views import peek_of, peeks, read_on
 
 PROJECT = f"#/project/{BAKERY}"
@@ -174,7 +174,8 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     assert "- [ ] Holiday menu pages\n" in note_of(s) and "✅ 2026-03-10\n- [x] Holiday" not in note_of(s)
     page.unroute(re.compile(r"/api/home(\?.*)?$"))
     for route in held:
-        route.continue_()
+        with maybe_given_up():
+            route.continue_()
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
@@ -1261,8 +1262,8 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
 
 
 def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
-    """The home poll, a tab shown again and an older Activity page ask for
-    the project and leave the roadmap; until its answer nothing is drawn."""
+    """A project that changed, a tab shown again and an older Activity page
+    leave the roadmap; until its answer nothing is drawn."""
     s = site(busy, page_world)
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
@@ -1274,10 +1275,11 @@ def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
     assert roadmap_of(page).count() == 0 and page.locator("#app").get_attribute("aria-busy") == "false"
     held[0].continue_()
     roadmap_of(page).wait_for()
-    for again in (lambda: poll(page), lambda: poll(page), lambda: come_back(page), view_of(page).locator(".earlier button").click):
-        before = asked.count("project")
+    for again, route in ((lambda: poll(page), "project"), (lambda: poll(page), "project"), (lambda: come_back(page), "changes"),
+                         (view_of(page).locator(".earlier button").click, "project")):
+        before = asked.count(route)
         again()
-        soon(page, lambda before=before: asked.count("project") > before)
+        soon(page, lambda before=before, route=route: asked.count(route) > before)
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
     page.unroute("**/api/roadmap")
@@ -1316,7 +1318,7 @@ def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shot
 
 # --- v20/05: the inputs ----------------------------------------------------------
 
-CLOSING = "Reads by subagents aren't counted. A search in a file counts as reading it."
+CLOSING = "Reads by subagents are counted apart. A search in a file counts as reading it."
 
 
 def declaring(vault: Path) -> None:
@@ -1326,8 +1328,8 @@ def declaring(vault: Path) -> None:
     page_world.declare_inputs(vault)
 
 
-def target(said: str, kind: str = "repo", read: int = 0, **more: object) -> dict:
-    return {"said": said, "kind": kind, "read": read, **more}
+def target(said: str, kind: str = "repo", read: int = 0, by_subagent: int = 0, **more: object) -> dict:
+    return {"said": said, "kind": kind, "read": read, "by_subagent": by_subagent, **more}
 
 
 def told(state: str = "ready", **more: object) -> dict:
@@ -1419,6 +1421,12 @@ def check_inputs_say_never_read_only_once_every_session_was(site: Callable[..., 
     assert len(asked) == before, asked
 
 
+ALONE = [{"label": "always", "why": "", "matched": 60, "targets": [
+    target("`a.md`", read=9, by_subagent=4), target("`b.md`", by_subagent=1), target("`c.md`"), target("`d.md`", read=9)]},
+    {"label": "when frost", "why": "", "matched": 1, "targets": [target("`e.md`", by_subagent=1), target("`f.md`")]}]
+"""Inputs that a subagent alone read, beside the session and instead of it."""
+
+
 def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.page
@@ -1447,6 +1455,10 @@ def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) ->
     away = [{"label": "always", "why": "", "matched": 109, "targets": [target("`README.md`", read=30)]}]
     rows, text = shows(told(repo="away", inputs=away))
     assert rows == ["always readme.md read in 30 of 109 matching sessions"] and "the repo isn't on this machine." in text, text
+    rows, _ = shows(told(inputs=ALONE))
+    assert rows == ["always a.md read in 9 of 60 matching sessions, by a subagent alone in 4 more b.md read by a subagent alone in 1 of 60 matching sessions "
+                    "c.md never read d.md read in 9 of 60 matching sessions",
+                    "when frost e.md read by a subagent alone in 1 of 1 matching session f.md read in 0 of 1 matching session"], rows
     assert "isn't on this machine" not in shows(told())[1]
     page.unroute("**/api/inputs")
     tells(page, None)
@@ -1502,7 +1514,7 @@ def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots:
     for scheme, name in (("dark", "night"), ("light", "day")):
         s = site(shop, page_world, color_scheme=scheme)
         page = s.page
-        for state, given in (("", told()), ("-reading", told("reading", done=40)), ("-none", told(inputs=[]))):
+        for state, given in (("", told()), ("-reading", told("reading", done=40)), ("-none", told(inputs=[])), ("-alone", told(inputs=ALONE))):
             page.unroute("**/api/inputs")
             tells(page, given)
             go(page, "#/memories")
@@ -1519,3 +1531,110 @@ def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots:
                 assert [use for use in red_uses(page) if re.search(r"\.(inputs|declared|undeclared|file)\b", use["at"])] == []
                 inputs_of(page).screenshot(path=shots / f"inputs{state}-{name}-{width}.png")
         s.close()
+
+
+def check_a_project_whose_note_is_deleted_says_so(site: Callable[..., Site]) -> None:
+    """While it is open, and without a load: there is nothing to load. A note
+    that comes back is shown again."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, PROJECT)
+    exactly(page, "Holiday menu page").wait_for()
+    page.wait_for_timeout(WITHIN + 500)
+    asked, text = requests_of(page), note_of(s)
+    (s.vault / BAKERY).unlink()
+    page.get_by_text("Nothing is at this address").wait_for(timeout=WITHIN)
+    title(page, "No such page")
+    assert "/api/project" not in {path for _, path in asked}, asked
+    page.wait_for_timeout(WITHIN)
+    (s.vault / BAKERY).write_text(text, encoding="utf-8", newline="\n")
+    exactly(page, "Holiday menu page").wait_for(timeout=WITHIN)
+
+
+
+THEIRS = "This is gone. Your text is still here to copy."
+
+
+def fields_with(page: Page, words: str) -> int:
+    """How many fields in the view hold `words`."""
+    return page.evaluate("words => [...document.querySelectorAll('#app input, #app textarea')].filter(el => el.value === words && el.offsetParent).length", words)
+
+
+def check_a_text_stays_when_its_projects_note_is_deleted(site: Callable[..., Site]) -> None:
+    """Half an objective, typed and left. It can be copied, given up, and is
+    back in its place with the note."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    settled(page)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    text = note.read_text(encoding="utf-8")
+    note.unlink()
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.get_by_label("New objective").input_value() == "Half a thought"
+    page.get_by_role("button", name="Cancel").focus()
+    page.get_by_text("Nothing is at this address").wait_for(timeout=WITHIN)
+    page.get_by_text(THEIRS).wait_for(timeout=1_000)
+    assert fields_with(page, "Half a thought") == 1
+    no_findings(page)
+    note.write_text(text, encoding="utf-8", newline="\n")
+    page.get_by_label("New objective").wait_for(timeout=2 * WITHIN)
+    assert page.get_by_label("New objective").input_value() == "Half a thought"
+    note.unlink()
+    page.get_by_text(THEIRS).wait_for(timeout=2 * WITHIN)
+    page.get_by_role("button", name="Close").click()
+    page.get_by_text(THEIRS).wait_for(state="hidden", timeout=1_000)
+
+
+def check_a_text_stays_when_the_project_loses_its_objectives(site: Callable[..., Site]) -> None:
+    """The note stays and the heading they stood under goes."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    settled(page)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    page.get_by_role("button", name="Cancel").focus()
+    text = note.read_text(encoding="utf-8")
+    note.write_text(text[:text.index("## Objectives")] + text[text.index("## Decisions"):], encoding="utf-8", newline="\n")
+    exactly(page, "Holiday menu page").wait_for(state="hidden", timeout=2 * WITHIN)
+    assert fields_with(page, "Half a thought") == 1
+
+
+def check_a_draft_that_is_edited_keeps_its_place_on_the_project(site: Callable[..., Site]) -> None:
+    """The project's card shows the first thing that waits. Something more
+    pressing comes while a draft is edited there: the draft stays until the
+    person is done with it. Handled elsewhere, its text is still there."""
+    s = site(shop, page_world)
+    page, note, daily = s.page, s.vault / GARDEN_NOTE, s.vault / MARCH_10
+    go(page, f"#/project/{GARDEN_NOTE}")
+    settled(page)
+    card = page.locator("#app .first-wait")
+    card.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("42 photos")
+    card.get_by_role("button", name="Cancel").focus()
+    note.write_text(re.sub("^blocked:.*$", "blocked: No rain yet", note.read_text(encoding="utf-8"), flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert fields_with(page, "42 photos") == 1 and "Draft Log line" in (card.text_content() or ""), card.text_content()
+    lines = daily.read_text(encoding="utf-8")
+    daily.write_text(re.sub(r"^.*Labelled the photos.*\n", "", lines, flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.get_by_text(THEIRS).wait_for(timeout=2 * WITHIN)
+    assert fields_with(page, "42 photos") == 1
+    page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=1_000)
+
+
+def check_a_button_of_the_projects_card_stays_under_the_focus(site: Callable[..., Site]) -> None:
+    """The next Enter is for the draft a person stands on, not for what came
+    in its place."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / GARDEN_NOTE
+    go(page, f"#/project/{GARDEN_NOTE}")
+    settled(page)
+    card = page.locator("#app .first-wait")
+    card.get_by_role("button", name="Approve").focus()
+    note.write_text(re.sub("^blocked:.*$", "blocked: No rain yet", note.read_text(encoding="utf-8"), flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert focused(page) == "approve d2" and "Labelled the photos" in (card.text_content() or ""), (focused(page), card.text_content())
+    page.get_by_role("link", name="Open the note").first.focus()
+    page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=WITHIN)

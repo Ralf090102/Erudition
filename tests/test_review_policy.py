@@ -239,11 +239,13 @@ def test_other_mcp_tools_are_not_merges(tool):
 # --- failures -----------------------------------------------------------------
 
 
-def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_account(world, capsys, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+@pytest.mark.parametrize("fails", ["policy", "judged"])
+def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_account(world, capsys, monkeypatch, fails, error):
     def boom(*a, **k):
-        raise RuntimeError("boom")
+        raise error("boom")
 
-    monkeypatch.setattr(review, "policy", boom)
+    monkeypatch.setattr(review, fails, boom)
     code, err = guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "personal"))
     assert code == 0 and "review policy" in err and "allowing" in err
     assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "tundra"))[0] == 2
@@ -385,6 +387,19 @@ def test_a_commit_on_the_default_branch_is_blocked_for_both(world, capsys, who, 
     _commit(repo, "main")
     code, err = guard(capsys, "git commit -m x", repo, _as(world, who))
     assert code == 2 and "main is the default branch" in err and "git switch -c <type>/<slug>" in err, err
+
+
+@pytest.mark.parametrize("command", [
+    "git -C x\ue000 commit -m x", "git -C x\ue000/.. commit -m x", "cd ./\ue000 && git commit -m x",
+    "git -C x\ue000 push origin main",
+])
+def test_the_readers_own_mark_in_a_path_is_a_character_like_any(world, capsys, command):
+    """`shellread` writes U+E000 for what only the shell knows, and a command may hold one itself."""
+    repo = world.code / "Kestrel"
+    _commit(repo, "main")
+    _note(world, "Kestrel", "repo: Kestrel\nreview: required\n")
+    code, err = guard(capsys, command, repo, _as(world, "personal"))
+    assert code == 2 and ("main is the default branch" in err or "needs a reviewer" in err), err
 
 
 @pytest.mark.parametrize("who", WHO)
@@ -626,9 +641,10 @@ def test_a_checkout_with_a_remote_that_needs_review_counts(world, capsys):
     assert guard(capsys, "gh pr merge 7", world.code / "Kestrel", _as(world, "personal"))[0] == 2
 
 
-def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatch, error):
     def boom(*a, **k):
-        raise RuntimeError("boom")
+        raise error("boom")
 
     monkeypatch.setattr(hook_account, "account_of", boom)
     tool_input = {"expectedHeadSha": "abc", "repository": "Ralf090102/Kestrel"}

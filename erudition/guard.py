@@ -1,58 +1,51 @@
-"""`erudition hook git-guard`: a PreToolUse hook (matcher `Bash`) that blocks
-destructive git commands before Claude Code runs them.
+"""`erudition hook git-guard`: a PreToolUse hook (matcher `Bash`) that judges
+each command before Claude Code runs it.
 
-It reads each git invocation in the command (global options such as
-`-C <path>` and `-c key=val` are skipped, so `git -C repo …` is judged like
-`git …`) and blocks:
+`dangerous` blocks, for every account, the git commands that lose work: a
+`push` that can lose remote history (`--force…`, `-f`, `--mirror`, `--prune`,
+`--delete`, `-d`, a `+refspec`, a `:branch`), `reset --hard`, `clean -f…`,
+`branch -D`, `checkout .` and `restore .`. Every `git` word is judged, so a
+commit message quoting such a command is blocked too (write it with a file
+tool). It started as a port of mattpocock/skills' git-guardrails-claude-code.
 
-- `push` that can lose remote history: `--force`, `-f`, `--force-with-lease`,
-  `--force-if-includes`, `--mirror`, `--prune`, `--delete`/`-d`, a `+refspec`
-  or a `:branch` deletion. A plain push only fast-forwards, so it goes through.
-- `reset --hard`, `clean -f…`, `branch -D`, `checkout .`, `restore .`.
+`account_block` refuses a work account, besides:
 
-Quotes are ignored and every `git` word is checked, so `sh -c "git push -f"`
-is caught; the cost is that a commit message quoting a blocked command is
-blocked too (write such text with a file tool instead). Started as a port of
-mattpocock/skills' git-guardrails-claude-code script, which blocks every push.
+- a `commit` or `push` in a repo it can't write or the guard can't place. The
+  repo follows a plain `cd` or `pushd` across `&&`, and `git -C`; any other
+  move, a `GIT_*` variable that moves the git dir and a path with a backslash
+  leave it unknown;
+- a change to where a repo pushes, and a change of access: `erudition access`,
+  `zone` or `scope`, the code behind them, `machines.toml` and `access.lock`;
+- the page's login files, `erudition ui` started as another account, and the
+  vault read as a whole;
+- code for a shell that can't be read and names one of these.
 
-For a non-personal account, `account_block` also judges where a command
-writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
-personal or in a zone the account can't write, or in a repo the guard can't
-place (`cd "$X" && git push`); a command that opens or changes the vault's
-`machines.toml` or `access.lock` (see `_vaults_access_file`: naming them is
-fine); `erudition access approve|migrate|purge`, `erudition zone …`
-and `erudition scope add` under any module or script name, and a Python
-command that calls the access-changing code (`write_lock`, `access_cli`,
-`access_plan`, `accesspage`, `scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
-add|set-url|rename|remove`, `git config` writes to `remote.*`, `url.*` or
-`include*`, and the same keys through `git -c` or `--config-env`). The
-working repo follows a plain `cd <path>` or `pushd <path>` that starts a
-segment, from the hook's cwd, and `git -C <path>`. Any other directory change
-(`cd` inside `sh -c` or a subshell, `cd -P`, `builtin cd`, `popd`, `env -C`)
-and any `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or
-`GIT_CONFIG*` variable in the command leaves the repo unknown, so a commit or
-push after it is refused. A `cd` carries only across `&&`: after `;`, `||`,
-`&`, `|` or a newline the next command may run where the shell started, so
-the repo is unknown from there on. A `cd` or `-C` path holding a backslash
-leaves it unknown too. On Windows a path written the Git Bash or Cygwin way
-(`/d/x`, `/cygdrive/d/x`) names drive `D:`, and any other path rooted without
-a drive (`/srv`), with a drive but no root (`D:x`), a device path (`//?/D:/x`)
-or a `..` above a drive root (`/c/../d`) leaves the repo unknown.
+Each check judges the raw text, as 0.20.0 did, and with `composed` the commands
+that `shellread` finds in it: asked for second, so it can only add a refusal.
 """
 
 from __future__ import annotations
 
+import math
 import os
+import posixpath
 import re
+import socket
 import sys
+import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from itertools import accumulate, zip_longest
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from itertools import accumulate, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote
 
 from erudition import access, shellread
 from erudition.manifest import folded
 from erudition.shellread import LIVE, Pipeline
+from erudition.shellread import program as _program
 
 BLOCK = 2
 ALLOW = 0
@@ -62,11 +55,63 @@ _JOINERS = re.compile(r"([;&|\n]+)")
 _STRIP = re.compile(r"[\"'`()$]")
 
 
-def check(hook_input: dict) -> tuple[int, str]:
+class Answers(dict):
+    """What git and the disk said while one command is judged, and the seconds waited for it, at most 0.02 each: a busy
+    machine starts git late. Once the judgement is `over`, a question ends the thread that still works on it."""
+
+    waited = 0.0
+    since = math.inf
+    """When the question that has no answer yet was asked, without the time of those that it asked itself."""
+    over = False
+
+
+_ANSWERS: ContextVar[Answers | None] = ContextVar("answers", default=None)
+JUDGED_VAULT: ContextVar[Path | None] = ContextVar("vault", default=None)
+DRIVE_SHARES: ContextVar[bool] = ContextVar("drive shares", default=False)
+"""Whether `C$` names a share. For a work account it may be a variable, so that its repo there can't be told."""
+
+
+@contextmanager
+def judging() -> Iterator[Answers]:
+    """One judgement of a command."""
+    token = _ANSWERS.set(answers := Answers())
+    try:
+        yield answers
+    finally:
+        _ANSWERS.reset(token)
+
+
+def asked(question: Callable, *about):
+    """`question(*about)`, which may wait: asked once in a judgement."""
+    answers = _ANSWERS.get()
+    answers = Answers() if answers is None else answers
+    if answers.over:
+        raise SystemExit
+    if (question, *about) not in answers:
+        before, begun = answers.since, time.monotonic()
+        answers.since = begun
+        try:
+            answers[question, *about] = question(*about)
+        finally:
+            answers.since = before + time.monotonic() - begun
+            answers.waited += min(time.monotonic() - begun, 0.02)
+    return answers[question, *about]
+
+
+def _on_disk(question: Callable, path: str):
+    """What the disk says of `path`; of one on a share that doesn't answer, that it is no link and nothing is there."""
+    from erudition import hook_guard
+
+    if path[:2] != "//" or hook_guard.its_share_answers(path):
+        return asked(question, path)
+    return path if question is os.path.realpath else False
+
+
+def check(hook_input: dict, composed: bool = False) -> tuple[int, str]:
     """(exit code, stderr message) for one PreToolUse call."""
     tool_input = hook_input.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    reason = dangerous(command) if isinstance(command, str) else None
+    reason = dangerous(command, composed) if isinstance(command, str) else None
     if reason:
         return BLOCK, (
             f"BLOCKED: '{command}' matches dangerous pattern '{reason}'. "
@@ -75,30 +120,24 @@ def check(hook_input: dict) -> tuple[int, str]:
     return ALLOW, ""
 
 
-def dangerous(command: str) -> str | None:
-    """The blocked pattern the command matches, e.g. "git push --force", else None."""
-    for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]:
-        words = segment.split()
-        for i, word in enumerate(words):
-            reason = _judge(words[i + 1 :]) if _is_git(word) else None
-            if reason:
-                return reason
+def dangerous(command: str, composed: bool = False) -> str | None:
+    """The blocked pattern the command matches, e.g. "git push --force", else
+    None. What is harmless once is harmless with the fewer words after it."""
+    segments = ((c.args for c in shellread.commands(command)) if composed else
+                (segment.split() for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]))
+    for words in segments:
+        after, harmless = [len(words)] * (len(words) + 2), set()
+        for i in reversed(range(len(words))):
+            after[i] = after[i + 1 + (words[i] in _GLOBAL_OPTIONS_TAKING_A_VALUE)] if words[i][:1] == "-" else i
+        for at in (after[i + 1] for i, word in enumerate(words) if _program(word) == "git"):
+            if at < len(words) and words[at] not in harmless:
+                if reason := _judge(words[at], words[at + 1 :]):
+                    return reason
+                harmless.add(words[at])
     return None
 
 
-def _is_git(word: str) -> bool:
-    name = word.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return name in ("git", "git.exe")
-
-
-def _judge(args: list[str]) -> str | None:
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in _GLOBAL_OPTIONS_TAKING_A_VALUE else 1
-    if i >= len(args):
-        return None
-    sub, rest = args[i], args[i + 1 :]
-
+def _judge(sub: str, rest: list[str]) -> str | None:
     if sub == "push":
         for arg in rest:
             if (
@@ -112,11 +151,11 @@ def _judge(args: list[str]) -> str | None:
         return "git reset --hard"
     elif sub == "clean":
         for arg in rest:
-            if arg == "--force" or re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", arg):
+            if arg == "--force" or ("f" in arg and re.fullmatch(r"-[A-Za-z]+", arg)):
                 return f"git clean {arg}"
     elif sub == "branch":
         for arg in rest:
-            if re.fullmatch(r"-[A-Za-z]*D[A-Za-z]*", arg):
+            if "D" in arg and re.fullmatch(r"-[A-Za-z]+", arg):
                 return "git branch -D"
             if arg == "--delete" and ("--force" in rest or "-f" in rest):
                 return "git branch --delete --force"
@@ -146,9 +185,8 @@ _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _MOST_FOLDERS = 64
-_ADMIN = re.compile(
-    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
-)
+_ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
+                    r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
@@ -158,14 +196,67 @@ _UNPLACEABLE = {"--git-dir", "--work-tree"}
 _CONFIG_OPTIONS = ("-c", "--config-env")
 _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
 _REDIRECT_KEYS = ("remote", "url.", "include")
+_ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
+_ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
+                        r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
+_GUARDED = (("git", r"\b(?:commit|push|reset|clean|branch|checkout|restore|remote|config)\b"),
+            ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""))
+_ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
+_LEAVES_IT = re.compile(
+    rf"-|-[0v]*i.*|--ignore-environment|(?:-\w*u|--unset=)?(?:{_ACCOUNT_FOLDER}|{LIVE}(?:=.*)?)", re.DOTALL)
+_SETS_VARIABLES = {"unset", "export", "declare", "typeset", "readonly", "local"}
+_TO_A_FOLDER = re.compile(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
+_IS_PERSONAL = ("can't touch {}: the access files are the personal account's. To name one, give its full path outside "
+                "the vault; to write text about it, use a file tool")
+_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json and ui-logins.json: they hold the page's "
+                "logins. `erudition ui --link` opens this account's page; to write text about them, use a file tool")
+_AS_A_WHOLE = ("can't read the vault as a whole from the shell: name one file or folder in it, or use the vault's "
+               "own tools (search_notes, read_note)")
+_PAGE_FILES = ("ui.json", "ui-logins.json")
+_OF_THE_VAULT: dict[tuple[str, ...], str] = {
+    (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
+    **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
+_OF_THE_PAGE = re.compile(r"\.erudition|\bui(?:-logins)?\.json", re.IGNORECASE)
+_UNSURE = re.compile(rf"(?<!^//)\?|[*\[{LIVE}]")
+_STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
+_LONGEST_PATH = 4096
+_BRACES = re.compile(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
+_GLUED = re.compile(rf"^-[A-Za-z]+?([/\\~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
+_SEARCHES = {"grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd"}
+_GIVES_A_PATTERN = re.compile(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
+_TAKES_A_VALUE = re.compile(
+    r"\w+ -\w*[ABCDGMTdefgjmt]|(?:rg|fd) -\w*[ErxX]|head -[cn]|\w+ --(?:(?:after-|before-)?context|binary-files|colou?rs?|encoding"
+    r"|directories|engine|(?:ex|in)clude(?:-dir|-from)?|exec(?:-batch)?|extension|file|i?glob|ignore-file|max-[\w-]+"
+    r"|pre|regexp|replace|sortr?|threads|type(?:-\w+)?)")
+_READS_ALL = re.compile(r"(?:find|tree|rgrep) .*|\w*grep (?:-(?=\w*[rR])\w*|.*recurse)|ls -(?=\w*R)\w*"
+                        r"|\w+ --.*recursive", re.DOTALL)
+_FIND_BY_NAME = re.compile(r"-i?(?:name|path|wholename)")
+_FIND_OPTIONS = re.compile(r"-[EHLPXdsx]*[Df]?|-O\d*|--")
+_FIND_TAKES = re.compile(rf"(?:{_FIND_BY_NAME.pattern}|-i?regex|-perm) .*|-(?!prune|delete|true|print0? )\w+ (?:[^-(!),].*|-\d.*)", re.DOTALL)
+_SAME_IN_FIND = {"-not": "!", "-or": "-o", "-and": "-a", "-execdir": "-exec", "-okdir": "-ok", "-d": "-depth"}
+_HANDS_ON = re.compile(r"-exec|-ok|-delete")
+_LISTS = re.compile(r"-f?(?:print[0f]?|ls)")
+_NEVER = re.compile(r"-false|-empty|-size \+0*[1-9]\d*[MGTP]")
+_ALWAYS = re.compile(r"-(?:true|prune|delete|depth|follow|xdev|mount|daystart|noleaf)|-m(?:ax|in)depth .*|-f?(?:print|ls).*|-exec \+")
+_LONGEST_PATTERN, _MOST_LISTS = 1_000, 6
+_End = tuple["bool | None", bool, bool]
+_ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
+_OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
+_SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END\s*\{\s*print\s+NR;?\s*\}"
+                           r"|[ef]?grep -[^-\WABCDMORdefgmrt]*[cq]\w*|rg -[^-\WABCDEMTdefgjmrt]*[cq]\w*"
+                           r"|(?:[ef]?grep|rg) --(?:count|quiet|silent)", re.DOTALL)
+_ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
+_ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
-_ENV_CHDIR = re.compile(r"\benv\b[^;&|\n]*\s(?:-C|--chdir)\b")
+_ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
 
 RepoCheck = Callable[[Path], "str | None"]
 
 
 def _dynamic(word: str) -> bool:
+    if DRIVE_SHARES.get():
+        word = re.sub(r"^(//[^/$]+/[^/$]+)\$(?=/|$)", r"\1", word)
     return "$" in word or "`" in word
 
 
@@ -187,6 +278,14 @@ def windows_target(target: str) -> str | None:
         slashed = f"{drive.group(1).upper()}:/{slashed[drive.end():].lstrip('/')}"
     pure = PureWindowsPath(slashed)
     return None if bool(pure.drive) != bool(pure.root) else slashed
+
+
+def _elsewhere(path: str, beside: Path | None = None) -> bool:
+    """Whether `path` is on a network share that is neither the vault's nor the one `beside` is on."""
+    # platform: Windows contacts the host of any path it is asked about, and may offer it the account's login
+    share, vault = PureWindowsPath(path).drive if sys.platform == "win32" else "", JUDGED_VAULT.get()
+    return share[:2] == "\\\\" and folded(share) not in {folded(PureWindowsPath(f"{near}").drive) for near in (
+        beside or "", vault or "", asked(os.path.realpath, vault) if vault else "")}
 
 
 def _climbs_above_drive(path: PureWindowsPath) -> bool:
@@ -212,7 +311,7 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
-    path = Path(target).expanduser()
+    path = asked(Path.expanduser, Path(target))
     if path.is_absolute():
         return Path(os.path.normpath(path))
     return None if base is None else Path(os.path.normpath(base / path))
@@ -256,11 +355,13 @@ def _slashed(path: str) -> str:
     return path.replace("\\", "/") if sys.platform == "win32" else path
 
 
-def _place_quietly(base: Path | None, path: str) -> Path | None:
+def _place_quietly(base: Path | None, path: str, stood_on: bool = False) -> Path | None:
+    """`_place`, None also for a share `_elsewhere` that the command only names: git contacts one that it stands on."""
     try:
-        return _place(base, path)
+        place = _place(base, path)
     except RuntimeError:
         return None
+    return place if stood_on or place is None or not _elsewhere(f"{place}", base) else None
 
 
 def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
@@ -369,33 +470,370 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
     return False
 
 
-def _program(word: str) -> str:
-    return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+def _access_change(text: str) -> str | None:
+    """The change of access that `text` asks erudition for, else None."""
+    found = next((m for m in _ADMIN.finditer(text) if re.search(r"\berudition", m.group(1), re.IGNORECASE)), None)
+    return " ".join(found.group(2).split()) if found else None
 
 
 def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck,
-                  vault: Path | None = None) -> str | None:
+                  vault: Path | None = None, composed: bool = False) -> str | None:
     """Why `account` may not run `command`, else None. `can_write(repo)` is
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
-    found = _vaults_access_file(command, cwd, vault)
-    if found:
-        return (f"{account} can't touch {found}: the access files are the personal account's. To name one, give its "
-                "full path outside the vault; to write text about it, use a file tool")
-    admin = _ADMIN.search(_STRIP.sub(" ", command))
-    if admin:
-        what = " ".join(admin.group(1).split())
-        return f"{account} can't run `erudition {what}`: only the personal account changes access"
-    code = _ADMIN_CODE.search(command) if _PYTHON.search(command) else None
-    if code:
+    JUDGED_VAULT.set(vault)
+    DRIVE_SHARES.set(False)
+    text = re.sub(r"\\\r?\n", "", command) if composed else command
+    given = [script.code for whole in shellread.scripts(command) for script in whole.within()] if composed else []
+    if found := next(filter(None, (_vaults_access_file(code, cwd, vault) for code in (text, *given))), None):
+        return f"{account} {_IS_PERSONAL.format(found)}"
+    if what := _access_change(_STRIP.sub(" ", text)):
+        return _ONLY_PERSONAL.format(account, what)
+    if _PYTHON.search(text) and (code := _ADMIN_CODE.search(text)):
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
-    for call in walk(command, cwd):
-        if call.program == "git":
-            reason = _git_block(call.args, call.here, account, can_write, call.redirected)
-            if reason:
-                return reason
+    for call in (composed_calls if composed else walk)(command, cwd):
+        if call.program == "git" and (
+                reason := _git_block(call.args, call.here, account, can_write, call.redirected)):
+            return reason
+    return _composed_block(command, cwd, account, vault) if composed else None
+
+
+def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
+    """What only the reader's words show, last code for a shell that can't be read."""
+    stands = tuple(dict.fromkeys((_slashed(cwd), _from(cwd, cwd).replace(LIVE, _slashed(cwd))))) if cwd else (LIVE,)
+    for whole in shellread.scripts(command):
+        calls = list(_calls(whole.pipelines, None, stands))
+        left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
+                   _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
+        for call in calls:
+            for i in (i for i, word in enumerate(call.args) if _ERUDITION.fullmatch(word)):
+                if what := _access_change(" ".join(["erudition", *call.args[i + 1 : i + 3]])):
+                    return _ONLY_PERSONAL.format(account, what)
+                if call.args[i + 1 : i + 2] == ["ui"] and (left or call.left or _leaves_the_account(call.args[:i])):
+                    return (f"{account} can't start the page as another account: run `erudition ui --link` with "
+                            f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
+            if refused := _reaches(call, vault):
+                return f"{account} {refused}"
+        for code in dict.fromkeys(script.unread for script in whole.within()):
+            if what := _guarded_name(code):
+                return (f"{account} can't run this: git-guard can't read all of the code it gives a shell, which names "
+                        f"{what}: write it without nesting, or as separate commands")
     return None
+
+
+def _guarded_name(code: str) -> str | None:
+    """What a rule is about that `code` names, its quoting taken out, else None."""
+    code = re.sub(r"\\\r?\n", "", code)
+    text = re.sub(r"\$(?=\\*[\"'])|[\"'\\]", "", code + " " + re.sub(r"\\[nrt]", " ", code))
+    for name, what in _GUARDED:
+        named = re.search(rf"\b{name}\b", text, re.IGNORECASE)
+        if named and (found := re.search(what, text[named.end() :])):
+            return f"{name} {found.group()}".strip()
+    file = re.search(r"\bui(?:-logins)?\.json", text, re.IGNORECASE) or _access_file(text)
+    return file.group() if file else None
+
+
+def _leaves_the_account(words: list[str]) -> bool:
+    """Whether `words`, those before a program or of a command that sets
+    variables, give what comes after them another CLAUDE_CONFIG_DIR."""
+    own, clears = access.env_config_dir(), False
+    if sys.platform == "win32":  # platform: Windows takes a variable's name in any letters
+        words = [re.sub(_ACCOUNT_FOLDER, _ACCOUNT_FOLDER, word, flags=re.IGNORECASE) for word in words]
+    for word in words:
+        name, equals, value = word.partition("=")
+        if equals and name.rstrip("+") == _ACCOUNT_FOLDER and not (
+                own and value and LIVE not in value and name == _ACCOUNT_FOLDER and "-n" not in words
+                and not _elsewhere(value, own) and access.same_folder(Path(os.path.expanduser(value)), own)):
+            return True
+        if _program(word) in ("sudo", "doas", "su") or (clears and _LEAVES_IT.fullmatch(word)):
+            return True
+        clears = clears or word in _SETS_VARIABLES or _program(word) == "env"
+    return False
+
+
+def _from(start: str, path: str) -> str:
+    """Where `path` leads from the folder `start`, LIVE when the guard can't
+    place it. One that starts with a variable may be a full path already."""
+    if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
+        return path
+    # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x`, `///c/x` and what follows `file:` open what the plain path does
+    named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)" if sys.platform == "win32" else ""
+    path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{named})(?=/)", "", re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path)))
+    path = re.sub(r"^(?://+[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
+    path = re.sub(r"^/(?!/[^/]).*", lambda whole: posixpath.normpath(whole[0]), path, flags=re.DOTALL)
+    if sys.platform == "win32":  # platform: `\x` is on the drive one stands on; Git Bash has its drives at /c and /proc/cygdrive/c
+        path = re.sub(r"^/proc(?=/cygdrive/)", "", path)
+        path = re.sub(r"^/(?!/|(?:[A-Za-z]|cygdrive|proc)(?:/|$))", lambda _: f"{_slashed(PureWindowsPath(start).drive)}/", path)
+    place = _place_quietly(Path(start), path)
+    return place.as_posix() if place else LIVE
+
+
+def _reaches(call: Call, vault: Path | None) -> str | None:
+    """Why `call` is refused for what it reaches of the vault, else None."""
+    at = shellread.program_at(call.args)
+    name, rest = _program("".join(call.args[at : at + 1])), call.args[at + 1 :]
+    folders = [_folders([Pipeline([call.command])], stand) for stand in call.stands]
+    starts = [place.as_posix() for each in folders for place in each.known]
+    return (_in_its_words(call, at, name, starts, vault) or _in_its_code(call, at, starts, vault)
+            or (vault and (_below(name, rest, call.piped, starts, vault) or (name == "find" and _by_find(
+                rest, call.given, [*starts, *(LIVE for each in folders if each.unknown)], vault)))) or None)
+
+
+def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path | None) -> str | None:
+    """What a word names, those left out that open nothing: the folder of a
+    `cd` or `git -C`, a pattern, and those of erudition's own commands."""
+    args = call.args
+    silent = {i for i, option in enumerate(args, 1) if i > at + 1 and (
+        name == "git" and option == "-C" or name == "find" and _FIND_BY_NAME.fullmatch(option))}
+    if _pattern_first(name, args[at + 1 :]):
+        silent.add(next((i for i, word in enumerate(args[at + 1 :], at + 1) if word[:1] != "-"), at))
+    words = [call.command.words[i] for i in sorted(call.command.redirects)]
+    if name not in _CD_WORDS and not any(map(_ERUDITION.fullmatch, args[: at + 1])):
+        words += [word for i, word in enumerate(args) if i not in silent]
+    return next((what for word in words for path in _paths_in(word) if (what := _reached(path, starts, vault))
+                 and not (what == _AS_A_WHOLE and re.match(r"\w+=", word))), None)
+
+
+def _in_its_code(call: Call, at: int, starts: list[str], vault: Path | None) -> str | None:
+    """What the code given to an interpreter that is no shell names."""
+    programs = map(_program, call.args[: at + 1])
+    if not any(_INTERPRETER.fullmatch(name) and not shellread.TAKES_CODE.fullmatch(name) for name in programs):
+        return None
+    return next((what for part in _FRAGMENT.split(call.raw) if _OF_THE_PAGE.search(part)
+                 and (what := _reached(part, [start for start in starts if LIVE not in start], vault))), None)
+
+
+def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Path) -> str | None:
+    """What a program that reads all below its folder names, unless a word says where else it looks."""
+    if not (name in ("rg", "ag", "ack", "fd") and not piped
+            or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest or [""])):
+        return None
+    if any(_on_disk(os.path.lexists, _from(start, word)) for word in _looks_in(name, rest) for start in starts):
+        return None
+    return next((what for start in starts if (what := _names(start, vault))), None)
+
+
+def _by_find(rest: list[str], given: bool, stands: list[str], vault: Path) -> str | None:
+    """Whether `find` hands on the page's folder or a file of it: to a program it starts or, when what it prints is
+    `given` to one that may open it, by listing it. From a folder nobody knows, only when a pattern asks for `.erudition`."""
+    starts, tests, limits = _read_find(rest, given)
+    if not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
+        return None
+    page = [*_slashed(asked(os.path.realpath, vault)).split("/"), ".erudition"]
+    by_name = any(_FIND_BY_NAME.fullmatch(word) and ".erudition" in folded(_glob(value)) for word, value in tests)
+    ways = dict.fromkeys(way for word in starts or ["."] for start in _spread(word) for way in _on_the_way(start, stands, page))
+    return next((_HOLD_LOGINS for start, at, is_known in ways if (is_known or by_name) and _hands_on(tests, limits, start, at, page)
+                 and (is_known or not _hands_on(tests, limits, start, at, [*page[:-1], ".another"]))), None)
+
+
+def _read_find(rest: list[str], given: bool = False) -> tuple[list[str], list[tuple[str, str]], dict[str, int]]:
+    """Where `find` looks, its tests in order, each with its value, and its limits, which hold wherever they stand. With
+    what it lists `given` to a program, to list a file is to hand it on."""
+    at, starts, tests, limits = 0, [], [], {"-mindepth": 0, "-maxdepth": _LONGEST_PATH}
+    while _FIND_OPTIONS.fullmatch(option := "".join(rest[at : at + 1])):
+        tests += [("-depth", "")] if "d" in option else []
+        starts += rest[at + 1 : at + 2] if option[-1] == "f" else []
+        at += 2 if option[-1] in "Df" else 1
+    starts += (more := list(takewhile(lambda word: word[:1] not in ("-", "(", ")", "!", ","), rest[at:])))
+    at += len(more)
+    while at < len(rest):
+        word, value = _SAME_IN_FIND.get(rest[at], rest[at]), "".join(rest[at + 1 : at + 2])
+        at += 1
+        if word in ("-exec", "-ok"):
+            end = next((i for i in range(at, len(rest)) if rest[i] == ";" or rest[i - 1 : i + 1] == ["{}", "+"]), len(rest))
+            value, at = "".join(rest[end : end + 1]), end + 1
+        elif _FIND_TAKES.fullmatch(f"{word} {value}"):
+            at += 1
+        else:
+            value = ""
+        value = re.sub(rf"(?<={LIVE})/[^{LIVE}]*", lambda way: posixpath.normpath(way[0]) if "/.." in way[0] else way[0], _from_home(value))
+        limits.update({word: int(value)} if word in limits and value.isdecimal() else {})
+        tests.append(("-exec", "+") if given and _LISTS.fullmatch(word) else (word, value))
+    if given and not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
+        tests = [("(", ""), *tests, (")", ""), ("-exec", "+")]
+    if not {("-depth", ""), ("-delete", "")}.isdisjoint(tests):
+        tests = [("-true" if word == "-prune" else word, value) for word, value in tests]
+    return starts, tests, limits
+
+
+def _from_home(word: str) -> str:
+    """`word` as a shell gives it to a program when it starts with `~`."""
+    if word[:1] != "~":
+        return word
+    spelled = _slashed(asked(os.path.expanduser, word))
+    # platform: Git Bash spells the home folder /c/Users/me
+    return re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", spelled) if sys.platform == "win32" else spelled
+
+
+def _spread(word: str) -> list[str]:
+    """The words that a shell makes of the brace lists in `word`; with more than a few lists, one that nobody knows."""
+    held = _BRACES.search(word)
+    if held is None or word.count("{") > _MOST_LISTS:
+        return [_BRACES.sub(LIVE, word)]
+    listed = held.group()[1:-1].split(",") if "," in held.group() else ["*"]
+    return [each for one in listed for each in _spread(word[: held.start()] + one + word[held.end() :])]
+
+
+def _on_the_way(start: str, stands: list[str], page: list[str]) -> Iterator[tuple[str, int, bool]]:
+    """Each place on the way to `page` where `find` may start: how `find` spells it ("" as `page` does), how many parts of
+    `page` lead there, and whether that is known. From a folder nobody knows it may be any, and `$d/..` as well `x/..`."""
+    spelled = _slashed(_from_home(start))
+    if LIVE in spelled and (one_name := posixpath.normpath(spelled)) != spelled:
+        yield from _on_the_way(one_name, stands, page)
+    unsure = _UNSURE.search(spelled)
+    if climbs := unsure is not None and LIVE not in spelled and "/.." in spelled[unsure.start() :]:
+        unsure = _UNSURE.search(spelled := posixpath.normpath(spelled))
+    cut = spelled.rfind("/", 0, unsure.start()) + 1 if unsure else len(spelled)
+    names, below = [folded(part) for part in page], _parts(spelled[cut:])
+    for place in dict.fromkeys(_from(stand, spelled[:cut] or ".") for stand in stands):
+        if LIVE in place + spelled:
+            yield from (("" if LIVE in spelled else spelled, at, False) for at in range(1, len(page) + 1))
+            continue
+        above = folded(_slashed(_on_disk(os.path.realpath, place))).rstrip("/").split("/")
+        at = len(above) + len(below)
+        if at <= len(page) and above == names[: len(above)] and all(map(_fits, below, names[len(above) :])):
+            found = iter(page[len(above) : at])
+            yield f"{LIVE}/.." if climbs else spelled[:cut] + re.sub(
+                r"[^/]+", lambda part: "." if part[0] == "." else next(found), spelled[cut:]), at, True  # noqa: B023
+
+
+def _hands_on(tests: list[tuple[str, str]], limits: dict[str, int], start: str, at: int, page: list[str]) -> bool:
+    """Whether `find` may hand on the folder that `page` leads to or a file of the page's in it, when `start` spells the
+    first `at` parts of `page`. Each folder on the way is tested too, and may be passed over with all below it."""
+    way = list(accumulate([start or "/".join(page[:at]) or "/", *page[at:]], lambda above, name: f"{above.removesuffix('/')}/{name}"))
+    for depth, paths in enumerate([*([path] for path in way), [f"{way[-1].removesuffix('/')}/{file}" for file in _PAGE_FILES]]):
+        ends = [end for path in paths for end in _ends(tests, path, "f" if depth == len(way) else "d")] if depth >= limits["-mindepth"] else []
+        if depth >= len(way) - 1 and any(handed for _, _, handed in ends):
+            return True
+        if depth >= limits["-maxdepth"] or (ends and all(over for _, over, _ in ends)):
+            break
+    return False
+
+
+def _ends(tests: list[tuple[str, str]], path: str, kind: str) -> set[_End]:
+    """Every way the tests may end for one file: whether they hold (None: decided before an `-o`, so the rest isn't asked),
+    whether `find` passes over what is below it, and whether it hands the file on."""
+    ends: set[_End] = {(True, False, False)}
+    around: list[tuple[set[_End], bool]] = []
+    negated = False
+    for word, value in tests:
+        others = {end for end in ends if not end[0]}
+        if word == "!":
+            negated = not negated
+        elif word in ("-o", ","):
+            ends = {(word == "," or holds is False or None, over, handed) for holds, over, handed in ends}
+        elif word == "(":
+            around.append((others, negated))
+            ends, negated = ends - others, False
+        elif word == ")" and around:
+            others, negated = around.pop()
+            ends, negated = others | {((holds is not False) != negated, over, handed) for holds, over, handed in ends}, False
+        elif word != "-a":
+            says = _holds(word, value, path, kind) if len(others) < len(ends) else ()
+            ends = others | {(holds != negated, over or word == "-prune", handed or bool(_HANDS_ON.fullmatch(word)))
+                             for _, over, handed in ends - others for holds in says}
+            negated = False
+    return ends
+
+
+def _holds(word: str, value: str, path: str, kind: str) -> set[bool]:
+    """What a test of `find` may say of one file: both, for one the guard doesn't know."""
+    if _FIND_BY_NAME.fullmatch(word):
+        return _like(value, path if "path" in word or "whole" in word else path.rstrip("/").rpartition("/")[2] or "/", word[1] == "i")
+    if word == "-type":
+        return {kind in value, kind in value or LIVE in value}
+    said = f"{word} {value}".rstrip()
+    return {False} if _NEVER.fullmatch(said) else {True} if _ALWAYS.fullmatch(said) else {True, False}
+
+
+def _like(pattern: str, name: str, any_case: bool) -> set[bool]:
+    """Whether a pattern of `find` fits `name`. Both, when only the letter case differs, which the disk may spell otherwise
+    than the command, or a part of either can't be read."""
+    glob = _glob(pattern)
+    shown = _slashed(glob.replace(LIVE, "*"))
+    fits = {fnmatchcase(folded(name), folded(shown))}
+    fits = fits if any_case else {fnmatchcase(name, shown)} | (fits & {True})
+    return {True, False} if LIVE in name or (LIVE in glob and True in fits) else fits
+
+
+def _glob(pattern: str) -> str:
+    """A pattern of `find` as `fnmatch` writes it, LIVE for what it can't."""
+    pattern = pattern if len(pattern) < _LONGEST_PATTERN else pattern[:_LONGEST_PATTERN] + LIVE
+    return _ESCAPED.sub(lambda found: "[!" if found[0] == "[^" else f"[{found[1]}]" if found[1] in ("*", "?", "[") else found[1],
+                        _ODD_CLASS.sub(LIVE, pattern))
+
+
+def _pattern_first(name: str, rest: list[str]) -> bool:
+    """Whether the first word after a search's options is its pattern."""
+    return name in _SEARCHES and (name == "fd" or not any(map(_GIVES_A_PATTERN.fullmatch, rest)))
+
+
+def _looks_in(name: str, rest: list[str]) -> list[str]:
+    """The words that may say where a program looks: no option, no value of
+    one and no pattern. An option taken for one with a value adds a refusal."""
+    if name == "find":
+        return _read_find(rest)[0]
+    words = [word for before, word in zip(["", *rest], rest, strict=False) if word[:1] != "-" and not (
+        name in _SEARCHES and _TAKES_A_VALUE.fullmatch(f"{name} {before}"))]
+    return words[1:] if _pattern_first(name, rest) else words
+
+
+def _reached(path: str, starts: list[str], vault: Path | None) -> str | None:
+    """What `path` names from one of `starts`. A relative glob names the vault
+    only as `*` or `*/…`: `.[]` or `v1.*` is a word more often than a path."""
+    for start in starts if 0 < len(path) < _LONGEST_PATH else []:
+        found = _names(_from(start, path), vault) if len(start) < _LONGEST_PATH else None
+        if found and (found != _AS_A_WHOLE or not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))):
+            return found
+    return None
+
+
+def _names(path: str, vault: Path | None) -> str | None:
+    """What `path` names, its globs and LIVE standing for anything: the page's
+    files or their folder, an access file, the vault or a glob right below it."""
+    unsure = _UNSURE.search(path)
+    cut = path.rfind("/", 0, unsure.start()) + 1 if unsure else len(path)
+    parts, root = _parts(path[cut:]), _parts(asked(os.path.realpath, vault)) if vault else []
+    anywhere = next((i for i, part in enumerate(parts) if LIVE in part or part == "**"), len(parts))
+    for i in range(anywhere + 1, len(parts)):
+        if parts[i][:2] in (".e", "sy") and (found := _the_vaults(parts[i:])):
+            return found
+    parts = [*_parts(_on_disk(os.path.realpath, path[:cut])), *parts] if cut else parts
+    if not root or len(parts) < len(root) or not all(map(_fits, parts, root)):
+        return None
+    spelled, below = all(part.strip(f"*?{LIVE}") for part in parts[: len(root)]), parts[len(root) :]
+    if below and (spelled or not _UNSURE.match(below[0])) and (found := _the_vaults(below)):
+        return found
+    return _AS_A_WHOLE if spelled and (not below or _UNSURE.search(below[0])) else None
+
+
+def _parts(path: str) -> list[str]:
+    return [part for part in folded(_slashed(path)).split("/") if part not in ("", ".")]
+
+
+def _the_vaults(below: list[str]) -> str | None:
+    """Why a path to `below`, the parts of a path in the vault, is refused."""
+    return next((why for parts, why in _OF_THE_VAULT.items()
+                 if len(parts) == len(below) and all(map(_fits, below, parts))), None)
+
+
+def _fits(pattern: str, name: str) -> bool:
+    """Whether a part of a path that may hold globs and LIVE can be `name`."""
+    if not _UNSURE.search(pattern):
+        return pattern == name
+    hidden = name[0] == "." and pattern[0] in "*?["
+    return not hidden and fnmatchcase(name, _glob(pattern).replace(LIVE, "*"))
+
+
+def _paths_in(word: str) -> list[str]:
+    """Each path that `word` may hold, a brace list in it unknown: all of it,
+    what is glued to an option and, in a word without blanks, its parts. A
+    URL of a file also as its percent signs read."""
+    parts = [] if _SPACE.search(word) else [re.sub(r"[{}]", "", part) for part in _FRAGMENT.split(word)]
+    glued = [word[2:], *_GLUED.findall(word)] if word[:1] == "-" else []
+    read = _FRAGMENT.split(unquote(word)) if "%" in word and "file:" in word.lower() else []
+    return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts, *read]))
 
 
 @dataclass(frozen=True)
@@ -404,13 +842,20 @@ class Call:
     words after it, or a whole segment (`program` ""). `here` is the folder
     it runs in as far as the guard can follow, else None; a segment's is None
     once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
-    variable moves the git dir or work tree."""
+    variable moves the git dir or work tree. The reader's segments also say
+    which folders they may stand in, whether their shell left the account and
+    whether what they print is given to something that may open what it names."""
 
     program: str
     args: list[str]
     here: Path | None
     redirected: bool
     raw: str = ""
+    command: shellread.Command = field(default_factory=shellread.Command)
+    stands: tuple[str, ...] = ()
+    piped: bool = False
+    left: bool = False
+    given: bool = False
 
 
 def walk(command: str, cwd: str | None) -> Iterator[Call]:
@@ -427,7 +872,7 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
             here = _moved(here, words[1] if len(words) > 1 else None)
             changed_folder = True
         elif words:
-            if _ENV_CHDIR.search(raw):
+            if _ENV_CHDIR.match(raw):
                 here = None
             moves = any(word in _CD_WORDS for word in words)
             yield Call("", words, None if moves else here, redirected, raw)
@@ -441,6 +886,76 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
                     here = None
         if changed_folder and joiner.strip() != "&&":
             here = None
+
+
+def composed_calls(command: str, cwd: str | None) -> Iterator[Call]:
+    """`walk` over the reader's commands, `$` for what only the shell knows."""
+    redirected = any(_GIT_ENV.search(word) for c in shellread.commands(command) for word in c.words)
+    for whole in shellread.scripts(command):
+        for call in _calls(whole.pipelines, Path(cwd) if cwd and not redirected else None):
+            args, raw = [word.replace(LIVE, "$") for word in call.args], call.raw.replace(LIVE, "$")
+            yield Call("", args, call.here, redirected, raw)
+            for i, word in enumerate(args):
+                if (name := _program(word)) in ("git", "gh"):
+                    yield Call(name, args[i + 1 :], call.here, redirected, raw)
+
+
+def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
+           left: bool = False, given: bool = False) -> Iterator[Call]:
+    """Every command of a reading, each before those it runs in `$(…)` or hands to a shell. As in `walk`, a plain `cd`
+    carries `here` only across `&&`. For `stands` a `cd` counts as done, unless it may not have run (after `||`, in a
+    pipe) or its folder isn't there. `given`: what they print comes to a program that may open what it names."""
+    moved = False
+    for pipeline, onward in zip(pipelines, _given_on(pipelines, given), strict=True):
+        here = here if not moved or pipeline.joiner == "&&" else None
+        raw = pipeline.said()
+        for at, (command, gives) in enumerate(zip(pipeline.commands, onward, strict=True)):
+            args, before = command.args, (here, stands)
+            env = next((i for i, word in enumerate(args) if _program(word) == "env"), len(args))
+            own = None if any(map(_TO_A_FOLDER.fullmatch, args[env + 1 :])) else here
+            cd = next((i for i, word in enumerate(args) if word in _CD_WORDS or _program(word) == "git"), None)
+            if cd is not None and args[cd] in _CD_WORDS:
+                target = next((word for word in args[cd + 1 :] if word == "-" or word[:1] != "-"), "~")
+                done = not (cd or command.grouped or pipeline.commands[1:] or pipeline.joiner in ("||", ")"))
+                plain = done and args[0] in ("cd", "pushd") and args[1:] in ([], [target]) and not (
+                    _GLOB.search(target) or target[:1] == "{")
+                here = _place_quietly(here, target.replace(LIVE, "$"), stood_on=True) if plain and here and target != "-" else None
+                moved, there = True, LIVE if target == "-" or args[cd] == "popd" else target
+                places = {stand: _from(stand, there) for stand in stands}
+                stay = (at for at, to in places.items() if not (done and (LIVE in to or _on_disk(os.path.isdir, to))))
+                stands = tuple(dict.fromkeys((*stay, *places.values())))
+            yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives)
+            yield from _calls(command.inner, *before, left, _takes_on(command, gives, any(LIVE in word for word in command.words)))
+            for script in command.scripts:
+                yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args), gives)
+
+
+def _given_on(pipelines: list[Pipeline], given: bool) -> list[list[bool]]:
+    """For each command, whether what it prints comes to a program that may open what it names. What is printed in a group
+    goes where the group's own output does: `{ …; } | xargs`."""
+    around, told = [given], []
+    for pipeline in reversed(pipelines):
+        onward: list[bool] = []
+        for command, reader in zip(pipeline.commands[::-1], [None, *pipeline.commands[:0:-1]], strict=True):
+            onward.append(command.feeds or (_takes_on(reader, onward[-1]) if reader else around[-1]))
+            closes, opens = command.groups()
+            around += onward[-1:] * closes
+            del around[max(1, len(around) - opens) :]
+        told.append(onward[::-1])
+    return told[::-1]
+
+
+def _takes_on(command: shellread.Command, gives: bool, in_words: bool = False) -> bool:
+    """Whether a list that `command` reads, or has `in_words`, comes to a program that may open what it names: itself, or
+    one that it `gives` what it prints, when the names are in that."""
+    at = shellread.program_at(command.args)
+    name, rest = _program("".join(command.args[at : at + 1])), command.args[at + 1 :]
+    opens = in_words or name not in _ONLY_SHOWS or command.groups()[1] or any(map(_OPENS_WHAT_IT_READS.search, command.args)) or (
+        command.inner and name in ("awk", "sed"))
+    options = [word for before, word in zip(["", *rest], takewhile("--".__ne__, rest), strict=False)
+               if not _TAKES_A_VALUE.fullmatch(f"{name} {before}")]
+    return name not in ("[", "[[", "test") and bool(opens or (gives and not any(
+        _SAYS_NO_NAME.fullmatch(f"{name} {said}") for said in ("".join(rest), *options))))
 
 
 @dataclass(frozen=True)
@@ -504,7 +1019,7 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         return None
     if call.repo is None:
         return f"{account} can't {sub} here: can't tell which repo"
-    return can_write(call.repo)
+    return asked(can_write, call.repo)
 
 
 def _config_writes_remote(rest: list[str]) -> bool:

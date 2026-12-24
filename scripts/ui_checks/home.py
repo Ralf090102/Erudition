@@ -17,6 +17,7 @@ import copy
 import sys
 
 from ui_check import *  # noqa: F403
+from ui_checks.shell import settled, sowing
 
 DAY = "Tuesday 10 March"
 """`ui_world.NOW`'s day, the band's title."""
@@ -46,6 +47,7 @@ def row(thread: str, title: str, share: float | None, state: str = "working", *,
     tokens = round(share * compacts_at) if share is not None else 120_000
     return {"thread": thread, "title": title, "project": {"letter": letter, "name": name, "path": f"01-Projects/{name}/{name}.md"},
             "machine": "my-laptop", "state": state, "since": since, "waiting_known": True, "tokens": tokens,
+            "compactions": sum(mark["kind"] == "compaction" for mark in (ridge or {}).get("marks", [])),
             "compacts_at": compacts_at if share is not None else None, "share": share,
             "near": share is not None and share >= 0.8, "groups": split(tokens) if groups else None,
             "reserve": reserve if share is not None else None, "frees": {"tokens": frees, "mark": "≈"} if frees else None,
@@ -388,7 +390,7 @@ def check_home_draws_first_from_its_own_load(site: Callable[..., Site]) -> None:
     page.evaluate("location.hash = '#/'")
     page.locator("#app .skeleton").first.wait_for()
     with page.expect_response(re.compile(r"/api/home\?poll=1$")):
-        come_back(page)
+        page.evaluate("import('/rail.js').then(rail => { rail.refresh(); })")
     page.wait_for_timeout(300)
     assert page.locator("#today .timeline li p").count() == 0, "Home drew the poll's answer"
     assert page.locator("#app [aria-busy=true]").count() >= 1
@@ -451,6 +453,26 @@ def check_homes_sync_wait_ends_when_home_is_left(site: Callable[..., Site]) -> N
     page.locator(".memory").first.wait_for()
     page.wait_for_timeout(2_500)
     assert len(asked) == 1, asked
+
+
+def check_sync_now_sends_the_files_it_was_shown_with(site: Callable[..., Site]) -> None:
+    """The access files wait for the person's word and change again: the
+    button with the focus says the same and is another one."""
+    versions = ["first"]
+    held = {"state": "held", "at": None, "lines": [], "files": ["System/machines.toml"]}
+    s = stubbed(site, threads(), change=shop, base=page_world, home=lambda home: home.update(sync={**held, "version": versions[-1]}))
+    page = s.page
+    button = page.locator("#sync").get_by_role("button", name="Sync now")
+    button.focus()
+    versions.append("second")
+    log_line(s, "Greased the tins")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    assert not focused(page).startswith("sync"), focused(page)
+    asked: list[dict] = []
+    page.route("**/api/sync", lambda route: (asked.append(route.request.post_data_json), route.fulfill(json={})))
+    button.click()
+    soon(page, lambda: bool(asked))
+    assert asked[0]["push_access"] == "second", asked
 
 
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
@@ -893,6 +915,7 @@ def check_the_sync_line(site: Callable[..., Site]) -> None:
     assert "# one more line" in page_world.git(s.vault, "show", f"origin/main:{ACCESS_LIST}")
     theirs = s.beside("thread-bakery", "acme")
     answers(theirs, "/api/thread", lambda said: said.update(sync={"state": "failed", "at": None}))
+    poll(theirs)
     theirs.get_by_text("Not synced.", exact=True).wait_for(timeout=8_000)
 
 
@@ -982,6 +1005,37 @@ def check_two_ticked_at_once(site: Callable[..., Site]) -> None:
     assert D1 in log_of(s, MARCH_5) and D2 in log_of(s, MARCH_10)
 
 
+def check_discard_means_the_drafts_that_are_ticked(site: Callable[..., Site]) -> None:
+    s = one_of_two_ticked_is_handled_elsewhere(site, "Discard")
+    assert not focused(s.page).startswith("bulk"), focused(s.page)
+
+
+def one_of_two_ticked_is_handled_elsewhere(site: Callable[..., Site], button: str) -> Site:
+    """The focus is on `button` below the two ticked drafts when `d2` goes."""
+    s = reviewing(site)
+    for box in s.page.locator("#needs").get_by_role("checkbox").all():
+        box.check()
+    bulk = s.page.locator(".bulk")
+    bulk.get_by_role("button", name=button).focus()
+    interface = load_interface(s.vault, load_manifest(s.vault))
+    pending.resolve_pending(s.vault, interface, ["d2"], today=ui_world.NOW.date())
+    until(lambda: s.page.wait_for_timeout(50) or squeeze(bulk.inner_text()) == "1 selected: Approve Discard")
+    return s
+
+
+def check_the_two_buttons_mean_the_drafts_that_are_ticked(site: Callable[..., Site]) -> None:
+    """One of the two ticked is handled elsewhere: the focus doesn't stay on
+    the button that meant both."""
+    s = one_of_two_ticked_is_handled_elsewhere(site, "Approve")
+    assert not focused(s.page).startswith("bulk"), focused(s.page)
+    bulk = s.page.locator(".bulk")
+    asked: list[dict] = []
+    s.page.on("request", lambda request: asked.append(request.post_data_json) if request.url.endswith("/api/drafts") else None)
+    bulk.get_by_role("button", name="Approve").click()
+    answered(s)
+    assert D1 in log_of(s, MARCH_5) and len(asked) == 1 and "d2" not in json.dumps(asked), asked
+
+
 def check_undo_changes_nothing(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     before = [(s.vault / rel).read_bytes() for rel in (MARCH_5, MARCH_10)]
@@ -1002,7 +1056,7 @@ def check_closing_the_tab_saves_what_waits(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
     s.page.wait_for_timeout(2000)
-    s.page.close()
+    close_tab(s.page)
     until(lambda: D2 in log_of(s, MARCH_10), within=3)
     assert s.ended(15) and s.process.returncode == 0
 
@@ -1017,7 +1071,7 @@ def check_closing_the_tab_while_a_draft_is_being_saved_saves_it(site: Callable[.
     until(lambda: s.page.wait_for_timeout(50) or s.page.locator(".toast", has_text="Saving").count() == 1)
     until(lambda: s.page.wait_for_timeout(50) or bool(held))
     assert D2 not in log_of(s, MARCH_10)
-    s.page.close()
+    close_tab(s.page)
     until(lambda: D2 in log_of(s, MARCH_10), within=3)
     assert log_of(s, MARCH_10).count("^d2") == 1
 
@@ -1154,3 +1208,105 @@ def check_an_account_tag_sits_on_the_neutral_surface(site: Callable[..., Site]) 
           const said = getComputedStyle(i).backgroundColor; i.remove(); return said; }""")
         grounds = page.locator("#app .tag").evaluate_all("all => all.map(tag => getComputedStyle(tag).backgroundColor)")
         assert set(grounds) == {probe}, (appearance, grounds, probe)
+
+
+def fills_up(s: Site, log: page_world.Transcript, tokens: int) -> None:
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, tokens)
+    threadpage.bind(s.vault, "thread-sowing", str(log.save(s.vault.parent / "home" / ".claude")))
+
+
+def check_the_panel_keeps_its_thread_while_a_person_is_in_it(site: Callable[..., Site]) -> None:
+    """Another thread becomes the fullest. What is typed about compacting
+    stays in view with its own button, and is what that button sends. Once
+    the person has left the panel it shows the fullest thread."""
+    s = site(shop, page_world)
+    page, sent = s.page, []
+    page.route("**/api/compact", lambda route: (sent.append(route.request.post_data_json), route.fulfill(json={"asked": True})))
+    settled(page)
+    panel, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    ours = "Order form and prices"
+    assert panel.get_attribute("aria-label") == f"The fullest thread: {ours}"
+    text.click()
+    page.keyboard.type("keep the prices")
+    page.keyboard.press("Tab")
+    log = sowing(s)
+    fills_up(s, log, 140_000)
+    page.locator("#working .cards").get_by_role("link", name="Sow the winter seeds").wait_for(timeout=2 * WITHIN)
+    assert panel.locator("h3").inner_text() == ours and panel.get_attribute("aria-label") == ours
+    assert text.input_value() == "keep the prices" and page.evaluate("document.activeElement.textContent") == "Compact"
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(sent) == 1)
+    assert sent == [{"thread": SHOP, "instructions": "keep the prices"}]
+
+    fills_up(s, log, 141_000)
+    page.wait_for_timeout(WITHIN + 500)
+    assert panel.locator("h3").inner_text() == ours, "it went on to another thread under the focus"
+    page.get_by_role("link", name="Whole log").focus()
+    page.locator("#working .feature h3", has_text="Sow the winter seeds").wait_for(timeout=WITHIN)
+    assert panel.get_attribute("aria-label") == "The fullest thread: Sow the winter seeds"
+
+
+def check_a_compaction_is_seen_in_a_thread_that_isnt_the_fullest_any_more(site: Callable[..., Site]) -> None:
+    """It makes the thread small, so the answer that brings it gives the
+    ridge of another one. The panel keeps the thread under the focus."""
+    s = site(shop, page_world)
+    page = s.page
+    page.route("**/api/compact", lambda route: route.fulfill(json={"asked": True}))
+    fills_up(s, sowing(s), 60_000)
+    settled(page)
+    panel = page.locator("#working .feature")
+    assert panel.locator("h3").inner_text() == "Order form and prices"
+    panel.get_by_role("button", name="Compact", exact=True).focus()
+    page.keyboard.press("Enter")
+    panel.get_by_text("Compaction asked").wait_for()
+    log = talk(s.vault)
+    log.compaction(167_000, 24_000)
+    save(s.vault, log)
+    panel.get_by_text("Compacted", exact=True).wait_for(timeout=2 * WITHIN)
+    assert panel.locator("h3").inner_text() == "Order form and prices"
+
+
+def check_text_about_compacting_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:
+    """Typed, left, and then the thread is off the list. The text goes with
+    a person's own Escape or deletion only."""
+    rows = threads()
+    s = site(normal, ui_world)
+    page, given = s.page, {"threads": rows}
+    stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(given["threads"]), problems=[]))
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    settled(page)
+    panel, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    ours = panel.locator("h3").inner_text()
+    text.fill("keep the prices")
+    page.get_by_role("link", name="Whole log").focus()
+    given["threads"] = rows[1:]
+    with page.expect_response(re.compile("/api/active")):
+        poll(page)
+    page.wait_for_timeout(300)
+    assert inner_texts(page.locator("#working .cards h3")) == [one["title"] for one in rows[1:]]
+    assert panel.locator("h3").inner_text() == ours and text.input_value() == "keep the prices"
+    assert "Not running any more" in panel.text_content()
+    text.fill("")
+    page.get_by_role("link", name="Whole log").focus()
+    page.locator("#working .feature h3", has_text=rows[1]["title"]).wait_for()
+
+
+def check_the_focus_never_goes_to_a_control_that_acts_on_something_else(site: Callable[..., Site]) -> None:
+    """A draft is handled elsewhere while its Approve has the focus. The next
+    Enter was meant for it, so it does nothing to the draft before."""
+    s = site(shop, page_world)
+    page, sent = s.page, []
+    page.route("**/api/drafts", lambda route: (sent.append(route.request.post_data_json), route.continue_()))
+    settled(page)
+    draft = page.locator("#needs .item", has_text="Labelled the photos")
+    draft.get_by_role("button", name="Approve").focus()
+    line = "- [[Garden]] Labelled the photos \u2192 41 photos (auto:session) ^d2\n"
+    note = s.vault / MARCH_10
+    assert line in note.read_text(encoding="utf-8")
+    note.write_text(note.read_text(encoding="utf-8").replace(line, ""), encoding="utf-8", newline="\n")
+    draft.wait_for(state="detached", timeout=WITHIN)
+    assert focused(page) != "BODY" and page.evaluate("document.activeElement.matches('a, h1, h2, summary, [aria-expanded]')"), focused(page)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+    assert page.locator(".toast").count() == 0 and sent == []

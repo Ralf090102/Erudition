@@ -1061,7 +1061,7 @@ def _refresh_claude_mds(vault: Path, table: AccessTable, named: Mapping[str, str
     or write failed, nothing for an unchanged account; and those of the lines
     that tell of a failure. A config folder that can't be reached is told of
     unless its account is `named` for that very reason already."""
-    manifest = denyrules.live_manifest(vault, table)
+    manifest = denyrules.live_manifest(vault, table.accounts)
     said: list[str] = []
     failed: list[str] = []
     for account_id in sorted(set(table.accounts) - {PERSONAL}):

@@ -1,6 +1,6 @@
 /* Waiting on you, in `/api/home`'s order (R7): a thread that stopped to
-   ask, a source that couldn't be read, failed checks, the access change,
-   blocked projects, quiet machines, drafts. Home shows at most five of a
+   ask, a source that couldn't be read, failed checks, the access change, a
+   version to install, blocked projects, quiet machines, drafts. Home shows at most five of a
    kind in two columns (`waitingPart`); the `waiting` route shows every
    item, grouped by kind, and only one project's when the address names it
    (`#/waiting?project=Bakery`, the project's name as the items give it).
@@ -14,6 +14,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, muted, bad, stateText, failed} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {updatePart} from "./health.js";
 import {t3Link} from "./format.js";
 
 const KINDS = {
@@ -21,6 +22,7 @@ const KINDS = {
   error: ["Couldn't read", "Sources that couldn't be read"],
   check: ["Check failed", "Checks that failed"],
   access: ["Access change", "Access changes"],
+  update: ["Update", "Updates"],
   blocked: ["Blocked", "Blocked projects"],
   machine: ["Machine quiet", "Quiet machines"],
   draft: ["Draft Log line", "Draft Log lines"],
@@ -63,6 +65,7 @@ function items(list, home, filled, start = 1) {
       if (t3Link(item.link)) first = false;
       return h("li", {}, one);
     }
+    if (item.kind === "update") return h("li", {}, h("div", {class: "item"}, kindLabel("update", number), updatePart(home.update, "waiting")));
     return h("li", {}, item.kind === "draft" ? draftItem(item, drafts.length > 1, kindLabel("draft", number))
       : needItem(item, home, kindLabel(item.kind, number)));
   });

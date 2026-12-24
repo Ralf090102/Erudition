@@ -33,29 +33,38 @@ def _trim(log: Path) -> None:
         log.write_text("".join(lines[-_KEEP_LINES:]), encoding="utf-8")
 
 
+def _this_install() -> list[str]:
+    """How the install that runs now is started. A version with a folder of
+    its own goes by its path there, by which an upgrade sees that it is in
+    use. `-P`, because a hook runs in a repo, whose own `erudition` folder
+    must not be the one that is imported."""
+    from erudition import versions
+
+    folder = Path(sys.prefix)
+    return versions.command(folder) if versions.home_of(folder) is not None else [sys.executable, "-P", "-m", "erudition"]
+
+
 def digest_command(*args: str) -> list[str]:
-    """`python -m erudition digest ...` with this interpreter: the same
-    install the hook runs from, whatever is on PATH. `-P`, because the hook
-    runs in a repo, whose own `erudition` folder must not be the one that is
-    imported."""
-    return [sys.executable, "-P", "-m", "erudition", "digest", *args]
+    """`erudition digest ...` of the same install the hook runs from,
+    whatever is on PATH."""
+    return [*_this_install(), "digest", *args]
 
 
 def launch_server(vault: Path) -> None:
-    """Start the page's server. It prints no link. `-P` as for the digest, and
-    the vault as its folder: a worktree the server sits in could not be removed
-    on Windows."""
-    argv = [sys.executable, "-P", "-m", "erudition", "ui", "--background"]
+    """Start the page's server. It prints no link. The vault is its folder: a
+    worktree the server sits in could not be removed on Windows."""
+    argv = [*_this_install(), "ui", "--background"]
     launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
 
 
 def launch_detached(
     argv: list[str], vault: Path, env: dict[str, str] | None = None, log_name: str = LOG_NAME, cwd: Path | None = None,
-) -> None:
+) -> subprocess.Popen[bytes]:
     """Start `argv` so it outlives the hook, logging to `.erudition/`. It gets
     the vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR) as
     ERUDITION_VAULT_PATH, so the digest can't fall back to another one.
-    `env` replaces the hook's environment when given."""
+    `env` replaces the hook's environment when given. Gives the process, for
+    which nobody waits here."""
     log = Path(vault) / ".erudition" / log_name
     ensure_workdir(log.parent)
     _trim(log)
@@ -73,11 +82,11 @@ def launch_detached(
             # platform: DETACHED_PROCESS has no console, so Windows opens a visible one for each child (claude, git)
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             try:
-                subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+                return subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
             except OSError:
                 # platform: the hook's Windows job forbids breakaway; a kill-on-close job then ends the digest too
-                subprocess.Popen(argv, creationflags=flags, **kwargs)
+                return subprocess.Popen(argv, creationflags=flags, **kwargs)
         else:
-            subprocess.Popen(argv, start_new_session=True, **kwargs)
+            return subprocess.Popen(argv, start_new_session=True, **kwargs)
     finally:
         out.close()

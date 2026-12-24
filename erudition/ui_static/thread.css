@@ -27,6 +27,20 @@
   .sheet > .thread-side { grid-area: side; }
 }
 
+/* The story's end: the way to its routine commands, and what became of asking. */
+.thread .routine { display: grid; justify-items: start; gap: 6px; }
+.thread .routine > :empty { margin-top: -6px; }
+
+/* What a compaction's summary doesn't name: the sizes stand under each other
+   at the right edge. */
+#story .unnamed { width: 100%; }
+#story .unnamed > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start; }
+#story .unnamed > div > :empty { margin-top: -4px; }
+#story .unnamed [role=status]:not(:empty) { padding-top: 6px; }
+#story .unnamed ul { width: 100%; }
+#story .unnamed .line { grid-template-columns: minmax(0, 1fr) 3.4em 1em; overflow-wrap: anywhere; }
+#story .unnamed .mark { grid-column: 3; }
+
 /* The panel: the share full, the bar and its legend, how it grew, compacting. */
 .thread-panel { background: var(--panel); color: var(--panel-text); border-radius: var(--rounded-card); padding: var(--spacing-lg); display: grid;
   grid-template-columns: minmax(0, 1fr); gap: var(--spacing-md); }
@@ -100,6 +114,13 @@
 .fills.how .why { padding: 0 0 5px 14px; }
 .fills.how .leaf > a { line-height: 24px; }
 .fills.how .turn > p { padding-left: 14px; }
+/* A subagent's own window: only the words of one that it started may be cut. */
+.fills.how .own { padding-bottom: 5px; }
+.fills.how .own > * { max-width: 100%; white-space: normal; }
+.fills.how .own .says { flex: none; margin-left: -4px; }
+.fills.how .own-files { padding: 0 0 5px 28px; }
+.fills.how .own-files > .tree { padding-left: 0; }
+.fills.how .own-files > p { padding-left: 14px; }
 
 /* A server's switch, a skill's three states, and turning the unused off. */
 .toggle { flex: none; position: relative; width: 26px; height: 15px; min-height: 0; padding: 0; border: 1px solid var(--text); border-radius: var(--rounded-control); background: none; }

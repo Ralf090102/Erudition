@@ -149,6 +149,8 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 - `erudition lint --scope acme` lints as that work account; in the account's own session, plain `erudition lint` does the same. It reads only the notes the account may read and ends with `as acme: N notes` and the counts. A link it can't resolve is `info` ("can't be checked from this account"), whether the target is hidden or missing; `info` never changes the exit code. Unused resources and images are left out, and L15 names only what could never be an account. A path the account may not read and one that doesn't exist get the same line: `not a note this account can lint`. A work session's Stop reports the same findings for the files the account may write.
 - The rule table: L7's level is `warn` (`info` for a work account).
+- A note that can't be read is named as `<path>: couldn't be read`, and the run ends with exit 1.
+- `bootstrap`, `doctor`, `pending`, `upgrade`, `digest --stats` and a `lint` without `--scope` run as the personal account only where every vault concerned, this machine's and the one the command reads, calls the Claude config folder personal.
 
 **CLAUDE.md**
 
