@@ -1256,7 +1256,8 @@ def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> No
 
 FROST = ("The last frost here falls around the twentieth of April. Beans, courgettes and tomatoes stay under glass until then, and the fleece "
          "stays by the door for a week after. The forecast on the radio is for the valley: it is two degrees colder up here.")
-OLD = "Not opened by a thread on this machine in 60 days"
+OLD = "Not known to have been opened by a thread on this machine in 60 days"
+UNSEEN = "A search through a whole folder, or a script, may have read one unseen."
 
 
 def untidy(vault: Path) -> None:
@@ -1331,7 +1332,7 @@ def check_a_memory_to_tidy_says_where_it_is_and_how_old(site: Callable[..., Site
     assert said[:2] == ["Frost dates In your notes · 29 Jan", "Frost in april code-garden · 7 Mar"], said
     assert sorted(said[2:5]) == ["Watering In your notes · 8 Feb", "Watering code-attic · 18 Feb", "Watering code-garden · 1 Mar"], said
     assert said[5:] == ["Seed list In your notes · 25 Dec 2025", "Fence posts code-garden · 3 Feb 2025", "Old shed code-garden · 10 Dec 2025"], said
-    assert page.locator("#tidy").get_by_text(OLD, exact=True).is_visible()
+    assert page.locator("#tidy").get_by_text(OLD, exact=True).is_visible() and page.locator("#tidy").get_by_text(UNSEEN, exact=True).is_visible()
     assert not candidate(page, "Old shed").get_by_text("The key hangs behind the door.").is_visible()
     assert page.locator("#app section.card:not(#tidy) .memory").count() == 12
     assert inner_texts(page.locator("#tidy .acts"))[-1].split() == ["Delete", "Keep"]
@@ -1449,7 +1450,7 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     assert squeeze(head.inner_text()) == "To tidy, 5" and tidy.get_by_text(OLD).count() == 1
     told.update(state="ready", days=34)
     tidy.get_by_text("This machine keeps sessions for 34 days, too few to tell.").wait_for(timeout=12_000)
-    assert squeeze(head.inner_text()) == "To tidy, 2" and tidy.get_by_text(OLD).count() == 1
+    assert squeeze(head.inner_text()) == "To tidy, 2" and tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text(UNSEEN).count() == 0
     told.update(same=[])
     come_back(page)
     page.locator("#tidy summary", has_text="Nothing to tidy.").wait_for()
@@ -1457,7 +1458,7 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     come_back(page)
     why = "A command that can't be read, in a thread of 8 Mar, may have opened any of them."
     tidy.get_by_text(why).wait_for()
-    assert tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text("too few to tell").count() == 0
+    assert tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text("too few to tell").count() == 0 and tidy.get_by_text(UNSEEN).count() == 0
     shots_at(page, shots, "tidy-untold")
     told.update(state="reading", untold=None)
     with page.expect_response("**/api/memory-tidy"):
@@ -1503,7 +1504,7 @@ def check_what_there_is_to_tidy_moves_nothing_that_is_typed(site: Callable[..., 
 
 def check_memories_opened_first_say_whose_threads_were_asked(site: Callable[..., Site]) -> None:
     """Before Home was ever shown, and while who looks isn't known yet."""
-    theirs = "Not opened by this account's threads on this machine in 60 days"
+    theirs = "Not known to have been opened by this account's threads on this machine in 60 days"
 
     def with_theirs(vault: Path) -> None:
         untidy(vault)

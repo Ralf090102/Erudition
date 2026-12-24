@@ -281,9 +281,10 @@ function tidySection({same, unopened}) {
   const part = (label, ...kids) => h("div", {class: "part"}, muted(label), ...kids);
   const inside = [
     same.length ? part("Nearly the same text, or the same name", same.map(group)) : null,
-    unopened.length || isShort || given.untold ? part(`Not opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
+    unopened.length || isShort || given.untold ? part(`Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
       isShort ? h("p", {}, `This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`)
-        : given.untold ? h("p", {}, `A command that can't be read, in a thread of ${shortDay(dayOf(new Date(given.untold)))}, may have opened any of them.`) : unopened.map(notOpened)) : null,
+        : given.untold ? h("p", {}, `A command that can't be read, in a thread of ${shortDay(dayOf(new Date(given.untold)))}, may have opened any of them.`)
+        : [muted("A search through a whole folder, or a script, may have read one unseen."), ...unopened.map(notOpened)]) : null,
     given.kept ? h("div", {class: "acts"}, muted(`${given.kept} kept`), btn("Bring back", keepNone, "bring back", "text"), told("bring back")) : null].filter(Boolean);
   return section(error ? bad(`Not up to date: ${error.replace(/\.$/, "")}.`) : null, inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
 }
