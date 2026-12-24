@@ -42,15 +42,20 @@ def main(*given, **named):
     try:
         from erudition._bridge import instead_of
     except Exception:
-        if {"hook", "git-guard"} <= set(sys.argv) and any(word.split("=")[0] == "--scope" for word in sys.argv):
-            os._exit(2)
+        if "hook" in sys.argv and any(word.split("=")[0] == "--scope" for word in sys.argv):
+            if "thread-filter" in sys.argv:
+                print(@NOTE@, flush=True)
+                os._exit(0)
+            if "git-guard" in sys.argv:
+                os._exit(2)
         return _main_of_this_install()
     return instead_of(_main_of_this_install)
-'''
+'''.replace(b"@NOTE@", ascii(windows.NOTE).encode())
 
 
 def for_posix(home: Path) -> bytes:
-    text = _source("posix.sh").replace("@ASK@", _quoted(windows.ASK), 1).replace("@YES@", str(windows.YES), 1)
+    text = _source("posix.sh").replace("@ASK@", _quoted(windows.ASK), 1).replace("@NOTE@", _quoted(windows.NOTE), 1)
+    text = text.replace("@YES@", str(windows.YES), 1)
     return os.fsencode(text.replace("@HOME@", _quoted(str(home)), 1))
 
 

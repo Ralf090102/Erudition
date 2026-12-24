@@ -259,14 +259,22 @@ def check_launcher(r: Report) -> None:
     paths = upgrade.uvs_paths(upgrade.Host())
     place = paths.shim(sys.platform == "win32") if paths else None
     if found is None:
-        writes = f"; erudition upgrade writes the launcher {place}" if place else ""
-        r.warn("launcher", f"no erudition is on the PATH, so a new session doesn't find {current}{writes}")
+        writes = f"erudition upgrade writes the launcher {place}" if place else "with uv on the PATH, erudition upgrade writes the launcher"
+        r.warn("launcher", f"no erudition is on the PATH, so a new session doesn't find {current}; {writes}")
         return
-    if paths is not None and there.on_the_path(Path(found), paths.folder) == "bridge":
+    runs = there.on_the_path(Path(found), paths.folder if paths else None)
+    if runs == "bridge":
         return
-    here = place is None or access.same_folder(Path(found).parent, place.parent)
-    r.warn("launcher", f"the erudition on the PATH ({found}) is another program, so a new session may not run {current}; "
-                       + ("erudition upgrade puts the launcher back" if here else f"the launcher is {place}, which has to come first"))
+    if runs == "unread":
+        r.warn("launcher", f"the erudition on the PATH ({found}) can't be read, so nobody can tell what a new session runs")
+        return
+    if place is None:
+        cure = "with uv on the PATH, erudition upgrade puts the launcher back"
+    elif access.same_folder(Path(found).parent, place.parent):
+        cure = "erudition upgrade puts the launcher back"
+    else:
+        cure = f"the launcher is {place}, which has to come first"
+    r.warn("launcher", f"the erudition on the PATH ({found}) is another program, so a new session may not run {current}; {cure}")
 
 
 def check_user_config(r: Report, vault: Path) -> None:

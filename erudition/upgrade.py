@@ -1081,7 +1081,7 @@ class _Beside:
             if missing is not None:
                 return self.failed(begun, missing, before)
             if was != seen:
-                raise Refusal(f"another run has installed {was} meanwhile; run it again")
+                raise Refusal(f"another run has put {was} in use meanwhile; run it again")
             if not versions.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), before)
             versions.step("begun")
@@ -1095,9 +1095,8 @@ class _Beside:
         print(f"✅ upgrade: {target} installed; a session that is open keeps {before} until it ends")
         if pin.version is not None and older(target, pin.version):
             print(f"⚠️ upgrade: the vault pins {pin.version}, so doctor's version check fails until the pin changes")
-        found = self.host.found(self.host.prefix) if first else None
-        if first and not self.is_the_place(found):
-            print(f"⚠️ upgrade: the PATH finds {f'{found} first' if found else 'no erudition'}, and the launcher is {self.place}")
+        if first:
+            self.say_what_the_path_finds()
         print(NEXT)
         return self.end()
 
@@ -1195,16 +1194,29 @@ class _Beside:
         print(f"↷ upgrade: would install {target} {where}{', downgrading' if older(target, was) else ''}")
         return 0
 
+    def say_what_the_path_finds(self) -> None:
+        """Once the launcher was put in a place: another one can come first."""
+        if not self.is_the_place(found := self.host.found(self.host.prefix)):
+            print(f"⚠️ upgrade: the PATH finds {f'{found} first' if found else 'no erudition'}, and the launcher is {self.place}")
+
     def say_whether_the_launcher_is_there(self) -> bool:
-        if self.runs_from_uv() or self.on_the_path() not in ("another", "nothing"):
+        if self.runs_from_uv() or self.place is None or self.launcher_is_right() or self.on_the_path() in ("bridge", "unread"):
             return True
         print(f"↷ upgrade: would put Erudition's launcher at {self.place}, which isn't there now")
         return False
 
     @property
     def place(self) -> Path | None:
-        """The `erudition` on the PATH, None when nobody knows it."""
+        """The `erudition` that is the launcher or becomes it: the one that
+        the PATH finds where that is the launcher already, since uv can put its
+        programs elsewhere by now, else uv's. None when nobody knows it."""
+        if (found := self.host.found(self.host.prefix)) and self.versions.on_the_path(Path(found)) == "launcher":
+            return Path(found)
         return self.paths.shim(self.host.platform == "win32") if self.paths else None
+
+    def launcher_is_right(self) -> bool:
+        place = self.place
+        return place is not None and self.on_the_path() == "launcher" and os.access(place, os.X_OK)
 
     def is_the_place(self, found: str | None) -> bool:
         """Whether the program that the PATH finds is the one that uv knows."""
@@ -1221,7 +1233,7 @@ class _Beside:
         beside it, and the link would end with uv's install."""
         if why := self.versions.no_lock():
             raise Refusal(why)
-        if self.place and self.place.parent.is_dir() and not os.access(self.place.parent, os.W_OK) and self.on_the_path() != "launcher":
+        if self.place and self.place.parent.is_dir() and not os.access(self.place.parent, os.W_OK) and not self.launcher_is_right():
             raise Refusal(f"nothing can be written in {self.place.parent}, where the launcher has to be")
         found = self.host.found(self.host.prefix) if self.runs_from_uv() else None
         if found is None or self.paths is None or self.is_the_place(found):
@@ -1232,14 +1244,15 @@ class _Beside:
                           f"run it again with UV_TOOL_BIN_DIR={here}")
 
     def has_moved(self) -> bool:
-        return self.versions.current() is not None or self.on_the_path() == "launcher"
+        return self.versions.current() is not None or self.on_the_path() in ("launcher", "bridge")
 
     def on_the_path(self) -> OnThePath | None:
-        return self.versions.on_the_path(self.place, self.paths.folder) if self.place and self.paths else None
+        place = self.place
+        return self.versions.on_the_path(place, self.paths.folder if self.paths else None) if place else None
 
     def runs_from_uv(self) -> bool:
         """Whether uv's install is the one in use: no version was moved to yet."""
-        return self.tool is not None and self.versions.current() is None and self.on_the_path() != "launcher"
+        return self.tool is not None and not self.has_moved()
 
     def in_use(self) -> str:
         """The version in use. Where `current` names none it is the one that
@@ -1281,18 +1294,20 @@ class _Beside:
                 except Failed as failed:
                     versions.tell(left.failed(failed.check))
                     self.say_problems()
-                    raise Refusal(_not_done(left, failed, self.said_in_use())) from failed
+                    raise Refusal(self.not_done(left, failed, self.said_in_use())) from failed
                 did = f"gone back to {left.to}" if left.goes_back else f"installed {left.to}"
                 print(f"↷ upgrade: finished an earlier run, which had {did}")
                 return left.goes_back
             versions.tell(left.failed(None))
             did = f"gone back to {left.to}" if left.goes_back else f"installed {left.to}"
             print(f"↷ upgrade: tidied up after an earlier run, which was cut short before it had {did}")
-        there = self.on_the_path()
+        there, was_right = self.on_the_path(), self.launcher_is_right()
         if why := self.put_launcher():
-            raise Refusal(f"{why}, and what is there isn't Erudition's: it may run another version than {versions.current()}")
-        if there in ("another", "nothing") and (current := versions.current()):
-            print(f"↷ upgrade: {self.place} was {'gone' if there == 'nothing' else 'another program'}; it runs {current} again")
+            raise Refusal(f"{why}; {self.what_runs(self.in_use())}")
+        if there not in (None, "bridge") and not was_right and (current := versions.current()):
+            was = {"nothing": "was gone", "launcher": "couldn't be started"}.get(there or "", "was another program")
+            print(f"↷ upgrade: {self.place} {was}; it runs {current} again")
+            self.say_what_the_path_finds()
         versions.prune(_pinned(self.vault))
         return False
 
@@ -1336,22 +1351,51 @@ class _Beside:
         return self.versions.put_launcher(self.place, self.paths.folder if self.paths else None)
 
     def take_back(self, begun: State) -> None:
-        """Have `current` name again what `erudition` runs: none while that is
-        uv's program."""
+        """Have `current` name again what was in use: none where that was uv's
+        install, which has no folder among the versions."""
         versions = self.versions
         try:
-            if self.tool is not None and begun.was == self.tool.version:
-                versions.switch_off()
-            elif begun.was is not None and versions.is_whole(begun.was):
+            if begun.was is not None and begun.was != begun.to and versions.is_whole(begun.was):
                 versions.switch(begun.was)
+            elif self.tool is not None:
+                versions.switch_off()
         except OSError as exc:
             versions.problems.append(f"{versions.home / 'current'} still names {begun.to} ({exc}); the next upgrade tries again")
 
     def failed(self, begun: State, why: Failed, in_use: str) -> int:
         self.versions.tell(begun.failed(why.check))
-        print(f"❌ upgrade: {_not_done(begun, why, in_use)}")
+        print(f"❌ upgrade: {self.not_done(begun, why, in_use)}")
         self.say_problems()
         return 1
+
+    def not_done(self, begun: State, why: Failed, in_use: str) -> str:
+        from erudition.versions import WORDS
+
+        what = "isn't in use again" if begun.goes_back else "wasn't installed"
+        return f"{begun.to} {what}: {WORDS[why.check]} ({why}); {self.what_runs(in_use)}"
+
+    def what_runs(self, in_use: str) -> str:
+        """What a new session gets from the `erudition` on the PATH after a run
+        that failed, as that says itself: `in_use` when all is as it was."""
+        import erudition
+
+        place = self.place
+        said = self.said_by(place) if place else in_use.removeprefix("uv's ")
+        if said == in_use.removeprefix("uv's "):
+            return f"{in_use} is still in use"
+        if said is not None:
+            return f"{place} runs {said} now and not {in_use}; erudition upgrade tries again"
+        if self.on_the_path() == "unread":
+            return "try again once no other program holds it"
+        there = f"{place} doesn't run Erudition now" if place and os.path.lexists(place) else f"there is no {place} now"
+        return f"{there}; this puts one there: uvx --from {PACKAGE}=={erudition.__version__} erudition upgrade"
+
+    def said_by(self, program: Path) -> str | None:
+        """The version of Erudition that this program says it is."""
+        from erudition.pins import is_version
+
+        said = self.versions.said_by(program).out.strip().removeprefix("erudition ")
+        return said if is_version(said) else None
 
     def said_in_use(self) -> str:
         return f"uv's {self.in_use()}" if self.runs_from_uv() else self.in_use()
@@ -1364,25 +1408,25 @@ class _Beside:
         """What every run says last that has changed what it could."""
         from erudition.pins import older
 
+        there, current = self.on_the_path(), None
+        try:
+            current = self.versions.current()
+        except Refusal as why:
+            self.versions.problems.append(str(why))
         self.say_problems()
         state = self.versions.state() if self.args.back else None
         if state is not None and state.held and not (self.pin.version and older(state.held, self.pin.version)):
             print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
-        there = self.on_the_path()
-        if there == "bridge" and (current := self.versions.current()):
+        if there is None and current and (found := self.host.found(self.host.prefix)) and (said := self.said_by(Path(found))) != current:
+            print(f"⚠️ upgrade: the erudition on the PATH ({found}) runs {said or 'another program'} and not {current}; "
+                  "with uv on the PATH, erudition upgrade puts the launcher there")
+        if there == "bridge" and current:
             print(f"↷ upgrade: a session from before the move keeps uv's {self.place} open. It runs {current} for every new start; "
                   "the first upgrade after that session has ended puts the launcher in its place")
         if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
-            print("↷ upgrade: uv still holds its old install; once every session from before the move has ended, "
+            print("↷ upgrade: uv still holds its old install; once every session that is open now has ended, "
                   f"delete it: {_deletes(self.paths.folder, self.host)}")
         return 0
-
-
-def _not_done(begun: State, why: Failed, in_use: str) -> str:
-    from erudition.versions import WORDS
-
-    what = "isn't in use again" if begun.goes_back else "wasn't installed"
-    return f"{begun.to} {what}: {WORDS[why.check]} ({why}); {in_use} is still in use"
 
 
 def _deletes(folder: Path, host: Host) -> str:
@@ -1503,7 +1547,8 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         if (moves_to := _moves_to(args, target, tool)) is not None:
             return beside.run(moves_to)
         if through_uvx:
-            raise Refusal(f"{target} is from before versions had folders of their own; name a newer one: erudition upgrade --to <version>")
+            raise Refusal(f"{target} is from before versions had folders of their own; name a newer one: "
+                          f"uvx --from {PACKAGE}=={installed} erudition upgrade --to <version>")
     if args.back:
         raise Refusal(f"this erudition ({host.executable}) has no version before it to go back to")
     held = _leftover_held(paths, host, windows)

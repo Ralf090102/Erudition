@@ -21,9 +21,10 @@ has to be closed: a session keeps the folder it was started from until it
 ends. That is why a folder is deleted only once no process runs from it.
 
 The `erudition` on the PATH is the launcher, which `put_launcher` puts in the
-place of uv's program. On Windows a session that was started before that keeps
-uv's `erudition.exe` open. One that only runs lets it be renamed, to
-`.erudition.exe-<8 hex>.old` beside it, which the next upgrade deletes. Where it
+place of uv's program in one step, so that there is one at each moment. On
+Windows a session that was started before that keeps uv's `erudition.exe` open.
+One that only runs lets the launcher in once that program has a second name,
+`.erudition.exe-<8 hex>.old` beside it, which a later upgrade deletes. Where it
 is read as well, uv's program stays and is bridged (`erudition.launcher`).
 
 `erudition upgrade` puts the steps together (`erudition/upgrade.py`).
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from erudition.upgrade import Refusal
 
 Result = Literal["installing", "installed", "failed", "back"]
-OnThePath = Literal["launcher", "bridge", "another", "nothing"]
+OnThePath = Literal["launcher", "bridge", "another", "unread", "nothing"]
 Check = Literal["published", "install", "files", "version", "server", "doctor"]
 WORDS: dict[Check, str] = {
     "published": "PyPI doesn't prove who published it",
@@ -213,7 +214,7 @@ def _written_beside(path: Path, data: bytes, mode: int) -> Iterator[Path]:
 def put(path: Path, data: bytes, mode: int = 0o644) -> None:
     """Replace the file at `path` in one step: `current`, `state.json`, the
     launcher and the bridge have no other writer, but for a launcher on
-    Windows that takes the place of a program that runs (`_change_places`)."""
+    Windows, which may take the place of a program that runs (`_take_the_place`)."""
     with _written_beside(path, data, mode) as temp:
         until = time.monotonic() + HELD_SECONDS
         for tried in itertools.count(1):
@@ -541,8 +542,9 @@ class Versions:
         """Delete what runs that were cut short left here and beside the
         launcher at `place`. An `.old-` folder that a session still runs from
         gets its name back while its program is there, which is what a delete
-        takes first (`_delete`). So does the program that made room for the
-        launcher (`_change_places`), when a run ended before that was there."""
+        takes first (`_delete`). The second name of the program that the
+        launcher took the place of (`_take_the_place`) goes once no session
+        runs from it; it is the first one again where that is gone."""
         for path in sorted(self.folders.iterdir()):
             ours = UNFINISHED.fullmatch(path.name)
             if ours is None or not rank(ours[1] or ours[3]) or not (path.is_dir() or is_link(path)):
@@ -642,7 +644,7 @@ class Versions:
         if launcher.leads_to(there := _bytes_of(place), self.home):
             return "launcher"
         if not there:
-            return "another" if os.path.lexists(place) else "nothing"
+            return "nothing" if not os.path.lexists(place) else "unread" if _is_shut(place) else "another"
         package = _package(tool) if WINDOWS else None
         return "bridge" if package is not None and launcher.is_bridged(package, self.home) else "another"
 
@@ -650,55 +652,83 @@ class Versions:
         """Have the launcher at `place`, the `erudition` on the PATH, when that
         is known, and else there, on Windows, the bridge in uv's install in
         `tool`. Why `place` doesn't run the version in use, else None; what was
-        there runs then as before. A launcher that is right already isn't
+        there is there then as before. A launcher that is right already isn't
         touched, and an older one that can't be replaced stays: it runs any
-        version."""
+        version, as long as it can be started."""
         from erudition import launcher
 
         if place is None or (current := self.current()) is None:
             return None
         there = self.on_the_path(place, tool)
         wanted = self._launcher(launcher.python_of(_bytes_of(place)))
+        if there == "unread":
+            return f"couldn't read {place}"
         if there == "launcher":
+            starts = os.access(place, os.X_OK)
             try:
-                if _bytes_of(place) != wanted:
-                    put(place, wanted, 0o755)
+                if not starts or _bytes_of(place) != wanted:
+                    self._take_the_place(place, wanted)
             except OSError as exc:
-                self.problems.append(f"couldn't write the launcher {place} ({_why(exc)})")
+                refused = f"couldn't write the launcher {place} ({_why(exc)})"
+                if not starts:
+                    return refused
+                self.problems.append(refused)
             return None
         try:
-            put_back = _as_it_is(place)
+            put_back = self._as_it_is(place)
             self._take_the_place(place, wanted)
         except OSError as exc:
             refused = f"couldn't write the launcher {place} ({_why(exc)})"
             if not WINDOWS or tool is None:
                 return refused
-            return None if there == "bridge" else self._put_bridge(place, tool, current, refused)
+            if there == "bridge":
+                return None if self.on_the_path(place, tool) == "bridge" else refused
+            return self._put_bridge(place, tool, current, refused)
         return self._put_back_unless_it_runs(place, current, put_back)
 
-    def _take_the_place(self, place: Path, launcher: bytes) -> None:
+    def _take_the_place(self, place: Path, program: bytes) -> None:
+        """Have this `program` at `place`, where another one may run. There is
+        one at each moment, whatever ends this: that one is never renamed, and
+        a new one that is refused its place leaves it alone."""
+        place.parent.mkdir(parents=True, exist_ok=True)
         if not WINDOWS:
-            put(place, launcher, 0o755)
+            put(place, program, 0o755)
             return
-        with _written_beside(place, launcher, 0o755) as new:
-            _patiently(lambda: self._change_places(new, place))
+        with _written_beside(place, program, 0o755) as new:
+            try:
+                _patiently(lambda: os.replace(new, place))
+            except PermissionError:
+                self._take_its_name(new, place)
 
-    def _change_places(self, new: Path, place: Path) -> None:
-        """Have `new` at `place`, whose program may run."""
+    def _take_its_name(self, new: Path, place: Path) -> None:
+        # platform: Windows deletes no program that runs, and so replaces none (error 5), unless the file has another name
+        # platform: left. One that a process has open as a zip file too, as Python does that imported `mcp`, stays (error 32).
+        second = place.with_name(f".{place.name}-{secrets.token_hex(4)}.old")
+        os.link(place, second)
+        self.step("second name")
         try:
-            os.replace(new, place)
-            return
-        except PermissionError:
-            away = place.with_name(f".{place.name}-{secrets.token_hex(4)}.old")
-        # platform: Windows replaces no program that runs (error 5) but renames it, unless a process has it open as a zip
-        # platform: file too (error 32), as Python does that imported `mcp`. For about 1 ms there is none at `place`.
-        os.rename(place, away)
-        self.step("program away")
-        try:
-            os.rename(new, place)
+            _patiently(lambda: os.replace(new, place))
         except OSError:
-            os.rename(away, place)
+            with contextlib.suppress(OSError):
+                second.unlink()
             raise
+
+    def _as_it_is(self, place: Path) -> Callable[[], object]:
+        """What puts back the file or the link that is at `place` now, or that
+        there is none."""
+        if not os.path.lexists(place):
+            return lambda: place.unlink(missing_ok=True)
+        if not place.is_symlink():
+            program = place.read_bytes()
+            return lambda: self._take_the_place(place, program)
+        target = os.readlink(place)
+
+        def link() -> None:
+            beside = place.with_name(f".{place.name}-{secrets.token_hex(4)}.new")
+            os.symlink(target, beside)
+            os.replace(beside, place)
+
+        return link
 
     def _put_bridge(self, place: Path, tool: Path, current: str, refused: str) -> str | None:
         """Have uv's program at `place` run the version in use, by what it
@@ -711,9 +741,11 @@ class Versions:
         cli = package / "cli.py"
 
         def put_back() -> None:
-            put(cli, launcher.without_bridge(was))
-            (package / launcher.BRIDGE).unlink()
+            if cli.read_bytes() != launcher.without_bridge(was):
+                put(cli, launcher.without_bridge(was))
+            (package / launcher.BRIDGE).unlink(missing_ok=True)
 
+        was = b""
         try:
             was = cli.read_bytes()
             put(package / launcher.BRIDGE, launcher.bridge(self.home))
@@ -721,21 +753,28 @@ class Versions:
             # platform: each file of a uv tool install is a hard link into uv's cache, so it is replaced and never written into.
             put(cli, launcher.with_bridge(was))
         except OSError as exc:
+            if was:
+                with contextlib.suppress(OSError):
+                    _patiently(put_back)
             return f"{refused}, nor the bridge {cli} ({_why(exc)})"
         self.step("bridge")
         return self._put_back_unless_it_runs(place, current, put_back)
 
     def _put_back_unless_it_runs(self, place: Path, version: str, put_back: Callable[[], object]) -> str | None:
         """Try what is at `place` now. Why it doesn't run `version`, else None."""
-        said = _ask([str(place), "--version"], CHECK_SECONDS, self.home)
+        said = self.said_by(place)
         if said.out.strip() == f"erudition {version}":
             return None
         why = f"{place} didn't run {version} ({said.out.strip() or said.why})"
         try:
-            put_back()
+            _patiently(put_back)
         except OSError as exc:
             return f"{why}, and what was there couldn't be put back ({_why(exc)})"
         return why
+
+    def said_by(self, program: Path) -> _Said:
+        """What this program answers to `--version`."""
+        return _ask([str(program), "--version"], CHECK_SECONDS, self.home)
 
     def _launcher(self, python: Path | None) -> bytes:
         """The launcher's bytes. On Windows it names a Python: the one it
@@ -766,21 +805,15 @@ def _bytes_of(path: Path) -> bytes:
             return b""
 
 
-def _as_it_is(path: Path) -> Callable[[], object]:
-    """What puts back the file or the link that is at `path` now, or that
-    there is none."""
-    if not os.path.lexists(path):
-        return lambda: path.unlink(missing_ok=True)
-    if not path.is_symlink():
-        data = path.read_bytes()
-        return lambda: put(path, data, 0o755)
-    target, beside = os.readlink(path), path.with_name(f".{path.name}-{secrets.token_hex(4)}.new")
-
-    def link() -> None:
-        os.symlink(target, beside)
-        os.replace(beside, path)
-
-    return link
+def _is_shut(path: Path) -> bool:
+    """Whether the file at `path` is there and nobody lets it be read."""
+    try:
+        with open(path, "rb"):
+            return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def _package(tool: Path | None) -> Path | None:
