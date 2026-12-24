@@ -43,7 +43,7 @@ from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
-from erudition.transcript import _inside
+from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
@@ -1084,7 +1084,7 @@ class _Outside:
         """`sessions.way_of`, without the links that lead to all an account
         has: they lie above it. To an account no way can be told that steps
         back from a folder which is gone: that can have been a link."""
-        first, *parts = _DOTS.split(path)
+        first, *parts = _DOTS.split(str(_pure(path)))
         if not os.path.isabs(first):
             return self._walked(path)
         end, links = self._followed(first)

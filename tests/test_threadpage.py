@@ -860,6 +860,24 @@ def test_a_step_back_from_a_folder_that_is_gone_tells_an_account_nothing(vault, 
         assert [one["path"] for one in items] == [str(tmp_path / "code/Shop-Site/menu.py")] * is_told
 
 
+@pytest.mark.parametrize("tool", ["Read", "Bash"])
+@pytest.mark.parametrize("way", ["docs/./..", "docs//..", "docs/v2/.././/.."])
+def test_a_step_back_takes_a_folder_and_not_the_dot_or_slash_before_it(vault, acme, tmp_path, tool, way):
+    """Of each file one lies in a folder of the same name where the way would
+    lead by a step too few, and the hidden repo's there is the account's own."""
+    shop = tmp_path / "code/Shop-Site"
+    for name in ("menu.md", "docs/menu.md", "docs/v2/menu.md", "Garden/plan.md", "docs/Garden/plan.md", "../Garden/plan.md"):
+        ui_world.write(shop, name, "x")
+    log = page_world.Transcript(BAKERY, shop)
+    for n, name in enumerate(("menu.md", "../Garden/plan.md")):
+        ran(log, n, f"cat '{shop}/{way}/{name}'" if tool == "Bash" else f"{shop}/{way}/{name}", name=tool, key="command" if tool == "Bash" else "file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    for view, paths in ((None, [tmp_path / "code/Garden/plan.md", shop / "menu.md"]), (acme, [shop / "menu.md"])):
+        items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]
+        assert [one["path"] for one in items] == list(map(str, paths))
+
+
 @pytest.mark.parametrize("tool, given, path", [
     ("Read", "to-deep/../menu.md", "Shop-Site/menu.md" if os.name == "nt" else "Shop-Site/deep/menu.md"),
     ("Read", "to-deep/../../Garden/docs/plan.md", "Garden/docs/plan.md" if os.name == "nt" else "Shop-Site/Garden/docs/plan.md"),
