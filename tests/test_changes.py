@@ -777,6 +777,7 @@ def test_what_a_question_built_after_home_is_compared_with_the_disk_once(vault, 
     load of another document makes sure of it for those of the other tabs."""
     page, topic = tab(account, look_every=3600, look_lively=3600), f"thread:{THREAD[account]}"
     told = page.tags("home", topic)[topic]
+    time.sleep(0.05)  # Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12)
     assert page.load(topic, follows=True)[1] == told
     built = page.server.documents.built
     append(vault, THREAD[account], ASKED)
@@ -799,7 +800,7 @@ def test_a_load_that_follows_late_finds_the_world_of_its_own_moment(vault, tab, 
     topic = f"thread:{THREAD[account]}"
     told = page.tags(topic)[topic]
     append(vault, THREAD[account], ASKED)
-    time.sleep(0.07)
+    time.sleep(0.12)
     assert page.load(topic, follows=True)[1] not in (None, told)
 
 
@@ -846,6 +847,34 @@ def test_a_transcript_that_moves_while_home_is_built_is_shown_from_where_it_lies
         page.tags("home", "active")
     said = page.load("active", follows=True)[2]
     assert "surprise" not in json.dumps(said) and said["threads"] == []
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["a file can't be opened", "they can't be built"])
+def test_two_documents_that_cant_be_read_dont_make_each_other_old(vault, tab, clock, monkeypatch, fails):
+    """Each build takes a look of its own, and with every open tab that asked
+    there were more of them. A question tries again after a second."""
+    page = tab(look_every=3600)
+    page.tags("home", "active")
+    time.sleep(0.1)  # what the build wrote itself counts as new until then
+    held = Held(monkeypatch)
+    if fails:
+        monkeypatch.setattr(threadpage.Threads, "active", lambda *args, **kwargs: 1 / 0)
+        monkeypatch.setattr(home, "build", lambda *args, **kwargs: 1 / 0)
+    binding = threadpage._file(vault, "thread-bakery", ".json")
+    os.utime(binding, ns=(binding.stat().st_atime_ns, time.time_ns() - 60 * 10**9))
+    held.paths = {binding: 0}
+    page.server.documents.look()
+    page.tags("home", "active")
+    built, tried = page.server.documents.built, time.monotonic()
+    with monkeypatch.context() as patched:
+        patched.setattr(changes, "READ_AGAIN", 3600)  # a slow machine takes more than its second here
+        for _ in range(10):
+            page.tags("home", "active")
+    assert page.server.documents.built == built
+    held.paths = {}
+    time.sleep(max(tried + 1.1 - time.monotonic(), 0))
+    page.tags("home", "active")
+    assert page.server.documents.built > built
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["a file can't be opened", "it can't be built"])
@@ -1286,7 +1315,9 @@ def test_a_load_that_fails_comes_with_the_tag_of_the_question(vault, tab, clock,
 
 def test_those_who_wait_for_a_build_that_fails_get_its_failure(vault, tab, clock, monkeypatch):
     """Eight ask at once, then twice more: at the same look nothing is tried
-    again, and at the next one it is."""
+    again, and at the next one it is (`READ_AGAIN` after it, which isn't the
+    subject here)."""
+    monkeypatch.setattr(changes, "READ_AGAIN", 0)
     page, tried, slow = tab(look_every=3600), [], 0.3
 
     def broken(self, *args, **kwargs):

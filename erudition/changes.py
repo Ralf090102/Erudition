@@ -39,6 +39,9 @@ T = TypeVar("T")
 DOCUMENTS_KEPT = 64
 UNASKED = 600.0
 LOOK_AGAIN = dt.timedelta(seconds=15)
+READ_AGAIN = 1.0
+"""Seconds until a question on a kept look has a document built again that
+couldn't be read or built, though nothing it is made of changed."""
 TAG_DIGITS = 32
 
 
@@ -286,7 +289,7 @@ class _Built:
             return False
         if self.look >= look.number:
             return self.look > look.number or self._is_as(look, values)
-        return self.settled and self._is_as(look, values)
+        return (self.settled or _was_just_tried(self.ended, look)) and self._is_as(look, values)
 
     def _is_as(self, look: Look, values: _Values) -> bool:
         try:
@@ -294,6 +297,10 @@ class _Built:
                 values.at(name, see) == found for name, (see, found) in self.named.items())
         except Exception:  # noqa: BLE001
             return False
+
+
+def _was_just_tried(ended: float, look: Look) -> bool:
+    return look.kept and time.monotonic() - ended < READ_AGAIN
 
 
 @dataclass(frozen=True)
@@ -363,8 +370,8 @@ class Documents:
         without one). `table`: the viewer's access as this request found it,
         None for the personal account. Those who ask while it is built wait
         for that build. One that fails raises `NotBuilt` for each of them,
-        and is tried again at the next look. A look that was kept says only
-        whether anything changed: whose a file is, is judged by a look, so
+        and is tried again at the next look (`READ_AGAIN`). A look that was kept says
+        only whether anything changed: whose a file is, is judged by a look, so
         what is read is read right after one."""
         came = time.monotonic()
         look = look or self.look()
@@ -376,7 +383,7 @@ class Documents:
                 slot.is_sure = slot.is_sure or look.began > slot.built.ended
                 return slot.built.document
             failed = slot.failed
-            if failed and failed.table == table and (came < failed.ended or look.number <= failed.look):
+            if failed and failed.table == table and (came < failed.ended or look.number <= failed.look or _was_just_tried(failed.ended, look)):
                 raise NotBuilt(failed.why)
             if look.kept:
                 look = self.look()
