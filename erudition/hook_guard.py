@@ -105,7 +105,7 @@ def wait_for_its_share(folder: Path) -> None:
     time. A judgement asks each share once."""
     from erudition import guard
 
-    if guard._elsewhere(f"{folder}") and not guard.asked(_answers, PureWindowsPath(folder).drive):
+    if guard._elsewhere(f"{folder}") and not guard.asked(_answers, PureWindowsPath(f"{folder}").drive):
         raise TooMuchError(TOO_SLOW)
 
 
