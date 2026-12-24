@@ -1039,6 +1039,7 @@ def test_an_approval_that_lands_while_the_lock_is_held_is_not_passed_over(world,
         access.write_lock(world.vault, load_manifest(world.vault).access)
         refused(monkeypatch, world.lock, 1)
 
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", -1.0)
     _once(monkeypatch, denyrules, "regenerate", meanwhile)
     assert [line.partition(" was written and ")[0] for line in _both(plan).failed] == [access.LOCK_PATH]
 

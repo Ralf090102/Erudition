@@ -1032,7 +1032,11 @@ def test_a_link_into_a_shut_folder_keeps_no_other_rule_back(world):
 def test_a_loop_of_links_is_no_folder(world, capsys):
     _refresh(world)
     before = _deny(world)
-    (world.code / "Loop").symlink_to(world.code / "Loop", target_is_directory=True)
+    there, back = world.code / "There", world.code / "Back"
+    back.mkdir()
+    _link(there, back)
+    back.rmdir()
+    _link(back, there)
     capsys.readouterr()
     assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
 
