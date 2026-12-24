@@ -67,6 +67,8 @@ class Answers(dict):
 
 _ANSWERS: ContextVar[Answers | None] = ContextVar("answers", default=None)
 JUDGED_VAULT: ContextVar[Path | None] = ContextVar("vault", default=None)
+DRIVE_SHARES: ContextVar[bool] = ContextVar("drive shares", default=False)
+"""Whether `C$` names a share. For a work account it may be a variable, so that its repo there can't be told."""
 
 
 @contextmanager
@@ -253,6 +255,8 @@ RepoCheck = Callable[[Path], "str | None"]
 
 
 def _dynamic(word: str) -> bool:
+    if DRIVE_SHARES.get():
+        word = re.sub(r"^(//[^/$]+/[^/$]+)\$(?=/|$)", r"\1", word)
     return "$" in word or "`" in word
 
 
@@ -479,6 +483,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
     JUDGED_VAULT.set(vault)
+    DRIVE_SHARES.set(False)
     text = re.sub(r"\\\r?\n", "", command) if composed else command
     given = [script.code for whole in shellread.scripts(command) for script in whole.within()] if composed else []
     if found := next(filter(None, (_vaults_access_file(code, cwd, vault) for code in (text, *given))), None):

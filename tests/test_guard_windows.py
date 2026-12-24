@@ -127,6 +127,24 @@ def test_the_review_policy_holds_on_a_share_the_command_stands_on(repo_on_a_shar
     assert asked.count(share) == 1 and _shares(asked) == {share.lower()}
 
 
+@pytest.mark.parametrize(("command", "says"), [
+    ("cd //nas/home$/r && gh pr merge 5", "needs a reviewer"), ("git -C '//nas/home$/r' push origin main", "needs a reviewer"),
+    ("cd //nas/home$ && cd r && git commit -m x", "main is the default branch of r"),
+])
+def test_a_dollar_that_ends_a_shares_name_is_a_letter(asked, monkeypatch, command, says):
+    """For the personal account, whose repo can be told by it. A work account's there can't, as in 0.20.0. What the repo's
+    files and git would say is made up: it is on its branch `main`."""
+    repo = Path("//nas/home$/r")
+    monkeypatch.setattr(review.Checkout, "find", lambda folder: review.Checkout(repo, repo / ".git", repo / ".git") if folder == repo else None)
+    for name, says_of_it in (("branch", "main"), ("default_branches", {"main"}), ("born", True), ("is_vault", False)):
+        monkeypatch.setattr(review.Checkout, name, lambda *args, said=says_of_it: said)
+    monkeypatch.setattr(review, "_git", lambda *args: None)
+    assert says in (_policy_reason(command, strict=False) or "")
+    assert _policy_reason(command.replace("home$", "$home"), strict=False) is None
+    said = _reason(command) or _policy_reason(command, strict=True) or ""
+    assert "can't tell which repo" in said and says not in said
+
+
 @pytest.mark.parametrize("command", ["git -C //example.com/share/r push", "cd //example.com/share/r && git commit -m x"])
 def test_a_work_accounts_repo_on_a_share_is_placed(asked, command):
     repos: list[str] = []

@@ -660,6 +660,20 @@ def test_what_a_dead_share_does_not_change(world, capsys, dead_share, command, s
     assert code == 2 and says in err, err
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only there is a drive a share")
+@pytest.mark.parametrize("command", ["cd {} && gh pr merge 5", "git -C {} push origin main"])
+def test_the_review_policy_holds_in_a_drives_own_share(world, capsys, command):
+    folder = world.code / "Playground"
+    share = f"//localhost/{folder.drive[0]}$"
+    if not os.path.isdir(share):
+        pytest.skip("this account can't read the drive's share")
+    there = command.format(share + folder.as_posix()[2:])
+    code, err = _judged(world, capsys, there, world.personal_transcript)
+    assert code == 2 and "needs a reviewer" in err, err
+    code, err = _judged(world, capsys, there)
+    assert code == 2 and "can't tell which repo" in err, err
+
+
 def _still_there(started: Path) -> list[int]:
     """The programs of a file that run on, seconds after they were ended: the system takes a moment for it."""
     left = [int(pid) for pid in started.read_text(encoding="utf-8").split()]

@@ -253,6 +253,7 @@ def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: 
     answers REQUIRED or NONE for a repo; `strict` (a non-personal account)
     refuses a merge the guard can't place."""
     guard.JUDGED_VAULT.set(vault)
+    guard.DRIVE_SHARES.set(not strict)
     if not composed and not _WORTH_A_LOOK.search(command):
         return None
     named = _GH_REPO.search(guard._STRIP.sub(" ", command))
