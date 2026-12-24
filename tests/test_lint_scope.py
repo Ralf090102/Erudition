@@ -1194,6 +1194,16 @@ def test_an_account_that_may_read_the_list_is_told_of_new_rules(new_world, monke
     assert stop(capsys) == (f"Lint: 1 new finding (erudition lint)\n{broken}", "") and stop(capsys) == ("", "")
 
 
+def test_a_broken_list_an_account_may_only_read_is_told_by_the_command_alone(new_world, monkeypatch, capsys):
+    """A Stop speaks of the files the account writes, and mending is not up to it."""
+    files: dict[str, str | bytes] = {"System/skills/plan/SKILL.md": f"{RULE}\n", NOTE: "x\n", lint.RULES_BASELINE: "{"}
+    world = new_world("box", files, SHARES_THE_LIST.replace('allow = ["read", "write"] }}', 'allow = ["read"] }}'))
+    _at(world, monkeypatch)
+    assert stop(capsys) == ("", "") and counted(world, "lint-acme") == 0
+    code, out, _ = command(capsys)
+    assert code == 1 and out.startswith(f"error {lint.RULES_BASELINE}: L18 is no list of accepted rules") and "\n1 error, " in out
+
+
 @pytest.mark.parametrize("account, given", [("acme", []), ("acme", ["--scope", "acme"]), ("acme", ["--scope", "personal"]),
                                             ("nobody", []), (None, ["--scope", "acme"])])
 def test_only_the_personal_account_accepts_rules(new_world, monkeypatch, capsys, account, given):
