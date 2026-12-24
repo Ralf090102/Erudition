@@ -1446,6 +1446,31 @@ def test_a_kept_file_that_cant_be_read_is_waited_for_and_never_called_not_kept(w
     assert (answer(tidying)["kept"], kept_files(world)) == (1, {memory})
 
 
+def test_a_kept_group_is_never_called_not_kept_while_a_file_of_it_is_held(world, tidying, monkeypatch, no_wait):
+    """Without it the rest of the group is another one. A held file of a
+    memory that nothing kept needs is only left out."""
+    three = [remember(folder(world), name, text_of(0, 30), days=5) for name in ("one", "two", "three")]
+    loose = remember(folder(world), "loose", text_of(200, 30))
+    tidying.keep(None, group_id(answer(tidying)["same"][0]), True)
+    real, held = Path.open, list[Path]()
+
+    def refuses(self, *args, **kwargs):
+        if self in held:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuses)
+    for path in (three[1], loose):
+        os.utime(path, (time.time() - 86400,) * 2)
+        held[:] = [path]
+        if path == loose:
+            assert (answer(tidying)["same"], answer(tidying)["kept"]) == ([], 1)
+        else:
+            assert busy(lambda: tidying.document(None))
+        held.clear()
+        assert (answer(tidying)["same"], answer(tidying)["kept"]) == ([], 1)
+
+
 @pytest.mark.parametrize("keep", [True, False])
 def test_a_keep_whose_file_another_program_holds_is_busy(world, tidying, untidy, monkeypatch, no_wait, keep):
     memory = untidy["unopened"][0]

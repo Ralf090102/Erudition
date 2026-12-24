@@ -48,6 +48,7 @@ TRIES = 3
 KEPT = "memory-keep"
 KEEP = dt.timedelta(days=180)
 _IN_USE = "another program holds a file of what is kept"
+_NOT_WHOLE = "another program holds the file of a memory"
 _KEPT_FILE = re.compile(r"([0-9a-f]{16}|[0-9a-f]{32})\.json")
 _DAY = 86400
 _USED = dt.timedelta(days=DAYS)
@@ -1035,7 +1036,7 @@ class Tidying:
         held = list(found.held())
         same = sources.parts.once("same", frozenset((one.id, one.version) for one in held), partial(repeating, held))
         texts = _texts(held, same)
-        kept = self._keeps(view, texts, sources)
+        kept = self._keeps(view, texts, sources, is_whole=not found.left_out)
         written, days = _written(folders.values(), sources)
         given = self._given(sources)
         old = [one.id for one in held if self._is_old(one, sources) and _lies(one, sources) not in given] if days == DAYS else []
@@ -1056,11 +1057,13 @@ class Tidying:
         named = [interface.render.current, interface.folders.threads] if interface else []
         return {folded(sources.place(self.vault / note)) for note in (self.config.session_start_note, *named)}
 
-    def _keeps(self, view: AccountView | None, texts: dict[str, str], sources: changes.Sources) -> set[str]:
+    def _keeps(self, view: AccountView | None, texts: dict[str, str], sources: changes.Sources, is_whole: bool) -> set[str]:
         """The ids of what the viewer keeps now. Beside the answer goes what
         its files need: those that are `over`, and those of a clock that was
         `ahead`, which count from now, with the text of each. One for what
-        isn't there now stays: a deleted memory can come back."""
+        isn't there now stays: a deleted memory can come back. TimeoutError
+        when it can be a group with a memory that couldn't be read, as
+        `is_whole` tells: the others of it would stand there as not kept."""
         kept, over, ahead, folder = set[str](), set[str](), dict[str, str](), self._kept(view)
         sources.beside.update(over=over, ahead=ahead)
         if folded(sources.place(folder)) != folded(str(Path(sources.place(self.vault / WORKDIR)) / KEPT / folder.name)):
@@ -1078,6 +1081,8 @@ class Tidying:
                 ahead[path.stem] = keep.text
             if keep.text and path.stem in texts:
                 kept.add(path.stem)
+            elif keep.text and not is_whole:
+                raise TimeoutError(_NOT_WHOLE)
         return kept
 
     def _is_old(self, one: memories.Held, sources: changes.Sources) -> bool:

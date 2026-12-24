@@ -423,6 +423,28 @@ def test_a_second_click_on_delete_says_busy_while_the_trash_is_held(world, held)
     assert world.open().delete(found["id"], found["version"]) == {"state": "busy", "warnings": []}
 
 
+@pytest.mark.parametrize("title", ["writing", "short-commits"])
+@pytest.mark.parametrize("step", ["delete", "change"])
+def test_a_memory_that_another_program_holds_is_busy_and_not_gone(world, held, step, title):
+    """In the vault and in a project's folder: it is waited for, and then
+    said to be in use."""
+    found = world.find(title)
+    path = next(place for place in world.vault.parent.rglob("*.md") if place.read_text(encoding="utf-8") == found["text"])
+    before = path.read_bytes()
+
+    def act() -> dict:
+        return world.open().delete(found["id"], found["version"]) if step == "delete" else world.open().change(found["id"], found["version"], found["text"] + "More.\n")
+
+    held[path] = 10**6
+    assert act() == {"state": "busy", "warnings": []}
+    held.clear()
+    assert path.read_bytes() == before and world.open().trash() == []
+    held[path] = 2
+    assert act()["state"] == "done"
+    held.clear()
+    assert not path.exists() if step == "delete" else path.read_bytes() != before
+
+
 def test_the_trash_is_listed_without_what_is_held(world, held):
     """And nothing is dropped by the age of its files while its record can't
     be read."""

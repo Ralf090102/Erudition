@@ -159,6 +159,8 @@ class Memories:
         self._projects: dict[str, dict[str, str] | None] = {}
         self._stamps: dict[Path, Stamp | None] = {}
         self.trash_dir = self.vault / WORKDIR / TRASH
+        self.left_out = False
+        """Whether a memory is in no list because its file couldn't be read."""
 
     def places(self) -> list[Place]:
         """Every memory folder that holds markdown the viewer may see."""
@@ -192,10 +194,10 @@ class Memories:
 
     def change(self, id: str, version: str, text: str) -> dict[str, Any]:
         """Replace a memory's whole text, keeping the newline it uses."""
-        place, path = self._find(id)
-        if not self._writable(place):
-            return _answer("refused")
         try:
+            place, path = self._find(id)
+            if not self._writable(place):
+                return _answer("refused")
             with self._locked(place):
                 data = _read(path)
                 if data is None or digest(data) != version:
@@ -216,6 +218,8 @@ class Memories:
             place, path = self._find(id)
         except NoMemory:
             return self._deleted_before(id, version)
+        except PermissionError:
+            return _answer("busy")
         if not self._writable(place):
             return _answer("refused")
         try:
@@ -334,6 +338,7 @@ class Memories:
             try:
                 data = self._data(place, path)
             except OSError:
+                self.left_out = True
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):
                 yield path, data
@@ -342,10 +347,13 @@ class Memories:
         return self._made(place.folder / RECORD, lambda: _mirrored(place))
 
     def _find(self, id: str) -> tuple[Place, Path]:
+        """Raises PermissionError for one that another program holds for too
+        long: it is there."""
         for place in self._folders():
-            if any(_memory_id(place.key, path.name) == id for path in self._files(place)):
-                for path, _ in self._items(place):
-                    if _memory_id(place.key, path.name) == id:
+            for path in self._files(place):
+                if _memory_id(place.key, path.name) == id:
+                    data = _read(path)
+                    if data is not None and self._mirrored(place).get(path.name) != digest(data):
                         return place, path
         raise NoMemory
 
