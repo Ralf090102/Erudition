@@ -512,8 +512,9 @@ def _pieces(word: str) -> list[str]:
 
 def _spread(word: str) -> list[str]:
     """`word` once for each way through its braces when a step of a path
-    stands in them; as it is without one, and with too many ways."""
-    done, waiting = list[str](), [word] if re.search(r"\{[^{}]*/", word) else []
+    stands in them; as it is without one, with too many ways, and with a
+    space in it: that is a quoted text, whose braces no shell reads."""
+    done, waiting = list[str](), [word] if re.search(r"\{[^{}]*/", word) and not re.search(r"\s", word) else []
     while waiting:
         if len(done) + len(waiting) > _MANY:
             return [word]

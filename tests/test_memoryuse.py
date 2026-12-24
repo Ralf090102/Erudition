@@ -682,7 +682,13 @@ def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(ma
     tidying.stop()
 
 
+_CODE = "".join(f"show({{'a/{n}', to: 'b'}})\n" for n in range(6)) + "".join(
+    f"one[{n}] = read('src/{n}.md')[0]\nconst two{n} = root + 'src/{n}/two' + '/three'\n" for n in range(200))
 IN_POWERSHELL = {
+    # A text with braces in it that is written, over several lines.
+    f"@'\n{_CODE}\n'@ | Set-Content x.ts": set(),
+    "gci ~/.claude/projects -Recurse *.md | ? { $_.Directory.Name -eq 'memory' -and $_.Name -ne 'MEMORY.md' } | gc": PROJECTS,
+    "cd ~/.claude/projects; gci -Recurse *.md | ? { $_.Directory.Name -eq 'memory' } | gc": PROJECTS,
     "Get-Content <F>/*.md": GARDENS, "Get-ChildItem <F> | Get-Content": GARDENS, "$m = '<F>'; Get-ChildItem $m | % { Get-Content $_ }": GARDENS,
     'Get-Content "$env:USERPROFILE/.claude/projects/-code-garden/memory/*.md"': GARDENS, "gc $HOME/.claude/projects/-code-garden/memory/*": GARDENS,
     "Get-Content ~/.claude/projects/-code-garden/memory/*.md": GARDENS, "Select-String -Path <F>/*.md -Pattern words": GARDENS,
@@ -830,6 +836,7 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         f"cat {place}/" + "{a/b,c/d}" * 2000: GARDENS, f"cat {place}/{{" + "/" * 19_000: GARDENS, f"cat {place}/" + "{a/" * 6000: set[str](),
         "cat " + "{a/x," * 3000 + "}" * 3000 + f" {place}/*": GARDENS, "python tool.py " + "'a memory' " * 1700: set[str](), "python tool.py " + " ".join(f"'memory/a b{n}'" for n in range(1000)): PROJECTS | VAULTS,
         "gci a | " + "? { $_ -match 'x' } | " * 880 + "? { $_ -match 'memory' } | gc": PROJECTS | VAULTS, '"' + "$(a) " * 3900 + 'memory"': set[str](),
+        "@'\n" + _CODE + "\n'@ | Set-Content x.ts": set[str](), "node -e '" + _CODE + "'": set[str](),
         "gc $a" + "[" * 19_000 + "memory": set[str](), "gci x | % { " * 700 + f"gc {place}/*.md" + " }" * 700: GARDENS,
     }.items():
         tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#", '"')) else "Bash"
