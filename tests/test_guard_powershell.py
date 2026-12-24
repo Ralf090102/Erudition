@@ -97,9 +97,12 @@ DESTRUCTIVE = [
     "Start-Process git -ArgumentList 'push', '--force' -Wait",
     "Start-Process -FilePath git -ArgumentList 'reset --hard' -Wait",
     "saps git 'clean -fd'",
+    # Windows PowerShell hands a program its words without the quotes in them.
+    "bash -c 'echo \"a; git reset --hard\"'",
 ]
 
 IN_ANOTHERS_REPO = [
+    "powershell \"cd '<own>'; git commit -m x\"",
     "cd <own>; git commit -m x",
     "Set-Location '<own>'\ngit commit -m x",
     "Set-Location -Path <own>; if ($?) { git commit -m x }",
@@ -209,6 +212,7 @@ AS_A_WHOLE = [
     "dir -r <vault>",
     "ls <vault>/* -s",
     "cd <vault>; Get-ChildItem -Recurse",
+    "cd <vault>; gci -Rec",
     "cd <vault>; gci -Recurse -Filter *.md | Select-String token",
     "Select-String -Path <vault>/* -Pattern token",
     "sls token <vault>/*",
@@ -295,6 +299,9 @@ ORDINARY = [
     "<# git reset --hard #> git status",
     "Select-String -Pattern 'git push --force' -Path README.md",
     "sls 'git reset --hard' docs/*.md",
+    "Select-String -Path README.md -Pattern '<vault>/*'",
+    "sls '<vault>' README.md",
+    "pwsh ./build.ps1 -Message 'git reset --hard; cd <own>; git commit'",
     "rg 'git push --force' docs",
     "git push -u origin feat/x",
     "git push origin HEAD:feat/x 2>&1 | Select-Object -First 5",
@@ -376,6 +383,14 @@ def test_ordinary_work_passes(world, capsys, who, command):
 def test_the_same_commits_are_refused_in_a_repo_the_account_may_not_write(world, capsys, command):
     code, message = _judged(world, capsys, command.replace("<repo>", "<own>"))
     assert (code, "can't commit to JAT" in message) == (2, True), message
+
+
+def test_only_what_and_joins_to_a_move_surely_runs_there(world, capsys):
+    """PowerShell goes on after a move that failed."""
+    there = world.code / "JAT"
+    assert _judged(world, capsys, "cd <ours> && git add . && git commit -m x", cwd=there) == (0, "")
+    for command in ("cd <ours>; git commit -m x", "cd <ours> && git status; git commit -m x", "cd <ours> || git commit -m x"):
+        assert _judged(world, capsys, command, cwd=there)[0] == 2, command
 
 
 @ON_WINDOWS

@@ -1,5 +1,5 @@
-"""`erudition hook git-guard`: a PreToolUse hook (matcher `Bash`) that judges
-each command before Claude Code runs it.
+"""`erudition hook git-guard`: a PreToolUse hook (matchers `Bash` and
+`PowerShell`) that judges each command before Claude Code runs it.
 
 `dangerous` blocks, for every account, the git commands that lose work: a
 `push` that can lose remote history (`--force…`, `-f`, `--mirror`, `--prune`,
@@ -21,7 +21,8 @@ tool). It started as a port of mattpocock/skills' git-guardrails-claude-code.
 - code for a shell that can't be read and names one of these.
 
 Each check judges the raw text, as 0.20.0 did, and with `composed` the commands
-that `shellread` finds in it: asked for second, so it can only add a refusal.
+that `shellread` finds in it: asked for second, so it can only add a refusal. A
+PowerShell command is judged by the commands that `psread` finds (`to_judge`).
 """
 
 from __future__ import annotations
@@ -120,7 +121,7 @@ def to_judge(command: str, composed: bool, reader: ModuleType) -> list[tuple[str
         return [(command, composed)] if reader is shellread else []
     pipelines = [p for whole in reader.scripts(command) for script in whole.within() for p in script.pipelines]
     given = "\n".join(p.said() for p in pipelines for c in p.commands if not c.scripts and any(
-        _INTERPRETER.fullmatch(_program(word)) for word in c.args[: shellread.program_at(c.args) + 1]))
+        _INTERPRETER.fullmatch(name) and name not in ("powershell", "pwsh") for name in map(_program, c.args[: shellread.program_at(c.args) + 1])))
     if LIVE in given:
         given += "\n".join(["", *(p.said() for p in pipelines if p.commands[0].is_value)])
     return [*([(given.replace(LIVE, "$"), False)] if given else []), (command, True)]
@@ -956,7 +957,7 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
                 places = tuple(_from(stand, target) for stand in sure)
             stands = tuple(dict.fromkeys((*stands, *places)))
             stands = stands if len(stands) < _MOST_FOLDERS else (LIVE,)
-            sure = places if args[:1] == ["cd"] and not pipeline.commands[1:] else stands
+            sure = places if places == sure or args[:1] == ["cd"] and not pipeline.commands[1:] else stands
     return stands
 
 
