@@ -159,6 +159,7 @@ FROZEN_CHECK_IDS = {
     "credential_helper": "credential helper",
     "gh_login": "gh login",
     "identity": "identity",
+    "launcher": "launcher",
 }
 
 

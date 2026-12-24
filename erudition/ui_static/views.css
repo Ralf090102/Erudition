@@ -106,6 +106,10 @@ h2 + .memory { border-top: 0; padding-top: 0; }
 .run code { background: var(--code-bg); border-radius: var(--r-small); padding: 1px 5px; overflow-wrap: anywhere; }
 .run button { padding: 2px 8px; }
 .older { font-weight: 600; }
+.update { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
+.update > * { max-width: 100%; }
+.machine-table .update { margin: 8px 0; }
+.item .update .line { font-weight: 600; }
 @media (max-width: 600px) {
   .machine-table table, .machine-table tbody, .machine-table tr, .machine-table td { display: block; width: 100%; }
   .machine-table tr { padding: 8px 0; border-bottom: 1px solid var(--hairline); }

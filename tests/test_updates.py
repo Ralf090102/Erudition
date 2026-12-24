@@ -1,0 +1,756 @@
+"""What the page says of a newer Erudition and how it installs one (v21/10:
+erudition/updates.py, `/api/upgrade`), on `update_world`'s made-up machine:
+its `erudition upgrade` is a stand-in, and so is PyPI. Nothing is installed."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import erudition
+import ui_world
+import update_world
+from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, upgrade, versions
+from erudition.access import AccountView
+from erudition.dailynote import read_json
+from erudition.manifest import DEFAULT_MANIFEST_PATH
+from test_changes import Clock, Tab, unnamed
+from test_page_data import Page
+from test_pins import StandIn
+from test_ui_accounts import approved_without_acme
+from update_world import LATER, NEXT, NOW, OLD, SITE, until
+
+CANNOT_BEGIN = f"another run has put {OLD} in use meanwhile; run it again"
+"""What `erudition upgrade` can refuse with before it has written anything."""
+ASK = f"Running sessions keep {NOW} until they end."
+INSTALL = {"label": "Install", "to": NEXT, "ask": f"Install {NEXT}? {ASK}"}
+AGAIN = {**INSTALL, "label": "Try again"}
+BACK = {"label": f"Go back to {OLD}", "to": OLD, "ask": f"Go back to {OLD}? {ASK}"}
+
+
+class Machine(update_world.Machine):
+    """This process is the Erudition that runs there."""
+
+    def page(self, account: str = access.PERSONAL) -> dict:
+        view = None if account == access.PERSONAL else AccountView(account, access.load_lock(self.vault), self.vault)
+        return home.build(ui_world.config(), ui_world.NOW, home.SeenStore(self.vault, account, record=False), view)
+
+    def update(self, account: str = access.PERSONAL) -> dict:
+        return self.page(account)["update"]
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch) -> Machine:
+    machine = Machine(tmp_path, ui_world.build(tmp_path, monkeypatch))
+    monkeypatch.setattr(sys, "prefix", str(machine.prefix))
+    monkeypatch.setattr(erudition, "__version__", NOW)
+    monkeypatch.setattr(pins, "PYPI", "http://127.0.0.1:9")
+    return machine
+
+
+# --- the row of this machine (eval 1) ---------------------------------------
+
+
+def a_failed_install(machine: Machine) -> None:
+    machine.pins(NEXT)
+    machine.says(result="failed", was=NOW, to=NEXT, check="server")
+
+
+def a_cut_short_install(machine: Machine) -> None:
+    machine.pins(NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT)
+
+
+def held_back(machine: Machine) -> None:
+    machine.pins(NEXT)
+    machine.says(result="back", was=NEXT, to=NOW, previous=NEXT, held=NEXT)
+
+
+def newer_on_pypi(machine: Machine) -> None:
+    machine.pins(NOW)
+    machine.looked(LATER)
+
+
+def newest_on_pypi(machine: Machine) -> None:
+    machine.pins(None)
+    machine.looked(NOW)
+
+
+def without_a_pin(machine: Machine) -> None:
+    machine.pins(None)
+
+
+def pinned(version: str):
+    def pin(machine: Machine) -> None:
+        machine.pins(version)
+        machine.says()
+    return pin
+
+
+ROWS = {
+    "pin above installed": (pinned(NEXT), "ready", f"Erudition {NEXT} is ready to install.", INSTALL),
+    "last install failed": (a_failed_install, "failed", f"{NEXT} wasn't installed: its MCP server doesn't answer. {NOW} is still in use.", AGAIN),
+    "last install cut short": (a_cut_short_install, "failed", f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use.", AGAIN),
+    "newer on PyPI than the pin": (newer_on_pypi, "out", f"{LATER} is out, not pinned yet.", None),
+    "held back": (held_back, "held", f"{NEXT} is held back on this machine.", INSTALL),
+    "level": (pinned(NOW), "level", f"{NOW}, up to date.", BACK),
+    "level with PyPI": (newest_on_pypi, "level", f"{NOW}, up to date.", None),
+    "nobody knows a newest": (without_a_pin, "level", f"{NOW} is in use.", None),
+}
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("row", ROWS)
+def test_the_row_says_what_can_be_installed_here(machine, row, account):
+    """Going back is the personal account's alone (rule 5)."""
+    build, state, line, button = ROWS[row]
+    build(machine)
+    said = machine.update(account)
+    assert (said["state"], said["line"]) == (state, line)
+    assert said["button"] == (None if button == BACK and account == "acme" else button)
+
+
+def test_a_vault_without_a_machine_manifest_says_it_too(machine):
+    """Health is off there, and what waits can still be installed."""
+    machine.pins(NEXT)
+    (machine.vault / DEFAULT_MANIFEST_PATH).unlink()
+    page = machine.page()
+    assert (page["health"]["state"], page["update"]["button"]) == ("off", INSTALL)
+
+
+def test_a_manifest_that_cannot_be_read_is_the_rows_own_error(machine):
+    """Its words are the personal account's."""
+    machine.pins(None)
+    (machine.vault / DEFAULT_MANIFEST_PATH).write_text("the-garden = [", encoding="utf-8")
+    said = machine.page()
+    assert (said["update"]["state"], said["activity"]["state"]) == ("error", "error")
+    path = Path(DEFAULT_MANIFEST_PATH)
+    assert str(path) in said["update"]["message"] and path.name not in json.dumps(machine.update("acme"))
+
+
+def test_a_run_that_has_the_lock_is_said_as_installing(machine):
+    machine.pins(NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT)
+    with machine.versions.locked():
+        said = machine.update()
+    assert (said["line"], said["button"]) == (f"Installing {NEXT}. This page comes back by itself.", None)
+
+
+@pytest.mark.parametrize("before", ["gone", "not whole", "a link", "newer"])
+def test_only_an_older_version_that_can_run_is_offered_to_go_back_to(machine, before):
+    machine.pins(NOW)
+    machine.says(previous=NEXT if before == "newer" else OLD)
+    folder = machine.versions.folder(OLD)
+    if before == "newer":
+        machine.has(NEXT)
+    elif before == "not whole":
+        (folder / versions.PYTHON).unlink()
+    else:
+        elsewhere = folder.rename(machine.home / "elsewhere")
+        if before == "a link":
+            ui_world.link(folder, elsewhere)
+    assert machine.update()["button"] is None
+
+
+def test_going_back_leads_where_the_command_goes_after_a_run_that_was_cut_short(machine):
+    """The version was switched to and nothing written of it: `--back` ends
+    that run first, and then takes the version from before it."""
+    machine.pins(NEXT)
+    machine.has(NEXT)
+    machine.uses(NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT, previous=OLD)
+    assert machine.update()["button"]["to"] == NOW
+
+
+@pytest.mark.parametrize("url", ["a checkout", None])
+def test_an_install_that_uv_did_not_make_says_where_to_update_it(machine, tmp_path, monkeypatch, url):
+    """It has no button, whatever the vault pins."""
+    info = tmp_path / "venv" / SITE / f"erudition_mcp-{NOW}.dist-info"
+    info.mkdir(parents=True)
+    if url:
+        (info / "direct_url.json").write_text('{"url": "file:///somewhere"}', encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    machine.pins(NEXT)
+    said = machine.update()
+    line = "Runs from source; update it there." if url else "Not installed with uv; update it where it was installed."
+    assert (said["state"], said["line"], said["button"]) == ("source", line, None)
+
+
+def test_uvs_own_install_of_a_release_can_be_updated_from_the_page(machine, tmp_path, monkeypatch):
+    """Its first upgrade moves it into a folder of the versions."""
+    tool = tmp_path / "tools" / "erudition-mcp"
+    (tool / SITE / f"erudition_mcp-{NOW}.dist-info").mkdir(parents=True)
+    (tool / "uv-receipt.toml").write_text('[tool]\nrequirements = [{ name = "erudition-mcp" }]\n', encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(tool))
+    monkeypatch.setenv("ERUDITION_HOME", str(tmp_path / "not there yet"))
+    machine.pins(NEXT)
+    assert machine.update()["button"] == INSTALL
+
+
+# --- waiting on you ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("row", ROWS)
+def test_what_can_be_installed_waits_on_you(machine, row, account):
+    """The first two rows alone. It comes once: doctor's check that says the
+    same with a command waits only while this doesn't."""
+    build, state, line, button = ROWS[row]
+    build(machine)
+    failed = [ui_world.check(id, "fail", "what it found", "erudition upgrade") for id in ("version", "skills")]
+    ui_world.doctor_result(machine.vault, failed, account=account)
+    waiting = machine.page(account)["waiting"]
+    found = [(item["title"], item["state"], item["button"]) for item in waiting["items"] if item["kind"] == "update"]
+    assert found == ([(line, state, button)] if state in ("ready", "failed") else [])
+    assert waiting["totals"]["update"] == len(found)
+    checks = [item["title"] for item in waiting["items"] if item["kind"] == "check" and item["title"].endswith("failed on this machine")]
+    assert checks == [*([] if found else ["Version failed on this machine"]), "Skills failed on this machine"]
+
+
+# --- a click (eval 2) -------------------------------------------------------
+
+
+@pytest.fixture
+def tab(machine):
+    """A tab of the page, whose server runs in this process."""
+    opened: list[Page] = []
+
+    def _tab(account: str = "personal", **limits: float) -> Page:
+        opened.append(Page(account, **limits))
+        return opened[-1]
+
+    yield _tab
+    for one in opened:
+        one.close()
+
+
+def row_of(tab: Page) -> dict:
+    status, home = tab.ask("/api/home?poll=1")
+    assert status == 200
+    return home["update"]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_click_installs_what_the_vault_pins(machine, tab, account):
+    """In a process of its own, told the version that the button named."""
+    machine.pins(NEXT)
+    machine.says()
+    machine.upgrades(waits=("begin", "install"))
+    page = tab(account)
+    status, said = page.ask("/api/upgrade", {"to": NEXT})
+    installing = f"Installing {NEXT}. This page comes back by itself."
+    assert (status, said["update"]["line"], said["update"]["button"]) == (200, installing, None)
+    run, = until(machine.ran)
+    assert run["args"] == ["upgrade", "--vault", str(machine.vault), "--to", NEXT]
+    assert os.path.samefile(run["cwd"], machine.vault)
+    assert row_of(page)["line"] == installing
+    machine.go("begin")
+    until(machine.versions.is_busy)
+    assert row_of(page)["line"] == installing
+    machine.go("install")
+    until(lambda: row_of(page)["state"] != "installing")
+    assert (row_of(page)["line"], machine.versions.current()) == (f"{NEXT}, up to date.", NEXT)
+
+
+def test_going_back_takes_the_version_before_and_is_the_personal_accounts_alone(machine, tab):
+    machine.pins(NOW)
+    machine.says()
+    machine.upgrades()
+    status, said = tab("acme").ask("/api/upgrade", {"to": OLD})
+    assert (status, said) == (403, {"error": "Only the personal account goes back to an older version."})
+    refused = json.loads((machine.vault / refusals.LOG_PATH).read_text(encoding="utf-8"))
+    assert (refused["account"], refused["action"], refused["surface"]) == ("acme", "upgrade", "ui")
+    page = tab()
+    assert page.ask("/api/upgrade", {"to": OLD})[0] == 200
+    until(lambda: row_of(page)["state"] == "held")
+    assert [run["args"][3:] for run in machine.ran()] == [["--back"]]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_no_other_version_is_installed(machine, tab, account):
+    machine.pins(NEXT)
+    machine.says(previous=None)
+    machine.upgrades()
+    page = tab(account)
+    for body in ({"to": LATER}, {"to": NOW}, {"to": OLD}, {"to": "--back"}, {"to": "latest"}, {"to": 1}, {"to": ""}, {}):
+        status, said = page.ask("/api/upgrade", body)
+        assert (status, list(said)) == (400, ["error"]), body
+    only = "Only the version that the vault pins can be installed here, or the one before it."
+    assert page.ask("/api/upgrade", {"to": LATER})[1]["error"] == only
+    machine.pins(NOW)
+    assert page.ask("/api/upgrade", {"to": NOW}) == (400, {"error": f"{NOW} is in use already."})
+    assert machine.ran() == []
+
+
+def test_a_second_click_while_one_runs_changes_nothing(machine, tab):
+    """From another tab, of another account."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    pages = [tab(), tab(), tab("acme")]
+    answers = [page.ask("/api/upgrade", {"to": NEXT}) for page in pages]
+    assert [(status, said["update"]["state"]) for status, said in answers] == [(200, "installing")] * 3
+    machine.go("begin")
+    until(lambda: row_of(pages[0])["state"] != "installing")
+    assert len(machine.ran()) == 1
+
+
+def test_clicks_at_the_same_moment_start_one_run(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    pages = [tab() for _ in range(8)]
+    together, answers = threading.Barrier(len(pages)), []
+
+    def click(page: Page) -> None:
+        together.wait()
+        answers.append(page.ask("/api/upgrade", {"to": NEXT})[1]["update"]["state"])
+
+    clicks = [threading.Thread(target=click, args=(page,)) for page in pages]
+    for one in clicks:
+        one.start()
+    for one in clicks:
+        one.join()
+    assert answers == ["installing"] * len(pages)
+    machine.go("begin")
+    until(lambda: row_of(pages[0])["state"] != "installing")
+    assert len(machine.ran()) == 1
+
+
+def test_an_account_that_left_installs_nothing(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades()
+    page = tab("acme")
+    approved_without_acme(machine.vault)
+    assert page.ask("/api/upgrade", {"to": NEXT})[0] == 403 and machine.ran() == []
+
+
+# --- how a run ended --------------------------------------------------------
+
+
+def clicked(machine: Machine, tab: Page, to: str = NEXT) -> None:
+    """A click, and its run is over."""
+    assert tab.ask("/api/upgrade", {"to": to})[0] == 200
+    until(lambda: row_of(tab)["state"] != "installing")
+
+
+def test_a_run_that_refuses_says_why_to_the_personal_account_alone(machine, tab):
+    """It wrote no `state.json`: only what it printed tells."""
+    machine.pins(NEXT)
+    machine.says()
+    machine.upgrades(refuses=f"nothing can be written in {machine.home}")
+    page = tab()
+    clicked(machine, page)
+    assert row_of(page) == {"state": "failed", "message": None, "fix": None, "installed": NOW, "to": NEXT, "button": AGAIN, "looked": None,
+                            "line": f"{NEXT} wasn't installed: nothing can be written in {machine.home}. {NOW} is still in use."}
+    acme = tab("acme").ask("/api/home?poll=1")[1]
+    assert acme["update"]["line"] == f"{NEXT} wasn't installed: it couldn't begin. {NOW} is still in use."
+    assert str(machine.home) not in json.dumps(acme)
+
+
+NO_ANSWER = "PyPI didn't prove who published it"
+
+
+@pytest.mark.parametrize("lacks", ["PyPI", "uv"])
+def test_the_real_commands_own_reason_is_told_to_the_personal_account(machine, monkeypatch, lacks):
+    """As a click has it run, with its output in `upgrade.log`. It names what
+    failed in fixed words, which another account gets alone: the reason can
+    hold a path."""
+    machine.pins(NEXT)
+    machine.says()
+    program = str(machine.prefix / versions.PROGRAM)
+    host = upgrade.Host(prefix=machine.prefix, which=lambda name: None, found=lambda prefix: program, stop_page=lambda vault: None,
+                        start_page=lambda *page: None)
+    if lacks == "uv":
+        monkeypatch.setattr(upgrade, "judged", lambda version: None)
+    before = machine.versions.state()
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        assert upgrade.run(["--to", NEXT, "--vault", str(machine.vault)], host) == 1
+    ui_world.write(machine.vault, ".erudition/upgrade.log", printed.getvalue())
+    updates.Run(own_dead_process(), None, NEXT, updates._now(), before.text()).write(machine.vault)
+    words = NO_ANSWER if lacks == "PyPI" else "it couldn't be installed"
+    line = machine.update()["line"]
+    assert line.startswith(f"{NEXT} wasn't installed: {words} ({lacks} ") and line.endswith(f"). {NOW} is still in use."), line
+    assert machine.update("acme")["line"] == f"{NEXT} wasn't installed: {words}. {NOW} is still in use."
+
+
+def own_dead_process() -> int:
+    ended = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
+    ended.wait(timeout=30)
+    return ended.pid
+
+
+def test_what_a_terminal_run_failed_with_later_is_not_told_with_the_clicks_reason(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(check="install", why="uv not found")
+    page = tab()
+    clicked(machine, page)
+    assert "it couldn't be installed (uv not found)" in row_of(page)["line"]
+    machine.says(result="failed", was=NOW, to=NEXT, check="server")
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: its MCP server doesn't answer. {NOW} is still in use."
+
+
+def test_try_again_after_a_failed_check_can_install_it(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(check="doctor")
+    page = tab("acme")
+    clicked(machine, page)
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: its doctor fails what the version before didn't. {NOW} is still in use."
+    assert row_of(tab())["line"] == f"{NEXT} wasn't installed: its doctor fails what the version before didn't (it said so). {NOW} is still in use."
+    machine.upgrades()
+    clicked(machine, page)
+    assert row_of(page)["line"] == f"{NEXT}, up to date."
+
+
+@pytest.mark.parametrize("step", ["begin", "install"])
+def test_a_run_that_is_killed_was_cut_short(machine, tab, step):
+    machine.pins(NEXT)
+    machine.upgrades(waits=(step,))
+    page = tab()
+    page.ask("/api/upgrade", {"to": NEXT})
+    run, = until(machine.ran)
+    if step == "install":
+        until(machine.versions.is_busy)
+    os.kill(run["pid"], signal.SIGTERM)
+    until(lambda: row_of(page)["state"] != "installing")
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+
+
+@pytest.mark.skipif(versions.WINDOWS, reason="a session of processes is not a thing of Windows")
+def test_a_run_has_a_session_of_its_own(machine, tab):
+    """Else it ends with the terminal that the server was started in."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    tab().ask("/api/upgrade", {"to": NEXT})
+    run, = until(machine.ran)
+    assert os.getsid(run["pid"]) == run["pid"] != os.getsid(0)
+    machine.go("begin")
+    until(lambda: not logline._pid_alive(run["pid"]))
+
+
+def test_the_server_that_comes_next_knows_of_the_run(machine, tab):
+    """The one that began it is stopped by it, at any step."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    first = tab()
+    first.ask("/api/upgrade", {"to": NEXT})
+    until(machine.ran)
+    assert row_of(tab())["state"] == "installing"
+    machine.go("begin")
+    until(lambda: row_of(first)["state"] != "installing")
+
+
+def test_a_run_that_says_nothing_is_not_told_with_the_last_ones_words(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(refuses=CANNOT_BEGIN)
+    page = tab()
+    clicked(machine, page)
+    assert CANNOT_BEGIN in row_of(page)["line"]
+    machine.upgrades(waits=("begin",))
+    page.ask("/api/upgrade", {"to": NEXT})
+    os.kill(until(lambda: machine.ran()[1:])[0]["pid"], signal.SIGTERM)
+    until(lambda: row_of(page)["state"] == "failed")
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+
+
+def test_another_program_that_has_the_runs_number_is_not_the_run(machine, tab):
+    """The system gives a number again, above all after a restart. The server
+    that asks is another one than began the run. macOS says to the second when
+    a process began."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    tab().ask("/api/upgrade", {"to": NEXT})
+    run, = until(machine.ran)
+    os.kill(run["pid"], signal.SIGTERM)
+    note = machine.vault / ".erudition/upgrade-run.json"
+    said = json.loads(note.read_text(encoding="utf-8"))
+    assert said["pid"] == run["parent" if versions.WINDOWS and said["pid"] != run["pid"] else "pid"] and said["began"]
+    time.sleep(1.1)
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
+        note.write_text(json.dumps({**said, "pid": other.pid}), encoding="utf-8")
+        assert row_of(tab())["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+        assert logline._pid_alive(other.pid)
+        other.communicate(b"\n", timeout=30)
+
+
+def test_what_a_terminal_did_later_counts_and_not_the_click_before(machine, tab):
+    """The click's run refused; `erudition upgrade` then installed the
+    version, and `--back` held it back."""
+    machine.pins(NEXT)
+    machine.says()
+    machine.upgrades(refuses=CANNOT_BEGIN)
+    page = tab()
+    clicked(machine, page)
+    assert row_of(page)["state"] == "failed"
+    machine.says(result="back", was=NEXT, to=NOW, previous=NEXT, held=NEXT)
+    assert row_of(page)["state"] == "held"
+
+
+def test_a_click_that_refuses_after_an_older_run_was_tidied_up_says_its_own_reason(machine, tab):
+    """Every run begins with writing that the one before was cut short."""
+    machine.pins(NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT)
+    machine.upgrades(refuses=CANNOT_BEGIN, waits=("begin",))
+    page = tab()
+    page.ask("/api/upgrade", {"to": NEXT})
+    machine.says(result="failed", was=NOW, to=NEXT, check=None)
+    machine.go("begin")
+    until(lambda: row_of(page)["state"] != "installing")
+    assert CANNOT_BEGIN in row_of(page)["line"]
+
+
+def test_going_back_that_fails_is_said_for_a_day(machine):
+    """No version waits to be installed, so it stands in Health alone."""
+    machine.pins(NOW)
+    machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="server")
+    line = f"{OLD} isn't in use again: its MCP server doesn't answer. {NOW} is still in use."
+    assert (machine.update()["line"], machine.update()["button"]) == (line, {**BACK, "label": "Try again"})
+    assert (machine.update("acme")["line"], machine.update("acme")["button"]) == (line, None)
+    assert [item for item in machine.page()["waiting"]["items"] if item["kind"] == "update"] == []
+    yesterday = dt.datetime.now().astimezone() - dt.timedelta(hours=25)
+    machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="server", at=yesterday.isoformat(timespec="seconds"))
+    assert machine.update()["line"] == f"{NOW}, up to date."
+
+
+@pytest.mark.parametrize("kept", ["[]", "{", '{"pid": "1", "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00+01:00", "before": null}', '{"pid": -1, "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00+01:00", "before": null}',
+                                  '{"pid": 1, "began": null, "to": "<b>", "at": "2026-03-10T09:00:00+01:00", "before": null}',
+                                  '{"pid": 1, "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00", "before": null}'])
+def test_a_note_of_a_run_that_says_anything_else_counts_as_none(machine, kept):
+    machine.pins(NEXT)
+    ui_world.write(machine.vault, ".erudition/upgrade-run.json", kept)
+    assert machine.update()["state"] == "ready"
+
+
+@pytest.mark.parametrize("began", ["known", "not told"])
+def test_a_run_from_hours_ago_got_stuck(machine, began):
+    machine.pins(NEXT)
+    at = dt.datetime.now().astimezone() - dt.timedelta(hours=2)
+    ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(
+        {"pid": os.getpid(), "began": updates._began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
+    assert machine.update()["state"] == "failed"
+
+
+# --- the real command's account check ---------------------------------------
+
+
+@pytest.mark.parametrize("env", ["as it is", "of the shell"])
+def test_a_server_that_a_work_account_started_gets_past_the_commands_account_check(machine, tab, tmp_path, monkeypatch, env):
+    """The real `erudition upgrade`, which looks for uv next and finds none on
+    this PATH, so that it asks nobody and changes nothing. With the shell's
+    own environment it says that it is the personal account's."""
+    machine.pins(NEXT)
+    page = tab("acme")
+    nothing = tmp_path / "nothing"
+    nothing.mkdir()
+    monkeypatch.setenv("PATH", str(nothing))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+    monkeypatch.setattr(launch, "_this_install", lambda: [sys.executable, "-P", "-m", "erudition"])
+    if env == "of the shell":
+        monkeypatch.setattr(ui, "_personal_env", lambda: dict(os.environ))
+    clicked(machine, page)
+    said = (machine.vault / ".erudition/upgrade.log").read_text(encoding="utf-8")
+    assert said.startswith("❌ upgrade: uv ") if env == "as it is" else "only the personal account can run" in said
+    assert machine.versions.state() is None and machine.versions.names() == [OLD, NOW]
+
+
+# --- the daily look at PyPI (eval 3) ----------------------------------------
+
+PACKAGE = "/pypi/erudition-mcp/json"
+
+
+@pytest.fixture
+def pypi(monkeypatch):
+    """Stands in for PyPI: its answer about the package names LATER the newest."""
+    stand_in = StandIn()
+    stand_in.answers[PACKAGE] = {"info": {"name": "erudition-mcp", "version": LATER}, "releases": {}}
+    monkeypatch.setattr(pins, "PYPI", stand_in.url)
+    monkeypatch.setenv("no_proxy", "*")
+    yield stand_in
+    stand_in.close()
+
+
+def asks(*pages: Page, times: int = 5) -> None:
+    """What an open tab asks once a second."""
+    for _ in range(times):
+        for page in pages:
+            assert page.ask("/api/changes", {"page": "tab-1", "thread": None, "have": {"home": ""}})[0] == 200
+
+
+def latest(machine: Machine) -> dict:
+    """Nothing while the server puts another in its place, which Windows
+    refuses to read."""
+    return read_json(machine.vault / ".erudition/latest.json")
+
+
+def test_pypi_is_asked_once_a_day_however_many_tabs_and_servers_there_are(machine, tab, pypi):
+    machine.pins(NOW)
+    pages = [tab(version_look=0) for _ in range(2)] + [tab("acme", version_look=0)]
+    assert pypi.asked == []
+    asks(*pages)
+    until(lambda: latest(machine).get("version"))
+    asks(*pages)
+    time.sleep(0.2)
+    assert [(path, sorted(headers.items())) for path, headers in pypi.asked] == [
+        (PACKAGE, [("Accept-Encoding", "identity"), ("Connection", "close"), ("Host", pypi.url.removeprefix("http://")), ("User-Agent", "erudition-mcp")])]
+    assert row_of(pages[0])["line"] == row_of(pages[2])["line"] == f"{LATER} is out, not pinned yet."
+
+
+def test_two_servers_that_look_at_the_same_moment_ask_once(machine, tab, pypi):
+    """Both find that a look is due, and one has to wait for the other's note."""
+    machine.pins(NOW)
+    path = machine.vault / ".erudition/latest.json.lock"
+    with logline.file_lock(path):
+        asks(tab(version_look=0), times=1)
+        asks(tab(version_look=0), times=1)
+        until(lambda: sum(thread.name == "newest version" for thread in threading.enumerate()) == 2)
+    until(lambda: not any(thread.name == "newest version" for thread in threading.enumerate()))
+    assert len(pypi.asked) == 1 and latest(machine)["version"] == LATER
+
+
+@pytest.mark.parametrize("looked, tried, asked", [(23, 23, False), (25, 25, True), (72, 0.5, False), (72, 1.5, True), (-3, -3, True), (None, 0.5, False)])
+def test_a_look_is_due_a_day_after_the_last_and_an_hour_after_one_that_failed(machine, tab, pypi, looked, tried, asked):
+    """Hours ago; a time ahead is from before the clock was set back."""
+    at = {name: hours and (dt.datetime.now().astimezone() - dt.timedelta(hours=hours)).isoformat() for name, hours in (("looked_at", looked), ("tried_at", tried))}
+    ui_world.write(machine.vault, ".erudition/latest.json", json.dumps({"version": NOW, "failed": looked != tried, **at}))
+    asks(tab(version_look=0))
+    if asked:
+        until(lambda: latest(machine).get("version") == LATER)
+    time.sleep(0.2)
+    assert len(pypi.asked) == asked
+
+
+@pytest.mark.parametrize("off", ["personal", "acme"])
+def test_no_account_that_has_it_off_leaves_the_server_looking(machine, tab, pypi, off):
+    """What an earlier look found isn't said then either."""
+    machine.pins(NOW)
+    machine.looked(LATER, hours_ago=30)
+    page, acme = tab(version_look=0), tab("acme", version_look=0)
+    assert {"personal": page, "acme": acme}[off].ask("/api/settings", {"new_versions": "off"})[0] == 200
+    asks(page, acme)
+    time.sleep(0.2)
+    assert pypi.asked == [] and row_of(page)["line"] == row_of(acme)["line"] == f"{NOW}, up to date."
+
+
+def test_an_account_that_left_keeps_nothing_off(machine, tab, pypi):
+    threadpage.save_settings(machine.vault, "acme", {"new_versions": "off"})
+    approved_without_acme(machine.vault)
+    asks(tab(version_look=0))
+    until(lambda: latest(machine).get("version") == LATER)
+
+
+def test_an_erudition_that_the_page_cannot_update_asks_nobody(machine, tab, pypi, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(machine.home / "a checkout"))
+    asks(tab(version_look=0))
+    time.sleep(0.2)
+    assert pypi.asked == [] and latest(machine) == {}
+
+
+STRANGE = {
+    "no JSON": b"<!DOCTYPE html>", "a list": [LATER], "no version": {"info": {"name": "erudition-mcp"}},
+    "a version of another package": {"info": {"name": "another", "version": LATER}},
+    "no plain version": {"info": {"name": "erudition-mcp", "version": "0.24.0rc1"}},
+    "nothing": (404, "text/html", b"Not Found"), "a server that is down": (503, "text/html", b"Down"),
+    "no answer in time": lambda handler: time.sleep(2.5),
+}
+
+
+@pytest.mark.parametrize("answer", STRANGE)
+def test_a_look_that_fails_is_said_in_health_alone(machine, tab, pypi, monkeypatch, answer):
+    """What was found before still counts, and no answer of the page waits."""
+    pypi.answers[PACKAGE] = STRANGE[answer]
+    monkeypatch.setattr(pins, "WAIT_SECONDS", 2)
+    machine.pins(NOW)
+    machine.looked(LATER, hours_ago=50)
+    before, page = latest(machine)["looked_at"], tab(version_look=0)
+    began = time.monotonic()
+    asks(page, times=1)
+    assert time.monotonic() - began < 1.5 or answer != "no answer in time"
+    until(lambda: latest(machine).get("failed"))
+    row = row_of(page)
+    assert (row["line"], row["looked"]) == (f"{LATER} is out, not pinned yet.", {"at": before})
+    assert [item for item in page.ask("/api/home?poll=1")[1]["waiting"]["items"] if item["kind"] == "update"] == []
+
+
+def test_a_first_look_that_fails_has_no_time_to_give(machine, tab, pypi):
+    pypi.answers.clear()
+    page = tab(version_look=0)
+    asks(page)
+    until(lambda: latest(machine).get("failed"))
+    assert row_of(page)["looked"] == {"at": None}
+
+
+@pytest.mark.parametrize("kept", ["", "[]", '{"version": "<b>", "looked_at": "yesterday", "tried_at": 3, "failed": "no"}', '{"looked_at": "2026-03-10T09:00:00"}'])
+def test_a_note_of_the_look_that_says_anything_else_counts_as_none(machine, tab, pypi, kept):
+    machine.pins(NOW)
+    ui_world.write(machine.vault, ".erudition/latest.json", kept)
+    page = tab(version_look=0)
+    assert (row_of(page)["state"], row_of(page)["looked"]) == ("level", None)
+    asks(page)
+    until(lambda: latest(machine).get("version") == LATER)
+
+
+# --- the row is old when what it is made from is (tests/test_changes.py) ----
+
+
+@pytest.fixture
+def refused(machine) -> Machine:
+    """A click's run refused: every file that tells of an upgrade is there."""
+    machine.pins(NEXT)
+    said = machine.says()
+    machine.looked(LATER, hours_ago=30, failed=True)
+    ui_world.write(machine.vault, ".erudition/upgrade.log", "❌ upgrade: PyPI unreachable (timed out)\n")
+    note = {"pid": 2**31 - 1, "began": None, "to": NEXT, "at": ui_world.NOW.isoformat(), "before": said.text()}
+    ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
+    return machine
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_every_file_the_row_is_built_from_makes_home_old(refused, account):
+    page = Tab(account)
+    try:
+        assert "wasn't installed" in row_of(page)["line"]
+        page.server.documents.built = 0
+        page.server.documents._slots.clear()
+        assert unnamed(page, "home", refused.vault) == []
+    finally:
+        page.close()
+
+
+def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypatch):
+    """By the clock alone: no file changes, and the tab is told."""
+    machine.pins(NEXT)
+    clock, page = Clock(monkeypatch), Tab()
+    try:
+        note = {"pid": os.getpid(), "began": updates._began(os.getpid()), "to": NEXT, "at": changes._now().isoformat(), "before": None}
+        ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
+        page.tags("home")
+        ui_world.let_the_clock_tick()
+        first = page.tags("home")
+        clock.passes(minutes=50)
+        assert (page.tags("home"), row_of(page)["state"]) == (first, "installing")
+        clock.passes(minutes=11)
+        assert page.tags("home") != first and row_of(page)["state"] == "failed"
+    finally:
+        page.close()
+
+
+def test_going_back_that_failed_leaves_the_row_by_the_clock(machine, monkeypatch):
+    machine.pins(NOW)
+    clock, page = Clock(monkeypatch), Tab()
+    try:
+        machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="server", at=changes._now().isoformat(timespec="seconds"))
+        assert row_of(page)["state"] == "not back"
+        clock.passes(hours=25)
+        assert row_of(page)["state"] == "level"
+    finally:
+        page.close()

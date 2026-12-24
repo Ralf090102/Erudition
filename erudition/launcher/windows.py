@@ -5,6 +5,9 @@ with the folder of the versions written into it, and Python runs it with
 `-I -S`. So it uses the standard library alone, reads nothing of the current
 folder and nothing of the environment, and names each file by its full path.
 
+The bridge (`erudition.launcher.with_bridge`) is this file too, beside the
+`cli.py` of a uv tool install that it stands in for (`instead_of`).
+
 It starts the version that `current` names and gives back its exit code. When
 `current` can't be used, that is the newest whole version, with a line on
 stderr. `read` is also how every other reader of `current` and `state.json`
@@ -15,6 +18,12 @@ and Claude Code blocks a command on exit 2 alone. So both launchers ask the
 version with the few lines of `ASK`, which end with `YES` once it has let the
 command through. Any other end is 2: of a version that is damaged, that was
 killed, or that never came to say anything.
+
+`hook thread-filter` with `--scope` cuts what such an account reads of other
+accounts' threads, and Claude Code shows the whole answer unless the hook ends
+with 0 and prints JSON. So the launchers ask in the same way, keep what the
+version says until it has ended, and print `NOTE` for any other end: what
+`erudition.threads` shows for a thread that it couldn't check.
 """
 
 from __future__ import annotations
@@ -28,13 +37,15 @@ import time
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any
+    from typing import Any, NoReturn
 
 HOME = "@HOME@"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 READ_TRIES, READ_PAUSE = 25, 0.01
 LOOKS, LOOK_PAUSE = 3, 0.05
 YES = 77
+NOTE = (r"""{"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedMCPToolOutput": "{\"note\": \"Erudition couldn't check this """
+        r"""thread, so its content is hidden. Run erudition doctor from the personal account.\"}"}}""")
 ASK = """import sys
 del sys.argv[0]
 try:
@@ -99,11 +110,26 @@ def is_whole(home: str, version: str) -> bool:
 
 
 def newest(home: str) -> str | None:
+    """The newest whole version. One that this machine went back from is the
+    last to be taken: it was left on purpose."""
     try:
         names = os.listdir(os.path.join(home, "versions"))
     except OSError:
         return None
-    return max((name for name in names if rank(name) and is_whole(home, name)), key=rank, default=None)
+    there = [name for name in names if rank(name) and is_whole(home, name)]
+    left = held(home) if len(there) > 1 else None
+    return max((name for name in there if name != left), key=rank, default=None)
+
+
+def held(home: str) -> str | None:
+    """The version that `state.json` holds back."""
+    import json
+
+    try:
+        version = json.loads(read(os.path.join(home, "state.json")) or b"")["held"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return version if isinstance(version, str) and rank(version) else None
 
 
 def choose(home: str) -> str | None:
@@ -135,24 +161,44 @@ def say(text: str) -> None:
 
 
 def is_guard(args: list[str]) -> bool:
-    return "hook" in args and "git-guard" in args and any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
+    return "git-guard" in args and is_an_accounts_hook(args)
+
+
+def is_filter(args: list[str]) -> bool:
+    return "thread-filter" in args and is_an_accounts_hook(args)
+
+
+def is_an_accounts_hook(args: list[str]) -> bool:
+    return "hook" in args and any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
 
 
 def code_for_nothing(args: list[str]) -> int:
+    """How it ends when no version could answer."""
+    if is_filter(args):
+        return answer(b"")
     return 2 if is_guard(args) else 127
 
 
-def start(argv: list[str]) -> int:
-    """Run `argv` with this process's input and output until it ends; its exit code."""
+def answer(said: bytes) -> int:
+    """Print what the filter `said`, the note in place of nothing."""
+    sys.stdout.buffer.write(said if said.strip() else NOTE.encode() + b"\n")
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def start(argv: list[str], keeps: bool = False) -> tuple[int, bytes]:
+    """Run `argv` with this process's input and output until it ends; its
+    exit code, and what it printed when that is kept back."""
     import signal
     import subprocess
 
     # platform: Ctrl-C reaches every process of the console; the version decides what it does, and this one waits for it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     put_into_job = ends_with_this_process()
-    child = subprocess.Popen(argv, executable=argv[0], stdin=None, close_fds=False)
+    child = subprocess.Popen(argv, executable=argv[0], stdin=None, stdout=subprocess.PIPE if keeps else None, close_fds=False)
     put_into_job(child)
-    return child.wait()
+    said, _ = child.communicate()
+    return child.returncode, said or b""
 
 
 def ends_with_this_process() -> Callable[[Any], object]:
@@ -197,9 +243,16 @@ def run_version(home: str, args: list[str]) -> int:
     if version is None:
         say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
         return code_for_nothing(args)
-    if is_guard(args):
-        return 0 if start([python(home, version), "-P", "-c", ASK, program(home, version), *args]) == YES else 2
-    return start([python(home, version), "-P", "-m", "erudition", *args])
+    return start_version(home, version, args)
+
+
+def start_version(home: str, version: str, args: list[str]) -> int:
+    if not is_guard(args) and not is_filter(args):
+        return start([python(home, version), "-P", "-m", "erudition", *args])[0]
+    code, said = start([python(home, version), "-P", "-c", ASK, program(home, version), *args], keeps=is_filter(args))
+    if is_filter(args):
+        return answer(said if code == YES else b"")
+    return 0 if code == YES else 2
 
 
 def main() -> None:
@@ -209,8 +262,50 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001
         say(f"the launcher failed ({type(exc).__name__}: {exc})")
         code = code_for_nothing(args)
+    leave(code)
+
+
+def leave(code: int) -> NoReturn:
     # platform: Windows' exit codes have 32 bits without a sign (Ctrl-C is 3221225786), and Python's exit takes them with one.
     os._exit(code if code < 2**31 else code - 2**32)
+
+
+def instead_of(before: Callable[[], object]) -> object:
+    """What the bridge in a uv tool install runs in place of `before`, that
+    install's own `main`: the version that the launcher would run, and
+    `before` only where there is none. Its answer as the guard and as the
+    filter is held to the same rule as a version's (`ASK`)."""
+    args = sys.argv[1:]
+    try:
+        version = choose(HOME)
+        if version is not None:
+            leave(start_version(HOME, version, args))
+    except Exception as exc:  # noqa: BLE001
+        say(f"the bridge failed ({type(exc).__name__}: {exc})")
+        leave(code_for_nothing(args))
+    if not is_guard(args) and not is_filter(args):
+        return before()
+    import io
+
+    stdout, kept = sys.stdout, io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    if is_filter(args):
+        sys.stdout = kept
+    said: object = None
+    try:
+        said = before()
+    except SystemExit as end:
+        said = end.code
+    except BaseException as exc:  # noqa: BLE001
+        say(f"the hook failed ({type(exc).__name__}: {exc})")
+    sys.stdout = stdout
+    for stream in (stdout, sys.stderr, kept):
+        try:
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            continue
+    if is_filter(args):
+        leave(answer(kept.buffer.getvalue() if said == 0 else b""))  # type: ignore[attr-defined]
+    leave(0 if said == 0 else 2)
 
 
 if __name__ == "__main__":

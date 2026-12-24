@@ -82,17 +82,18 @@ Setting = bool | str | int
 DEFAULTS: dict[str, Setting] = {
     "open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": "",
     "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest",
+    "new_versions": "daily",
 }
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
     "accent": "a hex colour, or empty for the theme's own",
     "idle_hours": "a whole number from 0 to 24", "today_lines": "a whole number from 5 to 50",
     "near_limit": "a whole number from 50 to 95", "motion": "system, on or reduced",
-    "breakdown_open": "largest, all or none",
+    "breakdown_open": "largest, all or none", "new_versions": "daily or off",
 }
 _WHOLE_SETTINGS = {"idle_hours": (0, 24), "today_lines": (5, 50), "near_limit": (50, 95)}
 _CHOICE_SETTINGS = {"appearance": ("system", "light", "dark"), "motion": ("system", "on", "reduced"),
-                    "breakdown_open": ("largest", "all", "none")}
+                    "breakdown_open": ("largest", "all", "none"), "new_versions": ("daily", "off")}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\

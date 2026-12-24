@@ -556,7 +556,24 @@ def check_every_settings_control_works_by_keyboard(site: Callable[..., Site]) ->
         page.keyboard.press("Space")
     soon(page, lambda: threadpage.settings(s.vault, "personal")["open_in_threads"] is False)
     go(page, "#/settings/about")
-    assert stops(page)[6:] == ["about health", "licence anton", "licence montserrat", "licence dm-mono", "sign out"]
+    assert stops(page)[6:] == ["new_versions daily", "about health", "licence anton", "licence montserrat", "licence dm-mono", "sign out"]
+
+
+def check_looking_for_new_versions_can_be_switched_off(site: Callable[..., Site]) -> None:
+    """v21/10: on the About tab, beside the version. The row says who is
+    asked and that one account's "off" is everyone's here."""
+    s = site(shop, page_world)
+    page = s.page
+    about = tab_text(page, "about")
+    assert "once a day while this page is open" in about and "Off for one account is off for all on this machine." in about, about
+    look = page.get_by_role("radiogroup", name="Look for new versions")
+    look.get_by_role("radio", name="Daily").focus()
+    with page.expect_response("**/api/settings"):
+        page.keyboard.press("ArrowRight")
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["new_versions"] == "off")
+    page.locator("#set-new_versions").get_by_text("Saved", exact=True).wait_for()
+    page.reload()
+    soon(page, lambda: look.get_by_role("radio", name="Off").is_checked())
 
 
 # --- v18/02: where the settings are kept ----------------------------------
