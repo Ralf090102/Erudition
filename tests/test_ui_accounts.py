@@ -59,24 +59,24 @@ def send(server: Ui, **body) -> tuple[int, str]:
     return server.ask("POST", "/api/drafts", {"expected": {id: DRAFTS.get(id, "x") for id in ids}, **body})[:2]
 
 
-@pytest.mark.parametrize("first, second", [("", "acme"), ("acme", "")])
-def test_two_accounts_share_a_server_and_see_their_own(start_as, vault, first, second):
-    one = start_as(first).login()
-    two = start_as(second).login()
-    assert two.ends() == 0 and two.port == one.port
-    pages = {first: one, second: two}
-    assert names(pages[""]) == ["Bakery", "Garden"] and names(pages["acme"]) == ["Bakery"]
-    assert "viewer" not in pages[""].home() and pages["acme"].home()["viewer"] == "acme"
+def test_two_accounts_share_a_server_and_see_their_own(start_as, vault):
+    """The other way round the owner's page takes over (tests/test_accesspage.py)."""
+    personal = start_as("").login()
+    acme = start_as("acme").login()
+    assert acme.ends() == 0 and acme.port == personal.port
+    assert names(personal) == ["Bakery", "Garden"] and names(acme) == ["Bakery"]
+    assert "viewer" not in personal.home() and acme.home()["viewer"] == "acme"
 
 
 def test_a_personal_page_on_a_work_shells_server_runs_the_real_doctor(start_as, vault):
     """The doctor's child must not run as the shell's account, which is
-    refused. And nothing it finds reaches that shell."""
+    refused. And nothing it finds reaches that shell. The page is a tab from
+    before: one that is opened now takes the server over."""
     result_from(vault, hours_ago=30)
     old = doctor.read_cached(vault, ui_world.HOST, "personal")
     shell = start_as("acme", real_doctor=True).login()
     assert shell.home()["doctor_running"] is False
-    page = start_as("").login()
+    page = tab(shell, vault, "personal")
     assert page.home()["doctor_running"] is True
     assert "gave no result" not in (page.settled()["health"]["message"] or "")
     new = doctor.read_cached(vault, ui_world.HOST, "personal")
@@ -88,11 +88,11 @@ def test_a_personal_page_on_a_work_shells_server_runs_the_real_doctor(start_as, 
 
 def test_the_doctor_gets_none_of_the_shells_settings(start_as, vault):
     result_from(vault, hours_ago=30)
-    start_as("acme").ready()
-    page = start_as("").login()
+    shell = start_as("acme").ready()
+    page = tab(shell, vault, "personal")
     page.home()
     page.settled()
-    assert Path(f"{page.log}.env").read_text(encoding="utf-8").splitlines()[0] == "ERUDITION_HOST"
+    assert Path(f"{shell.log}.env").read_text(encoding="utf-8").splitlines()[0] == "ERUDITION_HOST"
 
 
 def test_an_accounts_page_never_starts_doctor(start_as, vault):
@@ -107,7 +107,7 @@ def test_an_account_that_loses_its_place_is_out_at_once(start_as, vault):
     """For good: its key opens nothing when the account comes back, here or
     after a restart. A lock that can't be read ends nothing. Every request a
     tab makes at once is told the same."""
-    server, personal = start_as("acme").login(), start_as("").login()
+    personal, server = start_as("").login(), start_as("acme").login()
     lock = (vault / access.LOCK_PATH).read_bytes()
     (vault / access.LOCK_PATH).write_text("<<<<<<< ours\n", encoding="utf-8")
     assert answers(server) == (403, "access") and personal.home()["access"]["state"] == "error"
@@ -123,8 +123,8 @@ def test_an_account_that_loses_its_place_is_out_at_once(start_as, vault):
     personal.home()
     (vault / access.LOCK_PATH).write_bytes(lock)
     assert answers(server) == answers(other) == (403, "login") and names(tab(server, vault, "acme")) == ["Bakery"]
-    server.process.kill()
-    server.process.wait(10)
+    personal.process.kill()
+    personal.process.wait(10)
     start_as("").ready()
     assert answers(server) == (403, "login") and answers(personal) == (200, None)
 

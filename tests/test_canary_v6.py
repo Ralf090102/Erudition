@@ -707,7 +707,7 @@ def _whole_lines(text: str) -> str:
 def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, str, object], None]]:
     """`erudition ui` with `account` logged in, and how to ask it: each
     answer goes to `world.outputs` as `page <surface>`."""
-    server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"))
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"), started_as="personal")
     server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     key, _ = server.session.log_in(server.session.new_token(account))
@@ -825,6 +825,11 @@ def sweep_page(world: World, account: str) -> None:
         for to in (update_world.NEXT, update_world.OLD, update_world.LATER):
             ask(f"upgrade {to}, {state}", "/api/upgrade", {"to": to})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
+        ask(f"access, {state}", "/api/access", {})
+        for allow in ([], ["read", "write", "log"]):
+            ask(f"access plan {len(allow)}, {state}", "/api/access/plan",
+                {"grants": [{"account": account, "zone": zone, "allow": allow} for zone in ("professional/tundra", "professional/acme")]})
+        ask(f"access apply, {state}", "/api/access/apply", {"plan": "x", "offers": []})
         captured(state)
         written(state)
 

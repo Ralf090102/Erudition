@@ -11,16 +11,17 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 import own_temp
-from erudition import access, access_plan, accesspage
+from erudition import access, access_plan, accesspage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_access_runs import HITS, LINKED_HIT, RUNS, Run, World, another_table, build, crafted, played, wider
 from test_ui_accounts import session_starts, start_as, tab  # noqa: F401  (fixture)
-from test_ui_server import Ui, start, vault  # noqa: F401  (fixtures)
+from test_ui_server import Ui, start, state, vault  # noqa: F401  (fixtures)
 
 READ_RECIPES = {"account": "acme", "zone": "shared/recipes", "allow": ["read", "log"]}
 BODIES = ({}, {"grants": [READ_RECIPES]}, {"plan": "x", "offers": []}, b"[1]", b"{", b"")
@@ -427,3 +428,67 @@ def test_the_page_leaves_the_files_the_commands_leave(tmp_path, monkeypatch, nam
     assert world.tree() == before
     apply(desk, plan, *offers)
     assert world.tree() == by_commands != before
+
+
+# --- taking over ------------------------------------------------------------------------
+
+
+def as_account(tmp_path: Path, monkeypatch, account: str) -> None:
+    folder = tmp_path / f"home/.claude-{account}"
+    folder.mkdir(exist_ok=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+
+
+def rights(page: Ui) -> tuple[int, int, str]:
+    """What the page's tab gets of Home and of access, and whose Home it is."""
+    home, access_status = page.ask("GET", "/api/home"), asked(page, "/api/access")[0]
+    return home[0], access_status, json.loads(home[1]).get("viewer", "personal")
+
+
+def test_the_owners_page_takes_over_a_work_sessions_server(start_as, owned):
+    """At the same address, so that each tab's key opens again what it did,
+    and the owner's then changes access."""
+    server = start_as("acme").login()
+    personal, beside = tab(server, owned, "personal"), tab(server, owned, "acme", "t-1")
+    assert rights(personal) == (200, 403, "personal") and personal.home()["access_here"] is False
+    taking = start_as("").ready()
+    assert server.ends() == 0 and taking.port == server.port
+    assert (state(owned)["account"], state(owned)["pid"]) == ("personal", taking.process.pid)
+    assert rights(personal) == (200, 200, "personal") and personal.home()["access_here"] is True
+    assert rights(server) == rights(beside) == (200, 403, "acme") and "access_here" not in server.home()
+
+
+def test_a_work_session_replaces_no_server_of_the_same_version(start_as, owned):
+    personal = start_as("").login()
+    before = state(owned)
+    acme = start_as("acme").login()
+    assert acme.ends() == 0 and state(owned) == before and personal.process.poll() is None
+    assert rights(personal) == (200, 200, "personal") and rights(acme) == (200, 403, "acme")
+    again = start_as("").login()
+    assert again.ends() == 0 and state(owned) == before
+
+
+def test_a_work_session_that_meets_an_older_page_starts_its_own(start_as, owned):
+    """As whoever comes first did before. The owner's tab is told how to take
+    over by `access_here`. The older version stands in as this one, whose
+    `ui.json` names 0.0.1."""
+    older = start_as("").login()
+    path = owned / ".erudition/ui.json"
+    path.write_text(json.dumps({**state(owned), "version": "0.0.1"}), encoding="utf-8")
+    acme = start_as("acme").login()
+    assert older.ends() == 0 and acme.port == older.port and state(owned)["account"] == "acme"
+    assert rights(older) == (200, 403, "personal") and older.home()["access_here"] is False
+
+
+def test_the_link_of_a_personal_session_takes_over_and_that_of_a_work_session_does_not(start_as, owned, tmp_path, monkeypatch):
+    """`link_for` is what a session start and `erudition ui --link` ask."""
+    server = start_as("acme").login()
+    started = []
+    monkeypatch.setattr(ui.launch, "launch_server", lambda vault: started.append(start_as("")))
+    with monkeypatch.context() as env:
+        as_account(tmp_path, env, "acme")
+        assert ui.link_for(owned, "acme", "t-1", time.monotonic() + 20).startswith(f"http://127.0.0.1:{server.port}/")
+    assert started == []
+    link = ui.link_for(owned, "personal", "t-2", time.monotonic() + 20)
+    assert len(started) == 1 and server.ends() == 0 and link.startswith(f"http://127.0.0.1:{server.port}/")
+    assert state(owned)["account"] == "personal"

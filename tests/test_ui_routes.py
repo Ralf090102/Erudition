@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ import erudition
 import page_world
 import ui_world
 from erudition import logline, refusals, syncing, themes, threadpage, ui
-from erudition.access import AccountView, load_lock
+from erudition.access import LOCK_PATH, AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
@@ -111,6 +112,8 @@ def plain(answer: object, vault: Path) -> object:
                 return name + value[len(place):].replace("\\", "/")
         if key == "key" and len(value) == 43:
             return "<key>"
+        if key == "plan" and len(value) == 22:
+            return "<plan>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
@@ -199,7 +202,9 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
     ("/api/memories/undo", {"undo": HALF}), ("/api/ping", {"page": HALF, "thread": HALF}), ("/api/sync", {"push_access": HALF}),
     ("/api/drafts", {"approve": [HALF], "expected": {HALF: HALF}}),
     ("/api/capture", {"id": HALF, "text": "Order seeds"}), ("/api/capture", {"id": "a", "text": HALF}),
-    ("/api/memory-tidy", {HALF: HALF}), ("/api/memory-keep", {"id": HALF, "keep": True})])
+    ("/api/memory-tidy", {HALF: HALF}), ("/api/memory-keep", {"id": HALF, "keep": True}),
+    ("/api/access", {HALF: HALF}), ("/api/access/plan", {"grants": [{"account": HALF, "zone": HALF, "allow": []}]}),
+    ("/api/access/apply", {"plan": HALF, "offers": []})])
 @pytest.mark.parametrize("account", ["", "acme"])
 def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, body):
     assert post(visit(account), path, body)[0] != 500
@@ -254,6 +259,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
     ("/api/memory-keep", {}), ("/api/memory-keep", {"id": "a"}), ("/api/memory-keep", {"id": "a", "keep": "yes"}),
     ("/api/memory-keep", {"keep": True}), ("/api/memory-keep", {"id": 3, "keep": True}), ("/api/memory-keep", {"id": "a" * 129, "keep": True}),
     ("/api/memory-keep", {"all": True, "keep": True}), ("/api/memory-keep", {"all": 1, "keep": False}), ("/api/memory-keep", {"all": True}),
+    ("/api/access/plan", {}), ("/api/access/plan", {"grants": {}}), ("/api/access/plan", {"grants": [{"account": "acme"}]}),
+    ("/api/access/apply", {}), ("/api/access/apply", {"plan": 3, "offers": []}), ("/api/access/apply", {"plan": "x", "offers": [True]}),
 ])
 def test_a_body_of_another_shape_is_refused(visit, path, body):
     status, answer = post(visit(), path, body)
@@ -364,6 +371,45 @@ def test_changed_access_files_wait_for_the_personal_page(visit, vault):
 
     post(personal, "/api/sync", {"push_access": held["version"]})
     assert synced(personal)["sync"]["state"] == "synced" and commits(vault) > before
+
+
+def test_an_approval_on_the_page_goes_out_by_itself(visit, vault):
+    """The owner saw what it writes, so nobody is asked again to push it."""
+    personal = visit(sync_join=0.1)
+    synced(personal)
+    before = commits(vault)
+    plan = post(personal, "/api/access/plan", {"grants": [{"account": "acme", "zone": "professional/acme", "allow": ["read"]}]})
+    status, said = post(personal, "/api/access/apply", {"plan": plan[1]["plan"], "offers": []})
+    assert (status, said["approved"]) == (200, True)
+    assert synced(personal)["sync"]["state"] == "synced" and commits(vault) > before
+    for rel in (DEFAULT_MANIFEST_PATH, LOCK_PATH):
+        assert git(vault, "show", f"origin/main:{Path(rel).as_posix()}") == (vault / rel).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("changed_since", [False, True])
+def test_only_the_bytes_an_approval_wrote_go_out_with_it(vault, monkeypatch, changed_since):
+    """Another program's change right after the approval waits for the owner's
+    yes. A stand-in notes what the sync is asked."""
+    config = load_config(in_cwd=False)
+    server = ui.Server(config, ui.Limits(), ("true",), (0,), False, "personal")
+    asked = []
+    monkeypatch.setattr(server, "syncer", types.SimpleNamespace(ask=lambda version, at_once: asked.append((version, at_once))))
+    try:
+        plan = server.access_desk.plan("tab", {"grants": [{"account": "acme", "zone": "professional/acme", "allow": ["read"]}]})
+        send = server.access_desk.applied
+        manifest = vault / DEFAULT_MANIFEST_PATH
+
+        def meanwhile(written):
+            if changed_since:
+                manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# another program's\n", encoding="utf-8")
+            send(written)
+
+        server.access_desk.applied = meanwhile
+        server.access_desk.apply("tab", {"plan": plan["plan"], "offers": []})
+        shown = syncing._access_change(config, None)
+        assert shown is not None and shown.version and asked == [(None if changed_since else shown.version, True)]
+    finally:
+        server.server_close()
 
 
 def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):

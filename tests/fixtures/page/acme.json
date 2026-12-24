@@ -4440,5 +4440,43 @@
    "commands": [],
    "more": 0
   }
+ },
+ {
+  "route": "POST /api/access",
+  "request": {},
+  "status": 403,
+  "answer": {
+   "error": "Access can't be changed from here."
+  }
+ },
+ {
+  "route": "POST /api/access/plan",
+  "request": {
+   "grants": [
+    {
+     "account": "acme",
+     "zone": "shared/recipes",
+     "allow": [
+      "read",
+      "log"
+     ]
+    }
+   ]
+  },
+  "status": 403,
+  "answer": {
+   "error": "Access can't be changed from here."
+  }
+ },
+ {
+  "route": "POST /api/access/apply",
+  "request": {
+   "plan": "x",
+   "offers": []
+  },
+  "status": 403,
+  "answer": {
+   "error": "Access can't be changed from here."
+  }
  }
 ]

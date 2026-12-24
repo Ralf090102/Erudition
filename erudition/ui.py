@@ -1113,7 +1113,15 @@ class Server(ThreadingHTTPServer):
         return self.started_as == login.account == access.PERSONAL and self._is_anothers_thread(login) is False
 
     def _send_approved(self, written: access_plan.Digests) -> None:
-        pass
+        """Syncs with the access files that an approval has just `written`,
+        which the owner saw. What another program made of them since waits for
+        a yes of its own. The approval stands whatever becomes of this."""
+        version = None
+        with contextlib.suppress(OSError, RuntimeError, ValueError, access_plan.AccessCliError):
+            change = syncing._access_change(self.config, None)
+            access_plan._refuse_unless(self.config.vault_path, written)
+            version = change.version if change else None
+        self.syncer.ask(version, at_once=True)
 
     def hello(self, body: dict[str, Any]) -> dict[str, Any]:
         """The proof a tab asks for before it sends its key."""
@@ -1240,6 +1248,7 @@ class Server(ThreadingHTTPServer):
         if view is None:
             sources.file(vault / WORKDIR / threadpage.COUNTS)
             document["counts"] = threadpage.counts(vault, viewer, sources.now.date())
+            document["access_here"] = self.started_as == access.PERSONAL
         return document
 
     def _live(self, view: AccountView | None, sources: changes.Sources) -> home.Live:
@@ -2097,29 +2106,32 @@ def _print_stats(vault: Path, limits: Limits) -> int:
     return 1 if found is None else 0
 
 
-def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
+def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] | None:
     """What `ui.json` says of a server this version can talk to, which may
-    have ended. One of another version or protocol is told to stop."""
+    have ended. One of another version or protocol is told to stop, and so is
+    one that a work session started when the page is `opened_by` the owner:
+    access is changed on the owner's own server only."""
     state = _written_state(path)
     if state is None:
         return None
-    if (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
+    is_taken_over = opened_by == access.PERSONAL != state.get("account")
+    if is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         _ask(state, "stop", limits.probe, {})
         return None
     return state
 
 
-def _holds_its_port(path: Path, limits: Limits) -> bool:
-    """Whether the server of this version that `ui.json` names is there,
+def _holds_its_port(path: Path, limits: Limits, opened_by: str) -> bool:
+    """Whether the server that `ui.json` names, and that may go on, is there,
     though it doesn't answer: a machine that is busy or was paused."""
-    state = _running(path, limits)
+    state = _running(path, limits, opened_by)
     return state is not None and _is_held(state["port"])
 
 
 def _running_link(path: Path, limits: Limits, account: str, thread: str | None = None) -> str | None:
     """`account`'s login link from the server already running for this vault;
     None when there is none to ask."""
-    state = _running(path, limits)
+    state = _running(path, limits, account)
     if state is None:
         return None
     answer = _ask(state, "login-link", limits.probe, {"account": account, "thread": thread}) or {}
@@ -2247,7 +2259,7 @@ def serve(
     with logline.file_lock(lock, limits.port_wait + limits.link_wait):
         may_answer_yet = _leaving(read_json(path), limits)
         link = _running_link(path, limits, account)
-        while link is None and _holds_its_port(path, limits) and may_answer_yet():
+        while link is None and _holds_its_port(path, limits, account) and may_answer_yet():
             time.sleep(0.05)
             link = _running_link(path, limits, account)
         if link is None:

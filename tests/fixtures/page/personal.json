@@ -146,7 +146,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -306,7 +306,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -600,6 +600,7 @@
     ],
     "pending_lines": [
      "+ zone shared/recipes",
+     "+ notes shared/recipes 01-Projects/Garden",
      "+ grant acme shared/recipes read"
     ]
    },
@@ -671,7 +672,8 @@
     "open": 0,
     "search": 0,
     "obsidian": 0
-   }
+   },
+   "access_here": true
   }
  },
  {
@@ -5350,7 +5352,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -5510,7 +5512,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -5804,6 +5806,7 @@
     ],
     "pending_lines": [
      "+ zone shared/recipes",
+     "+ notes shared/recipes 01-Projects/Garden",
      "+ grant acme shared/recipes read"
     ]
    },
@@ -5876,7 +5879,8 @@
     "open": 0,
     "search": 1,
     "obsidian": 0
-   }
+   },
+   "access_here": true
   }
  },
  {
@@ -6964,6 +6968,120 @@
   "answer": {
    "commands": [],
    "more": 0
+  }
+ },
+ {
+  "route": "POST /api/access",
+  "request": {},
+  "status": 200,
+  "answer": {
+   "state": "ok",
+   "accounts": [
+    {
+     "account": "acme",
+     "allow": {
+      "professional/acme": [
+       "read",
+       "write",
+       "log"
+      ],
+      "shared/recipes": [
+       "read"
+      ]
+     },
+     "in_force": {
+      "professional/acme": [
+       "read",
+       "write",
+       "log"
+      ]
+     }
+    }
+   ],
+   "zones": [
+    {
+     "zone": "professional/acme",
+     "holds": [
+      "01-Projects/Bakery"
+     ]
+    },
+    {
+     "zone": "shared/recipes",
+     "holds": [
+      "01-Projects/Garden"
+     ]
+    }
+   ],
+   "waiting": [
+    "New zone: shared/recipes",
+    "shared/recipes, its notes: 01-Projects/Garden",
+    "acme gets access to shared/recipes: read"
+   ]
+  }
+ },
+ {
+  "route": "POST /api/access/plan",
+  "request": {
+   "grants": [
+    {
+     "account": "acme",
+     "zone": "shared/recipes",
+     "allow": [
+      "read",
+      "log"
+     ]
+    }
+   ]
+  },
+  "status": 200,
+  "answer": {
+   "plan": "<plan>",
+   "waiting": [
+    "New zone: shared/recipes",
+    "shared/recipes, its notes: 01-Projects/Garden"
+   ],
+   "yours": [
+    "acme gets access to shared/recipes: read, add Log lines"
+   ],
+   "dropped": [
+    "acme gets access to shared/recipes: read"
+   ],
+   "found": [],
+   "opens": [],
+   "gains": [
+    {
+     "says": "acme can read 2 more notes",
+     "names": [
+      "01-Projects/Garden/Beds.md",
+      "01-Projects/Garden/Garden.md"
+     ],
+     "count": 2
+    },
+    {
+     "says": "acme can add Log lines about 2 more notes",
+     "names": [
+      "01-Projects/Garden/Beds.md",
+      "01-Projects/Garden/Garden.md"
+     ],
+     "count": 2
+    }
+   ],
+   "losses": [],
+   "closed": [],
+   "offers": [],
+   "others": [],
+   "nothing": false
+  }
+ },
+ {
+  "route": "POST /api/access/apply",
+  "request": {
+   "plan": "x",
+   "offers": []
+  },
+  "status": 409,
+  "answer": {
+   "error": "This was applied already, or you looked at it more than 10 minutes ago. Look again."
   }
  }
 ]
