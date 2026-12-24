@@ -234,7 +234,7 @@ def _actions(raw: str | Sequence[str]) -> list[str]:
 class Digests:
     """The sha256 of the manifest's bytes and of the lock's; None for a file
     that isn't there. One that can't be read has none and equals nothing: no
-    plan is made from it, and an `apply` that meets it raises `Changed`."""
+    plan is made from it, and an `apply` that meets it raises `Unreadable`."""
 
     manifest: str | None
     lock: str | None

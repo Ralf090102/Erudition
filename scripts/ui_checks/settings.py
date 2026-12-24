@@ -1052,7 +1052,7 @@ def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:
         headers: {'X-Erudition-Key': sessionStorage.getItem('key'), 'Content-Type': 'application/json'}}).then(answer => answer.status)""")
     assert status == 200, status
     page.get_by_role("button", name="Apply", exact=True).click()
-    told(page, "This is no longer good: it was applied already, 10 minutes went by, or the page's server started again. Look again.")
+    told(page, "This is no longer good: it was applied already, another tab looked since, 10 minutes went by, or the page's server started again. Look again.")
     assert access_files(s) == before
     expected_trouble(s, "409")
 
@@ -1118,7 +1118,9 @@ def check_what_wasnt_done_is_said_first(site: Callable[..., Site], shots: Path) 
     """The failed line is made up here; tests/test_accesspage.py has the real one."""
     s = site(granting)
     page = access_tab(s)
-    answers(page, "/api/access/apply", lambda said: said["failed"].append("The rules for acme's Claude folder couldn't be written: it is open in another program."))
+    approved = [True]
+    answers(page, "/api/access/apply", lambda said: said.update(
+        approved=approved[0], failed=["The rules for acme's Claude folder couldn't be written: it is open in another program."]))
     box(page, "shared/tools", "read").check()
     look_at_it(page)
     said = apply_it(page)
@@ -1127,6 +1129,10 @@ def check_what_wasnt_done_is_said_first(site: Callable[..., Site], shots: Path) 
     assert style(failed, "color") == page.evaluate("""() => { const probe = document.createElement('i'); probe.style.color = 'var(--error)';
         document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; }""")
     seen_at_every_width(page, shots, "failed-line")
+    approved[0] = False
+    box(page, "shared/tools", "read").uncheck()
+    look_at_it(page)
+    in_order(apply_it(page), "couldn't be written: it is open in another program", "Access stays as it was approved, but this wasn't done.", "erudition access")
 
 
 def one_account(vault: Path) -> None:
@@ -1173,6 +1179,7 @@ def check_a_vault_that_approved_nothing_yet(site: Callable[..., Site], shots: Pa
         seen_at_every_width(page, shots, name)
         text = look_at_it(page)
         in_order(text, "This waited for your approval already", "acme gets access to professional/acme", "acme can read")
+        assert waits.count() == 0, "what waits stands in the plan, once"
         apply_it(page)
         assert has_now(s) == {"professional/acme": ("read", "write", "log")}
 
