@@ -334,6 +334,12 @@ def test_each_result_is_asked_for_itself():
     assert [list(moved.placed(result)) for result in ("text", GONE, "text")] == [path, [], path]
 
 
+@pytest.mark.parametrize("command, powershell", [("exit; cat a.md", False), ("alias cat=less; cat a.md", False), ("exit; gc a.md", True), ("sal gc more; gc a.md", True)])
+def test_what_surely_was_not_read_surely_lies_nowhere(command, powershell):
+    """The Story asks the one and "How it got here" the other: neither names a file that the other leaves out for the way there."""
+    assert (told(command, "text", powershell=powershell), reading(command, HERE, powershell).placed("text")) == ([], {})
+
+
 @pytest.mark.parametrize("command, result, files", [
     # The result says that a name isn't there, whatever the exit code.
     ("cat gone.md | head -50", GONE, []),

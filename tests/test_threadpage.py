@@ -296,10 +296,13 @@ def test_a_path_from_a_repos_top_has_a_place_when_the_disk_says_where_that_is(va
 
 
 def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
+    """Of a folder that only the command names, in which a repo of its own is made."""
     repo = tmp_path / "code/Shop-Site"
+    (repo / "docs").mkdir(exist_ok=True)
     log = page_world.Transcript(BAKERY, repo)
-    ran(log, 1, "git show HEAD:README.md")
-    os.utime(log.save(tmp_path / "home/.claude-acme"), (ui_world.NOW.timestamp(),) * 2)
+    ran(log, 1, "cd docs && git show HEAD:README.md")
+    for changed in (repo, log.save(tmp_path / "home/.claude-acme")):
+        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
     documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
 
     def told() -> list[tuple]:
@@ -307,7 +310,7 @@ def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
             "thread-bakery", None, ui_world.NOW, sources=sources), documents.look()).content["story"])
 
     assert told() == told() == [(str(repo / "README.md"), "Shop-Site", False)] and documents.built == 1
-    (repo / ".git").rename(repo / "no-git")
+    (repo / "docs/.git").mkdir()
     assert told() == [("README.md", "", False)]
 
 

@@ -113,7 +113,7 @@ class FileSight:
     def may_see(self, path: str) -> bool:
         if self.view is None:
             return True
-        if ".." in re.split(r"[\\/]", path) or not shellfiles.is_whole(path):
+        if ".." in re.split(r"[\\/]", path):
             return False
         folder, real = os.path.dirname(path), self.real(path)
         return real is not None and self._look(folder)[0] and self._is_open(folder, self.view) and self._is_open(os.path.dirname(real), self.view)
