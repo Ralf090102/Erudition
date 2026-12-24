@@ -19,3 +19,12 @@ This covers every spelling the reader can read. It doesn't cover a pattern or a 
 - `SystemExit` gets through in the first `guard.check` and in `_merge_tool_guard`, and a personal command is refused when `review.command_block` raises it (a `ValueError` there lets it run). Nothing in the guard raises it today.
 - Tests for the three variants that weren't caught: `[^` not translated; an unknown start refused for any pattern; only the first pattern judged.
 - For the backlog: `gfind`; `find -name x \( … -prune -o … \)` without `-print`.
+
+## From Windows (its first run there, 2026-12-24: red on both Pythons, cured in a copy with three more lines)
+
+1. **A URL is looked up as a network share.** `https://host/x` is split at the colon, and `_names` asks the disk about `//host/x`, which on Windows contacts that host: the first command for each host is refused after 3.2 s ("run it again"), and Windows may offer the account's login to it. `git clone`, `git push <url>`, `gh pr view <url>`, `pip -i` and `wget` do it too; 0.20.0 asks nothing. `_names` answers None there for a `//` path whose share isn't the vault's. **This alone keeps the branch from being merged as it is.**
+2. `find` patterns that spell a path get through, since the root is compared with its backslashes. It goes with the new way of reading `find`.
+3. `grep -rnf<vault>/.erudition/ui.json x` gets through: `_GLUED` doesn't know a drive after several option letters (`^-[A-Za-z]+?([/~.{LIVE}].*|[A-Za-z]:[/\\].*)`).
+4. Four tests make links, which that account may not: junctions for folders, a skip for files.
+5. Through on 0.20.0 as well, with small cures that were tried: `'\\?\C:\…'` (`_from`), `ls ..\..\vault/*` (`_STARTS_A_PATH`), `claude_config_dir=x erudition ui` (Windows takes the name in any letters). `/proc/cygdrive/c/…` and `cmd //c '…'` stay open and go into the README's list, as does the vault as a whole through `$HOME/vault`, on every system.
+6. A git that hangs ends a judgement after 3.2 s, not one: rule 5 gets that number for the disk and git.
