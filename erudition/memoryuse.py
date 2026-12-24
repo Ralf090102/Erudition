@@ -940,7 +940,8 @@ class _Keep:
 
 
 def _is_link(path: Path) -> bool:
-    return path.is_symlink() or lint.is_junction(str(path))
+    # platform: before Python 3.14 `Path.is_symlink` raises for a name that is too long and in a folder it may not enter.
+    return os.path.islink(path) or lint.is_junction(str(path))
 
 
 class Tidying:

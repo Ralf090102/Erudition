@@ -530,6 +530,7 @@ FOLDER_READ = {
     "echo -ne \"<F>\" > dirs.txt; python3 tool.py dirs.txt": GARDENS,
 }
 FILE_READ = {
+    f"cat '/tmp/{'a' * 300}/memory/x.md'; cat <F>/style.md": {"style"},
     "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
     "cd <F> && grep -n words style.md": {"style"}, 'grep -n "$WORD" <F>/style.md': {"style"}, "grep '<F>/*' <F>/style.md": {"style"},
     "python tool.py <F>/style.md": {"style"}, "cp <F>/style.md copy.md": {"style"}, "diff <F>/style.md <F>/other.md": GARDENS,
