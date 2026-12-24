@@ -12,6 +12,7 @@ import argparse
 import dataclasses
 import io
 import itertools
+import json
 import os
 import sys
 from collections.abc import Callable, Iterator
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import access, bootstrap, cli, digest, doctor, lint, pending, upgrade, verdicts
+from erudition import access, bootstrap, cli, digest, doctor, hooks, lint, pending, upgrade, verdicts
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 from test_lint_scope import _link
@@ -496,3 +497,79 @@ def test_an_accounts_lint_opens_the_vault_whose_lock_it_was_judged_by(shell, mon
         assert opened == set(), look
         look += 1
     assert "Lint is off" in capsys.readouterr().out, "none of them got as far as the vault"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the end is part of the name")
+@pytest.mark.parametrize("command", ["doctor", "bootstrap --dry-run"])
+@pytest.mark.parametrize("end", [" ", ".", ". ."])
+def test_another_home_is_the_one_that_windows_opens(shell, monkeypatch, capsys, audited, command, end):
+    """Windows drops spaces and dots at the end of a path."""
+    names_its_vault(monkeypatch, "ERUDITION_VAULT_PATH", shell.vault("mine"))
+    option, other = by_another_home(monkeypatch, shell.vault("works"))
+    with pytest.raises(SystemExit):
+        opened_by(lambda: cli.main([*command.split(), option, other + end]), shell.vault("works"))
+    assert "(this is acme)" in capsys.readouterr().out
+
+
+# --- a configured vault that can't be opened ------------------------------------------------
+
+
+@pytest.fixture(params=["a number", "a list", "under a closed folder"])
+def unusable(request, shell, tmp_path) -> Iterator[None]:
+    """What the home's config names as its vault."""
+    config, closed = Path.home() / ".config/erudition/erudition.toml", tmp_path / "closed"
+    config.parent.mkdir(parents=True)
+    texts = {"a number": "5", "a list": "['x']", "under a closed folder": f"'{closed / 'vault'}'"}
+    config.write_text(f"vault_path = {texts[request.param]}\n", encoding="utf-8")
+    (closed / "vault").mkdir(parents=True)
+    if request.param == "under a closed folder":
+        if sys.platform == "win32" or os.geteuid() == 0:
+            pytest.skip("mode 000 closes a folder only for a non-root POSIX user")
+        closed.chmod(0)
+    yield
+    closed.chmod(0o755)
+
+
+@pytest.mark.parametrize("command", [
+    "doctor", "bootstrap --yes", "upgrade", "pending", "digest --stats", "digest --backfill", "lint", "lint --scope acme"])
+def test_a_configured_vault_that_cant_be_opened_is_told_in_a_line(unusable, monkeypatch, capsys, command):
+    monkeypatch.setitem(cli.RUNNERS, "upgrade", (__name__, "pinned"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    with pytest.raises(SystemExit) as end:
+        cli.main(command.split())
+    said = "".join(capsys.readouterr())
+    assert end.value.code in (1, 2) and said.startswith(("❌ vault: ", "❌ upgrade: ", "⚠️ ")) and said.count("\n") == 1, said
+
+
+@pytest.mark.parametrize("command", ["doctor", "bootstrap", "upgrade", "pending", "digest --stats", "lint"])
+def test_a_configured_vault_that_cant_be_opened_makes_nobody_personal(unusable, capsys, command):
+    with pytest.raises(SystemExit) as end:
+        cli.main(command.split())
+    out, err = capsys.readouterr()
+    assert (end.value.code, err) == (1, "") and out.startswith("Refused: ") and out.count("\n") == 1
+
+
+def test_a_config_whose_vault_cant_be_opened_can_be_mended(unusable, machine, capsys):
+    for command, (name, said) in itertools.product(("bootstrap", "doctor", "upgrade"), (("mine", "runs"), ("works", "acme"))):
+        assert outcome(capsys, command, "--vault", str(machine.vault(name))) == said
+
+
+def hook(capsys, name: str, **given: object) -> tuple[int, str, str]:
+    code = hooks.run_hook_cli(["hook", name], stdin_text=json.dumps(given))
+    return code, *capsys.readouterr()
+
+
+def test_hooks_carry_on_where_the_configured_vault_cant_be_opened(unusable, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    for name in ("session-start", "stop"):
+        code, out, err = hook(capsys, name)
+        assert code == 0 and {*json.loads(out)} <= {"systemMessage"} and "vault" in err, (out, err)
+
+
+def test_git_guard_refuses_an_account_where_the_configured_vault_cant_be_opened(unusable, monkeypatch, capsys):
+    """Nothing says which repos it may write to, so it can't judge."""
+    asked = {"tool_name": "Bash", "tool_input": {"command": "git push"}, "cwd": str(Path.cwd())}
+    code, _, err = hook(capsys, "git-guard", **asked)
+    assert code == 2 and "BLOCKED: " in err, err
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    assert hook(capsys, "git-guard", **asked)[0] == 0

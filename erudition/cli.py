@@ -95,7 +95,7 @@ def why_not_opened(vault: Path) -> str | None:
         return None
     account = account_here([vault])
     try:
-        is_there = vault.is_dir() and vault.resolve(strict=True) == vault
+        is_there = os.path.isdir(vault) and vault.resolve(strict=True) == vault
     except (OSError, RuntimeError, ValueError):
         is_there = False
     if not is_there:
@@ -110,7 +110,7 @@ def named_vault(given: str | None) -> list[Path]:
     if not given:
         return []
     from_home, as_it_is = _as_opened(given), _resolved(Path(given))
-    return [from_home, as_it_is] if from_home != as_it_is and as_it_is.is_dir() else [from_home]
+    return [from_home, as_it_is] if from_home != as_it_is and os.path.isdir(as_it_is) else [from_home]
 
 
 def _as_opened(given: str) -> Path:
@@ -165,7 +165,7 @@ def _vaults_doctor_finds(home: Path) -> list[Path]:
     here, configured = Path.cwd(), bootstrap.user_config(home).get("vault_path")
     found = [here] if bootstrap.not_a_vault(here, bootstrap.configured_manifest_path(home)) is None else []
     named = _as_opened(configured) if isinstance(configured, str) and configured else None
-    return [*found, named] if named and named.is_dir() else found
+    return [*found, named] if named and os.path.isdir(named) else found
 
 
 def refusal(what: str, account_id: str) -> str:

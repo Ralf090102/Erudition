@@ -120,9 +120,12 @@ def _file_data(in_cwd: bool) -> dict:
     return tomllib.loads(path.read_bytes().decode())
 
 
-def _vault_dir(raw: str) -> Path:
+def _vault_dir(raw: object) -> Path:
+    if not isinstance(raw, str):
+        raise EruditionConfigError(f"vault_path must be a path in quotes, not {raw!r}")
     vault = Path(raw).expanduser().resolve()
-    if not vault.is_dir():
+    # platform: `Path.is_dir` raises PermissionError for what lies under a closed folder before Python 3.14.
+    if not os.path.isdir(vault):
         raise EruditionConfigError(f"Configured vault path does not exist or is not a directory: {vault}")
     return vault
 

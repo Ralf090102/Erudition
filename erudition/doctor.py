@@ -797,7 +797,7 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
     if here is not None and not home_given:
         return here
     configured = bootstrap.user_config(home).get("vault_path")
-    return Path(configured).expanduser().resolve() if configured else here
+    return Path(configured).expanduser().resolve() if isinstance(configured, str) and configured else here
 
 
 def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None], *args: object) -> None:

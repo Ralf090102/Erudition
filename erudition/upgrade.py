@@ -525,7 +525,7 @@ def _pin(vault: Path | None, strict: bool) -> str | None:
         return None
     try:
         pin = Vault(vault).manifest.erudition_version
-    except ManifestError as exc:
+    except (ManifestError, OSError) as exc:
         if strict:
             raise Refusal(str(exc)) from exc
         return None

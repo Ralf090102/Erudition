@@ -988,7 +988,7 @@ def _folder(given: str) -> Path:
         vault = Path(given).expanduser().resolve()
     except (OSError, RuntimeError, ValueError) as exc:
         raise _NotAFolder(given) from exc
-    if not vault.is_dir():
+    if not os.path.isdir(vault):
         raise _NotAFolder(vault)
     return vault
 
