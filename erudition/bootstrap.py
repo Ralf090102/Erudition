@@ -621,7 +621,7 @@ _AS_ITSELF = {"[": "[[]", "?": "[>-@]", "*": "[)-+]", "\\": "[[-^]", " ": "[ ]"}
 def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
     """The vault in Claude Code's permission-rule form: an absolute path
     written `//path`, with a Windows drive as a lowercase first segment
-    (`D:\\GitHub\\Eru` → `//d/GitHub/Eru`, `/Users/me/Eru` → `//Users/me/Eru`),
+    (`D:\\GitHub\\my-notes` → `//d/GitHub/my-notes`, `/Users/me/my-notes` → `//Users/me/my-notes`),
     and a sign that means something in such a rule as a range around it, which
     matches the sign and at most its neighbours. With a backslash before it
     `?` would match nothing, a backslash itself would be gone, and a folder
