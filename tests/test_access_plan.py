@@ -1399,6 +1399,17 @@ def test_a_run_with_the_older_table_never_opens_what_a_revoke_closed(world, monk
     assert denyrules.refresh(world.vault) == [] and (world.acme / "settings.json").read_bytes() == settings
 
 
+@pytest.mark.parametrize("older", OLDER)
+def test_a_run_with_the_older_table_leaves_open_what_a_grant_opened(world, monkeypatch, older):
+    """It writes the rules of its own table, and then those of the lock."""
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+    assert garden <= _deny_of(world, "acme")
+    _once(monkeypatch, denyrules, "regenerate", before=True,
+          does=lambda: _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"])))
+    OLDER[older](world)
+    assert not garden & _deny_of(world, "acme")
+
+
 def test_an_account_skipped_for_the_approval_that_landed_meanwhile_is_named(world, monkeypatch):
     """The first round went well for it; the one that counts is the last."""
     rounds = [denyrules.Rewritten([], {"zed": "first"}), denyrules.Rewritten([], {"acme": "last"})]

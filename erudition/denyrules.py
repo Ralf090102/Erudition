@@ -464,9 +464,13 @@ class _Worktrees:
         """One rule for a repo's folder when all its checkouts are judged
         alike, so a new thread's checkout changes nothing; else one each. A
         checkout that can't be asked about is denied, as is the whole folder
-        when that is what can't be."""
+        when that is what can't be, and all of `worktrees`."""
         found: list[str] = []
-        for group in repo_folders(t3_home / "worktrees"):
+        try:
+            groups = repo_folders(t3_home / "worktrees")
+        except (DenyRulesError, OSError):
+            return path_rules(t3_home / "worktrees")
+        for group in groups:
             checkouts = [group] if _kind(group / ".git") != _NOWHERE else [
                 f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE]
             denied = {folder: self._denied(folder) for folder in checkouts}

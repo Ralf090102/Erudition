@@ -983,6 +983,8 @@ CLOSED = {
     "a repo's worktrees can only be listed": lambda world: (world.home / ".t3/worktrees/Kestrel", LISTED_ONLY),
     "a repo's worktrees are shut": lambda world: (world.home / ".t3/worktrees/Kestrel", SHUT),
     "a worktree is shut": lambda world: (world.home / ".t3/worktrees/Kestrel/one", SHUT),
+    "the worktrees are shut": lambda world: (world.home / ".t3/worktrees", SHUT),
+    "T3 Code's home is shut": lambda world: (world.home / ".t3", SHUT),
     "a repo's only worktree is shut": lambda world: (world.home / ".t3/worktrees/JAT/only", SHUT),
 }
 
@@ -991,7 +993,7 @@ CLOSED = {
 @pytest.mark.parametrize("closed", CLOSED)
 def test_a_folder_that_cant_be_asked_about_loses_no_rule(world, closed):
     """Since Python 3.14 `is_dir` and `exists` say no there, up to 3.13 they
-    raise. The mode is a real one."""
+    raise. The mode is a real one. A rule may give way to a wider one."""
     for repo, name in (("Kestrel", "one"), ("Kestrel", "two"), ("JAT", "only"), ("Playground", "mine")):
         _t3_worktree(world, world.code / repo, name)
     folder, mode = CLOSED[closed](world)
@@ -1002,7 +1004,8 @@ def test_a_folder_that_cant_be_asked_about_loses_no_rule(world, closed):
     folder.chmod(mode)
     try:
         _refresh(world)
-        assert before <= set(_deny(world))
+        folders = tuple(rule.removesuffix("**)") for rule in _deny(world) if rule.endswith("/**)"))
+        assert [rule for rule in before - set(_deny(world)) if not rule.startswith(folders)] == []
     finally:
         folder.chmod(0o700)
     _refresh(world)
@@ -1019,6 +1022,8 @@ def _checkout_of(at: Path, shared: Path) -> None:
 INTO_SHUT = {
     "a link into it": lambda world, shut: _link(world.code / "Odd", shut / "inside"),
     "a link to it": lambda world, shut: _link(world.code / "Odd", shut),
+    "T3 Code's worktrees": lambda world, shut: ((world.home / ".t3").mkdir(), _link(world.home / ".t3/worktrees", shut)),
+    "T3 Code's home": lambda world, shut: _link(world.home / ".t3", shut),
     "a repo's own files": lambda world, shut: _checkout_of(world.code / "Odd", shut),
     "a worktree's own files": lambda world, shut: _checkout_of(world.home / ".t3/worktrees/Odd/one", shut),
     "a link to a worktree": lambda world, shut: (_checkout_of(world.home / "odd", shut), _link(world.code / "Odd", world.home / "odd")),
