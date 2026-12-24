@@ -62,7 +62,7 @@ from typing import NamedTuple, TypeVar
 from erudition import access, config, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import git_output, in_projects_root, linked_worktree
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, host_key, same_path_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, folded, host_key, same_path_key
 from erudition.vault import Vault
 
 _Read = TypeVar("_Read")
@@ -360,10 +360,31 @@ def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dic
     the project it is mapped to, where that project's note can't be found.
     Whose they are isn't known, so their deny rules are a personal repo's;
     the guards leave them unjudged."""
+    return {folder: project for folder, project in _by_the_map_alone(table, repos, live).items()
+            if access.project_note(table, vault, project, live.notes) is None}
+
+
+def _by_the_map_alone(table: AccessTable, repos: Survey, live: _Live) -> dict[Path, str]:
     mapped = {same_path_key(repo): project for repo, project in live.projects.items() if project}
     return {folder: project for folder, origin in repos if (project := mapped.get(same_path_key(folder.name)))
-            and access.repo_zone(table, folder, origin, folder.parent) is None
-            and access.project_note(table, vault, project, live.notes) is None}
+            and access.repo_zone(table, folder, origin, folder.parent) is None}
+
+
+def _folderless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> frozenset[str]:
+    """Those of the `noteless` repos whose project has no folder either. No
+    note is read for that, and such a project gets its note only with one."""
+    alone, folders = _by_the_map_alone(table, repos, live), set()
+    if alone:
+        with contextlib.suppress(OSError):
+            for first in _folders_in(vault / live.notes.strip("/")):
+                folders |= {folded(folder.name) for folder in (first, *_folders_in(first))}
+            return frozenset(folder.name for folder, project in alone.items() if folded(project.strip()) not in folders)
+    return frozenset()
+
+
+def _folders_in(folder: Path) -> list[Path]:
+    with os.scandir(folder) as entries:
+        return [Path(entry.path) for entry in entries if entry.is_dir()]
 
 
 def closed_by_map(table: AccessTable, vault: Path, host: str | None) -> dict[Path, str]:
@@ -645,16 +666,16 @@ def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, 
 
 
 def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
-    """sha256 of the lock, every folder with its origin and where it leads, the live hints, the
-    `outside_rules`, the rules version and the vault's path (the record moves with the vault, and
-    a moved vault needs its new path denied)."""
+    """sha256 of the lock, every folder with its origin and where `projects_root` leads, the live
+    hints, the `noteless` repos in `live`, the `outside_rules`, the rules version and the vault's
+    path (the record moves with the vault, and a moved vault needs its new path denied)."""
     pairs = []
     for folder, url in repos:
         remote = access.normalise_remote(url)
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
-        pairs.append((same_path_key(folder.name), origin, str(_real(folder.parent)), str(_linked_repo(folder))))
+        pairs.append((same_path_key(folder.name), origin, str(_real(folder.parent))))
     hints = sorted((same_path_key(k), v) for k, v in live.projects.items())
-    body = [lock_sha, sorted(pairs), hints, live.notes, RULES_VERSION]
+    body = [lock_sha, sorted(pairs), hints, live.notes, sorted(live.noteless), RULES_VERSION]
     return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
 
 
@@ -696,7 +717,8 @@ def _owned(record: dict, deny: list[str]) -> set[str]:
 
 class _Found(NamedTuple):
     """What the rules of every account are made from besides the approved
-    table. `unread`: why `live` isn't all of the live hints."""
+    table. `live` knows the `_folderless` repos. `unread`: why it isn't all
+    of the live hints."""
 
     repos: Survey
     live: _Live
@@ -706,7 +728,8 @@ class _Found(NamedTuple):
     def on(cls, host: str | None, vault: Path, table: AccessTable, repos: Survey | None = None) -> _Found:
         repos = survey(table.projects_root(host)) if repos is None else repos
         try:
-            return cls(repos, _repo_hints(vault, table), None)
+            live = _repo_hints(vault, table)
+            return cls(repos, live._replace(noteless=_folderless(table, vault, repos, live)), None)
         except HintsUnread as exc:
             return cls(repos, _Live(*exc.known), exc)
 
@@ -736,8 +759,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         if (stamp and same_target and record.get("fingerprint") == stamp and "wanted" in record
                 and _strings(record, "wanted") <= set(deny)):
             return []
-        if not unread and (live := _with_noteless(table, vault, repos, live)).noteless:
-            stamp = None
+        if not unread:
+            folderless, live = live.noteless, _with_noteless(table, vault, repos, live)
+            stamp = stamp if live.noteless == folderless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         stale = set() if unread else owned - set(want)
         approved = approved_now(vault)

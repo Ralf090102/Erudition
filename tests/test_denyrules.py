@@ -786,6 +786,35 @@ def test_a_mapped_repo_opens_as_soon_as_a_note_says_it_is_no_personal_one(world)
     assert _closed(world, world.code / "ThirdParty", checkout) == [False, False]
 
 
+def test_with_a_mapped_note_missing_an_unchanged_session_start_works_nothing_out_again(world, monkeypatch):
+    """Until the note comes or goes, wherever a project note may lie. One
+    that is there and no project's is looked at each time."""
+    third, side = set(_rules(world.code / "ThirdParty")), world.vault / "01-Projects/Group/Side/Side.md"
+    wanted, worked_out = denyrules._wanted, []
+    monkeypatch.setattr(denyrules, "_wanted", lambda *args: worked_out.append(1) or wanted(*args))
+    side.parent.parent.mkdir(parents=True)
+    world.write_manifest(MANIFEST + SIDE)
+    world.approve()
+
+    def runs() -> int:
+        _refresh(world)
+        worked_out.clear()
+        assert _refresh(world) == []
+        return len(worked_out)
+
+    assert runs() == 0 and third <= set(_deny(world))
+    side.parent.mkdir()
+    side.write_text("---\ntype: idea\n---\n\n# Side\n", encoding="utf-8")
+    assert runs() == 1 and third <= set(_deny(world))
+    side.write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST.replace("[zones.", '[zones."shared/side"]\nnotes = ["01-Projects/Group"]\n\n[zones.', 1) + SIDE)
+    world.approve()
+    assert runs() == 0 and not third & set(_deny(world))
+    side.unlink()
+    side.parent.rmdir()
+    assert runs() == 0 and third <= set(_deny(world))
+
+
 def test_the_projects_map_alone_closes_no_repo_that_a_zone_claims_and_tells_the_guards_nothing(world):
     """What the guards, `review.policy` and the pages ask is `folder_zone`."""
     world.write_manifest(MANIFEST + '\n[automation.projects]\nThirdParty = "Nowhere"\nPlayground = "Nowhere"\n')
