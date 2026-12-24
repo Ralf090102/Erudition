@@ -161,7 +161,8 @@
    "  \"config_dirs\": [\n",
    "    \"<home>/.claude\",\n",
    "    \"<home>/.claude-zed/.claude\"\n",
-   "  ]\n",
+   "  ],\n",
+   "  \"home\": \"<home>\"\n",
    "}\n"
   ],
   "<vault>/.erudition/deny-zed.json": [
@@ -277,7 +278,8 @@
    "  \"config_dirs\": [\n",
    "    \"<home>/.claude-acme/.claude\",\n",
    "    \"<home>/.claude\"\n",
-   "  ]\n",
+   "  ],\n",
+   "  \"home\": \"<home>\"\n",
    "}\n"
   ],
   "<vault>/System/access.lock": [

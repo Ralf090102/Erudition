@@ -1290,6 +1290,38 @@ def test_nobody_waits_for_the_look_through_the_repos(world, monkeypatch):
     assert held == [False, False]
 
 
+def test_a_config_file_in_the_working_folder_turns_no_command_to_another_vault(world, monkeypatch, capsys):
+    """A session can write one into its repo, with a vault beside it whose
+    record calls the account's rules its own."""
+    repo = world.home / "Code/Garden"
+    crafted = Path(shutil.copytree(world.vault, repo / "vault"))
+    mine = world.home / ".config/erudition/erudition.toml"
+    mine.parent.mkdir(parents=True)
+    for file, vault in ((mine, world.vault), (repo / "erudition.toml", crafted)):
+        file.write_text(f'vault_path = "{vault.as_posix()}"\n', encoding="utf-8")
+    monkeypatch.delenv("ERUDITION_VAULT_PATH", raising=False)
+    monkeypatch.chdir(repo)
+    before = world.tree()
+    assert access_cli.run(["approve", "--yes"]) == 1
+    said = "".join(capsys.readouterr())
+    assert f"erudition.toml in this folder names another vault ({crafted.resolve()})" in said and "--vault" in said
+    assert world.tree() == before
+    assert access_cli.run(["show", "acme", "--vault", str(crafted)]) == 0
+    mine.unlink()
+    assert access_cli.run(["show", "acme"]) == 0
+
+
+def test_an_approval_with_another_home_folder_names_the_accounts_it_left_open(world, monkeypatch):
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read"]))
+    settings = (world.acme / "settings.json").read_bytes()
+    (world.home.parent / "other").mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(world.home.parent / "other"))
+    outcome = _both(access_plan.plan_revoke(world.vault, "acme", "shared/garden", None))
+    assert (world.acme / "settings.json").read_bytes() == settings
+    assert sum(f"are of the home folder {world.home}" in line for line in outcome.failed) == 2
+
+
 def test_only_a_repo_whose_rule_is_dropped_is_asked_while_the_vaults_lock_is_held(world, monkeypatch):
     origin_of, held = denyrules.origin_of, []
 
@@ -1359,8 +1391,8 @@ def _garden_closed_in_each(world: World, monkeypatch) -> list[bool]:
     write, closed = dailynote.write_bytes_atomic, []
     garden = set(denyrules.path_rules(world.home / "Code/Garden"))
 
-    def noted(vault, target, data):
-        write(vault, target, data)
+    def noted(vault, target, *rest):
+        write(vault, target, *rest)
         if target == world.acme / "settings.json":
             closed.append(garden <= _deny_of(world, "acme"))
 

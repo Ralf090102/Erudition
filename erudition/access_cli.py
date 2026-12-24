@@ -668,12 +668,23 @@ def run_scope(argv: list[str]) -> int:
                         options, argv)
 
 
+def _configured_vault() -> Path:
+    """The one a command is about that names none. A session can write an
+    `erudition.toml` into its repo: that one's vault counts only where the
+    machine has no other."""
+    here, machines = config.from_working_folder().vault_path, config.configured_vault_path()
+    if machines is not None and not access.same_folder(here, machines):
+        raise AccessCliError(f"The erudition.toml in this folder names another vault ({here}) than this machine's "
+                             f"({machines}); say which one you mean with --vault.")
+    return here
+
+
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
     """What `dispatch` says, or in its place why it couldn't be done. An
     OSError's own text names the file, as one that another program holds. The
     lines of an answer are `_text`'s, those of a refusal `AccessCliError`'s."""
     try:
-        _say(*dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path).split("\n"))
+        _say(*dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else _configured_vault()).split("\n"))
     except AccessCliError as exc:
         _say(*str(exc).split("\n"))
         return exc.code

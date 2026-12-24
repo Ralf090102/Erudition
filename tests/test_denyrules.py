@@ -255,6 +255,61 @@ def test_settings_that_are_saved_again_and_again_are_left_as_they_are_and_named(
     assert [change.rule for change in _refresh(world)] == _rules(repo)
 
 
+def _home_is(monkeypatch, home: Path) -> None:
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+
+
+@pytest.mark.parametrize("config", ["under the home folder", "named in full"])
+@pytest.mark.parametrize("code", ["under the home folder", "named in full"])
+def test_a_run_with_another_home_folder_leaves_the_rules_as_they_are(world, monkeypatch, capsys, config, code):
+    """A hook in a sandbox or a test: `~` leads it to other repos and other
+    config folders, or to none. The next one with the real home goes on."""
+    text = MANIFEST if config == "under the home folder" else MANIFEST.replace("~/", f"{world.home.as_posix()}/")
+    if code == "under the home folder":
+        text = text.replace("{code}", "~/Code")
+        shutil.move(world.code, world.home / "Code")
+    world.write_manifest(text)
+    world.approve()
+    _refresh(world)
+    before, record = world.settings.read_bytes(), denyrules.record_path(world.vault, "tundra")
+    known = record.read_bytes()
+    with monkeypatch.context() as sandbox:
+        for folder in (other := world.home.parent / "other", other / "Code", other / ".claude"):
+            folder.mkdir()
+        _home_is(sandbox, other)
+        capsys.readouterr()
+        assert _refresh(world) == []
+        assert f"its rules in {world.settings} are of the home folder {world.home}" in capsys.readouterr().err
+    assert (world.settings.read_bytes(), record.read_bytes()) == (before, known)
+    assert _refresh(world) == [] and capsys.readouterr().err == ""
+
+
+def test_a_home_folder_that_was_renamed_takes_the_rules_along(world, monkeypatch, capsys):
+    config = _made(world.home.parent / "claude-work")
+    world.write_manifest(MANIFEST.replace("~/.claude-work/.claude", config.as_posix()))
+    world.approve()
+    _refresh(world)
+    was, now = world.home, world.home.rename(world.home.parent / "renamed")
+    _home_is(monkeypatch, now)
+    capsys.readouterr()
+    _refresh(world)
+    deny = set(json.loads((config / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])
+    assert set(_both(now / ".t3", *T3)) <= deny and not set(_both(was / ".t3", *T3)) & deny and capsys.readouterr().err == ""
+
+
+def test_a_projects_folder_that_is_gone_for_a_while_loses_no_rule(world):
+    """It lies on a disk that isn't there just now."""
+    _refresh(world)
+    before = _deny(world)
+    away = world.code.rename(world.code.parent / "unmounted")
+    assert _refresh(world) == [] and _deny(world) == before
+    away.rename(world.code)
+    assert _refresh(world) == [] and _deny(world) == before
+    shutil.rmtree(world.code / "JAT")
+    assert {change.rule for change in _refresh(world)} == set(_rules(world.code / "JAT"))
+
+
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
@@ -755,11 +810,11 @@ def _cut_off_at(world, monkeypatch, *, settings_written: bool) -> None:
     write = dailynote.write_atomic
     reached = False
 
-    def full(vault, target, text, newline=None):
+    def full(vault, target, text, **how):
         nonlocal reached
         if reached or (Path(target) == world.settings and not settings_written):
             raise _Cut
-        write(vault, target, text, newline=newline)
+        write(vault, target, text, **how)
         reached = Path(target) == world.settings
 
     with monkeypatch.context() as patch:
@@ -781,7 +836,7 @@ def test_rules_written_by_a_run_that_was_cut_off_are_still_erudition_s(world, mo
     _refresh(world)
     record = json.loads(denyrules.record_path(world.vault, "tundra").read_text(encoding="utf-8"))
     assert len(record["owned"]) == 32 and set(record) == {
-        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs"}
+        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "home"}
     _give_kestrel(world)
     _refresh(world)
     assert not set(_rules(world.code / "Kestrel")) & set(_deny(world))

@@ -26,10 +26,12 @@ fifth round), and the record of the rules once more after it.
 can't be written is named before the lock is.
 
 Eight were recorded for what they show (v21/19, the security review): the six
-`approve-first-…`, `approve-lock-in-conflict` and `approve-lock-edited-by-hand` list all that the table opens below the line that
-says there is no approved one to compare it with. Nothing else in them differs.
-And the seventeen that write a record of deny rules have the other accounts'
-config folders in it, which stay closed when an account leaves its folder.
+`approve-first-…`, `approve-lock-in-conflict` and `approve-lock-edited-by-hand`
+list all that the table opens below the line that says there is no approved one
+to compare it with. Nothing else in them differs.
+And the seventeen that write a record of deny rules have in it the other
+accounts' config folders, which stay closed when an account leaves its folder,
+and the home folder the rules are of, which a run with another one asks for.
 
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
@@ -485,9 +487,9 @@ def played(world: World, run: Run, monkeypatch) -> dict:
     write_lock, write = access.write_lock, dailynote.write_bytes_atomic
     writes: list[str] = []
 
-    def noted(vault: Path, target: Path, data: bytes) -> None:
+    def noted(vault: Path, target: Path, *rest) -> None:
         writes.append(placed(world, Path(os.path.realpath(target)).as_posix()))
-        write(vault, target, data)
+        write(vault, target, *rest)
 
     monkeypatch.setattr(access, "write_lock", lambda vault, table, host=None, now=None: write_lock(vault, table, host, NOW))
     monkeypatch.setattr(dailynote, "write_bytes_atomic", noted)

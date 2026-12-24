@@ -742,7 +742,7 @@ def _by_settings(record: dict) -> dict[str, dict]:
     before = record.get("elsewhere")
     known = {path: of for path, of in before.items() if isinstance(of, dict)} if isinstance(before, dict) else {}
     if isinstance(settings := record.get("settings"), str):
-        known[settings] = {key: record[key] for key in ("owned", "adding") if key in record}
+        known[settings] = {key: record[key] for key in ("owned", "adding", "home") if key in record}
     return known
 
 
@@ -764,6 +764,8 @@ def _spelled(known: dict[str, dict], settings: Path) -> dict[str, dict]:
     one: dict[str, object] = {"owned": sorted({r for of in same.values() for r in _strings(of, "owned")})}
     if any("adding" in of for of in same.values()):
         one["adding"] = sorted({r for of in same.values() for r in _strings(of, "adding")})
+    if homes := [of["home"] for of in same.values() if "home" in of]:
+        one["home"] = homes[0]
     return {str(settings): one} | {path: of for path, of in known.items() if path not in same}
 
 
@@ -784,7 +786,9 @@ class _Settings:
     rules are Erudition's as far as `known`, the record's entry, tells."""
 
     def __init__(self, path: Path, known: dict) -> None:
-        self.path = path
+        self.path, home = path, known.get("home")
+        if isinstance(home, str) and not access.same_folder(Path(home), Path.home()) and _kind(Path(home)) != _NOWHERE:
+            raise DenyRulesError(f"its rules in {path} are of the home folder {home}, and this run has {Path.home()}")
         self.data, self.was = _read_object(path)
         perms = self.data.get("permissions")
         self.perms = dict(perms) if isinstance(perms, dict) else {}
@@ -801,11 +805,11 @@ class _Settings:
 
     def begun(self) -> dict:
         """The record's entry until the file is written, and the one after."""
-        return {"owned": sorted(self.owned | set(self.add)), "adding": self.add}
+        return {"owned": sorted(self.owned | set(self.add)), "adding": self.add, "home": str(Path.home())}
 
     def done(self) -> dict:
         """Without a rule that a run dropped and was cut off before it said so."""
-        return {"owned": sorted((self.owned - self.stale) | set(self.add))}
+        return {"owned": sorted((self.owned - self.stale) | set(self.add)), "home": str(Path.home())}
 
     def write(self, vault: Path) -> None:
         deny = [r for r in self.deny if r not in self.drop] + self.add
@@ -845,7 +849,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     looked through before the vault's lock was held; another run may have
     closed one since, so what a rule to be dropped hangs on is looked at again.
     A file that another program saved since it was read is read again, unless
-    it was `overtaken` so often that this one gives up."""
+    it was `overtaken` so often that this one gives up. A run that only sees
+    less drops nothing for it: `projects_root` is away, or it has another home
+    folder than the one that wrote the file's rules, which is an error then."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -877,14 +883,16 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             folderless, live = live.noteless, _with_noteless(table, vault, repos, live)
             stamp = stamp if live.noteless == folderless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
-        stale = set() if unread else {r for file in files for r in file.owned} - set(want)
+        root = table.projects_root(host)
+        away = root is not None and _kind(root) == _NOWHERE and (was is None or was.projects_root(host) == root)
+        stale = set() if unread or away else {r for file in files for r in file.owned} - set(want)
         approved = approved_now(vault)
         if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
             stale, stamp = set(), None
         if stale:
-            now = _Found.on(host, vault, table, _asked_again(repos, table.projects_root(host), stale))
+            now = _Found.on(host, vault, table, _asked_again(repos, root, stale))
             if now != found:
                 return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
@@ -894,7 +902,8 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             here, elsewhere = entries.get(main, {"owned": []}), {path: of for path, of in entries.items() if path != main}
             _write_record(vault, record_file, {
                 "settings": main, "fingerprint": stamp, "owned": here["owned"], "wanted": want, "t3_homes": seen.t3_homes,
-                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, **({"elsewhere": elsewhere} if elsewhere else {}),
+                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "home": here.get("home", str(Path.home())),
+                **({"elsewhere": elsewhere} if elsewhere else {}),
                 **({"adding": here["adding"]} if "adding" in here else {})})
 
         begun = known | {str(file.path): file.begun() for file in files}
