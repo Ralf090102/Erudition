@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import time
 import venv
 from pathlib import Path
@@ -79,7 +80,7 @@ class Machine:
 
     def __init__(self, tmp: Path, vault: Path, runs: str = NOW, kept: tuple[str, ...] = (OLD, NOW)):
         self.home, self.vault, self.runs_from = tmp / "share" / "erudition", vault, runs
-        assert own_temp.base is None or own_temp.holds(self.home, vault)
+        assert own_temp.BASE not in os.environ or own_temp.holds(self.home, vault)
         self.versions = versions.Versions(self.home)
         for version in kept:
             self.has(version)

@@ -45,7 +45,7 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
    - Nothing is written for an account through a link into another account's config folder; the file is named. A link to anywhere else stays allowed.
    - A repo's rule is dropped only after that repo was asked again under the vault's lock. No run drops a rule because it sees less than the record: one with another home folder leaves the account's rules and names them, and while the projects folder is away all stay. The record says which of the two its rules are of, so those of a projects folder that an approval moved away from do go, also when it was cut off.
    - A link to any account's config folder closes nothing of it. A repo that a link leads to stays open as a whole when it holds a clone of a granted repo, whoever made that.
-   - A deny rule means the folder it names, whatever signs the name holds: `[`, `?`, `*`, `\` and a blank are written as ranges (`[[]`). Claude Code 2.1.356 was asked about 48 names; it doesn't take gitignore's backslash everywhere, and its documentation names no escape. A range also closes a neighbour that differs in that one sign (`a?b` and `a@b`). Rules in the old spelling are replaced.
+   - A deny rule means the folder it names, whatever signs the name holds: `[`, `?`, `*`, `\` and a blank at either end of a name are written as ranges (`[[]`). Claude Code 2.1.356 was asked about 48 names; it doesn't take gitignore's backslash everywhere, and its documentation names no escape. A range also closes a neighbour that differs in that one sign (`a?b` and `a@b`). Rules in the old spelling are replaced.
    - `dailynote`'s temp file has a random name, is made anew and never through a link, and the file keeps its mode. Settings that another program saved since they were read are read again, five times at most, and then named.
    - The content scan takes no longer for one long word than for many short ones.
    - The commands take the vault from an `erudition.toml` in the working folder only while the machine names no other; else they ask for `--vault`.
@@ -54,10 +54,16 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
    - A mapped project whose note's file is missing is part of the fingerprint, as one without a folder is, so an unchanged session start works nothing out; a note that comes back is noticed at the next one. Each project's note is looked for once a run.
    - A config folder that is only spelled in another way keeps its rules' record.
    - A manifest or a note interface that isn't UTF-8 is named in a sentence. Settings with a byte order mark are read, and keep it. A lock that can't be replaced says that nothing was approved.
-17. (Added 2026-12-24, from the second security look.)
+17. (Added 2026-12-24, from the second security look and its re-check.)
    - A zone or an account that goes is shown with all it held, as a new one is with all it opens.
-   - Right before the question, `access approve` has a line for each repo that opens to accounts no grant names: since no zone claims it any more, or since it isn't in the projects folder any more (`Plan.opens`). Those left in a former projects folder are among `gains`.
-   - No rule is dropped while this machine's name has no projects folder, or names one that isn't there: the account is named instead. So a run under another machine's name opens nothing.
+   - Right before the question, `access approve` has a line for each repo that opens to accounts no grant names: since no zone claims it any more, or since it isn't in the projects folder any more (`Plan.opens`). Those left in a former projects folder are among `gains`, by their path.
+   - A repo counts as the folder right in the projects folder that holds it, before with the old folder and after with the new one, as the deny rules judge it. So a folder that widens closes what it held (`losses`), and one that narrows opens what lies in it. For a machine with a new name the old folder is the one its accounts' records know.
+   - No rule is dropped while the projects folder that the manifest names isn't there, or while this machine's name has none and its rules were made under another name, which the record knows: the account is named instead. A machine that gives up its projects folder under the same name is done with the approval.
+18. (Added 2026-12-24, from the third Windows run and the merge with the other tickets.)
+   - What T3 Code and Claude Code keep is denied where links lead as well: T3 Code's home, a folder in it, a repo's checkouts, one checkout, and the folders of conversations in another account's config folder. Rule 14's exceptions hold for these links too, and conversations that two accounts share by a link stay open to the one in whose folder they lie. A checkout of a repo that the account may only read is closed to edits there and stays open to be read.
+   - The guard waits a second for a held manifest or note interface: it has three for a whole command. After that it judges by rule 9.
+   - A file that nobody could read can be read by its owner once it is written anew.
+   - The hooks' line names the file that isn't UTF-8, as the commands do.
 
 ## Non-goals
 

@@ -142,6 +142,7 @@
    "    \"<home>/.claude-zed/.claude\"\n",
    "  ],\n",
    "  \"projects_root\": \"<home>/Code\",\n",
+   "  \"host\": \"testbox\",\n",
    "  \"home\": \"<home>\"\n",
    "}\n"
   ],
@@ -260,6 +261,7 @@
    "    \"<home>/.claude\"\n",
    "  ],\n",
    "  \"projects_root\": \"<home>/Code\",\n",
+   "  \"host\": \"testbox\",\n",
    "  \"home\": \"<home>\"\n",
    "}\n"
   ],

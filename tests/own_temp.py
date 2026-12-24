@@ -8,10 +8,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-base: Path | None = None
-"""`tmp_path_factory.getbasetemp()`; `conftest.py` sets it."""
+BASE = "OWN_TEMP_BASE"
+"""Where `conftest.py` leaves `tmp_path_factory.getbasetemp()`: in the
+environment, so that a process a test starts can ask too."""
 
 
 def holds(*paths: str | os.PathLike[str]) -> bool:
-    assert base is not None
-    return all(Path(path).is_relative_to(base) for path in paths)
+    return all(Path(path).is_relative_to(os.environ[BASE]) for path in paths)

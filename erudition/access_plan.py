@@ -36,7 +36,7 @@ import re
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from erudition import access, bootstrap, dailynote, denyrules, lint, logline, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
@@ -641,6 +641,28 @@ def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) 
 Kind = Literal["approve", "grant", "revoke", "grants", "suggest"]
 
 
+class _Repo(NamedTuple):
+    """The zone of a repo, as the approved table has it and as the plan
+    would; None where no deny rule closes it. No `folder`: only a zone names
+    it, on this machine it isn't."""
+
+    folder: Path | None
+    before: str | None
+    after: str | None
+
+
+class _Judged:
+    """The zones of the `repos` right in the projects folder `root`."""
+
+    def __init__(self, table: AccessTable, vault: Path, root: Path | None, repos: denyrules.Survey) -> None:
+        self.root = root
+        self.zones = {same_path_key(name): zone for name, zone in denyrules.repo_zones(table, vault, repos).items()}
+
+    def zone(self, folder: Path) -> str | None:
+        top = access._top_folder(folder, self.root) if self.root else None
+        return self.zones.get(same_path_key(top)) if top else None
+
+
 @dataclasses.dataclass(frozen=True, repr=False)
 class Plan:
     """One change of access, not written yet. `text` is the manifest it would
@@ -687,18 +709,21 @@ class Plan:
         """A line for each repo that the approval leaves without a rule and
         so open to accounts that no grant names: the diff shows only the zone
         that goes, or the other projects folder."""
-        before, after = self._repos if self.lines else ({}, {})
         root = self.table.projects_root(host_key())
-        here = {name: root / name for name in before if root and os.path.isdir(root / name)}
-        left = {folder.name: folder for folder, _ in self._left}
         lines = []
-        for repo in sorted(name for name in before if after.get(name, PERSONAL) is None):
+        for repo in self._repos.values():
+            if repo.folder is None or repo.after is not None:
+                continue
             accounts = [account for account in sorted(set(self.table.accounts) - {PERSONAL})
-                        if (False, True) in (self._opened(account, before[repo], None, action) for action in ("read", "write"))]
+                        if (False, True) in (self._opened(account, repo, action) for action in ("read", "write"))]
             if accounts:
-                why = "it isn't in the projects folder any more" if repo in left else "no zone claims it any more"
-                lines.append(access.shown(f"{(here | left).get(repo, repo)} opens to {', '.join(accounts)}: {why}."))
-        return tuple(lines)
+                why = "no zone claims it" + ("" if repo.before == PERSONAL else " any more")
+                if root is None or access._top_folder(repo.folder, root) is None:
+                    why = "it isn't in the projects folder any more"
+                    if root is not None and access.same_folder(repo.folder, root):
+                        why = "it is the projects folder now, and only what each repo in it is counts"
+                lines.append(access.shown(f"{repo.folder} opens to {', '.join(accounts)}: {why}."))
+        return tuple(sorted(lines))
 
     @property
     def gains(self) -> Moves:
@@ -767,13 +792,11 @@ class Plan:
         losses: dict[str, dict[str, Reach]] = {}
         old = self._approved or AccessTable()
         notes = _every_note(self.vault) if self._judged_anew else []
-        before, after = self._repos if self.lines else ({}, {})
         for account in sorted({*old.accounts, *self.table.accounts} - {PERSONAL}):
             for action in ACTIONS:
                 moved = [(note, *self._before_and_after(account, note, action))
                          for note in notes if account in self._judged_anew]
-                turned = [(repo, *self._opened(account, before.get(repo, PERSONAL), after.get(repo, PERSONAL), action))
-                          for repo in sorted({*before, *after}) if action != "log"]
+                turned = [(name, *self._opened(account, repo, action)) for name, repo in sorted(self._repos.items()) if action != "log"]
                 for found, side in ((gains, (False, True)), (losses, (True, False))):
                     these, repos = ([name for name, had, has in names if (had, has) == side] for names in (moved, turned))
                     if these or repos:
@@ -781,33 +804,37 @@ class Plan:
         return gains, losses
 
     @functools.cached_property
-    def _repos(self) -> tuple[Mapping[str, str | None], Mapping[str, str | None]]:
-        """By name the zone of each repo, as the approved table has it and as
-        the plan would: of this machine's as the deny rules judge them, and of
-        those that only a zone names. Nobody's are those `_left`."""
-        found, old = _surveyed(self.table) or [], self._approved or AccessTable()
-        before, after = (_repo_zones(table, self.vault, found) for table in (old, self.table))
-        left = denyrules.repo_zones(old, self.vault, self._left) if self._left else {}
-        return before | left, after | dict.fromkeys(left)
+    def _repos(self) -> dict[str, _Repo]:
+        """What the plan changes of repos: of this machine's by name, of those
+        that only the projects folder of before holds by path, and of those
+        that only a zone names. A repo is judged as the deny rules do, by the
+        folder right in the projects folder that holds it: a folder that
+        widens or narrows closes or opens what it had, or has now, in it."""
+        if not self.lines:
+            return {}
+        old, host = self._approved or AccessTable(), host_key()
+        was, now = denyrules.judged_root(self.vault, old, host), self.table.projects_root(host)
+        if was and now and access.same_folder(was, now) or now is None and old.projects_root(host) is None:
+            was = now
+        here = _surveyed(now) or []
+        there = here if was == now else _surveyed(was) or []
+        before, after = _Judged(old, self.vault, was, there), _Judged(self.table, self.vault, now, here)
+        left = [] if was == now else there
+        repos = {name: _Repo(folder, before.zone(folder), after.zone(folder))
+                 for name, folder in [*((folder.name, folder) for folder, _ in here), *((str(folder), folder) for folder, _ in left)]}
+        known = {same_path_key(folder.name) for folder, _ in here}
+        for name in sorted({name for table in (old, self.table) for zone in table.zones.values() for name in zone.repos
+                            if same_path_key(name) not in known}):
+            repos[name] = _Repo(None, _zone_naming(old, name), _zone_naming(self.table, name))
+        return repos
 
-    @functools.cached_property
-    def _left(self) -> denyrules.Survey:
-        """The repos in the projects folder that the approval leaves for
-        another one or none: their rules go with it, as soon as the machine
-        has another one."""
-        approved = self._approved or AccessTable()
-        old, new = (table.projects_root(host_key()) for table in (approved, self.table))
-        if old is None or new is not None and access.same_folder(old, new):
-            return []
-        return [(folder, origin) for folder, origin in _surveyed(approved) or [] if new is None or not access.inside(new, folder)]
-
-    def _opened(self, account: str, was: str | None, now: str | None, action: access.Action) -> tuple[bool, bool]:
+    def _opened(self, account: str, repo: _Repo, action: access.Action) -> tuple[bool, bool]:
         """Whether the deny rules leave a repo open to `account`, before and
         after. One that is new gains what a zone opens to it, and one that
         goes loses that: what nobody claims stands open to both."""
         old = self._approved or AccessTable()
-        return (_opens(old.accounts[account], was, action) if account in old.accounts else now is None,
-                _opens(self.table.accounts[account], now, action) if account in self.table.accounts else was is None)
+        return (_opens(old.accounts[account], repo.before, action) if account in old.accounts else repo.after is None,
+                _opens(self.table.accounts[account], repo.after, action) if account in self.table.accounts else repo.before is None)
 
     def _before_and_after(self, account: str, rel: str, action: access.Action) -> tuple[bool, bool]:
         old = self._approved or AccessTable()
@@ -824,10 +851,10 @@ class Plan:
         return bool(set(suggest.readers(self.table, zone.id)) - had)
 
 
-def _repo_zones(table: AccessTable, vault: Path, repos: denyrules.Survey) -> dict[str, str | None]:
-    here = denyrules.repo_zones(table, vault, repos)
-    known = {same_path_key(name) for name in here}
-    return here | {name: zone.id for zone in table.zones.values() for name in zone.repos if same_path_key(name) not in known}
+def _zone_naming(table: AccessTable, repo: str) -> str | None:
+    """The zone that names a repo this machine doesn't have; the personal one
+    when there is none."""
+    return next((zone.id for zone in table.zones.values() if repo in zone.repos), PERSONAL)
 
 
 def _opens(account: access.AccountSpec, zone: str | None, action: access.Action) -> bool:
@@ -983,7 +1010,7 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
     if access.canonical(_checked_table(plan.text)) != access.canonical(plan.table):
         raise AccessCliError("The plan's table isn't the one its manifest declares; look again.")
     writes = plan.rewrites or (approve and bool(plan.lines))
-    repos = _surveyed(plan.table) if approve and plan.lines else None
+    repos = _surveyed(plan.table.projects_root(host_key())) if approve and plan.lines else None
     ahead = denyrules.Rewritten([], {})
     try:
         with logline.vault_lock(vault) if writes else contextlib.nullcontext():
@@ -1006,11 +1033,11 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
         raise
 
 
-def _surveyed(table: AccessTable) -> denyrules.Survey | None:
+def _surveyed(root: Path | None) -> denyrules.Survey | None:
     """The repos, looked through while the vault's lock is free. None when
     they can't be: `denyrules` tries again and says why."""
     try:
-        return denyrules.survey(table.projects_root(host_key()))
+        return denyrules.survey(root)
     except (OSError, ValueError, RuntimeError):
         return None
 

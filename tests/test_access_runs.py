@@ -31,14 +31,16 @@ list all that the table opens below the line that says there is no approved one
 to compare it with. Nothing else in them differs.
 And the seventeen that write a record of deny rules have in it the other
 accounts' config folders, which stay closed when an account leaves its folder,
-and the home folder and the projects folder the rules are of, which a run with
-another home, or while the projects folder is away, asks for.
+and the home folder and the projects folder the rules are of and the name the
+machine had then, which a run with another home or another name, or while the
+projects folder is away, asks for.
 `approve-settings-not-json` is without its line on stderr again: what couldn't
 be written before the lock is named once, when the try after it failed too.
 
 The two `approve-many-changes-…` were recorded for two things (v21/19, the
 second security look): a zone that goes is shown with all it held, and the
-repos that open are named right before the question. No written byte differs.
+repos that open are named right before the question. No written byte differs
+once `~/Work`, where one of the changes moves the projects folder, is there.
 
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
@@ -62,6 +64,7 @@ import types
 from collections.abc import Callable
 from pathlib import Path
 
+import own_temp
 import pytest
 
 from erudition import access, access_cli, dailynote, denyrules, refusals
@@ -228,7 +231,7 @@ def really_held(path: Path, seconds: float | None = None):
 
 
 def in_pytests_folder(tmp: Path) -> None:
-    assert "pytest-of" in str(Path.home()) and "pytest-of" in str(tmp), "only on a built vault, with a temp home"
+    assert own_temp.holds(Path.home(), tmp), "only on a built vault, with a temp home"
 
 
 def build(tmp: Path, monkeypatch) -> World:
@@ -480,7 +483,7 @@ def _fingerprints(world: World) -> dict[str, str]:
         return {}
     sha, host = denyrules.lock_sha(lock), host_key()
     repos, live, *_ = denyrules._Found.on(host, world.vault, lock)
-    return {denyrules.fingerprint(sha, repos, live, world.vault, denyrules.outside_rules(
+    return {denyrules.fingerprint(sha, host, repos, live, world.vault, denyrules.outside_rules(
         lock, account, world.vault, host, repos, denyrules.Seen(), live)): "<the lock's>"
         for account in lock.accounts if account != access.PERSONAL}
 

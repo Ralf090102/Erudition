@@ -56,7 +56,7 @@ _ENV_VARS = (
 
 @pytest.fixture(autouse=True, scope="session")
 def _this_runs_temp(tmp_path_factory):
-    own_temp.base = tmp_path_factory.getbasetemp()
+    os.environ[own_temp.BASE] = str(tmp_path_factory.getbasetemp())
 
 
 @pytest.fixture(autouse=True)

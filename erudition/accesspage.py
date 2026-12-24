@@ -272,7 +272,7 @@ class _Offers:
         who read nothing in its zone yet. `Plan.gains` would judge every note
         of the vault for that."""
         inside = [note for note in self._notes if any(path_under(note, entry) for entry in table.zones[offer.zone].notes)]
-        repos = tuple(sorted(repo for repo, zone in self.plan._repos[1].items() if zone == offer.zone))
+        repos = tuple(sorted(name for name, repo in self.plan._repos.items() if repo.after == offer.zone))
         opened = {reader: [note for note in inside if access.decide(table, reader, note, "read", self.plan.vault).allowed] for reader in offer.readers}
         return {reader: {"read": Reach(len(notes), tuple(notes[:NAMED]), repos)} for reader, notes in opened.items()}
 

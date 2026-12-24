@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import own_temp
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -236,7 +237,7 @@ def in_a_cage(tmp: Path, command: str, cwd: Path, **more: str) -> str:
     """What bash prints for `command`, in a cage: it sees the folder `tmp` and a few of the system's tools, with no
     network, no home, no other program and no write elsewhere. Stand-ins on PATH alone didn't hold (2026-12-23)."""
     top = os.path.realpath(tmp)
-    assert "pytest-" in top and os.path.realpath(cwd).startswith(f"{top}/")
+    assert own_temp.holds(tmp) and os.path.realpath(cwd).startswith(f"{top}/")
     cage = ["/usr/bin/sandbox-exec", "-D", f"TMP={top}", "-f", str(CAGE)] if sys.platform == "darwin" else []
     return subprocess.run([*cage, "/bin/bash", "-c", command], cwd=cwd, env={"PATH": f"{top}/bin:/usr/bin:/bin", "HOME": f"{top}/home", **more},
                           capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=20, check=False).stdout

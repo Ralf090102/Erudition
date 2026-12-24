@@ -137,10 +137,11 @@ def bytes_in(target: Path) -> bytes:
 
 
 def _mode_of(target: Path) -> int | None:
-    """None for a file that isn't there, and on Windows, where files have none."""
+    """For the file that replaces `target`: the same, and its owner may read
+    it. None for a file that isn't there, and on Windows, where files have none."""
     if sys.platform != "win32":
         with contextlib.suppress(FileNotFoundError):
-            return stat.S_IMODE(target.stat().st_mode) & 0o777
+            return stat.S_IMODE(target.stat().st_mode) & 0o777 | stat.S_IRUSR
     return None
 
 

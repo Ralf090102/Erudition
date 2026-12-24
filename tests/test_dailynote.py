@@ -70,6 +70,16 @@ def test_a_file_that_is_replaced_keeps_its_mode_and_is_never_wider_meanwhile(tmp
     assert len(seen) == 2 and not any(was & ~mode for was in seen)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a file there has no such mode")
+def test_a_file_that_nobody_may_read_can_be_read_by_its_owner_once_it_is_written_anew(tmp_path):
+    """What is kept in it would be lost to the next run too."""
+    target = tmp_path / "lint.json"
+    target.write_text("old\n", encoding="utf-8")
+    target.chmod(0)
+    dailynote.write_atomic(tmp_path, target, "new\n")
+    assert target.read_text(encoding="utf-8") == "new\n" and target.stat().st_mode & 0o777 == 0o400
+
+
 @pytest.mark.skipif(os.name == "nt", reason="a link to a file needs a privilege there")
 def test_a_new_file_gets_the_mode_that_any_new_file_gets(tmp_path):
     (tmp_path / "any").write_text("", encoding="utf-8")

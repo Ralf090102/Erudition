@@ -1031,18 +1031,20 @@ def together(ask: Callable[[int], object], times: int) -> list:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, account):
-    page, note, stop = tab(account, look_every=1), vault / BAKERY, threading.Event()
-    text = note.read_text(encoding="utf-8")
+    page, note = tab(account, look_every=1), vault / BAKERY
+    text, begun, stop = note.read_text(encoding="utf-8"), threading.Event(), threading.Event()
 
     def writes() -> None:
         for n in range(1_000_000):
             dailynote.write_atomic(vault, note, text.replace("Prices come next.", f"Round {n}."))
+            begun.set()
             if stop.wait(0.001):
                 return
 
     writer = threading.Thread(target=writes)
     writer.start()
     try:
+        assert begun.wait(60)
         project = f"project:{BAKERY}"
         asked = together(lambda n: page.tags(project)[project], 10)
         assert page.server.documents.built == 1 and len(set(asked)) == 1

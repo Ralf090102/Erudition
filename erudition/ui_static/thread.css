@@ -20,7 +20,7 @@
 .thread .rt::before { justify-self: stretch; }
 .thread-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg); }
 @container (min-width: 700px) {
-  .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "panel fills" "story fills" "side fills"; column-gap: var(--spacing-gutter); }
+  .sheet { grid-template: "panel fills" "story fills" "side fills" 1fr / minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--spacing-gutter); }
   .sheet > .thread-panel { grid-area: panel; }
   .sheet > .fills { grid-area: fills; }
   .sheet > #story { grid-area: story; }

@@ -990,6 +990,32 @@ def test_a_note_without_the_right_to_read_it(vault, capsys, what):
     assert message is not None and "Alpha.md: L1 status is 'nope'" in message
 
 
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+def test_a_folder_without_the_right_to_list_it_is_told_of_and_no_file_is_called_unused(vault, capsys):
+    """Its notes may link the file, and may hold an error."""
+    _write(vault, "03-Resources/Oven.md", "---\ntype: resource\n---\n\n# Oven\n")
+    folder = _write(vault, "01-Projects/Alpha/Alpha.md", _project()).parent
+    assert any("L8" in line for line in _command(vault, capsys)[1])
+    folder.chmod(0)
+    try:
+        code, out = _command(vault, capsys)
+        assert (code, out[0]) == (1, "01-Projects/Alpha/: couldn't be listed") and not any("L8" in line for line in out), out
+    finally:
+        folder.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+def test_a_state_without_the_right_to_read_it_isnt_waited_for(vault, monkeypatch):
+    stop_check(vault, _interface(vault))
+    (state,) = (vault / ".erudition").glob("lint.json")
+    monkeypatch.setattr(lint, "read_text", lambda path, *_: pytest.fail("it is waited for") if path == state else path.read_text(encoding="utf-8"))
+    state.chmod(0)
+    try:
+        lint._wait_until_free(state)
+    finally:
+        state.chmod(0o644)
+
+
 def test_the_next_stop_tells_what_a_held_note_says(vault, monkeypatch):
     stop_check(vault, _interface(vault))
     os.utime(_write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope")), (2_000_000_000, 2_000_000_000))

@@ -13,9 +13,9 @@ tool. Outside the vault and the repos it is denied every other account's
 saved conversations, T3 Code's database, logs, backups and page captures,
 T3 Code's worktrees of repos it can't read, and the personal account's copy
 of the vault's memories (v14/05); its own config folder never gets a rule.
-A repo or a config folder that is reached by a link, a junction or a short
-name of Windows' is denied where that leads as well as it is written
-(v21/19); see `_Worktrees.where` for a link that any account can make.
+What is reached by a link, a junction or a short name of Windows' is denied
+where that leads as well as it is written (v21/19); see
+`_Worktrees.keeps_open` for a link that any account can make.
 Claude Code applies a changed deny list to a session that is already
 running (v6/06 spike).
 
@@ -56,7 +56,9 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
@@ -73,10 +75,11 @@ _Read = TypeVar("_Read")
 HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
 RULES_VERSION = 5
-_OVERTAKEN_AT_MOST = 5
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
-3: other accounts' conversations and T3 Code's records (0.14.0). 4: repos and
-config folders also where links lead to them (0.22.0)."""
+3: other accounts' conversations and T3 Code's records (0.14.0). 4 and 5:
+all of them also where links lead to them, spelled as ranges (0.23.0)."""
+
+_OVERTAKEN_AT_MOST = 5
 
 CONVERSATIONS = ("projects/**", "history.jsonl", "file-history/**", "plans/**", "tasks/**", "todos/**",
                  "paste-cache/**", "image-cache/**", "debug/**")
@@ -111,15 +114,26 @@ class DenyRulesError(RuntimeError):
 
 
 _given_up: dict[Path, float] = {}
+_AT_MOST: ContextVar[float] = ContextVar("at most", default=math.inf)
+
+
+@contextmanager
+def waiting_at_most(seconds: float) -> Iterator[None]:
+    """For a caller that has to answer in time: no file is waited for longer."""
+    token = _AT_MOST.set(seconds)
+    try:
+        yield
+    finally:
+        _AT_MOST.reset(token)
 
 
 def when_free(read: Callable[[], _Read], path: Path) -> _Read:
     """`read()` of `path`, again for a moment while another program holds it.
     Right after a wait in vain it is tried once: the guard asks anew for each
-    push of a command, and has to answer in time."""
+    push of a command."""
     waited = time.monotonic() - _given_up.get(path, -math.inf) <= HELD_SECONDS
     try:
-        return dailynote._retrying(read, path, 0 if waited else HELD_SECONDS)
+        return dailynote._retrying(read, path, 0 if waited else min(HELD_SECONDS, _AT_MOST.get()))
     except PermissionError:
         if not waited:
             _given_up[path] = time.monotonic()
@@ -288,7 +302,7 @@ class HintsUnread(DenyRulesError):
     """The live hints can't all be read; `known` is what can, and `hides_repos`
     whether the rest may say of a repo that it is personal."""
 
-    def __init__(self, known: Hints, hides_repos: bool, why: Exception) -> None:
+    def __init__(self, known: Hints, hides_repos: bool, why: Exception | str) -> None:
         super().__init__(f"can't read which repos the live manifest calls personal: {why}")
         self.known = known
         self.hides_repos = hides_repos
@@ -327,7 +341,8 @@ def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
 
 def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
-    it is missing or empty though accounts were `approved` from it: those of
+    it is missing or empty, or names no account and no project any more as a
+    bad merge leaves it, though accounts were `approved` from it: those of
     the table that the caller judges by (None: there is none), since the lock,
     read again, may be gone in the same checkout."""
     path = vault / DEFAULT_MANIFEST_PATH
@@ -336,8 +351,10 @@ def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
         with contextlib.suppress(FileNotFoundError):
             path.stat()
         manifest = Vault(vault).manifest
-        if manifest == Manifest() and not manifest.access_source and set(approved or ()) - {PERSONAL}:
-            raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} is missing or empty")
+        if set(approved or ()) - {PERSONAL} and not manifest.access_source.get("accounts") and not manifest.automation.projects:
+            is_bare = manifest == Manifest() and not manifest.access_source
+            raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} " + (
+                "is missing or empty" if is_bare else "names no account and no project any more"))
         return manifest
 
     return when_free(read, path)
@@ -356,8 +373,22 @@ def live_hints(vault: Path, approved: Collection[str] | None = None) -> Hints:
         hides_repos = bool(manifest.automation.projects)
         interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / (manifest.notes_interface or ""))
     except Exception as exc:  # noqa: BLE001
-        raise HintsUnread(known, hides_repos, exc) from exc
+        raise HintsUnread(known, hides_repos, not_utf8(vault, exc) if isinstance(exc, UnicodeError) else exc) from exc
     return known[0], interface.folders.projects.strip("/") if interface else known[1]
+
+
+def not_utf8(vault: Path, exc: UnicodeError) -> str:
+    """`exc` doesn't say which file it is about. PowerShell 5 and older
+    editors on Windows save in UTF-16 or in the machine's code page."""
+    named = []
+    for path in sorted((vault / access.LOCK_PATH).parent.glob("*.toml")):
+        try:
+            path.read_bytes().decode()
+        except UnicodeDecodeError:
+            named.append(path.relative_to(vault).as_posix())
+        except OSError:
+            continue
+    return f"{' and '.join(named) or 'A file of the vault'} isn't UTF-8 text ({exc}). Save it as UTF-8."
 
 
 def _repo_hints(vault: Path, table: AccessTable) -> _Live:
@@ -390,6 +421,19 @@ def repo_zones(table: AccessTable, vault: Path, repos: Survey) -> dict[str, str 
     live = _with_noteless(table, vault, repos, _hints_or_closed(vault, table))
     return {folder.name: PERSONAL if folder.name in live.noteless else _survey_zone(
         table, folder, origin, folder.parent, vault, live) for folder, origin in repos}
+
+
+def judged_root(vault: Path, table: AccessTable, host: str | None) -> Path | None:
+    """The projects folder whose repos the rules on this machine deny now, by
+    the approved `table`; where that knows none for `host`, by an account's
+    record: the machine had another name then."""
+    if root := table.projects_root(host):
+        return root
+    for account_id in _recorded(vault):
+        with contextlib.suppress(DenyRulesError):
+            if isinstance(known := _read_json(record_path(vault, account_id)).get("projects_root"), str):
+                return Path(known)
+    return None
 
 
 def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dict[Path, str]:
@@ -498,9 +542,21 @@ def _personal_memory_dir(vault: Path) -> Path | None:
         return None
 
 
-def _conversation_rules(table: AccessTable, account_id: str, host: str | None, seen: Seen) -> list[str]:
+def _saved_rules(judge: _Worktrees, folder: Path, entries: Iterable[str]) -> list[str]:
+    """On what a program saves in `folder`, and where links in there lead."""
+    rules: list[str] = []
+    for entry in entries:
+        inner, _, names = entry.rpartition("/")
+        rules += path_rules(folder, entry)
+        if inner:
+            rules += [rule for place in judge.leads_elsewhere(folder / inner) for rule in path_rules(place, names)]
+    return rules
+
+
+def _conversation_rules(judge: _Worktrees, seen: Seen) -> list[str]:
     """In every other account's config folder, and in those `seen` that one of
     them had before, as long as they exist."""
+    table, account_id, host = judge.table, judge.account_id, judge.host
     own = access.account_config_dir(table, account_id, host)
     others = [folder for other in sorted(table.accounts)
               if other != account_id and (folder := access.account_config_dir(table, other, host)) is not None]
@@ -511,8 +567,7 @@ def _conversation_rules(table: AccessTable, account_id: str, host: str | None, s
             continue
         real = _real(folder)
         for place in (folder,) if own is not None and access.inside(real, own) else (folder, real):
-            for entry in CONVERSATIONS:
-                rules += path_rules(place, entry)
+            rules += _saved_rules(judge, place, CONVERSATIONS)
     return rules
 
 
@@ -538,19 +593,33 @@ class _Worktrees:
         """One rule for a repo's folder when all its checkouts are judged
         alike, so a new thread's checkout changes nothing; else one each. A
         checkout that can't be asked about is denied, as is the whole folder
-        when that is what can't be, and all of `worktrees`."""
+        when that is what can't be, and all of `worktrees`. A checkout that a
+        link in that folder leads to has a rule there."""
         found: list[str] = []
         try:
             groups = _checkouts(t3_home)
         except (DenyRulesError, OSError):
-            return path_rules(t3_home / "worktrees")
+            return self._at_both_places(t3_home / "worktrees", ("Read", "Edit"))
         for group, checkouts in groups.items():
             denied = {folder: self._denied(folder) for folder in checkouts}
             if len(set(denied.values())) == 1:
-                denied = {group: next(iter(denied.values()))}
+                there = _real(group)
+                denied = {group: next(iter(denied.values())),
+                          **{folder: tools for folder, tools in denied.items() if not _holds(there, _real(folder))}}
             for folder, tools in denied.items():
-                found += [rule for rule in path_rules(folder) if rule.startswith(tools)]
+                found += self._at_both_places(folder, tools)
         return found
+
+    def _at_both_places(self, folder: Path, tools: tuple[str, ...]) -> list[str]:
+        places = (folder, *self.leads_elsewhere(folder, tools)) if tools else ()
+        return [rule for place in places for rule in path_rules(place) if rule.startswith(tools)]
+
+    def leads_elsewhere(self, folder: Path, tools: tuple[str, ...] = ("Read", "Edit")) -> list[Path]:
+        """Where links lead from a folder of a program's that `tools` are
+        denied, to be denied them too; nowhere when that would close an
+        account's own."""
+        real = _real(folder)
+        return [] if real == folder or self.keeps_open(real, tools) or self._granted(real, tools) else [real]
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
         try:
@@ -596,13 +665,14 @@ class _Worktrees:
         account can have made such a link, so its repo is denied only as far
         as it is by itself: a zone that claims it, by the name or origin it
         has there or as part of another repo, goes before the link. And never
-        when that would close what is an account's own: `_keeps_open`."""
+        when that would close what is an account's own: `keeps_open`."""
         found: list[str] = []
         for (folder, origin), real in self._links.items():
             tools = _denied_tools(self.table, self.account_id, self.zone(folder, origin))
-            if tools and not self._keeps_open(real):
-                by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL)
-                found += [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
+            by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL) if tools else ()
+            tools = tuple(tool for tool in tools if tool in by_itself)
+            if tools and not self.keeps_open(real, tools):
+                found += [rule for rule in path_rules(real) if rule.startswith(tools)]
         return found
 
     @functools.cached_property
@@ -615,13 +685,21 @@ class _Worktrees:
             return self.zone(*top)
         return access.repo_zone(self.table, place / place.name, origin, place)
 
-    def _keeps_open(self, real: Path) -> bool:
-        """Whether a link to the repo at `real` closes nothing there: it holds
-        the projects folder, the home folder or an account's config folder,
-        or is in the account's own; it is T3 Code's home or in it; or it holds
-        a repo that the account is granted. No link and no variable that an
-        account can make counts: T3 Code's home only where it is without one,
-        a repo only by what is at its own place, and not one around `real`.
+    def _granted(self, place: Path, tools: tuple[str, ...]) -> bool:
+        """Whether denying `tools` would take a right from the account that it
+        has on the repo at `place`, by what is there."""
+        zone = self._zone_there(place, origin_of(place))
+        return zone not in (None, PERSONAL) and self.table.accounts[self.account_id].allows(
+            zone, "read" if "Read" in tools else "write")
+
+    def keeps_open(self, real: Path, tools: tuple[str, ...]) -> bool:
+        """Whether a link to the repo at `real` denies no `tools` there: it
+        holds the projects folder, the home folder or an account's config
+        folder, or is in the account's own; it is T3 Code's home or in it; or
+        it holds a repo where that would take a granted right. No link and no
+        variable that an account can make counts: T3 Code's home only where it
+        is without one, a repo only by what is at its own place, and not one
+        around `real`.
         A clone of a granted repo in it does count, also one that the account
         made: a deny rule has no exception, so the person's own would close."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
@@ -631,11 +709,10 @@ class _Worktrees:
             return True
         if _holds(_real(Path.home()) / _default_t3_home().name, real):
             return True
-        account, places = self.table.accounts[self.account_id], {*self._links.values(), *self._t3_checkouts}
+        places = {*self._links.values(), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
             places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
-        zones = (self._zone_there(place, origin_of(place)) for place in places if place != real and _holds(real, place))
-        return any(zone not in (None, PERSONAL) and account.allows(zone, "read") for zone in zones)
+        return any(self._granted(place, tools) for place in places if place != real and _holds(real, place))
 
     @functools.cached_property
     def _t3_checkouts(self) -> set[Path]:
@@ -687,11 +764,9 @@ def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | 
     folder that nobody has any more."""
     homes = (_default_t3_home(), *map(Path, seen.t3_homes))
     judge = _Worktrees(table, account_id, vault, host, repos, live, homes)
-    rules = judge.linked() + _conversation_rules(table, account_id, host, seen)
-    for home in homes:
-        for entry in T3_RECORDS:
-            rules += path_rules(home, entry)
-        rules += judge.rules(home)
+    rules = judge.linked() + _conversation_rules(judge, seen)
+    for home in dict.fromkeys(place for named in homes for place in (named, _real(named))):
+        rules += _saved_rules(judge, home, T3_RECORDS) + judge.rules(home)
     own = access.account_config_dir(table, account_id, host)
     for folder in map(Path, seen.memory_dirs):
         if own is None or not access.inside(folder, own):
@@ -729,8 +804,8 @@ def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, 
     return list(dict.fromkeys(rules))
 
 
-def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
-    """sha256 of the lock, every folder with its origin and where `projects_root` leads, the live
+def fingerprint(lock_sha: str, host: str | None, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
+    """sha256 of the lock, this machine's name, every folder with its origin and where `projects_root` leads, the live
     hints, the `noteless` repos in `live`, the `outside_rules`, the rules version and the vault's
     path (the record moves with the vault, and a moved vault needs its new path denied)."""
     pairs = []
@@ -739,7 +814,7 @@ def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside:
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin, str(_real(folder.parent))))
     hints = sorted((same_path_key(k), v) for k, v in live.projects.items())
-    body = [lock_sha, sorted(pairs), hints, live.notes, sorted(live.noteless), RULES_VERSION]
+    body = [lock_sha, host, sorted(pairs), hints, live.notes, sorted(live.noteless), RULES_VERSION]
     return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
 
 
@@ -868,12 +943,21 @@ class _Found(NamedTuple):
 
 
 def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str,
-                       host: str | None, found: _Found | None = None, was: AccessTable | None = None,
-                       overtaken: int = 0) -> list[Change]:
+                       host: str | None, found: _Found | None = None, was: AccessTable | None = None) -> list[Change]:
     """Bring one account's `settings` in line with `table`, approved as
     `lock_sha`, and with them those in the config folders it had `_earlier`
-    (None: there is no folder but those); returns what changed. Raises
-    DenyRulesError for a file it can't read, once the others are written. When
+    (None: there is no folder but those); returns what changed. Raises what
+    `_in_line` couldn't do, once the rest is done."""
+    changes, problem = _in_line(vault, table, account_id, settings, lock_sha, host, found, was)
+    if problem:
+        raise problem
+    return changes
+
+
+def _in_line(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str, host: str | None,
+             found: _Found | None, was: AccessTable | None, overtaken: int = 0) -> tuple[list[Change], DenyRulesError | OSError | None]:
+    """`regenerate_account`: what it changed, and what kept it from the rest,
+    such as a file it can't read, while the others are written. When
     those are the live hints or the lock, the rules it is sure of are added
     first and none dropped. Nor is one dropped while the lock doesn't hold
     `table`: not yet, or another was approved since. The repos in `found` were
@@ -882,8 +966,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     A file that another program saved since it was read is read again, unless
     it was `overtaken` so often that this one gives up. A run that only sees
     less drops nothing for it: the `projects_root` that the rules are of is
-    away, or, which is an error then, another one is, `host` has none, or the
-    run has another home folder than the one that wrote the file's rules."""
+    away, or, which is an error then, another one is, `host` has none and the
+    rules were made under another name, or the run has another home folder
+    than the one that wrote the file's rules."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -894,7 +979,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         record = _read_json(record_file)
         seen = Seen.from_record(record).with_this_process(vault).with_others(account_id, host, was, table)
         stamp = None if unread else fingerprint(
-            lock_sha, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
+            lock_sha, host, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
         known = _spelled(_by_settings(record), settings) if settings else _by_settings(record)
         earlier = [path for path in _earlier(table, account_id, host, record, was)
                    if settings is None or not access.same_folder(path.parent, settings.parent)]
@@ -910,37 +995,39 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         main = str(settings or record.get("settings") or earlier[0])
         if (stamp and not failed and record.get("settings") == main and record.get("fingerprint") == stamp and "wanted" in record
                 and all(_strings(record, "wanted") <= set(file.deny) for file in files)):
-            return []
+            return [], None
         if not unread:
             fileless, live = live.noteless, _with_noteless(table, vault, repos, live)
             stamp = stamp if live.noteless == fileless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         root = table.projects_root(host)
-        projects = str(root) if root else None
         root_before = was.projects_root(host) if was else root
         judged_by = record.get("projects_root", str(root_before) if root_before else None)
+        made_as = record.get("host", host if root_before else None)
+        made_for: tuple[object, object] = (judged_by, made_as)
+        projects: tuple[object, object] = (str(root) if root else None, host)
         stale = set() if unread else {r for file in files for r in file.owned} - set(want)
-        if stale and isinstance(judged_by, str) and (root is None or _kind(root) == _NOWHERE):
+        if stale and isinstance(judged_by, str) and (made_as != host if root is None else _kind(root) == _NOWHERE):
             if root is None or not access.same_folder(Path(judged_by), root):
-                why = f"no projects folder is known for {host}" if root is None else f"{root} isn't there"
-                unread, stamp, projects = DenyRulesError(f"{why}, so no rule was taken away"), None, judged_by
+                why = f"{root} isn't there" if root else f"the rules were made as {made_as}, and {host} has no projects_root"
+                unread, stamp = DenyRulesError(f"{why}, so no rule was taken away"), None
             stale = set()
         approved = approved_now(vault)
         if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
-            stale, stamp, projects = set(), None, judged_by
+            stale, stamp, projects = set(), None, made_for
         if stale and not held:
             now = _Found.on(host, vault, table, _asked_again(repos, root, stale))._replace(held=True)
-            return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
+            return _in_line(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 
-        def write_record(stamp: str | None, entries: dict[str, dict], projects: object) -> None:
+        def write_record(stamp: str | None, entries: dict[str, dict], projects: tuple[object, object]) -> None:
             here, elsewhere = entries.get(main, {"owned": []}), {path: of for path, of in entries.items() if path != main}
             _write_record(vault, record_file, {
                 "settings": main, "fingerprint": stamp, "owned": here["owned"], "wanted": want, "t3_homes": seen.t3_homes,
-                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "projects_root": projects,
+                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "projects_root": projects[0], "host": projects[1],
                 "home": here.get("home", str(Path.home())),
                 **({"elsewhere": elsewhere} if elsewhere else {}),
                 **({"adding": here["adding"]} if "adding" in here else {})})
@@ -948,7 +1035,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         begun = known | {str(file.path): file.begun() for file in files}
         cut_off = any(file.cut_off for file in files)
         if cut_off or any(file.add for file in files):
-            write_record(None, begun, judged_by)
+            write_record(None, begun, made_for)
         done = known | {str(file.path): file.done() for file in files}
         busy = False
         for file in files:
@@ -968,15 +1055,12 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                 changes += [Change(account_id, file.path, r, True) for r in file.add]
         stamp = None if failed else stamp
         if changes or cut_off or stamp or first_seen or busy:
-            write_record(stamp, done, judged_by if unread or failed else projects)
+            write_record(stamp, done, made_for if unread or failed else projects)
         if busy and overtaken < _OVERTAKEN_AT_MOST:
-            return changes + regenerate_account(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
+            more, problem = _in_line(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
+            return changes + more, problem
     errors = [*([unread] if unread else []), *failed]
-    if len(errors) > 1:
-        raise DenyRulesError("; ".join(map(str, errors))) from errors[0]
-    if errors:
-        raise errors[0]
-    return changes
+    return changes, DenyRulesError("; ".join(map(str, errors))) if len(errors) > 1 else next(iter(errors), None)
 
 
 def _in_earlier(path: Path, settings: Path | None, exc: DenyRulesError | OSError) -> DenyRulesError | OSError:
@@ -1042,8 +1126,11 @@ def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | No
             folder = config_folder(judged, account_id, host)
             if folder or _earlier(judged, account_id, host, _read_json(record_path(vault, account_id)), was):
                 found = found or _Found.on(host, vault, table, repos)
-                done.changes.extend(regenerate_account(
-                    vault, judged, account_id, folder / "settings.json" if folder else None, lock_sha, host, found, was))
+                changes, problem = _in_line(
+                    vault, judged, account_id, folder / "settings.json" if folder else None, lock_sha, host, found, was)
+                done.changes.extend(changes)
+                if problem:
+                    done.skipped[account_id] = str(problem)
         except (OSError, ValueError, RuntimeError) as exc:
             done.skipped[account_id] = str(exc)
     return done

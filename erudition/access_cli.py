@@ -49,7 +49,7 @@ import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from erudition import access, access_plan, bootstrap, config, dailynote, logline, refusals, suggest
+from erudition import access, access_plan, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.access_plan import (
     AccessCliError, Plan, _checked_table, _files_under, _interface, _live, _projects_root, _require_personal, prescan, set_table,
@@ -675,7 +675,11 @@ def _configured_vault() -> Path:
     """The one a command is about that names none. A session can write an
     `erudition.toml` into its repo: that one's vault counts only where the
     machine has no other."""
-    here, machines = config.from_working_folder().vault_path, config.configured_vault_path()
+    here = config.from_working_folder().vault_path
+    try:
+        machines = config.configured_vault_path()
+    except (config.EruditionConfigError, ValueError) as exc:
+        raise AccessCliError(f"This machine's own vault can't be told ({exc}); say which one you mean with --vault.") from exc
     if machines is not None and not access.same_folder(here, machines):
         raise AccessCliError(f"The erudition.toml in this folder names another vault ({here}) than this machine's "
                              f"({machines}); say which one you mean with --vault.")
@@ -697,20 +701,6 @@ def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
         _say(str(exc))
         return 1
     except UnicodeError as exc:
-        _say(_no_utf8(vault, exc))
+        _say(denyrules.not_utf8(vault, exc))
         return 1
     return 0
-
-
-def _no_utf8(vault: Path, exc: UnicodeError) -> str:
-    """`exc` doesn't say which file it is about. PowerShell 5 and older
-    editors on Windows save in UTF-16 or in the machine's code page."""
-    named = []
-    for path in sorted((vault / access.LOCK_PATH).parent.glob("*.toml")):
-        try:
-            path.read_bytes().decode()
-        except UnicodeDecodeError:
-            named.append(path.relative_to(vault).as_posix())
-        except OSError:
-            continue
-    return f"{' and '.join(named) or 'A file of the vault'} isn't UTF-8 text ({exc}). Save it as UTF-8."

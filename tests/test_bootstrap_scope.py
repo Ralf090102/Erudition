@@ -235,7 +235,8 @@ def test_the_whole_vaults_rule_stays_in_either_spelling_until_the_deny_step(setu
     """An older release wrote the signs in a vault's name as they are. The
     deny step drops that rule, once the new one is there."""
     vault = setup["vault"].parent / "my [notes]"
-    plain, spelled = "/" + vault.as_posix(), bootstrap.vault_rule(vault)
+    spelled = bootstrap.vault_rule(vault)
+    plain = spelled.replace("[[]", "[")
     assert plain != spelled
     whole = [f"{tool}({path}/**)" for path in (plain, spelled) for tool in ("Read", "Edit")]
     parts = [f"Read({path}/02-Areas/**)" for path in (plain, spelled)]
@@ -519,6 +520,19 @@ def test_doctor_scope_missing_skill_link_fails(setup, capsys):
     code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "❌ skills: not linked: tdd" in out
+
+
+def test_settings_that_cant_be_written_fail_one_step_of_the_scope(setup, capsys, monkeypatch):
+    """Another program may save the file again each time that it was read."""
+    from erudition import dailynote, denyrules
+
+    def overtaken(*args, **kwargs):
+        raise dailynote.Overtaken("settings.json was changed by another program")
+
+    monkeypatch.setattr(denyrules._Settings, "write", overtaken)
+    code = bootstrap.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--yes", "--scope", "tundra"])
+    out = capsys.readouterr().out
+    assert code == 1 and "❌ deny: settings.json was changed by another program → run it again" in out and "✅ mcp" in out
 
 
 def test_doctor_scope_missing_notes_folder_and_drifted_parts(setup, capsys):
