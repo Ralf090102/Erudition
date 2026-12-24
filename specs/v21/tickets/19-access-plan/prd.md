@@ -54,10 +54,11 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
    - A mapped project whose note's file is missing is part of the fingerprint, as one without a folder is, so an unchanged session start works nothing out; a note that comes back is noticed at the next one. Each project's note is looked for once a run.
    - A config folder that is only spelled in another way keeps its rules' record.
    - A manifest or a note interface that isn't UTF-8 is named in a sentence. Settings with a byte order mark are read, and keep it. A lock that can't be replaced says that nothing was approved.
-17. (Added 2026-12-24, from the second security look.)
+17. (Added 2026-12-24, from the second security look and its re-check.)
    - A zone or an account that goes is shown with all it held, as a new one is with all it opens.
-   - Right before the question, `access approve` has a line for each repo that opens to accounts no grant names: since no zone claims it any more, or since it isn't in the projects folder any more (`Plan.opens`). Those left in a former projects folder are among `gains`.
-   - No rule is dropped while this machine's name has no projects folder, or names one that isn't there: the account is named instead. So a run under another machine's name opens nothing.
+   - Right before the question, `access approve` has a line for each repo that opens to accounts no grant names: since no zone claims it any more, or since it isn't in the projects folder any more (`Plan.opens`). Those left in a former projects folder are among `gains`, by their path.
+   - A repo counts as the folder right in the projects folder that holds it, before with the old folder and after with the new one, as the deny rules judge it. So a folder that widens closes what it held (`losses`), and one that narrows opens what lies in it. For a machine with a new name the old folder is the one its accounts' records know.
+   - No rule is dropped while the projects folder that the manifest names isn't there, or while this machine's name has none and its rules were made under another name, which the record knows: the account is named instead. A machine that gives up its projects folder under the same name is done with the approval.
 
 ## Non-goals
 

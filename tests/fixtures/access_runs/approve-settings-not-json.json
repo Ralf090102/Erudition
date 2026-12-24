@@ -147,6 +147,7 @@
    "    \"<home>/.claude\"\n",
    "  ],\n",
    "  \"projects_root\": \"<home>/Code\",\n",
+   "  \"host\": \"testbox\",\n",
    "  \"home\": \"<home>\"\n",
    "}\n"
   ],

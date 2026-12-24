@@ -333,9 +333,21 @@ def test_a_run_under_another_machines_name_loses_no_rule(world, capsys, name):
     capsys.readouterr()
     for _ in range(2):
         assert denyrules.refresh(world.vault, name) == [] and _deny(world) == before
-        why = "no projects folder is known for testbox-2" if name == "testbox-2" else f"{world.home / 'On/another'} isn't there"
+        why = f"{world.home / 'On/another'} isn't there"
+        if name == "testbox-2":
+            why = "the rules were made as testbox, and testbox-2 has no projects_root"
         assert f"deny rules for tundra not updated: {why}, so no rule was taken away" in capsys.readouterr().err
     assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
+def test_a_projects_folder_given_up_on_another_machine_takes_its_rules_along(world, capsys):
+    """The lock came by a pull, and nobody approves anything here."""
+    _refresh(world)
+    world.write_manifest(MANIFEST.replace("projects_root = '{code}'", ""))
+    world.approve()
+    capsys.readouterr()
+    assert set(_rules(world.code / "JAT")) <= {change.rule for change in _refresh(world) if not change.added}
+    assert _refresh(world) == [] and capsys.readouterr().err == ""
 
 
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
@@ -885,7 +897,7 @@ def test_rules_written_by_a_run_that_was_cut_off_are_still_erudition_s(world, mo
     _refresh(world)
     record = json.loads(denyrules.record_path(world.vault, "tundra").read_text(encoding="utf-8"))
     assert len(record["owned"]) == 32 and set(record) == {
-        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "projects_root", "home"}
+        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "projects_root", "host", "home"}
     _give_kestrel(world)
     _refresh(world)
     assert not set(_rules(world.code / "Kestrel")) & set(_deny(world))

@@ -1510,38 +1510,107 @@ def test_the_repos_that_open_as_an_account_and_its_zone_go_are_named(world, caps
     assert access_plan.plan_approve(world.vault).opens == ()
 
 
-@pytest.mark.parametrize("to", ["~/Work", "~/Code/own", "~"])
-def test_the_repos_left_in_the_projects_folder_that_was_are_named(world, capsys, to):
-    """Their rules go with it, whoever they are of."""
+def _shut(world: World, account: str, folder: Path) -> bool:
+    """Whether a rule keeps the account from reading the folder, on it or on one around it."""
+    deny = _deny_of(world, account)
+    return any(denyrules.path_rules(place)[0] in deny for place in (folder, *folder.parents))
+
+
+def _open_and_shut_by_approving(world: World, capsys, *folders: Path) -> tuple[dict[Path, list[str]], dict[Path, list[str]]]:
+    """Which accounts the approval really opens each folder to, and shuts it
+    to. What the plan says of it is checked on the way."""
+    before = {(folder, account): _shut(world, account, folder) for folder in folders for account in ("acme", "zed")}
+    plan = access_plan.plan_approve(world.vault)
+    said = {Path(folder): accounts.split(": ")[0].split(", ") for folder, accounts in (line.split(" opens to ") for line in plan.opens)}
+    if plan.opens:
+        assert _before_the_yes(world, capsys)[-len(plan.opens):] == list(plan.opens)
+    else:
+        assert not [line for line in _before_the_yes(world, capsys) if " opens to " in line]
+    opened: dict[Path, list[str]] = {}
+    shut: dict[Path, list[str]] = {}
+    for (folder, account), was in before.items():
+        if was != (now := _shut(world, account, folder)):
+            (shut if now else opened).setdefault(folder, []).append(account)
+    assert said == opened
+    for found, moves in ((opened, plan.gains), (shut, plan.losses)):
+        for folder, accounts in found.items():
+            assert all({folder.name, str(folder)} & {*moves[account]["read"].repos} for account in accounts), (folder, moves)
+    return opened, shut
+
+
+@pytest.mark.parametrize("to", ["~/Work", "~/Code/own", "~/Code/own/deep", "~"])
+def test_a_projects_folder_that_moves_names_what_it_really_opens(world, capsys, to):
+    """A repo is judged by the folder right in the projects folder that holds
+    it. So a wider one shuts what it held, a narrower one opens what lies in
+    it, and what it leaves opens whoever it is of."""
+    code = world.home / "Code"
     _a_repo_of(world, "Shop", "https://github.com/acme-corp/shop.git")
-    (world.home / to.replace("~", ".")).mkdir(exist_ok=True)
+    _a_repo_of(world, "own/Lib", "https://github.com/else/lib.git")
+    (code / "own/deep").mkdir()
+    new = world.home / to.replace("~", ".")
+    new.mkdir(exist_ok=True)
     world.approve()
     world.swap('projects_root = "~/Code"', f'projects_root = "{to}"')
-    plan = access_plan.plan_approve(world.vault)
-    code = world.home / "Code"
-    opens = {folder: [account for account in ("acme", "zed") if set(denyrules.path_rules(folder)) <= _deny_of(world, account)]
-             for folder in denyrules.repo_folders(code) if folder.name != "own"}
-    assert opens[code / "Shop"] == ["zed"] and ["acme", "zed"] in opens.values()
-    assert plan.opens == tuple(f"{folder} opens to {', '.join(accounts)}: it isn't in the projects folder any more."
-                               for folder, accounts in opens.items() if accounts)
-    assert "Shop" in plan.gains["zed"]["read"].repos and "Shop" not in plan.gains.get("acme", {}).get("read", Reach(0, ())).repos
-    assert _before_the_yes(world, capsys)[-len(plan.opens):] == list(plan.opens)
-    assert not set(denyrules.path_rules(code / "Shop")) & _deny_of(world, "zed")
+    folders = [*denyrules.repo_folders(code), *denyrules.repo_folders(new.resolve())]
+    opened, shut = _open_and_shut_by_approving(world, capsys, *dict.fromkeys(folders))
+    if to == "~":
+        assert not opened and shut[code / "Shop"] == ["acme"]
+    else:
+        assert opened[code / "Shop"] == ["zed"] and opened[code / "Private"] == ["acme", "zed"]
+        assert (opened.get(code / "own/Lib") == ["acme", "zed"]) == (to == "~/Code/own")
+        assert opened[code / "own"] == ["acme", "zed"]
 
 
-@pytest.mark.parametrize("change", ['projects_root = "~/Elsewhere"', ""], ids=["not there yet", "no folder"])
-def test_no_repo_opens_while_the_new_projects_folder_isnt_there(world, change):
+def test_the_projects_folder_itself_is_named_with_the_reason(world):
+    """Files that lie loose in it have no rule any more."""
+    (world.home / "Code/own").mkdir()
+    world.approve()
+    world.swap('projects_root = "~/Code"', 'projects_root = "~/Code/own"')
+    assert (f"{world.home / 'Code/own'} opens to acme, zed: it is the projects folder now, and only what each repo in it is counts."
+            in access_plan.plan_approve(world.vault).opens)
+
+
+def test_no_repo_opens_while_the_new_projects_folder_isnt_there(world):
     """It is named all the same: a hook opens it once the folder is there."""
     world.approve()
     before = {account: _deny_of(world, account) for account in ("acme", "zed")}
-    world.swap('projects_root = "~/Code"', change)
+    world.swap('projects_root = "~/Code"', 'projects_root = "~/Elsewhere"')
     plan = access_plan.plan_approve(world.vault)
-    private = f"{world.home / 'Code/Private'} opens to acme, zed: it isn't in the projects folder any more."
-    assert private in plan.opens and "Private" in plan.gains["zed"]["read"].repos
+    private = world.home / "Code/Private"
+    assert f"{private} opens to acme, zed: it isn't in the projects folder any more." in plan.opens
+    assert str(private) in plan.gains["zed"]["read"].repos
     outcome = access_plan.apply(plan, approve=True)
     assert {account: _deny_of(world, account) for account in ("acme", "zed")} == before
-    why = f"{world.home / 'Elsewhere'} isn't there" if change else "no projects folder is known for testbox"
-    assert [line for line in outcome.failed if "acme" in line and f"{why}, so no rule was taken away" in line], outcome.failed
+    why = f"{world.home / 'Elsewhere'} isn't there, so no rule was taken away"
+    assert [line for line in outcome.failed if "acme" in line and why in line], outcome.failed
+
+
+def test_a_machine_that_gives_up_its_projects_folder_is_done_with_the_approval(world, capsys):
+    world.approve()
+    world.swap('projects_root = "~/Code"', "")
+    opened, _ = _open_and_shut_by_approving(world, capsys, *denyrules.repo_folders(world.home / "Code"))
+    assert opened[world.home / "Code/Private"] == ["acme", "zed"]
+    outcome = access_plan.apply(access_plan.plan_approve(world.vault), approve=True)
+    assert outcome.failed == () and denyrules.refresh(world.vault) == [] and capsys.readouterr().err == ""
+
+
+def test_a_machine_with_a_new_name_opens_nothing_before_it_has_a_folder_and_then_names_it(world, monkeypatch, capsys):
+    """The approved table knows no folder for the new name; the accounts'
+    records know the one their rules are of."""
+    world.approve()
+    repos = denyrules.repo_folders(world.home / "Code")
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    world.swap(ACME_OWN, ACME_OWN.replace('"write", ', ""))
+    plan = access_plan.plan_approve(world.vault)
+    private = world.home / "Code/Private"
+    assert plan.lines and plan.opens == () and _shut(world, "acme", private)
+    assert [line for line in access_plan.apply(plan, approve=True).failed
+            if "the rules were made as testbox, and newbox has no projects_root, so no rule was taken away" in line]
+    assert _shut(world, "acme", private)
+    (world.home / "Work").mkdir()
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + '\n[hosts.newbox]\nprojects_root = "~/Work"\n', encoding="utf-8")
+    opened, _ = _open_and_shut_by_approving(world, capsys, *repos)
+    assert opened[private] == ["acme", "zed"]
 
 
 class _Cut(BaseException):

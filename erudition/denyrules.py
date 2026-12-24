@@ -392,6 +392,19 @@ def repo_zones(table: AccessTable, vault: Path, repos: Survey) -> dict[str, str 
         table, folder, origin, folder.parent, vault, live) for folder, origin in repos}
 
 
+def judged_root(vault: Path, table: AccessTable, host: str | None) -> Path | None:
+    """The projects folder whose repos the rules on this machine deny now, by
+    the approved `table`; where that knows none for `host`, by an account's
+    record: the machine had another name then."""
+    if root := table.projects_root(host):
+        return root
+    for account_id in _recorded(vault):
+        with contextlib.suppress(DenyRulesError):
+            if isinstance(known := _read_json(record_path(vault, account_id)).get("projects_root"), str):
+                return Path(known)
+    return None
+
+
 def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dict[Path, str]:
     """The repos that nothing but `[automation.projects]` names, each with
     the project it is mapped to, where that project's note can't be found.
@@ -729,8 +742,8 @@ def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, 
     return list(dict.fromkeys(rules))
 
 
-def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
-    """sha256 of the lock, every folder with its origin and where `projects_root` leads, the live
+def fingerprint(lock_sha: str, host: str | None, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
+    """sha256 of the lock, this machine's name, every folder with its origin and where `projects_root` leads, the live
     hints, the `noteless` repos in `live`, the `outside_rules`, the rules version and the vault's
     path (the record moves with the vault, and a moved vault needs its new path denied)."""
     pairs = []
@@ -739,7 +752,7 @@ def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside:
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin, str(_real(folder.parent))))
     hints = sorted((same_path_key(k), v) for k, v in live.projects.items())
-    body = [lock_sha, sorted(pairs), hints, live.notes, sorted(live.noteless), RULES_VERSION]
+    body = [lock_sha, host, sorted(pairs), hints, live.notes, sorted(live.noteless), RULES_VERSION]
     return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
 
 
@@ -882,8 +895,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     A file that another program saved since it was read is read again, unless
     it was `overtaken` so often that this one gives up. A run that only sees
     less drops nothing for it: the `projects_root` that the rules are of is
-    away, or, which is an error then, another one is, `host` has none, or the
-    run has another home folder than the one that wrote the file's rules."""
+    away, or, which is an error then, another one is, `host` has none and the
+    rules were made under another name, or the run has another home folder
+    than the one that wrote the file's rules."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -894,7 +908,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         record = _read_json(record_file)
         seen = Seen.from_record(record).with_this_process(vault).with_others(account_id, host, was, table)
         stamp = None if unread else fingerprint(
-            lock_sha, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
+            lock_sha, host, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
         known = _spelled(_by_settings(record), settings) if settings else _by_settings(record)
         earlier = [path for path in _earlier(table, account_id, host, record, was)
                    if settings is None or not access.same_folder(path.parent, settings.parent)]
@@ -916,31 +930,33 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             stamp = stamp if live.noteless == fileless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         root = table.projects_root(host)
-        projects = str(root) if root else None
         root_before = was.projects_root(host) if was else root
         judged_by = record.get("projects_root", str(root_before) if root_before else None)
+        made_as = record.get("host", host if root_before else None)
+        made_for: tuple[object, object] = (judged_by, made_as)
+        projects: tuple[object, object] = (str(root) if root else None, host)
         stale = set() if unread else {r for file in files for r in file.owned} - set(want)
-        if stale and isinstance(judged_by, str) and (root is None or _kind(root) == _NOWHERE):
+        if stale and isinstance(judged_by, str) and (made_as != host if root is None else _kind(root) == _NOWHERE):
             if root is None or not access.same_folder(Path(judged_by), root):
-                why = f"no projects folder is known for {host}" if root is None else f"{root} isn't there"
-                unread, stamp, projects = DenyRulesError(f"{why}, so no rule was taken away"), None, judged_by
+                why = f"{root} isn't there" if root else f"the rules were made as {made_as}, and {host} has no projects_root"
+                unread, stamp = DenyRulesError(f"{why}, so no rule was taken away"), None
             stale = set()
         approved = approved_now(vault)
         if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
-            stale, stamp, projects = set(), None, judged_by
+            stale, stamp, projects = set(), None, made_for
         if stale and not held:
             now = _Found.on(host, vault, table, _asked_again(repos, root, stale))._replace(held=True)
             return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 
-        def write_record(stamp: str | None, entries: dict[str, dict], projects: object) -> None:
+        def write_record(stamp: str | None, entries: dict[str, dict], projects: tuple[object, object]) -> None:
             here, elsewhere = entries.get(main, {"owned": []}), {path: of for path, of in entries.items() if path != main}
             _write_record(vault, record_file, {
                 "settings": main, "fingerprint": stamp, "owned": here["owned"], "wanted": want, "t3_homes": seen.t3_homes,
-                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "projects_root": projects,
+                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, "projects_root": projects[0], "host": projects[1],
                 "home": here.get("home", str(Path.home())),
                 **({"elsewhere": elsewhere} if elsewhere else {}),
                 **({"adding": here["adding"]} if "adding" in here else {})})
@@ -948,7 +964,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         begun = known | {str(file.path): file.begun() for file in files}
         cut_off = any(file.cut_off for file in files)
         if cut_off or any(file.add for file in files):
-            write_record(None, begun, judged_by)
+            write_record(None, begun, made_for)
         done = known | {str(file.path): file.done() for file in files}
         busy = False
         for file in files:
@@ -968,7 +984,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                 changes += [Change(account_id, file.path, r, True) for r in file.add]
         stamp = None if failed else stamp
         if changes or cut_off or stamp or first_seen or busy:
-            write_record(stamp, done, judged_by if unread or failed else projects)
+            write_record(stamp, done, made_for if unread or failed else projects)
         if busy and overtaken < _OVERTAKEN_AT_MOST:
             return changes + regenerate_account(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
     errors = [*([unread] if unread else []), *failed]
