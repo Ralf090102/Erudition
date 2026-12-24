@@ -685,6 +685,21 @@ def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(ma
     tidying.stop()
 
 
+def test_an_empty_list_is_told_by_a_command_only_once_every_session_is_read(many, tidying, provider, monkeypatch):
+    """The newest session's command empties it; the two that opened every
+    memory are still to be read, and a page isn't told the day meanwhile."""
+    monkeypatch.setattr(memoryuse, "WAIT", 0)
+    vaults = (many / "my-vault/Memory").as_posix()
+    newest, *_ = [Session(many).runs(command).ends(days=days) for days, command in enumerate(
+        ("cat $X/memory/*.md", "cat ~/.claude/projects/*/memory/*.md", f"cat {vaults}/*.md"), 3)]
+    provider.holds_after(newest)
+    while newest not in tidying.sessions.kept:
+        assert tidying.document(None)["state"] == "reading"
+    assert tidying.document(None)["state"] == "reading"
+    provider.may_read.set()
+    assert (answer(tidying)["unopened"], answer(tidying)["untold"]) == ([], None)
+
+
 _CODE = "".join(f"show({{'a/{n}', to: 'b'}})\n" for n in range(6)) + "".join(
     f"one[{n}] = read('src/{n}.md')[0]\nconst two{n} = root + 'src/{n}/two' + '/three'\n" for n in range(200))
 _NAMES = "\n".join(['exempt = ["Inbox/", "Memory/"]', "[memory]", 'folder = "memory"', "assert note.folders.memory == Folders.memory", 'KINDS = [["memory", "Memories"]]'])
@@ -945,14 +960,19 @@ class Watched(sessions.ClaudeCode):
     def __init__(self) -> None:
         super().__init__()
         self.opened: list[Path] = []
+        self.lets_through: Path | None = None
         self.begun, self.may_read = threading.Event(), threading.Event()
         self.may_read.set()
 
     def open(self, transcript: Path) -> sessions.ClaudeReader:
         self.opened.append(transcript)
         self.begun.set()
-        assert self.may_read.wait(60)
+        assert transcript == self.lets_through or self.may_read.wait(60)
         return super().open(transcript)
+
+    def holds_after(self, first: Path) -> None:
+        self.lets_through = first
+        self.may_read.clear()
 
 
 @pytest.fixture
@@ -1261,8 +1281,9 @@ def test_the_account_that_asks_last_is_read_for_first(world, tidying, provider, 
     assert provider.begun.wait(60)
     assert tidying.document(acme(world))["state"] == "reading"
     provider.may_read.set()
-    assert unopened(world, tidying) == {"one", "own"}
+    assert unopened(world, tidying, acme(world)) == {"own"}
     assert provider.opened[:2] == [theirs[0], own]
+    assert unopened(world, tidying) == {"one", "own"}
 
 
 # --- what a person keeps (eval 4) --------------------------------------------------------------

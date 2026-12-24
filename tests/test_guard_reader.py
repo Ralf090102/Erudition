@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 from pace import a_pass
-from repo_world import build, git, guard
+from repo_world import LONGEST, build, git, guard
 
 from erudition import guard as git_guard
 from erudition import hook_guard, logline, review, shellread, summarise
@@ -480,6 +480,7 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
     over = threading.Event()
     in_any_case = threading.Timer(60, over.set)
     in_any_case.start()
+    monkeypatch.setattr(hook_guard, "LONGEST", LONGEST)
     monkeypatch.setattr(hook_guard, without, 1_000.0)
     monkeypatch.setattr(shellread, "scripts", lambda command: doing(over) or [])
     begun = time.monotonic()
