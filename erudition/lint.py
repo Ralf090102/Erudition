@@ -383,8 +383,8 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
     unread: set[str] = set()
     for rel, full, found in _walk(Path(vault), reach or Reach()):
         is_a_note = rel.endswith(".md")
-        if found:
-            files[rel] = found.st_mtime
+        if found or is_a_note:
+            files[rel] = found.st_mtime if found else 0.0
         if found and is_a_note:
             left[rel] = Path(full)
         elif is_a_note:
@@ -784,10 +784,11 @@ def _linked(scan: VaultScan) -> set[str | None]:
 
 
 def _duplicate_names(seen: Seen) -> list[Finding]:
+    """L6. A note that couldn't be read has a name too."""
     by_name: dict[str, list[str]] = {}
-    for rel in seen.types:
+    for rel in seen.scan.files:
         name = rel.rsplit("/", 1)[-1].lower()
-        if name != "readme.md":
+        if name.endswith(".md") and name != "readme.md" and is_linted(rel, seen.interface):
             by_name.setdefault(name, []).append(rel)
     return [
         Finding("error", rel, "L6", f"shares its name with {', '.join(p for p in paths if p != rel)}")
@@ -867,6 +868,9 @@ def count_text(errors: int, warnings: int, infos: int = 0) -> str:
     return f"{text}, {infos} info" if infos else text
 
 
+_ASK_OTHER_NOTES = ("L8", "L9", "L16")
+
+
 def _state_path(vault: Path, state_name: str | None) -> Path:
     return Path(vault) / f".erudition/{state_name or 'lint'}.json"
 
@@ -879,8 +883,20 @@ def _state_version(state_name: str | None) -> int:
 
 
 def read_state(vault: Path, state_name: str | None = None) -> dict | None:
+    """The last run's result, None where there is none. What isn't a finding
+    is left out of it: the next Stop writes the file anew."""
     data = read_json(_state_path(vault, state_name))
-    return data if data.get("version") == _state_version(state_name) else None
+    findings = data.get("findings", [])
+    if data.get("version") != _state_version(state_name) or not isinstance(findings, list) or not isinstance(data.get("mtimes", {}), dict):
+        return None
+    return {**data, "findings": [found for found in findings if _is_finding(found)]}
+
+
+def _is_finding(found: object) -> bool:
+    if not isinstance(found, dict) or not all(isinstance(value, str) for value in found.values()):
+        return False
+    fields = {each.name for each in dataclasses.fields(Finding)}
+    return fields - {"ident"} <= found.keys() <= fields
 
 
 def write_state(
@@ -909,7 +925,10 @@ def stop_check(
     kept and the state to those folders; `state_name` keeps that state in
     its own `.erudition/<state_name>.json`, apart from the vault's; `reach`
     is what the run may look at, the whole vault and no repo without it.
-    What was found in a note that can't be read now still stands."""
+    While a note can't be read, what was found in it still stands, and so
+    does what it may decide of the other files (`_ASK_OTHER_NOTES`). Those
+    that changed count as changed at the next Stop too, which can judge
+    them; not so after the first run, or that one would tell of old things."""
 
     def kept(rel: str) -> bool:
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
@@ -920,20 +939,20 @@ def stop_check(
         return None
     seen = Seen.of(vault, interface, reach)
     findings = [f for f in lint_seen(seen) if kept(f.path)]
-    known = {f.key for f in findings}
-    before = [Finding(**f) for f in (previous or {}).get("findings", []) if f.get("path") in seen.scan.unread]
-    findings += [f for f in before if kept(f.path) and f.key not in known]
     mtimes = {rel: mtime for rel, mtime in seen.scan.files.items() if kept(rel)}
+    old_mtimes = (previous or {}).get("mtimes", {})
+    changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
+    before = [Finding(**f) for f in (previous or {}).get("findings", [])]
+    if previous is not None and seen.scan.unread:
+        known = {f.key for f in findings}
+        findings += [f for f in before if f.key not in known and f.path in mtimes
+                     and (f.path in seen.scan.unread or f.rule in _ASK_OTHER_NOTES)]
+        mtimes.update(dict.fromkeys(changed, 0.0))
     write_state(vault, findings, mtimes, state_name)
     if previous is None:
         return None
 
-    old_mtimes = previous.get("mtimes", {})
-    changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
-    old_keys = {
-        (f.get("path"), f.get("rule"), f.get("ident") or f.get("message"))
-        for f in previous.get("findings", [])
-    }
+    old_keys = {f.key for f in before}
 
     def in_changed(path: str) -> bool:
         if path.endswith("/"):

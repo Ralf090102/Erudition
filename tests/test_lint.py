@@ -990,6 +990,77 @@ def test_a_finding_of_a_note_that_is_only_held_is_told_once(vault, monkeypatch):
     assert stop_check(vault, _interface(vault)) is None
 
 
+TIPS = "---\ntype: resource\n---\n## Summary\n## Details\n## Related\n"
+BY_OTHER_NOTES = {
+    "L6": ("02-Areas/ALPHA.md", "x\n", "Alpha.md"), "L8": ("03-Resources/Tips.md", TIPS, "Home.md"),
+    "L9": ("Attachments/shot.png", b"\x89PNG", "Home.md"),
+    "L16": ("01-Projects/Alpha/Alpha.md", _project() + "### Inputs\n- always: [[Home#On Mars]]\n", "Home.md"),
+}
+"""Per rule that asks other notes: a file with a finding, and the note that
+is held, without which it can't be told."""
+
+
+@pytest.mark.parametrize("rule", BY_OTHER_NOTES)
+def test_a_finding_that_a_held_note_decides_is_told_once(vault, monkeypatch, rule):
+    path, content, held = BY_OTHER_NOTES[rule]
+    _write(vault, "02-Areas/Home.md", "x\n")
+    stop_check(vault, _interface(vault))
+    times = iter(range(1_900_000_000, 2_000_000_000, 60))
+
+    def told(is_held: bool, changes: bool = True) -> int:
+        if changes:
+            time_ = next(times)
+            os.utime(_write(vault, path, content), (time_, time_))
+        with monkeypatch.context() as patch:
+            if is_held:
+                hold(patch, held)
+            return (stop_check(vault, _interface(vault)) or "").count(f" {path}: {rule} ")
+
+    def is_kept() -> bool:
+        state = lint.read_state(vault)
+        assert state is not None
+        return sum(1 for f in state["findings"] if (f["path"], f["rule"]) == (path, rule)) == 1
+
+    assert (told(False), told(True), is_kept(), told(False, changes=False), is_kept()) == (1, 0, True, 0, True), "found before it was held"
+    (vault / path).unlink()
+    told(True, changes=False)
+    assert not is_kept(), "the file went"
+    told(False, changes=False)
+    assert told(True) + told(False, changes=False) == 1 and is_kept(), "it came while the note was held"
+    assert told(False, changes=False) == 0
+    (vault / ".erudition/lint.json").unlink()
+    assert (told(True), told(False, changes=False), is_kept()) == (0, 0, True), "the first run tells nothing"
+
+
+def test_names_that_a_held_note_shares_are_told_as_when_it_is_read(vault, capsys, monkeypatch):
+    """Its name is known without a look into it, also in the order of three."""
+    for folder in ("00-Free", "02-Areas/more"):
+        _write(vault, f"{folder}/Alpha.md", "x\n")
+    free = [line for line in _command(vault, capsys)[1] if ": L6 " in line]
+    hold(monkeypatch, "Alpha.md")
+    assert len(free) == 3 and [line for line in _command(vault, capsys)[1] if ": L6 " in line] == free
+
+
+@pytest.mark.parametrize("name, value, is_told", [
+    ("findings", lambda findings: ["x", 5, None, [], {}, {"path": "a"}, {**findings[0], "more": "x"}, {**findings[0], "path": ["a"]}, *findings], 1),
+    ("findings", lambda findings: {"x": 1}, 0), ("findings", lambda findings: 5, 0), ("mtimes", lambda mtimes: ["x"], 0)])
+def test_a_state_that_holds_something_else_is_no_end_to_the_stops(vault, monkeypatch, name, value, is_told):
+    """What isn't a finding is skipped. A state that is none at all is as
+    good as not there, and the Stop writes it anew without telling."""
+    _write(vault, "02-Areas/old.md", "[[Nowhere]]\n")
+    stop_check(vault, _interface(vault))
+    path = vault / ".erudition/lint.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**state, name: value(state[name])}), encoding="utf-8")
+    _touch(vault / "02-Areas/old.md", "[[Nowhere]]\n[[Nothing]]\n")
+    with monkeypatch.context() as patch:
+        hold(patch, "Alpha.md")
+        message = stop_check(vault, _interface(vault))
+    assert (message or "").count(": L7 ") == is_told and "Nowhere" not in str(message)
+    told = lint.read_state(vault)
+    assert told is not None and len(told["findings"]) == 2 and stop_check(vault, _interface(vault)) is None
+
+
 def test_what_is_written_into_a_note_while_a_stop_waits_for_it_is_told(vault, monkeypatch):
     """Another program holds it, writes and lets go: the Stop reads what was
     written, with the time that belongs to it."""
