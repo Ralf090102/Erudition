@@ -1370,6 +1370,28 @@ def test_a_subagent_in_a_worktree_of_its_own_read_the_repos_file(world, comparis
     assert alone_of(answer(comparison)) == [1]
 
 
+def test_every_folder_a_subagent_was_in_places_its_files(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    path, inner = Session(world, "code/Shop-Site").ends(), world / "code/Shop-Site/.claude/worktrees/agent-a"
+    log = subagents_log(str(world / "code/Other"))
+    log.base = {**log.base, "cwd": str(inner)}
+    log.tool("Read", {"file_path": str(inner / "specs/board.md")}, "text")
+    put(path, "a", log, "toolu_1")
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_a_subagents_worktree_places_none_of_the_sessions_own_files(world, comparison):
+    """The first number stays what it was: the session was never in it."""
+    declare(world, "always: `specs/board.md`")
+    log, inner = Session(world, "code/Shop-Site"), "code/Shop-Site/.claude/worktrees/agent-a"
+    log.reads(str(world / inner / "specs/board.md"))
+    path = log.ends()
+    before = reads_of(answer(comparison))
+    subagent_of(path, "a", world / inner, "README.md")
+    said = answer(comparison)
+    assert before == reads_of(said) == alone_of(said) == [0]
+
+
 def test_a_subagent_that_comes_or_goes_on_later_is_noticed(world, comparison, provider):
     """The session's own transcript is as it was, and isn't read again."""
     repo = world / "code/Shop-Site"
