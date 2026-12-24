@@ -1362,8 +1362,11 @@ class _Beside:
 
     def end(self) -> int:
         """What every run says last that has changed what it could."""
+        from erudition.pins import older
+
         self.say_problems()
-        if self.args.back and (state := self.versions.state()) is not None and state.held:
+        state = self.versions.state() if self.args.back else None
+        if state is not None and state.held and not (self.pin.version and older(state.held, self.pin.version)):
             print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
         there = self.on_the_path()
         if there == "bridge" and (current := self.versions.current()):

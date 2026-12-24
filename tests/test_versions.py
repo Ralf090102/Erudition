@@ -2619,7 +2619,7 @@ def test_back_takes_the_version_before_without_the_network_and_back_again_the_on
     asked = [call["argv"][:1] for call in machine.calls()[checked:] if call["version"] == OLD]
     assert asked[:4] == [["--version"], [], ["doctor"], ["doctor"]], "09's check, and for each account"
 
-    assert machine.upgrade(capsys, "--back") == (0, went(NEW, OLD))
+    assert machine.upgrade(capsys, "--back") == (0, went(NEW, OLD)[:2]), "a newer one than the held is pinned, so nothing waits for that"
     assert machine.says() == f"erudition {NEW}"
     assert machine.told() == {"result": "back", "from": OLD, "to": NEW, "check": None, "previous": OLD, "held": OLD}
     assert machine.world["pypi"].asked == [] and machine.names() == [OLD, NEW]
