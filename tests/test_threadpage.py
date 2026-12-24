@@ -317,7 +317,8 @@ def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
 def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):
     """Through a link in the account's own repo, or with `..`: the account
     may not read it, so nothing tells of it. Nor is one with a prefix
-    of Windows' a file outside, for anyone: only its name is told."""
+    of Windows' a file outside, for anyone: only its name is told. Nor is
+    one by the second path that macOS gives each folder."""
     repo = tmp_path / "code/Shop-Site"
     ui_world.link(repo / "docs", vault / "01-Projects/Garden")
     log = page_world.Transcript(BAKERY, repo)
@@ -325,10 +326,12 @@ def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_pat
     ran(log, 2, "cat ../../my-vault/01-Projects/Garden/Garden.md")
     ran(log, 3, device := f"//?/{vault}/01-Projects/Garden/Shed.md", name="Read", key="file_path")
     ran(log, 4, "~/../my-vault/01-Projects/Garden/Shed.md", name="Read", key="file_path")
+    ran(log, 5, f"/System/Volumes/Data{vault.as_posix()}/01-Projects/Garden/Fence.md", name="Read", key="file_path")
     log.save(tmp_path / "home/.claude-acme")
     assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
     told = notes_read(page(vault, "thread-bakery")["story"])
-    assert told == [("01-Projects/Garden/Shed.md", None, False), (device, "", False), ("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
+    assert not [row for row in told if row[1]]
+    assert [row for row in told if "Fence" not in row[0]] == [("01-Projects/Garden/Shed.md", None, False), (device, "", False), ("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
 
 
 def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, acme, tmp_path):
