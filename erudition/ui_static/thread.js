@@ -1,71 +1,72 @@
 /* A thread's page, drawn for 400 px beside a chat first: its state and
    title, the panel of how full it is, what fills it, its story, then its
-   project and drafts. It asks again every few seconds while it is seen
-   and redraws on a change. */
+   project and drafts. */
 
-import {S, address, draw, drawSoon, say} from "./state.js";
+import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
-import {call, ask, keep, kept as stored} from "./server.js";
-import {panel, breakdown} from "./context.js";
+import {call, read, keep, kept as stored} from "./server.js";
+import {loading} from "./live.js";
+import {panel, breakdown, unusedKey} from "./context.js";
 import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
 import {notify} from "./toasts.js";
 import {storyPart} from "./story.js";
-import {draftsCard} from "./drafts.js";
-import {block, feed, mark} from "./objectives.js";
+import {draftsCard, editsWithout} from "./drafts.js";
+import {block, feed, mark, unsaved} from "./objectives.js";
 import {syncLine, isTrouble, watch} from "./sync.js";
-import {seen} from "./compact.js";
+import {seen, unsent} from "./compact.js";
 
-const POLL_MS = 5_000, STEP = 30;
+const TREE_MS = 5_000, STEP = 30;
 const kept = new Map();
-let commands = !!stored("commands"), how = !!stored("how");
+let commands = !!stored("commands"), routine = !!stored("routine"), how = !!stored("how");
 
 const id = () => S.route.arg || S.thread;
 function current() {
   if (!kept.has(id())) {
-    kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
-      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
-      tree: {}});
+    kept.set(id(), {text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
+      settings: undefined, refused: null, settingsDoc: null, moving: new Map(),
+      tree: {}, projects: new Set()});
   }
   return kept.get(id());
 }
 
-async function load() {
-  const thread = id();
-  if (!thread) return draw();
-  const t = current(), turn = ++t.asked, from = mark();
-  const answer = await ask("/api/thread", {thread});
-  if (turn < t.drawn) return;
-  if (!answer) {
-    if (t.doc || S.out) return;
-    t.error = "Erudition has stopped";
-    return drawSoon();
-  }
-  const text = await answer.text().catch(() => "");
-  if (turn < t.drawn) return;
-  t.drawn = turn;
-  if (!answer.ok) {
-    t.error = said(text);
-    return drawSoon();
-  }
-  const news = text !== t.text || t.error;
-  t.error = null;
-  if (news) {
-    const doc = JSON.parse(text), project = doc.project;
-    if (project && !feed(project.note.path, project.objectives, from)) return;
-    [t.doc, t.text] = [doc, text];
-    keepSplit(t);
-    seen(thread, t.doc.context?.compactions);
-    drawSoon();
-    watch(doc.sync);
-  }
-  askSplit(thread, t);
-  askSettings(thread, t);
-  askTree(thread, t);
+function load() {
+  if (!id()) return draw();
+  loadThread(id(), current());
+  askSettings(id(), current());
 }
-function said(text) {
-  try { return JSON.parse(text).error; } catch { return "no answer"; }
+async function loadThread(thread, t, limit = undefined) {
+  const from = mark();
+  const doc = await loading(`thread:${thread}`, read("/api/thread", {thread}, limit));
+  if (!doc || doc.error && !doc.status && (t.doc || S.out)) return;
+  if (doc.error) {
+    t.error = doc.error;
+    return drawSoon();
+  }
+  const project = doc.project;
+  if (project && !feed(project.note.path, project.objectives, from)) return;
+  const text = JSON.stringify(doc), news = text !== t.text || t.error;
+  [t.doc, t.text, t.error] = [doc, text, null];
+  keepSplit(t);
+  seen(thread, doc.context?.compactions);
+  if (news) drawSoon();
+  watch(doc.sync);
+  askSplit(thread, t);
+  askTree(thread, t);
+  askRoutine(thread, t);
+}
+function follows() {
+  const thread = id(), t = thread && current();
+  return thread ? [
+    {name: `thread:${thread}`, held: () => t.doc, load: limit => loadThread(thread, t, limit), lost: () => {
+      Object.assign(t, {doc: null, text: "", error: "It isn't known here any more"});
+      drawSoon();
+    }},
+    {name: `settings:${thread}`, held: () => t.settingsDoc, load: limit => askSettings(thread, t, limit), lost: () => {
+      Object.assign(t, {settings: null, refused: null, settingsDoc: null});
+      drawSoon();
+    }}] : [];
 }
 
 /* The split holds until a compaction; while a newer one is asked for, the
@@ -90,18 +91,18 @@ async function askSplit(thread, t) {
     t.doc.context = {...t.doc.context, split, stale: false};
   }
   drawSoon();
-  if (split && (context.limit == null || !context.groups)) load();
+  askSplit(thread, t);
 }
 
 /* How the context came to hold it: asked only while that shows, once for
    each change of the thread (its size, a compaction, the agent starting or
-   ending) and at most every `POLL_MS`; `again` is a person's second try. */
+   ending) and at most every `TREE_MS`; `again` is a person's second try. */
 async function askTree(thread, t, again = false) {
   const context = t.doc?.context, tree = t.tree;
   if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
   const at = `${context.tokens} ${context.compactions} ${t.doc.thread_state}`;
   if (tree.at === at && !again) return;
-  const early = again ? 0 : (tree.askedAt ?? 0) + POLL_MS - Date.now();
+  const early = again ? 0 : (tree.askedAt ?? 0) + TREE_MS - Date.now();
   if (early > 0) {
     tree.wait ??= setTimeout(() => { tree.wait = null; askTree(thread, t); }, early);
     return;
@@ -114,17 +115,13 @@ async function askTree(thread, t, again = false) {
   askTree(thread, t);
 }
 
-/* What the thread's account's settings say. Asked at each poll and after
-   each change, so a change made in a terminal shows too. */
-async function askSettings(thread, t) {
-  const turn = ++t.settingsAsked;
-  const said = await call(`/api/context-settings?thread=${encodeURIComponent(thread)}`);
-  if (turn < t.settingsDrawn || said.error) return;
-  t.settingsDrawn = turn;
-  const text = JSON.stringify(said);
-  if (text === t.settingsText) return;
-  [t.settings, t.refused, t.settingsText] = [said.settings ?? null, said.refused ?? null, text];
-  drawSoon();
+/* What the thread's account's settings say. Asked after each change too. */
+async function askSettings(thread, t, limit = undefined) {
+  const said = await loading(`settings:${thread}`, read(`/api/context-settings?thread=${encodeURIComponent(thread)}`, undefined, limit));
+  if (!said || said.error) return;
+  const news = !t.settingsDoc || JSON.stringify(said) !== JSON.stringify(t.settingsDoc);
+  [t.settings, t.refused, t.settingsDoc] = [said.settings ?? null, said.refused ?? null, said];
+  if (news) drawSoon();
 }
 const WHEN = live => live ? "from each thread's next turn" : "from its next thread";
 const STATE_SAID = {off: "Off", on: "On", "name-only": "Name only"};
@@ -157,6 +154,7 @@ async function offAll(thread, t, keys) {
   if (t.turningOff || keys.some(key => t.moving.has(`server ${key}`))) return;
   for (const key of keys) t.moving.set(`server ${key}`, "off");
   t.turningOff = true;
+  passFocus(unusedKey([]), unusedKey(keys));
   draw();
   const made = [];
   let refused = null;
@@ -169,6 +167,7 @@ async function offAll(thread, t, keys) {
   await askSettings(thread, t);
   for (const key of keys) t.moving.delete(`server ${key}`);
   t.turningOff = false;
+  if (made.length < keys.length && S.route.name === "thread" && id() === thread) passFocus(unusedKey(keys.slice(made.length)), unusedKey([]));
   if (refused) notify(`${reason(refused)}.`);
   if (made.length) {
     notify(`${plural(made.length, "server")} off for this account ${WHEN(t.settings?.live)}.`, "Undo", async () => {
@@ -222,14 +221,36 @@ function question(doc) {
     h("p", {class: "asked lines"}, words),
     t3Link(doc.link) ? h("a", {class: "button main", href: t3Link(doc.link), "data-k": "open in t3"}, "Open in T3 Code") : muted("Answer it in T3 Code."));
 }
+/* The routine commands: asked for only while they show, and once for each
+   change of the thread's commands; `again` is a person's second try. */
+async function askRoutine(thread, t, again = false) {
+  const {story} = t.doc ?? {}, own = t.routine ??= {};
+  if (!commands || !routine || !story?.routine || own.asking) return;
+  const at = `${story.routine} ${story.commands.length} ${story.commands_more}`;
+  if (own.at === at && !again) return;
+  Object.assign(own, {asking: true, at, again, error: null});
+  if (again) draw();
+  const said = await call("/api/routine", {thread});
+  Object.assign(own, {asking: false, again: false}, said.error ? {error: said.error} : {said});
+  drawSoon();
+  askRoutine(thread, t);
+}
+/* How the open list stands with them, for `storyPart`. While a newer list
+   comes by itself, the older one stays without a word. */
+function routineList(t) {
+  const thread = id(), {said, error, again} = t.routine ?? {};
+  return {open: routine, loading: !said || again, said, error, again: () => askRoutine(thread, t, true),
+    swap: () => { routine = !routine; keep("routine", routine ? "shown" : ""); draw(); askRoutine(thread, t, !!error); }};
+}
 /* The story behind a ruler, its newest first, with "All N" while some are
    folded away. Its commands are out of it until this tab asks for them. */
 function story(doc, t) {
-  const total = doc.story.events.length, part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }, commands);
-  const swap = () => { commands = !commands; keep("commands", commands ? "shown" : ""); draw(); };
+  const thread = id(), total = doc.story.events.length;
+  const part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }, commands ? routineList(t) : null);
+  const swap = () => { commands = !commands; keep("commands", commands ? "shown" : ""); draw(); askRoutine(thread, t); };
   part.classList.add("rt");
   part.querySelector(":scope > h2").replaceWith(h("div", {class: "section-head"}, h("h2", {class: "section-label"}, "Story"),
-    h("div", {}, doc.story.commands.length ? btn(commands ? "Hide commands" : "Show commands", swap, "commands", "text mono") : null,
+    h("div", {}, doc.story.commands.length || doc.story.routine ? btn(commands ? "Hide commands" : "Show commands", swap, "commands", "text mono") : null,
       total > t.shown ? btn(`All ${total}`, () => { t.shown = Infinity; draw(); }, "all story", "text mono") : null)));
   return part;
 }
@@ -245,17 +266,24 @@ function filling(context, t, own) {
 function view() {
   if (!id()) return [title("No thread"), h("p", {class: "muted"}, "This tab was opened without a thread. Home lists the recent ones.")];
   const t = current(), doc = t.doc;
-  if (!doc) return t.error ? [title("This thread"), failed("This thread couldn't be loaded.", `${t.error}.`, load)] : [title("This thread"), muted("Loading")];
+  if (!doc) return t.error ? [title("This thread"), failed("This thread couldn't be loaded.", `${t.error}.`, load), typedFor(id(), t, null), editsWithout([], false)] : [title("This thread"), muted("Loading")];
   const context = doc.context, own = live(id(), t);
   return h("div", {class: "thread"}, top(doc), question(doc), stateLine(doc),
     t.error ? bad(`Not up to date: ${t.error}.`) : null,
-    doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
+    typedFor(id(), t, doc), doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
     h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? filling(context, t, own) : null,
       doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null,
       h("div", {class: "thread-side"}, draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")),
         doc.project ? projectCard(doc.project) : null)),
     isTrouble(doc.sync) ? null : h("footer", {}, syncLine(doc.sync)));
+}
+/* What was typed here for something the page doesn't draw any more: the
+   thread itself, its compaction, or a project it was on. */
+function typedFor(thread, t, doc) {
+  const on = doc?.project?.note.path;
+  if (on) t.projects.add(on);
+  return [doc?.context?.compact ? null : unsent(thread), [...t.projects].filter(path => path !== on).map(unsaved)];
 }
 function projectCard(project) {
   const [, day, words] = /^(\d{4}-\d\d-\d\d)[:,.]?\s+(.*)$/s.exec(project.decision ?? "") ?? [null, null, project.decision];
@@ -275,9 +303,6 @@ function band() {
 }
 
 export default {
-  load, view, band, enter: () => load(), ready: () => !id() || !!(current().doc || current().error),
+  load, follows, view, band, enter: () => load(), ready: () => !id() || !!(current().doc || current().error),
   title: () => id() && current().doc?.title || "This thread",
 };
-setInterval(() => {
-  if (S.route.name === "thread" && document.visibilityState === "visible" && !S.gone && !S.out && S.key) load();
-}, POLL_MS);

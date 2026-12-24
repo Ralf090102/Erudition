@@ -7,8 +7,8 @@
 import {S, $, edits} from "./state.js";
 import {time} from "./format.js";
 
-const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500;
-const PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
+const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500, MISSED = 3;
+const CHANGES = "/api/changes", PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
 
 export function kept(name) {
   try { return sessionStorage.getItem(name); } catch { return null; }
@@ -49,7 +49,7 @@ const UPDATED = "Erudition was updated. This page reloads once your text is save
    would say them again at each try. */
 function tell(text) {
   if ($("gone").textContent !== text) $("gone").textContent = text;
-  $("gone").hidden = !text;
+  if ($("gone").hidden !== !text) $("gone").hidden = !text;
 }
 function setGone(why) {
   S.gone = !!why;
@@ -100,7 +100,8 @@ let proving = null, updated = null, asking = 0, farewell = null, returned = () =
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
 const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 
-/* What is asked at the same time shares one proof. */
+/* What is asked at the same time shares one proof: true, false when the page
+   already says why there is none, null when nobody answered. */
 const isOurs = () => proving ??= hello().finally(() => { proving = null; });
 /* The proof is made for the address it is asked at, so a program that passes
    the question on to our server elsewhere has the wrong one. A tab that got a
@@ -114,8 +115,7 @@ async function hello() {
     answer = await fetch("/api/hello", {method: "POST", headers: {"Content-Type": "application/json"}, redirect: "manual",
       body: JSON.stringify({id, nonce}), signal: AbortSignal.timeout(HELLO_MS)});
   } catch {
-    if (!S.out) setGone(STOPPED());
-    return false;
+    return null;
   }
   const said = answer.ok ? await answer.json().catch(() => null) : null;
   const secret = await crypto.subtle.importKey("raw", hash, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
@@ -152,22 +152,38 @@ async function shown(answering) {
 }
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
+/* No answer: the page says that the server has stopped. A question of
+   live.js is one of many, and so is a load it gave up waiting for: only the
+   third in a row that nobody answers says so. What a person asked for says it
+   at once. */
+let missed = 0;
+function unanswered(isOneOfMany) {
+  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setGone(STOPPED());
+  return null;
+}
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
-   server is known to be gone or never proved itself. */
-export async function ask(path, body, keepalive = false, leaving = keepalive) {
+   server is known to be gone or never proved itself. After `limit` ms it is
+   waited for no more. */
+export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null) {
   const login = path === "/api/login";
   if ((!S.key || S.out) && !login) return null;
-  if (!login && (leaving ? S.gone || !farewell : !await isOurs() || !S.key || S.out)) return null;
+  if (!login && leaving && (S.gone || !farewell)) return null;
+  if (!login && !leaving) {
+    const isRight = await isOurs();
+    if (isRight === null) return unanswered(path === CHANGES);
+    if (!isRight || !S.key || S.out) return null;
+  }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
+  const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {
-    answer = await fetch(path, body === undefined ? {headers}
-      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
+    answer = await fetch(path, body === undefined ? {headers, signal}
+      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive, signal});
   } catch {
-    if (!S.out) setGone(STOPPED());
-    return null;
+    return unanswered(path === CHANGES || !!signal?.aborted);
   }
+  missed = 0;
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
     if (reason === "access" || reason === "login") {
@@ -180,15 +196,28 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
   if (answer.ok && path !== "/api/ping") S.loadedAt = new Date();
   return answer;
 }
-/* The answer's document; `error` is why there is none. */
-export const call = (path, body, keepalive) => shown(said(path, body, keepalive));
-async function said(path, body, keepalive) {
-  const answer = await ask(path, body, keepalive);
+/* The answer's document; `error` is why there is none. A document that is
+   only looked at is asked for with `read`: it holds no reload back, since the
+   page of the next version loads it again. */
+export const call = (path, body, keepalive) => shown(read(path, body, undefined, keepalive));
+export async function read(path, body, limit, keepalive) {
+  const answer = await ask(path, body, keepalive, keepalive, limit);
   if (!answer) return {error: S.gone ? "Erudition has stopped" : "no answer"};
-  const said = await answer.json().catch(() => null);
-  if (answer.ok && said) return said;
-  return {error: (said?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
+  const given = await answer.json().catch(() => null);
+  if (answer.ok && !given) return {error: "no answer"};
+  const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
+  if (answer.headers.has("X-Erudition-Tag")) tags.set(said, answer.headers.get("X-Erudition-Tag"));
+  return said;
 }
+/* The tag a document came with, by which the server is asked whether it is
+   still the same. */
+const tags = new WeakMap();
+export const tagOf = document => tags.get(document);
+/* The tags that the documents named in `have` have now; null without an answer. */
+export const question = async have => {
+  const said = await read(CHANGES, {page: PAGE, thread: S.thread, have});
+  return said.error && !said.status ? null : said;
+};
 export const ping = () => ask("/api/ping", {page: PAGE, thread: S.thread});
 /* `signOut` ends the key on the server too; a closing or reloading tab keeps it. */
 export const bye = (signOut = false) => ask("/api/bye", {page: PAGE, thread: S.thread, ...(signOut ? {sign_out: true} : {})}, true, !signOut);
@@ -196,9 +225,10 @@ export const count = what => ask("/api/count", {what}, true, false);
 export const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
 /* Another account's session can start in this tab's thread at any time, and
    its agent sees the tab: a tab beside a thread asks often, in every view. So
-   does a visible one that waits for its server to come back. */
+   does a visible one that waits for its server to come back. While a visible
+   tab has its server, live.js asks oftener than this. */
 let beats = 0;
 setInterval(() => {
-  const often = S.gone ? document.visibilityState === "visible" : S.thread;
-  if (++beats % QUIET_BEATS === 0 || often) ping();
+  const due = ++beats % QUIET_BEATS === 0;
+  if (document.visibilityState === "visible" ? S.gone : due || S.thread && !S.gone) ping();
 }, BEAT_MS);

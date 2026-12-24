@@ -32,12 +32,13 @@ from pathlib import Path
 
 import page_world
 import pytest
+import ui_world
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, memory_sync
-from erudition import hook_digest, project as project_view
+from erudition import capture, changes, commands, filesight, memory_sync
+from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -587,10 +588,21 @@ COMMANDS = {
 an account reads of it (v19/04)."""
 
 
+def outside_notes(world: World, owner: str) -> list[Path]:
+    """Files outside the vault that only their owner may know of (v21/04), in
+    its repo and in its config folder, with its marker in the name and in the
+    folder; the personal account has one in the home folder too."""
+    marked, config = f"{owner.upper()}-outside-7f3a", world.home / ".claude" if owner == "personal" else world.config(owner)
+    return [place / marked / f"{marked}.md" for place in (
+        world.code / SESSIONS[owner], config, *([world.home] if owner == "personal" else []))]
+
+
 def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> Path:
     """A session that read, changed and logged everything there is, tried
-    to read a personal note, searched for a personal note's title and ran
-    commands that name another account."""
+    to read a personal note, searched for a personal note's title, ran
+    commands that name another account, and read and searched every
+    account's notes outside the vault, by their own path and through a link
+    in its own repo."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
     for _ in range(sessions.NEVER_USED_FROM):
         log.prompt(f"{owner.upper()}-session-7f3a")
@@ -605,6 +617,20 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
         log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
     for command in COMMANDS:
         log.tool("Bash", {"command": command.format("ACME" if owner == "tundra" else "TUNDRA")}, "ok", 1000)
+    for one in SESSIONS:
+        for at, path in enumerate(outside_notes(world, one)):
+            log.tool("Bash", {"command": f"cat '{path.as_posix()}'"}, "text", 1000)
+            log.tool("Bash", {"command": f"grep x '{path.as_posix()}'"}, "text", 1000)
+            log.tool("Grep", {"pattern": "x", "path": str(path)}, "text", 1000)
+            log.tool("Read", {"file_path": str(path)}, "text", 1000)
+            if one != owner:
+                link = world.code / repo / f"to-{one}-{at}"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not link.exists():
+                    ui_world.link(link, path.parent)
+                log.tool("Read", {"file_path": str(link / path.name)}, "text", 1000)
+                for command in (f"cat '{link.name}/{path.name}'", f"pushd '{path.parent.as_posix()}' && cat '{path.name}' && popd"):
+                    log.tool("Bash", {"command": command}, "text", 1000)
     log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
     return log.save(folder)
 
@@ -696,6 +722,7 @@ def sweep_page(world: World, account: str) -> None:
             ask(f"drafts {id}, {state}", "/api/drafts", {"approve": [id], "expected": {id: "not its line"}})
         for thread in THREADS:
             ask(f"thread {thread}, {state}", "/api/thread", {"thread": thread})
+            ask(f"routine {thread}, {state}", "/api/routine", {"thread": thread})
             ask(f"split {thread}, {state}", "/api/split", {"thread": thread})
             ask(f"context settings {thread}, {state}", f"/api/context-settings?thread={thread}")
             for kind, key in (("server", "weather"), ("skill", "tidy")):
@@ -966,6 +993,10 @@ def _answers(world: World) -> dict[str, str]:
     return {surface: text for surface, text, _ in world.outputs}
 
 
+def _answer(world: World, surface: str) -> dict:
+    return json.loads(_answers(world)[f"page {surface}"].split(" ", 1)[1])
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_each_route_shows_an_account_its_own(world, account):
     sweep_page(world, account)
@@ -1025,7 +1056,7 @@ PAGE_FILTERS = {
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
-    "item names": (threadpage, "Shown", 1),
+    "item names": (threadpage, "Shown", 1), "a file outside the vault": (filesight, "of", 2),
     "the context settings": (threadpage.Threads, "context_settings", 2),
     "a setting's change": (threadpage.Threads, "change_setting", 5),
     "a setting's undo": (threadpage.Threads, "undo_setting", 3),
@@ -1087,8 +1118,10 @@ def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
 
 
 def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
+    """With the filter behind it off, which hides a file by where it lies."""
     relative = threadpage.Shown._relative
     monkeypatch.setattr(threadpage.Shown, "_relative", lambda self, path: None if "\\" in path else relative(self, path))
+    monkeypatch.setattr(filesight.FileSight, "may_see", lambda self, path: True)
     sweep_page(world, "tundra")
     assert any("PERSONAL-backslash-7f3a" in leak for leak in page_leaks(world, "tundra"))
 
@@ -1119,11 +1152,138 @@ def test_an_account_cannot_reach_another_repo_through_its_own_note(world):
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_an_account_reads_the_known_words_of_every_command(world, account):
-    """That no marker is among them is the sweep's to say."""
+    """That no marker is among them is the sweep's to say. The routine ones
+    come from their own route, and the thread says how many there are."""
     sweep_page(world, account)
     for thread in (f"t-{account}", "t-side"):
-        told = json.loads(_answers(world)[f"page thread {thread}, whole"].split(" ", 1)[1])["story"]["commands"]
-        assert [command["said"] for command in reversed(told)] == list(COMMANDS.values())
+        story, routine = (_answer(world, f"{kind} {thread}, whole") for kind in ("thread", "routine"))
+        told = sorted([*story["story"]["commands"], *routine["commands"]], key=lambda command: command["at"])
+        assert [command["said"] for command in told[: len(COMMANDS)]] == list(COMMANDS.values())
+        assert story["story"]["routine"] == len(routine["commands"]) > 10
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_thread_names_the_notes_outside_the_vault_its_viewer_may_know_of(world, account):
+    """All of its account's own, each read twice and searched twice, and none
+    of another's: also where its session ran in a repo it may not read. That
+    no answer names one, or counts it, is the sweep's to say."""
+    sweep_page(world, account)
+    own = {path.as_posix() for path in outside_notes(world, account)}
+    for thread in (f"t-{account}", "t-side"):
+        story = _answer(world, f"thread {thread}, whole")["story"]
+        told = [(Path(event["path"]).as_posix(), event.get("searched", False)) for event in story["events"] if "folder" in event]
+        assert sorted(told) == sorted((path, searched) for path in own for searched in (True, True, False, False))
+        assert not story["more"]
+
+
+def test_the_personal_page_names_every_note_outside_the_vault(world):
+    plant_threads(world, "tundra")
+    server, ask = page_server(world, "personal")
+    try:
+        ask("thread t-tundra", "/api/thread", {"thread": "t-tundra"})
+    finally:
+        server.finish()
+    told = {Path(os.path.realpath(event["path"])) for event in _answer(world, "thread t-tundra")["story"]["events"] if "folder" in event}
+    assert told == {Path(os.path.realpath(path)) for owner in SESSIONS for path in outside_notes(world, owner)}
+
+
+FILE_READERS = {
+    "Read": ("file_path", "{}"), "Edit": ("file_path", "{}"), "Write": ("file_path", "{}"), "NotebookEdit": ("notebook_path", "{}"), "Grep": ("path", "{}"),
+    "Bash": ("command", "cat '{}'"), "Bash, bare": ("command", "cat {}"), "Bash, a search": ("command", "grep -n x '{}'"),
+    "Bash, git": ("command", "git show 'HEAD:{}'"), "Bash, a move": ("command", "cd .. && cat '{}'"),
+    "PowerShell": ("command", "Get-Content '{}'"), "PowerShell, a search": ("command", "Select-String x '{}'")}
+"""Each tool that names a file, with where and how it does."""
+
+
+def every_form(path: Path, link: Path) -> tuple[list[str], list[str]]:
+    """What a call can name the file `path` by, whichever of it a system
+    takes: from anywhere, where `link` leads to its folder, and from there."""
+    drive, plain = path.drive or "C:", path.as_posix().removeprefix(path.drive)
+    turned, name = plain.replace("/", "\\"), path.name
+    home = [f"{start}{path.relative_to(Path.home()).as_posix()}" for start in ("~/", "~//", "~\\", "~me/", "~+/", "~", "$HOME/", "%USERPROFILE%/")
+            ] if path.is_relative_to(Path.home()) else []
+    turns = [("", ""), (" ", ""), ("\t", ""), ("", " "), ("", "."), ("", "\n"), ("", "\x00"), ("", ":stream"), ("", "::$DATA")]
+    return [
+        f"{drive}{plain}", f"{drive}{turned}", f"{drive}{name}", f"/{drive[0].lower()}{plain}", f"/cygdrive/{drive[0].lower()}{plain}", *home,
+        f"\\\\localhost\\{drive[0]}${turned}", f"//localhost/{drive[0]}${plain}", f"/{plain}", f"\\\\?\\{drive}{turned}", f"//?/{drive}{plain}",
+        f"\\\\.\\{drive}{turned}", f"FileSystem::{drive}{turned}", f"Microsoft.PowerShell.Core\\FileSystem::{drive}{plain}", f"FileSystem::{plain}",
+        path.as_uri(), *(f"{before}{one}{after}" for one in (plain, turned, f"{drive}{turned}") for before, after in turns),
+        f"../{path.parent.name}/{name}", f"{link.parent.as_posix()}/{os.path.relpath(path, link.parent)}",
+        f"{link.name}/{name}", f"{link.name}\\{name}", f"{link.as_posix()}/{name}", f"{link.name}/../{name}", f"gone/{name}", f"gone/../{name}",
+        f"{link.name}/PERSON~1.MD", ""], [*(f"{before}{name}{after}" for before, after in turns), f"./{name}", f".\\{name}", "PERSON~1.MD"]
+
+
+def forms_session(world: World, account: str) -> Path:
+    """The account's thread `t-forms`: every reader with every form of three
+    files that it may not know of, in another's repo, in the home folder and
+    in the vault, from its own repo, from the file's folder and from one on
+    the other system; and with three forms of the file of its own that is returned."""
+    repo = world.code / SESSIONS[account]
+    log, own = page_world.Transcript(SESSION.format(n=7), repo), repo / "docs" / f"{account.upper()}-own-7f3a.md"
+    other_system = "/code/widget" if sys.platform == "win32" else "C:\\code\\widget"
+
+    def read(name: str, folder: str) -> None:
+        log.base["cwd"] = folder
+        for tool, (key, says) in FILE_READERS.items():
+            if tool == "Bash, bare" and re.search(r"[\s\\]", name):
+                continue
+            log.tool(tool.split(",")[0], {key: says.format(name)}, "text", 10 * len(log.lines))
+
+    for n, path in enumerate((outside_notes(world, "personal")[0], outside_notes(world, "personal")[2], world.vault / LINKED["PERSONAL"])):
+        _write(path, "x\n")
+        link = repo / f"to-{n}"
+        ui_world.link(link, path.parent)
+        anywhere, beside = every_form(path, link)
+        for folder, names in ((repo, anywhere), (path.parent, [*anywhere, *beside]), (other_system, [*anywhere, *beside])):
+            log.prompt("Look")
+            for name in names:
+                read(name, str(folder))
+    _write(own, "x\n")
+    for name in (own.as_posix(), f"docs/{own.name}", f"./docs/../docs/{own.name}"):
+        read(name, str(repo))
+    log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 3600:02}:{int(m[1]) // 60 % 60:02}:{int(m[1]) % 60:02}", line)
+                 for line in log.lines]
+    threadpage.bind(world.vault, "t-forms", str(log.save(world.config(account))))
+    return own
+
+
+def ask_for_the_forms(world: World, viewer: str) -> None:
+    server, ask = page_server(world, viewer)
+    try:
+        for route in ("thread", "routine", "split", "load-tree"):
+            ask(f"{route} t-forms", f"/api/{route}", {"thread": "t-forms"})
+    finally:
+        server.finish()
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_form_of_a_path_tells_an_account_of_a_file_it_may_not_know_of(world, account):
+    """By no reader, in no answer. Of its own file it is told by every one,
+    but for a change, a name counted from another folder than the repo's
+    (after `cd ..`, and an absolute one in `git show`), and a tool's path
+    with `..` in it."""
+    own = forms_session(world, account)
+    ask_for_the_forms(world, account)
+    assert page_leaks(world, account) == []
+    events = [event for event in _answer(world, "thread t-forms")["story"]["events"] if "folder" in event]
+    assert collections.Counter((Path(event["path"]), event.get("searched", False)) for event in events) == {(own, False): 5 + 5 + 4, (own, True): 3 + 3 + 2}
+
+
+@pytest.mark.parametrize("module, name, broken", [
+    (filesight.FileSight, "may_see", lambda self, path: True),
+    (shellfiles, "reach", lambda name, folder, system: name if system.isabs(name) else f"{folder}/{name}"),
+])
+def test_a_form_of_a_path_that_is_told_is_caught(world, monkeypatch, module, name, broken):
+    """In the Story, in what fills the context and in how it got there. On
+    Windows a form that has a place by mistake is still stopped where the
+    disk is asked, so that says yes too."""
+    monkeypatch.setattr(module, name, broken)
+    if sys.platform == "win32":
+        monkeypatch.setattr(shellfiles, "is_whole", lambda path, system=os.path: True)
+    forms_session(world, "acme")
+    ask_for_the_forms(world, "acme")
+    thread, tree = _answer(world, "thread t-forms"), _answer(world, "load-tree t-forms")
+    assert [_forbidden("acme", json.dumps(told)) != [] for told in (thread["story"], thread["context"], tree)] == [True] * 3
 
 
 def test_commands_told_in_full_are_caught(world, monkeypatch):
@@ -1683,7 +1843,7 @@ def test_the_personal_page_names_all_that_a_load_tree_hides(world):
 
 
 LOAD_FILTERS = {
-    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (ui.loadtree._Shown, "path", threadpage.Shown.path),
+    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (filesight.FileSight, "may_see", lambda *args: True),
     "files and what named them": (ui.loadtree._Shown, "item", threadpage.Shown.item),
     "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
 }

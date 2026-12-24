@@ -11,14 +11,17 @@
                   beside the button; null shows nothing
    seen(thread, compactions), with every answer about the thread: a press
      counts from the newest answer's compactions, and a compaction after
-     the one asked for ends the wait. */
+     the one asked for ends the wait.
+   isWritten(thread): whether something typed for it waits to be sent
+   unsent(thread) -> that text in a form to copy it from, for a page that
+     draws no control for the thread any more; null when there is none */
 
 import {draw, drawSoon, edits, say} from "./state.js";
-import {h, reason} from "./dom.js";
+import {h, reason, editForm, field, GONE} from "./dom.js";
 import {tokens} from "./format.js";
 import {call} from "./server.js";
 
-const WAIT_MS = 5 * 60_000, WATCHING = ["asked", "unsure"];
+const WAIT_MS = 5 * 60_000, WATCHING = ["asked", "unsure"], KEEP = "What the compaction should keep, if anything";
 const SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: "Compacted", none: "No compaction seen",
   unsure: "T3 Code took long to answer; the compaction may still come"};
 const kept = new Map();
@@ -29,6 +32,10 @@ const of = id => {
 /* What to keep is an open edit, as every text is that nobody took yet: it
    outlives the view, and the page doesn't reload over it. */
 const keyOf = id => `compact ${id}`;
+export const isWritten = id => edits.has(keyOf(id));
+/* The same text for a thread whose control isn't drawn any more. */
+export const unsent = id => isWritten(id) ? h("section", {class: "card"}, editForm(edits.get(keyOf(id)), {back: "title", told: GONE},
+  field(edits.get(keyOf(id)), "text", KEEP))) : null;
 const textOf = id => edits.get(keyOf(id))?.now.text ?? "";
 function write(id, text) {
   const key = keyOf(id);
@@ -38,11 +45,11 @@ function write(id, text) {
 
 export function compactControl(thread, frees) {
   const asked = of(thread.thread), busy = ["sending", ...WATCHING].includes(asked.state);
-  const text = h("input", {type: "text", maxlength: 500, "data-k": "compact text", "aria-label": "What the compaction should keep, if anything",
+  const text = h("input", {type: "text", maxlength: 500, "data-k": `compact text ${thread.thread}`, "aria-label": KEEP,
     placeholder: "What to keep, if anything", oninput: event => write(thread.thread, event.target.value)});
   text.value = textOf(thread.thread);
   return h("form", {class: "compact", onsubmit: event => { event.preventDefault(); compactNow(thread); }}, text,
-    h("button", {"data-k": "compact", "aria-disabled": busy ? "true" : null}, "Compact"),
+    h("button", {"data-k": `compact ${thread.thread}`, "aria-disabled": busy ? "true" : null}, "Compact"),
     frees ? h("span", {class: "frees mono muted"}, `Frees ${tokens(frees)}`) : null,
     asked.state === "idle" ? null : h("p", {class: asked.state === "refused" ? "bad small" : "small muted"}, asked.state === "refused" ? asked.reason : SAYS[asked.state]));
 }

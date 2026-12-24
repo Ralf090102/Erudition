@@ -259,11 +259,12 @@ def test_an_account_is_told_no_text_and_nothing_it_may_not_read(world, acme):
 
 def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world, acme):
     """Its session's repo, its own config folder and a repo of a zone it may
-    read; the session's shell going somewhere gives no right to it."""
+    read; the session's shell going somewhere gives no right to it, and
+    nothing says where a link in a worktree that is gone led."""
     gone = "home/.t3/worktrees/Shop-Site/menu-1f2e"
-    may = ["code/Shop-Site/menu.py", f"{gone}/menu.py", "home/.claude-acme/CLAUDE.md"]
+    may = ["code/Shop-Site/menu.py", "home/.claude-acme/CLAUDE.md"]
     may_not = ["code/Garden/plan.md", "home/.claude/CLAUDE.md", "elsewhere/notes.txt", "home/.claude-acme/../.claude/x.md",
-               "code/Shop-Site/../Garden/x.md", "home/.claude-acme-old/x.md"]
+               "code/Shop-Site/../Garden/x.md", "home/.claude-acme-old/x.md", f"{gone}/menu.py"]
     log = shop(world)
     for folder in (gone, "elsewhere", "code/Garden"):
         log.prompt("Go on.", cwd=str(world / folder))
@@ -272,6 +273,81 @@ def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world,
     assert told == [*({"target": str(world / name), "times": 1} for name in may), {"target": "a file", "times": len(may_not)}]
     everything = [row["target"] for row in rows(tree(world, log), "target") if row["target"] != "Go on."]
     assert everything == [str(world / name) for name in [*may, *may_not]]
+
+
+@pytest.mark.parametrize("command, taken_for", [
+    ("pushd ../Garden && cat specs/board.md && popd", "code/Shop-Site/specs/board.md"),
+    ("builtin cd ../Garden && cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("env -C ../Garden cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("(cd ../Garden && ls); cat specs/board.md", "code/Garden/specs/board.md"),
+    ("cd ../Garden && (cd ../Shop-Site && ls); cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cd ../Garden 2>/dev/null; cd ../Shop-Site 2>/dev/null; cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cat to-garden/specs/board.md", "code/Shop-Site/to-garden/specs/board.md"),
+    ("cat to-garden/../specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cat gone/../specs/board.md", "code/Shop-Site/specs/board.md"),
+    # Something before it made the name, the program or the repo another one.
+    ("export GIT_DIR=../Garden/.git; git show HEAD:specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("GIT_DIR=../Garden/.git; export GIT_DIR && git show HEAD:specs/board.md | head", "code/Shop-Site/specs/board.md"),
+    ("declare -x GIT_DIR=../Garden/.git; git show HEAD:specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("set -a; GIT_DIR=../Garden/.git; git show HEAD:specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("trap 'cd ../Garden' DEBUG; cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("alias cat='cat ../Garden/a.md'; cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("cat() { command cat \"../Garden/$1\"; }; cat specs/board.md", "code/Shop-Site/specs/board.md"),
+    ("alias cat='cat ../Garden/a.md'; cat /{world}/code/Shop-Site/specs/board.md", "code/Shop-Site/specs/board.md"),
+])
+def test_a_command_whose_file_may_lie_elsewhere_names_an_account_none(world, acme, command, taken_for):
+    """The personal account is told what it always was, a guess that can be
+    wrong. For an account the guess could be a hidden file's name, and the
+    label of an input would say as much."""
+    (world / "code/Garden/deep").mkdir()
+    ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden/deep")
+    log = shop(world)
+    log.tool("Bash", {"command": command.replace("/{world}", world.as_posix())}, "x" * 40)
+    assert rows(tree(world, log), "files") == [{"files": [str(world / taken_for)]}]
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": ["a file"]}]
+
+
+@pytest.mark.parametrize("command", [
+    "cat specs/board.md", "cd specs && cat board.md", "cat ../Shop-Site/specs/board.md", "cd ../Garden; cd ../Shop-Site; cat specs/board.md",
+    "if [ -f specs/board.md ]; then cat specs/board.md; fi", "(cd ../Garden && ls); cat /{world}/code/Shop-Site/specs/board.md",
+])
+def test_a_command_whose_file_surely_lies_in_its_repo_names_it(world, acme, command):
+    log = shop(world)
+    log.tool("Bash", {"command": command.replace("/{world}", world.as_posix())}, "x" * 40)
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": [str(world / "code/Shop-Site/specs/board.md")], "input": PLANNING}]
+
+
+@pytest.mark.parametrize("command, folder, told", [
+    ("git show HEAD:specs/board.md", "", True), ("cd specs && git show HEAD:specs/board.md", "", True), ("git show HEAD:./board.md", "specs", True),
+    ("git -C ../Shop-Site show HEAD:specs/board.md", "", True), ("cd .. && git show HEAD:specs/board.md", "specs", True),
+    ("git show HEAD:specs/board.md", "specs", False), ("git -C specs show HEAD:specs/board.md", "", False),
+    ("cat ~me/specs/board.md", "", False), ("cat 'C:board.md'", "", False), ("cat ' board.md'", "", False),
+    ("cat //server/specs/board.md", "", False), ("cd //server && cat specs/board.md", "", False),
+])
+def test_a_file_whose_place_nobody_knows_is_only_a_name(world, acme, command, folder, told):
+    """Git counts `HEAD:x` from its repo's top, wherever the shell stands. A
+    name in quotes is no path, so the page makes no link of it."""
+    log = shop(world)
+    log.tool("Bash", {"command": command}, "x" * 40, **({"cwd": str(world / "code/Shop-Site" / folder)} if folder else {}))
+    board, name = str(world / "code/Shop-Site/specs/board.md"), " board.md" if "' " in command else "C:board.md" if "C:" in command else "board.md"
+    assert rows(tree(world, log), "files", "input") == [{"files": [board], "input": PLANNING} if told else {"files": [f'"{name}"']}]
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": [board], "input": PLANNING} if told else {"files": ["a file"]}]
+
+
+def test_a_tool_that_named_a_file_without_a_place_says_what_it_was_given(world, acme):
+    log = shop(world)
+    log.tool("Read", {"file_path": "~me/menu.py"}, "x" * 40)
+    log.tool("Edit", {"file_path": "//server/menu.py", "old_string": "a", "new_string": "b"}, "ok")
+    assert rows(tree(world, log), "name", "target", "target_kind") == [
+        {"name": "Read", "target": "~me/menu.py", "target_kind": "text"}, {"name": "Edit", "target": "//server/menu.py", "target_kind": "text"}]
+    assert rows(tree(world, log, acme), "name", "target", "target_kind") == [{"name": "Read"}, {"name": "Edit"}]
+
+
+def test_a_file_read_through_a_link_to_a_hidden_one_is_only_a_file_to_an_account(world, acme):
+    ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden")
+    log = shop(world)
+    reads(world, log, "code/Shop-Site/to-garden/plan.md", "code/Shop-Site/menu.py")
+    assert [row["target"] for row in rows(tree(world, log, acme))] == ["a file", str(world / "code/Shop-Site/menu.py")]
 
 
 def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
@@ -283,6 +359,7 @@ def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
 def test_whether_a_repo_may_be_read_is_judged_once_an_answer(world, acme, monkeypatch):
     """Judging one runs git, and the next answer may be another viewer's."""
     log = Log(cwd=str(world / "elsewhere"))
+    (world / "code/Shop-Site/docs").mkdir()
     reads(world, log, "code/Shop-Site/menu.py", "code/Shop-Site/specs/board.md", "code/Shop-Site/docs/form.md")
     judged: list[str] = []
     real = roadmap._may_read
@@ -315,12 +392,12 @@ def test_a_note_an_account_may_not_read_isnt_the_declared_one_to_it(world, acme)
 
 
 def test_half_a_character_in_a_file_name_breaks_no_answer(world, acme):
-    log = shop(world)
-    log.tool("Bash", {"command": "cat '/elsewhere/cut \ud83d.md' menu.py"}, "x" * 40)
-    log.tool("Read", {"file_path": "/elsewhere/cut \ud83d.md"}, "x" * 40)
+    log, cut = shop(world), str(Path(world.anchor) / "elsewhere" / "cut \ud83d.md")
+    log.tool("Bash", {"command": f"cat '{cut}' menu.py"}, "x" * 40)
+    log.tool("Read", {"file_path": cut}, "x" * 40)
     menu = str(world / "code/Shop-Site/menu.py")
     whole = rows(tree(world, log), "target", "files")
-    assert whole == [{"target": "cat", "files": ["/elsewhere/cut \ud83d.md", menu]}, {"target": "/elsewhere/cut \ud83d.md"}]
+    assert whole == [{"target": "cat", "files": [cut, menu]}, {"target": cut}]
     assert rows(tree(world, log, acme), "target", "files") == [{"files": ["a file", menu]}, {"target": "a file"}]
 
 

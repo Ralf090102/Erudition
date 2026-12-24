@@ -112,12 +112,23 @@ def _origin_settings(folder: Path, *options: str) -> list[_Setting] | None:
     return [_Setting(scope, *named.partition("\n")[::2]) for scope, named in zip(fields[::2], fields[1::2], strict=False)]
 
 
+def _asked_apart(folder: Path) -> list[_Setting]:
+    """The same with the person's includes followed and the repo's not, from
+    a git that can't say where a setting stands."""
+    # platform: git has no `--show-scope` before 2.26.
+    said = ((scope, git_output(folder, "config", f"--{scope}", f"--{includes}", "-z", "--get-regexp", _ORIGIN_SETTINGS) or "")
+            for scope, includes in (("system", "includes"), ("global", "includes"), ("local", "no-includes")))
+    return [_Setting(scope, *named.partition("\n")[::2]) for scope, settings in said for named in settings.split("\0")[:-1]]
+
+
 def _without_the_repos_includes(folder: Path) -> list[_Setting]:
     """The same settings when the repo's config includes a file, or can't be
     read for one: only the person's config has its includes followed. Each
     is read on its own, since a file the repo includes can change which of
     the person's conditional includes apply."""
-    plain = _origin_settings(folder, "--no-includes") or []
+    plain = _origin_settings(folder, "--no-includes")
+    if plain is None:
+        return _asked_apart(folder)
     persons: list[_Setting] = []
     for scope in ("system", "global"):
         own = [setting for setting in plain if setting.scope == scope]

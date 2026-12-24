@@ -47,15 +47,15 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **CLAUDE.md**
 
-- The version a vault wants is read through `Vault.pin` (R7 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
+- The version a vault wants is read through `Vault.pin` (R9 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
 - A warning after a write uses `commit_write(…, quoting=False)` for anyone but the personal account.
 
 ## 15 memory-hygiene (merged before this release, so its words go here)
 
 **README**, after the Memories paragraph
 
-- **To tidy**, above the list and closed at first, names memories that nearly repeat each other (at least 60% of their runs of three words, or the same title), side by side, and those older than 60 days that no thread on this machine opened in the last 60. If this machine keeps its sessions for less than 60 days, it says so and lists none. Nothing is deleted by itself: you edit, delete, or press "Keep", which hides a memory or group for 180 days or until its text changes. "Bring back" shows all kept ones again. A work account's page goes by the memories that account may read and by its own sessions.
-- A memory counts as opened when a session read it with a tool or a shell command, when Claude Code attached it, showed it again or named it after a compaction, or when the session changed or saved it. A shell command that names the memory's folder without spelling out the files counts as having opened all of them. A bare listing opens nothing. What can't be told counts as opened. The start note and the threads file are never listed, since every session is given them.
+- **To tidy**, above the list and closed at first, names memories that nearly repeat each other (at least 60% of their runs of three words, or the same title), side by side, and those older than 60 days that no thread on this machine opened in the last 60. If this machine keeps its sessions for less than 60 days, it says so and lists none. Nothing is deleted by itself: you edit, delete, or press "Keep", which hides a memory or group for 180 days or until its text changes. "Bring back" shows all kept ones again. While another program holds a file, these buttons wait for it, then say that it is busy; nothing is changed. A work account's page goes by the memories that account may read and by its own sessions.
+- A memory counts as opened when a session read it with a tool or a shell command, when Claude Code attached it, showed it again or named it after a compaction, or when the session changed or saved it. A shell command that names the memory's folder without spelling out the files counts as having opened all of them. A bare listing opens nothing. What can't be told counts as opened. If a command nobody can read may have opened any of them, the list stays empty and says so, with the day of that thread. The start note and the threads file are never listed, since every session is given them.
 
 **README**, the table of `.erudition/`
 
@@ -77,12 +77,34 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - Nothing has to be closed, on Windows either. An open session keeps its version until it ends, and the next start gets the new one.
 - The versions are in `~/.local/share/erudition/` (macOS, Linux) or `%LOCALAPPDATA%\erudition\` (Windows). The version in use and the two before it are kept.
 - "Windows": the paragraph on closing sessions and the background install applies only to a uv tool install.
+- Every `erudition upgrade` first tidies up after an earlier run that was cut short, also when nothing has to be installed. If that run had stopped the page's server, it starts it again.
+- A version that is there and damaged is installed again. If a session runs from it, the message says which folder's sessions to close.
+- To go back to a version before 0.22.0, use `uv tool install --force erudition-mcp==<x>`; `erudition upgrade --to` says so.
 - "Recovery": after an upgrade that was cut short, run `erudition upgrade` again. If `erudition` says that no version is installed, run `uv tool install --force erudition-mcp`.
 
 **CLAUDE.md**
 
 - `versions.py` and `launcher/` own the version folders. `current` and `state.json` are written only by `versions.put` and read only by `launcher.windows.read`. A folder named as a version is whole and compared with its wheel.
 - The launchers use only the standard library or plain `sh`, and read nothing from the current folder or the environment.
+- Both launchers ask a version about a work account's guard with the lines in `launcher/windows.py` (`ASK`). Only its `YES` becomes 0; every other end is 2.
+- `current` is `x.y.z` and one line break, at most nine digits a part. Shell, Python and `pins` are held to one table of forms.
+- An upgrade reads what it says and writes under the lock. `page.json` exists only while the page's server is stopped for an upgrade.
+- A program started by a relative path, or one that can't be told, counts as running from every version. Tests therefore see only their own processes (`only_own_processes`).
+- The code rules read packages inside `erudition/` too.
 - What a hook starts in the background goes through `launch.digest_command` or `launch.launch_server`, which name the version's folder. An upgrade sees by that path that the version is in use.
 - A new check in `doctor` that only the new version's `bootstrap` can mend is a warning at first: an upgrade stops when the new version's doctor fails something the old one's didn't.
 - `pytest -m wheels tests/test_versions.py` upgrades between three releases built from the repo. It needs the network, and the CI job `upgrade` runs it.
+
+## 28 guard-reader (goes with the release it is in)
+
+**README**, what the guard doesn't see
+
+- A folder named through a variable isn't known: `cp -r "$HOME/vault" x` and `find "$HOME/.." -name ui.json -exec cat {} +` get through. Such a `find` is refused only when a pattern spells `.erudition`.
+- On Windows, this machine by another loopback address (`//127.1/C$/…`, `//[::1]/C$/…`) or by a named share gets through. (Its own name and `/proc/cygdrive/c/…` are closed in the sixth round; look at its report before writing this.)
+- What a `grep` between a `find` and the program that opens its list leaves out isn't worked out: such a command is refused.
+
+## 15 memory-hygiene, its last round (replaces the second bullet's end above)
+
+**README**
+
+- "To tidy" lists memories that no thread is known to have opened on this machine in 60 days. It can't see a search from a folder above that doesn't name the memory folder (`rg word notes`, `git -C notes diff`), or a name put together from pieces, read from a list or built by `cmd /c`; nor a script written in one call and run in a later one. Look at a memory before you delete it; a deleted one can be brought back for 30 days.

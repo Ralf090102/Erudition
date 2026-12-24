@@ -17,7 +17,7 @@ from conftest import approve
 from hypothesis import given
 from hypothesis import strategies as st
 
-from erudition import access, config, lint, logline, objectives, search_index
+from erudition import access, config, lint, logline, objectives, search_index, vaultscan
 from erudition.interface import load_interface
 from erudition.manifest import load_manifest
 from erudition.render import build_model
@@ -563,6 +563,21 @@ def test_the_personal_account_gets_the_error_too(world, rel):
     (vault.parent / "outside.md").write_text("## Objectives\n- [ ] a\n", encoding="utf-8")
     with pytest.raises(objectives.NoNote):
         objectives.read(vault, rel)
+
+
+def test_a_note_that_goes_while_the_page_reads_it_is_the_same_error(world, monkeypatch):
+    vault, _ = world
+    scan, new, ask = vaultscan.Kept(vault).scan(), vault / "01-Projects/Garden/New.md", objectives._readable
+    new.write_text("## Objectives\n- [ ] a\n", encoding="utf-8")
+
+    def and_then_it_goes(*args) -> str:
+        found = ask(*args)
+        new.unlink()
+        return found
+
+    monkeypatch.setattr(objectives, "_readable", and_then_it_goes)
+    with pytest.raises(objectives.NoNote):
+        objectives.read(vault, "01-Projects/Garden/New.md", None, scan)
 
 
 def test_an_account_outside_its_own_zone_is_named_in_touched_by(world):

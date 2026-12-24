@@ -4,25 +4,19 @@ stored."""
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from erudition import inputs, projectnote, reader, roadmap, sessionrepo, sessions, threadpage
+from erudition import filesight, inputs, reader, sessionrepo, sessions, shellfiles, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.interface import InterfaceError
-from erudition.manifest import ManifestError, same_path_key
-from erudition.threadpage import HIDDEN_NOTE, KeptSession
-from erudition.transcript import _inside
+from erudition.manifest import same_path_key
+from erudition.threadpage import HIDDEN_FILE, HIDDEN_NOTE, KeptSession
 from erudition.vault import Vault
 
 TURNS_KEPT = 40
 ROWS_KEPT = 60
-HIDDEN_FILE = "a file"
-_UNREADABLE = (ManifestError, InterfaceError, OSError, UnicodeDecodeError)
 
 
 def document(config: EruditionConfig, session: KeptSession, view: AccountView | None) -> dict[str, Any] | None:
@@ -38,19 +32,14 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
 
 
 class _Shown(threadpage.Shown):
-    """Items with what brought them in, as one viewer may see them. A path
-    outside the vault is said to an account only when it lies under `roots`,
-    where its session's repo is, in the account's own config folder, or in a
-    repo of a zone it may read; any other is `HIDDEN_FILE`. A skill is named
-    where its call's text is, and what named a file is left out when it is a
-    file or note the viewer may not know of."""
+    """Items with what brought them in, as one viewer may see them, with
+    `roots` where the session's repo is. A skill is named where its call's
+    text is, and what named a file is left out when it is a file or note the
+    viewer may not know of."""
 
     def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, roots: tuple[str, ...]) -> None:
-        super().__init__(config.vault_path, view)
-        self.declared, self.own_roots = Vault.of(config), roots
-        self.config_dir = str(session.bound.config_dir)
-        self.may_read: dict[str, bool] = {}
-        self.may_read_repo: dict[str, bool] = {}
+        self.files = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots)
+        super().__init__(config.vault_path, view, self.files)
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
         shown = super().item(item)
@@ -66,32 +55,15 @@ class _Shown(threadpage.Shown):
         return shown
 
     def path(self, path: str) -> str:
-        if self.view is None or self._relative(path) is not None or self._is_open(path, self.view):
-            return super().path(path)
-        return HIDDEN_FILE
+        return path if path == HIDDEN_FILE else super().path(path)
 
-    def _is_open(self, path: str, view: AccountView) -> bool:
-        if ".." in re.split(r"[\\/]", path):
-            return False
-        if sessionrepo.repo_path(path, self.own_roots) or _inside(path, self.config_dir):
-            return True
-        folder = os.path.dirname(path)
-        if folder not in self.may_read:
-            self.may_read[folder] = self._may_read_repo_of(folder, view)
-        return self.may_read[folder]
+    def is_right(self, read: shellfiles.Read) -> bool:
+        """Whether the disk says that the file lies where its path does."""
+        return (not read.top or self.files.is_top(*read.top)) and (
+            not read.reached or sessions.leads_to(read.reached, read.path, self.view is not None))
 
-    def _may_read_repo_of(self, folder: str, view: AccountView) -> bool:
-        try:
-            manifest = self.declared.manifest
-        except _UNREADABLE:
-            return False
-        repo, _ = projectnote.repo_of(manifest, folder)
-        if repo is None:
-            return False
-        if repo not in self.may_read_repo:
-            root = Path((manifest.current_host()[1] or {})["projects_root"]).expanduser()
-            self.may_read_repo[repo] = roadmap._may_read(root / repo, root, self.declared.path, view)
-        return self.may_read_repo[repo]
+    def is_told(self, path: str) -> bool:
+        return self.path(path) not in (HIDDEN_NOTE, HIDDEN_FILE)
 
 
 @dataclass(frozen=True)
@@ -119,7 +91,7 @@ def _project(config: EruditionConfig, record: sessions.Record, view: AccountView
     try:
         found = sessionrepo.of(config, record.cwd, view)
         roots = sessionrepo.roots(config, found.repo, record.cwds) if found else ()
-    except _UNREADABLE:
+    except filesight.UNREADABLE:
         return _Project()
     if found is None:
         return _Project()
@@ -142,7 +114,7 @@ def _pattern(path: str) -> re.Pattern[str]:
 def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown: _Shown) -> dict[str, Any]:
     """One turn with its `ROWS_KEPT` largest rows, in the order they came
     in; `count` and `tokens` are of all of them."""
-    rows = _merged([shown.item(_row(_placed(item, place), project)) for item in turn["items"]])
+    rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown)) for item in turn["items"]])
     largest = set(sorted(range(len(rows)), key=lambda n: -rows[n]["tokens"])[:ROWS_KEPT])
     says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
@@ -150,21 +122,36 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
             "more": max(len(rows) - ROWS_KEPT, 0), "items": [row for n, row in enumerate(rows) if n in largest]}
 
 
-def _placed(item: dict[str, Any], place: sessions._Vault) -> dict[str, Any]:
+def _placed(item: dict[str, Any], place: sessions._Vault, shown: _Shown) -> dict[str, Any]:
     """An item as `sessions._placed` has it, with every path beside its
     target placed too."""
     more: dict[str, Any] = {}
     if "named_by" in item:
         more["named_by"] = sessions._placed(item["named_by"], place)
     if "files" in item:
-        more["files"] = [place.relative(path) or path for path in item["files"]]
+        more["files"] = [_file(one, item["shell"], place, shown) for one in item["shell"].opened]
     return {**sessions._placed(item, place), **more}
 
 
-def _row(item: dict[str, Any], project: _Project) -> dict[str, Any]:
+def _file(one: shellfiles.Read, shell: sessions.ShellCall, place: sessions._Vault, shown: _Shown) -> str:
+    """A file that a shell command read. One that it may have read elsewhere
+    is `HIDDEN_FILE` to an account: its name is a guess, and what it guesses
+    at can be a file the account may not know of. The personal account reads
+    the guess, and of a file without a place the name alone, in quotes: it is
+    no path, and the page makes no link of it."""
+    found = shell.placed.get(one.path) if shown.view else one
+    if found and found.path and shown.is_right(found):
+        return place.relative(found.path) or found.path
+    name = re.split(r"[\\/]", one.given)[-1]
+    return HIDDEN_FILE if shown.view else f'"{name}"'
+
+
+def _row(item: dict[str, Any], project: _Project, shown: _Shown) -> dict[str, Any]:
+    """An item as a row, with the label of the input that a file the viewer
+    is told of was."""
     kept = ("name", "kind", "tokens", "target", "target_kind", "files", "named_by")
     paths = [item["target"]] if item.get("target_kind") == "path" else []
-    declared = project.input_of([*paths, *item.get("files", [])])
+    declared = project.input_of(list(filter(shown.is_told, [*paths, *item.get("files", [])])))
     return {**{key: item[key] for key in kept if key in item}, "times": 1,
             **{key: value for key, value in item.get("cause", {}).items() if key != "turn"},
             **({"input": declared} if declared else {})}

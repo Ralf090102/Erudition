@@ -5,6 +5,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 from __future__ import annotations
 
 from ui_check import *  # noqa: F403
+from ui_checks.shell import settled
 from ui_checks.views import peek_of, peeks
 
 
@@ -63,6 +64,7 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
     ):
         now.clear()
         now.update(change)
+        poll(page)
         soon(page, lambda number=number: panel.locator(".numeral").inner_text() == number)
         assert squeeze(panel.locator(".of").inner_text()).startswith(words.split(" COMPACTED")[0]) and squeeze(panel.locator(".of").inner_text()).endswith(words.split(" ")[-1]), panel.locator(".of").inner_text()
         assert page.locator(".thread-panel .bar > .unknown").count() == 1 and page.locator(".thread-panel .bar > .system").count() == 0
@@ -71,6 +73,9 @@ def check_fullness_in_words(site: Callable[..., Site]) -> None:
 
 
 def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> None:
+    """With nothing changed the thread is neither drawn nor asked for; a note
+    it writes is one load, or two when the note is seen before the
+    transcript, and one split."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(KNOWN).wait_for(timeout=12_000)
@@ -79,14 +84,15 @@ def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> No
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
     page.wait_for_timeout(11_000)
-    assert page.evaluate("drawn") == 0 and asked.count("thread") >= 2 and "split" not in asked, (page.evaluate("drawn"), asked)
+    assert page.evaluate("drawn") == 0 and set(asked) <= {"changes", "hello", "look"}, (page.evaluate("drawn"), asked)
     log = talk(s.vault)
     log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Prices.md", "content": "# Prices"}, "Written: 01-Projects/Bakery/Prices.md", 99_000)
     save(s.vault, log)
     page.get_by_text("Wrote Prices").wait_for(timeout=8_000)
     numeral(page, "59%").wait_for()
     page.wait_for_timeout(500)
-    assert asked.count("split") == 1 and page.locator(KNOWN).count() == 1
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    assert asked.count("split") == 1 and asked.count("thread") <= 2 and page.locator(KNOWN).count() == 1, asked
 
 
 def check_the_story(site: Callable[..., Site]) -> None:
@@ -106,6 +112,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
             for i in range(70)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True, "commands": [], "commands_more": 0}))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     assert page.locator("#story .story > li").count() == 30 and page.locator("#story h3").first.inner_text() == "Yesterday"
     page.get_by_role("button", name="Show more").click()
@@ -173,6 +180,7 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
         ("2026-03-01T05:00:00Z", "make oldest"))]
     story = {"events": events, "more": False, "commands": ran, "commands_more": 50}
     answers(page, "/api/thread", lambda said: said.update(story=story))
+    poll(page)
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     rows, codes = page.locator("#story .story > li"), page.locator("#story code")
     shown = inner_texts(rows)
@@ -188,9 +196,225 @@ def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
     assert page.get_by_text("earlier commands").count() == 0 and rows.count() == 70
     page.get_by_role("button", name="Show commands").click()
     story.update(events=[], commands=ran[:1], commands_more=0)
+    poll(page)
     soon(page, lambda: inner_texts(codes) == ["make newest"] and rows.count() == 1)
     page.get_by_role("button", name="Hide commands").click()
     assert rows.count() == 0 and page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
+
+
+def every_look(page: Page, name: str, shots: Path) -> None:
+    """The Story by day and by night, at every width."""
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
+            fits(page, f"{name} at {width}")
+            page.locator("#story").screenshot(path=shots / f"{name}-{scheme}-{width}.png")
+    page.emulate_media(color_scheme="light")
+
+
+def check_the_story_names_the_files_a_command_read(site: Callable[..., Site], shots: Path) -> None:
+    """A note of the vault keeps its link. A file outside it has its folder
+    beside it and no link. One that was only searched says so, and a run
+    counts both kinds (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    before = [squeeze(text) for text in inner_texts(page.locator("#story .story > li"))]
+    long = "specs/v2/tickets/a-ticket-with-a-rather-long-name/" + "words-without-a-space-" * 3 + ".md"
+    log, repo = talk(s.vault), s.vault.parent / "code/Shop-Site"
+    for commands, line in ((["cat README.md"], "One"), (["grep -n oven specs/v2/plan.md"], "Two"), ([f"head -5 '{s.vault / OVEN}'"], "Three"),
+                           (["cat specs/v2/plan.md", "cat specs/v2/plan.md", "grep x specs/v2/plan.md", "rg x specs/v2/notes.md",
+                             f"cat '{s.vault / OVEN}'", f"cat '{long}'"], "Four"),
+                           ([f"grep x '{s.vault / OVEN}'", f"grep x '{s.vault / BAKERY}'"], "Five"),
+                           ([f"cat '{s.vault / OVEN}'", f"cat '{s.vault / BAKERY}'", f"grep x '{s.vault / BEDS}'"], "Six")):
+        for command in commands:
+            log.tool("Bash", {"command": command}, "text", 89_000)
+        log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": line, "outcome": ""}, "Logged to x", 89_000)
+    log.tool("Grep", {"pattern": "x", "path": str(repo / "docs/prices.md")}, "3", 89_100)
+    save(s.vault, log)
+    page.locator("#story li", has_text="prices.md").wait_for(timeout=8_000)
+    rows = page.locator("#story .story > li")
+    told = [squeeze(text) for text in inner_texts(rows)]
+    assert told[-len(before):] == before, "the rows of before say something else"
+    new = [row.split(" ", 1)[1] for row in told[:-len(before)] if "Logged" not in row]
+    assert new == ["Searched prices.md \u00b7 docs", "Read 2 notes, searched 1", "Searched 2 notes", "Read 3 files, searched 1", "Read Oven",
+                   "Searched plan.md \u00b7 specs/v2", "Read README.md \u00b7 Shop-Site"], new
+    for file, folder in (("README.md", "Shop-Site"), ("prices.md", "docs")):
+        row = page.locator("#story .story > li", has_text=file)
+        assert row.get_by_role("link").count() == 0, f"{file} has a link"
+        assert style(row.get_by_text(folder), "color") == style(row.locator(".at"), "color") != style(row.locator("p"), "color")
+    page.locator("summary", has_text="Read 3 files, searched 1").click()
+    run = page.locator("#story details[open]")
+    assert [squeeze(text) for text in inner_texts(run.locator("li"))] == [
+        long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name", "Oven",
+        "notes.md \u00b7 specs/v2 \u00b7 searched", "plan.md \u00b7 specs/v2"], inner_texts(run.locator("li"))
+    assert inner_texts(run.get_by_role("link")) == ["Oven"]
+    every_look(page, "reads", shots)
+    peeks(page, run.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
+
+
+LEFT_TO_RIGHT = """line => {
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), range = document.createRange(), lefts = [];
+  while (walk.nextNode()) { range.selectNodeContents(walk.currentNode); lefts.push(range.getBoundingClientRect().left); }
+  return lefts.every((left, at) => !at || left > lefts[at - 1]);
+}"""
+
+
+def check_a_name_turns_nothing_around_it(site: Callable[..., Site], shots: Path) -> None:
+    """A name written from right to left, or with a mark that turns what
+    follows it, stands for itself in a row of the Story: its folder and the
+    words after it stay behind it, in their own direction (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator(".change").wait_for()
+    turned, hebrew = "\u202e", "\u05d2\u05df"
+    names = [("read", f"/x/{turned}plan.md", {"folder": "specs/v2"}), ("logged", "", {"project": "Bakery", "what": f"{turned}One", "outcome": "Live"}),
+             ("read", f"/x/{hebrew}.md", {"folder": f"{turned}{hebrew}/2026"}), ("read", f"/x/{turned}b.md", {"folder": f"{turned}specs", "searched": True}),
+             ("read", f"{turned}Oven.md", {"searched": True}), ("read", "Beds.md", {}),
+             ("setting", "", {"item_kind": "skill", "item": f"{turned}tidy", "state": "name-only"})]
+    events = [{"kind": kind, "at": f"2026-03-09T10:{59 - n}:00Z", "path": path, **more} for n, (kind, path, more) in enumerate(names)]
+    ran = [{"kind": "command", "at": "2026-03-09T10:20:00Z", "said": f"./{turned}open.sh", "failed": True}]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": events, "more": False, "commands": ran, "commands_more": 0, "routine": 0}))
+    page.locator("#story li", has_text="plan.md").wait_for(timeout=8_000)
+    page.get_by_role("button", name="Show commands").click()
+    page.locator("#story summary").click()
+    page.locator("#story").screenshot(path=shots / "names-that-turn.png")
+    lines = page.locator("#story .story p, #story details li")
+    assert lines.count() == 9, inner_texts(lines)
+    turned_around = lines.evaluate_all(f"lines => lines.filter(line => !({LEFT_TO_RIGHT})(line)).map(line => line.innerText)")
+    assert turned_around == [], turned_around
+
+
+def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
+    """A button at the end of the open list says how many there are and
+    brings them, muted, to their places by time. It says so while it asks and
+    when it can't. A closed list never asks; both choices outlive a reload
+    (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    asked, held = [], []
+    page.on("request", lambda request: asked.append(1) if request.url.endswith("/api/routine") else None)
+    page.route("**/api/routine", held.append)
+    log = talk(s.vault)
+    for command, failed in (("ls -la", False), ("make build", False), ("grep x menu.py", True), ("cat menu.py | head", False), ("./open.sh", True)):
+        log.tool("Bash", {"command": command}, "Exit code 1" if failed else "ok", 89_000, error=failed)
+    save(s.vault, log)
+    rows = page.locator("#story .story > li")
+    toggle = page.locator("#story .section-head").get_by_role("button", name=re.compile("commands"))
+    routine, last = page.locator("#story").get_by_role("button", name=re.compile("routine command")), page.locator("#story > *").last
+    aloud = page.locator("#story .routine [role=status]")
+
+    def told() -> list[str]:
+        return [squeeze(text).split(" ", 1)[1] for text in inner_texts(rows)]
+
+    toggle.wait_for(timeout=8_000)
+    closed = told()
+    assert routine.count() == 0 and "routine" not in page.locator("#story").inner_text()
+    toggle.click()
+    assert told() == ["./open.sh failed", "make build", *closed]
+    assert inner_texts(routine) == ["3 routine commands"] and "3 routine commands" in last.inner_text() and not asked
+    assert routine.get_attribute("aria-expanded") == "false" and inner_texts(aloud) == [""], "nothing to announce yet, and no place to do it"
+
+    routine.focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert routine.get_attribute("aria-expanded") == "true"
+    assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["Hide routine commands"]
+    page.locator("#story").screenshot(path=shots / "routine-loading.png")
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The routine commands couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    assert "Something went wrong" in aloud.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
+    every_look(page, "routine-failed", shots)
+    page.unroute("**/api/routine")
+    page.locator("#story").get_by_role("button", name="Try again").click()
+    whole = ["./open.sh failed", "cat menu.py | head", "grep x menu.py", "make build", "ls -la", *closed]
+    soon(page, lambda: told() == whole)
+    times = inner_texts(rows.locator("> .at"))
+    assert times == sorted(times, reverse=True), times
+    assert page.get_by_text("couldn't be loaded").count() == 0 and inner_texts(routine) == ["Hide routine commands"]
+    muted, plain = style(rows.first.locator(".at"), "color"), style(rows.first.locator("code"), "color")
+    assert [style(rows.nth(n).locator("code"), "color") for n in range(5)] == [plain, muted, muted, plain, muted] and muted != plain
+    every_look(page, "routine", shots)
+
+    page.route("**/api/routine", held.append)
+    log.tool("Bash", {"command": "wc -l menu.py"}, "ok", 89_100)
+    save(s.vault, log)
+    soon(page, lambda: held)
+    page.get_by_role("button", name="Show all 2 changes").click()
+    page.get_by_role("button", name="Show less").click()
+    assert told() == whole and inner_texts(aloud) == [""], "the page says what it does by itself"
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The routine commands couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    page.locator("#story").get_by_role("button", name="Try again").click()
+    soon(page, lambda: inner_texts(aloud) == ["Loading"])
+    assert told() == whole and routine.get_attribute("aria-expanded") == "true", "the older list left while a newer one is asked for"
+    page.locator("#story").screenshot(path=shots / "routine-loading-again.png")
+    held.pop().continue_()
+    page.unroute("**/api/routine")
+    soon(page, lambda: told() == ["wc -l menu.py", *whole] and inner_texts(aloud) == [""])
+    page.reload()
+    page.locator(".change").wait_for()
+    soon(page, lambda: told() == ["wc -l menu.py", *whole])
+    routine.focus()
+    page.keyboard.press("Enter")
+    assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["4 routine commands"]
+    assert page.evaluate("document.activeElement.textContent") == "4 routine commands"
+    routine.click()
+    page.get_by_role("button", name="Hide commands").click()
+    asked.clear()
+    assert told() == closed and routine.count() == 0
+    log.tool("Bash", {"command": "pwd"}, "ok", 89_200)
+    save(s.vault, log)
+    page.reload()
+    page.locator(".change").wait_for()
+    assert told() == closed and toggle.text_content() == "Show commands" and not asked
+    toggle.click()
+    soon(page, lambda: told() == ["pwd", "wc -l menu.py", *whole])
+
+
+def check_a_story_of_only_routine_commands_or_only_reads(site: Callable[..., Site], shots: Path) -> None:
+    """Routine commands alone give the way to them, with or without an event.
+    Those cut off are counted, and one older than the oldest event shown
+    waits with it. A thread of reads has no such button (v21/04)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    events = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
+              for i in range(40)]
+    ran = [{"kind": "command", "at": at, "said": said, "failed": False, "routine": True} for at, said in (
+        ("2026-03-09T10:45:30Z", "ls near"), ("2026-03-01T05:00:00Z", "ls old"))]
+    story = {"events": events, "more": False, "commands": [], "commands_more": 0, "routine": 1}
+    answers(page, "/api/thread", lambda said: said.update(story={**story}))
+    answers(page, "/api/routine", lambda said: said.update(commands=ran, more=300))
+    poll(page)
+    page.get_by_text("Line 29").wait_for(timeout=8_000)
+    rows, codes = page.locator("#story .story > li"), page.locator("#story code")
+    page.get_by_role("button", name="Show commands").click()
+    assert rows.count() == 30 and page.get_by_role("button", name="1 routine command", exact=True).count() == 1
+    page.get_by_role("button", name="1 routine command").click()
+    soon(page, lambda: inner_texts(codes) == ["ls near"])
+    assert page.get_by_text("earlier routine commands").count() == 0
+    page.get_by_role("button", name="Show more").click()
+    assert inner_texts(codes) == ["ls near", "ls old"] and page.get_by_text("300 earlier routine commands").count() == 1
+    story.update(events=[], routine=302)
+    poll(page)
+    soon(page, lambda: rows.count() == 2)
+    page.get_by_role("button", name="Hide routine commands").click()
+    assert page.get_by_role("button", name="302 routine commands").count() == 1 and rows.count() == 0
+    assert page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
+    every_look(page, "only-routine", shots)
+    story.update(events=[{"kind": "read", "at": "2026-03-09T10:45:30Z", "path": "/x/specs/plan.md", "folder": "specs"}], routine=0)
+    poll(page)
+    page.locator("#story li", has_text="Read plan.md").wait_for(timeout=8_000)
+    assert page.locator("#story").get_by_role("button").count() == 0 and squeeze(page.locator("#story").inner_text()).endswith("Read plan.md \u00b7 specs")
+    every_look(page, "only-reads", shots)
 
 
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
@@ -204,7 +428,9 @@ def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=8_000)
+    go(page, "#/log")
+    go(page, "#/thread")
+    page.get_by_text("The story couldn't be read. disk full").wait_for()
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -316,6 +542,43 @@ def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> Non
     page.get_by_role("button", name="Save").click()
     page.get_by_text("Reworded.").wait_for()
     assert "- [ ] Zero\n- [x] First, in my words ✅ 2026-03-10\n- [ ] Second" in note_of(s)
+
+
+def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(site: Callable[..., Site]) -> None:
+    """Nothing was typed, so there is nothing to copy: the note's own line
+    isn't shown once the note is gone, or no longer the viewer's to read."""
+    s, page = working(site)
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, (s.vault / BAKERY).unlink)
+    objective(page, "Second").wait_for(state="hidden")
+    assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
+
+
+def check_a_reword_that_was_only_opened_goes_with_its_line(site: Callable[..., Site]) -> None:
+    """The note stands, the line is gone: nothing was typed, so nothing is
+    offered as lost. What was typed is, and so is the answer to a "Save"."""
+    s, page = working(site)
+    changed = page.get_by_text("This changed meanwhile.")
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", ""))
+    objective(page, "First").wait_for(state="hidden")
+    assert changed.count() == 0 and page.locator(".edit").count() == 0
+    reword(page, "Second", "Second, in my words")
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] Second\n", ""))
+    changed.wait_for()
+    assert page.get_by_label("Objective", exact=True).input_value() == "Second, in my words"
+    page.get_by_role("button", name="Close").click()
+    page.get_by_role("button", name="Change: Third").click()
+    page.get_by_role("button", name="Reword").click()
+    write_objectives(s.vault, "- [ ] Third\n", "- [ ] Fourth\n")
+    page.keyboard.press("Enter")
+    changed.wait_for()
+    assert "- [ ] Fourth\n" in note_of(s) and "Third" not in note_of(s)
 
 
 def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
@@ -480,6 +743,7 @@ def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
 
     many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
     answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False, "commands": [], "commands_more": 0}))
+    poll(page)
     more = page.get_by_role("button", name="Show more")
     page.get_by_text("N29").wait_for(timeout=8_000)
     more.press("Enter")
@@ -529,11 +793,13 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     groups = {"conversation": 300_000, "tools": 20_000, "servers": 30_000, "memory": 9_000, "system": 11_000}
     now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "groups": groups}
     answers(page, "/api/thread", lambda said: said["context"].update(now))
+    poll(page)
     soon(page, lambda: page.locator(".thread-panel .numeral").inner_text() == "100%")
     shares = [int(text.rstrip("%")) for text in inner_texts(page.locator(".thread-panel .legend-row .share"))]
     free = page.locator("#fills .free .line")
     assert sum(shares) in (99, 100, 101) and free.get_attribute("data-tokens") == "0" and "0%" in free.inner_text(), shares
     now.update(limit=None, share=None, tokens=370_000)
+    poll(page)
     soon(page, lambda: page.locator("#fills .free").count() == 0)
     assert page.locator(".thread-panel .bar > .free").count() == 0
 
@@ -923,7 +1189,76 @@ def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Ca
     assert checked(switch(page, "calendar"))
     assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
     page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
-    assert focused(page) == "turn off unused", focused(page)
+    assert focused(page) == "turn off unused calendar", focused(page)
+
+
+def check_a_refusal_moves_no_focus_in_another_thread(site: Callable[..., Site]) -> None:
+    """The person has opened a thread with the same unused servers when the
+    refusal comes: its button, which acts, doesn't get the focus."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+
+    def as_garden(route: Route) -> None:
+        got = route.fetch(post_data=json.dumps({"thread": GARDEN}))
+        said = json.loads(got.text().replace(GARDEN, SHOP))
+        calendar(said)
+        route.fulfill(response=got, json=said)
+
+    page.route("**/api/thread", as_garden)
+    page.route("**/api/context-settings?*", lambda route: route.continue_(url=route.request.url.replace(SHOP, GARDEN)))
+    go(page, f"#/thread/{SHOP}")
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for(timeout=8_000)
+    before = focused(page)
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert focused(page) == before and not before.startswith("turn off unused"), (before, focused(page))
+
+
+def check_a_refusal_moves_no_focus_in_another_view(site: Callable[..., Site]) -> None:
+    """Home was opened meanwhile. The thread is still the tab's, but its
+    button isn't on the page."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+    go(page, "#/")
+    page.evaluate("document.activeElement.blur()")
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement === document.body"), focused(page)
+
+
+def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable[..., Site]) -> None:
+    """News puts another server in the place of one that is unused: the
+    button's words are the same, the focus doesn't go to it, and its press
+    turns off the two that are shown."""
+    names = ["calendar"]
+
+    def renamed(said: dict) -> None:
+        text = json.dumps(said).replace("calendar", names[-1])
+        said.clear()
+        said.update(json.loads(text))
+
+    s, page = opened_setup(site, before=lambda s: answers(s.context, "/api/thread", lambda said: (calendar(said), renamed(said))))
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.focus()
+    names.append("diary")
+    log_line(s, "Greased the tins")
+    switch(page, "diary").wait_for(timeout=2 * WITHIN)
+    assert switch(page, "calendar").count() == 0 and not focused(page).startswith("turn off unused"), focused(page)
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.post_data_json["key"]) if request.url.endswith("/api/context-setting") else None)
+    button.click()
+    toast(page, "2 servers off for this account")
+    assert sorted(asked) == ["diary", "weather"], asked
 
 
 def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:
@@ -1052,6 +1387,7 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     form.get_by_role("button", name="Compact", exact=True).click()
     form.get_by_text("Compaction asked").wait_for()
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
     page.set_viewport_size({"width": 400, "height": 900})
@@ -1104,6 +1440,7 @@ def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callabl
     no_findings(page)
     page.screenshot(path=shots / "compact-unsure-400.png")
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    poll(page)
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
     assert button.get_attribute("aria-disabled") is None
     s.close()
@@ -1187,10 +1524,9 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
         context = said["context"]
         context.update(compactions=context["compactions"] + 1, tokens=context["tokens"] + next(turns))
     answers(page, "/api/thread", compacted_and_working)
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
-    with page.expect_response("**/api/thread", timeout=12_000):
-        pass
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            poll(page)
     page.wait_for_timeout(200)
     assert form.evaluate("el => el.dataset.held") == "yes", "the form was drawn again: its count isn't the old one"
     box.press("Enter")
@@ -1198,7 +1534,7 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
     page.keyboard.press("Tab")
     for _ in range(2):
         with page.expect_response("**/api/thread", timeout=12_000):
-            pass
+            poll(page)
     page.wait_for_timeout(300)
     assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()
 
@@ -1264,6 +1600,7 @@ def check_a_peek_gives_the_focus_back_to_its_own_event(site: Callable[..., Site]
     assert page.evaluate("document.activeElement.closest('details') === document.querySelector('#story details')"), "its twin in the older run has it"
     page.locator("#story li", has_text="Changed Oven").get_by_role("link").click()
     answers(page, "/api/thread", lambda said: said["story"].update(events=[one for one in said["story"]["events"] if one["kind"] == "started"]))
+    poll(page)
     page.locator("#story li", has_text="Changed Oven").wait_for(state="detached", timeout=10_000)
     page.keyboard.press("Escape")
     assert focused(page) == "title", focused(page)
@@ -1411,6 +1748,29 @@ def check_a_note_in_how_it_got_here_opens_a_peek(site: Callable[..., Site]) -> N
     assert page.locator(".how a", has_text="plan.md").count() == 0, "a repo file is a link"
 
 
+def check_a_file_nobody_can_place_is_only_a_name(site: Callable[..., Site], shots: Path) -> None:
+    """What a command read under another person's home, and a Read of a
+    drive that isn't named: the Story and "How it got here" say the name,
+    with no folder and no link, though the vault has a note `Oven.md`
+    (v21/04)."""
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log = led(vault)
+        log.tool("Bash", {"command": f"cat '~me/{OVEN}'"}, "x" * 8_000, 57_000)
+        log.tool("Read", {"file_path": "\\Users\\lost.md"}, "x" * 8_000, 61_000)
+        save(vault, log)
+
+    _, page = how_open(site, world=world)
+    assert told_rows(page)[-3:-1] == [
+        ('cat \u00b7 "Oven.md"', "the model \u00b7 \u2248 likely from hook: SessionStart"), ("Read \u00b7 \\Users\\lost.md", "the model")], told_rows(page)
+    assert page.locator(".how .turn").first.get_by_role("link").count() == 1, "only the note that was edited has a link"
+    page.locator("#story summary").first.click()
+    rows = page.locator("#story details[open] li")
+    assert [squeeze(text) for text in inner_texts(rows)][:2] == ["lost.md", "Oven.md"], inner_texts(rows)
+    assert rows.get_by_role("link").count() == 0
+    page.locator("#story").screenshot(path=shots / "files-without-a-place.png")
+
+
 def check_swapping_what_fills_it_keeps_the_page_where_it_is(site: Callable[..., Site]) -> None:
     """There and back by keyboard: the panel is the same, the page doesn't
     scroll and the button keeps the focus. The choice outlives a reload."""
@@ -1470,9 +1830,6 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     save(s.vault, log)
     page.wait_for_timeout(6_500)
     assert len(asked) == count, "asked after it was swapped out"
-    with page.expect_response(lambda answer: answer.url.endswith("/api/thread")):
-        pass
-    page.wait_for_timeout(3_000)
     log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 72_000)
     save(s.vault, log)
     page.get_by_role("button", name=HOW).click()
@@ -1488,6 +1845,7 @@ def check_how_it_got_here_is_asked_again_when_the_agent_starts(site: Callable[..
     log.prompt("Now the invoices")
     save(s.vault, log)
     answers(page, "/api/thread", lambda said: said.update(thread_state="working"))
+    poll(page)
     page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=12_000)
 
 
@@ -1513,6 +1871,7 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     page.locator(".how .turn").first.wait_for()
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
     answers(page, "/api/thread", lambda said: said["context"].update(messages=None))
+    poll(page)
     page.locator(".how").wait_for(state="detached", timeout=8_000)
     assert page.locator("#fills h2").inner_text().upper() == WHAT.upper() and page.get_by_role("button", name=HOW).count() == 0
 
@@ -1571,7 +1930,7 @@ def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site])
     soon(page, lambda: len(held) == 1)
     answers(page, "/api/thread", lambda said: said["context"].update(tokens=said["context"]["tokens"] + 1_000))
     with page.expect_response(lambda answer: answer.url.endswith("/api/thread"), timeout=12_000):
-        pass
+        poll(page)
     page.wait_for_timeout(300)
     go(page, "#/memories")
     held[0].fulfill(json={"tree": late})
@@ -1670,3 +2029,165 @@ def check_how_it_got_here_at_every_width(site: Callable[..., Site], shots: Path)
             assert [use for use in red_uses(page) if ".how" in use["at"]] == [], (scheme, width)
         shots_at(page, shots, f"how-it-got-here-{scheme}")
         s.close()
+
+
+def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Site]) -> None:
+    """Only the page asks for the split here: once for a compaction, and once
+    for the turn after it, which is also when it asks how it got here."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.wait_for_timeout(WITHIN + 500)
+    asked = requests_of(page)
+    count = lambda route: [path for _, path in asked].count(route)  # noqa: E731
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
+    save(s.vault, log)
+    numeral(page, "12%").wait_for(timeout=WITHIN)
+    page.locator(KNOWN).wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == 1 and count("/api/load-tree") == 0, asked
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked.clear()
+    log.prompt("Now the invoices")
+    log.tool("mcp__my-notes__read_note", {"path": BEDS}, "x" * 4_000, 24_000)
+    save(s.vault, log)
+    page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=WITHIN)
+    page.wait_for_timeout(3_000)
+    assert count("/api/split") == count("/api/load-tree") == 1, asked
+
+
+
+def writes_on(s: Site, log: page_world.Transcript, tokens: int) -> None:
+    """The agent of the thread reads one more note, which leaves it at `tokens`."""
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, tokens)
+    save(s.vault, log)
+
+
+def check_a_button_held_with_the_space_bar_is_pressed(site: Callable[..., Site]) -> None:
+    """As one held with the pointer: news waits until the bar is let go. A
+    bar let go in another program holds nothing back for good."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    settled(page)
+    button = page.get_by_role("button", name=HOW)
+    button.focus()
+    page.keyboard.down("Space")
+    before = page.locator(".thread-panel .numeral").inner_text()
+    writes_on(s, log, 120_000)
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.locator(".thread-panel .numeral").inner_text() == before, "it moved under the press"
+    page.keyboard.up("Space")
+    page.get_by_role("button", name="What fills it").wait_for(timeout=1_000)
+    numeral(page, "72%").wait_for(timeout=WITHIN)
+
+    page.keyboard.down("Space")
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    writes_on(s, log, 130_000)
+    numeral(page, "78%").wait_for(timeout=2 * WITHIN)
+
+
+def check_a_mark_of_the_ridge_keeps_the_focus_and_its_tip(site: Callable[..., Site]) -> None:
+    """While the thread writes on, on its own page and on Home: by its place
+    in time, so the tip moves with it. One closed with Escape stays closed,
+    and one that is gone gives the focus to the mark before it."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    tokens = iter(range(100_000, 160_000, 5_000))
+    for at in ("#/thread", "#/"):
+        go(page, at)
+        settled(page)
+        marks, tip = page.locator("#app .ridge .at"), page.locator("#app .ridge .tip")
+        for dot in (marks.first, marks.last):
+            dot.focus()
+            had, words = focused(page), tip.inner_text()
+            assert words
+            for _ in range(2):
+                size = next(tokens)
+                writes_on(s, log, size)
+                soon(page, lambda size=size: f"{round(size / 1000)}k" in (page.locator("#app .ridge svg").get_attribute("aria-label") or ""))
+            assert focused(page) == had and tip.is_visible(), (at, had, focused(page))
+            now = f"\u00b7 {round(size / 1000)}k"
+            assert now in tip.inner_text() if had == "mark now" else tip.inner_text() == words, (words, tip.inner_text())
+            spot, point = tip.evaluate("tip => [tip.style.left, tip.style.top]"), page.evaluate("[document.activeElement.style.left, document.activeElement.style.top]")
+            assert spot == point, "the tip stands beside another mark"
+        page.keyboard.press("Escape")
+        writes_on(s, log, next(tokens))
+        page.wait_for_timeout(WITHIN)
+        assert focused(page) == "mark now" and not tip.is_visible(), "a tip that was closed came back"
+
+
+def check_what_is_typed_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:
+    """An objective, a draft and a word about compacting, typed on a thread's
+    page and left. The thread isn't known here any more, or is but has no
+    project and nothing to compact: each text can be copied. The server's
+    answers stand in for a thread that goes."""
+    s = site(shop, page_world)
+    page, gone, bare = s.beside(SHOP), "This is gone. Your text is still here to copy.", {"on": False, "lost": False}
+    settled(page)
+
+    def tags(route: Route) -> None:
+        got = route.fetch()
+        said = got.json()["tags"]
+        route.fulfill(response=got, json={"tags": {topic: "" if bare["lost"] and topic.startswith("thread:") else tag for topic, tag in said.items()}})
+
+    def without(route: Route) -> None:
+        got = route.fetch()
+        doc = got.json()
+        route.fulfill(response=got, json={**doc, "project": None, "context": {**doc["context"], "compact": False}, "drafts": []} if bare["on"] else doc)
+
+    page.route("**/api/changes", tags)
+    page.route("**/api/thread", without)
+    page.get_by_label("What the compaction should keep, if anything").fill("keep the prices")
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    page.locator("#needs .item").first.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("half an outcome")
+    page.locator("#fills .twisty").first.focus()
+    typed = ("keep the prices", "Half a thought", "half an outcome")
+    shown = lambda: [text for text in typed if page.evaluate(  # noqa: E731
+        "text => [...document.querySelectorAll('#app input, #app textarea')].filter(el => el.value === text && el.offsetParent).length === 1", text)]
+    assert shown() == list(typed), shown()
+    for way in ("on", "lost"):
+        bare[way] = True
+        writes_on(s, talk(s.vault), 90_000 + len(way))
+        page.locator("#project").wait_for(state="detached", timeout=2 * WITHIN) if way == "on" else page.get_by_text("It isn't known here any more").wait_for(timeout=2 * WITHIN)
+        assert shown() == list(typed), (way, shown())
+        assert page.get_by_text(gone).count() >= 2, way
+        no_findings(page)
+    bare.update(on=False, lost=False)
+    page.locator("#project").wait_for(timeout=3 * WITHIN)
+    assert shown() == list(typed) and page.get_by_text(gone).count() == 0, shown()
+
+
+def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> None:
+    """A press leaves what is selected elsewhere selected. Here nothing is
+    drawn before the answer is there: it shows all the same, over the
+    selection. One made after the press is kept until it is let go."""
+    s, page = opened_setup(site)
+    weather, pick = switch(page, "weather"), "getSelection().selectAllChildren(document.querySelector('h1'))"
+    held: list[Route] = []
+    for later in (False, True):
+        settled(page)
+        weather.click()
+        undo = toast(page, "Off for this account").get_by_role("button", name="Undo")
+        soon(page, lambda: not checked(weather))
+        page.wait_for_timeout(500)
+        page.route("**/api/context-setting/undo", held.append, times=1)
+        if not later:
+            page.evaluate(pick)
+            page.wait_for_timeout(100)
+        undo.click()
+        soon(page, lambda: len(held) == 1)
+        if later:
+            page.wait_for_timeout(100)
+            page.evaluate(pick)
+        held.pop().continue_()
+        if later:
+            page.wait_for_timeout(1_500)
+            assert not checked(weather) and page.evaluate("String(getSelection())"), "it was drawn over what was selected since"
+            page.evaluate("getSelection().removeAllRanges()")
+        soon(page, lambda: checked(weather))

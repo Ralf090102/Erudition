@@ -92,7 +92,8 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(0)
     # platform: piped output defaults to the ANSI code page on Windows (cp1252), which can't encode the ✅/↷/⚠️
     # platform: these commands print; Claude Code reads hooks through a pipe, so a warning would crash the hook.
-    for stream in (sys.stdout, sys.stderr):
+    # platform: what it sends a hook is UTF-8, and one byte without a letter in cp1252 makes the whole input unreadable.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     if command in ("--help", "-h"):

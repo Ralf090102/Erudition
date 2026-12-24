@@ -4,7 +4,7 @@
    change is older than the change, so `feed` refuses it (`mark` says when it
    began). */
 
-import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, edits, isChanged, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, limited, field, editForm, fold, GONE} from "./dom.js";
 import {plain, unique} from "./format.js";
 import {call} from "./server.js";
@@ -37,6 +37,8 @@ function items(path) {
 }
 const idOf = (path, line) => `${path} ${line}`;
 const isTwice = (line, all) => all.filter(item => item.line === line).length > 1;
+/* Nothing was typed in it and nothing sent: it holds the note's own words. */
+const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
 /* The item a reword belongs to: the one with its line, else the only one
@@ -123,7 +125,7 @@ export function block(path, openOnly = false) {
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
     if (item && !editing.has(item.id)) editing.set(item.id, edit);
-    else loose.push(edit);
+    else if (!isOnlyOpened(edit)) loose.push(edit);
   }
   const isEdited = item => editing.has(item.id), show = item => itemRow(path, item, list, editing.get(item.id));
   const shown = openOnly ? all.filter(item => !item.done || O.justTicked.has(`${path}\n${item.text}`) || isEdited(item)) : all;
@@ -145,8 +147,9 @@ export function block(path, openOnly = false) {
     O.told?.path === path && !shown.some(item => item.id === O.told.id) ? told() : null);
 }
 const told = () => h("p", {class: "bad small", role: "status"}, O.told.text);
-/* What was typed for a note that is gone. */
-export const unsaved = path => [...edits.values()].filter(edit => edit.path === path)
+/* What was typed for a note that is gone. An edit that was only opened holds
+   the note's own words, and nobody's else. */
+export const unsaved = path => [...edits.values()].filter(edit => edit.path === path && isChanged(edit))
   .map(edit => h("section", {class: "card"}, editForm(edit, {back: "title", told: GONE}, field(edit, "text", "Objective"))));
 
 function itemRow(path, item, list, edit) {
