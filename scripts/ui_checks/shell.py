@@ -666,7 +666,8 @@ def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
     s.page.reload()
     s.page.wait_for_selector("#needs .item")
     given: list[str] = []
-    s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
+    s.context.on("response", lambda answer: given.append(answer.url)
+                 if "/api/" in answer.url and answer.status == 200 and answer.frame.page != s.page else None)
     second = s.open()
     second.wait_for_timeout(500)
     assert squeeze(second.locator("body").inner_text()) == LOGGED_OUT
