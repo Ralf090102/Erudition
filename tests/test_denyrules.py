@@ -1427,6 +1427,49 @@ def test_a_link_to_a_home_folder_that_is_a_repo_closes_none_of_it(world):
     assert _rules(world.code / "Zzz")[0] in deny and _rules(world.home)[0] not in deny
 
 
+@pytest.mark.parametrize("spelled", ["as git writes it", "by another name of its folder"])
+@pytest.mark.parametrize("lies", ["in the projects folder", "where a link there leads"])
+@pytest.mark.parametrize("named_by", ["a zone", "the projects map"])
+def test_a_checkout_is_closed_like_its_repo_which_only_its_name_makes_personal(world, named_by, lies, spelled):
+    """Nobody claims its origin. Git writes into the checkout where the repo
+    lies, or what a drive letter, a short name or a link makes of that."""
+    zone = '\n[zones."shared/side"]\nnotes = ["01-Projects/Side"]\nrepos = ["ThirdParty"]\n'
+    (world.vault / "01-Projects/Side").mkdir()
+    (world.vault / "01-Projects/Side/Side.md").write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST + (zone if named_by == "a zone" else SIDE))
+    world.approve()
+    repo = real = world.code / "ThirdParty"
+    if lies == "where a link there leads":
+        real = _moved(repo, world.home / "store/lib")
+    checkout = _t3_worktree(world, repo, "one")
+    if spelled == "by another name of its folder":
+        _link(world.home / "alias", real.parent)
+        written = (checkout / ".git").read_text(encoding="utf-8")
+        renamed = written.replace(os.path.realpath(real.parent).replace("\\", "/"), (world.home / "alias").as_posix())
+        assert renamed != written
+        (checkout / ".git").write_text(renamed, encoding="utf-8")
+    _refresh(world)
+    assert _closed(world, repo, real, checkout) == [True] * 3
+    if named_by == "a zone":
+        world.write_manifest(with_grant("shared/side", '"read", "write"', extra=zone))
+        world.approve()
+        _refresh(world)
+        assert _closed(world, repo, real, checkout) == [False] * 3
+
+
+def test_a_link_under_a_granted_name_opens_no_checkout_of_a_personal_repo(world):
+    """The other link to it says whose it is."""
+    _moved(world.code / "ThirdParty", world.home / "store/lib")
+    checkout = _t3_worktree(world, world.code / "ThirdParty", "one")
+    named = '\n[zones."shared/side"]\nnotes = ["01-Projects/Side"]\nrepos = ["ThirdParty"]\n'
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra=named + '\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Aaa"]\n'))
+    world.approve()
+    _link(world.code / "Aaa", world.home / "store/lib")
+    _refresh(world)
+    assert _closed(world, checkout) == [True]
+
+
 def test_a_link_that_any_account_can_make_drops_no_rule(world):
     """Under a name that a zone claims and nobody has cloned here, it leads
     to a personal repo that is a link itself."""

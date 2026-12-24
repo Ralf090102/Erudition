@@ -541,11 +541,16 @@ class _Worktrees:
         return self._known[repo]
 
     def _zone(self, checkout: Path, repo: Path) -> str | None:
-        """Like the top folder under `projects_root` that holds the repo; else
-        by origin alone, since a folder's name is a claim only in there."""
-        if top := self._top(checkout):
+        """Like the top folder under `projects_root` that holds the repo, by
+        whatever path git has for it; else by origin alone, since a folder's
+        name is a claim only in there. For an origin that nobody claims that
+        is the name of a link to the repo, the one that denies most."""
+        if top := self._top(checkout) or self._top(repo):
             return self.zone(*top)
-        return access.repo_zone(self.table, repo / ".git", origin_of(repo), repo)
+        if zone := access.repo_zone(self.table, repo / ".git", origin_of(repo), repo):
+            return zone
+        named = [self.zone(*link) for link, real in self._links.items() if access.same_folder(real, repo)]
+        return max(named, key=lambda zone: len(_denied_tools(self.table, self.account_id, zone)), default=None)
 
     def _top(self, checkout: Path) -> tuple[Path, str | None] | None:
         """The repo in `projects_root` that holds the checkout, which one
