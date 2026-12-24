@@ -1262,6 +1262,43 @@ def test_the_version_before_is_kept_however_old_it_is(machine, capsys):
     assert (machine.names(), machine.told()["previous"]) == (["0.10.5", OLD, NEW, "0.9.0"], "0.9.0")
 
 
+OLDEST = "0.9.5"
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("why", ["the pin", "the pin's floor", "held", "the version before", None])
+def test_a_version_that_anything_names_is_kept_however_old_it_is(machine, capsys, why):
+    machine.install("0.9.0", OLDEST, "0.10.0", "0.10.5", OLD)
+    _set_pin(machine.world, OLDEST if why in ("the pin", "the pin's floor") else NEW)
+    if why == "the pin's floor":
+        (machine.world["vault"] / "System" / "pins.toml").write_text(f'[erudition]\nversion = "{NEW}"\n', encoding="utf-8")
+    machine.versions.tell(State("back", "0.10.5", OLD, previous=OLDEST if why == "the version before" else None, held=OLDEST if why == "held" else None))
+    kept = [OLDEST] if why else []
+
+    assert machine.upgrade(capsys, "--to", FAILING)[0] == 1
+    assert machine.names() == ["0.10.0", "0.10.5", OLD, *kept]
+
+    machine.release(NEW)
+    assert machine.upgrade(capsys, "--to", NEW)[0] == 0
+    assert machine.names() == ["0.10.5", OLD, NEW, *(kept if why in ("the pin", "the pin's floor") else [])]
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("name", ["System/pins.toml", "no vault"])
+def test_while_nobody_can_tell_what_is_pinned_no_version_is_deleted(machine, capsys, name):
+    machine.install("0.10.0", "0.10.5", OLD)
+    machine.release(NEW)
+    if name == "no vault":
+        machine.world["vault"] = machine.world["tmp"] / "none"
+    else:
+        (machine.world["vault"] / name).write_text("[erudition\n", encoding="utf-8")
+
+    code, out = machine.upgrade(capsys, "--to", NEW)
+
+    assert code == 0 and machine.names() == ["0.10.0", "0.10.5", OLD, NEW]
+    assert out[-1] == "⚠️ upgrade: kept 0.10.0: what the vault pins can't be told"
+
+
 def test_a_session_that_started_while_its_version_was_put_aside_gets_it_back(machine, monkeypatch):
     machine.install("0.9.0", "0.10.0", "0.10.5", OLD)
     looks = iter([False, True, False, True])
@@ -2153,6 +2190,46 @@ def test_a_program_that_is_gone_from_the_path_is_written_again(unmoved, capsys):
     assert (code, out) == (0, [f"↷ upgrade: {unmoved.program} was gone; it runs {NEW} again", f"✅ upgrade: {NEW} installed (pypi), matches the pin",
                                unmoved.holds()])
     assert unmoved.says() == f"erudition {NEW}"
+
+
+def doctor_says(machine: Machine, monkeypatch, *before: Path) -> list[str]:
+    """What doctor says of the `erudition` on the PATH, which begins with the
+    folders `before`. It runs from the version in use, as through the launcher."""
+    with monkeypatch.context() as here:
+        here.setenv("PATH", os.pathsep.join(map(str, [*before, machine.bin, Path(REAL_UV).parent])))
+        here.setattr(sys, "prefix", str(machine.host().prefix))
+        report = doctor.Report(machine.world["tmp"], False, echo=False)
+        doctor.check_launcher(report)
+    assert all((one.id, one.status) == ("launcher", "warn") for one in report.records)
+    return [one.detail for one in report.records]
+
+
+@pytest.mark.timeout(300)
+def test_doctor_warns_once_the_program_on_the_path_is_not_the_launcher(unmoved, capsys, monkeypatch):
+    assert doctor_says(unmoved, monkeypatch) == [], "nothing has moved yet"
+    assert unmoved.upgrade(capsys)[0] == 0
+    assert doctor_says(unmoved, monkeypatch) == []
+
+    unmoved.uv_installs(OLD, "--force")
+    said = f"the erudition on the PATH ({unmoved.program}) is another program, so a new session may not run {NEW}; erudition upgrade puts the launcher back"
+    assert doctor_says(unmoved, monkeypatch) == [said]
+    assert unmoved.upgrade(capsys)[0] == 0 and doctor_says(unmoved, monkeypatch) == []
+
+    unmoved.program.unlink()
+    assert doctor_says(unmoved, monkeypatch) == [
+        f"no erudition is on the PATH, so a new session doesn't find {NEW}; erudition upgrade writes the launcher {unmoved.program}"]
+
+
+@pytest.mark.timeout(300)
+def test_doctor_names_a_program_that_the_path_finds_before_the_launcher(unmoved, capsys, monkeypatch):
+    assert unmoved.upgrade(capsys)[0] == 0
+    first = unmoved.world["tmp"] / "another install"
+    first.mkdir()
+    program = first / unmoved.program.name
+    program.write_bytes(b"#!/bin/sh\n")
+    program.chmod(0o755)
+    assert doctor_says(unmoved, monkeypatch, first) == [
+        f"the erudition on the PATH ({program}) is another program, so a new session may not run {NEW}; the launcher is {unmoved.program}, which has to come first"]
 
 
 # --- back to the version before (26) ----------------------------------------

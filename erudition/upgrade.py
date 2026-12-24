@@ -690,6 +690,16 @@ def find_program(name: str) -> str | None:
     return programs.find(name)
 
 
+def found_on_the_path(prefix: Path) -> str | None:
+    """The `erudition` that a new session finds. uvx and `uv run` put the
+    install that runs this, `prefix`, first on the PATH, for this run alone."""
+    from erudition import programs
+
+    own = os.path.realpath(prefix)
+    folders = [folder for folder in os.environ.get("PATH", os.defpath).split(os.pathsep) if not Path(os.path.realpath(folder)).is_relative_to(own)]
+    return programs.find("erudition", os.pathsep.join(folders))
+
+
 @dataclass
 class Host:
     """What `upgrade` reads from or does to this machine, so tests can swap
@@ -1033,7 +1043,7 @@ class _Beside:
             wheel = judged(target)
             check = "install"
             uv = _uv(self.host)
-            self.paths = self.paths or _uvs_paths(self.host)
+            self.paths = self.paths or uvs_paths(self.host)
         except Refusal as why:
             missing = Failed(check, str(why))
         with _alone(versions):
@@ -1318,9 +1328,12 @@ def _deletes(folder: Path, host: Host) -> str:
 
 
 def _pinned(vault: Path | None) -> set[str] | None:
-    """The versions that the vault pins now; None when nobody can tell."""
+    """The versions that the vault pins now; None when nobody can tell: its
+    folder can be on a disk that isn't there."""
+    if vault is None or not vault.is_dir():
+        return None
     pin = _pin(vault, strict=False)
-    return None if vault is None or pin.problem else {one for one in (pin.version, pin.floor) if one}
+    return None if pin.problem else {one for one in (pin.version, pin.floor) if one}
 
 
 def _own_version(host: Host) -> str:
@@ -1332,7 +1345,7 @@ def _is_cut_short(state: State | None) -> bool:
     return state is not None and state.result == "installing"
 
 
-def _uvs_paths(host: Host) -> ToolPaths | None:
+def uvs_paths(host: Host) -> ToolPaths | None:
     """Where uv keeps its tools and their programs; None without a uv: what
     needs none then goes on."""
     try:
@@ -1402,7 +1415,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     pin = _pin(vault, strict=args.to is None and not args.back)
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:
-        beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, _uvs_paths(host))
+        beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, uvs_paths(host))
         return beside.back() if args.back else beside.run(target)
     uv = _uv(host)
     paths = ToolPaths(_uv_dir(uv), _uv_dir(uv, "--bin"))

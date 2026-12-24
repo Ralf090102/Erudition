@@ -12,6 +12,7 @@ import pytest
 
 from erudition import hooks
 from erudition.memory_sync import claude_project_slug
+from test_doctor import went_back_to
 
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
@@ -70,11 +71,12 @@ def _write_manifest(vault, body):
     (vault / "System" / "machines.toml").write_text(body, encoding="utf-8")
 
 
+@pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_session_start_warns_when_the_installed_version_is_below_the_pin(
-    vault, capsys, monkeypatch
+    vault, capsys, monkeypatch, platform
 ):
     monkeypatch.setattr("erudition.__version__", "0.2.0")
-    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("sys.platform", platform)
     _write_manifest(vault, 'erudition_version = "0.3.0"\n')
 
     _, payload, _ = _run(capsys, "session-start")
@@ -86,17 +88,17 @@ def test_session_start_warns_when_the_installed_version_is_below_the_pin(
     ) in _context(payload) + "\n"
 
 
-def test_session_start_pin_warning_on_windows_says_close_sessions(vault, capsys, monkeypatch):
-    monkeypatch.setattr("erudition.__version__", "0.2.0")
-    monkeypatch.setattr("sys.platform", "win32")
-    _write_manifest(vault, 'erudition_version = "0.3.0"\n')
+@pytest.mark.parametrize(("pin", "said"), [
+    ("0.23.0", "↷ Erudition 0.23.0 is held back on this machine; 0.22.0 is in use"),
+    ("0.23.1", "⚠️ Erudition 0.22.0 is installed but this vault pins 0.23.1: run erudition upgrade"),
+])
+def test_session_start_doesnt_ask_for_a_version_that_was_gone_back_from(vault, tmp_path, capsys, monkeypatch, pin, said):
+    went_back_to(tmp_path, "0.22.0", "0.23.0", monkeypatch)
+    _write_manifest(vault, f'erudition_version = "{pin}"\n')
 
     _, payload, _ = _run(capsys, "session-start")
 
-    assert (
-        "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
-        "close all Claude sessions, then run erudition upgrade in a plain terminal"
-    ) in _context(payload)
+    assert _context(payload).splitlines() == ["Checkpoint.", "", said]
 
 
 @pytest.mark.parametrize("installed", ["0.3.0", "0.4.0"])

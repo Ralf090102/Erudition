@@ -172,6 +172,15 @@ def home_of(prefix: Path) -> Path | None:
     return prefix.parent.parent if ours else None
 
 
+def held_back(pinned: str) -> str | None:
+    """The version that this machine went back from, while the vault pins no
+    newer one: whoever would ask for the pin says that instead. Only for a
+    program that runs from a version's folder, and by that folder."""
+    home = home_of(Path(sys.prefix))
+    state = Versions(home).state() if home is not None else None
+    return state.held if state and state.held and rank(pinned) <= rank(state.held) else None
+
+
 def command(folder: Path) -> list[str]:
     """How the version in `folder` is started without the launcher. By the
     path of its program where `ps` has to tell which version runs."""
@@ -553,7 +562,7 @@ class Versions:
         older = [name for name in self._folders() if current is not None and rank(name) < rank(current)]
         gone = [name for name in older[:-KEPT_BEFORE] if name not in keep.union(pinned or ())]
         if gone and pinned is None:
-            self.problems.append(f"{', '.join(gone)} stay: what the vault pins can't be told")
+            self.problems.append(f"kept {', '.join(gone)}: what the vault pins can't be told")
             return
         for version in gone:
             if not self.is_in_use(version):
