@@ -211,8 +211,8 @@ def test_what_names_a_file(tmp_path, name, said, is_named):
     "`{a,b}" * 20_000, "{a" + ",a" * 50_000, "xplan.md " * 11_000, "\\_" * 50_000, "](%20" * 20_000, "_" * 100_000, "_plan.md" * 12_000,
     "-a" * 100_000], ids=range(16))
 def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
-    """The limit is far above the few hundredths of a second it takes, and far
-    below what trying every spelling would."""
+    """The limit is well above the part of a second it takes, and far below
+    what trying every spelling, or every place of a name, would."""
     log = Session()
     for n in range(200):
         log.reads(f"{CODE}/{n}/plan{n}.md", 40)
