@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 from test_changes import opened
+from test_digest import OTHER_SID, WIDGET_SID, world  # noqa: F401 - `world` is a fixture
 from test_sessions import SESSION, Log
 
 from erudition import subagents
+from erudition.digest import run_digest
 from erudition.subagents import Subagent
 from ui_world import link
 
@@ -248,3 +251,23 @@ def test_a_file_that_only_the_shell_named_keeps_how_it_was_named(config_dir, tra
     (one,) = subagents.of(transcript, config_dir)
     assert {path: [(way.named.given, way.placed is not None) for way in ways] for path, ways in one.by_shell.items()} == {
         "/code/widget/a.py": [("a.py", True)], "/code/widget/c.py": [("c.py", False)]}
+
+
+def test_the_digest_drafts_what_it_drafted_without_them(world, tmp_path):
+    """From the same vault, for a session with a subagent that says and did
+    more, and one of another session that worked in the project's repo."""
+    def drafted() -> tuple[str, dict[str, bytes]]:
+        said = run_digest(world.ctx(), backfill=True).text()
+        return said, {str(path.relative_to(world.vault)): path.read_bytes() for path in sorted(world.vault.rglob("*")) if path.is_file()}
+
+    shutil.copytree(world.vault, tmp_path / "before")
+    without = drafted()
+    assert any(b"Fixed the widget" in text for text in without[1].values())
+    shutil.rmtree(world.vault)
+    shutil.copytree(tmp_path / "before", world.vault)
+    for session in (WIDGET_SID, OTHER_SID):
+        log = sub(str(world.repo))
+        log.prompt("and more")
+        log.tool("Edit", {"file_path": str(world.repo / "f1.txt"), "old_string": "1", "new_string": "2"}, "ok")
+        put(world.tdir / f"slug/{session}.jsonl", "one", log, "toolu_1")
+    assert drafted() == without

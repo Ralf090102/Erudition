@@ -394,14 +394,18 @@ def declare_inputs(vault: Path) -> None:
 # --- subagents (v21/14) ---------------------------------------------------------------------
 
 
-def subagent(transcript: Path, name: str, cwd: Path, reads: Iterable[Path | str] = (), call: str = "", tokens: int = 1000, **meta: str) -> Path:
-    """The files of a subagent of the session `transcript`, which ran in
-    `cwd` and read these; its meta file names the `call` that started it."""
+def subagent(transcript: Path, name: str, cwd: Path, reads: Iterable[Path | str] = (), call: str = "", tokens: int = 1000,
+             ran: Iterable[str] = (), **meta: str) -> Path:
+    """The files of a subagent of the session `transcript`, which worked in
+    `cwd`, read these and `ran` these commands; its meta file names the
+    `call` that started it."""
     log = Transcript(transcript.stem, cwd)
     log.base = {**log.base, "isSidechain": True, "agentId": name}
     log.prompt("Look into it")
     for path in reads:
         log.tool("Read", {"file_path": str(path)}, "text", tokens)
+    for command in ran:
+        log.tool("Bash", {"command": command}, "text", tokens)
     log.add("assistant", message={"model": MODEL, "content": [], "usage": {"input_tokens": tokens}})
     folder = transcript.with_suffix("") / "subagents"
     folder.mkdir(parents=True, exist_ok=True)
