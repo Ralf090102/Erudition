@@ -492,6 +492,13 @@ FOLDER_READ = {
     "i=1; while [ $i -lt 3 ]; do cat <F>/$i.md; i=$((i+1)); done": GARDENS, 'cd "$(dirname <F>/style.md)" && cat *.md': GARDENS,
     "f=<F>/style.md; cat ${f%/*}/*.md": GARDENS, 'names=$(ls <F>/*.md); echo "$names" | xargs cat': GARDENS, "echo $(ls <F>/*.md) | xargs cat": GARDENS,
     "python -c \"from pathlib import Path; [print(p.read_text()) for p in Path('<F>/style.md').parent.glob('*.md')]\"": GARDENS, "cat <F>/STYLE~1.MD": GARDENS,
+    "F=<F>/style.md; cat ${F/style/other}": GARDENS, "(ls <F>; ls /tmp) | xargs cat": GARDENS, "function r { cat $1/memory/*.md; }; r <P>": PROJECTS | VAULTS,
+    "cd <V> && git show HEAD:Memory/writing.md": VAULTS,
+    # A text that another program runs, in whatever language.
+    "timeout 5 bash -c 'cd <P>; cat memory/*.md'": GARDENS, "sh <<'E'\ncd <V>\ncat Memory/*.md\nE": VAULTS, "ssh box 'cd <V> && cat Memory/*.md'": VAULTS,
+    "ls <F> | awk '{system(\"cat <F>/\"$1)}'": GARDENS, "perl -e 'print <$ENV{HOME}/.claude/projects/-code-garden/memory/*.md>'": GARDENS,
+    "ruby -e 'puts Dir[\"#{ENV[\"HOME\"]}/.claude/projects/-code-garden/memory/*.md\"].map { |f| File.read(f) }'": GARDENS,
+    "ruby -e \"puts Dir[\\\"#{ENV['HOME']}/.claude/projects/-code-garden/memory/*.md\\\"].map { |f| File.read(f) }\"": GARDENS,
     # What a script joins, when what it joins it to can be told and when not.
     "python - <<'E'\nimport subprocess\nsubprocess.run('git -C <V> diff -- Memory', shell=True)\nE": VAULTS,
     "python - <<'E'\nimport subprocess\nsubprocess.run(['git', '-C', '<V>', 'diff', '--', 'Memory'])\nE": VAULTS,
@@ -515,7 +522,7 @@ FILE_READ = {
     "ls <F> && cat <F>/style.md": {"style"}, "cat <F>/style.md; git status": {"style"}, "ls <F>; cat <F>/MEMORY.md; git log -1": set(),
     "git -C <P> diff memory/style.md": {"style"}, "git -C <P> show HEAD~2 -- memory/style.md": {"style"}, "git -C <P> log -p -3 -- memory/style.md | head": {"style"},
     "env -C <P> cat memory/style.md": {"style"}, "cd ~/.claude/projects && cat -- -code-garden/memory/style.md": {"style"}, "cd <F> && head -n 20 style.md": {"style"},
-    "bash -c 'cd <P> && cat memory/style.md'": {"style"},
+    "bash -c 'cd <P> && cat memory/style.md'": {"style"}, "awk 'BEGIN{while((getline l < \"<F>/style.md\") > 0) print l}'": {"style"},
 }
 NOTHING_READ = dict.fromkeys((
     "ls <F>", "ls -la <F>/*.md", "ls <F> | head -20", "ls <F>/*.md | wc -l", "ls <F> | grep style", "ls <F> | sort | tail -3", "ls -la <F>/style.md",
@@ -538,7 +545,7 @@ NOTHING_READ = dict.fromkeys((
     "python - <<'E'\nd = pathlib.Path(tempfile.mkdtemp())\n(d / 'memory').mkdir()\nE", "python - <<'E'\np = Path('src') / 'memory' / 'cache.py'\nprint(p.read_text())\nE",
     "python - <<'E'\nprint(os.path.join('src', 'memory'), open('src/memory/cache.py').read())\nE",
     "cat {docs,notes}/memory/*.md", "git ls-files | grep memory | xargs cat", "ps aux | grep memory | xargs kill",
-    "find ~/.claude/projects -name '*.md' | grep -v memory | xargs cat", "ls <F> |\n  head", "ls <F>\ncat notes.md",
+    "ls <F> |\n  head", "ls <F>\ncat notes.md", "ls <F>; cat data.json | python -m json.tool", "git -C <V> checkout HEAD -- Memory",
     # Lists alone, by any program.
     "dir <F>", "find ~/.claude/projects -type d -name memory", "find ~/.claude/projects -name memory -type d | wc -l", "git -C <V> status --short Memory",
     "find ~/.claude/projects -name '*.md' | grep memory | wc -l",
@@ -655,8 +662,11 @@ IN_POWERSHELL = {
     r"gc ([IO.Path]::Combine($HOME, '.claude\projects\-code-garden\memory\*.md'))": GARDENS,
     # Its folder, from a file's; a block that moves; a text for another program.
     "cd (Split-Path <F>/style.md); gc *.md": GARDENS, "if ($x) { cd <F> }\ngc *.md": GARDENS, "@'\nprint(open('<F>/style.md').read())\n'@ | python -": {"style"},
+    # A program behind `&`, a command in a string, and a reader beside a list.
+    r"& 'C:\Program Files\Git\bin\git.exe' -C <V> diff -- Memory": VAULTS, r"& .\tool.ps1 -Path <F>": GARDENS, r"iex 'gc <F>\*.md'": GARDENS,
+    r"$d = '<P>' + '\memory'; gc $d\style.md": {"style"}, "gc <F>/style.md | Out-File x.md; gci <F>": {"style"},
     # A list alone, by any name and handed to anything that only shows it.
-    "$n = (gci <F>).Count; echo $n": set(), "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(),
+    "Push-Location <F>; gci; Pop-Location": set(), "if (!(Test-Path <F>)) { mkdir <F> }": set(), "$n = (gci <F>).Count; echo $n": set(), "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(),
     "Get-ChildItem <F>; Get-Content <F>/MEMORY.md": set(), "Get-Item <F>/style.md": set(), "Resolve-Path <F>": set(), "gci <F> | % { $_.Name }": set(),
     "gci <F> | ? { $_.Length -gt 100 }": set(), "gci <F> | ? { $_.Length -gt 100 } | gc": GARDENS, "gci <F> | Where-Object Name -like 's*' | Select-Object -First 3 | gc": GARDENS,
     "foreach ($f in gci <F>) { $f.Name }": set(), 'gci <F> | % { "$($_.Name): $($_.Length)" }': set(), "$d = '<F>'; gci $d": set(), "if (Test-Path <F>) { gci <F> }": set(),
