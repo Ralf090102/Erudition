@@ -6,8 +6,9 @@ end. The rest works on a provider's `Record`.
 
 A `Record`'s events hold paths as the session gave them: vault-relative from
 Erudition's own tools, absolute from the program's file tools. `story` turns
-them into vault-relative paths, drops files outside the vault, and leaves out
-what an account's view may not read. Show a record's events only through it.
+them into vault-relative paths and leaves out what an account's view may not
+read, files outside the vault among them. Show a record's events only through
+it.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import binascii
 import datetime as dt
 import hashlib
 import html
+import itertools
 import json
 import os
 import re
@@ -24,8 +26,9 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
@@ -34,7 +37,9 @@ from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
-from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped
+from erudition.transcript import (
+    _RELAYED, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped,
+)
 
 GROWTH_POINTS = 120
 PART_LIMIT = 2000
@@ -80,6 +85,65 @@ class AutoCompaction:
     tokens: int
 
 
+@dataclass(frozen=True)
+class ShellCall:
+    """A shell command, the files it names for a program to read, `opened`
+    (`shellfiles.opened_by`), and what is known of it once it returned: whether
+    it `failed` (None before, and for one in the background), whether it
+    `went_on` in the background, and its `result`.
+
+    Only a thread's Story and what filled its context ask the rest, while a
+    page of many threads reads the transcript of each. So it is worked out
+    when asked, once."""
+
+    command: str
+    cwd: str
+    is_bash: bool
+    opened: list[shellfiles.Read]
+    failed: bool | None = None
+    went_on: bool = False
+    result: str = ""
+
+    def returned(self, result: str, failed: bool | None, went_on: bool) -> ShellCall:
+        """The call with its result, of which only the start is kept when no
+        question needs the rest."""
+        is_needed = self.opened or self._names_a_note or "checkout" in self.command
+        return replace(self, failed=failed, went_on=went_on, result=result if is_needed else result[:commands.LINE_LIMIT])
+
+    @property
+    def _names_a_note(self) -> bool:
+        return ".md" in self.command.casefold()
+
+    @cached_property
+    def named(self) -> str:
+        return commands.named(self.command)
+
+    @cached_property
+    def is_routine(self) -> bool:
+        """Whether nobody misses it in the Story: one that failed is routine
+        only when its exit code 1 is an answer."""
+        # platform: Claude Code starts the result of a command that failed with its exit code, and that of a refused one without (2.1.353).
+        return (self.is_bash and commands.is_routine(self.command) and not commands.threw_files_away(self.command, self.result)
+                and (not self.failed or re.match(r"Exit code 1\b", self.result) is not None and commands.answers_by_failing(self.command)))
+
+    @cached_property
+    def _reading(self) -> shellfiles.Reading:
+        return shellfiles.reading(self.command, self.cwd, not self.is_bash)
+
+    @cached_property
+    def notes_read(self) -> list[shellfiles.Read]:
+        """The `.md` files it surely read: none when it failed, didn't
+        return, or goes on in the background."""
+        if self.failed is not False or self.went_on or not self._names_a_note or self.result.startswith("<tool_use_error>"):
+            return []
+        return [one for one in self._reading.told(self.result) if _is_md(one.path or one.given)]
+
+    @cached_property
+    def placed(self) -> dict[str, shellfiles.Read]:
+        """The files that surely lie where their paths say (`shellfiles.Reading`)."""
+        return self._reading.placed(self.result) if self.opened else {}
+
+
 @dataclass
 class Record:
     """One session so far. Times are the provider's ISO strings. `tokens` is
@@ -90,8 +154,8 @@ class Record:
     "tokens", "turn", "items"}`: the context's exact size at that answer, the
     index of the latest turn, and what came in since the answer before, each
     item `{"name", "kind", "chars", "cause"}` and maybe a `target`
-    (`scaled_steps`) and `files`, what a shell command read
-    (`shellfiles.read_by`). `waiting` are the items that came in since the
+    (`scaled_steps`) and `files`, the paths of what a shell command read,
+    with that command as `shell`. `waiting` are the items that came in since the
     last answer. A note, a file read with the Read tool and a shell command
     that read one file may have `named_by`: the item that named that file
     before the call, its `name` and `kind`, its `target`, `target_kind` and
@@ -240,8 +304,8 @@ def _estimated(item: dict[str, Any], tokens: int) -> dict[str, Any]:
 def loads(provider: Provider, record: Record, split: Split | None = None) -> list[Turn] | None:
     """How the context came to hold what it holds: the record's turns, each
     with its `items` in the order they came in. An item is that of
-    `scaled_steps` with its `cause`, `named_by` and `files` (`Record`); one
-    named `UNSEEN` has none of them and is in the latest turn before its
+    `scaled_steps` with its `cause`, `named_by`, `files` and `shell`
+    (`Record`); one named `UNSEEN` has none of them and is in the latest turn before its
     step. What came in since the last answer is unscaled. None from a
     provider without steps. Items name paths and text: show them only
     through an account's view."""
@@ -261,7 +325,7 @@ def loads(provider: Provider, record: Record, split: Split | None = None) -> lis
 
 
 def _caused(item: dict[str, Any], shown: dict[str, Any]) -> dict[str, Any]:
-    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files") if key in item}}
+    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files", "shell") if key in item}}
 
 
 def _setup_total(split: Split | None) -> int | None:
@@ -373,26 +437,62 @@ def _without(item: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def story(
-    record: Record, vault: Path, view: AccountView | None = None, projects_root: str = access.DEFAULT_PROJECTS_NOTES
+    record: Record, vault: Path, view: AccountView | None = None, projects_root: str = access.DEFAULT_PROJECTS_NOTES,
+    outside: Callable[[str], str | None] | None = None, is_top: Callable[[str, str], bool] | None = None,
+    leads: Callable[[str, str, bool], bool] | None = None,
 ) -> list[Event]:
     """The record's events on this vault, oldest first. With a view, a note
     it may not read is absent, and so is a Log line on a project it may not
     log to (`projects_root` is the vault's projects folder); a command is
-    said by its known words only, see `commands`."""
+    said by its known words only, see `commands`, and has `routine` when it is.
+
+    A `.md` file read outside the vault keeps its path and gets the `folder`
+    that `outside` gives for it; it is absent when that is None, as it is
+    for one the viewer may not know of. Any other file outside is absent,
+    and so is a file whose way there leads to another one. One that has no
+    place is told to the personal account alone, by the name it was given and
+    with "" for its folder: also one that `git show` counts from a folder
+    which `is_top` doesn't take for the top of the repo git ran in. `leads`
+    answers for `leads_to`, where the answer is kept and asked for again."""
     place = _Vault(vault)
     projects = {p.casefold() for p in view.projects(projects_root)} if view else set()
     told = []
-    for event in record.events:
-        if "path" in event:
+    for event in itertools.chain.from_iterable(map(_with_its_reads, record.events)):
+        if "unanswered" in event or "reached" in event and not (leads or leads_to)(event["reached"], event["path"], view is not None):
+            continue
+        if "top" in event and not (is_top and is_top(*event["top"])):
+            event = {**event, "path": event["given"], "folder": ""}
+        event = {key: value for key, value in event.items() if key not in ("reached", "top", "given")}
+        if "folder" in event:
+            if view is None and outside and _is_md(event["path"]):
+                told.append(event)
+        elif "path" in event:
             rel = place.relative(event["path"])
             if rel and (view is None or view.may(rel, "read")):
                 told.append({**event, "path": rel})
+            elif rel is None and outside and event["kind"] == "read" and _is_md(event["path"]):
+                folder = outside(event["path"])
+                if folder is not None:
+                    told.append({**event, "folder": folder})
         elif event["kind"] == "command":
-            said = {"kind": "command", "at": event["at"], "said": event["first_line" if view is None else "named"]}
-            told.append({**said, "failed": event["failed"]} if "failed" in event else said)
+            shell: ShellCall = event["shell"]
+            told.append({"kind": "command", "at": event["at"], "said": event["first_line"] if view is None else shell.named,
+                         **({} if shell.failed is None else {"failed": shell.failed}), **({"routine": True} if shell.is_routine else {})})
         elif event["kind"] != "logged" or view is None or event["project"].casefold() in projects:
             told.append(event)
     return told
+
+
+def _with_its_reads(event: Event) -> list[Event]:
+    """The event, and behind a shell command's those of the notes it read."""
+    read = event["shell"].notes_read if "shell" in event else []
+    return [event, *({"kind": "read", "at": event["at"], **({"path": one.path} if one.path else {"path": one.given, "folder": ""}),
+                      **({"searched": True} if one.searched else {}), **({"reached": one.reached} if one.reached else {}),
+                      **({"top": one.top, "given": one.given} if one.top else {})} for one in read)]
+
+
+def _is_md(path: str) -> bool:
+    return path.lower().endswith(".md")
 
 
 def followed(path: str) -> str:
@@ -402,6 +502,21 @@ def followed(path: str) -> str:
         return os.path.realpath(path)
     except UnicodeEncodeError:
         return path
+
+
+def leads_to(way: str, path: str, surely: bool = False) -> bool:
+    """Whether `way`, with `..` in it, is the file `path`: a link in it is
+    followed before the `..` after it takes a part back. `surely`: a folder
+    that isn't there any more may have been one."""
+    here = _pure(way)
+    if not shellfiles.is_whole(way):
+        return False
+    reached = type(here)(here.anchor)
+    for part in here.parts[1:]:
+        if surely and part == ".." and not os.path.isdir(reached):
+            return False
+        reached = type(here)(followed(str(reached))).parent if part == ".." else reached / part
+    return followed(str(reached)) == followed(path)
 
 
 class _Vault:
@@ -427,7 +542,7 @@ class _Vault:
             return access.normalise(path)
         below = _inside(path, self.vault)
         rel = access.normalise("/".join(below)) if below else None
-        if rel is None and os.path.isabs(path):
+        if rel is None and shellfiles.is_whole(path):
             below = _inside(followed(path), self.real)
             rel = access.normalise("/".join(below)) if below else None
         return rel
@@ -887,16 +1002,17 @@ class _Names:
 
 class _Call(NamedTuple):
     """A tool call that waits for its result: `compactions` is how many the
-    session had when it was made, `named_by` what had named its one file and
-    `searched` a Grep's path."""
+    session had when it was made, `opened` what a shell command read,
+    `named_by` what had named its one file, `searched` a Grep's path."""
 
     tool: str
     given: dict[str, Any]
     cause: dict[str, Any]
-    files: list[str]
+    opened: list[shellfiles.Read]
     named_by: dict[str, Any] | None
     compactions: int
     searched: str = ""
+    shell: ShellCall | None = None
 
 
 class _ClaudeLog:
@@ -916,6 +1032,8 @@ class _ClaudeLog:
 
     _WRITE_TOOLS = ("write_note", "append_to_note", "str_replace_in_note", "save_memory")
     _FILE_WRITES = ("Edit", "Write", "MultiEdit")
+    _NAMES_A_FILE = {**dict.fromkeys(("Read", *_FILE_WRITES), "file_path"), "NotebookEdit": "notebook_path", "Grep": "path"}
+    _NO_PLACE = "named without a place"
     _WATCHED = ("read_note", "append_log_line", *_WRITE_TOOLS)
     _READ_FAILED = re.compile(r"(Note not found: |Not a markdown file: |Refused: )[^\n]*|Error: result \([\s\S]*")
     _NOTE_TOOLS = ("read_note", "write_note", "append_to_note", "str_replace_in_note")
@@ -947,7 +1065,7 @@ class _ClaudeLog:
         self.record = Record(session, turns=[{"at": "", "kind": "start", "text": ""}])
         self.custom_title = ""
         self.ai_title = ""
-        self.first_prompt = ""
+        self.opening: dict[str, str] = {}
         self.points: list[tuple[str, int]] = []
         self.compaction_points: set[int] = set()
         self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -963,11 +1081,23 @@ class _ClaudeLog:
     def title(self) -> str:
         return self.custom_title or self.ai_title
 
+    def _opened_with(self, prompt: str) -> None:
+        """Keeps the first prompt that a person typed, the first text that
+        T3 Code relayed, without its header, the first header that came
+        alone, and the first that asks nothing."""
+        relayed = _RELAYED.match(prompt)
+        text = prompt[relayed.end():].strip() if relayed else ""
+        kind = "relayed" if text else "header" if relayed else "no request" if is_no_request(prompt) else "typed"
+        self.opening.setdefault(kind, text or prompt)
+
+    def _opening_prompt(self) -> str:
+        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "no request") if kind in self.opening), "")
+
     def snapshot(self) -> Record:
         """The record as of now; what is fed later doesn't change it."""
         return replace(
             self.record,
-            title=self.title or _one_line(self.first_prompt, TITLE_LIMIT),
+            title=self.title or _one_line(self._opening_prompt(), TITLE_LIMIT),
             growth=_thinned(self.points, self.compaction_points),
             events=list(self.record.events),
             note_chars=dict(self.record.note_chars),
@@ -1021,7 +1151,7 @@ class _ClaudeLog:
         """Keeps `Record.shown` and `Record.ran`."""
         attachment = _dict(entry.get("attachment"))
         if attachment.get("type") in self._SHOWS_A_FILE and (path := _text(attachment.get("filename"))):
-            self.record.shown.add(self._whole(path, cwd))
+            self.record.shown.add(shellfiles.reach(path, cwd, shellfiles.system_of(cwd)) or path)
         for block in self._blocks(_dict(entry.get("message"))):
             if block.get("type") == "tool_use" and (tool := _text(block.get("name"))) in (*self._SHELLS, "Grep"):
                 self.record.ran.append(Ran(tool, _dict(block.get("input")), cwd))
@@ -1081,7 +1211,7 @@ class _ClaudeLog:
         self.body_of = None
         reply = self.reply if answered else None
         cause = self._cause("model", reply["cause"]["turn"] if reply else None, skill=skill)
-        cwd = _text(entry.get("cwd")) or self.record.cwd
+        cwd = _text(entry.get("cwd"))
         for block in self._blocks(message):
             name, call = _text(block.get("name")), block.get("id")
             if block.get("type") == "tool_use":
@@ -1114,20 +1244,50 @@ class _ClaudeLog:
             questions = given.get("questions")
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
-        files: list[str] = []
+        shell: ShellCall | None = None
+        given = self._at_its_place(name, given, cwd)
+        searched, alone = _text(given.get("path")) if name == "Grep" else "", _text(given.get(self._NO_PLACE))
+        is_a_search = name == "Grep" and _is_md(searched or alone)
         if name in self._SHELLS:
-            if isinstance(call, str) and not given.get("run_in_background"):
-                self.running[call] = len(self.record.events)
-            command = _text(given.get("command"))
-            self._event("command", first_line=commands.first_line(command), named=commands.named(command))
-            files = shellfiles.read_by(command, cwd, powershell=name == "PowerShell")
+            command, is_bash = _text(given.get("command")), name == "Bash"
+            shell = ShellCall(command, cwd, is_bash, shellfiles.opened_by(command, cwd, not is_bash))
+            self._event("command", first_line=commands.first_line(command), shell=shell)
+        elif is_a_search:
+            self._event("read", **({"path": searched} if searched else {"path": alone, "folder": ""}), searched=True, unanswered=True)
         if isinstance(call, str):
-            path = files[0] if len(files) == 1 else "" if files else self._read_path(name, given)
-            searched = self._whole(_text(given.get("path")), cwd) if name == "Grep" else ""
+            opened = shell.opened if shell else []
+            path = opened[0].path or opened[0].given if len(opened) == 1 else "" if opened else self._read_path(name, given)
             self.tools[call] = _Call(
-                name, given, cause, files, self.names.of(path) if path else None, self.record.compactions, searched)
+                name, given, cause, opened, self.names.of(path) if path else None, self.record.compactions, searched, shell)
+            if (shell or is_a_search) and not given.get("run_in_background"):
+                self.running[call] = len(self.record.events) - 1
             if self._tool(name):
                 self.calls[call] = (self._tool(name), given)
+
+    def _at_its_place(self, tool: str, given: dict[str, Any], cwd: str) -> dict[str, Any]:
+        """What a call was given, with the file it names as an absolute path
+        from `cwd`, the folder it ran in. A file without a place has "" for
+        its path, and its name under `_NO_PLACE`."""
+        # platform: Claude Code takes `~` and a path from the shell's folder, and writes both down as they were given (2.1.353).
+        key = self._NAMES_A_FILE.get(tool, "")
+        name = _text(given.get(key))
+        if not name:
+            return given
+        path = shellfiles.reach(name, cwd, shellfiles.system_of(cwd))
+        return {**given, key: path} if path else {**given, key: "", self._NO_PLACE: name}
+
+    def _returned(self, call: str, block: dict[str, Any], went_on: bool) -> None:
+        """The result of a shell command or a search is there: its event
+        and its item get to know it."""
+        failed, text, events = bool(block.get("is_error")), _result_text(block.get("content")), self.record.events
+        made, at = self.tools.get(call), self.running.pop(call, None)
+        if made and made.shell:
+            shell = made.shell.returned(text, None if at is None else failed, went_on)
+            self.tools[call] = made._replace(shell=shell)
+            if at is not None:
+                events[at] = {**events[at], "shell": shell}
+        elif at is not None and not failed and not text.startswith("<tool_use_error>"):
+            events[at] = _without(events[at], "unanswered")
 
     def _blocks(self, message: dict[str, Any]) -> list[dict[str, Any]]:
         content = message.get("content")
@@ -1142,16 +1302,15 @@ class _ClaudeLog:
 
     def _user(self, entry: dict[str, Any]) -> None:
         message = _dict(entry.get("message"))
-        if not self.first_prompt and self._by_a_person(entry):
-            self.first_prompt = _prompt_text(message.get("content"))
+        if "typed" not in self.opening and self._by_a_person(entry) and (prompt := _prompt_text(message.get("content"))):
+            self._opened_with(prompt)
+        results = [(call, block) for block in self._blocks(message)
+                   if block.get("type") == "tool_result" and isinstance(call := block.get("tool_use_id"), str)]
+        for call, block in results:
+            # platform: Claude Code moves a command that takes too long to the background, and its result names the task (2.1.353).
+            self._returned(call, block, "backgroundTaskId" in _dict(entry.get("toolUseResult")))
         self._came_in(entry, message.get("content"))
-        for block in self._blocks(message):
-            call = block.get("tool_use_id")
-            if block.get("type") != "tool_result" or not isinstance(call, str):
-                continue
-            if call in self.running:
-                at = self.running.pop(call)
-                self.record.events[at] = {**self.record.events[at], "failed": bool(block.get("is_error"))}
+        for call, block in results:
             if call in self.calls:
                 name, given = self.calls.pop(call)
                 text = _result_text(block.get("content"))
@@ -1227,11 +1386,12 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
-        tool, given, cause, files, named_by, compactions, searched = made or _Call(
+        tool, given, cause, opened, named_by, compactions, searched, shell = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
         if compactions != self.record.compactions:
             cause, named_by = {**cause, "turn": 0}, None
-        item = {**self._named(tool, given), "cause": cause, **({"files": files} if files else {})}
+        files = [one.path for one in opened if one.path]
+        item = {**self._named(tool, given), "cause": cause, **({"files": files, "shell": shell} if opened else {})}
         if tool.startswith("mcp__"):
             item["tool"] = tool
         text = unwrapped(_result_text(block.get("content")))
@@ -1239,7 +1399,7 @@ class _ClaudeLog:
             item["kind"] = "tool"
         if not block.get("is_error"):
             self._came(*files, searched)
-        if named_by and (item["kind"] in ("file", "note") or files):
+        if named_by and (item["kind"] in ("file", "note") or opened):
             item["named_by"] = named_by
         item["chars"] = len(text)
         self.pending.append(item)
@@ -1254,22 +1414,18 @@ class _ClaudeLog:
     def _read_path(self, tool: str, given: dict[str, Any]) -> str:
         """The file or note a call of the tool is about; "" for another tool."""
         if tool == "Read":
-            return self._file(given)
+            return _text(given.get("file_path")) or _text(given.get(self._NO_PLACE))
         return _text(given.get("path")) if tool.startswith("mcp__") and tool.rsplit("__", 1)[-1] in self._NOTE_TOOLS else ""
 
     def _named(self, tool: str, given: dict[str, Any]) -> dict[str, Any]:
         """A tool result's raw item, before its size."""
         bare = tool.rsplit("__", 1)[-1] or "Tool result"
-        if tool == "Read":
-            return _raw(bare, "file", 0, path=self._read_path(tool, given))
+        if tool != "Grep" and (key := self._NAMES_A_FILE.get(tool)):
+            return _raw(bare, "file" if tool == "Read" else "tool", 0, path=_text(given.get(key)), text=_text(given.get(self._NO_PLACE)))
         if tool.startswith("mcp__") and bare in self._NOTE_TOOLS:
             return _raw(bare, "note", 0, path=self._read_path(tool, given))
         if tool in self._SUBAGENT_TOOLS:
             return _raw(bare, "subagent", 0, text=_text(given.get("description")))
-        if tool in ("Edit", "Write", "MultiEdit"):
-            return _raw(bare, "tool", 0, path=self._file(given))
-        if tool == "NotebookEdit":
-            return _raw(bare, "tool", 0, path=_text(given.get("notebook_path")))
         text = {"Bash": _program(_text(given.get("command"))), "Grep": _text(given.get("pattern")),
                 "Skill": _text(given.get("skill"))}.get(tool, "")
         return _raw(bare, "tool", 0, text=text)
@@ -1334,11 +1490,13 @@ class _ClaudeLog:
         elif name == "read_note":
             if not self._READ_FAILED.fullmatch(result):
                 self._read(_text(given.get("path")), result)
+        elif name == "Read" and self._NO_PLACE in given:
+            self._event("read", path=given[self._NO_PLACE], folder="")
         elif name == "Read":
-            self._read(self._file(given), result)
+            self._read(_text(given.get("file_path")), result)
         elif name in self._FILE_WRITES:
             made = result.startswith("File created successfully") or (name == "Edit" and given.get("old_string") == "")
-            self._changed(self._file(given), given, made)
+            self._changed(_text(given.get("file_path")), given, made)
         elif result.startswith("Written: "):
             path = _text(given.get("path"))
             if name == "save_memory":
@@ -1357,15 +1515,6 @@ class _ClaudeLog:
     def _came(self, *paths: str) -> None:
         for path in filter(shellfiles.names_a_file, paths):
             self.record.reads[path] = self.record.reads.get(path, 0) + 1
-
-    def _file(self, given: dict[str, Any]) -> str:
-        return self._whole(_text(given.get("file_path")), self.record.cwd)
-
-    @staticmethod
-    def _whole(path: str, cwd: str) -> str:
-        if not path or not cwd or path.startswith("/") or _pure(path).is_absolute():
-            return path
-        return str(_pure(cwd) / path)
 
     def _read(self, path: str, text: str) -> None:
         if path:
@@ -1476,8 +1625,8 @@ class ClaudeCode(Provider):
         return scaled_steps(record, split)
 
     def glance(self, transcript: Path) -> Record | None:
-        """Reads the file's start up to the person's first prompt and its
-        last `TAIL_BYTES`, and the rest only when the title, the model or the
+        """Reads the file's start up to the first prompt and its last
+        `TAIL_BYTES`, and the rest only when the title, the model or the
         size isn't there. An unchanged file isn't read again. Erudition's own
         runs are known by the summariser's work folder."""
         try:
@@ -1495,7 +1644,7 @@ class ClaudeCode(Provider):
         with transcript.open("rb") as handle:
             for line in handle:
                 head.feed(line)
-                if head.first_prompt:
+                if head.opening:
                     break
             else:
                 return None
@@ -1509,9 +1658,8 @@ class ClaudeCode(Provider):
             return None
         if size > self.TAIL_BYTES and not (tail.title and end.model and end.tokens):
             end = self.open(transcript).read()
-            start = replace(start, title=end.title)
         return Record(
-            start.session, title=tail.title or start.title, cwd=start.cwd, model=end.model, entrypoint=end.entrypoint,
+            start.session, title=end.title, cwd=start.cwd, model=end.model, entrypoint=end.entrypoint,
             started=start.started, updated=end.updated, tokens=end.tokens,
             auto_compaction=end.auto_compaction,
         )

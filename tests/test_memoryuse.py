@@ -14,6 +14,7 @@ import json
 import os
 import random
 import shutil
+import sys
 import threading
 import time
 import unicodedata
@@ -397,7 +398,7 @@ def test_a_file_is_known_by_every_name_a_tool_takes(many, tidying):
     place, code = folder(many).as_posix(), many / "code/Garden"
     for tool, given, opened in (
             ("Read", {"file_path": "~/.claude/projects/-code-garden/memory/style.md"}, {"style"}),
-            ("Read", {"file_path": "~\\.claude\\projects\\-code-garden\\memory\\style.md"}, {"style"}),
+            ("Read", {"file_path": "~\\.claude\\projects\\-code-garden\\memory\\style.md"}, {"style"} if sys.platform == "win32" else set()),
             ("Edit", {"file_path": "~/.claude/projects/-code-garden/memory/style.md", "old_string": "a", "new_string": "b"}, {"style"}),
             ("Read", {"file_path": "~/.claude/projects/-code-other/memory/style.md"}, set()), ("Read", {"file_path": f"{place}/STYLE~1.MD"}, GARDENS),
             ("mcp__my-notes__read_note", {"path": "Memory\\writing.md"}, VAULTS), ("mcp__my-notes__read_note", {"path": "Memory/WRITIN~1.MD"}, VAULTS)):

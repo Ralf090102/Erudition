@@ -312,12 +312,13 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |
 | 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 7 |
 | 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | done: the bar is met. Four causes that nothing covers came up on three days or more in the work account alone (7, 6, 4 and 3 days) and in both together (9, 8, 5 and 4). 429 and 327 typed prompts since 2026-12-07, 72 and 43 corrections; a second reader agreed on 35 of 40; the word list misses 3 and 4 of 100. Both accounts keep transcripts for 365 days, so the deadline of early January falls away. `pytest tests/test_corrections.py` 50 passed, 23 deliberate breaks caught. The critic failed it on rows missing from the evidence, two untested protections and a mistyped day that could move a cause over the bar; all fixed, the tests seen failing: [evidence/corrections.md](v21/evidence/corrections.md). orchestrated · claude-opus-5-6 · 1 · fail, then fixed by the coordinator · 0 | – | 1 |
-| 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 8 |
+| 17 | [promotion](v21/tickets/17-promotion/prd.md) | done (the user's decision of 2026-12-24: four rules in the instructions, no feature): the rules stand in both accounts' templates, the dry run named no other change, and the work account's rendered file held all four after the next session start. The second count is in the backlog, around 2027-02-01. | 16 | 8 |
 | 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15; 12 unless it waits for the user | 11 |
 | 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 12 |
 | 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 12 |
 | 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 13 |
 | 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 22 | 13 |
-| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19, 28 | 13 |
-| 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 21, 22, 27; 20 on the user's word | 14 |
+| 30 | [powershell-guard](v21/tickets/30-powershell-guard/prd.md) | ready (added 2026-12-24) | 04, 28 | 12 |
+| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19, 28, 30 | 13 |
+| 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 21, 22, 27, 30; 20 on the user's word | 14 |
 | 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | the last release that was made | 15 |

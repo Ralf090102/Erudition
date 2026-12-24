@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import itertools
 import json
 import os
 import subprocess
@@ -16,19 +17,24 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import access_world
+import pace
 from conftest import approve
-from erudition import sessions
+from erudition import commands, sessions
 from erudition.access import AccountView, load_lock
 from erudition.sessions import PROVIDERS, AutoCompaction, Record, Split, compacts_at, known_window, recent, split_for, story
+from ui_world import link
 
 SESSION = "11111111-2222-4333-8444-555555555555"
+ON_THIS_DISK = "C:\\code\\widget" if sys.platform == "win32" else "/code/widget"
+"""A made-up folder as this system writes one, for a session that names files
+of the test's own: which paths are whole, a session's folder tells."""
 CLAUDE = PROVIDERS["claude"]
 WRITTEN = "Written: {}\n\n--- {} (current)\n+++ {} (new)\n"
 
@@ -85,7 +91,7 @@ def file(vault: str, rel: str) -> str:
 
 def everything(vault: str) -> Log:
     """One of each event, each way a call can fail, and a compaction."""
-    log = Log()
+    log = Log(cwd=ON_THIS_DISK)
     log.raw(json.dumps({"type": "mode", "mode": "normal"}))
     log.prompt("Plan the widget")                                                                        # 10:01
     log.raw(json.dumps({"type": "ai-title", "aiTitle": "Widget plan"}))
@@ -95,7 +101,7 @@ def everything(vault: str) -> Log:
     log.tool("mcp__my-notes__read_note", {"path": "No.md"}, "boom", error=True)
     log.tool("Read", {"file_path": file(vault, "Memory/style.md")}, "1\tShort\n")                        # 10:11, 12
     log.tool("Read", {"file_path": file(vault, "Memory/no.md")}, "<tool_use_error>no", error=True)
-    log.tool("Read", {"file_path": "/code/widget/main.py"}, "1\tpass\n")
+    log.tool("Read", {"file_path": f"{ON_THIS_DISK}/main.py"}, "1\tpass\n")
     log.tool("mcp__other__write_note", {"path": "New.md", "content": "# New\n"}, "Written: New.md")      # 10:17, 18
     log.tool("mcp__other__write_note", {"path": "New.md", "content": "x"}, "Note already exists: New.md. Pass …")
     log.tool("mcp__other__write_note", {"path": "B.md", "content": "x", "dry_run": True}, "Dry run: would create B.md")
@@ -163,7 +169,7 @@ def test_a_session_with_one_of_everything(tmp_path):
     vault = tmp_path / "my-vault"
     record = read(everything(vault.as_posix()).data(), tmp_path)
     assert (record.session, record.title, record.cwd, record.model, record.entrypoint) == (
-        SESSION, "Widget plan", "/code/widget", "claude-opus-5-5", "t3-code")
+        SESSION, "Widget plan", ON_THIS_DISK, "claude-opus-5-5", "t3-code")
     assert (record.started, record.updated) == (at(1), at(49))
     assert (record.tokens, record.window, record.compactions) == (22_000, None, 1)
     assert record.growth == [(at(3), 1000), (at(43), 50_000), (at(43), 4_000),
@@ -255,7 +261,7 @@ def test_an_account_sees_only_notes_and_projects_it_may_read(tmp_path):
     world = access_world.build(tmp_path)
     approve(world.vault)
     lock = load_lock(world.vault)
-    log = Log()
+    log = Log(cwd=ON_THIS_DISK)
     for path in ("01-Projects/Kestrel/Kestrel.md", "05-Self/Diary.md", "System/../05-Self/Diary.md", "../outside.md"):
         log.tool("mcp__my-notes__read_note", {"path": path}, "text")
     log.tool("Write", {"file_path": str(world.vault / "05-Self" / "Diary.md"), "content": "Dear diary"}, "The file …")
@@ -288,7 +294,7 @@ def test_a_command_tells_when_it_was_called_and_whether_it_failed(tmp_path):
     assert commands_told(read(log.data(), tmp_path), tmp_path) == [
         {"kind": "command", "at": at(0), "said": "make build", "failed": False},
         {"kind": "command", "at": at(2), "said": "git status", "failed": True},
-        {"kind": "command", "at": at(4), "said": "sleep 9"},
+        {"kind": "command", "at": at(4), "said": "sleep 9", "routine": True},
         {"kind": "command", "at": at(8), "said": "a command", "failed": False},
         {"kind": "command", "at": at(10), "said": "pytest -q"},
     ]
@@ -318,6 +324,261 @@ def test_a_commands_result_leaves_a_record_read_before_it_as_it_was(tmp_path):
     assert [event.get("failed") for event in commands_told(before, tmp_path)] == [None]
 
 
+def read_told(log: Log, tmp_path: Path) -> list[tuple]:
+    """Every `.md` file the Story names of a session, wherever it lies, with
+    the minute and whether it was only searched."""
+    told = story(read(log.data(), tmp_path), tmp_path / "my-vault", outside=lambda path: "")
+    return [(event["at"], event["path"], event.get("searched", False)) for event in told if event["kind"] == "read"]
+
+
+def test_the_notes_a_command_read_are_told_at_its_call(tmp_path):
+    log = Log()
+    log.tool("Bash", {"command": "cat a.md B.MD a.md main.py; grep x c.md"}, "text")                     # 10:00, 01
+    log.tool("Bash", {"command": "cat plan.md"}, "text", cwd="/code/widget/specs")
+    log.tool("PowerShell", {"command": "Get-Content d.md; Select-String x e.md"}, "text")
+    log.tool("Read", {"file_path": "f.md"}, "text")                                                      # 10:06, 07
+    log.tool("Grep", {"pattern": "x", "path": "g.md"}, "g.md: x")                                        # 10:08, 09
+    log.tool("Grep", {"pattern": "x", "path": "docs"}, "docs/h.md")
+    log.tool("Grep", {"pattern": "x", "path": "main.py"}, "main.py")
+    assert read_told(log, tmp_path) == [
+        (at(0), "/code/widget/a.md", False), (at(0), "/code/widget/B.MD", False), (at(0), "/code/widget/c.md", True),
+        (at(2), "/code/widget/specs/plan.md", False), (at(4), "/code/widget/d.md", False), (at(4), "/code/widget/e.md", True),
+        (at(7), "/code/widget/f.md", False), (at(8), "/code/widget/g.md", True)]
+
+
+def targets(record: Record) -> list[tuple[str, str]]:
+    """What "What fills it" and "How it got here" name of each tool's item, in order."""
+    items = itertools.chain(record.waiting, *(step["items"] for step in record.steps))
+    return sorted((item["name"], item["target_kind"], item["target"]) for item in items if "target" in item and item["name"] != "Reply")
+
+
+def test_a_file_tool_names_its_file_from_the_folder_it_ran_in(tmp_path, monkeypatch):
+    """Claude Code takes `~` and a name from the folder the shell stands in,
+    and writes both down as they were given (2.1.353, tried). Every line has the folder of its moment."""
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: PurePosixPath("/home/me")))
+    log, there, vault = Log(), "/code/other/docs", PurePosixPath("/home/me/my-vault")
+    log.tool("Read", {"file_path": "a.md"}, "text", cwd=there)                                           # 10:00, 01
+    log.tool("Read", {"file_path": "~/b.md"}, "text")
+    log.tool("Grep", {"pattern": "x", "path": "c.md"}, "text", cwd=there)                                # 10:04, 05
+    log.tool("Grep", {"pattern": "x", "path": "~/d.md"}, "text")
+    log.tool("Read", {"file_path": "../e.md"}, "text", cwd=there)                                        # 10:08, 09
+    log.tool("Edit", {"file_path": "f.md", "old_string": "a", "new_string": "b"}, "The file …", cwd=str(vault / "Daily"))
+    log.tool("Write", {"file_path": "~/my-vault/g.md", "content": "x"}, "File created successfully at: …")
+    log.tool("NotebookEdit", {"notebook_path": "h.ipynb", "new_source": "x"}, "ok", cwd=there)
+    log.tool("Read", {"file_path": "/abs/i.md"}, "text", cwd=there)                                      # 10:16, 17
+    log.answer(2000)
+    record = read(log.data(), tmp_path)
+    named = [("/code/other/docs/a.md", at(1)), ("/home/me/b.md", at(3)), ("/code/other/docs/../e.md", at(9)), ("/abs/i.md", at(17))]
+    searched = [("/code/other/docs/c.md", at(4)), ("/home/me/d.md", at(6))]
+    assert read_told(log, tmp_path) == sorted([*((when, path, False) for path, when in named), *((when, path, True) for path, when in searched)])
+    assert [(event["path"], event["created"]) for event in story(record, vault) if event["kind"] == "changed"] == [("Daily/f.md", False), ("g.md", True)]
+    assert record.reads == {path: 1 for path, _ in (*named, *searched)}
+    assert targets(record) == [
+        ("Edit", "path", "/home/me/my-vault/Daily/f.md"), ("Grep", "text", "x"), ("Grep", "text", "x"),
+        ("NotebookEdit", "path", "/code/other/docs/h.ipynb"),
+        *(("Read", "path", path) for path in sorted(path for path, _ in named)), ("Write", "path", "/home/me/my-vault/g.md")]
+
+
+NO_PLACE = ["\\\\server\\share\\x.md", "//server/share/x.md", "\\Users\\x.md", "/Users/x.md", "C:x.md", "$HOME/x.md", "~me/x.md", " x.md",
+            "Microsoft.PowerShell.Core\\FileSystem::C:\\code\\x.md", "docs.\\x.md"]
+
+
+@pytest.mark.parametrize("name", NO_PLACE)
+@pytest.mark.parametrize("tool, key, says", [
+    ("Read", "file_path", "{}"), ("Grep", "path", "{}"), ("Bash", "command", "cat '{}'"), ("PowerShell", "command", "Get-Content '{}'")])
+def test_a_file_without_a_place_is_told_by_its_name_and_to_no_account(tmp_path, tool, key, says, name):
+    """Of a session on Windows, whose vault is around it: the name is no
+    note's, no folder is made up, and nothing counts it for a file that was read."""
+    world = access_world.build(tmp_path)
+    approve(world.vault)
+    log = Log(cwd="C:\\code\\widget")
+    log.tool(tool, {key: says.format(name)}, "text")
+    log.answer(2000)
+    record = read(log.data(), tmp_path)
+
+    def told(view: AccountView | None, **how) -> list[dict]:
+        return [{key: value for key, value in event.items() if key != "at"} for event in story(record, world.vault, view, **how) if event["kind"] == "read"]
+
+    assert told(None, outside=lambda path: "a made-up folder") == [
+        {"kind": "read", "path": name, "folder": "", **({"searched": True} if tool == "Grep" else {})}]
+    assert told(None) == told(AccountView("tundra", load_lock(world.vault), world.vault), outside=lambda path: "a folder") == []
+    assert record.reads == record.note_chars == {}
+    assert [row for row in targets(record) if row[1] == "path"] == []
+    if tool == "Read":
+        assert targets(record) == [("Read", "text", name)]
+
+
+def test_a_call_that_names_no_file_tells_of_none(tmp_path):
+    log = Log()
+    for tool in ("Read", "Edit", "Grep", "Glob", "Bash"):
+        log.tool(tool, {"pattern": "x"}, "text")
+    record = read(log.data(), tmp_path)
+    assert [event["kind"] for event in record.events] == ["started", "command"]
+    assert targets(record) == [("Grep", "text", "x")] and record.reads == {}
+
+
+def test_a_command_that_read_nothing_in_the_end_tells_no_note(tmp_path):
+    """One that failed, was refused, runs in the background or was moved
+    there, was a subagent's, or has no result yet."""
+    log = Log()
+    log.tool("Bash", {"command": "cat a.md"}, "Exit code 1\ncat: a.md: No such file or directory", error=True)
+    log.tool("Bash", {"command": "cat a.md"}, "The user doesn't want to proceed with this tool use.", error=True)
+    log.tool("Bash", {"command": "cat a.md"}, "<tool_use_error>Cancelled</tool_use_error>")
+    log.tool("Bash", {"command": "cat a.md", "run_in_background": True}, "Command running in background with ID: b1")
+    log.tool("Bash", {"command": "cat a.md"}, "Command did not complete", toolUseResult={"backgroundTaskId": "b2"})
+    log.tool("Bash", {"command": "cat a.md"}, "text", isSidechain=True)
+    log.tool("Grep", {"pattern": "x", "path": "a.md"}, "<tool_use_error>No such file</tool_use_error>", error=True)
+    log.answer(1000, {"type": "tool_use", "id": "toolu_open", "name": "Bash", "input": {"command": "cat a.md"}})
+    assert read_told(log, tmp_path) == []
+
+
+def test_a_command_tells_only_the_notes_it_surely_read(tmp_path):
+    """The result of a call decides, and it is that call's own."""
+    log = Log()
+    log.tool("Bash", {"command": "cat a.md gone.md | head -500"}, "text\n" * 300 + "cat: gone.md: No such file or directory\n")
+    log.tool("Bash", {"command": "pushd ../other && cat b.md && popd && grep x c.md"}, "~/other\ntext")
+    log.tool("Bash", {"command": "[ -f d.md ] && cat d.md; ls"}, "main.py")
+    log.tool("PowerShell", {"command": "gc gone.md; gc e.md"},
+             "Get-Content: Cannot find path '/code/widget/gone.md' because it does not exist.\ntext")
+    assert read_told(log, tmp_path) == [
+        (at(0), "/code/widget/a.md", False), (at(2), "/code/other/b.md", False), (at(2), "/code/widget/c.md", True),
+        (at(6), "/code/widget/e.md", False)]
+
+
+def test_a_file_that_a_link_makes_another_one_is_not_told(tmp_path):
+    """`cat link/../x.md` opens the file beside what the link leads to. Its
+    folder in the command's text is the one beside the link."""
+    code, elsewhere = tmp_path / "code", tmp_path / "elsewhere" / "deep"
+    elsewhere.mkdir(parents=True)
+    (code / "plain").mkdir(parents=True)
+    link(code / "link", elsewhere)
+    log = Log()
+    for command in ("cat link/../a.md", "cd link && cat ../b.md", "cat plain/../c.md", "cd link && cd .. && cat d.md", "cat link/e.md",
+                    "cat gone/../f.md"):
+        log.tool("Bash", {"command": command}, "text", cwd=str(code))
+    told = [Path(path) for _, path, _ in read_told(log, tmp_path)]
+    assert told == [code / "c.md", code / "d.md", code / "link" / "e.md", code / "f.md"]
+    record = read(log.data(), tmp_path)
+    assert not [event for event in story(record, tmp_path / "my-vault", outside=lambda path: "") if "reached" in event]
+
+
+def test_parallel_commands_each_tell_their_own_notes(tmp_path):
+    log = Log()
+    log.answer(1000, *({"type": "tool_use", "id": f"toolu_{name}", "name": "Bash", "input": {"command": f"cat {name}.md"}}
+                       for name in "abc"))
+    for name, error in (("c", False), ("a", True), ("b", False)):
+        log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": f"toolu_{name}", "content": "text", "is_error": error}]})
+    assert [path for _, path, _ in read_told(log, tmp_path)] == ["/code/widget/b.md", "/code/widget/c.md"]
+    told = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert [(event["said"], event["failed"]) for event in told] == [("cat a.md", True), ("cat b.md", False), ("cat c.md", False)]
+
+
+@pytest.mark.parametrize("command, result, routine", [
+    ("grep x a.md", "", True),
+    ("grep x a.md", "Exit code 1", True),
+    ("cat a.md | grep x", "Exit code 1\n", True),
+    ("ls | grep x", "Exit code 1", True),
+    ("ls | grep x", "Exit code 2", False),
+    ("grep x a.md", "Exit code 2\ngrep: a.md: No such file", False),
+    ("grep x a.md", "Exit code 127", False),
+    ("grep x a.md", "The user doesn't want to proceed with this tool use.", False),
+    ("ls build", "Exit code 1\nls: build: No such file", False),
+    ("make", "", False),
+])
+def test_a_routine_command_that_failed_is_routine_no_more(tmp_path, command, result, routine):
+    """But for a search or a comparison, whose exit code 1 is an answer.
+    Claude Code starts the result of a failed command with its exit code: of
+    179 failed ones in 57 real sessions (2.1.353), 95 say one, and 84 were
+    refused or never ran."""
+    log = Log()
+    log.tool("Bash", {"command": command}, result or "text", error=bool(result))
+    (event,) = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert (event.get("routine", False), event["failed"]) == (routine, bool(result))
+
+
+@pytest.mark.parametrize("command, result, routine", [
+    ("git checkout src", "Updated 3 paths from the index", False),
+    ("git status && git checkout src 2>&1 | tail -1", "On branch main\nUpdated 1 path from 4f1c2ab\n", False),
+    ("git log -300 && git checkout src", "a commit\n" * 300 + "Updated 1 path from the index", False),
+    ("git checkout src", "Switched to branch 'src'", True),
+    ("git checkout src", "", True),
+    ("grep -rn checkout notes", "Updated 1 path from the index", True),
+])
+def test_a_checkout_of_files_is_told_from_a_branchs_by_its_result(tmp_path, command, result, routine):
+    """`src` can name either; the words are those the next test has git say."""
+    log = Log()
+    log.tool("Bash", {"command": command}, result)
+    (event,) = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert event.get("routine", False) is routine
+
+
+def test_git_says_how_many_files_it_put_back(tmp_path):
+    """On its error output (2.56), for a folder's name alone as well."""
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True, encoding="utf-8", timeout=60,
+                              env={**os.environ, "LC_ALL": "C", "LANGUAGE": ""}, check=True)
+        return done.stderr
+
+    git("init", "-q")
+    (tmp_path / "src").mkdir()
+    for text in ("kept", "lost"):
+        (tmp_path / "src" / "a.txt").write_text(text, encoding="utf-8")
+        if text == "kept":
+            git("add", "src")
+    assert commands.threw_files_away("git checkout src", git("checkout", "src"))
+    assert (tmp_path / "src" / "a.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_what_only_the_story_asks_of_a_command_is_worked_out_when_it_asks_and_once(tmp_path):
+    """The start page reads the transcript of every session and asks none of
+    it, and an open thread's Story is told again at each new line. Each move
+    before a read is looked for in the result, which took 2.7 times as long
+    as reading did (2026-12-24): the first Story has that still to do, and
+    the next one nothing of it. Both are held to what this machine takes for
+    the other, since no number of passes fits them all."""
+    log = Log()
+    for _ in range(30):
+        log.tool("Bash", {"command": " && ".join(f"cd {n}-meadow && cd .." for n in range(190)) + " && cat a.md"}, "The brook runs on.\n" * 1_500)
+    data, records = log.data(), []
+
+    def told() -> list[dict]:
+        return story(records[0], tmp_path, outside=lambda path: "")
+
+    reading = pace.seconds(lambda: records.append(read(data, tmp_path)))
+    begun = time.process_time()
+    assert [event["kind"] for event in told()] == ["started", *["command", "read"] * 30]
+    asking = time.process_time() - begun
+    assert reading < asking and pace.seconds(told) < asking / 10
+
+
+def test_a_powershell_command_is_never_routine(tmp_path):
+    """Its text is read as Bash's to judge it, and `(…)` runs what it holds."""
+    log = Log()
+    log.tool("PowerShell", {"command": "mkdir (Remove-Item build)"}, "")
+    assert "routine" not in commands_told(read(log.data(), tmp_path), tmp_path)[0]
+
+
+def test_a_note_outside_the_vault_is_told_with_its_folder_if_the_viewer_may_know_of_it(tmp_path):
+    """`outside` says which, and gives the folder; without it none is told.
+    A file that isn't a note, or was changed, isn't."""
+    vault, there = tmp_path / "my-vault", f"{ON_THIS_DISK}{os.sep}"
+    log = Log(cwd=ON_THIS_DISK)
+    log.tool("Bash", {"command": f"cat specs/plan.md secret.md main.py; grep x {vault.as_posix()}/Beds.md"}, "text")
+    log.tool("Read", {"file_path": "main.py"}, "text")
+    log.tool("Write", {"file_path": "specs/plan.md", "content": "x"}, "File created successfully at: …")
+    record = read(log.data(), tmp_path)
+
+    def told(**how) -> list[dict]:
+        return [event for event in story(record, vault, **how) if event["kind"] in ("read", "changed")]
+
+    asked: list[str] = []
+    assert told(outside=lambda path: (asked.append(path), None if "secret" in path else "specs")[1]) == [
+        {"kind": "read", "at": at(0), "path": f"{there}specs{os.sep}plan.md", "folder": "specs"},
+        {"kind": "read", "at": at(0), "path": "Beds.md", "searched": True}]
+    assert set(asked) == {f"{there}specs{os.sep}plan.md", f"{there}secret.md"}
+    assert told() == [{"kind": "read", "at": at(0), "path": "Beds.md", "searched": True}]
+
+
 def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):
     vault, link = tmp_path / "my-vault", tmp_path / "link"
     vault.mkdir()
@@ -326,7 +587,7 @@ def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):
         link.symlink_to(vault, target_is_directory=True)
     except OSError:
         pytest.skip("this machine doesn't let the user make links")
-    log = Log()
+    log = Log(cwd=ON_THIS_DISK)
     log.tool("Read", {"file_path": str(link / "Note.md")}, "x")
     log.tool("Read", {"file_path": str(vault / "Note.md")}, "x")
     log.tool("Read", {"file_path": str(tmp_path / "my-vault-2" / "Note.md")}, "x")
@@ -1156,7 +1417,7 @@ def big_transcript(path: Path, size: int) -> None:
 FIRST_READ = """\
 import sys, time
 from pathlib import Path
-from erudition import sessions
+from erudition import commands, sessions
 begun = time.process_time()
 sessions.PROVIDERS["claude"].open(Path(sys.argv[1])).read()
 print(time.process_time() - begun)
@@ -1233,18 +1494,18 @@ def test_a_shell_command_is_named_by_its_program_and_nothing_after_it(tmp_path, 
 def test_paths_are_targets_named_in_the_vault_by_their_vault_path(tmp_path):
     """A failed read and a file tool's edit of a vault note carry its path
     as a target, so a view can leave it out."""
-    vault = tmp_path / "my-vault"
-    log = Log()
+    vault, main = tmp_path / "my-vault", f"{ON_THIS_DISK}/main.py"
+    log = Log(cwd=ON_THIS_DISK)
     said(log, "a1", 8_100, call("t1", "Read", file_path=str(vault / "Private/Diary.md")),
          call("t2", "Edit", file_path=str(vault / "Private/Diary.md"), old_string="a", new_string="b"),
-         call("t3", "Write", file_path="/code/main.py", content="x"))
+         call("t3", "Write", file_path=main, content="x"))
     result(log, "t1", "<tool_use_error>File does not exist.</tool_use_error>", error=True)
     result(log, "t2", "The file has been updated.")
     result(log, "t3", "File created.")
     said(log, "a2", 8_200)
     found = sessions.message_items(read(log.data(), tmp_path), SETUP, vault)
     assert sorted((i["name"], i["target"], i["target_kind"]) for i in found["items"] if i["kind"] == "tool") == [
-        ("Edit", "Private/Diary.md", "path"), ("Read", "Private/Diary.md", "path"), ("Write", "/code/main.py", "path")]
+        ("Edit", "Private/Diary.md", "path"), ("Read", "Private/Diary.md", "path"), ("Write", main, "path")]
 
 
 class StepsToy(Toy):

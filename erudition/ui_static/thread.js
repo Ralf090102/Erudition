@@ -19,7 +19,7 @@ import {seen} from "./compact.js";
 
 const POLL_MS = 5_000, STEP = 30;
 const kept = new Map();
-let commands = !!stored("commands"), how = !!stored("how");
+let commands = !!stored("commands"), routine = !!stored("routine"), how = !!stored("how");
 
 const id = () => S.route.arg || S.thread;
 function current() {
@@ -63,6 +63,7 @@ async function load() {
   askSplit(thread, t);
   askSettings(thread, t);
   askTree(thread, t);
+  askRoutine(thread, t);
 }
 function said(text) {
   try { return JSON.parse(text).error; } catch { return "no answer"; }
@@ -222,14 +223,36 @@ function question(doc) {
     h("p", {class: "asked lines"}, words),
     t3Link(doc.link) ? h("a", {class: "button main", href: t3Link(doc.link), "data-k": "open in t3"}, "Open in T3 Code") : muted("Answer it in T3 Code."));
 }
+/* The routine commands: asked for only while they show, and once for each
+   change of the thread's commands; `again` is a person's second try. */
+async function askRoutine(thread, t, again = false) {
+  const {story} = t.doc ?? {}, own = t.routine ??= {};
+  if (!commands || !routine || !story?.routine || own.asking) return;
+  const at = `${story.routine} ${story.commands.length} ${story.commands_more}`;
+  if (own.at === at && !again) return;
+  Object.assign(own, {asking: true, at, again, error: null});
+  if (again) draw();
+  const said = await call("/api/routine", {thread});
+  Object.assign(own, {asking: false, again: false}, said.error ? {error: said.error} : {said});
+  drawSoon();
+  askRoutine(thread, t);
+}
+/* How the open list stands with them, for `storyPart`. While a newer list
+   comes by itself, the older one stays without a word. */
+function routineList(t) {
+  const thread = id(), {said, error, again} = t.routine ?? {};
+  return {open: routine, loading: !said || again, said, error, again: () => askRoutine(thread, t, true),
+    swap: () => { routine = !routine; keep("routine", routine ? "shown" : ""); draw(); askRoutine(thread, t, !!error); }};
+}
 /* The story behind a ruler, its newest first, with "All N" while some are
    folded away. Its commands are out of it until this tab asks for them. */
 function story(doc, t) {
-  const total = doc.story.events.length, part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }, commands);
-  const swap = () => { commands = !commands; keep("commands", commands ? "shown" : ""); draw(); };
+  const thread = id(), total = doc.story.events.length;
+  const part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }, commands ? routineList(t) : null);
+  const swap = () => { commands = !commands; keep("commands", commands ? "shown" : ""); draw(); askRoutine(thread, t); };
   part.classList.add("rt");
   part.querySelector(":scope > h2").replaceWith(h("div", {class: "section-head"}, h("h2", {class: "section-label"}, "Story"),
-    h("div", {}, doc.story.commands.length ? btn(commands ? "Hide commands" : "Show commands", swap, "commands", "text mono") : null,
+    h("div", {}, doc.story.commands.length || doc.story.routine ? btn(commands ? "Hide commands" : "Show commands", swap, "commands", "text mono") : null,
       total > t.shown ? btn(`All ${total}`, () => { t.shown = Infinity; draw(); }, "all story", "text mono") : null)));
   return part;
 }
