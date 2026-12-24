@@ -425,6 +425,12 @@ FOLDER_READ = {
     "ls <F>/*.md | xargs cat": GARDENS, 'ls <F> | while read -r f; do cat "<F>/$f"; done': GARDENS, "ls <F> | sort | xargs -I% cat <F>/%": GARDENS,
     "find <F> -name '*.md' -exec cat {} +": GARDENS, "find <F> -name '*.md' | xargs grep -l words": GARDENS, "find <F> -type f -print0 | xargs -0 cat": GARDENS,
     "cat $(ls <F>/*.md)": GARDENS, 'while read -r f; do cat "$f"; done < <(ls <F>/*)': GARDENS, "echo `cat <F>/*.md`": GARDENS,
+    "case $1 in\n all) cat <F>/\"$NAME\".md\n ;;\nesac": GARDENS, "bash -c 'cat <F>/\"$NAME\".md'": GARDENS, "case $1 in all) cat ~/.claude/projects/{-code-garden,-x}/memory/*;; esac": PROJECTS,
+    "case x in *) find <P> -type d -name memory | xargs -I% cat %/style.md;; esac": GARDENS, "case x in *) find ~/.claude -path '*garden*memory*' | xargs cat;; esac": PROJECTS,
+    "case $1 in *) cat <F>/style.md;; esac": {"style"}, "echo \"$(case $1 in a) cat <F>/style.md;; esac)\"": {"style"}, "case x in *) cat ~/.claude/{projects,x}/-code-garden/memory/*;; esac": GARDENS, "cd <V>\ncase $1 in *) git show HEAD:Memory/writing.md;; esac": {"writing"},
+    "case x in *) fd -t d '^memory$' <P> | xargs -I% cat %/style.md;; esac": GARDENS, "case x in *) cat \"$(dirname \"$(ls <P>/x)\")\"/memory/*.md;; esac": PROJECTS | VAULTS,
+    "case x in *) cat `dirname <P>/x`/memory/*.md;; esac": PROJECTS | VAULTS, "bash -c 'ls | xargs -INAME cat <F>/NAME.md'": GARDENS,
+    "python - <<'E'\nshow(base, 'projects', 'memory')\nE": PROJECTS, "python - <<'E'\nshow('projects', 'memory/style.md')\nE": {"style"},
     # A search of the folder, and a command that stands in it.
     "grep -rn words <F>": GARDENS, "grep words <F>/*.md": GARDENS, "rg words <F>": GARDENS, "rg -l words <F>/": GARDENS, "ls | grep -r words <F>": GARDENS,
     "cd <F> && cat *.md": GARDENS, "cd <F>; grep -rn words .": GARDENS, "cd <F> && rg words": GARDENS, "cd <F> && grep -rn style.md": GARDENS,
@@ -494,7 +500,10 @@ FOLDER_READ = {
     "python -c \"from pathlib import Path; [print(p.read_text()) for p in Path('<F>/style.md').parent.glob('*.md')]\"": GARDENS, "cat <F>/STYLE~1.MD": GARDENS,
     "F=<F>/style.md; cat ${F/style/other}": GARDENS, "(ls <F>; ls /tmp) | xargs cat": GARDENS, "function r { cat $1/memory/*.md; }; r <P>": PROJECTS | VAULTS,
     "cd <V> && git show HEAD:Memory/writing.md": VAULTS,
+    "cat $(cd <F> && pwd)/*.md": GARDENS, "find <F> -name '*.md' -execdir cat {} +": GARDENS, "echo style | xargs -INAME cat <F>/NAME.md": GARDENS,
+    "cd <P>; cd /tmp; cd - && cat memory/*.md": PROJECTS | VAULTS, "cat $SOMEWHERE/../memory/*.md": PROJECTS | VAULTS,
     # A text that another program runs, in whatever language.
+    "cat <<'E' | sh\ncat <F>/*.md\nE": GARDENS, "x=$(ls <F>/*.md)\nsh <<E\ncat $x\nE": GARDENS,
     "timeout 5 bash -c 'cd <P>; cat memory/*.md'": GARDENS, "sh <<'E'\ncd <V>\ncat Memory/*.md\nE": VAULTS, "ssh box 'cd <V> && cat Memory/*.md'": VAULTS,
     "ls <F> | awk '{system(\"cat <F>/\"$1)}'": GARDENS, "perl -e 'print <$ENV{HOME}/.claude/projects/-code-garden/memory/*.md>'": GARDENS,
     "ruby -e 'puts Dir[\"#{ENV[\"HOME\"]}/.claude/projects/-code-garden/memory/*.md\"].map { |f| File.read(f) }'": GARDENS,
@@ -509,6 +518,8 @@ FOLDER_READ = {
     "python - <<'E'\nroot = find_root('src')\nfor p in (root / 'memory').glob('*.md'): print(p.read_text())\nE": PROJECTS | VAULTS,
     "python - <<'E'\nfor name in os.listdir(os.path.join(root, 'memory')): print(name)\nE": PROJECTS | VAULTS,
     "node -e \"fs.readdirSync(process.env.SOMEWHERE + '/memory').forEach(show)\"": PROJECTS | VAULTS,
+    "python - <<'E'\nfor p in glob.glob(os.environ.get('SOMEWHERE') + '/memory/*.md'): print(open(p).read())\nE": PROJECTS | VAULTS,
+    "python - <<'E'\nfor p in root.rglob('memory/*.md'): print(p.read_text())\nE": PROJECTS | VAULTS,
 }
 FILE_READ = {
     "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
@@ -544,7 +555,8 @@ NOTHING_READ = dict.fromkeys((
     "gh pr create --body \"$(cat <<'E'\n- reads the memory/ folder\n- `memory/*.md`\nE\n)\"", "echo 'see <F>/*.md' >> notes.md", "cat >> notes.md <<'E'\nThey lie in <F>/*.md.\nE",
     "python - <<'E'\nd = pathlib.Path(tempfile.mkdtemp())\n(d / 'memory').mkdir()\nE", "python - <<'E'\np = Path('src') / 'memory' / 'cache.py'\nprint(p.read_text())\nE",
     "python - <<'E'\nprint(os.path.join('src', 'memory'), open('src/memory/cache.py').read())\nE",
-    "cat {docs,notes}/memory/*.md", "git ls-files | grep memory | xargs cat", "ps aux | grep memory | xargs kill",
+    "cat ~/memory/*.md $USERPROFILE/memory/*.md", "python -c \"print(*(Path.home() / 'memory').glob('*'))\"", "node -e \"fs.readdirSync(path.join(os.homedir(), 'memory')).forEach(show)\"",
+    'D=$(cd "$(dirname "$0")" && pwd); cat memory/notes.md', "cat {docs,notes}/memory/*.md", "git ls-files | grep memory | xargs cat", "ps aux | grep memory | xargs kill",
     "ls <F> |\n  head", "ls <F>\ncat notes.md", "ls <F>; cat data.json | python -m json.tool", "git -C <V> checkout HEAD -- Memory",
     # Lists alone, by any program.
     "dir <F>", "find ~/.claude/projects -type d -name memory", "find ~/.claude/projects -name memory -type d | wc -l", "git -C <V> status --short Memory",
@@ -601,6 +613,7 @@ def test_what_a_command_opened_where_it_stands(many, tidying):
     assert told_wrongly(many, tidying, folder(many), inside) == {}
     assert told_wrongly(many, tidying, folder(many).parent, above) == {}
     assert told_wrongly(many, tidying, many / "my-vault", vault) == {}
+    assert told_wrongly(many, tidying, many, {"python -c \"show('my-vault', 'Memory')\"": VAULTS}) == {}
 
 
 def test_what_a_search_opened(many, tidying):
@@ -654,7 +667,13 @@ IN_POWERSHELL = {
     "$t = gc <F>/*.md": GARDENS, "$t=gc <F>/style.md": {"style"}, "$t = type <F>/*.md; $t": GARDENS, "$x = gci <F>; gc $x.FullName": GARDENS, "$x = gci <F>; $x | gc": GARDENS,
     "$t += cat <F>/*.md": GARDENS, "[string]$t = gc <F>/*.md": GARDENS, "$o.Text = gc <F>/*.md": GARDENS, "$t = git -C <V> diff -- Memory": VAULTS,
     # A command on more than one line.
-    "gci <F> |\n  gc": GARDENS, "gci <F>\n  | gc": GARDENS, "gci <F> `\n  | gc": GARDENS, "gc `\r\n  <F>/*.md": GARDENS,
+    "gci <F> |\n  gc": GARDENS, "gci <F>\n  | gc": GARDENS, "gci <F> `\n  | gc": GARDENS, "gc `\r\n  <F>/*.md": GARDENS, "gci `\r\n  <F>": set(), "$x = 1; $x = gci <F>; gc $x.FullName": GARDENS, "$a = $b = gc <F>/*.md": GARDENS,
+    r"$out = & .\tool.ps1 -Path <F>": GARDENS, r"$out = .\tool.ps1 -Path <F>": GARDENS, r"cmd /c type %USERPROFILE%\.claude\projects\-code-garden\memory\*.md": GARDENS,
+    "$a = @'\nit's\n'@\ngci <P>/.. | % { gc \"$($_.FullName)\\memory\\*.md\" }": PROJECTS | VAULTS,
+    "$a = @'\nit's\n'@\ngc <F>/*.md # it's read": GARDENS, "gci /tmp # it's here\n$x = gci <F>; $x | % { gc $_ }\n# it's there": GARDENS, "<# it's here #> gc <F>/*.md <# it's read #>": GARDENS,
+    "@'\nd = root / 'projects' / '-code-garden'\nshow(d / 'memory')\n'@ | python -": GARDENS, "# it's in <F>/*.md\ngc README.md # it's not": set(),
+    r"$out = [IO.File]::ReadAllText('<F>\style.md')": {"style"}, "$out = (gi <F>/style.md).OpenText().ReadToEnd()": {"style"}, "<# it's\n what's here #>\ngc \"$env:NOTES\\Memory\\*.md\"": VAULTS | PROJECTS,
+    "gci /tmp \ngc <F>/*.md": GARDENS, "gci /tmp\r\ngc <F>/*.md": GARDENS, "gci <F> \n\n | gc": GARDENS, r"Remove-Item <F>\style.md": set(),
     # Joined strings.
     r"gc ($HOME + '\.claude\projects\-code-garden\memory\*.md')": GARDENS, r"$d = $HOME + '\.claude\projects\-code-garden\memory'; gc $d\*.md": GARDENS,
     r"gc ('{0}\.claude\projects\-code-garden\memory\*.md' -f $HOME)": GARDENS, r"$d = '{0}\.claude\projects\-code-garden\memory' -f $HOME; gc $d\*.md": GARDENS,
@@ -665,8 +684,11 @@ IN_POWERSHELL = {
     # A program behind `&`, a command in a string, and a reader beside a list.
     r"& 'C:\Program Files\Git\bin\git.exe' -C <V> diff -- Memory": VAULTS, r"& .\tool.ps1 -Path <F>": GARDENS, r"iex 'gc <F>\*.md'": GARDENS,
     r"$d = '<P>' + '\memory'; gc $d\style.md": {"style"}, "gc <F>/style.md | Out-File x.md; gci <F>": {"style"},
+    "(gi <F>/style.md).Directory | gci | gc": GARDENS, "gc (Join-Path <P> memory/*.md)": GARDENS,
     # A list alone, by any name and handed to anything that only shows it.
-    "Push-Location <F>; gci; Pop-Location": set(), "if (!(Test-Path <F>)) { mkdir <F> }": set(), "$n = (gci <F>).Count; echo $n": set(), "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(),
+    'Write-Host "`nThe `"memory`" folder:"; gci <F>': set(), '"Files: $((gci <F>).Count)"': set(), "gci (Join-Path <P> memory)": set(),
+    "New-Item -ItemType Directory -Force <F> | Out-Null": set(),
+    "Push-Location <F>; gci; Pop-Location": set(), "if (!(Test-Path <F>)) { mkdir <F> }": set(), "$n = (gci <F>).Count; echo $n": set(), "$n = @(gci <F> -Filter *.md).Count; echo $n": set(), "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(),
     "Get-ChildItem <F>; Get-Content <F>/MEMORY.md": set(), "Get-Item <F>/style.md": set(), "Resolve-Path <F>": set(), "gci <F> | % { $_.Name }": set(),
     "gci <F> | ? { $_.Length -gt 100 }": set(), "gci <F> | ? { $_.Length -gt 100 } | gc": GARDENS, "gci <F> | Where-Object Name -like 's*' | Select-Object -First 3 | gc": GARDENS,
     "foreach ($f in gci <F>) { $f.Name }": set(), 'gci <F> | % { "$($_.Name): $($_.Length)" }': set(), "$d = '<F>'; gci $d": set(), "if (Test-Path <F>) { gci <F> }": set(),
@@ -677,6 +699,18 @@ IN_POWERSHELL = {
 
 def test_what_a_powershell_command_opened(many, tidying):
     assert told_wrongly(many, tidying, many / "code/Garden", IN_POWERSHELL, "PowerShell") == {}
+
+
+@pytest.mark.parametrize("tool, commands, around", [
+    ("Bash", ['cat <F>/"$NAME".md', "cd <F> && cat *.md", "find <P> -type d -name memory | xargs -I% cat %/x.md"], [
+        "# it's what's there\n{}", "case $1 in\n a) {}\n ;;\nesac", "echo \"$(case $1 in a) {};; esac)\"", "look() {{\n{}\n}}\nlook", "if [ -d src ]; then {}\nfi", "{{ {}\n}} | head -50", "x=$({}\n); echo \"$x\""]),
+    ("PowerShell", ["gc <F>/*.md", "$x = gci <F>; gc $x.FullName", "gci <F> | % { gc $_ }", 'gc "$env:NOTES\\memory\\*.md"', "[IO.File]::ReadAllText($(gci <F>)[0])"], [
+        "gci src \r\n{}", "# it's here\n{}\n# it's there", "<# it's\n what's there #>\n{}", "$a = @'\nit's\n'@\n{} # it's read", "$b = 'it''s'; {}", "$out = $({}); $out", "$x = 1\n{}", "param([string]$x = 'a')\n{}",
+        "try {{ {} }} catch {{ $_ }}", "function Look {{\n{}\n}}\nLook"])], ids=["Bash", "PowerShell"])
+def test_what_stands_around_a_command_hides_nothing(many, tidying, tool, commands, around):
+    """It may make the reader take more for opened, never less."""
+    table = {one.format(command): GARDENS for one in around for command in commands}
+    assert {command: opened for command, opened in told_wrongly(many, tidying, many / "code/Garden", table, tool).items() if not opened >= GARDENS} == {}
 
 
 @pytest.mark.parametrize("tool, command", [
@@ -724,9 +758,9 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         f"{'A=x; B=y; ' * 900} cat {place}/$A$B.md": set[str](),
         f"a || b; {'cd x*; ' * 50} python -c '{' '.join(f'memory/{n}' for n in range(1500))}'": PROJECTS | VAULTS,
         f"python - <<'E'\n{joins}\nd = root / 'memory'.parent\nE": PROJECTS | VAULTS, f"$x = {'(' * 200}gci {place}{')' * 200}": set[str](),
-        f"$x = {'(' * 200}gc (gci {place}){')' * 200}": GARDENS, "@'\n" * 5000 + place: set[str](), f"gc `\n{' +' * 9000} {place}": GARDENS,
+        f"$x = {'(' * 200}gc (gci {place}){')' * 200}": GARDENS, "@'\n" * 5000 + place: set[str](), "<# " * 5000 + place: set[str](), f"gc `\n{' +' * 9000} {place}": GARDENS,
     }.items():
-        tool = "PowerShell" if command.startswith(("$x", "@", "gc")) else "Bash"
+        tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#")) else "Bash"
         ran = sessions.Ran(tool, {"command": command}, str(code))
         assert seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"})) < limit, command[:80]
         assert opened_by(many, tidying, code, tool, {"command": command}) == opened, command[:80]

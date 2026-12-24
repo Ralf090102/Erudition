@@ -167,11 +167,12 @@ _TAKEN = LIVE, ""
 that another part listed."""
 _HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})|\bPath\.home\(\)|\bos\.homedir\(\)", re.IGNORECASE)
 _PWD = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))|`pwd`")
-_UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%s|#?\{{(?:[^{{}},]*|[^{{}}/]*/[^{{}}]*)\}}")
+_UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%(?:s|\w+%)|\{{(?:[^{{}},]*|[^{{}}/]*/[^{{}}]*)\}}")
 _SOME = re.compile(r"\[[^\[\]/]*\]|\{[^{}]*\}")
 _WILD = re.compile(rf"[{LIVE}{_BELOW}*?]")
 _NO_MEMORY = re.compile(r"\.(?!md$)[A-Za-z0-9]+$", re.IGNORECASE)
-_GAPS = re.compile(r"[\s'\"`=,;()<>|&@]+")
+_GAPS = re.compile(r"[\s=,;()<>|&@]+")
+_QUOTE = re.compile(r"['\"`]")
 _SLASH = re.compile(r"[\\/]")
 _IN_A_WORD = re.compile(r"[=@]|,(?![^{}]*\})|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
 _NOT_ITS_OWN = re.compile(rf"^(?:-\w(?=..)|\^)|[{LIVE}$]$")
@@ -180,23 +181,24 @@ _QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`"
 _VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
 _SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
 _PLACE = re.compile(r"""(?:(?<=['"])|(?<![^\s=(:,]))(?:~|[A-Za-z]:)?[\\/](?![\\/])(?:(?<=['"][\\/])[^'"\n*?$]+|[^\s'"*?$;|&()<>]+)""")
-_FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\{\w+[%/]", re.IGNORECASE)
-"""What gives the folder of a file, so that a file's name stands for all."""
+_FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\{\w+[%/]|\bxargs\b[^\n|;]{0,200}\s(?:-[IJi]|--replace)", re.IGNORECASE)
+"""What gives the folder of a file or puts a name together, so that a file's
+name stands for all."""
 
 _VALUE = r"(?<![\w.)\]])[\w~](?:[\w.]|\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])*"
 _JOINED_TO = re.compile(rf"""(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)|({_VALUE})(?=\s*(?:/\s*[a-z]{{0,2}}(['"`])|\+\s*[a-z]{{0,2}}(['"`])[\\/]))""")
 _IN_A_JOIN = re.compile(r"\bjoin\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
 _SEARCHED_FOR = re.compile(r"""(?<!\bglob)\.(?:r?glob|joinpath)\((?=\s*[a-z]{0,2}(['"`]))""")
 _TWO_STRINGS = re.compile(r"""(['"`])\)*(?:\.\w+\(\))*\s*([/+])\s*[a-z]{0,2}\1""")
-_KEEPS_A_PATH = re.compile(r"(?:\b(?:os|path|pathlib|fs)\.)*\.?\b(?:Path|PurePath|str|sorted|list|get|getenv|expanduser|expandvars|abspath|realpath|resolve|absolute|"
+_KEEPS_A_PATH = re.compile(r"(?:\b(?:os|path|pathlib|fs)\.)*\.?\b(?:Path|PurePath|str|sorted|list|expanduser|expandvars|abspath|realpath|resolve|absolute|"
                            r"iterdir|listdir|scandir|readdirSync|mkdtemp)\(|\)")
 _ONE_NAME = re.compile(r"""[\w.]*?(\w+)(?:\[['"]?([A-Za-z_]\w*)['"]?\]|\[\w*\])?""")
 _SETS_IN_TEXT = re.compile(r"\s*(?:(?:export|const|let|var|my|local)\s+)?\$?([A-Za-z_]\w*)\s*(\+?)=(?!=)\s*(.{0,400}?)\s*")
 _EACH_IN_TEXT = re.compile(r"""\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\s+((?:[^:'"\n]|'[^'\n]*'|"[^"\n]*"){0,400})""")
 _MANY, _LONG, _MOST_FOLDERS, _MOST_PATHS = 100, 400, 20, 10_000
 
-_KNOWN = {"home": ["~"], "HOME": ["~"], **{name: ["/tmp"] for name in ("TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile")}}
-"""What a variable, or a name in a script, gives beside what the command sets."""
+_TEMPORARY = "TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile"
+"""Variables, and names in a script, that hold the folder for passing files."""
 _MOVES, _ENDS = frozenset(("cd", "pushd", "popd")), frozenset(("done", "fi", "esac", "}"))
 _LISTS = frozenset("ls dir find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep".split())
 _GIT_LISTS = frozenset("add branch checkout commit fetch init ls-files mv pull push restore rm stash status switch tag".split())
@@ -223,12 +225,15 @@ def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
     if not isinstance(command, str):
         return set()
     text = _PWD.sub(_HERE, _HOME.sub("~", re.sub(f"[{_BELOW}\0]", "?", command)))
+    if ran.tool == "PowerShell":
+        text = _PS_SCOPE.sub(r"\1", re.sub(r"`\n", " ", text.replace("\r\n", "\n")).replace("`", "").replace("\\", "/"))
     text = _PLACE.sub(lambda one: led(one[0]), text)
     if not walk.may_name(f"{walk.folders[0]}\n{text}"):
         return set()
     walk.may_stand_elsewhere = "||" in text or re.search(r"(?<![$<>\w])\(|\bif\b", text) is not None
     walk.in_powershell = ran.tool == "PowerShell"
-    pipelines = None if len(text) > shellfiles.LONGEST_COMMAND else _in_powershell(text) if walk.in_powershell else shellread.read(text)
+    # platform: the `)` of a `case` would end the `$(` around it for `shellread`.
+    pipelines = None if len(text) > shellfiles.LONGEST_COMMAND or re.search(r"\besac\b", text) else _in_powershell(text) if walk.in_powershell else shellread.read(text)
     try:
         if pipelines is None:
             walk.unknown([], [text])
@@ -272,7 +277,7 @@ class _Walk:
         self.names, self.folders = names, [cwd or LIVE]
         self.called = "|".join(map(re.escape, names))
         self.read, self.listed, self.left = set[Named](), set[Named](), set[Named]()
-        self.values = {name: list(values) for name, values in _KNOWN.items()}
+        self.values = {name: ["/tmp"] for name in _TEMPORARY}
         self.may_stand_elsewhere = self.in_powershell = self.runs = False
         self.paths = 0
 
@@ -313,7 +318,7 @@ class _Walk:
         elif program and not only_lists:
             listed = self._reader(name, program[1:], words, piped) | self.named(part.texts, as_text=True)
         else:
-            listed = self.named([*words, *([_HERE] if only_lists else [])], as_text=True)
+            listed = self.named(words, as_text=True)
         self.listed |= listed
         if part.written or name == "export":
             self.left |= listed
@@ -375,8 +380,6 @@ class _Walk:
         found = self.named([*words, _HERE], as_text=True)
         for text in texts:
             found |= self._in_text(text, words)
-        if "xargs" in words and any(re.match("-[IJi]|--replace", word) for word in words):
-            found = {(folder, "") for folder, _ in found}
         self.read |= found | self._taken(words) | ({_TAKEN} if any("$" in text for text in texts) else set())
         self.runs = True
 
@@ -400,21 +403,20 @@ class _Walk:
                 found |= self._in_text(text, [])
         return found
 
-    def _joined(self, heads: Iterable[str], tails: Iterable[str], folders: Sequence[str] = ()) -> set[Named]:
+    def _joined(self, heads: Iterable[str], tails: Iterable[str]) -> set[Named]:
         """What `tails` name when a program counts them from one of `heads`,
         or searches below it."""
-        tails = [re.sub(r"^(?:\*?[\\/])+", "", tail) for tail in tails if any(map(self._is_called, _SLASH.split(_canonical(tail))))
+        tails = [tail.lstrip("\\/") for tail in tails if any(map(self._is_called, _SLASH.split(_canonical(tail))))
                  and not re.match(rf"[~{LIVE}$]|[A-Za-z]:|[\\/](?!{self.called})", tail, re.IGNORECASE)]
         above = [head.rstrip("\\/") for head in heads if head != "{}" and not self._is_called(_SLASH.split(head)[-1])] if tails else []
-        return set().union(*(self._from(f"{head}/{_BELOW}/{tail}", folders) for head in above for tail in tails))
+        return set().union(*(self._from(f"{head}/{_BELOW}/{tail}") for head in above for tail in tails))
 
-    def _from(self, path: str, folders: Sequence[str] = ()) -> set[Named]:
-        """What `path` names from where the shell stands, or from `folders`."""
-        folders = folders or self.folders
-        if not self.may_name(path) and not any(map(self.may_name, folders)):
+    def _from(self, path: str) -> set[Named]:
+        """What `path` names from where the shell stands."""
+        if not self.may_name(path) and not any(map(self.may_name, self.folders)):
             return set()
         ways = (path, f"./{path}") if path.startswith((LIVE, "$")) else (path,)
-        return set().union(*(self._spots(_whole(way, folder)) for way in ways for folder in folders))
+        return set().union(*(self._spots(_whole(way, folder)) for way in ways for folder in self.folders))
 
     def may_name(self, text: str) -> bool:
         return _WILD.search(text) is not None or any(sign in text for sign in "$[{") or any(name in folded(text) for name in self.names)
@@ -425,18 +427,16 @@ class _Walk:
         said = [piece for word in words for piece in _pieces(word)]
         if said:
             self._set("argv", said)
-        text = _paths_joined(text)
+        bare, text = _QUOTE.sub("", re.sub(r"[)`](?=['\"]?[\\/])", f" {LIVE}", text)), _paths_joined(text)
         self._set_in_text(text)
         quoted = list(dict.fromkeys(next(filter(None, one)) for one in _QUOTED.findall(text) if any(one)))
-        found = set[Named]()
-        for piece in dict.fromkeys(way for one in dict.fromkeys((*quoted, *_GAPS.split(text))) for way in self._filled(one)):
-            if self.may_name(piece):
-                found |= self._from(piece) | {spot for spot in self._spots(_whole(piece.lstrip("\\/]})"), LIVE)) if spot[0].count("/") > 1}
-        heads = [piece for piece in (*quoted, *said, *itertools.chain.from_iterable(self.values.values())) if re.search(r"\w", _canonical(piece))]
-        found |= self._joined(dict.fromkeys(heads), [piece for piece in quoted if self._is_called(_SLASH.split(piece.lstrip("\\/"))[0])], (*self.folders, LIVE))
-        for command in (way for one in (text, *quoted) for way in self._filled(one)):
-            pieces = dict.fromkeys(re.split(r"[\s;|&'\"`]+", command))
-            found |= self._joined([piece for piece in pieces if re.search(rf"[\\/]\w|[{LIVE}$]\w", piece)], pieces)
+        parts = dict.fromkeys((*quoted, *_GAPS.split(_QUOTE.sub(" ", text))))
+        pieces = dict.fromkeys(piece for part in parts for way in self._filled(part) for piece in (*_pieces(way), *way.split("*")))
+        heads = [f"{LIVE}/{piece}" for piece in (*quoted, *said, *itertools.chain.from_iterable(self.values.values())) if re.search(r"\w", _canonical(piece))]
+        found = self._joined([*heads, *(piece for piece in pieces if re.search(rf"[\\/][\w.]|[{LIVE}$]\w", piece))], pieces)
+        whole = (way for part in _GAPS.split(bare) if _SLASH.search(part) for way in self._filled(part))
+        for piece in filter(self.may_name, dict.fromkeys((*pieces, *whole))):
+            found |= self._from(piece) | {spot for spot in self._spots(_whole(piece.lstrip("\\/]})"), LIVE)) if spot[0].count("/") > 1}
         return found
 
     def _set_in_text(self, text: str) -> None:
@@ -474,10 +474,9 @@ class _Walk:
 
 def _pieces(word: str) -> list[str]:
     """The word and what stands behind a sign in it, each also without what
-    isn't the path's own, and as the pattern that it can be."""
+    isn't the path's own."""
     parts = (word, *_IN_A_WORD.split(word))
-    return list(dict.fromkeys(filter(None, (*parts, *(_NOT_ITS_OWN.sub("", part) for part in parts), *(
-        part.replace("\\.", ".").replace(".*", "*") for part in parts if ".*" in part)))))
+    return list(dict.fromkeys(filter(None, (*parts, *(_NOT_ITS_OWN.sub("", part) for part in parts)))))
 
 
 def _said(value: str) -> str:
@@ -485,7 +484,7 @@ def _said(value: str) -> str:
     variable, or `{}` for what can't be told."""
     core = _KEEPS_A_PATH.sub("", value).lstrip("(")
     if string := re.fullmatch(r"""[a-z]{0,2}(['"`])([^'"`]*)\1""", core):
-        return f"{{{string[2]}}}" if re.search(r"\bget(?:env)?\(", value) else string[2]
+        return string[2]
     name = _ONE_NAME.fullmatch(core)
     return core if core == "~" else f"{{{name[2] or name[1]}}}" if name else "{}"
 
@@ -496,8 +495,8 @@ def _paths_joined(text: str) -> str:
     def value(one: re.Match[str]) -> str:
         if one[1] is None:
             return one[0]
-        said, quote = _said(one[1]), one[2] or one[3]
-        return f"{f'{one[1]}, ' if said == '{}' else ''}{quote}{said}{quote}"
+        quote = one[2] or one[3]
+        return f"{quote}{_said(one[1])}{quote}"
 
     text = _IN_A_JOIN.sub(lambda one: re.sub(r",(?![^()]*\))", " /", one[1]), _SEARCHED_FOR.sub(r" / \1**\1 / ", text))
     return _TWO_STRINGS.sub(lambda one: one[2].strip("+"), _JOINED_TO.sub(value, text))
@@ -512,7 +511,7 @@ def _canonical(path: str) -> str:
 
 def _whole(path: str, folder: str) -> str:
     """`path`, counted from `folder`, as an absolute one in slashes."""
-    path = re.sub(r"^.*(?=~/)", "", _canonical(path).replace("\\", "/"))
+    path = _canonical(path).replace("\\", "/")
     if path.startswith("~"):
         path = Path.home().as_posix() + path[1:] if path[1:2] in ("", "/") else LIVE + path[1:]
     folder = folder.replace("\\", "/")
@@ -541,17 +540,17 @@ def _matcher(pattern: str) -> re.Pattern[str]:
 
 
 _PS_PIECE = re.compile(r"""
-      @(?P<q>['"])[ \t]*\n(?P<here>[\s\S]*?)(?:\n[ \t]*(?P=q)@|\Z)
-    | (?P<single>'(?:[^']|'')*') | (?P<double>"(?:[^"`]|`[\s\S]|"")*")
+      @(?P<q>['"])[ \t]*\n(?P<here>[\s\S]*?)(?:\n(?P=q)@|\Z)
+    | (?P<single>'(?:[^']|'')*') | (?P<double>"(?:[^"]|"")*")
     | (?P<sets>(?:\[[\w.]+(?:\[\])?\]\s*)?\$\{?(?P<name>\w+)\}?(?:\.\w+|\[[^\]\n]*\])*\s*(?P<more>\+?)[-*/%?]*=(?!=)\s*)
-    | (?P<skips>(?:`\n|\s)*\+\s*(?=['"$(])|\$\w+\s+in\s|<\#[\s\S]*?\#>|(?<!\S)\#[^\n]*)
-    | (?P<opens>[$@]?\(|@?\{) | (?P<closes>[)}]) | (?P<ends>(?:\|\||&&|\||;|\n(?!\s*\|))\s*) | (?P<calls>&)
-    | (?P<space>(?:`\n|\s)+) | (?P<plain>(?:\$\{\w+\}|[^\s'"|;{}()&`]|`.)+|['"`])""", re.VERBOSE)
+    | (?P<skips>\s*\+\s*(?=['"$(])|\$\w+\s+in\s|<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*)
+    | (?P<opens>[$@]?\(|@?\{) | (?P<closes>[)}]) | (?P<ends>(?:\|\||&&|\||;|\s*\n(?!\s*\|))\s*) | (?P<calls>&)
+    | (?P<space>\s+) | (?P<plain>(?:\$\{\w+\}|[^\s'"|;{}()&])+|['"])""", re.VERBOSE)
 _PS_SCOPE = re.compile(r"(\$\{?)\w+:(?=\w)")
 _IN_POWERSHELL = {name: does for does, names in {
-    "cat": "get-content gc type", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location pop-location", "xargs": "return",
+    "cat": "get-content gc type", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location pop-location",
     "echo": "select-object select sort-object measure-object format-table ft format-list fl foreach-object % where-object ? write-output write-host get-location ! "
-            "test-path resolve-path rvpa split-path out-null remove-item new-item if elseif else foreach for while do switch try catch finally function param",
+            "test-path resolve-path rvpa join-path split-path out-null remove-item new-item if elseif else foreach for while do switch try catch finally function param",
 }.items() for name in names.split()}
 
 
@@ -564,30 +563,24 @@ def _in_powershell(text: str) -> list[Pipeline] | None:
     def in_bash(piece: re.Match[str]) -> str:
         nonlocal begins
         kind, said, is_first = piece.lastgroup, piece[0], begins
-        is_command = kind == "sets" and piece.string[piece.end():][:1].isalpha()
+        is_command = kind == "sets" and re.match(r"[A-Za-z(@]", piece.string[piece.end():piece.end() + 1]) is not None
         begins = kind in ("opens", "ends") or is_first and kind in ("space", "skips") or is_command
         if kind == "sets":
-            return "" if is_command else f"{piece['name']}{piece['more']}="
+            return f"{piece['name']}{piece['more']}=" + ("$_\n" if is_command else "")
         if kind == "here":
             said = piece["q"] + piece["here"].replace(piece["q"], "'" if piece["q"] == '"' else '"') + piece["q"]
-        if said[0] == '"':
-            said = '"' + re.sub(r"""[`"](["$`])""", r"\\\1", said[1:-1]).replace("`", " ") + '"'
         if kind in ("here", "single", "double"):
             return f"echo {said}" if is_first else said
-        return {"skips": "", "ends": f"{said.strip() or chr(10)} ", "opens": " $(", "closes": ")", "calls": "source ", "space": " "}.get(kind or "", said.replace("`", ""))
+        return {"skips": "", "ends": f"{said.strip() or chr(10)} ", "opens": " $(", "closes": ")", "calls": "source ", "space": " "}.get(kind or "", said)
 
-    pipelines = shellread.read(_PS_PIECE.sub(in_bash, _PS_SCOPE.sub(r"\1", text.replace("\r\n", "\n").replace("\\", "/"))))
+    pipelines = shellread.read(_PS_PIECE.sub(in_bash, text))
     for pipeline in pipelines or []:
         for at, words in enumerate(part.words for part in pipeline.commands if part.words):
             if re.match(rf"[{LIVE}\d,-]|~$", words[0]):
                 words.insert(0, "" if [word[:1] for word in words[:2]] == [LIVE, LIVE] else "echo")
-            elif one := _SETS.fullmatch(words[0]):
-                words[1:] = [f"{one[1]}{one[2]}={word}" for word in words[1:]]
             name = _IN_POWERSHELL.get(words[0].casefold(), words[0])
             # platform: PowerShell's `Get-Content` takes the names of the files to read from the pipe.
             words[0] = "xargs" if at and name == "cat" else name
-            if name.casefold() == "join-path":
-                words[1:] = ["/".join(word for word in words[1:] if not word.startswith("-"))]
     return pipelines
 
 
