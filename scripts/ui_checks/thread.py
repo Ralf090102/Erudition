@@ -1623,6 +1623,29 @@ def check_a_note_in_how_it_got_here_opens_a_peek(site: Callable[..., Site]) -> N
     assert page.locator(".how a", has_text="plan.md").count() == 0, "a repo file is a link"
 
 
+def check_a_file_nobody_can_place_is_only_a_name(site: Callable[..., Site], shots: Path) -> None:
+    """What a command read under another person's home, and a Read of a
+    drive that isn't named: the Story and "How it got here" say the name,
+    with no folder and no link, though the vault has a note `Oven.md`
+    (v21/04)."""
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log = led(vault)
+        log.tool("Bash", {"command": f"cat '~me/{OVEN}'"}, "x" * 8_000, 57_000)
+        log.tool("Read", {"file_path": "\\Users\\lost.md"}, "x" * 8_000, 61_000)
+        save(vault, log)
+
+    _, page = how_open(site, world=world)
+    assert told_rows(page)[-3:-1] == [
+        ('cat \u00b7 "Oven.md"', "the model \u00b7 \u2248 likely from hook: SessionStart"), ("Read \u00b7 \\Users\\lost.md", "the model")], told_rows(page)
+    assert page.locator(".how .turn").first.get_by_role("link").count() == 1, "only the note that was edited has a link"
+    page.locator("#story summary").first.click()
+    rows = page.locator("#story details[open] li")
+    assert [squeeze(text) for text in inner_texts(rows)][:2] == ["lost.md", "Oven.md"], inner_texts(rows)
+    assert rows.get_by_role("link").count() == 0
+    page.locator("#story").screenshot(path=shots / "files-without-a-place.png")
+
+
 def check_swapping_what_fills_it_keeps_the_page_where_it_is(site: Callable[..., Site]) -> None:
     """There and back by keyboard: the panel is the same, the page doesn't
     scroll and the button keeps the focus. The choice outlives a reload."""
