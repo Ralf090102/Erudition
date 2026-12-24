@@ -1113,7 +1113,8 @@ class _Outside:
 
     @functools.cached_property
     def _above(self) -> frozenset[str]:
-        return frozenset(link for root in self._roots for link in self._walked(root).links)
+        # platform: macOS' own folder for temporary files is a link, and no one but the system makes links beside it.
+        return frozenset(("/tmp", "/var", *(link for root in self._roots for link in self._walked(root).links)))
 
 
 def _unprefixed(path: str) -> str:

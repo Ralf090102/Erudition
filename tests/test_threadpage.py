@@ -10,6 +10,7 @@ import json
 import os
 import random
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -385,7 +386,10 @@ class Maze:
             files = [place / file for place in within for file in self.there[place] if file.endswith(name[-3:])]
             if not (folder / name).exists():
                 self.there[folder][name] = target = seed.choice(files if "." in name else within)
-                ui_world.link(folder / name, target)
+                if sys.platform != "win32" and seed.randrange(2):
+                    (folder / name).symlink_to(os.path.relpath(target, folder))
+                else:
+                    ui_world.link(folder / name, target)
 
     def way(self) -> tuple[str, Path, bool]:
         """A way, the file it leads to, and whether something on it is hidden."""
@@ -448,6 +452,24 @@ def test_no_way_through_a_maze_tells_an_account_that_a_part_of_it_was_hidden(vau
                     sizes[file] = sizes.get(file, 0) + at + 1
             again = {file for _, file, is_hidden in ways[11:] if not is_hidden}
             assert sorted((one["tokens"], one["again"]) for one in told["items"]) == sorted((size, file in again) for file, size in sizes.items()), (n, reads)
+
+
+@pytest.mark.skipif(not os.path.islink("/tmp"), reason="only macOS' `/tmp` is a link")
+@pytest.mark.parametrize("cwd", ["code/Shop-Site", "its real path", "as it is written"])
+def test_a_worktree_in_the_systems_folder_for_temporary_files_is_the_accounts(vault, acme, tmp_path, cwd):
+    """Agents make theirs there."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as made:
+        tree = Path(made) / "wt"
+        shop_worktree(tmp_path / "code", tree)
+        folder = {"its real path": tree.resolve(), "as it is written": tree}.get(cwd, tmp_path / cwd)
+        log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+        read = [tree / "menu.py", tree / "specs/v1/plan.md", tmp_path / "code/Shop-Site/menu.py"]
+        for n, path in enumerate(read):
+            ran(log, n, str(path), folder=str(folder), name="Read", key="file_path", text="x" * 40 * (9 - n))
+        compacts(log, "Nothing is named.")
+        log.save(tmp_path / "home/.claude-acme")
+        items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)["items"]
+        assert [one["path"] for one in items] == list(map(str, read))
 
 
 def test_a_link_above_all_that_an_account_has_hides_nothing(vault, acme, tmp_path):
