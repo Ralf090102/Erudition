@@ -43,6 +43,13 @@ def test_hits_are_listed_and_nothing_changes_without_a_terminal(world):
     assert world.manifest.read_bytes() == before
 
 
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="needs a file system that ignores case")
+def test_a_file_under_two_spellings_of_its_folder_is_listed_once(world):
+    _dirty(world)
+    result = cli(world, "zone", "add", "shared/kestrel", "--notes", "01-Projects/Kestrel", "01-projects/kestrel")
+    assert result.returncode == 2 and result.stdout.count("email: someone@example.com") == 1
+
+
 def test_hits_with_yes_are_written(world):
     _dirty(world)
     result = cli(world, *ADD_KESTREL, "--yes")

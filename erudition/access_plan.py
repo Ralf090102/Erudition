@@ -42,7 +42,7 @@ from erudition import access, bootstrap, dailynote, denyrules, lint, logline, su
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under, same_path_key
 from erudition.vault import Vault
 
 NAMED = 200
@@ -343,7 +343,8 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
     """Write `text` (`\\n` newlines) over the manifest whose digest is `read`,
     with CRLF when the file has one anywhere, by a temp file in `.erudition/`
     and a rename; the digest it has then. Another program's change since then raises
-    `Changed`; a manifest that can't be read back is put back as it was.
+    `Changed`; a manifest that isn't valid when read back is put back as it
+    was, and one that can't be read is told of with where the change stands.
 
     Every command here writes the manifest through this function. An editor
     or a `git pull` takes no lock: one that saves between the comparison and
@@ -359,6 +360,9 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
         dailynote.write_atomic(vault, path, written, newline="")
         try:
             denyrules.when_free(lambda: Vault(vault).manifest, path)
+        except OSError as exc:
+            raise AccessCliError(f"The change is in {DEFAULT_MANIFEST_PATH} and waits for `erudition access approve`, "
+                                 f"but the file can't be read back: {exc.strerror or type(exc).__name__}.") from exc
         except ManifestError as exc:
             if original.digest is not None:
                 dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
@@ -446,7 +450,7 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     """Every file at or under `entries`, once each, whose link-resolved path is
     still under the same entry: a link out of the zone is left behind."""
     root = vault.resolve()
-    found: dict[Path, None] = {}
+    found: dict[str, Path] = {}
     for entry in entries:
         path = vault / entry
         below = (folder / name for folder, _, names in access.walk(path) for name in names if not name.startswith(".git"))
@@ -456,8 +460,8 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
             except (OSError, ValueError):
                 continue
             if path_under(real, entry):
-                found[candidate] = None
-    return list(found)
+                found.setdefault(same_path_key(candidate.relative_to(vault).as_posix()), candidate)
+    return list(found.values())
 
 
 def _phone(match: str) -> bool:

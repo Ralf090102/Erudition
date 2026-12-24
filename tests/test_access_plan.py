@@ -1106,6 +1106,25 @@ def test_a_claude_md_that_cant_be_written_is_a_failure_too(world, monkeypatch):
     assert outcome.failed == (said,) and said in outcome.lines
 
 
+def test_a_manifest_held_right_after_its_write_is_told_of_with_where_the_change_stands(world, monkeypatch):
+    write = dailynote.write_atomic
+    left: list[list[int]] = []
+
+    def then_held(vault, path, text, newline=None):
+        write(vault, path, text, newline)
+        if path == world.manifest:
+            left.append(refused(monkeypatch, path, 100))
+
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", -1.0)
+    monkeypatch.setattr(dailynote, "write_atomic", then_held)
+    with pytest.raises(AccessCliError) as said:
+        access_cli.zone_grant(world.vault, "acme", "shared/alpha", "read", yes=True)
+    left[0].clear()
+    assert str(said.value).startswith("The change is in System/machines.toml and waits for `erudition access approve`, but ")
+    assert "Permission denied" in str(said.value)
+    assert [line for line in access_plan.plan_approve(world.vault).lines if "shared/alpha" in line]
+
+
 def test_a_template_that_is_gone_is_a_failure_too(world):
     (world.vault / "System/Claude/CLAUDE.scope.md").unlink()
     outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
