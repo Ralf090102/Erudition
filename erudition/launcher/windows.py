@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 HOME = "@HOME@"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 READ_TRIES, READ_PAUSE = 25, 0.01
+LOOKS, LOOK_PAUSE = 3, 0.05
 YES = 77
 ASK = """import sys
 del sys.argv[0]
@@ -106,13 +107,20 @@ def newest(home: str) -> str | None:
 
 
 def choose(home: str) -> str | None:
-    version = named(home)
-    if version is not None and is_whole(home, version):
-        return version
-    version = newest(home)
-    if version is not None:
-        say(f"{os.path.join(home, 'current')} names no installed version; running {version}")
-    return version
+    """The version in use, else the newest. `current` is looked at more than
+    once: while it was being replaced without a rest, one start in 22,000 on
+    Windows found nothing in it, or not the version that it named."""
+    for look in range(LOOKS):
+        if look:
+            time.sleep(LOOK_PAUSE)
+        version = named(home)
+        if version is not None and is_whole(home, version):
+            return version
+    other = newest(home)
+    if other is not None:
+        why = "no version could be read from it" if version is None else f"{version} isn't whole"
+        say(f"{os.path.join(home, 'current')} names no installed version ({why}); running {other}")
+    return other
 
 
 def say(text: str) -> None:

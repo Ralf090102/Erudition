@@ -274,6 +274,7 @@ UNUSABLE = {
 }
 """What `current` can hold that isn't a version and a line break. A zero byte
 inside the line isn't here: the shells drop it, each in its own way."""
+NOT_WHOLE = ("a version that isn't there", "a folder without its program", "a folder without its python")
 
 
 _BROKEN: dict[str, Machine] = {}
@@ -316,7 +317,24 @@ def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken
     assert Versions(broken.home).current() is None, "what an upgrade reads is what the launcher reads"
     assert (done.returncode, told(done)["version"], told(done)["argv"]) == (2, "0.22.10", ["read", "2", "x"])
     [line, _] = done.stderr.decode().splitlines()
-    assert line == f"erudition: {current} names no installed version; running 0.22.10"
+    named = (UNUSABLE.get(case) or b"").decode("ascii", "replace").strip()
+    why = "" if broken.form == "posix" else f" ({named} isn't whole)" if case in NOT_WHOLE else " (no version could be read from it)"
+    assert line == f"erudition: {current} names no installed version{why}; running 0.22.10"
+
+
+@pytest.mark.parametrize("fails", ["named", "is_whole"])
+def test_on_windows_a_start_looks_at_current_again_before_it_runs_the_newest(monkeypatch, capsys, fails):
+    """What it named a moment ago can be the version that was gone back to."""
+    from erudition.launcher import windows
+
+    answers = {"named": [None, None, "0.22.0"], "is_whole": [False, False, True]}[fails]
+    monkeypatch.setattr(windows, "LOOK_PAUSE", 0)
+    monkeypatch.setattr(windows, "named", lambda home: "0.22.0")
+    monkeypatch.setattr(windows, "is_whole", lambda home, version: True)
+    monkeypatch.setattr(windows, "newest", lambda home: "0.23.0")
+    monkeypatch.setattr(windows, fails, lambda *args: answers.pop(0))
+    assert windows.choose("home") == "0.22.0"
+    assert answers == [] and capsys.readouterr().err == ""
 
 
 @posix_only

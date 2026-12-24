@@ -249,6 +249,7 @@ class Versions:
         while (data := read(path)) is None and os.path.lexists(path):
             if time.monotonic() >= until:
                 raise OSError(f"{path} can't be read, and it names the version to go back to")
+            time.sleep(0.05)
         return State.of(data)
 
     def tell(self, state: State) -> bool:

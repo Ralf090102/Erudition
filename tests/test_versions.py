@@ -596,6 +596,17 @@ def test_a_state_that_is_held_is_read_once_it_is_free(tmp_path, monkeypatch):
     assert refused == []
 
 
+def test_a_state_that_stays_shut_is_not_asked_for_without_a_rest(tmp_path, monkeypatch):
+    """A folder is told at once, so the wait would take a whole core."""
+    (tmp_path / "state.json").mkdir()
+    asked, read = [], versions.read
+    monkeypatch.setattr(versions, "HELD_SECONDS", 0.3)
+    monkeypatch.setattr(versions, "read", lambda path: asked.append(path) or read(path))
+    with pytest.raises(OSError, match="can't be read"):
+        Versions(tmp_path).state_before()
+    assert 1 < len(asked) < 20
+
+
 def test_without_a_state_nothing_is_waited_for(tmp_path, monkeypatch):
     """Each machine's first upgrade."""
     monkeypatch.setattr(versions, "HELD_SECONDS", 30.0)
