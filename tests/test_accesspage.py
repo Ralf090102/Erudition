@@ -147,6 +147,41 @@ def test_a_plan_takes_several_rows_and_says_what_closes(desk):
                                    ("zed can change 1 more note", [garden], 1), ("zed can change files in 1 more repo", ["Garden"], 1)]
 
 
+def test_an_offered_zone_opens_what_the_plan_with_it_would(desk, world):
+    """Of a zone with a repo and a note that stays closed. `access_plan` says
+    it of the whole vault."""
+    world.write("Shared/Alpha/Alpha.md", "# Alpha\n\n[[Garden]]\n")
+    world.write("01-Projects/Garden/Closed.md", "# Closed\n")
+    world.write("01-Projects/Garden/Beds/Beds.md", "# Beds\n")
+    world.write("01-Projects/Garden-Shed.md", "# Shed\n")
+    world.swap("grants = [\n", 'deny = ["01-Projects/Garden/Closed.md"]\ngrants = [\n')
+    world.approve()
+    (offer,) = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]})["offers"]
+    plan = access_plan.plan_grants(world.vault, {("acme", "shared/alpha"): ["read"]})
+    had, has = (one.gains["acme"]["read"] for one in (plan, access_plan.with_offers(plan, plan.offers.zone_offers)))
+    assert says(offer["gains"]) == [
+        ("acme can then read 2 more notes", [path for path in has.paths if path not in had.paths], has.count - had.count),
+        ("acme can then open 1 more repo", list(has.repos), 1)]
+
+
+def test_the_vault_is_not_gone_through_again_for_each_offer(desk, world, monkeypatch):
+    """Ten zones are linked to; there are 300 notes in no zone."""
+    world.write("Shared/Alpha/Alpha.md", "# Alpha\n\n" + "".join(f"[[Tool {n}]]\n" for n in range(10)))
+    for n in range(300):
+        world.write(f"Notes/Many/n{n}.md", "# Note\n")
+    for n in range(10):
+        world.write(f"Tools/{n}/Tool {n}.md", "# Tool\n")
+    world.manifest.write_bytes(world.manifest.read_bytes() + "".join(f'\n[zones."shared/tool-{n}"]\nnotes = ["Tools/{n}"]\n' for n in range(10)).encode())
+    world.approve()
+    judged, decide = [], access.decide
+    monkeypatch.setattr(access, "decide", lambda table, account, rel, *rest: judged.append(rel) or decide(table, account, rel, *rest))
+    access_plan.plan_grants(world.vault, {("acme", "shared/alpha"): ["read"]}).gains  # noqa: B018
+    once = len(judged)
+    judged.clear()
+    plan = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]})
+    assert len(plan["offers"]) == 10 and len(judged) < 1.5 * once
+
+
 def test_what_the_content_scan_finds_is_said_of_the_plan_and_of_each_offer(desk, world):
     HITS(world)
     LINKED_HIT(world)

@@ -19,6 +19,7 @@ name. Every name in them went through `access.shown`.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import re
 import secrets
 import threading
@@ -31,7 +32,7 @@ from erudition import access, access_plan, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.access_plan import NAMED, AccessCliError, Moves, Plan, Prescan, Reach
 from erudition.interface import InterfaceError
-from erudition.manifest import ManifestError
+from erudition.manifest import ManifestError, path_under
 from erudition.vault import Vault
 
 PREFIX = "/api/access"
@@ -227,23 +228,53 @@ class _Offers:
 
     def document(self) -> dict[str, Any]:
         """Also drops from `taken` what the manifest leaves no room for."""
-        offers, others = [], [report.line() for report in self.plan.offers.reports]
-        deny_terms = Vault(self.plan.vault).manifest.automation.deny_terms if self.taken else ()
-        for number, offer in list(self.taken.items()):
-            try:
-                wider = access_plan.with_offers(self.plan, [offer])
-            except access_plan.NotOneTable as exc:
-                del self.taken[number]
-                others.append(f"{', '.join(_targets(offer))}: {exc}")
-                continue
-            told = self._zone(offer, wider, deny_terms) if isinstance(offer, suggest.ZoneOffer) else self._file(offer)
-            offers.append({"number": number, "from": _list("Linked from", offer.sources), **told})
-        return {"offers": offers, "others": [_list(f"{_counted(len(others), 'linked file')} can't be added here:", others)] if others else []}
+        others = [report.line() for report in self.plan.offers.reports]
+        for number, why in self._without_room().items():
+            others.append(f"{', '.join(_targets(self.taken.pop(number)))}: {why}")
+        return {"offers": [{"number": number, "from": _list("Linked from", offer.sources), **self._told(offer)} for number, offer in self.taken.items()],
+                "others": [_list(f"{_counted(len(others), 'linked file')} can't be added here:", others)] if others else []}
 
-    def _zone(self, offer: suggest.ZoneOffer, wider: Plan, deny_terms: Sequence[str]) -> dict[str, Any]:
+    def _without_room(self) -> dict[int, str]:
+        """Why, for each offer that can't be taken. Room is a matter of how
+        the manifest spells the zone, so those of one zone are tried at once
+        first: there can be hundreds."""
+        by_zone: dict[str, list[int]] = {}
+        for number, offer in self.taken.items():
+            by_zone.setdefault(offer.zone if isinstance(offer, suggest.ZoneOffer) else offer.source_zone, []).append(number)
+        return {number: why for numbers in by_zone.values() if self._refused(numbers) for number in numbers if (why := self._refused([number]))}
+
+    def _refused(self, numbers: Iterable[int]) -> str:
+        try:
+            access_plan.with_offers(self.plan, [self.taken[number] for number in numbers])
+        except access_plan.NotOneTable as exc:
+            return str(exc)
+        return ""
+
+    def _told(self, offer: suggest.Offer) -> dict[str, Any]:
+        return self._zone(offer) if isinstance(offer, suggest.ZoneOffer) else self._file(offer)
+
+    @functools.cached_property
+    def _notes(self) -> list[str]:
+        return access_plan._every_note(self.plan.vault)
+
+    @functools.cached_property
+    def _deny_terms(self) -> Sequence[str]:
+        return Vault(self.plan.vault).manifest.automation.deny_terms
+
+    def _zone(self, offer: suggest.ZoneOffer) -> dict[str, Any]:
+        wider = access_plan.with_offers(self.plan, [offer]).table
         return {"says": f"Let {' and '.join(offer.readers)} read all of {offer.zone}", "holds": _list("Linked files in it", offer.targets),
-                "gains": _moves(_beyond(wider.gains, self.plan.gains), "can then", " more"),
-                "found": _found(access_plan.prescan(self.plan.vault, wider.table, offer.zone, deny_terms))}
+                "gains": _moves(self._opened(offer, wider), "can then", " more"),
+                "found": _found(access_plan.prescan(self.plan.vault, wider, offer.zone, self._deny_terms))}
+
+    def _opened(self, offer: suggest.ZoneOffer, table: AccessTable) -> Moves:
+        """What `table`, with the offer taken, opens to the offer's readers,
+        who read nothing in its zone yet. `Plan.gains` would judge every note
+        of the vault for that."""
+        inside = [note for note in self._notes if any(path_under(note, entry) for entry in table.zones[offer.zone].notes)]
+        repos = tuple(sorted(repo for repo, zone in self.plan._repos[1].items() if zone == offer.zone))
+        opened = {reader: [note for note in inside if access.decide(table, reader, note, "read", self.plan.vault).allowed] for reader in offer.readers}
+        return {reader: {"read": Reach(len(notes), tuple(notes[:NAMED]), repos)} for reader, notes in opened.items()}
 
     def _file(self, offer: suggest.PersonalOffer) -> dict[str, Any]:
         by = [f"{account.id} ({_named(','.join(grant.allow))})" for account in self.plan.table.accounts.values()
@@ -255,15 +286,6 @@ class _Offers:
 
 def _targets(offer: suggest.Offer) -> tuple[str, ...]:
     return offer.targets if isinstance(offer, suggest.ZoneOffer) else (offer.target,)
-
-
-def _beyond(wider: Moves, plan: Moves) -> Moves:
-    """What `wider` opens that `plan`, which it holds, doesn't."""
-    nothing = Reach(0, ())
-    return {account: {action: Reach(reach.count - had.count, tuple(name for name in reach.paths if name not in had.paths),
-                                    tuple(name for name in reach.repos if name not in had.repos))
-                      for action, reach in by_action.items() for had in [plan.get(account, {}).get(action, nothing)]}
-            for account, by_action in wider.items()}
 
 
 _ACTION = {"read": "read", "write": "write", "log": "add Log lines"}
