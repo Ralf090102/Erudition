@@ -107,7 +107,7 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
     monkeypatch.setattr(access, "write_lock", write_lock)
     access_cli.approve(world.vault, yes=True)
     table = load_manifest(world.vault).access
-    assert calls == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
+    assert [call[:4] for call in calls] == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
 
 
 def test_show_lists_zones_lock_and_the_path_decision(approved):

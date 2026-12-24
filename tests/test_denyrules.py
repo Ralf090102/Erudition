@@ -1012,6 +1012,20 @@ def test_a_file_that_stays_held_is_waited_for_once(hinted, monkeypatch, held):
     assert judged(1) < 0.1 and left == []
 
 
+def test_a_file_that_stays_held_is_waited_for_again_though_it_is_asked_for_all_the_time(hinted, monkeypatch):
+    """The clock runs on between two looks. A try in between is no wait: the
+    next one is due five seconds after the last."""
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now, lock, waited = clock(monkeypatch), load_lock(hinted.vault), []
+    refused(monkeypatch, hinted.manifest, 100_000)
+    for _ in range(10):
+        begun = now[0]
+        denyrules.folder_zone(lock, hinted.code / "ThirdParty", hinted.code, hinted.vault)
+        waited.append(round(now[0] - begun))
+        now[0] += 1.5
+    assert waited == [5, 0, 0, 0] * 2 + [5, 0]
+
+
 def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):
     assert denyrules.live_hints(tmp_path, None) == ({}, "01-Projects")
 

@@ -29,7 +29,9 @@ changes nothing. `RULES_VERSION` is part of the fingerprint, so a release
 that changes which rules a table yields regenerates once on upgrade.
 
 The rules come from the table the caller passes, which is always the
-approved lock, never the live manifest. The live manifest's
+approved lock, never the live manifest, or the table an approval is about to
+write there. A rule is dropped only while the lock holds that table: a run
+that is late, or early, can add rules and takes none away. The live manifest's
 `[automation.projects]` map is read only to find personal repos, so it can
 add a deny rule but never drop one. While it can't be read no rule is dropped
 at all: the repo of any rule may be a personal one that only it names.
@@ -109,8 +111,20 @@ def when_free(read: Callable[[], _Read], path: Path) -> _Read:
     try:
         return dailynote._retrying(read, path, 0 if waited else HELD_SECONDS)
     except PermissionError:
-        _given_up[path] = time.monotonic()
+        if not waited:
+            _given_up[path] = time.monotonic()
         raise
+
+
+def approved_now(vault: Path) -> AccessTable | None:
+    """The table the lock holds now, waited for while another program has the
+    file; None when there is none or it can't be read."""
+    path = vault / access.LOCK_PATH
+    try:
+        lock = access.parse_lock(when_free(lambda: path.read_text(encoding="utf-8"), path))
+    except (OSError, UnicodeError):
+        return None
+    return lock if isinstance(lock, AccessTable) else None
 
 
 def record_path(vault: Path, account_id: str) -> Path:
@@ -539,8 +553,8 @@ class _Found(NamedTuple):
     unread: HintsUnread | None
 
     @classmethod
-    def on(cls, host: str | None, vault: Path, table: AccessTable) -> _Found:
-        repos = survey(table.projects_root(host))
+    def on(cls, host: str | None, vault: Path, table: AccessTable, repos: Survey | None = None) -> _Found:
+        repos = survey(table.projects_root(host)) if repos is None else repos
         try:
             return cls(repos, _repo_hints(vault, table), None)
         except HintsUnread as exc:
@@ -551,8 +565,11 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                        host: str | None, found: _Found | None = None) -> list[Change]:
     """Bring one account's `settings` in line with `table`; returns what
     changed. Raises DenyRulesError for a file it can't read. When those are
-    the live hints, the rules it is sure of are added first and none dropped."""
+    the live hints or the lock, the rules it is sure of are added first and
+    none dropped. Nor is one dropped while the lock doesn't hold `table`: not
+    yet, or another was approved since."""
     record_file = record_path(vault, account_id)
+    unread: DenyRulesError | None
     repos, live, unread = found or _Found.on(host, vault, table)
     with logline.vault_lock(vault):
         record = _read_json(record_file)
@@ -569,6 +586,11 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             return []
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         stale = set() if unread else owned - set(want)
+        approved = approved_now(vault)
+        if approved is None or access.canonical(approved) != access.canonical(table):
+            if stale and approved is None:
+                unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
+            stale, stamp = set(), None
         drop = [r for r in deny if r in stale]
         add = [r for r in want if r not in deny]
         changes = [Change(account_id, settings, r, False) for r in drop]
@@ -582,7 +604,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             perms["deny"] = [r for r in deny if r not in drop] + add
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
-        if add or cut_off or not unread:
+        if add or cut_off or stamp:
             _write_record(vault, record_file, after)
     if unread:
         raise unread
@@ -605,17 +627,31 @@ def config_folder(table: AccessTable, account_id: str, host: str | None) -> Path
         raise DenyRulesError(f"can't read its config folder: {exc}") from exc
 
 
-def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None) -> Rewritten:
+def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None = None) -> Rewritten:
     """Bring every local non-personal config folder's deny rules in line with
     `table` (approved as `lock_sha`). One that doesn't exist on this host has
     none: bootstrap creates it. An account whose folder or files can't be read
-    or written is skipped and named, so the others still get their rules."""
+    or written is skipped and named, so the others still get their rules.
+    `repos` is the `survey` when the caller has it."""
+    return _each_account(vault, table, lock_sha, host, repos)
+
+
+def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey) -> list[Change]:
+    """What `table` denies and the lock doesn't yet, written by the approval
+    that is about to write the lock and holds the vault's lock: so no account
+    is open meanwhile on what was taken from it. Nothing is dropped, and what
+    couldn't be written `regenerate` tries again and names. Should the lock
+    never come, the next hook takes these rules back."""
+    return _each_account(vault, table, lock_sha(table), host, repos).changes
+
+
+def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None) -> Rewritten:
     done = Rewritten([], {})
     found: _Found | None = None
     for account_id in sorted(set(table.accounts) - {PERSONAL}):
         try:
             if folder := config_folder(table, account_id, host):
-                found = found or _Found.on(host, vault, table)
+                found = found or _Found.on(host, vault, table, repos)
                 done.changes.extend(
                     regenerate_account(vault, table, account_id, folder / "settings.json", lock_sha, host, found))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -627,13 +663,29 @@ def lock_sha(table: AccessTable) -> str:
     return hashlib.sha256(access.canonical(table)).hexdigest()
 
 
+def follow_the_lock(vault: Path, table: AccessTable, host: str | None,
+                    repos: Survey | None = None) -> tuple[Rewritten, AccessTable | None]:
+    """`regenerate` for `table`, the approved one, and the table that is
+    approved now. When another approval lands meanwhile, its rules may be
+    overwritten here with older ones: they are written again, until the last
+    approved table's stand. None when the lock can't be read: whether one
+    landed isn't known then."""
+    sha = lock_sha(table)
+    changes, skipped = regenerate(vault, table, sha, host, repos)
+    while (approved := approved_now(vault)) is not None and (newer := lock_sha(approved)) != sha:
+        sha = newer
+        more, skipped = regenerate(vault, approved, sha, host)
+        changes += more
+    return Rewritten(changes, skipped), approved
+
+
 def refresh(vault: Path, host: str | None = None) -> list[Change]:
     """`regenerate` from the approved lock, as the hooks run it, with a line
     on stderr for each account it skips; nothing without a valid lock."""
     lock = access.load_lock(vault)
     if not isinstance(lock, AccessTable):
         return []
-    changes, skipped = regenerate(vault, lock, lock_sha(lock), host or host_key())
+    (changes, skipped), _ = follow_the_lock(vault, lock, host or host_key())
     for account_id, why in skipped.items():
         print(f"erudition: deny rules for {account_id} not updated: {why}", file=sys.stderr)
     return changes

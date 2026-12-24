@@ -19,6 +19,10 @@ though an account's deny rules or CLAUDE.md weren't written. That was decided
 otherwise on 2026-12-24: the command says that the approval stands and what is
 missing, and ends with 1. No written byte differs.
 
+The three first approvals were recorded a third time for the order of their
+writes alone: what an approval denies anew is written before the lock (v21/19,
+fifth round), and the record of the rules once more after it.
+
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
 """

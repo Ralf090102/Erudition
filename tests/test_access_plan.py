@@ -24,7 +24,7 @@ from test_access_runs import (
     ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, really_held, refused, wider,
 )
 
-from erudition import access, access_cli, access_plan, bootstrap, denyrules, lint, suggest
+from erudition import access, access_cli, access_plan, bootstrap, dailynote, denyrules, lint, suggest
 from erudition.access import ACTIONS
 from erudition.access_plan import AccessCliError, Changed, Plan, Reach
 from erudition.manifest import load_manifest
@@ -788,10 +788,11 @@ def test_settings_that_cant_be_read_are_reported_and_the_rest_goes_on(world):
 
 def test_an_account_whose_rules_were_skipped_is_named_though_its_file_is_free_again(world, monkeypatch):
     """Named by what happened, since a later look would find nothing wrong."""
-    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
-    left = refused(monkeypatch, world.acme / "settings.json", 1)
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", -1.0)
+    plan, left = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), [[1]]
+    _once_approved(monkeypatch, lambda: left.append(refused(monkeypatch, world.acme / "settings.json", 1)))
     outcome = _both(plan)
-    assert left == [] and [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
+    assert left == [[1], []] and [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
 
 
 def _once_approved(monkeypatch, does: Callable[[], object]) -> None:
@@ -1095,6 +1096,107 @@ def test_an_approval_that_lands_meanwhile_keeps_its_own_deny_rules(world, monkey
     settings = (world.acme / "settings.json").read_bytes()
     monkeypatch.setattr(denyrules, "regenerate", regenerate)
     assert not load_manifest(world.vault).access.accounts["acme"].has_grant_on("shared/garden")
+    assert denyrules.refresh(world.vault) == [] and (world.acme / "settings.json").read_bytes() == settings
+
+
+def _garden_closed_in_each(world: World, monkeypatch) -> list[bool]:
+    """Of each settings file written for acme from now on: whether it denies
+    the whole repo."""
+    write, closed = dailynote.write_bytes_atomic, []
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+
+    def noted(vault, target, data):
+        write(vault, target, data)
+        if target == world.acme / "settings.json":
+            closed.append(garden <= _deny_of(world, "acme"))
+
+    monkeypatch.setattr(dailynote, "write_bytes_atomic", noted)
+    return closed
+
+
+class _Cut(BaseException):
+    """The end of the process, as far as its files go."""
+
+
+def _garden_goes_to_zed(world: World) -> Plan:
+    """One approval that takes the repo from acme and opens it to zed."""
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    return access_plan.plan_grants(world.vault, {
+        ("acme", "shared/garden"): [], ("zed", "shared/garden"): ["read", "write"]})
+
+
+def _gardeners(world: World) -> tuple[set[str], set[str]]:
+    """The accounts whose settings leave the repo open, and those that the
+    lock on the disk lets in."""
+    garden, lock = set(denyrules.path_rules(world.home / "Code/Garden")), access.load_lock(world.vault)
+    assert isinstance(lock, access.AccessTable)
+    return ({account for account in ("acme", "zed") if not garden <= _deny_of(world, account)},
+            {account for account in ("acme", "zed") if lock.accounts[account].has_grant_on("shared/garden")})
+
+
+def test_no_repo_is_open_to_an_account_while_the_lock_on_the_disk_closes_it(world, monkeypatch):
+    """Looked at after every write: what is taken away is closed before the
+    lock says so, what is given opens after it."""
+    plan, replace, seen = _garden_goes_to_zed(world), os.replace, []
+
+    def noted(source, target):
+        replace(source, target)
+        seen.append(_gardeners(world))
+
+    monkeypatch.setattr(os, "replace", noted)
+    assert _both(plan).failed == ()
+    assert [(sorted(is_open), sorted(let_in)) for is_open, let_in in seen if not is_open <= let_in] == []
+    assert (set(), {"acme"}) in seen and seen[-1] == ({"zed"}, {"zed"})
+
+
+@pytest.mark.parametrize("at", range(1, 10))
+def test_an_approval_killed_at_any_write_opens_nothing_and_a_hook_brings_the_rules_in_line(world, monkeypatch, at):
+    plan, replace, count = _garden_goes_to_zed(world), os.replace, itertools.count(1)
+
+    def last(source, target):
+        if next(count) == at:
+            raise _Cut
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", last)
+        with contextlib.suppress(_Cut):
+            assert _both(plan) and at == 9
+    is_open, let_in = _gardeners(world)
+    assert is_open <= let_in
+    denyrules.refresh(world.vault)
+    assert _gardeners(world) == (let_in, let_in)
+
+
+@pytest.mark.parametrize("held", ["settings", "lock", "manifest"])
+def test_what_is_taken_away_is_closed_though_a_file_is_held_once_the_lock_is_written(world, monkeypatch, held):
+    """An hour long: whatever comes after the lock doesn't get to it."""
+    plan = _garden_goes_to_zed(world)
+    path = {"settings": world.acme / "settings.json", "lock": world.lock, "manifest": world.manifest}[held]
+    with monkeypatch.context() as patch:
+        _once_approved(patch, lambda: refused(patch, path, 100_000))
+        assert _both(plan).failed
+    assert _gardeners(world)[0] <= {"zed"}
+
+
+OLDER = {
+    "a hook": lambda world: denyrules.refresh(world.vault),
+    "an approval": lambda world: _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])),
+}
+
+
+@pytest.mark.parametrize("older", OLDER)
+def test_a_run_with_the_older_table_never_opens_what_a_revoke_closed(world, monkeypatch, older):
+    """It was paused after its read of the lock, and the revoke is through."""
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+    assert not garden & _deny_of(world, "acme")
+    closed = _garden_closed_in_each(world, monkeypatch)
+    _once(monkeypatch, denyrules, "regenerate", before=True,
+          does=lambda: _both(access_plan.plan_revoke(world.vault, "acme", "shared/garden")))
+    OLDER[older](world)
+    assert garden <= _deny_of(world, "acme") and False not in closed[closed.index(True):]
+    settings = (world.acme / "settings.json").read_bytes()
     assert denyrules.refresh(world.vault) == [] and (world.acme / "settings.json").read_bytes() == settings
 
 

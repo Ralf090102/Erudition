@@ -864,12 +864,17 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
     nothing written, when the manifest or the lock isn't the one the plan was
     made from. Any other error comes before the lock is written, and leaves
     at most the change in the manifest, waiting for its approval; nothing is
-    raised once it is written. `now`: the time the lock records."""
+    raised once it is written. What the plan denies anew is denied right
+    before the lock is written, what it allows anew opens after it: a lock
+    that never comes leaves rules the next hook takes back. `now`: the time
+    the lock records."""
     vault, after = plan.vault, plan.before
     _require_personal(vault, "approve access" if approve else "change access")
     if access.canonical(_checked_table(plan.text)) != access.canonical(plan.table):
         raise AccessCliError("The plan's table isn't the one its manifest declares; look again.")
     writes = plan.rewrites or (approve and bool(plan.lines))
+    repos = _surveyed(plan.table) if approve and plan.lines else None
+    denied: list[denyrules.Change] = []
     with logline.vault_lock(vault) if writes else contextlib.nullcontext():
         _refuse_unless(vault, plan.before)
         if not plan.rewrites and _manifest_text(vault).text != plan.text:
@@ -877,12 +882,23 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
         if plan.rewrites:
             after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
         if approve and plan.lines:
+            if repos is not None:
+                denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos)
             try:
                 access.write_lock(vault, plan.table, None, now)
             except access.AccessRefused as exc:
                 raise AccessCliError(f"Refused: {exc} ({exc.detail})") from exc
             after = dataclasses.replace(after, lock=_read_back(vault))
-    return _followed_through(plan, after) if approve else Outcome((), after)
+    return _followed_through(plan, after, repos, denied) if approve else Outcome((), after)
+
+
+def _surveyed(table: AccessTable) -> denyrules.Survey | None:
+    """The repos, looked through while the vault's lock is free. None when
+    they can't be: the step after the lock says why."""
+    try:
+        return denyrules.survey(table.projects_root(host_key()))
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def _read_back(vault: Path) -> str | None:
@@ -892,19 +908,19 @@ def _read_back(vault: Path) -> str | None:
         return None
 
 
-def _followed_through(plan: Plan, after: Digests) -> Outcome:
-    """The deny rules and CLAUDE.md files of the table that is approved now.
-    The vault's lock is free meanwhile: with many repos the rules take
-    seconds, and every hook's Log line needs it."""
+def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None, denied: list[denyrules.Change]) -> Outcome:
+    """The deny rules and CLAUDE.md files of the table that is approved now,
+    after those `denied` already. The vault's lock is free meanwhile: with
+    many repos the rules take seconds, and every hook's Log line needs it."""
     vault = plan.vault
     table = plan.lock if not plan.lines and isinstance(plan.lock, AccessTable) else plan.table
     sha = denyrules.lock_sha(table)
-    changes: list[denyrules.Change] = []
     claude_mds: list[str] = []
     failed: list[str] = []
     stopped: list[str] = []
     try:
-        (changes, skipped), approved = _bring_rules_in_line(vault, table)
+        (changes, skipped), approved = denyrules.follow_the_lock(vault, table, host_key(), repos)
+        denied = denied + changes
         failed += [f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()]
         if approved is None:
             failed.append(f"{access.LOCK_PATH} {'was written and ' if plan.lines else ''}can't be read back; "
@@ -914,35 +930,13 @@ def _followed_through(plan: Plan, after: Digests) -> Outcome:
             failed += not_rendered
     except Exception as exc:  # noqa: BLE001
         stopped = [f"The deny rules and CLAUDE.md files weren't all updated: {type(exc).__name__}: {exc}"]
-    rules = [f"Deny rules: {len(changes)} change(s)."] if changes else []
+    rules = [f"Deny rules: {len(denied)} change(s)."] if denied else []
     if plan.lines:
         lines = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).", *rules, *claude_mds,
                  "Other machines pick it up on their next git pull."]
     else:
         lines = [" ".join(["The live access table is already approved; nothing changed.", *rules]), *claude_mds]
     return Outcome(tuple(lines), after, (*failed, *stopped))
-
-
-def _bring_rules_in_line(vault: Path, table: AccessTable) -> tuple[denyrules.Rewritten, AccessTable | None]:
-    """`denyrules.regenerate` for `table`, just approved, and the table that
-    is approved now. When another approval lands meanwhile, its rules may be
-    overwritten here with older ones: they are written again, until the last
-    approved table's stand. None when the lock can't be read: whether one
-    landed isn't known then."""
-    sha = denyrules.lock_sha(table)
-    changes, skipped = denyrules.regenerate(vault, table, sha, host_key())
-    while (approved := _approved_now(vault)) is not None and (newer := denyrules.lock_sha(approved)) != sha:
-        sha = newer
-        skipped = denyrules.regenerate(vault, approved, sha, host_key()).skipped
-    return denyrules.Rewritten(changes, skipped), approved
-
-
-def _approved_now(vault: Path) -> AccessTable | None:
-    try:
-        lock = _lock(vault)[1]
-    except Unreadable:
-        return None
-    return lock if isinstance(lock, AccessTable) else None
 
 
 def _refresh_claude_mds(vault: Path, table: AccessTable, named: Collection[str]) -> tuple[list[str], list[str]]:

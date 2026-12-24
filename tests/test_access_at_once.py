@@ -222,8 +222,8 @@ class Scenario:
     """`before` leaves what the plan is made from. `writes` is how many files
     an unbroken apply renames into place: the manifest, the lock, for each work
     account its settings and the record of its rules (twice when rules are
-    added), and the one CLAUDE.md the vault has a template and a folder for,
-    each only when it changes."""
+    added, and once more when that is before the lock), and the one CLAUDE.md
+    the vault has a template and a folder for, each only when it changes."""
 
     before: Callable[[World], None]
     plan: Callable[[World], access_plan.Plan]
@@ -233,9 +233,9 @@ class Scenario:
 TAKES_RULES_AWAY = "rules taken away"
 SCENARIOS = {
     TAKES_RULES_AWAY: Scenario(_another_table, _several, 7),
-    "a first approval": Scenario(lambda _world: None, _approval, 8),
+    "a first approval": Scenario(lambda _world: None, _approval, 10),
     "a new personal repo": Scenario(_a_new_repo, _approval, 7),
-    "a grant taken away": Scenario(_garden_granted, _garden_taken, 7),
+    "a grant taken away": Scenario(_garden_granted, _garden_taken, 8),
 }
 BEFORE_IT, AFTER_IT, FAILS = "killed before", "killed after", "an error at"
 CUTS = [pytest.param(name, how, at, id=f"{name}, {how} write {at}") for name, scenario in SCENARIOS.items()
@@ -314,8 +314,10 @@ def test_cut_off_at_any_write_the_next_approval_finishes(tmp_path, monkeypatch, 
 
     if how == FAILS:
         outcome = _with_a_full_disk(scenario.plan(world), at, monkeypatch)
-        if world.lock in renames[at - 1:]:
+        if renames[at - 1] in (world.manifest, world.lock):
             assert outcome is None
+        elif world.lock in renames[at:]:
+            assert outcome is not None and outcome.failed == ()
         else:
             assert outcome is not None and len(outcome.failed) == 1 and "No space left on device" in outcome.failed[0]
     else:
