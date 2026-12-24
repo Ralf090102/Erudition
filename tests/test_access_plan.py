@@ -1939,7 +1939,7 @@ def test_from_a_work_accounts_own_process_every_call_is_refused(world):
         import os, sys
         from pathlib import Path
         from erudition import access_plan as p
-        assert "pytest-of" in str(Path.home())
+        assert Path.home() == Path(sys.argv[3])
         vault, acme = Path(sys.argv[1]), sys.argv[2]
         plan = p.plan_grant(vault, "acme", "shared/alpha", ["read"])
         os.environ["CLAUDE_CONFIG_DIR"] = acme
@@ -1955,8 +1955,8 @@ def test_from_a_work_accounts_own_process_every_call_is_refused(world):
                 print(str(exc).partition(" can ")[0])
         """), encoding="utf-8")
     before = world.tree()
-    done = subprocess.run([sys.executable, str(script), str(world.vault), str(world.acme)], capture_output=True, text=True,
-                          encoding="utf-8", timeout=120)
+    done = subprocess.run([sys.executable, str(script), str(world.vault), str(world.acme), str(world.home)], capture_output=True,
+                          text=True, encoding="utf-8", timeout=120)
     assert done.stdout.splitlines() == ["Refused: only the personal account"] * 9, done.stderr
     assert world.tree() == before
 

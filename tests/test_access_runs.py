@@ -62,6 +62,7 @@ import types
 from collections.abc import Callable
 from pathlib import Path
 
+import own_temp
 import pytest
 
 from erudition import access, access_cli, dailynote, denyrules, refusals
@@ -228,7 +229,7 @@ def really_held(path: Path, seconds: float | None = None):
 
 
 def in_pytests_folder(tmp: Path) -> None:
-    assert "pytest-of" in str(Path.home()) and "pytest-of" in str(tmp), "only on a built vault, with a temp home"
+    assert own_temp.holds(Path.home(), tmp), "only on a built vault, with a temp home"
 
 
 def build(tmp: Path, monkeypatch) -> World:

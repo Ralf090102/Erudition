@@ -100,8 +100,11 @@ def test_a_command_reads_the_folders_config_and_its_manifest(machine, capsys, br
     assert (out if stream == "err" else err) == ""
 
 
-def test_an_access_command_reads_the_folders_config(machine, capsys):
+def test_an_access_command_reads_the_folders_config_only_where_the_machine_has_none(machine, capsys):
     manifest = _the_folders_vault_is_broken(machine)
+    ended, out, _ = _said(capsys, "access", "show", "personal")
+    assert ended == 1 and out.startswith("The erudition.toml in this folder names another vault (") and "--vault" in out
+    (machine / "home/.config/erudition/erudition.toml").unlink()
     ended, out, _ = _said(capsys, "access", "show", "personal")
     assert ended == 1 and out.startswith(f"Can't read the machine manifest {manifest}: ")
 
