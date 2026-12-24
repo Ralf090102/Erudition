@@ -6,6 +6,8 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -530,6 +532,24 @@ def test_launch_detached_uses_the_given_env(env, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "x")
     launch.launch_detached(["x"], env["vault"], {"A": "1"})
     assert seen == {"A": "1", "ERUDITION_VAULT_PATH": str(env["vault"])}
+
+
+def test_launch_detached_gives_the_process_and_does_not_wait_for_it(env):
+    """On macOS and Linux a child that ended still counts as running until the
+    one that started it waits for it, so whoever goes by its number does so
+    (`updates.begin`). On Windows it is gone once it ended."""
+    from erudition import launch, logline
+
+    ended = env["vault"].parent / "ended"
+    process = launch.launch_detached([sys.executable, "-c", f"open({str(ended)!r}, 'w').close()"], env["vault"])
+    until = time.monotonic() + 30
+    while not ended.exists() and time.monotonic() < until:
+        time.sleep(0.05)
+    time.sleep(0.3)
+    if sys.platform != "win32":
+        assert logline._pid_alive(process.pid)
+    assert process.wait(30) == 0
+    assert not logline._pid_alive(process.pid)
 
 
 # --- ticket gate -----------------------------------------------------------

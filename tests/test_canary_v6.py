@@ -677,7 +677,7 @@ def plant_upgrade(world: World) -> update_world.Machine:
     machine.pins(update_world.NEXT)
     machine.says()
     for name, text in (("upgrade.log", "❌ upgrade: nothing can be written in /PERSONAL-why-7f3a/ACME-why-7f3a/TUNDRA-why-7f3a"),
-                       ("upgrade-run.json", json.dumps({"pid": 2**31 - 1, "to": update_world.NEXT, "at": "2026-03-10T09:00:00+01:00",
+                       ("upgrade-run.json", json.dumps({"pid": 2**31 - 1, "began": None, "to": update_world.NEXT, "at": "2026-03-10T09:00:00+01:00",
                                                         "before": machine.versions.state().text()}))):  # type: ignore[union-attr]
         (world.vault / ".erudition" / name).write_text(text, encoding="utf-8")
     return machine

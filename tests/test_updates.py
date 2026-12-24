@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ import pytest
 import erudition
 import ui_world
 import update_world
-from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, versions
+from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, versions
 from erudition.access import AccountView
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import Clock, Tab, unnamed
@@ -355,6 +356,39 @@ def test_the_server_that_comes_next_knows_of_the_run(machine, tab):
     until(lambda: row_of(first)["state"] != "installing")
 
 
+def test_a_run_that_says_nothing_is_not_told_with_the_last_ones_words(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(refuses="PyPI unreachable (timed out)")
+    page = tab()
+    clicked(machine, page)
+    assert "PyPI unreachable" in row_of(page)["line"]
+    machine.upgrades(waits=("begin",))
+    page.ask("/api/upgrade", {"to": NEXT})
+    os.kill(until(lambda: machine.ran()[1:])[0]["pid"], signal.SIGTERM)
+    until(lambda: row_of(page)["state"] == "failed")
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+
+
+def test_another_program_that_has_the_runs_number_is_not_the_run(machine, tab):
+    """The system gives a number again, above all after a restart. The server
+    that asks is another one than began the run. macOS says to the second when
+    a process began."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    tab().ask("/api/upgrade", {"to": NEXT})
+    run, = until(machine.ran)
+    os.kill(run["pid"], signal.SIGTERM)
+    note = machine.vault / ".erudition/upgrade-run.json"
+    said = json.loads(note.read_text(encoding="utf-8"))
+    assert said["pid"] == run["pid"] and said["began"]
+    time.sleep(1.1)
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
+        note.write_text(json.dumps({**said, "pid": other.pid}), encoding="utf-8")
+        assert row_of(tab())["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+        assert logline._pid_alive(other.pid)
+        other.communicate(b"\n", timeout=30)
+
+
 def test_what_a_terminal_did_later_counts_and_not_the_click_before(machine, tab):
     """The click's run refused; `erudition upgrade` then installed the
     version, and `--back` held it back."""
@@ -394,19 +428,21 @@ def test_going_back_that_fails_is_said_for_a_day(machine):
     assert machine.update()["line"] == f"{NOW}, up to date."
 
 
-@pytest.mark.parametrize("kept", ["[]", "{", '{"pid": "1", "to": "0.23.0"}', '{"pid": -1, "to": "0.23.0", "at": "2026-03-10T09:00:00+01:00", "before": null}',
-                                  '{"pid": 1, "to": "<b>", "at": "2026-03-10T09:00:00+01:00", "before": null}',
-                                  '{"pid": 1, "to": "0.23.0", "at": "2026-03-10T09:00:00", "before": null}'])
+@pytest.mark.parametrize("kept", ["[]", "{", '{"pid": "1", "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00+01:00", "before": null}', '{"pid": -1, "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00+01:00", "before": null}',
+                                  '{"pid": 1, "began": null, "to": "<b>", "at": "2026-03-10T09:00:00+01:00", "before": null}',
+                                  '{"pid": 1, "began": null, "to": "0.23.0", "at": "2026-03-10T09:00:00", "before": null}'])
 def test_a_note_of_a_run_that_says_anything_else_counts_as_none(machine, kept):
     machine.pins(NEXT)
     ui_world.write(machine.vault, ".erudition/upgrade-run.json", kept)
     assert machine.update()["state"] == "ready"
 
 
-def test_a_process_with_the_number_of_a_run_from_hours_ago_is_another_one(machine):
+@pytest.mark.parametrize("began", ["known", "not told"])
+def test_a_run_from_hours_ago_got_stuck(machine, began):
     machine.pins(NEXT)
     at = dt.datetime.now().astimezone() - dt.timedelta(hours=2)
-    ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps({"pid": os.getpid(), "to": NEXT, "at": at.isoformat(), "before": None}))
+    ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(
+        {"pid": os.getpid(), "began": updates._began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
     assert machine.update()["state"] == "failed"
 
 
@@ -578,7 +614,7 @@ def refused(machine) -> Machine:
     said = machine.says()
     machine.looked(LATER, hours_ago=30, failed=True)
     ui_world.write(machine.vault, ".erudition/upgrade.log", "❌ upgrade: PyPI unreachable (timed out)\n")
-    note = {"pid": 2**31 - 1, "to": NEXT, "at": ui_world.NOW.isoformat(), "before": said.text()}
+    note = {"pid": 2**31 - 1, "began": None, "to": NEXT, "at": ui_world.NOW.isoformat(), "before": said.text()}
     ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
     return machine
 
@@ -600,7 +636,7 @@ def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypa
     machine.pins(NEXT)
     clock, page = Clock(monkeypatch), Tab()
     try:
-        note = {"pid": os.getpid(), "to": NEXT, "at": changes._now().isoformat(), "before": None}
+        note = {"pid": os.getpid(), "began": updates._began(os.getpid()), "to": NEXT, "at": changes._now().isoformat(), "before": None}
         ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
         page.tags("home")
         ui_world.let_the_clock_tick()

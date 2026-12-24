@@ -47,7 +47,7 @@ RUN_LOG = "upgrade.log"
 WAIT = ("ready", "failed")
 """The states of `row` that wait on a person too, on Home."""
 RUNS_AT_MOST = dt.timedelta(hours=1)
-"""After that the process with a run's number is another one."""
+"""A run that is still there after that has got stuck."""
 GOING_BACK_SAID_FOR = dt.timedelta(days=1)
 FROM_SOURCE = "Runs from source; update it there."
 NOT_UVS = "Not installed with uv; update it where it was installed."
@@ -100,10 +100,12 @@ def _install_in(prefix: Path, home: Path) -> Install:
 
 @dataclass(frozen=True)
 class Run:
-    """An upgrade that a click began: its process, the version it is for, and
-    what `state.json` held `before` it."""
+    """An upgrade that a click began: its process and when the system says
+    that one `began`, the version it is for, and what `state.json` held
+    `before` it."""
 
     pid: int
+    began: str | None
     to: str
     at: dt.datetime
     before: str | None
@@ -112,17 +114,19 @@ class Run:
     def read(cls, vault: Path) -> Run | None:
         said = read_json(vault / WORKDIR / RUN)
         try:
-            run = cls(said["pid"], said["to"], dt.datetime.fromisoformat(said["at"]), said["before"])
+            run = cls(said["pid"], said["began"], said["to"], dt.datetime.fromisoformat(said["at"]), said["before"])
         except (KeyError, TypeError, ValueError):
             return None
         return run if type(run.pid) is int and 0 < run.pid < 2**31 and is_version(run.to) and run.at.tzinfo else None
 
     def write(self, vault: Path) -> None:
-        said = {"pid": self.pid, "to": self.to, "at": self.at.isoformat(), "before": self.before}
+        said = {"pid": self.pid, "began": self.began, "to": self.to, "at": self.at.isoformat(), "before": self.before}
         dailynote.write_atomic(vault, vault / WORKDIR / RUN, json.dumps(said) + "\n")
 
     def goes_on(self) -> bool:
-        return logline._pid_alive(self.pid)
+        """The system gives the number of a process that ended to another one,
+        which began later."""
+        return logline._pid_alive(self.pid) and (self.began is None or _began(self.pid) in (self.began, None))
 
     def told_nothing(self, state: versions.State | None) -> bool:
         """Whether `state.json` says nothing of how it ended. That a run
@@ -363,26 +367,42 @@ def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[st
         if to not in (here.wanted, here.before):
             raise NotOffered(f"{to} is in use already.")
         how = ["--back"] if to == here.before else ["--to", to]
-        pid = _start([*launch._this_install(), "upgrade", "--vault", str(vault), *how], vault, env)
-        Run(pid, to, _now(), here.state.text() if here.state else None).write(vault)
+        (dailynote.ensure_workdir(vault / WORKDIR) / RUN_LOG).write_text("", encoding="utf-8")
+        process = launch.launch_detached([*launch._this_install(), "upgrade", "--vault", str(vault), *how], vault, dict(env), RUN_LOG, vault)
+        run = Run(process.pid, _began(process.pid), to, _now(), here.state.text() if here.state else None)
+        # platform: on macOS and Linux a process that ended counts as running until its parent has asked how it ended, and its number is its own until then
+        threading.Thread(target=process.wait, name="upgrade", daemon=True).start()
+        run.write(vault)
 
 
-def _start(argv: list[str], vault: Path, env: Mapping[str, str]) -> int:
-    """Start `argv` so that it outlives this server, and give its number. Its
-    folder is the vault, as the server's is."""
-    with (dailynote.ensure_workdir(vault / WORKDIR) / RUN_LOG).open("w", encoding="utf-8") as log:
-        start = functools.partial(subprocess.Popen, argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=vault,
-                                  close_fds=True, env={**env, "ERUDITION_VAULT_PATH": str(vault)})
-        if sys.platform == "win32":
-            # platform: DETACHED_PROCESS has no console, so Windows opens a visible one for each child (uv, doctor)
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            try:
-                process = start(creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
-            except OSError:
-                # platform: the server's Windows job forbids breakaway
-                process = start(creationflags=flags)
-        else:
-            process = start(start_new_session=True)
-    # platform: on macOS and Linux a process that ended counts as running until its parent has asked how it ended
-    threading.Thread(target=process.wait, name="upgrade", daemon=True).start()
-    return process.pid
+def _began(pid: int) -> str | None:
+    """When the process with this number began, in words that no other one
+    with the same number gets, also after a restart of the machine; None when
+    the system doesn't tell."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        if not handle:
+            return "another account's"
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            told = kernel32.GetProcessTimes(handle, *map(ctypes.byref, times))
+            return f"{times[0].dwHighDateTime}.{times[0].dwLowDateTime}" if told else None
+        finally:
+            kernel32.CloseHandle(handle)
+    with contextlib.suppress(OSError, IndexError):
+        # platform: field 22 of Linux's `stat` counts from the start of the machine; the second field is a name in brackets that can hold spaces
+        ticks = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[19]
+        return f"{ticks} {Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()}"
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        told = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], env={"LC_ALL": "C", "TZ": "UTC"}, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        return told.stdout.strip() or None if told.returncode == 0 else None
+    return None
