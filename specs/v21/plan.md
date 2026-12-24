@@ -45,11 +45,12 @@ Facts measured that day, on this repo's work account and the running page:
 | 14 subagents | A subagent's window and what it read | 0.23.0 |
 | 15 memory-hygiene | Memories that say the same, or that no thread opens | 0.23.0 |
 | 16 correction-count | Do corrections repeat? Counted before anything is built | 0.23.0 |
-| 17 promotion | Only if 16 passes its bar; planned with the user then | 0.23.0 |
+| 17 promotion | Four working rules in place of a feature, and a second count | no release |
 | 18 release-23 | Docs, sweep, 0.23.0 | 0.23.0 |
 | 19 access-plan | Approve, grant and revoke split into a plan and an apply | 0.24.0 |
 | 20 access-page | The same three from Settings | 0.24.0 |
 | 21 rule-checks | Unenforced rules get a check or the words "prose only" | 0.24.0 |
+| 30 powershell-guard | The guard judges PowerShell commands too (added 2026-12-24) | 0.24.0 |
 | 27 guard-checks | No commit with a token in it; no refusal of a harmless read | 0.24.0 |
 | 22 scoped-lint | A work account lints its own notes | 0.24.0 |
 | 23 release-24 | Docs, sweep, 0.24.0 | 0.24.0 |
@@ -103,7 +104,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 
 ## Needed from the user
 
-- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word (given 2026-12-23, D21): 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2. In no other case does a ticket use that account.
+- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word (given 2026-12-23, D21): 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2; and, on their word of 2026-12-24, 17 rule 2. In no other case does a ticket use that account.
 - **Windows:** reachable from T3 Code on 2026-12-23. 07 and 24 need no Claude session open there but their own.
 - **20:** a look at the built page before it is merged.
 
@@ -197,3 +198,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-24, 09 passed its third review. Its third run on Windows found one fault of the product: an upgrade took a `state.json` that another program held for a moment for none, and deleted the version to go back to. It waits now, and stops when it can't read it; with it went four small findings, and a launcher on Windows that looks at `current` three times before it runs the newest. These fixes are checked on Windows and get a last look with the user's word on 25.
 - 2026-12-24, 13's second round is built and with its reviewer. **Eval 3's limit of 1.1 is for the once-a-second look** (1.05 to 1.06 now). The page's first answer, asked once after a start, costs up to 1.26 times at the test's extreme size and 1.06 to 1.11 on the four largest real sessions; the coordinator takes that, since the list is what the answer is for.
 - 2026-12-24, 19's third round is built and with its reviewer: whatever an approval couldn't do is named and ends with 1, and while the live manifest can't be read no deny rule is dropped, a repo that no zone claims counts as personal and a work account's merge needs a review. After the reviewer come the run on Windows and the security review its eval asks for.
+- 2026-12-24, **the user's word on the open questions ("yes to all"):**
+  - **A v21 ticket gets further review rounds without asking each time,** as long as each round finds fewer and smaller faults than the one before. Each round fixes only what was found, and a fresh reviewer checks only those fixes. It still comes to the user when the same fault fails twice, when a fix would change what an account may see or do, or when it needs a decision of theirs. This covers 25, 22, 28 and 09 now, and starts 22 and 28 again.
+  - **PowerShell on Windows gets a ticket of its own,** 30 `powershell-guard`, in 0.24.0 beside 27.
+  - **17 is no feature now:** four working rules, written by one personal-account thread into the global instruction templates, and a second count around 2027-02-01.

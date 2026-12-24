@@ -24,4 +24,4 @@ A guard for `rm -r`, SQL or cloud commands; an "ask" answer; a commit made outsi
 
 ## Depends on
 
-19 and 28 (`guard.py`).
+19, 28 and 30 (`guard.py`). Its rules hold for PowerShell's commands as well, through 30's reader.
