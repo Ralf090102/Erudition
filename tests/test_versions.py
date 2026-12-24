@@ -444,7 +444,6 @@ def test_the_new_folder_is_compiled_before_it_is_tried_and_on_the_disk_before_it
     assert "on the disk" in between, done
 
 
-@posix_only
 @pytest.mark.timeout(300)
 def test_a_version_stands_by_itself_whatever_way_uv_is_told_to_link(machine, capsys, monkeypatch):
     """With links into uv's cache, `uv cache clean` took the version's files
@@ -692,6 +691,40 @@ def test_an_upgrade_that_has_installed_says_so_also_when_it_can_delete_nothing(m
     assert (code, machine.names()) == (0, ["0.10.0", "0.10.5", OLD, NEW]), out
     assert out[1].startswith(f"✅ upgrade: {NEW} installed")
     assert out[-1] == f"⚠️ upgrade: {current} can't be read, and it names the version in use; {what_to_do(case)}"
+
+
+@pytest.mark.timeout(300)
+def test_a_version_that_the_state_still_names_is_there_until_the_state_is_written(machine, capsys, monkeypatch):
+    machine.install("0.9.0", "0.10.0", "0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.9.0", OLD, previous="0.9.0"))
+    machine.release(NEW)
+    put = versions.put
+
+    def shut(path: Path, data: bytes) -> None:
+        if path.name == "state.json":
+            raise PermissionError(13, "Permission denied")
+        put(path, data)
+
+    code, out = machine.upgrade(capsys, step=lambda name: monkeypatch.setattr(versions, "put", shut) if name == "page started" else None)
+
+    assert (code, machine.told()["previous"], machine.names()) == (0, "0.9.0", ["0.10.0", "0.10.5", OLD, NEW, "0.9.0"]), out
+    assert f"⚠️ upgrade: couldn't write {machine.home / 'state.json'} ([Errno 13] Permission denied)" in out
+    monkeypatch.setattr(versions, "put", put)
+    code, out = machine.upgrade(capsys)
+    assert (code, machine.told()["previous"], machine.names()) == (0, OLD, ["0.10.5", OLD, NEW]), out
+
+
+@pytest.mark.parametrize("case", on_this_system(NO_FILE | DAMAGED))
+def test_check_stops_at_a_state_that_would_stop_the_run(machine, capsys, case):
+    machine.install("0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.10.5", OLD, previous="0.10.5"))
+    (NO_FILE | DAMAGED)[case](machine.home / "state.json")
+    machine.release(NEW)
+
+    code, out = machine.upgrade(capsys, "--check")
+
+    assert (code, out) == machine.upgrade(capsys)
+    assert (code, machine.names()) == (1, ["0.10.5", OLD]), out
 
 
 @pytest.mark.parametrize("case", on_this_system(NO_FILE | DAMAGED))
@@ -1525,6 +1558,29 @@ def test_a_folder_that_is_not_the_release_any_more_is_made_anew(machine, capsys,
 
     assert code == 0 and machine.says() == f"erudition {NEW}", out
     nothing_is_there_that_nobody_compared(machine, out)
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("change", ["one file more", "no program", "a file that stays shut"])
+def test_a_folder_that_differs_keeps_its_name_when_there_is_no_other_to_take_it(machine, capsys, monkeypatch, change):
+    """It can be the one to go back to, and only look different for a while."""
+    machine.install(NEW, OLD)
+    folder, uv = machine.versions.folder(NEW), a_uv_that_adds_a_file(machine.world["tmp"])
+    was, [cli] = folder.stat().st_ino, folder.glob("**/site-packages/erudition/cli.py")
+    if change == "no program":
+        (folder / versions.PROGRAM).unlink()
+    elif change == "one file more":
+        (cli.parent / "beside.py").write_text("", encoding="utf-8")
+
+    def shut(name: str) -> None:
+        if name == "fetched" and change == "a file that stays shut":
+            shut_for_a_moment(monkeypatch, cli)
+            monkeypatch.setattr(versions, "HELD_SECONDS", 0.1)
+
+    code, out = machine.upgrade(capsys, which=lambda name: uv, step=shut)
+
+    assert (code, machine.names(), machine.says()) == (1, [OLD, NEW], f"erudition {OLD}"), out
+    assert folder.stat().st_ino == was and "erudition/more.py isn't in it" in out[-1]
 
 
 def one_whose_dependency_is_damaged(machine: Machine) -> dict:

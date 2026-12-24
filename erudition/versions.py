@@ -395,19 +395,16 @@ class Versions:
 
     def _stays(self, version: str, data: bytes, tried: Callable[[Path], None]) -> Failed | Literal[True] | None:
         """Whether the version's folder is there, an install of this wheel and
-        good. None when there is none, one that isn't an install of this
-        wheel is taken away. For one that is and fails its check, how: it
-        stays until there is another."""
+        good. None when there is none. Else what is wrong with it: it stays
+        until there is another."""
         folder = self.folder(version)
         if not os.path.lexists(folder):
             return None
         if is_link(folder):
             raise Failed("files", _no_folder(folder))
-        if why := self._unlike(version, data):
-            if self.is_in_use(version) or not self._set_aside(version):
-                raise Failed("files", f"{why}; {_close(folder)}")
-            return None
         try:
+            if why := self._unlike(version, data):
+                raise Failed("files", why)
             tried(folder)
         except Failed as failed:
             if self.is_in_use(version):

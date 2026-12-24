@@ -1068,7 +1068,7 @@ def _say_what_would_happen(args: argparse.Namespace, host: Host, versions: Versi
     """`--check`: changes nothing."""
     from erudition.pins import older
 
-    if _is_cut_short(versions.state()):
+    if _is_cut_short(versions.state_before()):
         print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
     was = versions.current() or _own_version(host)
     if _is_done(args, versions.current(), pin, target, was):
@@ -1127,7 +1127,8 @@ def _tidy(versions: Versions, host: Host, vault: Path | None, place: Path | None
 
 def _after_the_switch(versions: Versions, begun: State, place: Path | None, host: Host, vault: Path | None) -> None:
     """The rest of an upgrade once `current` names the new version. It is done
-    again as a whole when it was cut short."""
+    again as a whole when it was cut short. Nothing is deleted while
+    `state.json` still names an older version to go back to."""
     from erudition.versions import State, command
 
     versions.put_launcher(place)
@@ -1135,9 +1136,10 @@ def _after_the_switch(versions: Versions, begun: State, place: Path | None, host
     _page_server_anew(versions, host, vault, command(versions.folder(begun.to)))
     versions.step("page started")
     done = replace(begun, result="installed", previous=begun.was, held=None, at=State.now())
-    versions.tell(done)
+    told = versions.tell(done)
     versions.step("told")
-    versions.prune(done.previous)
+    if told:
+        versions.prune(done.previous)
 
 
 def _page_server_anew(versions: Versions, host: Host, vault: Path | None, program: Sequence[str]) -> None:
