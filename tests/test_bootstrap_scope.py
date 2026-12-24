@@ -539,6 +539,19 @@ def test_doctor_scope_missing_skill_link_fails(setup, capsys):
     assert "❌ skills: not linked: tdd" in out
 
 
+def test_settings_that_cant_be_written_fail_one_step_of_the_scope(setup, capsys, monkeypatch):
+    """Another program may save the file again each time that it was read."""
+    from erudition import dailynote, denyrules
+
+    def overtaken(*args, **kwargs):
+        raise dailynote.Overtaken("settings.json was changed by another program")
+
+    monkeypatch.setattr(denyrules._Settings, "write", overtaken)
+    code = bootstrap.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--yes", "--scope", "tundra"])
+    out = capsys.readouterr().out
+    assert code == 1 and "❌ deny: settings.json was changed by another program → run it again" in out and "✅ mcp" in out
+
+
 def test_doctor_scope_missing_notes_folder_and_drifted_parts(setup, capsys):
     _run(setup, capsys, "--scope", "tundra")
     (setup["vault"] / "00-Inbox" / "Tundra").rmdir()

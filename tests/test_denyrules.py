@@ -409,6 +409,16 @@ def test_approve_regenerates_the_settings(world, monkeypatch):
     assert load_manifest(world.vault).access == load_lock(world.vault)
 
 
+def test_a_rule_that_is_written_is_told_of_though_something_else_couldnt_be_read(world, capsys):
+    _refresh(world)
+    world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
+    world.manifest.write_text("[torn", encoding="utf-8")
+    capsys.readouterr()
+    told = _refresh(world)
+    assert {change.rule for change in told} >= set(_rules(world.vault)) and {change.rule for change in told} <= set(_deny(world))
+    assert capsys.readouterr().err.startswith("erudition: deny rules for tundra not updated: ")
+
+
 def test_a_missing_unowned_wanted_rule_is_put_back(world):
     vault_read = _rules(world.vault)[0]
     world.settings.write_text(json.dumps({"permissions": {"deny": [vault_read]}}), encoding="utf-8")
@@ -1170,6 +1180,15 @@ LOCK_THEN = {
 }
 
 
+def test_a_manifest_that_lost_its_accounts_and_its_projects_loses_no_rule(hinted, capsys):
+    """As a bad merge leaves it: only the machines are still there."""
+    before = _deny(hinted)
+    capsys.readouterr()
+    hinted.manifest.write_text(f"""[hosts.{HOST}]\nprojects_root = '{hinted.code.as_posix()}'\n""", encoding="utf-8")
+    assert _refresh(hinted) == [] and _deny(hinted) == before
+    assert "names no account and no project any more" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("lock_is", LOCK_THEN)
 @pytest.mark.parametrize("manifest_is", ["gone", "empty"])
 def test_a_manifest_that_vanishes_once_the_lock_was_read_loses_no_rule(hinted, monkeypatch, capsys, manifest_is, lock_is):
@@ -1348,10 +1367,10 @@ def test_a_loop_of_links_is_no_folder(world, capsys):
     assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
 
 
-def _closed(world, *places: Path) -> list[bool]:
-    """Whether a rule for `Read` covers each of `places`, by the text of both."""
-    tops = [rule.removeprefix("Read(").removesuffix("**)") for rule in _deny(world)
-            if rule.startswith("Read(") and rule.endswith("/**)")]
+def _closed(world, *places: Path, tool: str = "Read") -> list[bool]:
+    """Whether a rule for `tool` covers each of `places`, by the text of both."""
+    tops = [rule.removeprefix(f"{tool}(").removesuffix("**)") for rule in _deny(world)
+            if rule.startswith(f"{tool}(") and rule.endswith("/**)")]
     return [any(f"{vault_rule(place)}/".startswith(top) for top in tops) for place in places]
 
 
@@ -1416,6 +1435,18 @@ def test_what_t3_code_keeps_is_denied_where_links_lead_to_it_too(world, monkeypa
     logs, userdata = Path(os.path.realpath(home / "userdata/logs")), Path(os.path.realpath(home / "userdata"))
     assert {*_both(home, *T3), *_rules(logs), *_both(userdata, "*.sqlite*")} <= set(_deny(world))
     assert _refresh(world) == []
+
+
+@pytest.mark.parametrize("linked", T3_LINKS)
+def test_a_checkout_it_may_only_read_is_closed_to_edits_where_links_lead_to_it_too(world, linked):
+    checkout = _t3_worktree(world, world.code / "Kestrel", "one")
+    (world.home / ".t3/userdata/logs").mkdir(parents=True)
+    world.write_manifest(with_grant("shared/kestrel", '"read"'))
+    world.approve()
+    _moved(T3_LINKS[linked](world.home / ".t3"), world.home / "disk/moved")
+    _refresh(world)
+    places = checkout, Path(os.path.realpath(checkout))
+    assert [_closed(world, *places, tool=tool) for tool in ("Read", "Edit")] == [[False, False], [True, True]]
 
 
 def test_a_home_folder_that_a_link_leads_to_is_closed_by_both_its_names(world, monkeypatch):
@@ -1587,8 +1618,11 @@ def test_no_link_and_no_variable_opens_a_personal_repo_where_its_link_leads(worl
     assert _closed(world, world.code / "Mono", mono) == [True, True]
 
 
-def test_a_linked_repo_it_may_only_read_is_closed_to_edits_at_both_places(world):
+@pytest.mark.parametrize("holds", ["no other", "another it may only read"])
+def test_a_linked_repo_it_may_only_read_is_closed_to_edits_at_both_places(world, holds):
     real = _kestrel_in_a_store(world) / "Kestrel"
+    if holds != "no other":
+        clone(real, "Kestrel", REPOS["Kestrel"])
     world.write_manifest(with_grant("shared/kestrel", '"read"'))
     world.approve()
     _refresh(world)

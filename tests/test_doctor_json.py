@@ -430,6 +430,16 @@ def test_a_writable_zone_entry_that_is_a_file_passes_notes(scoped, capsys):
     assert "✅ notes: 01-Projects/Acme, 00-Inbox/Acme.md" in out, out
 
 
+def test_a_pins_file_that_nobody_wrote_yet_is_not_missing(scoped, capsys):
+    """Without it the floor is the pin; the first `erudition pin` above that writes it."""
+    _every_zone_entry_exists(scoped, None)
+    _edit_manifest(scoped, '"00-Inbox/Acme"]', '"00-Inbox/Acme", "System/pins.toml"]')
+    approve(scoped["vault"])
+
+    assert "✅ zones: 2 zone(s), every notes path exists" in _text(scoped, capsys)[1].splitlines()
+    assert "✅ notes: 01-Projects/Acme, 00-Inbox/Acme, System/pins.toml" in _text(scoped, capsys, "--scope", ACCOUNT)[1]
+
+
 def test_a_missing_zone_entry_fails_notes_with_the_create_fix(scoped, capsys):
     (scoped["vault"] / "00-Inbox" / "Acme").rmdir()
 

@@ -23,6 +23,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 import urllib.request
@@ -1582,7 +1583,8 @@ def test_a_session_started_where_its_program_lies_is_told_from_another_python_be
 
 @posix_only
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize("way", ["a link to its folder", "a link to its program"])
+@pytest.mark.parametrize("way", ["a link to its folder", pytest.param("a link to its program", marks=pytest.mark.skipif(
+    bool(sysconfig.get_config_var("PYTHONFRAMEWORK")), reason="such a Python names itself and that link in `ps`, not the version"))])
 def test_a_session_that_was_started_through_a_link_keeps_its_version(machine, capsys, way):
     machine.install("0.9.0")
     folder, link = machine.versions.folder("0.9.0"), machine.world["tmp"] / "a link"

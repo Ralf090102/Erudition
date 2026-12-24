@@ -24,11 +24,12 @@ import subprocess
 import sys
 import tomllib
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, programs, refusals, summarise, versions
+from erudition import access, bootstrap, pins, programs, refusals, summarise, versions
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
@@ -450,6 +451,12 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("untracked", ", ".join(paths) + " not tracked")
 
 
+def _missing(vault: Path, entries: Sequence[str]) -> list[str]:
+    """Which of a zone's notes paths aren't there. The pins file may be away:
+    the floor is the pin until `erudition pin` first writes it."""
+    return [entry for entry in entries if entry != pins.PATH and not (vault / entry).exists()]
+
+
 def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
     """Lock status, zone folders that don't exist and each account's refusal
     count. Silent for a vault with no `[access]` table and no lock."""
@@ -461,7 +468,7 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("access", f"{access.LOCK_PATH} matches the live table")
     else:
         r.warn("access", line)
-    missing = sorted({entry for zone in table.zones.values() for entry in zone.notes if not (vault / entry).exists()})
+    missing = _missing(vault, sorted({entry for zone in table.zones.values() for entry in zone.notes}))
     if missing:
         r.warn("zones", "missing " + ", ".join(missing))
     elif table.zones:
@@ -497,7 +504,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
         return
     r.ok("scope", f"{name} → {config_dir}")
 
-    missing = [entry for entry in scope.notes if not (vault / entry).exists()]
+    missing = _missing(vault, scope.notes)
     if missing:
         r.fail("notes", "missing " + ", ".join(missing), "create them in the vault")
     else:

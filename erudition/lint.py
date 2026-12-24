@@ -1064,7 +1064,7 @@ class Seen:
     def is_surely_unlinked(self, rel: str) -> bool:
         """Whether no other note links or embeds a file. Never sure for an
         account, as a note it can't see may, nor when a note couldn't be read."""
-        return not self.reach.is_partial and not self.scan.unread and rel not in self._linked
+        return not (self.reach.is_partial or self.scan.unread or self.scan.unlisted) and rel not in self._linked
 
     def is_surely_no_account(self, name: str) -> bool:
         """Whether the manifest declares no work account of this name. An
@@ -1583,11 +1583,12 @@ def _wait_until_free(state: Path) -> None:
     would. Taken for none, it makes this run a first one, which tells nothing
     of what is new: so one that stays held is a PermissionError. One without
     the right to read it is none, since no waiting mends it."""
+    if _may_not_read(state):
+        return
     try:
         read_text(state)
     except PermissionError:
-        if not _may_not_read(state):
-            raise
+        raise
     except (OSError, ValueError):
         return
 
@@ -1790,14 +1791,16 @@ def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = Non
     unread, asks_for_rules = [rel for rel in seen.scan.unread if wanted(rel)], any(map(wanted, seen.rules.files))
     if seen.rules.is_held and asks_for_rules:
         unread.append(RULES_BASELINE)
+    unlisted = [folder for folder in seen.scan.unlisted if wanted(folder)]
     findings = [finding for finding in seen.broken if finding.rule != "L18" or asks_for_rules]
     findings += [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
     said = [*([summary] if summary else []), *seen.terms_read.said, *seen.rules.hint(findings)]
-    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *said):
+    for line in (*(f"{folder}/: couldn't be listed" for folder in unlisted), *(f"{rel}: couldn't be read" for rel in unread),
+                 *findings, *said):
         print(line)
     errors, warnings, infos = counts(findings)
     print(count_text(errors, warnings, infos))
-    return 1 if errors or unread or seen.terms_read.is_held else 0
+    return 1 if errors or unread or unlisted or seen.terms_read.is_held else 0
 
 
 def _vault_relative(vault: Path, given: str) -> str:
