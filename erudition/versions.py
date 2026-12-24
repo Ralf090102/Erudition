@@ -240,6 +240,17 @@ class Versions:
     def state(self) -> State | None:
         return State.of(read(str(self.home / "state.json")))
 
+    def state_before(self) -> State | None:
+        """The state that a run goes on from. It names the version to go back
+        to, so one that is there and can't be read isn't none: OSError, after
+        as long as a write would wait for it."""
+        path = str(self.home / "state.json")
+        until = time.monotonic() + HELD_SECONDS
+        while (data := read(path)) is None and os.path.lexists(path):
+            if time.monotonic() >= until:
+                raise OSError(f"{path} can't be read, and it names the version to go back to")
+        return State.of(data)
+
     def tell(self, state: State) -> bool:
         return self._write("state.json", state.text())
 
@@ -388,7 +399,8 @@ class Versions:
         by its path, the wheel is what uv takes: no index is asked for this
         package, and the path is a new one, so uv's cache knows nothing of it.
         uv gets its hash too, since it runs the new folder's Python before
-        anything can be compared. The file is read again once uv has read it,
+        anything can be compared (one from before 0.5.4 looks at it only when
+        it is told to). The file is read again once uv has read it,
         and what uv made of it is compared with the bytes that were judged."""
         from erudition import upgrade
 
@@ -401,7 +413,7 @@ class Versions:
         given.write_text(f"{upgrade.PACKAGE} @ {(holder / wheel.name).as_uri()} --hash=sha256:{wheel.sha256}\n", encoding="utf-8")
         try:
             self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
-                      "--python", str(new / PYTHON), "-r", str(given)])
+                      "--python", str(new / PYTHON), "--verify-hashes", "-r", str(given)])
         except Failed:
             _held_to(wheel, holder / wheel.name)
             raise

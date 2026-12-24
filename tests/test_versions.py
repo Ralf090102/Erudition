@@ -362,14 +362,14 @@ ODD_LOCKS: dict[str, tuple[Callable[[Path], object], str]] = {
     "a folder": (lambda lock: lock.mkdir(), "is a folder and no file"),
     "a pipe": (lambda lock: os.mkfifo(lock), "is no plain file"),
     "unreadable": (lambda lock: (lock.write_text(""), lock.chmod(0)), "can't be opened ("),
-    "a link to a folder": (lambda lock: lock.symlink_to(lock.parent), "is a folder and no file"),
+    "a link to a folder": (lambda lock: linked(lock, lock.parent), "is a folder and no file"),
 }
 
 
 @pytest.mark.parametrize("make, said", ODD_LOCKS.values(), ids=ODD_LOCKS)
 def test_a_lock_that_cannot_be_one_says_what_it_is_and_what_to_do(tmp_path, make, said):
     """Nobody holds it, and "another upgrade is running" would never end."""
-    if WINDOWS and make is not ODD_LOCKS["a folder"][0]:
+    if WINDOWS and make in (ODD_LOCKS["a pipe"][0], ODD_LOCKS["unreadable"][0]):
         pytest.skip("Windows has no pipes among its files, and a file's owner reads it")
     lock = tmp_path / "upgrade.lock"
     make(lock)
@@ -554,10 +554,61 @@ def test_an_upgrade_that_can_write_nothing_down_installs_nothing(machine, capsys
     version to go back to."""
     machine.install(OLD)
     machine.release(NEW)
-    (machine.home / "state.json").mkdir()
-    code, out = machine.upgrade(capsys)
+    put = versions.put
+
+    def full(path, *args) -> None:
+        if path.name == "state.json":
+            raise OSError(28, "No space left on device")
+        put(path, *args)
+
+    with pytest.MonkeyPatch.context() as disk:
+        disk.setattr(versions, "put", full)
+        code, out = machine.upgrade(capsys)
     assert (code, machine.names(), machine.says()) == (1, [OLD], f"erudition {OLD}")
     assert any("(what it does can't be written down)" in line for line in out) and any("couldn't write" in line for line in out), out
+
+
+STATES = {"a folder": lambda state: (state.unlink(), state.mkdir()), "unreadable": lambda state: state.chmod(0),
+          "a pipe": lambda state: (state.unlink(), os.mkfifo(state))}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("step", ["locked", "swept"])
+@pytest.mark.parametrize("make", [STATES["a folder"], *(pytest.param(STATES[name], marks=posix_only) for name in ("unreadable", "a pipe"))], ids=STATES)
+def test_an_upgrade_that_cannot_read_what_was_goes_no_further(machine, capsys, step, make):
+    """It would delete the version to go back to, or write that there is none."""
+    machine.install("0.9.0", "0.10.0", "0.10.5", OLD)
+    machine.versions.tell(State("installed", "0.9.0", OLD, previous="0.9.0"))
+    machine.release(NEW)
+
+    code, out = machine.upgrade(capsys, step=lambda name: make(machine.home / "state.json") if name == step else None)
+
+    assert (code, machine.names()) == (1, ["0.10.0", "0.10.5", OLD, "0.9.0"]), out
+    assert "state.json can't be read, and it names the version to go back to" in out[-1]
+
+
+def test_a_state_that_is_held_is_read_once_it_is_free(tmp_path, monkeypatch):
+    (tmp_path / "state.json").write_text(json.dumps(STATE), encoding="utf-8")
+    refused, read = [None, None, None], versions.read
+    monkeypatch.setattr(versions, "HELD_SECONDS", 30.0)
+    monkeypatch.setattr(versions, "read", lambda path: refused.pop() if refused else read(path))
+    assert Versions(tmp_path).state_before() == State.of(json.dumps(STATE).encode()) is not None
+    assert refused == []
+
+
+def test_without_a_state_nothing_is_waited_for(tmp_path, monkeypatch):
+    """Each machine's first upgrade."""
+    monkeypatch.setattr(versions, "HELD_SECONDS", 30.0)
+    begun = time.monotonic()
+    assert Versions(tmp_path).state_before() is None
+    assert time.monotonic() - begun < 5
+
+
+@posix_only
+@pytest.mark.timeout(30)
+def test_a_pipe_keeps_no_reader_waiting(tmp_path):
+    os.mkfifo(tmp_path / "current")
+    assert versions.read(str(tmp_path / "current")) is None and Versions(tmp_path).current() is None
 
 
 @pytest.mark.timeout(300)
@@ -566,9 +617,22 @@ def test_an_upgrade_that_was_started_through_a_link_writes_the_real_folder(machi
     machine.install(OLD)
     machine.release(NEW)
     link, launcher_text = machine.world["tmp"] / "a link", machine.program.read_bytes()
-    link.symlink_to(machine.home, target_is_directory=True)
+    linked(link, machine.home)
     assert machine.upgrade(capsys, prefix=link / "versions" / OLD)[0] == 0
     assert (machine.program.read_bytes(), machine.says()) == (launcher_text, f"erudition {NEW}")
+
+
+@pytest.mark.timeout(300)
+def test_an_upgrade_through_a_link_to_its_own_folder_names_the_version(machine, capsys):
+    """The link can have any name, and what can't be a version's makes the
+    whole state unusable."""
+    machine.install(OLD)
+    machine.release(NEW)
+    link = machine.world["tmp"] / "mine"
+    linked(link, machine.versions.folder(OLD))
+    (machine.home / "current").unlink()
+    code, out = machine.upgrade(capsys, prefix=link)
+    assert (code, machine.told()["from"], machine.told()["previous"], machine.versions.state() is not None) == (0, OLD, OLD, True), out
 
 
 MISSING, UNREADABLE = ("hooks", "Stop", "Stop isn't wired", None), ("vault_hooks", None, "can't be read", "acme")
@@ -1603,6 +1667,8 @@ def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch,
     assert code == 0, out
     [made] = [argv for argv in asked if argv[:2] == [REAL_UV, "venv"]]
     assert made[2:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
+    [filled] = [argv for argv in asked if argv[:3] == [REAL_UV, "pip", "install"]]
+    assert "--verify-hashes" in filled, "a uv from before 0.5.4 wouldn't look at the wheel's hash"
 
 
 # --- on Windows alone ------------------------------------------------------

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 import time
 
@@ -45,11 +46,14 @@ sys.exit(@YES@ if said == 0 else 2)
 
 
 def read(path: str) -> bytes | None:
-    """What a small file holds, None when it isn't there or can't be read."""
+    """What a small file holds, None when it isn't there, can't be read or is
+    no plain file: a pipe would keep its reader waiting."""
     for tried in range(READ_TRIES):
         if tried:
             time.sleep(READ_PAUSE)
         try:
+            if not stat.S_ISREG(os.stat(path).st_mode):
+                return None
             with open(path, "rb") as file:
                 return file.read(65536)
         except PermissionError:

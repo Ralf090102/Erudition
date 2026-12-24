@@ -999,7 +999,7 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
     place = _launchers_place(host)
 
     def in_use() -> str:
-        return versions.current() or host.prefix.name
+        return versions.current() or _own_version(host)
 
     with _alone(versions):
         versions.step("locked")
@@ -1019,7 +1019,7 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
     with _alone(versions):
         _tidy(versions, host, vault, place)
         versions.step("swept")
-        was, known = in_use(), versions.state()
+        was, known = in_use(), versions.state_before()
         if versions.current() == target:
             _say_level(target, pin)
             return _say_problems(versions)
@@ -1070,13 +1070,18 @@ def _say_what_would_happen(args: argparse.Namespace, host: Host, versions: Versi
 
     if _is_cut_short(versions.state()):
         print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
-    was = versions.current() or host.prefix.name
+    was = versions.current() or _own_version(host)
     if _is_done(args, versions.current(), pin, target, was):
         return 0
     judged(target)
     _uv(host)
     print(f"↷ upgrade: would install {target} (installed {was}){', downgrading' if older(target, was) else ''}")
     return 0
+
+
+def _own_version(host: Host) -> str:
+    """The version that runs this. A link it was started through has any name."""
+    return os.path.basename(os.path.realpath(host.prefix))
 
 
 def _say_problems(versions: Versions) -> int:
@@ -1105,9 +1110,9 @@ def _tidy(versions: Versions, host: Host, vault: Path | None, place: Path | None
     from erudition.versions import State
 
     versions.problems.clear()
-    if versions.current() is None and versions.is_whole(host.prefix.name):
-        versions.switch(host.prefix.name)
-    left = versions.state()
+    if versions.current() is None and versions.is_whole(_own_version(host)):
+        versions.switch(_own_version(host))
+    left = versions.state_before()
     versions.sweep(place)
     if left is not None and _is_cut_short(left):
         if left.to == versions.current():
