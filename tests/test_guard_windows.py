@@ -193,6 +193,13 @@ def test_a_repo_on_the_share_one_stands_on_is_placed(asked):
     assert set(repos) == {"//nas/code/other", "//nas/code/r/sub"}
 
 
+def test_a_link_on_a_share_that_answers_is_followed(asked, monkeypatch):
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda path, **options: real(str(path).replace("//nas/code/r/link", VAULT)))
+    assert "hold the page's logins" in (_reason("cat link/.erudition/ui.json", here="//nas/code/r") or "")
+    assert _reason("cat other/.erudition/ui.json", here="//nas/code/r") is None
+
+
 @pytest.mark.parametrize("command", [
     # A pattern that spells the way to the folder, which the disk gives with backslashes.
     "find C:/Users/me -path '*/me/vault/.er*/*' -exec cat {} +", "find /c/Users/me -path '/c/Users/me/vault/.erudition/*' | xargs cat",
