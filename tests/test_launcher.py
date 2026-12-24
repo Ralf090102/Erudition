@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from erudition import launcher
+from erudition.upgrade import Refusal
 from erudition.versions import Versions
 
 WINDOWS = sys.platform == "win32"
@@ -314,7 +315,11 @@ def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken
 
     done = broken.run("read", "2", "x")
 
-    assert Versions(broken.home).current() is None, "what an upgrade reads is what the launcher reads"
+    if case == "a folder":
+        with pytest.raises(Refusal, match="can't be read"):
+            Versions(broken.home).current()
+    else:
+        assert Versions(broken.home).current() is None, "what an upgrade reads is what the launcher reads"
     assert (done.returncode, told(done)["version"], told(done)["argv"]) == (2, "0.22.10", ["read", "2", "x"])
     [line, _] = done.stderr.decode().splitlines()
     named = (UNUSABLE.get(case) or b"").decode("ascii", "replace").strip()

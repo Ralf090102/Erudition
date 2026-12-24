@@ -71,11 +71,11 @@ def rank(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in found.groups()) if found else ()
 
 
-def named(home: str) -> str | None:
-    """The version that `current` names: one like 1.2.3 and a line break,
-    and nothing else, since a file cut short can name another one."""
-    data = (read(os.path.join(home, "current")) or b"").decode("ascii", "replace")
-    return data[:-1] if data.endswith("\n") and rank(data[:-1]) else None
+def named(current: bytes | None) -> str | None:
+    """The version that `current` names, which holds this: one like 1.2.3 and
+    a line break, and nothing else, since a file cut short can name another one."""
+    text = (current or b"").decode("ascii", "replace")
+    return text[:-1] if text.endswith("\n") and rank(text[:-1]) else None
 
 
 def python(home: str, version: str) -> str:
@@ -113,7 +113,7 @@ def choose(home: str) -> str | None:
     for look in range(LOOKS):
         if look:
             time.sleep(LOOK_PAUSE)
-        version = named(home)
+        version = named(read(os.path.join(home, "current")))
         if version is not None and is_whole(home, version):
             return version
     other = newest(home)

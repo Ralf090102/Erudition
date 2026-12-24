@@ -47,6 +47,7 @@ from erudition.launcher.windows import has, named, rank, read
 
 if TYPE_CHECKING:
     from erudition.pins import Wheel
+    from erudition.upgrade import Refusal
 
 Result = Literal["installing", "installed", "failed", "back"]
 Check = Literal["published", "install", "files", "version", "server", "doctor"]
@@ -229,9 +230,10 @@ class Versions:
             return []
 
     def current(self) -> str | None:
-        """The version in use, None when `current` can't be used: the
-        launcher then runs the newest."""
-        version = named(str(self.home))
+        """The version in use, None when there is no `current` or it names
+        none that can run: the launcher then runs the newest. One that can't be
+        read may name any: Refusal, where the launcher can't wait as long."""
+        version = named(self._holds("current", "the version in use"))
         return version if version is not None and self.is_whole(version) else None
 
     def switch(self, version: str) -> None:
@@ -241,16 +243,25 @@ class Versions:
         return State.of(read(str(self.home / "state.json")))
 
     def state_before(self) -> State | None:
-        """The state that a run goes on from. It names the version to go back
-        to, so one that is there and can't be read isn't none: OSError, after
-        as long as a write would wait for it."""
-        path = str(self.home / "state.json")
+        """The state that a run goes on from, None only when there is no file.
+        Raises Refusal for one that can't be read or says anything else."""
+        data = self._holds("state.json", names := "the version to go back to")
+        state = State.of(data)
+        if data is not None and state is None:
+            raise _unread(self.home / "state.json", names)
+        return state
+
+    def _holds(self, name: str, names: str) -> bytes | None:
+        """What the file `name` holds, None only when it isn't there. What it
+        `names` isn't known while it is there and can't be read: Refusal,
+        after as long as a write would wait for it."""
+        path = self.home / name
         until = time.monotonic() + HELD_SECONDS
-        while (data := read(path)) is None and os.path.lexists(path):
+        while (data := read(str(path))) is None and os.path.lexists(path):
             if time.monotonic() >= until:
-                raise OSError(f"{path} can't be read, and it names the version to go back to")
+                raise _unread(path, names, held=os.path.isfile(path))
             time.sleep(0.05)
-        return State.of(data)
+        return data
 
     def tell(self, state: State) -> bool:
         return self._write("state.json", state.text())
@@ -459,7 +470,13 @@ class Versions:
         """Delete the versions older than the one in use but for the two
         before it, those in `keep` and any that something runs from. One that
         can't run any more counts like the others."""
-        current = self.current()
+        from erudition.upgrade import Refusal
+
+        try:
+            current = self.current()
+        except Refusal as why:
+            self.problems.append(str(why))
+            return
         older = [name for name in self._folders() if current is not None and rank(name) < rank(current)]
         for version in older[:-KEPT_BEFORE]:
             if version not in keep and not self.is_in_use(version):
@@ -542,6 +559,14 @@ class Versions:
 
             python = Path(base_interpreter(self.folder(self.current() or "")))
         return launcher.for_windows(self.home, python)
+
+
+def _unread(path: Path, names: str, held: bool = False) -> Refusal:
+    """`held`: another program may have the file open, and let go of it."""
+    from erudition.upgrade import Refusal
+
+    to_do = "try again, and delete it if that doesn't help" if held else "delete it and try again"
+    return Refusal(f"{path} can't be read, and it names {names}; {to_do}")
 
 
 def _why(exc: OSError) -> str:
