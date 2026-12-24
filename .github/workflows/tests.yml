@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# Every job runs the PR's code, so none of them gets a token that can write.
+permissions:
+  contents: read
+
 # A new push to a PR cancels that PR's older run. A push to main gets its own group per commit and
 # is never cancelled: Release waits on main's Tests run.
 concurrency:
@@ -21,6 +25,7 @@ concurrency:
 #                  ran, and macOS runs before every release on its release PR.
 #   release PR     push to main's cells plus macOS, both Pythons in 2 shards each, with the
 #                  smoke test in each Python's first shard.
+# On each of the three, `locked` runs the suite once more, from uv.lock's versions.
 # macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
 # minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
 # suite at half the speed or less: a shard took 12 to 19 minutes on 2026-12-22, and one on a slower
@@ -48,10 +53,10 @@ jobs:
       HEAD_REF: ${{ github.head_ref }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       - run: python -m pip install -U pip build
@@ -97,8 +102,8 @@ jobs:
     env:
       SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 2 }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -130,7 +135,7 @@ jobs:
       - name: Smoke (macOS; the other systems have their own smoke job)
         if: runner.os == 'macOS' && matrix.shard == 1
         run: pytest -m smoke --timeout=300
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}
           path: |
@@ -138,11 +143,12 @@ jobs:
             shard.jsonl
 
   tests-summary:
-    # Every test and smoke job passed, and in each cell (OS and Python version) the shards together
+    # Every test, smoke, locked and upgrade job passed, and in each cell (OS and Python version) the shards together
     # ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
+    # `locked` and `upgrade` count by their result alone: no shards to add up.
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
-    needs: [test, smoke]
+    needs: [test, smoke, locked, upgrade]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -153,10 +159,12 @@ jobs:
         Linux-3.11 Linux-3.15
         ${{ startsWith(github.head_ref, 'release/') && 'macOS-3.11 macOS-3.15' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Every test and smoke job passed
-        run: test "${{ needs.test.result }} ${{ needs.smoke.result }}" = "success success"
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Every test, smoke, locked and upgrade job passed
+        env:
+          RESULTS: ${{ needs.test.result }} ${{ needs.smoke.result }} ${{ needs.locked.result }} ${{ needs.upgrade.result }}
+        run: test "$RESULTS" = "success success success success"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: shard-*
           path: shards
@@ -182,6 +190,28 @@ jobs:
             python3 scripts/shard_union.py "shards/shard-$cell-1/collected.txt" "${reports[@]}"
           done
 
+  locked:
+    # The suite on exactly uv.lock's versions, with the oldest Python. Every other job installs from
+    # pyproject.toml's ranges, so this is the one that tests an update of uv.lock.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: What uv.lock installed
+        run: uv pip list
+      - name: pytest
+        run: uv run --no-sync pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
+
   smoke:
     # The installed `erudition` end to end (tests/test_smoke.py): MCP over
     # stdio, lint, the Stop hook's commit + push, doctor. On macOS it is a step of the test job.
@@ -192,8 +222,8 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.15"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -211,12 +241,42 @@ jobs:
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest -m smoke --timeout=300
 
+  upgrade:
+    # Three releases built from this repo, each upgraded to the next by the version in use
+    # (tests/test_versions.py, marker `wheels`): every shell, a hook, the MCP server, the page's
+    # server. macOS on release PRs only, as in the test matrix.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+      - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
+          # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      - run: pytest -m wheels --timeout=900 --durations=10
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -236,8 +296,8 @@ jobs:
     env:
       ERUDITION_HOST: ci
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       - run: pip install .

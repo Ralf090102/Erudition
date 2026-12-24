@@ -28,10 +28,11 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, programs, refusals, summarise
+from erudition import access, bootstrap, programs, refusals, summarise, versions
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
+from erudition.pins import Pin, older
 from erudition.vault import Vault
 
 BOOTSTRAP = "erudition bootstrap"
@@ -217,25 +218,28 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
         r.ok("summarizer", automation.summarizer)
 
 
-def upgrade_fix(pin: str) -> str:
+def upgrade_fix() -> str:
     """How to install the pinned version, for doctor's fix and the
-    session-start warning. `erudition upgrade` refuses on Windows while any
-    `erudition` runs (every open Claude session holds one), so there the fix
-    is the raw line; it also refuses outside a uv tool install, so the POSIX
-    fix names that line."""
-    if sys.platform == "win32":
-        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
-    return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={pin})"
+    session-start warning. Never a command that installs it by its number: a
+    work account may have written that, and `erudition upgrade` asks who
+    published it. On Windows it refuses while any other `erudition` runs, and
+    every open Claude session holds one, unless each version has a folder of
+    its own."""
+    if sys.platform == "win32" and versions.home_of(Path(sys.prefix)) is None:
+        return "close all Claude sessions, then run erudition upgrade in a plain terminal"
+    return "run erudition upgrade"
 
 
-def check_version(r: Report, manifest: Manifest) -> None:
-    pin, mine = manifest.erudition_version, erudition.__version__
-    if pin is None:
-        r.warn("version", f"{mine}; the manifest pins no erudition_version")
-    elif pin != mine:
-        r.fail("version", f"{mine} installed, the vault expects {pin}", upgrade_fix(pin))
+def check_version(r: Report, pin: Pin) -> None:
+    """The one line on the installed version: only one below the pin fails."""
+    mine, beside = erudition.__version__, f"; {pin.problem}" if pin.problem else ""
+    if pin.version is None:
+        r.warn("version", mine + (beside or "; the vault pins no erudition_version"))
+    elif older(mine, pin.version):
+        r.fail("version", f"{mine} installed, the vault expects {pin.version}{beside}", upgrade_fix())
     else:
-        r.ok("version", mine)
+        said = mine if mine == pin.version else f"{mine} installed, the vault pins {pin.version}"
+        r.add("warn" if beside else "ok", "version", said + beside)
 
 
 def check_user_config(r: Report, vault: Path) -> None:
@@ -482,7 +486,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     else:
         r.fail("mcp", f"{mcp} has the wrong command or env", fix)
     check_reach(r, vault, name, config_dir, settings)
-    check_version(r, manifest)
+    check_version(r, Vault.with_manifest(vault, manifest).pin)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
     personal_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
@@ -812,7 +816,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     setup = manifest.bootstrap
     check_listed(r, "commands", manifest.check_commands, programs.find, "install it: ")
     check_summarizer(r, manifest)
-    check_version(r, manifest)
+    check_version(r, Vault.with_manifest(vault, manifest).pin)
     check_user_config(r, vault)
     check_host(r, manifest)
     _if_set(r, "mcp", setup.mcp and setup.mcp_name, check_mcp)

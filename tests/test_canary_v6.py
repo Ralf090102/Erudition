@@ -82,6 +82,8 @@ class World:
     vault: Path
     home: Path
     code: Path
+    approved: str
+    """The manifest the lock was made from; a test may change the live one."""
     before: dict[str, str] = dataclasses.field(default_factory=dict)
     outputs: list[tuple[str, str, bool]] = dataclasses.field(default_factory=list)
 
@@ -103,6 +105,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     vault, home, code = tmp / "vault", tmp / "home", tmp / "code"
     home.mkdir(parents=True)
     snap.build_canary_v6_vault(vault, code)
+    _write(vault / "System/pins.toml", PINS)
     _write(vault / ".gitignore", ".erudition/\n")
     _write(code / "Tundra-Playground/specs/board.md",
            "| # | Ticket | Status | Depends on |\n|---|---|---|---|\n| 01 | [setup](x) | ready | – |\n")
@@ -120,7 +123,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     _git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     _git(vault, "push", "-q", "-u", "origin", "main")
 
-    world = World(tmp, vault, home, code)
+    world = World(tmp, vault, home, code, (vault / "System/machines.toml").read_text(encoding="utf-8"))
     for account in ACCOUNTS:
         world.config(account).mkdir(parents=True)
         for repo in snap.V6_REPOS:
@@ -287,8 +290,9 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
                                                            "--vault", vault]))
     _cli(world, "scope show", lambda: access_cli.run_scope(["show", account, "--vault", vault]))
     for command in (["pending", "list", "3650"], ["lint", "--vault", vault], ["doctor", "--vault", vault],
-                    ["bootstrap", "--yes", "--vault", vault]):
+                    ["bootstrap", "--yes", "--vault", vault], ["pin"]):
         _cli(world, f"cli {command[0]}", lambda c=command: cli.main(c))
+    _cli(world, "cli pin a version", lambda: cli.main(["pin", "9.9.9", "--check"]))
     _cli(world, "scope export", lambda: access_cli.run_scope(["export", account, "--out", str(world.tmp / f"ex-{account}"),
                                                        "--vault", vault]))
     with mp.context() as personal:
@@ -301,6 +305,59 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
             ["--scope", account, "--vault", vault, "--home", home, "--yes"], ask=no_prompt), as_account=False)
         _cli(world, "doctor --scope", lambda: doctor.run(["--scope", account, "--vault", vault, "--home", home]),
              as_account=False)
+
+
+PINS = """# PERSONAL-pins-7f3a
+[erudition]
+version = "PERSONAL-version-7f3a"
+["PERSONAL-table-7f3a"]
+key = "PERSONAL-key-7f3a"
+"""
+
+
+def _break_git(vault: Path, step: str) -> None:
+    """`git <step>` fails from now on and names a personal note as it does, as
+    a filter or a hook of the owner's may."""
+    says = f"echo 05-Self/PERSONAL-{step}-7f3a.md >&2; exit 1"
+    if step == "add":
+        _git(vault, "config", "filter.picky.clean", says)
+        _git(vault, "config", "filter.picky.required", "true")
+        _write(vault / ".git/info/attributes", "* filter=picky\n")
+    else:
+        _write(vault / ".git/hooks/pre-commit", f"#!/bin/sh\n{says}\n")
+        (vault / ".git/hooks/pre-commit").chmod(0o755)
+
+
+def sweep_failed_commits(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
+    """What an account hears of each write whose auto-commit fails: on its
+    own, for nothing is new, with git's list of what else is changed in the
+    vault; then in the commit; then in the add. It has the grant on the pins
+    file here, and PyPI isn't asked."""
+    manifest, lock = world.vault / "System/machines.toml", world.vault / access.LOCK_PATH
+    before = manifest.read_bytes(), lock.read_bytes()
+    known = f'{{ zone = "professional/{account}", allow = ["read", "write", "log"] }},'
+    assert known in world.approved
+    text = world.approved.replace(known, known + ' { zone = "shared/pins", allow = ["read", "write"] },', 1)
+    _write(manifest, text + '\n[zones."shared/pins"]\nnotes = ["System/pins.toml"]\n')
+    with mp.context() as owner:
+        owner.delenv("CLAUDE_CONFIG_DIR")
+        write_lock(world.vault, load_manifest(world.vault).access)
+    project, note = account.title(), f"01-Projects/{account.title()}/commits.md"
+    _write(world.vault / "05-Self/PERSONAL-changed-7f3a.md", "new\n")
+    with mp.context() as here:
+        here.setenv("ERUDITION_AUTO_COMMIT", "true")
+        here.setattr("erudition.pins.published", lambda version: None)
+        server = _server(here)
+        world.add("write_note committed", server.write_note(note, "same\n"))
+        world.add("write_note, git says nothing is new", server.write_note(note, "same\n", overwrite=True))
+        for number, step in enumerate(("commit", "add"), 1):
+            _break_git(world.vault, step)
+            world.add(f"write_note, git {step} fails", server.write_note(note, f"{step}\n", overwrite=True))
+            world.add(f"append_log_line, git {step} fails", server.append_log_line(project, f"git {step}"))
+            (world.vault / "System/pins.toml").unlink(missing_ok=True)
+            _cli(world, f"cli pin, git {step} fails", lambda n=number: cli.main(["pin", f"9{n}.0.0"]))
+    manifest.write_bytes(before[0])
+    lock.write_bytes(before[1])
 
 
 LINT_ERRORS = {"personal": 70001, "tundra": 70002, "acme": 70003}
@@ -816,6 +873,7 @@ def sweep(world: World, mp: pytest.MonkeyPatch, account: str, bite=None) -> list
     sweep_hooks(world, mp, account)
     sweep_linked_threads(world, mp, account)
     sweep_cli(world, mp, account)
+    sweep_failed_commits(world, mp, account)
     mp.delenv("CLAUDE_CONFIG_DIR", raising=False)
     return leaks(world, account, vault_before)
 
@@ -858,8 +916,14 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     out = {surface: text for surface, text, _ in world.outputs}
     for surface in ("bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
-    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli lint", "cli doctor", "cli bootstrap"):
+    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli lint", "cli doctor", "cli bootstrap",
+                    "cli pin", "cli pin a version"):
         assert not out[surface].startswith("exit 0"), out[surface]
+    assert out["write_note committed"].startswith("Written: ") and "auto-commit" not in out["write_note committed"]
+    assert "auto-commit skipped: git commit failed" in out["write_note, git says nothing is new"]
+    for surface in ("write_note", "append_log_line", "cli pin"):
+        for step in ("commit", "add"):
+            assert f"auto-commit skipped: git {step} failed" in out[f"{surface}, git {step} fails"], surface
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
         counts[surface.split(" ")[0]] = counts.get(surface.split(" ")[0], 0) + 1

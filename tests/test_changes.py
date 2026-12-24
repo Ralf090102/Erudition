@@ -1227,9 +1227,10 @@ def usual(times: list[float]) -> float:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
-    """The `usual` one of ten. D7's 50 ms, on a Mac whose bare walk of this vault
-    takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
-    took 12. The limit is the machine's own, in processor time."""
+    """The `usual` one of ten, in processor time: v21's 50 ms, in the
+    machine's own pace. On 2026-12-24 a Mac took 16 on a quiet core, where 33
+    were allowed, and 43 of 75 on a busy one; CI's Linux took 38 of 50. With
+    each file read anew it took 111, with nothing derived kept 140."""
     vault, page = a_thousand_notes, tab(account)
     text = (vault / BAKERY).read_text(encoding="utf-8")
     settled(page)
@@ -1240,7 +1241,7 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
         took.append(spent(lambda: page.load("home")))
         assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
     assert page.server.documents.vault.files_read <= read + 20
-    assert usual(took) < 1.5 * walk + pace.a_pass() / 3
+    assert usual(took) < 1.5 * walk + pace.a_pass() / 2
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)

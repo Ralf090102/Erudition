@@ -15,6 +15,7 @@ import os
 import pytest
 from hypothesis import settings
 
+import own_temp
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
@@ -51,6 +52,11 @@ _ENV_VARS = (
     "ERUDITION_SCOPE",
     "CLAUDE_CONFIG_DIR",
 )
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _this_runs_temp(tmp_path_factory):
+    own_temp.base = tmp_path_factory.getbasetemp()
 
 
 @pytest.fixture(autouse=True)

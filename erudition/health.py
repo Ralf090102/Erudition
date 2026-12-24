@@ -18,6 +18,7 @@ from typing import Literal
 from erudition import access, doctor
 from erudition.dailynote import write_atomic
 from erudition.manifest import Manifest, host_key
+from erudition.vault import Vault
 
 SCHEMA = 1
 REWRITE_AFTER = dt.timedelta(hours=24)
@@ -37,7 +38,7 @@ class AccountHealth:
 @dataclass(frozen=True)
 class MachineHealth:
     """`erudition` is the version that ran the newest check; `pin` is the
-    version the manifest asks for. `accounts` is empty for `never` and
+    version the vault asks for. `accounts` is empty for `never` and
     `unreadable`."""
 
     host: str
@@ -71,17 +72,17 @@ def publish(vault: Path, manifest: Manifest, manifest_path: str, now: dt.datetim
     return path
 
 
-def read_all(vault: Path, manifest: Manifest, manifest_path: str, now: dt.datetime) -> list[MachineHealth]:
+def read_all(vault: Vault, manifest_path: str, now: dt.datetime) -> list[MachineHealth]:
     """This machine, from its local doctor results, then every other machine
     the manifest lists, by name. Without git sync this machine alone: the
     others have no way to report, so they aren't silent."""
-    here = host_key()
-    machines = [_machine(here, True, _cached(vault, here), manifest, now)]
+    here, manifest, pin = host_key(), vault.manifest, vault.pin.version
+    machines = [_machine(here, True, _cached(vault.path, here), pin, now)]
     for host in sorted(manifest.hosts) if manifest.git_sync_enabled else []:
         if host != here:
-            path = _summary_path(vault, manifest_path, host)
+            path = _summary_path(vault.path, manifest_path, host)
             found = "unreadable" if path is None else _published(path, host)
-            machines.append(_machine(host, False, found, manifest, now))
+            machines.append(_machine(host, False, found, pin, now))
     return machines
 
 
@@ -144,11 +145,11 @@ def _same_news(old: _Summary | str, new: _Summary, now: dt.datetime) -> bool:
                and min(_time(b.checked_at), now) - _time(a.checked_at) < REWRITE_AFTER for a, b in pairs)
 
 
-def _machine(host: str, here: bool, found: _Summary | Literal["missing", "unreadable"], manifest: Manifest,
+def _machine(host: str, here: bool, found: _Summary | Literal["missing", "unreadable"], pin: str | None,
              now: dt.datetime) -> MachineHealth:
     if not isinstance(found, _Summary):
         state: State = "never" if found == "missing" else "unreadable"
-        return MachineHealth(host, here, state, None, manifest.erudition_version)
+        return MachineHealth(host, here, state, None, pin)
     entries = found.accounts.values()
     if now - max(_time(entry.checked_at) for entry in entries) > SILENT_AFTER:
         state = "silent"
@@ -156,4 +157,4 @@ def _machine(host: str, here: bool, found: _Summary | Literal["missing", "unread
         state = "failed"
     else:
         state = "warn" if any(entry.warned for entry in entries) else "ok"
-    return MachineHealth(host, here, state, found.erudition, manifest.erudition_version, found.accounts)
+    return MachineHealth(host, here, state, found.erudition, pin, found.accounts)
