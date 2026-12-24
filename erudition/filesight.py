@@ -111,6 +111,7 @@ class FileSight:
         self._repos: dict[str, _Repo] = {}
         self._places: dict[str, tuple[bool, str, dict[str, str] | None]] = {}
         self._open: dict[str, bool] = {}
+        self._hidden: dict[str, bool] = {}
 
     def may_see(self, path: str) -> bool:
         if self.view is None:
@@ -118,7 +119,27 @@ class FileSight:
         if ".." in re.split(r"[\\/]", path):
             return False
         folder, real = os.path.dirname(path), self.real(path)
-        return real is not None and self._look(folder)[0] and self._is_open(folder, self.view) and self._is_open(os.path.dirname(real), self.view)
+        return (real is not None and self._look(folder)[0] and self._is_open(folder, self.view)
+                and self._is_open(os.path.dirname(real), self.view) and self._names_nothing_hidden(folder, self.view))
+
+    def _names_nothing_hidden(self, folder: str, view: AccountView) -> bool:
+        """Whether no folder on the way, wherever it leads, lies in a repo
+        that is hidden from the account."""
+        while not self._is_hidden(folder, view):
+            above = os.path.dirname(folder)
+            if above == folder:
+                return True
+            folder = above
+        return False
+
+    def _is_hidden(self, folder: str, view: AccountView) -> bool:
+        """The folders above the session's own files aren't: it runs there."""
+        if folder not in self._hidden:
+            real = self._leads_to(folder)
+            self._hidden[folder] = (
+                self._repo_of(self._from_the_projects_root(real)) is not _NO_REPO and not self._is_open(real, view)
+                and not any(_inside(root, folder) is not None for root in self._own_roots()))
+        return self._hidden[folder]
 
     def real(self, path: str) -> str | None:
         """Where a file really lies, None when its folder can't be listed and
@@ -148,9 +169,12 @@ class FileSight:
     def _is_open(self, folder: str, view: AccountView) -> bool:
         """Whether the account may know of the files right in this folder."""
         if folder not in self._open:
-            own = [spelling for root in (*self.own.roots, self.config_dir) for spelling in (root, self._leads_to(root))]
-            self._open[folder] = any(_inside(folder, root) is not None for root in own) or self._is_in_a_repo_of(folder, view)
+            self._open[folder] = any(_inside(folder, root) is not None for root in self._own_roots()) or self._is_in_a_repo_of(folder, view)
         return self._open[folder]
+
+    def _own_roots(self) -> list[str]:
+        """Both as they are written and where they lead."""
+        return [spelling for root in (*self.own.roots, self.config_dir) for spelling in (root, self._leads_to(root))]
 
     def _is_in_a_repo_of(self, folder: str, view: AccountView) -> bool:
         repo = self._repo_of(self._from_the_projects_root(folder))

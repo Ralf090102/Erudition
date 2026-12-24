@@ -426,6 +426,7 @@ def _without(item: dict[str, Any], key: str) -> dict[str, Any]:
 def story(
     record: Record, vault: Path, view: AccountView | None = None, projects_root: str = access.DEFAULT_PROJECTS_NOTES,
     outside: Callable[[str], str | None] | None = None, is_top: Callable[[str, str], bool] | None = None,
+    leads: Callable[[str, str, bool], bool] | None = None,
 ) -> list[Event]:
     """The record's events on this vault, oldest first. With a view, a note
     it may not read is absent, and so is a Log line on a project it may not
@@ -438,12 +439,13 @@ def story(
     and so is a file whose way there leads to another one. One that has no
     place is told to the personal account alone, by the name it was given and
     with "" for its folder: also one that `git show` counts from a folder
-    which `is_top` doesn't take for the top of the repo git ran in."""
+    which `is_top` doesn't take for the top of the repo git ran in. `leads`
+    answers for `leads_to`, where the answer is kept and asked for again."""
     place = _Vault(vault)
     projects = {p.casefold() for p in view.projects(projects_root)} if view else set()
     told = []
     for event in itertools.chain.from_iterable(map(_with_its_reads, record.events)):
-        if "unanswered" in event or "reached" in event and not leads_to(event["reached"], event["path"], view is not None):
+        if "unanswered" in event or "reached" in event and not (leads or leads_to)(event["reached"], event["path"], view is not None):
             continue
         if "top" in event and not (is_top and is_top(*event["top"])):
             event = {**event, "path": event["given"], "folder": ""}
@@ -1183,7 +1185,7 @@ class _ClaudeLog:
         self.body_of = None
         reply = self.reply if answered else None
         cause = self._cause("model", reply["cause"]["turn"] if reply else None, skill=skill)
-        cwd = _text(entry.get("cwd")) or self.record.cwd
+        cwd = _text(entry.get("cwd"))
         for block in self._blocks(message):
             name, call = _text(block.get("name")), block.get("id")
             if block.get("type") == "tool_use":

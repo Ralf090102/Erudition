@@ -823,7 +823,10 @@ class Threads:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
         outside, is_top = self._outside(bound, record, view, sources)
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside, is_top)
+        def leads(*way: Any) -> bool:
+            return sources.value(("leads to", *way), functools.partial(sessions.leads_to, *way))
+
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside, is_top, leads)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
         return {"events": told[:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),

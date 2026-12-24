@@ -278,6 +278,21 @@ def test_a_name_counts_from_the_folder_its_call_ran_in(vault, acme, tmp_path, to
         assert item.get("target", "a file") == "a file"
 
 
+@pytest.mark.parametrize("folder", [None, "", 5])
+@pytest.mark.parametrize("tool, given", [
+    ("Read", "x.md"), ("Grep", "docs/x.md"), ("Bash", "cat x.md"), ("Bash", "git show HEAD:x.md"), ("PowerShell", "gc x.md")])
+def test_a_name_whose_folder_isnt_told_is_no_file_of_the_folder_before(vault, acme, tmp_path, tool, given, folder):
+    """The shell can have gone to a repo the account may not read."""
+    key = {"Read": "file_path", "Grep": "path"}.get(tool, "command")
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    log.prompt("Look")
+    log.base["cwd"] = folder
+    log.tool(tool, {key: given}, "ok", 1000)
+    log.save(tmp_path / "home/.claude-acme")
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
+    assert not [path for path, _, _ in notes_read(page(vault, "thread-bakery")["story"]) if "Shop-Site" in path]
+
+
 @pytest.mark.parametrize("folder, command, told", [
     ("", "git show HEAD:README.md", "Shop-Site"), ("", "cd docs && git show HEAD:README.md", "Shop-Site"), ("docs", "git show HEAD:./README.md", "docs"),
     ("docs", "git show HEAD:README.md", ""), ("", "git -C docs show HEAD:README.md", ""), ("docs", "git show HEAD:docs/README.md | head -40", ""),
@@ -312,6 +327,30 @@ def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
     assert told() == told() == [(str(repo / "README.md"), "Shop-Site", False)] and documents.built == 1
     (repo / "docs/.git").mkdir()
     assert told() == [("README.md", "", False)]
+
+
+@pytest.mark.parametrize("command", ["cat docs/link/../../plan.md", "cd docs/link && cat ../../plan.md", "cd docs/link && git show HEAD:plan.md"])
+def test_a_kept_story_asks_again_where_a_link_before_a_step_back_leads(vault, tmp_path, command):
+    """The file it says was read lies elsewhere once the link leads elsewhere."""
+    repo = tmp_path / "code/Shop-Site"
+    for folder in ("docs", "specs/v2", "../Garden/one/two"):
+        (repo / folder).mkdir(parents=True, exist_ok=True)
+    ui_world.link(repo / "docs/link", repo / "specs/v2")
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, command)
+    for changed in (repo, repo / "docs", log.save(tmp_path / "home/.claude-acme")):
+        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+
+    def told(documents: changes.Documents) -> list[tuple]:
+        return notes_read(documents.ask("personal", "thread:thread-bakery", None, lambda sources: threads.document(
+            "thread-bakery", None, ui_world.NOW, sources=sources), documents.look()).content["story"])
+
+    before = told(documents)
+    assert told(documents) == before == [(str(repo / "plan.md"), "Shop-Site", False)] and documents.built == 1
+    (repo / "docs/link").rmdir() if os.name == "nt" else (repo / "docs/link").unlink()
+    ui_world.link(repo / "docs/link", tmp_path / "code/Garden/one/two")
+    assert told(documents) == told(changes.Documents(vault)) != before
 
 
 def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):

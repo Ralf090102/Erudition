@@ -89,6 +89,41 @@ def test_an_account_may_know_of_a_file_only_where_its_links_lead_too(world, acme
     assert sight(world, None, *SHOP).may_see(str(world / path)) is True
 
 
+@pytest.mark.parametrize("path, may", [
+    ("code/Garden/tree/a.md", False), ("code/Shop-Site/to-garden/tree/a.md", False), ("code/Shop-Site/to-garden/Beds/back/a.md", False),
+    ("code/Garden/worktrees/shop/a.md", False), ("code/Shop-Site/to-garden/own.md", False),
+    ("code/Shop-Site/round/a.md", True), (f"{GONE}/a.md", True),
+])
+def test_no_path_to_an_accounts_own_file_names_a_hidden_folder(world, acme, path, may):
+    """Links in a repo it may not read lead back to its own, and a worktree of its own lies there."""
+    code = world / "code"
+    add_the_worktree(world, GONE)
+    add_the_worktree(world, "code/Garden/worktrees/shop")
+    (code / "Garden/Beds").mkdir()
+    (code / "Shop-Site/a.md").write_text("x", encoding="utf-8")
+    for link, target in {code / "Garden/tree": world / GONE, code / "Garden/Beds/back": code / "Shop-Site",
+                         code / "Garden/own.md": code / "Shop-Site/a.md",
+                         code / "Shop-Site/to-garden": code / "Garden", code / "Shop-Site/round": code / "Garden/Beds/back"}.items():
+        ui_world.link(link, target)
+    assert sight(world, acme, "code/Shop-Site").may_see(str(world / path)) is may
+    assert sight(world, None, "code/Shop-Site").may_see(str(world / path)) is True
+
+
+def test_an_account_that_runs_inside_a_hidden_repo_knows_its_own_files_there(world, acme):
+    add_the_worktree(world, "code/Garden/worktrees/shop")
+    seen = sight(world, acme, "code/Garden/worktrees/shop")
+    assert seen.may_see(str(world / "code/Garden/worktrees/shop/a.md")) and not seen.may_see(str(world / "code/Garden/a.md"))
+
+
+@pytest.mark.parametrize("path", ["code/Shop-Site/a.md", f"{GONE}/a.md"])
+def test_a_repo_above_all_repos_hides_none_of_them(world, acme, path):
+    """The person keeps the home folder, or the folder of all code, in git."""
+    add_the_worktree(world, GONE)
+    for folder in ("home", "code", "."):
+        page_world.git(world / folder, "init", "-q")
+    assert sight(world, acme, "elsewhere").may_see(str(world / path))
+
+
 def test_a_file_that_is_a_link_is_judged_by_where_it_leads(world, acme):
     shop = world / "code/Shop-Site"
     for name, target in {"hidden.md": world / "code/Garden/plan.md", "Größe.md": world / "home/notes.md", "own.md": shop / "a.md"}.items():
