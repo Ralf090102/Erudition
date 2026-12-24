@@ -275,8 +275,8 @@ _LONGEST_PATTERN, _MOST_LISTS = 1_000, 6
 _End = tuple["bool | None", bool, bool]
 _ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
 _OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
-_ONLY_NAMES = frozenset("[ [[ basename cd chdir df dirname diskutil du echo fd find ls mkdir popd print printf pushd pwd readlink realpath stat test"
-                        " test-path tmutil tree write-host write-output".split())
+_ONLY_NAMES = frozenset("basename df dirname diskutil du echo fd ls print printf pwd readlink realpath stat tmutil tree write-host write-output".split())
+_PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
 _TO_THE_LAST = frozenset("copy copy-item cp cpi ditto install ln mi move move-item mv rsync scp".split())
 _NAMES_ITS_GOAL = re.compile(r"(?!rsync|scp)\S+ (?:-\w*t|--target-directory.*|-d(?:est\w*)?)", re.IGNORECASE)
 _SHOWS_NAMES = re.compile(r"(?i)(?:select|sort|measure|where|format)(?:-\w+)?|\?|f[tl]|out-(?!file)\w+")
@@ -692,7 +692,7 @@ def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path
 def _only_lists(call: Call, name: str, rest: list[str]) -> bool:
     """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`, and a
     word that ends in a slash (`${x// /}`) starts nothing."""
-    return name == "find" or bool(rest and not name) or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
+    return name == "find" or name in _PRINTS_NO_PATH or bool(rest and not name) or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
 
 
 def _from_above(call: Call, name: str, rest: list[str], starts: list[str], vault: Path) -> str | None:
@@ -931,7 +931,7 @@ def _holds_it(path: str, vault: Path, opens: bool = True) -> bool:
     parts, root = _placed(path), _parts(asked(os.path.realpath, vault))
     parts = parts[: parts.index("**")] if (anywhere := "**" in parts) else parts
     return LIVE not in path and all(map(_fits, parts, root)) and (
-        opens or anywhere if len(parts) <= len(root) else parts[: len(root)] != root and bool(_UNSURE.search(parts[len(root)])))
+        opens or anywhere if len(parts) <= len(root) else bool(_UNSURE.search(parts[len(root)])))
 
 
 def _placed(path: str) -> list[str]:

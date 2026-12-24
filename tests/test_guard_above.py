@@ -37,7 +37,7 @@ def built(tmp_path_factory):
 def judged(built, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(built.home))
     monkeypatch.setenv("USERPROFILE", str(built.home))
-    folders = {"<vault>": built.vault, "<up>": built.vault.parent, "<home>": built.home, "<code>": built.code}
+    folders = {"<vault>": built.vault, "<up>": built.vault.parent, "<home>": built.home, "<code>": built.code, "<name>": Path(built.vault.name)}
 
     def ask(command: str, who: str = "work", tool: str = "Bash", cwd: Path | None = None) -> tuple[int, str]:
         for name, folder in folders.items():
@@ -98,7 +98,7 @@ def test_each_way_to_read_the_vault_as_a_whole_is_refused_from_above(judged, way
     "docker run -v /:/x image", "docker run --volume=$HOME:/x image", "python3 -m http.server -d ~", "npx serve ~",
     "for d in ~/Projects/*; do grep -r x \"$d\"; done", "for f in ~/Projects/*/*.md; do cat \"$f\"; done", "echo ~ | xargs grep -r x", "printf '%s' ~ | xargs grep -r x",
     "ls -R ~ | xargs cat", "ls ~/Projects/*/*.md | xargs cat", "fd md ~ | xargs cat", "du -a ~ | cut -f 2 | xargs cat", "cd ~ && fd . -x cat", "cp -rt ~ /tmp/x ~",
-    "cp -r ~/{Projects,x} /tmp/x", "grep -r x {~,/etc}", "cat ~/Projects/{*,x}/*.md",
+    "cp -r ~/{Projects,x} /tmp/x", "grep -r x {~,/etc}", "cat ~/Projects/{*,x}/*.md", "cat ~/Projects/{x,<name>}/*.md",
     "bash -c 'grep -r x ~'", "bash -c \"cd ~ && rg x\"", "x=$(grep -r y ~)", "fd . ~ -x cat", "fd -X cat . ~", "time cp -r ~ x", "env A=1 rsync -a ~ x", "rm -rf ~/Projects/*",
     "claude --add-dir ~", "cp -r ${HOME} /tmp/x", "cp -r \"${HOME}\"/Projects /tmp/x", "cd $HOME && rg x", "grep -r x $HOME/Projects/..", "grep -r x <vault>/../", "7z a x.7z ~",
 ])
@@ -120,6 +120,7 @@ def test_a_program_that_may_read_all_it_is_given_is_refused_a_folder_that_holds_
     "curl -s https://example.com/ -o ~/x.html", "docker run -v <code>:/x image", "docker exec app cat /etc/hosts", "python3 -c \"print('a / b')\"", "git commit -m 'a / b ~ c'",
     "uv run erudition doctor --projects-root ~/Projects", "erudition ui --link", "grep -r x $D", "cp -r \"$D\" /tmp/x", "du -sh ~/* | sort -h | tail", "ls ~ | grep x",
     "ls ~/Projects | while read -r d; do git -C ~/Projects/code/$d status; done", "ls -d ~/Projects/*/ | xargs -n 1 basename", "make ROOT=~/Projects",
+    "(cd ~ && ls Projects/code) | xargs -n 1 echo", "{ [ -d ~ ] && ls /tmp; } | xargs cat",
     "for g in 'a b'; do wc -l \"ids-${g// /}.txt\"; done", "paste -sd~ - < x", "$R/bin/python - <<'E'\nprint(x.split(\"/\")[-3], len(y))\nE",
     "git grep -nE 'x|/|~' main -- README.md", "git grep -nE \"a|<home>/|b\" main", "p src/a.py '/x\\(\"y|^_z|^~|_v\\(\\)/'", "cd <vault>/01-Projects && gh api x --jq '.[]|[.a,.b]'",
     "cd <vault>/01-Projects && python3 -c \"for a in ['b','c']: print(a[0], dict(x*2))\"",
