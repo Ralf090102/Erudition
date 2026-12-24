@@ -131,19 +131,18 @@ def test_a_work_accounts_repo_on_a_share_is_placed(asked, command):
 
 
 def test_a_share_that_does_not_answer_ends_the_question(asked, monkeypatch):
-    """The wait stands for the minute that Windows gives such a host, for each question."""
-    over = threading.Event()
+    """The waits stand for the minute that Windows gives such a host, for each question; they end after five seconds in all."""
+    over, begun = threading.Event(), time.monotonic()
     for name in ("lexists", "exists", "isdir", "isfile"):
-        monkeypatch.setattr(os.path, name, lambda path: over.wait(60))
+        monkeypatch.setattr(os.path, name, lambda path: over.wait(max(0.0, begun + 5 - time.monotonic())))
     monkeypatch.setattr(hook_guard, "ANSWERS", 0.05)
-    begun = time.monotonic()
     try:
         for strict in (False, True):
             with pytest.raises(hook_guard.TooMuchError, match="took too long to answer: run it again"):
                 _policy_reason("cd //example.com/share/r && gh pr merge 5", strict)
     finally:
         over.set()
-    assert time.monotonic() - begun < 20
+    assert time.monotonic() - begun < 5
 
 
 @pytest.mark.parametrize(("command", "says"), [
