@@ -65,7 +65,8 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
         if isinstance(verdict, BaseException):
             raise verdict
         return verdict
-    raise TooMuchError("this command is too much to judge at once: split it into separate commands")
+    raise TooMuchError("this command is too much to judge at once: split it into separate commands" if spent() >= ends else
+                       "this command isn't judged, as git or the disk took too long to answer: run it again")
 
 
 def git_guard(hook_input: dict) -> Verdict:
@@ -98,7 +99,7 @@ def git_guard(hook_input: dict) -> Verdict:
             return _account_guard(hook_input, command, check, answers)
     except TooMuchError as exc:
         return guard.BLOCK, f"BLOCKED: {exc}."
-    except Exception as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({scoped_error(exc, None, 'git-guard')})."
 
 
@@ -158,7 +159,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         return verdict
     try:
         return _in_time(partial(judged, True), answers)
-    except Exception as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         err(f"erudition hook git-guard: the command as a shell reads it isn't judged (allowing): {exc}")
         return guard.ALLOW, ""
 

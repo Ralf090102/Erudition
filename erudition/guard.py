@@ -208,6 +208,7 @@ _TAKES_A_VALUE = re.compile(
 _READS_ALL = re.compile(r"(?:find|tree|rgrep) .*|\w*grep (?:-(?=\w*[rR])\w*|.*recurse)|ls -(?=\w*R)\w*"
                         r"|\w+ --.*recursive", re.DOTALL)
 _FIND_BY_NAME = re.compile(r"-i?(?:name|path|wholename)")
+_NOT = ("!", "-not")
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
@@ -550,11 +551,44 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
 
 
 def _by_name(name: str, rest: list[str], folders: list[_Folders], vault: Path) -> str | None:
-    """Whether `find` looks for a page file by name in or above the vault."""
-    names = [folded(word.rpartition("/")[2]) for option, word in zip(rest, rest[1:], strict=False)
-             if name == "find" and _FIND_BY_NAME.fullmatch(option)]
-    return _HOLD_LOGINS if any(word.strip("*") and _fits(word, file) for word in names for file in _PAGE_FILES) and any(
-        _covers_the_vault(word, each, vault) for word in _looks_in(name, rest) or ["."] for each in folders) else None
+    """Whether `find` looks in or above the vault for a page file by name,
+    or for the folder that holds them, also from a folder nobody knows."""
+    if name != "find":
+        return None
+    starts = _looks_in(name, rest) or ["."]
+    patterns = {at: folded(word) for at, word in enumerate(rest) if at and _FIND_BY_NAME.fullmatch(rest[at - 1])}
+    files = [word for word in (each.rpartition("/")[2] for each in patterns.values()) if word.strip("*")]
+    whole = [word for at, word in patterns.items() if _means_the_folder(rest[at - 1], word, starts, vault) and not _passes_over(rest, at)]
+    is_near = any(_covers_the_vault(start, each, vault) for start in starts for each in folders)
+    is_known = all(LIVE not in f"{place}" for start in starts for each in folders for place in each.place(start) or [Path(LIVE)])
+    return _HOLD_LOGINS if is_near and (whole or any(_fits(word, file) for word in files for file in _PAGE_FILES)) or (
+        not is_known and any(".erudition" in word for word in whole)) else None
+
+
+def _means_the_folder(option: str, pattern: str, starts: list[str], vault: Path) -> bool:
+    """Whether a pattern of `find` fits the page files' folder or a file in
+    it, and not any name there may be beside the vault."""
+    pattern = pattern.replace(LIVE, "*").replace("[^", "[!")
+    if option in ("-name", "-iname"):
+        return fnmatchcase(".erudition", pattern) and not any(fnmatchcase(other, pattern) for other in ("x", ".x"))
+    start = next((start for start in (folded(each).replace(LIVE, "*") for each in starts) if pattern.startswith(start)), "")
+    root, pattern = folded(asked(os.path.realpath, vault)), "*" + pattern[len(start) :]
+    beside, folder = root.rpartition("/")[0], f"{root}/.erudition"
+    return any(fnmatchcase(path, pattern) for path in (folder, *(f"{folder}/{file}" for file in _PAGE_FILES))) and not any(
+        fnmatchcase(f"{beside}/{other}", pattern) for other in ("x", ".x", "x/x", "x/.x", ".x/x", ".x/.x"))
+
+
+def _passes_over(words: list[str], at: int) -> bool:
+    """Whether the pattern at `at` only says what `find` leaves out:
+    `-not -path x` with no `-o` after it, or `-path x -prune -o …`."""
+    if at > 1 and words[at - 2] in _NOT:
+        return not {"-o", "-or", ","} & {*words[at:]}
+    if any(before in _NOT and word == "(" for before, word in zip(words, words[1:at], strict=False)):
+        return False
+    at += 1
+    while words[at : at + 1] and (words[at] in ("-o", "-or", ")", "-type") or _FIND_BY_NAME.fullmatch(words[at])):
+        at += 1 if words[at] in ("-o", "-or", ")") else 2
+    return words[at : at + 2] in (["-prune", "-o"], ["-prune", "-or"])
 
 
 def _pattern_first(name: str, rest: list[str]) -> bool:

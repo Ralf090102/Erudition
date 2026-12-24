@@ -443,10 +443,15 @@ def _hangs(over: threading.Event) -> None:
     over.wait(60)
 
 
-@pytest.mark.parametrize(("doing", "who", "without"), [
-    (_works, "work", "LONGEST"), (_asks, "work", "LONGEST"), (_hangs, "work", "SECONDS"), (_works, "personal", "LONGEST"),
+TOO_MUCH = "this command is too much to judge at once: split it into separate commands"
+TOO_SLOW = "this command isn't judged, as git or the disk took too long to answer: run it again"
+
+
+@pytest.mark.parametrize(("doing", "who", "without", "why"), [
+    (_works, "work", "LONGEST", TOO_MUCH), (_asks, "work", "LONGEST", TOO_MUCH), (_hangs, "work", "SECONDS", TOO_SLOW),
+    (_works, "personal", "LONGEST", TOO_MUCH), (_hangs, "personal", "SECONDS", TOO_SLOW),
 ])
-def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, doing, who, without):
+def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, doing, who, without, why):
     """The reader stands in for any rule: it works, asks one question after another or waits for one, without an end."""
     over = threading.Event()
     in_any_case = threading.Timer(60, over.set)
@@ -462,9 +467,23 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
         _stop_what_is_left()
     assert time.monotonic() - begun < 30
     if who == "work":
-        assert (code, err) == (2, "BLOCKED: this command is too much to judge at once: split it into separate commands.\n")
+        assert (code, err) == (2, f"BLOCKED: {why}.\n")
     else:
-        assert code == 0 and "too much to judge at once" in err and len(err.splitlines()) == 1, err
+        assert code == 0 and why in err and len(err.splitlines()) == 1, err
+
+
+@pytest.mark.parametrize("ends", [SystemExit(0), SystemExit("no"), RecursionError(), MemoryError(), UnicodeError("x")], ids=repr)
+@pytest.mark.parametrize(("where", "command"), [("scripts", "ls -la"), ("read", "cat access.lock")])
+def test_a_rule_that_ends_the_program_lets_no_work_command_through(world, capsys, monkeypatch, ends, where, command):
+    """Whatever it printed before: only the exit code and stderr are an answer."""
+    def rule(*args, **kwargs):
+        print('{"hookSpecificOutput": {"permissionDecision": "allow"}}')
+        raise ends
+
+    monkeypatch.setattr(shellread, where, rule)
+    code, err = _judged(world, capsys, command)
+    assert code == 2 and err.startswith("BLOCKED: "), err
+    assert _judged(world, capsys, "ls -la", world.personal_transcript)[0] == 0
 
 
 def test_a_question_is_asked_once_in_a_judgement():
