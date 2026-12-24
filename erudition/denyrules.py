@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import math
@@ -454,6 +455,7 @@ class _Worktrees:
     host: str | None
     repos: Survey
     live: _Live
+    t3_homes: tuple[Path, ...] = ()
     root: Path | None = field(init=False)
     _known: dict[Path, tuple[str, ...]] = field(default_factory=dict)
 
@@ -467,12 +469,10 @@ class _Worktrees:
         when that is what can't be, and all of `worktrees`."""
         found: list[str] = []
         try:
-            groups = repo_folders(t3_home / "worktrees")
+            groups = _checkouts(t3_home)
         except (DenyRulesError, OSError):
             return path_rules(t3_home / "worktrees")
-        for group in groups:
-            checkouts = [group] if _kind(group / ".git") != _NOWHERE else [
-                f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE]
+        for group, checkouts in groups.items():
             denied = {folder: self._denied(folder) for folder in checkouts}
             if len(set(denied.values())) == 1:
                 denied = {group: next(iter(denied.values()))}
@@ -514,28 +514,70 @@ class _Worktrees:
         zone = _survey_zone(self.table, folder, origin, self.root, self.vault, self.live)
         return PERSONAL if zone is None and folder.name in self.live.noteless else zone
 
-    def where(self, folder: Path, origin: str | None, tools: tuple[str, ...]) -> list[str]:
-        """The rules on a folder in `projects_root` that `tools` are denied
-        on, as it is written and where it really is. When it is a link to a
-        repo, any account can have made it, so that repo is denied only as
-        far as it is by itself: a zone that claims it, by the name or origin
-        it has there or as part of another repo, goes before the link. And
-        never when it holds the projects folder, the home folder or the
-        account's config folder, or is in the last."""
-        assert self.root is not None
-        rules = [*path_rules(folder), *path_rules(_real(self.root) / folder.name)]
-        found = [rule for rule in rules if rule.startswith(tools)]
-        real = _linked_repo(folder)
+    def linked(self) -> list[str]:
+        """The rules on the repos that links in `projects_root` lead to. Any
+        account can have made such a link, so its repo is denied only as far
+        as it is by itself: a zone that claims it, by the name or origin it
+        has there or as part of another repo, goes before the link. And never
+        when that would close what is an account's own: `_keeps_open`."""
+        found: list[str] = []
+        for (folder, origin), real in self._links.items():
+            tools = _denied_tools(self.table, self.account_id, self.zone(folder, origin))
+            if tools and not self._keeps_open(real):
+                by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL)
+                found += [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
+        return found
+
+    @functools.cached_property
+    def _links(self) -> dict[tuple[Path, str | None], Path]:
+        return {repo: real for repo in self.repos if (real := _linked_repo(repo[0]))}
+
+    def _zone_there(self, place: Path, origin: str | None) -> str | None:
+        """By what is at `place` alone, whatever leads to it."""
+        if top := self._top(place):
+            return self.zone(*top)
+        return access.repo_zone(self.table, place / place.name, origin, place)
+
+    def _keeps_open(self, real: Path) -> bool:
+        """Whether a link to the repo at `real` closes nothing there: it holds
+        the projects folder, the home folder or the account's config folder,
+        or is in the last; it holds T3 Code's home or is in it; or it holds a
+        repo that the account is granted. Nothing an account can make itself
+        counts: T3 Code's home only where it is without a link or a variable,
+        a repo only by what is at its own place, and not one around `real`."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
-        if real is None or not tools or (own is not None and access.inside(real, own)) or any(
+        if (own is not None and access.inside(real, own)) or any(
                 access.inside(place, real) for place in (self.root, Path.home(), own) if place is not None):
-            return found
-        if top := self._top(real):
-            by_itself = _denied_tools(self.table, self.account_id, self.zone(*top))
-        else:
-            zone = access.repo_zone(self.table, real / real.name, origin, real)
-            by_itself = _denied_tools(self.table, self.account_id, zone or PERSONAL)
-        return found + [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
+            return True
+        t3 = _real(Path.home()) / _default_t3_home().name
+        if _holds(real, t3) or _holds(t3, real):
+            return True
+        account, places = self.table.accounts[self.account_id], {*self._links.values(), *self._t3_checkouts}
+        with contextlib.suppress(DenyRulesError, OSError):
+            places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
+        zones = (self._zone_there(place, origin_of(place)) for place in places if place != real and _holds(real, place))
+        return any(zone not in (None, PERSONAL) and account.allows(zone, "read") for zone in zones)
+
+    @functools.cached_property
+    def _t3_checkouts(self) -> set[Path]:
+        found: set[Path] = set()
+        for home in self.t3_homes:
+            with contextlib.suppress(DenyRulesError, OSError):
+                found |= {_real(checkout) for checkouts in _checkouts(home).values() for checkout in checkouts}
+        return found
+
+
+def _checkouts(t3_home: Path) -> dict[Path, list[Path]]:
+    """T3 Code's checkouts by the folder of their repo. Raises when its
+    `worktrees` can't be looked through."""
+    return {group: [group] if _kind(group / ".git") != _NOWHERE else [
+        f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE] for group in repo_folders(t3_home / "worktrees")}
+
+
+def _holds(folder: Path, place: Path) -> bool:
+    """Whether `place` is `folder` or in it, by the text of both, which have
+    their links resolved."""
+    return same_path_key(f"{place.as_posix()}/").startswith(same_path_key(f"{folder.as_posix()}/"))
 
 
 def _survey_zone(table: AccessTable, folder: Path, origin: str | None, root: Path, vault: Path,
@@ -558,16 +600,17 @@ def _denied_tools(table: AccessTable, account_id: str, zone: str | None) -> tupl
 
 def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey,
                   seen: Seen, live: _Live) -> list[str]:
-    """The rules on what lies outside the vault and `projects_root`: other
-    accounts' conversations, T3 Code's records and worktrees, the personal
-    account's copy of the vault's memories. Written whether or not the
-    folders exist yet."""
-    rules = _conversation_rules(table, account_id, host)
-    worktrees = _Worktrees(table, account_id, vault, host, repos, live)
-    for home in (_default_t3_home(), *map(Path, seen.t3_homes)):
+    """The rules on what lies outside the vault and `projects_root`: repos
+    that links lead to, other accounts' conversations, T3 Code's records and
+    worktrees, the personal account's copy of the vault's memories. The last
+    three are written whether or not the folders exist yet."""
+    homes = (_default_t3_home(), *map(Path, seen.t3_homes))
+    judge = _Worktrees(table, account_id, vault, host, repos, live, homes)
+    rules = judge.linked() + _conversation_rules(table, account_id, host)
+    for home in homes:
         for entry in T3_RECORDS:
             rules += path_rules(home, entry)
-        rules += worktrees.rules(home)
+        rules += judge.rules(home)
     own = access.account_config_dir(table, account_id, host)
     for folder in map(Path, seen.memory_dirs):
         if own is None or not access.inside(folder, own):
@@ -595,7 +638,8 @@ def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, 
             live: _Live) -> list[str]:
     rules, judge = path_rules(vault), _Worktrees(table, account_id, vault, host, repos, live)
     for folder, origin in repos:
-        rules += judge.where(folder, origin, _denied_tools(table, account_id, judge.zone(folder, origin)))
+        written = [*path_rules(folder), *path_rules(_real(folder.parent) / folder.name)]
+        rules += [rule for rule in written if rule.startswith(_denied_tools(table, account_id, judge.zone(folder, origin)))]
     rules += outside_rules(table, account_id, vault, host, repos, seen, live)
     return list(dict.fromkeys(rules))
 

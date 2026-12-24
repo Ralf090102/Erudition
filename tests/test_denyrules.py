@@ -1123,7 +1123,36 @@ def _as_a_repo(folder: Path) -> Path:
     return folder
 
 
+def _in_a_personal_repo(world) -> Path:
+    """Kestrel, linked, deep in a personal repo."""
+    mono = clone(world.home, "mono", REPOS["JAT"])
+    _moved(world.code / "Kestrel", mono / "libs/Kestrel")
+    return mono
+
+
+def _t3_elsewhere(world) -> Path:
+    """T3 Code's home as its variable names it, with a checkout of Kestrel."""
+    home = world.home / "data/t3"
+    os.environ["T3CODE_HOME"] = str(home)
+    _t3_worktree(world, world.code / "Kestrel", "one", home)
+    return _as_a_repo(home)
+
+
+def _made(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    return folder
+
+
 STEERED = {
+    "T3 Code's home": lambda world: _as_a_repo(_made(world.home / ".t3/userdata").parent),
+    "T3 Code's attachments": lambda world: _as_a_repo(_made(world.home / ".t3/userdata/attachments")),
+    "all of T3 Code's worktrees": lambda world: _as_a_repo(_t3_worktree(world, world.code / "Kestrel", "one").parent.parent),
+    "T3 Code's home elsewhere": _t3_elsewhere,
+    "a folder that holds a repo it is granted": lambda world: _as_a_repo(_kestrel_in_a_store(world)),
+    "a folder that holds a clone of that repo": lambda world: _as_a_repo(
+        clone(world.home / "src", "Kestrel", REPOS["Kestrel"]).parent),
+    "a personal repo that holds that repo": _in_a_personal_repo,
+
     "its config folder": lambda world: world.work_config,
     "a repo in its config folder": _own_plugin,
     "a repo it is granted": lambda world: world.code / "Kestrel",
@@ -1139,8 +1168,9 @@ STEERED = {
 
 
 @pytest.mark.parametrize("target", STEERED)
-def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(world, target):
+def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(world, monkeypatch, target):
     """The link counts as a personal repo: it has no origin, or a personal one."""
+    monkeypatch.setenv("T3CODE_HOME", "")
     _give_kestrel(world)
     (world.home / "Downloads").mkdir()
     to = STEERED[target](world)
@@ -1150,6 +1180,50 @@ def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(worl
     _refresh(world)
     own = (world.work_config, world.code / "Kestrel", world.code / "Playground", world.home / "Downloads", to)
     assert before <= set(_deny(world)) and _closed(world, world.code / "Zzz", *own) == [True] + [False] * len(own)
+
+
+def _t3_home_said_to_be(monkeypatch, home: Path) -> None:
+    (home / "userdata").mkdir(parents=True)
+    monkeypatch.setenv("T3CODE_HOME", str(home))
+
+
+HELD_OPEN = {
+    "nothing": lambda world, mono, patch: None,
+    "a third party's repo in it": lambda world, mono, patch: clone(mono, "lib", REPOS["ThirdParty"]),
+    "a repo of no account's in it": lambda world, mono, patch: clone(mono, "JAT", REPOS["JAT"]),
+    "a link under a granted name into it": lambda world, mono, patch: _link(world.code / "Tool", clone(mono, "sub", None)),
+    "a repo of the account's own around it": lambda world, mono, patch: (
+        git(_as_a_repo(mono.parent), "remote", "add", "origin", REPOS["Playground"]), _link(world.code / "Zzz", mono.parent)),
+    "T3 Code's default home, a link into it": lambda world, mono, patch: _link(world.home / ".t3", clone(mono, "sub", None)),
+    "T3 Code's home, said to be in it": lambda world, mono, patch: patch.setenv("T3CODE_HOME", str(mono / "sub")),
+    "T3 Code's home, said to hold it": lambda world, mono, patch: _t3_home_said_to_be(patch, mono.parent),
+    "T3 Code's worktrees, a link to what holds it": lambda world, mono, patch: (
+        _t3_home_said_to_be(patch, world.home / "x"), _link(world.home / "x/worktrees", mono.parent)),
+}
+
+
+@pytest.mark.parametrize("held", HELD_OPEN)
+def test_nothing_an_account_can_make_opens_a_personal_repo_where_its_link_leads(world, monkeypatch, held):
+    """What keeps such a repo open is a granted one at its own place, by what
+    is there: no link, no variable and no name that is only said to be one."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra='\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Tool"]\n'))
+    world.approve()
+    mono = clone(world.home / "own/repos", "Mono", REPOS["JAT"])
+    _link(world.code / "Mono", mono)
+    HELD_OPEN[held](world, mono, monkeypatch)
+    _refresh(world)
+    assert _closed(world, world.code / "Mono", mono) == [True, True]
+
+
+def test_a_linked_repo_it_may_only_read_is_closed_to_edits_at_both_places(world):
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    world.write_manifest(with_grant("shared/kestrel", '"read"'))
+    world.approve()
+    _refresh(world)
+    denied = {rule.partition("(")[0] for place in (world.code / "Kestrel", real) for rule in set(_rules(place)) & set(_deny(world))}
+    assert denied == {"Edit"} and {_rules(place)[1] for place in (world.code / "Kestrel", real)} <= set(_deny(world))
 
 
 def test_a_link_to_a_home_folder_that_is_a_repo_closes_none_of_it(world):
