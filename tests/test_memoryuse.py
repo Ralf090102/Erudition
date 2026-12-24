@@ -29,7 +29,7 @@ import pytest
 import page_world
 import test_changes
 import ui_world
-from erudition import access, changes, dailynote, hook_start, memories, memoryuse, sessions, threadpage
+from erudition import access, changes, dailynote, hook_start, memories, memoryuse, sessions, threadpage, vaultscan
 from erudition.access import AccountView
 from erudition.memoryuse import Tidying
 from pace import a_pass, passes, seconds
@@ -1003,12 +1003,14 @@ def test_every_account_must_have_sessions_that_far_back(world, tidying):
     assert (answer(tidying)["days"], unopened(world, tidying)) == (20, set())
 
 
-def test_a_text_changed_at_once_to_one_as_long_is_seen(world, tidying):
-    """Two writes in one tick of the clock that dates files."""
+def test_a_text_changed_at_once_to_one_as_long_is_seen(world, tidying, monkeypatch):
+    """Two writes in one tick of the clock that dates files, and the page's
+    look between them, however late this machine comes to it."""
     one = remember(folder(world), "one", text_of(0, 20))
     remember(folder(world), "two", text_of(0, 20))
-    assert same(world, tidying) == [{"one", "two"}]
     before = one.stat()
+    monkeypatch.setattr(vaultscan, "time", SimpleNamespace(time_ns=lambda: before.st_mtime_ns, monotonic=time.monotonic))
+    assert same(world, tidying) == [{"one", "two"}]
     one.write_text(one.read_text(encoding="utf-8").replace(text_of(0, 20), text_of(100, 20)), encoding="utf-8", newline="\n")
     os.utime(one, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert one.stat().st_size == before.st_size
