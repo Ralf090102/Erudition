@@ -23,6 +23,7 @@ import html
 import itertools
 import json
 import math
+import ntpath
 import os
 import re
 import subprocess
@@ -1598,7 +1599,9 @@ class _ClaudeLog:
         name = _text(given.get(key))
         if not name:
             return given
-        path = shellfiles.reach(name, cwd, shellfiles.system_of(cwd))
+        # platform: Windows drops the name before a `..` without a look where a link of that name leads; only Git Bash follows it first.
+        find = shellfiles.place if ".." in name and shellfiles.system_of(cwd) is ntpath else shellfiles.reach
+        path = find(name, cwd, shellfiles.system_of(cwd))
         return {**given, key: path} if path else {**given, key: "", self._NO_PLACE: name}
 
     def _returned(self, call: str, block: dict[str, Any], went_on: bool) -> None:

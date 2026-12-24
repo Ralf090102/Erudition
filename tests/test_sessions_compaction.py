@@ -396,7 +396,7 @@ def test_what_the_program_loads_isnt_gone_by_whatever_path_it_was_read(tmp_path)
 
 def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
     """The one `..` takes back is the folder a link leads to, and the file is
-    told by that way."""
+    told by that way; a tool on Windows takes back the link's own name."""
     vault, log = tmp_path / "my-notes", Session()
     ui_world.write(tmp_path, "far/deep/x.md", "x")
     ui_world.write(tmp_path, "far/a.md", "x")
@@ -408,11 +408,12 @@ def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
     log.sums_up("Nothing is named.")
     for path in (f"{CODE}/docs/../a.md", "docs/../Beds.md", f"{tmp_path / 'near/to-deep'}/../a.md"):
         log.reads(path, 40)
-    assert {path: again for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]} == {
-        f"{CODE}/a.md": True, "Beds.md": True, (tmp_path / "near/a.md").as_posix(): False, (tmp_path / "far/a.md").as_posix(): True}
+    again, other = ((tmp_path / name).as_posix() for name in (("near/a.md", "far/a.md") if os.name == "nt" else ("far/a.md", "near/a.md")))
+    assert {path: is_again for path, *_, is_again in lists(read(log.data(), tmp_path), vault)[0]} == {
+        f"{CODE}/a.md": True, "Beds.md": True, other: False, again: True}
     log.compacts()
     log.sums_up("Nothing is named.")
-    assert sorted(paths(lists(read(log.data(), tmp_path), vault)[1])) == sorted((f"{CODE}/a.md", "Beds.md", (tmp_path / "far/a.md").as_posix()))
+    assert sorted(paths(lists(read(log.data(), tmp_path), vault)[1])) == sorted((f"{CODE}/a.md", "Beds.md", again))
 
 
 def test_the_largest_200_not_named_are_told(tmp_path):

@@ -391,6 +391,19 @@ class Maze:
                 else:
                     ui_world.link(folder / name, target)
 
+    def as_windows_takes(self, way: str) -> tuple[str, Path, bool]:
+        """The same way for a tool of Windows' own, which drops the name
+        before a `..`, a link's too. It can end in a folder that isn't there,
+        and only of one in the vault an account is told all the same."""
+        way = Path(os.path.normpath(way)).as_posix()
+        *_, here = (folder for folder in Path(way).parents if folder in self.there)
+        passed, (*steps, name) = [here], Path(way).relative_to(here).parts
+        for step in steps:
+            here = self.there.get(here, {}).get(step) or here / step
+            passed.append(here)
+        return way, here / name, any(
+            folder in self.hidden or folder not in self.there and "my-vault" not in folder.parts for folder in passed)
+
     def way(self) -> tuple[str, Path, bool]:
         """A way, the file it leads to, and whether something on it is hidden."""
         here = self.seed.choice(list(self.there))
@@ -442,6 +455,8 @@ def test_no_way_through_a_maze_tells_an_account_that_a_part_of_it_was_hidden(vau
         summary, kept = (" and ".join(chance.sample(said, 3)), [f"r{chance.randrange(10)}"]) if names_some else ("Nothing is named.", [])
         tools = [chance.choice(["Read", *(["Bash"] if names_some else []), *(["read_note"] if way.startswith(vault.as_posix()) and ".." not in way else [])])
                  for way, _, _ in ways]
+        if sys.platform == "win32":
+            ways = [way if tool == "Bash" and at != 10 else maze.as_windows_takes(way[0]) for at, (way, tool) in enumerate(zip(ways, tools, strict=True))]
         reads = [(at, way, tool) for at, ((way, _, _), tool) in enumerate(zip(ways, tools, strict=True))]
         told = maze_list(vault, acme, reads, summary, kept)
         assert told == maze_list(vault, acme, [read for read in reads if not ways[read[0]][2]], summary, kept), (n, summary, kept, reads)
@@ -769,7 +784,8 @@ def kept_told(vault: Path, view: AccountView | None) -> Callable[[], tuple[int |
 
 
 @pytest.mark.parametrize("tool, given, moved", [
-    ("Read", "ways/on/to-far/../../a.py", (1, 1)), ("Read", "to-back/a.py", (1, 1)), ("Bash", "cd ways/to-near && cat ../b.py", (0, 0))])
+    pytest.param("Read", "ways/on/to-far/../../a.py", (1, 1), marks=pytest.mark.skipif(os.name == "nt", reason="there it is ways/a.py, by no link")),
+    ("Read", "to-back/a.py", (1, 1)), ("Bash", "cd ways/to-near && cat ../b.py", (0, 0))])
 def test_a_kept_count_follows_each_link_on_a_way(vault, acme, tmp_path, tool, given, moved):
     """Once the links lead into a hidden repo the first way ends there, and
     the second goes through it to the file it went to before. The shell's was
@@ -830,10 +846,11 @@ def test_what_git_shows_counts_when_the_disk_says_where_it_lies(vault, acme, tmp
 
 
 @pytest.mark.parametrize("tool, given, told", [
-    ("Bash", "cat gone/../menu.py", False), ("Read", "gone/../menu.py", False), ("Bash", "cd gone/.. && cat menu.py", True)])
+    ("Bash", "cat gone/../menu.py", False), ("Read", "gone/../menu.py", os.name == "nt"), ("Bash", "cd gone/.. && cat menu.py", True)])
 def test_a_step_back_from_a_folder_that_is_gone_tells_an_account_nothing(vault, acme, tmp_path, tool, given, told):
     """`gone` can have been a link to a folder the account may not know of. A
-    shell's `cd` steps back in the path as it is written, wherever a link led."""
+    shell's `cd` steps back in the path as it is written, wherever a link led,
+    and so does a tool on Windows."""
     log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
     ran(log, 1, given, name=tool, key={"Bash": "command", "Read": "file_path"}[tool])
     compacts(log, "Nothing is named.")
@@ -841,6 +858,31 @@ def test_a_step_back_from_a_folder_that_is_gone_tells_an_account_nothing(vault, 
     for view, is_told in ((acme, told), (None, True)):
         items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]
         assert [one["path"] for one in items] == [str(tmp_path / "code/Shop-Site/menu.py")] * is_told
+
+
+@pytest.mark.parametrize("tool, given, path", [
+    ("Read", "to-deep/../menu.md", "Shop-Site/menu.md" if os.name == "nt" else "Shop-Site/deep/menu.md"),
+    ("Read", "to-deep/../../Garden/docs/plan.md", "Garden/docs/plan.md" if os.name == "nt" else "Shop-Site/Garden/docs/plan.md"),
+    ("PowerShell", "to-deep/../menu.md", "Shop-Site/menu.md" if os.name == "nt" else None),
+    ("PowerShell", "to-deep/../../Garden/docs/plan.md", "Garden/docs/plan.md" if os.name == "nt" else None),
+    ("Bash", "to-deep/../menu.md", None)])
+def test_a_step_back_leads_where_the_tool_itself_goes(vault, acme, tmp_path, tool, given, path):
+    """Tried on Windows on 2026-12-24: Node's `readFileSync` and PowerShell's
+    `gc` drop the name before a `..`, wherever a link of that name leads. Git
+    Bash's `cat` follows the link first, as every program does elsewhere: that
+    a shell read then lies elsewhere than its path says, and isn't told."""
+    code = tmp_path / "code"
+    for name in ("menu.md", "docs/menu.md", "deep/menu.md", "deep/v2/menu.md", "Garden/docs/plan.md", "../Garden/docs/plan.md"):
+        ui_world.write(code / "Shop-Site", name, "x")
+    ui_world.link(code / "Shop-Site/to-deep", code / "Shop-Site/deep/v2")
+    log = page_world.Transcript(BAKERY, code / "Shop-Site")
+    said, key = {"Read": ("{}", "file_path"), "Bash": ("cat '{}'", "command"), "PowerShell": ("gc '{}'", "command")}[tool]
+    ran(log, 1, said.format(f"{code / 'Shop-Site'}/{given}"), name=tool, key=key)
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    for view, may_know in ((None, True), (acme, path and path.startswith("Shop-Site"))):
+        items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]
+        assert [one["path"] for one in items] == ([str(code / path)] if path and may_know else [])
 
 
 def test_a_kept_count_follows_where_the_session_went(vault, acme, tmp_path):
@@ -994,7 +1036,8 @@ def test_an_account_reads_in_what_fills_it_only_the_names_of_files_it_may_know_o
     seen, whole = files(acme), files(None)
     assert seen[0] == sorted([*((path, 1) for path in mine), ("a file", 7)]) and seen[2] == ["a file"]
     assert {*mine, "a file"} <= set(seen[1]) and not set(others) & set(seen[1])
-    assert whole[0] == sorted((path, 2 if path == others[0] else 1) for path in (*mine, *others)) and whole[2] == [others[0]]
+    spelled = os.path.normpath if os.name == "nt" else str
+    assert whole[0] == sorted((spelled(path), 2 if path == others[0] else 1) for path in (*mine, *others)) and whole[2] == [others[0]]
     assert [threadpage.Shown(vault, view).path(mine[0]) for view in (acme, None)] == ["a file", mine[0]], "nobody said what the account may know of"
 
 
