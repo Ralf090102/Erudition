@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import random
 import re
+import sys
 
 import pytest
 from repo_world import build, guard
@@ -264,6 +265,16 @@ def test_from_a_folder_nobody_knows_only_a_pattern_that_asks_for_it_is_refused(j
 
 
 @pytest.mark.parametrize(("command", "refused"), [
+    ('find "$d/../../.." -type f -exec cat {} +', True), ('for d in src tests; do find "$d/../../.." -name "ui*"; done | xargs cat', True),
+    ('find "$d/../../.." -type f', False), ('find "$d/../../.." -not -path "*/.erudition/*" -type f -exec cat {} +', False),
+    ('find "$d/.." -type f -exec cat {} +', False), ('find "../$d/../../.." -name ui.json -exec cat {} +', True), ('find "../../$d" -type f -exec cat {} +', False),
+])
+def test_a_variable_before_a_way_up_may_be_the_name_of_one_folder(judged, command, refused):
+    """`src/../../..` leads two folders up."""
+    assert (judged(command)[0] == 2) == refused
+
+
+@pytest.mark.parametrize(("command", "refused"), [
     ("find ~/.. -name x , -name ui.json -exec cat {} +", True), ("find ~/.. -name vault -prune , -name .erudition -exec cat {} +", False),
     ("find ~/.. -name .erudition , -type d -name '.e*' -exec cat {} +", True), ("find ~/.. -name x , -name y -exec cat {} +", False),
     ("find -O3 ~/.. -name ui.json -exec cat {} +", True),
@@ -366,8 +377,9 @@ def test_the_real_find_and_bash_hand_on_nothing_that_the_guard_lets_through(laid
         find = _full(f"find {pick.choice(OPTIONS)} {start} {_expression(pick, words)}", world)
         shape = pick.choice(SHAPES)
         pairs.append((_filled(shape, find, REAL.__getitem__), _filled(shape, find, lambda word: pick.choice(JUDGED[word]))))
-        # The bash of macOS spreads a brace list over the whole `<(…)` it stands in.
-        unsure = "size +0" in find.replace("+01", "") or "*/.." in start or ("{" in start and "(" in re.findall("[<>](.)", shape))
+        # What a `grep` leaves out isn't worked out; the bash of macOS spreads a brace list over the whole `<(…)` it stands in.
+        unsure = "size +0" in find.replace("+01", "") or "*/.." in start or "grep ui" in shape or (
+            "{" in start and "(" in re.findall("[<>](.)", shape))
         known.append(None if start in UNKNOWN else words is WORDS and not unsure)
     page = os.path.realpath(world.vault / ".erudition")
     three, another = ({folder, f"{folder}/ui.json", f"{folder}/ui-logins.json"} for folder in (page, page.replace(".erudition", ".another")))
@@ -386,7 +398,7 @@ def test_the_real_find_and_bash_hand_on_nothing_that_the_guard_lets_through(laid
     assert "\n".join(alarmed) == ""
 
 
-@needs_a_cage
+@pytest.mark.skipif(sys.platform != "darwin", reason="recorded from the find of macOS, with options that others lack")
 def test_what_is_recorded_is_what_the_real_find_says(built):
     rows = [row.split(maxsplit=1) for row in RECORDED.splitlines() if row and row[0] != "#"]
     shown = [re.sub(r"-(?:exec|ok) .*? (?:\+|';')|-delete|\| .*", lambda hands: "| sed 's/^/@/'" if hands[0][0] == "|" else "-depth "[: 7 * (hands[0] == "-delete")] + "-exec printf '@%s\\n' {} +", _full(command, built))

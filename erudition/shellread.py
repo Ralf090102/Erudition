@@ -51,11 +51,9 @@ _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
 
 @dataclass
 class Command:
-    """One simple command: its words (redirect targets too), which of them,
-    by position, an output redirect writes to, the text fed to it by heredocs
-    and here-strings, and the pipelines its words run. `scripts` adds the words
-    redirects take, the parentheses around it, how many of them it opens and
-    closes, whether it writes to a `>(…)`, and what it hands to a shell."""
+    """One simple command: its words (redirect targets too), which of them, by position, an output redirect writes to,
+    the text fed to it by heredocs and here-strings, and the pipelines its words run. `scripts` adds the words redirects
+    take, the parentheses around it, those it opens and closes, whether it `feeds` a `>(…)`, and what it hands to a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)

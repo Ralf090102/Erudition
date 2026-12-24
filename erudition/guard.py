@@ -53,9 +53,8 @@ _STRIP = re.compile(r"[\"'`()$]")
 
 
 class Answers(dict):
-    """What git and the disk said while one command is judged, and the seconds
-    waited for it, at most 0.02 each: a busy machine starts git late.
-    Once it is `over`, a question ends the thread that still works on it."""
+    """What git and the disk said while one command is judged, and the seconds waited for it, at most 0.02 each: a busy
+    machine starts git late. Once the judgement is `over`, a question ends the thread that still works on it."""
 
     waited = 0.0
     over = False
@@ -652,8 +651,10 @@ def _spread(word: str) -> list[str]:
 
 def _on_the_way(start: str, stands: list[str], page: list[str]) -> Iterator[tuple[str, int, bool]]:
     """Each place on the way to `page` where `find` may start: how `find` spells it ("" as `page` does), how many parts of
-    `page` lead there, and whether that is known. From a folder nobody knows it may be any."""
+    `page` lead there, and whether that is known. From a folder nobody knows it may be any, and `$d/..` as well `x/..`."""
     spelled = _slashed(_from_home(start))
+    if LIVE in spelled and (one_name := posixpath.normpath(spelled)) != spelled:
+        yield from _on_the_way(one_name, stands, page)
     unsure = _UNSURE.search(spelled)
     if climbs := unsure is not None and LIVE not in spelled and "/.." in spelled[unsure.start() :]:
         unsure = _UNSURE.search(spelled := posixpath.normpath(spelled))
@@ -873,11 +874,9 @@ def composed_calls(command: str, cwd: str | None) -> Iterator[Call]:
 
 def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
            left: bool = False, given: bool = False) -> Iterator[Call]:
-    """Every command of a reading, each before those it runs in `$(…)` or
-    hands to a shell. As in `walk`, a plain `cd` carries `here` only across
-    `&&`. For `stands` a `cd` counts as done, unless it may not have run (after
-    `||`, in a pipe) or its folder isn't there. What a command prints is
-    `given` on as `_given_on` says, and what those in it print, as its words or its input."""
+    """Every command of a reading, each before those it runs in `$(…)` or hands to a shell. As in `walk`, a plain `cd`
+    carries `here` only across `&&`. For `stands` a `cd` counts as done, unless it may not have run (after `||`, in a
+    pipe) or its folder isn't there. `given`: what they print comes to a program that may open what it names."""
     moved = False
     for pipeline, onward in zip(pipelines, _given_on(pipelines, given), strict=True):
         here = here if not moved or pipeline.joiner == "&&" else None
