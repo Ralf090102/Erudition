@@ -71,7 +71,7 @@ _Read = TypeVar("_Read")
 # platform: Windows refuses to open a file in the moment another program replaces it.
 HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
-RULES_VERSION = 4
+RULES_VERSION = 5
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
 3: other accounts' conversations and T3 Code's records (0.14.0). 4: repos and
 config folders also where links lead to them (0.22.0)."""

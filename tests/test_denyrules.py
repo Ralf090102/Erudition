@@ -162,6 +162,40 @@ def test_a_folder_without_git_has_no_origin_even_inside_a_repo(world):
     assert denyrules.origin_of(world.code / "JAT" / "docs") is None
 
 
+SIGNS = ["Pay[slips]", "a[b", "[!a]", "[]"] + ([] if os.name == "nt" else [
+    "*", "**", "a*b", "[a-z]*", "?", "a?b", "a\\b", "\\[a]", "a\\", "x ", " ", "!x", "a{b,c}", "a(b)"])
+SIBLINGS = ["Payslip", "Pays", "a", "b", "ab", "axb", "a.b", "x", "zz", "a-b"]
+
+
+@pytest.mark.parametrize("name", SIGNS)
+def test_the_rule_on_a_folder_means_that_folder_whatever_signs_its_name_holds(world, name):
+    """Claude Code reads the path in a rule as a gitignore pattern, so git is
+    the judge here. Claude Code 2.1.356 itself was asked too, on 2026-12-24:
+    it agrees, and with the backslash that git also takes it does not."""
+    git(world.code, "init", "-q")
+    for rule in denyrules.path_rules(Path("/", name)):
+        (world.code / ".gitignore").write_text(rule.partition("(")[2][1:-1] + "\n", encoding="utf-8")
+        asked = "".join(f"{folder}/deep/note.md\0" for folder in (name, *SIBLINGS))
+        ignored = subprocess.run(["git", "-C", str(world.code), "check-ignore", "--no-index", "-z", "--stdin"],
+                                 input=asked, capture_output=True, encoding="utf-8")
+        assert ignored.stdout == f"{name}/deep/note.md\0"
+
+
+@pytest.mark.parametrize("name", ["Pay[slips]"] if os.name == "nt" else ["Pay[slips]", "*", "a?b", "a\\b"])
+def test_a_rule_in_the_spelling_of_an_older_release_is_replaced(world, monkeypatch, name):
+    repo = clone(world.code, name, None)
+    plain = [rule.replace(vault_rule(repo), f"{vault_rule(repo.parent)}/{name}") for rule in _rules(repo)]
+    assert plain != _rules(repo)
+    with monkeypatch.context() as older:
+        older.setattr(denyrules, "RULES_VERSION", 4)
+        older.setattr("erudition.bootstrap._AS_ITSELF", {})
+        _refresh(world)
+    assert set(plain) <= set(_deny(world)) and not set(_rules(repo)) & set(_deny(world))
+    assert {(change.rule, change.added) for change in _refresh(world)} == {
+        *((rule, False) for rule in plain), *((rule, True) for rule in _rules(repo))}
+    assert set(_rules(repo)) <= set(_deny(world)) and not set(plain) & set(_deny(world))
+
+
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")

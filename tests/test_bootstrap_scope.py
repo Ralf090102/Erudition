@@ -231,6 +231,19 @@ def test_deny_rule_absolute_form(vault, windows, expected, monkeypatch):
     assert bootstrap.vault_rule(vault) == expected
 
 
+def test_the_whole_vaults_rule_stays_in_either_spelling_until_the_deny_step(setup):
+    """An older release wrote the signs in a vault's name as they are. The
+    deny step drops that rule, once the new one is there."""
+    vault = setup["vault"].parent / "my [notes]"
+    plain, spelled = "/" + vault.as_posix(), bootstrap.vault_rule(vault)
+    assert plain != spelled
+    whole = [f"{tool}({path}/**)" for path in (plain, spelled) for tool in ("Read", "Edit")]
+    parts = [f"Read({path}/02-Areas/**)" for path in (plain, spelled)]
+    scope = bootstrap.Scope("tundra", (), vault)
+    after = bootstrap.scope_settings({"permissions": {"deny": [*parts, *whole, "Bash(rm -rf:*)"]}}, vault, scope, {})
+    assert after["permissions"]["deny"] == [*whole, "Bash(rm -rf:*)"]
+
+
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
     vault = setup["vault"]
     rule = bootstrap.vault_rule(vault)
