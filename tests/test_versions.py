@@ -329,6 +329,11 @@ def test_a_file_is_on_the_disk_before_it_takes_its_place(tmp_path, monkeypatch):
     assert done == [("on the disk", 7), ("renamed", "current")]
 
 
+def test_no_test_reaches_the_versions_of_the_machine_it_runs_on():
+    """An upgrade that a test has run writes there, also one that refuses."""
+    assert own_temp.holds(versions.home_folder())
+
+
 def test_the_folder_is_the_systems_own_and_a_test_can_move_it(tmp_path, monkeypatch):
     monkeypatch.delenv("ERUDITION_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))

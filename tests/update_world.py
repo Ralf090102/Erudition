@@ -34,7 +34,7 @@ plan = json.loads((home / "plan.json").read_text(encoding="utf-8"))
 sys.stdout.reconfigure(encoding="utf-8")
 with open(home / "runs.jsonl", "a", encoding="utf-8") as log:
     names = sorted(name for name in os.environ if name.startswith(("CLAUDE_", "ERUDITION_")))
-    log.write(json.dumps({{"args": args, "env": names, "cwd": os.getcwd(), "pid": os.getpid()}}) + "\\n")
+    log.write(json.dumps({{"args": args, "env": names, "cwd": os.getcwd(), "pid": os.getpid(), "parent": os.getppid()}}) + "\\n")
 
 
 def wait_for(name):
@@ -143,7 +143,8 @@ class Machine:
             (self.home / step).write_text("", encoding="utf-8")
 
     def ran(self) -> list[dict]:
-        """The runs that began: `args`, the names of the `env` that tell an account, `cwd` and `pid`."""
+        """The runs that began: `args`, the names of the `env` that tell an account, `cwd`, `pid` and the
+        `parent`'s, which on Windows is the program of the version: its own Python runs as a child of it."""
         log = self.home / "runs.jsonl"
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 

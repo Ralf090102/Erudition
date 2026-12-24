@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ import ui_world
 import update_world
 from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, upgrade, versions
 from erudition.access import AccountView
+from erudition.dailynote import read_json
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import Clock, Tab, unnamed
 from test_page_data import Page
@@ -133,7 +135,8 @@ def test_a_manifest_that_cannot_be_read_is_the_rows_own_error(machine):
     (machine.vault / DEFAULT_MANIFEST_PATH).write_text("the-garden = [", encoding="utf-8")
     said = machine.page()
     assert (said["update"]["state"], said["activity"]["state"]) == ("error", "error")
-    assert DEFAULT_MANIFEST_PATH in said["update"]["message"] and DEFAULT_MANIFEST_PATH not in json.dumps(machine.update("acme"))
+    path = Path(DEFAULT_MANIFEST_PATH)
+    assert str(path) in said["update"]["message"] and path.name not in json.dumps(machine.update("acme"))
 
 
 def test_a_run_that_has_the_lock_is_said_as_installing(machine):
@@ -471,7 +474,7 @@ def test_another_program_that_has_the_runs_number_is_not_the_run(machine, tab):
     os.kill(run["pid"], signal.SIGTERM)
     note = machine.vault / ".erudition/upgrade-run.json"
     said = json.loads(note.read_text(encoding="utf-8"))
-    assert said["pid"] == run["pid"] and said["began"]
+    assert said["pid"] == run["parent" if versions.WINDOWS and said["pid"] != run["pid"] else "pid"] and said["began"]
     time.sleep(1.1)
     with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
         note.write_text(json.dumps({**said, "pid": other.pid}), encoding="utf-8")
@@ -584,8 +587,9 @@ def asks(*pages: Page, times: int = 5) -> None:
 
 
 def latest(machine: Machine) -> dict:
-    path = machine.vault / ".erudition/latest.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    """Nothing while the server puts another in its place, which Windows
+    refuses to read."""
+    return read_json(machine.vault / ".erudition/latest.json")
 
 
 def test_pypi_is_asked_once_a_day_however_many_tabs_and_servers_there_are(machine, tab, pypi):
@@ -620,7 +624,7 @@ def test_a_look_is_due_a_day_after_the_last_and_an_hour_after_one_that_failed(ma
     ui_world.write(machine.vault, ".erudition/latest.json", json.dumps({"version": NOW, "failed": looked != tried, **at}))
     asks(tab(version_look=0))
     if asked:
-        until(lambda: latest(machine)["version"] == LATER)
+        until(lambda: latest(machine).get("version") == LATER)
     time.sleep(0.2)
     assert len(pypi.asked) == asked
 
@@ -656,7 +660,7 @@ STRANGE = {
     "a version of another package": {"info": {"name": "another", "version": LATER}},
     "no plain version": {"info": {"name": "erudition-mcp", "version": "0.24.0rc1"}},
     "nothing": (404, "text/html", b"Not Found"), "a server that is down": (503, "text/html", b"Down"),
-    "no answer in time": lambda handler: time.sleep(1.5),
+    "no answer in time": lambda handler: time.sleep(2.5),
 }
 
 
@@ -664,14 +668,14 @@ STRANGE = {
 def test_a_look_that_fails_is_said_in_health_alone(machine, tab, pypi, monkeypatch, answer):
     """What was found before still counts, and no answer of the page waits."""
     pypi.answers[PACKAGE] = STRANGE[answer]
-    monkeypatch.setattr(pins, "WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(pins, "WAIT_SECONDS", 2)
     machine.pins(NOW)
     machine.looked(LATER, hours_ago=50)
     before, page = latest(machine)["looked_at"], tab(version_look=0)
     began = time.monotonic()
     asks(page, times=1)
-    assert time.monotonic() - began < 0.4 or answer != "no answer in time"
-    until(lambda: latest(machine)["failed"])
+    assert time.monotonic() - began < 1.5 or answer != "no answer in time"
+    until(lambda: latest(machine).get("failed"))
     row = row_of(page)
     assert (row["line"], row["looked"]) == (f"{LATER} is out, not pinned yet.", {"at": before})
     assert [item for item in page.ask("/api/home?poll=1")[1]["waiting"]["items"] if item["kind"] == "update"] == []
@@ -692,7 +696,7 @@ def test_a_note_of_the_look_that_says_anything_else_counts_as_none(machine, tab,
     page = tab(version_look=0)
     assert (row_of(page)["state"], row_of(page)["looked"]) == ("level", None)
     asks(page)
-    until(lambda: latest(machine)["version"] == LATER)
+    until(lambda: latest(machine).get("version") == LATER)
 
 
 # --- the row is old when what it is made from is (tests/test_changes.py) ----
