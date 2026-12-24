@@ -407,13 +407,19 @@ def loosens(old: str | None, new: str) -> bool:
 
 def policy(vault: Path | None, table: AccessTable | None, root: Path | None, target: Target, strict: bool) -> str:
     """REQUIRED or NONE for `target`. Without the vault, or without an
-    approved table, a non-personal account gets REQUIRED; the personal
-    account gets what the notes say, else NONE."""
+    approved table, or while the live manifest can't be read, a non-personal
+    account gets REQUIRED; the personal account gets what the notes say, else
+    NONE."""
     from erudition import denyrules
 
     if vault is None:
         return REQUIRED if strict else NONE
-    hints, notes_root = denyrules.live_hints(vault)
+    try:
+        hints, notes_root = denyrules.live_hints(vault)
+    except denyrules.HintsUnread as exc:
+        if strict:
+            return REQUIRED
+        hints, notes_root = exc.known
     folder = _folder_under(target, root)
     notes = list(_notes_for(vault, hints, notes_root, folder or target.name))
     if table is None:
