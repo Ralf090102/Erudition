@@ -38,7 +38,7 @@ from erudition.vault import Vault
 PREFIX = "/api/access"
 REFUSED = "Access can't be changed from here."
 AGAIN = "Access changed since you looked. Look again."
-OVER = "This is no longer good: it was applied already, 10 minutes went by, or the page's server started again. Look again."
+OVER = "This is no longer good: it was applied already, another tab looked since, 10 minutes went by, or the page's server started again. Look again."
 NOT_LISTED = "Send accounts and zones of the table, each once, with the actions read, write and log."
 NOT_OFFERED = "offers are numbers of the files this plan offers."
 MOST_ROWS = 2000

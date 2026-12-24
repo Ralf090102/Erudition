@@ -7081,7 +7081,7 @@
   },
   "status": 409,
   "answer": {
-   "error": "This is no longer good: it was applied already, 10 minutes went by, or the page's server started again. Look again."
+   "error": "This is no longer good: it was applied already, another tab looked since, 10 minutes went by, or the page's server started again. Look again."
   }
  }
 ]

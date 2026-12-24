@@ -711,7 +711,7 @@ class Login:
 class KeptLogin:
     """What a key opens and until when, in the wall clock's seconds, at the
     `port` it was given at; or, as `is_link`, what a link gives a key for that
-    nobody used yet. `restored`: an earlier server gave it."""
+    nobody used yet. `restored`: an earlier server gave it, or the link it is from."""
 
     login: Login
     until: float
@@ -841,7 +841,7 @@ class Session:
             if link is None or not self._lives(link):
                 return None
             key = secrets.token_urlsafe(32)
-            self.logins[_hash(key)] = KeptLogin(link.login, self.clock() + self.limits.kept_login, self.port)
+            self.logins[_hash(key)] = KeptLogin(link.login, self.clock() + self.limits.kept_login, self.port, link.restored)
             self._write()
             return key, link.login
 

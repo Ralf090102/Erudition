@@ -804,13 +804,14 @@ def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
 
 @pytest.mark.parametrize("account, thread, until, port", [
     ("personal", "t-1", 60, 21650), ("acme", "t-2", 60, 21650), ("acme", "t-1", -1, 21650), ("acme", "t-1", 8 * 24 * 3600, 21650),
-    ("acme", "t-1", 60, 21651), (None, None, 0, 0)])
+    ("acme", "t-1", 60, 21651), ("acme", "t-1's link", 60, 21650), (None, None, 0, 0)])
 def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until, port):
     """No server runs. Another account's login in the thread, one in another
     thread, one that ran out or never would have been made, one of an address
-    the vault has left, and none at all are no reason to start one."""
+    the vault has left, a link nobody used and none at all are no reason to start one."""
     ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": 21650}))
-    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until, port)} if account else {}
+    login, is_link = ui.Login(account, (thread or "").removesuffix("'s link")), str(thread).endswith("link")
+    kept = {"a" * 64: ui.KeptLogin(login, time.time() + until, port, is_link=is_link)} if account else {}
     ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
     started: list[Path] = []
     monkeypatch.setattr(ui.launch, "launch_server", started.append)

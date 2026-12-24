@@ -514,9 +514,12 @@ def test_a_session_that_started_while_no_server_ran_ends_the_others_tab(start_as
 def test_a_lock_that_cannot_be_read_ends_no_login_and_lets_none_pass(start_as, vault, tmp_path):
     """The server starts while the lock is half merged. Whose session runs in
     `t-1` can't be told until it can be read; then it is acme's, so the
-    personal tab beside it ends, and has shown nothing meanwhile."""
+    personal tab beside it ends, and has shown nothing meanwhile. Nor has one
+    that is opened now, by a link from before."""
     server = start_as("").login()
     acme, beside, own = (tab(server, vault, *of) for of in (("acme", "t-2"), ("personal", "t-1"), ("personal", "t-3")))
+    late = Ui.__new__(Ui)
+    late.port, late.link, late.key = server.port, control(vault, "login-link", account="personal", thread="t-1")["link"], ""
     lock = (vault / access.LOCK_PATH).read_bytes()
     quits(server, vault)
     session_starts(tmp_path, vault, ".claude-acme", "t-1")
@@ -524,11 +527,12 @@ def test_a_lock_that_cannot_be_read_ends_no_login_and_lets_none_pass(start_as, v
     ui_world.break_lock(vault)
     start_as("").ready()
     assert answers(server) == answers(own) == (200, None)
-    assert acme.ask("GET", "/api/home")[0] == 403 and beside.ask("GET", "/api/home")[0] == 503
-    assert len(kept(vault)) == 4
+    late.key = json.loads(late.use_link()[1])["key"]
+    assert acme.ask("GET", "/api/home")[0] == 403 and beside.ask("GET", "/api/home")[0] == late.ask("GET", "/api/home")[0] == 503
+    assert len(kept(vault)) == 5
     (vault / access.LOCK_PATH).write_bytes(lock)
     assert names(acme) == ["Bakery"] and answers(own) == (200, None)
-    assert answers(beside) == (403, "login") and ("personal", "t-1") not in whose(vault)
+    assert answers(beside) == answers(late) == (403, "login") and ("personal", "t-1") not in whose(vault)
 
 
 @pytest.mark.parametrize("text", [
