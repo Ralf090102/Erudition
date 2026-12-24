@@ -2382,6 +2382,10 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
                 return [...document.querySelectorAll('.how .own span:not(.chevron, .leaf, .name)')]
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
             assert cut == [] and page.locator(".how .own").count() == 9, (width, cut)
+            if width >= 760:
+                panel, story, side = (page.locator(f".sheet > {at}").bounding_box() for at in (".thread-panel", "#story", ".thread-side"))
+                gaps = [below["y"] - above["y"] - above["height"] for above, below in ((panel, story), (story, side))]
+                assert max(gaps) < 60, f"a long tree pushes the panel, the story and the project apart: {gaps} at {width}"
             page.screenshot(path=shots / f"subagents-{scheme}-{width}.png", full_page=True)
         s.close()
 
