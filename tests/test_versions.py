@@ -185,6 +185,13 @@ class Machine:
         assert (done.returncode, done.stderr) == (0, ""), done
         return done.stdout.strip()
 
+    def lets_through(self) -> str:
+        """The version whose git guard let a work account's command through."""
+        done = subprocess.run([str(self.program), "hook", "git-guard", "--scope", "work"], capture_output=True, text=True, encoding="utf-8",
+                              timeout=60, cwd=self.world["tmp"])
+        assert (done.returncode, done.stderr) == (0, ""), done
+        return json.loads(done.stdout)["version"]
+
     def names(self) -> list[str]:
         return sorted(os.listdir(self.versions.folders))
 
@@ -2083,9 +2090,11 @@ def without_compiled(tree: dict[str, bytes | None]) -> dict[str, bytes | None]:
 
 
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize("pin", [OLD, NEW], ids=["the same version", "a newer one"])
-def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, pin):
-    _set_pin(unmoved.world, pin)
+@pytest.mark.parametrize("named, pin", [(OLD, OLD), (NEW, NEW), ("0.9.5", OLD), ("0.8.0", OLD)],
+                         ids=["the same version", "a newer one", "the pin is below it", "the pin is from before the folders"])
+def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, named, pin):
+    """`pin`: the version it moves to, where the vault pins `named`."""
+    _set_pin(unmoved.world, named)
     before, cached = without_compiled(_tree(unmoved.tool)), _tree(unmoved.cache / "archive-v0")
     assert unmoved.says() == f"erudition {OLD}" and not unmoved.home.exists()
 
@@ -2099,7 +2108,8 @@ def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, pin):
     assert launcher.leads_to(unmoved.program.read_bytes(), unmoved.home) and not unmoved.program.is_symlink()
     assert without_compiled(_tree(unmoved.tool)) == before and _tree(unmoved.cache / "archive-v0").items() >= cached.items()
     nothing_is_there_that_nobody_compared(unmoved, out)
-    assert unmoved.upgrade(capsys) == (0, [f"✅ upgrade: {pin} installed (pypi), matches the pin", unmoved.holds()])
+    level = "matches the pin" if named == pin else f"above the pin {named}; to go back to that: erudition upgrade --to {named} --older"
+    assert unmoved.upgrade(capsys) == (0, [f"✅ upgrade: {pin} installed (pypi), {level}", unmoved.holds()])
 
 
 def refuses_to_write(monkeypatch, name: str) -> str:
@@ -2461,7 +2471,8 @@ def test_a_move_beside_a_session_that_is_killed_leaves_a_working_program(unmoved
     if step == "program away":
         assert not unmoved.program.exists()
     else:
-        assert unmoved.says() == f"erudition {OLD if step in ('switched', 'bridge beside') else NEW}"
+        runs = OLD if step in ("switched", "bridge beside") else NEW
+        assert (unmoved.says(), unmoved.lets_through()) == (f"erudition {runs}", runs)
 
     code, out, _ = ran(unmoved, None, session=then)
 
