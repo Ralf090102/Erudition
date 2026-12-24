@@ -165,6 +165,8 @@ _BELOW, _HERE = "\ue002", "."
 _TAKEN = LIVE, ""
 """Named by a part that reads what only the run knows: it can be anything
 that another part listed."""
+_ANY = LIVE * 2
+"""Beside the names that a part hands on: they can be others, too."""
 _HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})|\bPath\.home\(\)|\bos\.homedir\(\)", re.IGNORECASE)
 _PWD = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))|`pwd`")
 _UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%(?:s|\w+%)|\{{(?:[^{{}},]*|[^{{}}/]*/[^{{}}]*)\}}")
@@ -181,7 +183,10 @@ _NOT_ITS_OWN = re.compile(rf"^(?:-\w(?=..)|\^)|[{LIVE}$]$")
 _QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`")
 _VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
 _SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
-_PLACE = re.compile(r"""(?:(?<=['"])|(?<![^\s=(:,]))(?:~|[A-Za-z]:)?[\\/](?![\\/])(?:(?<=['"][\\/])[^'"\n*?$]+|[^\s'"*?$;|&()<>]+)""")
+_PLACE = re.compile(r"""(?:(?<=['"])|(?<![^\s=(:,]))(?:~|[A-Za-z]:)?[\\/](?![\\/])(?:(?:(?<=['"][\\/])|(?<=['"]~[\\/])|(?<=['"][A-Za-z]:[\\/]))[^'"\n*?$]+|[^\s'"*?$;|&()<>]+)""")
+_COMPARES = re.compile(r"-[ic]?(?:(ne|not\w+)|eq|like|match|contains|in)", re.IGNORECASE)
+"""How PowerShell compares names, with a group for one that leaves them out."""
+_IN_A_PATTERN = re.compile(r"[\\/*?^$()|+\[\]]+")
 _FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\$\{\w+[%/]|\bxargs\b[^\n|;]{0,200}\s(?:-[IJi]|--replace)", re.IGNORECASE)
 """What gives the folder of a file or puts a name together, so that a file's
 name stands for all."""
@@ -221,6 +226,7 @@ def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
     walk = _Walk(names, led(ran.cwd))
     if ran.tool == "Grep":
         path, glob = (one if isinstance(one := ran.given.get(key), str) else "" for key in ("path", "glob"))
+        path = led(path)
         return walk.named([path or _HERE, *([f"{path or _HERE}/{glob}"] if glob else [])])
     command = ran.given.get("command")
     if not isinstance(command, str):
@@ -285,21 +291,23 @@ class _Walk:
     def opened(self) -> set[Named]:
         return (self.read | (self.listed if _TAKEN in self.read else set()) | (self.left if self.runs else set())) - {_TAKEN}
 
-    def run(self, pipelines: list[Pipeline]) -> None:
+    def run(self, pipelines: list[Pipeline], fed: Sequence[str] = ()) -> None:
+        """`fed` are the words of the parts that hand names on to the block
+        of PowerShell in which the pipelines stand."""
         nested = {id(inner) for pipeline in pipelines for part in pipeline.commands for inner in part.inner}
         piped = list[str]()
         for pipeline in (one for one in pipelines if id(one) not in nested):
             for part in pipeline.commands:
                 before = list(self.folders)
-                self.run(part.inner)
+                self.run(part.inner, [*fed, *piped] if self.in_powershell else ())
                 self.folders = list(dict.fromkeys((*before, *self.folders))) if self.in_powershell else before
-                self._part(part, piped)
+                self._part(part, piped, fed)
             if pipeline.commands[-1].words:
                 piped = []
 
-    def _part(self, part: Command, piped: list[str]) -> None:
+    def _part(self, part: Command, piped: list[str], fed: Sequence[str]) -> None:
         """`piped` are the words that the parts before it hand on to it, and
-        `LIVE` when nobody can tell which; it adds its own."""
+        `_ANY` when nobody can tell which; it adds its own. `fed` as in `run`."""
         self.set_in(part.words)
         words = [way for at, word in enumerate(part.words) if at not in part.written for way in self._filled(word)]
         if {"find", "fd"} & set(words):
@@ -320,11 +328,26 @@ class _Walk:
         elif program and not only_lists:
             listed = self._reader(name, program[1:], words, piped) | self.named(part.texts, as_text=True)
         else:
-            listed = self.named([*words, *part.texts], as_text=True)
+            listed = self._shown([*words, *part.texts], [*fed, *piped])
         self.listed |= listed
         if part.written or name == "export":
             self.left |= listed
-        piped += [*words, *part.texts, *([LIVE] if name in _ENDS or self.may_stand_elsewhere else [])]
+        piped += [*words, *part.texts, *([_ANY] if name in _ENDS or self.may_stand_elsewhere else [])]
+
+    def _shown(self, words: list[str], handed: list[str]) -> set[Named]:
+        """What a part names that reads nothing. In PowerShell also below what
+        is `handed` on to it, and there alone, or below another variable than
+        a pipe's `$_`, for the names that it compares with."""
+        if not self.in_powershell:
+            return self.named(words, as_text=True)
+        above, compares = [_HERE, *(word for word in handed if word != _ANY)], [one for one in map(_COMPARES.fullmatch, words) if one]
+        if not compares:
+            return self.named(words, as_text=True) | self._joined(above if handed else (), dict.fromkeys(piece for word in words for piece in _pieces(word)))
+        if all(one[1] for one in compares):
+            return set()
+        names = dict.fromkeys(step for word in words for step in _IN_A_PATTERN.split(_canonical(word)) if self._is_called(step))
+        above += [word for word in words if LIVE in word and not word.startswith(f"{LIVE}_")]
+        return self._joined(above, names).union(*map(self._from, words))
 
     def set_in(self, words: list[str]) -> None:
         """Takes up the variables that a part of the command sets."""
@@ -353,8 +376,8 @@ class _Walk:
     def _filled(self, word: str) -> list[str]:
         """`word` with what the command itself gave its variables, once for
         each way that can be."""
-        if len(ways := _spread(word)) > 1:
-            return [filled for way in ways for filled in self._filled(way)]
+        if len(spread := _spread(word)) > 1:
+            return [filled for one in spread for filled in self._filled(one)]
         used = [name for one in _VARIABLE.findall(word) if (name := one[0] or one[1]) in self.values]
         names = list(dict.fromkeys(used))
         if not names or math.prod(len(self.values[name]) for name in names) * (len(word) + len(used) * _LONG) > _MANY * _LONG * 10:
@@ -562,9 +585,12 @@ _PS_PIECE = re.compile(r"""
       @(?P<q>['"])[ \t]*\n(?P<here>[\s\S]*?)(?:\n(?P=q)@|\Z)
     | (?P<single>'(?:[^']|'')*') | (?P<double>"(?:[^"]|"")*")
     | (?P<sets>(?:\[[\w.]+(?:\[\])?\]\s*)?\$\{?(?P<name>\w+)\}?(?:\.\w+|\[[^\]\n]*\])*\s*(?P<more>\+?)[-*/%?]*=(?!=)\s*)
-    | (?P<skips>\s*\+\s*(?=['"$(])|\$\w+\s+in\s|<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*)
-    | (?P<opens>[$@]?\(|@?\{) | (?P<closes>[)}]) | (?P<ends>(?:\|\||&&|\||;|\s*\n(?!\s*\|))\s*) | (?P<calls>&)
+    | (?P<skips>\s*\+\s*(?=['"$(])|\$\w+\s+in\s|<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*|\[[\w.]+\](?=['"]))
+    | (?P<opens>[$@]?\(|@?\{) | (?P<closes>[)}]) | (?P<ends>(?:\|\||&&|\||;|\s*\n(?!\s*\|))(?:\s|\#[^\n]*)*) | (?P<calls>&)
     | (?P<space>\s+) | (?P<plain>(?:\$\{\w+\}|[^\s'"|;{}()&])+|['"])""", re.VERBOSE)
+_PS_OF_A_VALUE = re.compile(r"^(\$\{?\w+\}?|)(?:\.\w+|\[[^\]]*\])+$")
+"""Properties of a variable, or of what a parenthesis before them gives."""
+_PS_IN_A_STRING = re.compile(r"(?<=\$\()(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))+(?=\))")
 _PS_SCOPE = re.compile(r"(\$\{?)\w+:(?=\w)")
 _IN_POWERSHELL = {name: does for does, names in {
     "cat": "get-content gc type", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location pop-location",
@@ -574,33 +600,47 @@ _IN_POWERSHELL = {name: does for does, names in {
 
 
 def _in_powershell(text: str) -> list[Pipeline] | None:
-    """A PowerShell command as `shellread.read` gives the same one in Bash: a
-    block as a `$(…)`, an expression as an `echo`, and each known command by
-    the name of the program that does what it does."""
-    begins = True
-
-    def in_bash(piece: re.Match[str]) -> str:
-        nonlocal begins
-        kind, said, is_first = piece.lastgroup, piece[0], begins
-        is_command = kind == "sets" and re.match(r"[A-Za-z(@]", piece.string[piece.end():piece.end() + 1]) is not None
-        begins = kind in ("opens", "ends") or is_first and kind in ("space", "skips") or is_command
-        if kind == "sets":
-            return f"{piece['name']}{piece['more']}=" + ("$_\n" if is_command else "")
-        if kind == "here":
-            said = piece["q"] + piece["here"].replace(piece["q"], "'" if piece["q"] == '"' else '"') + piece["q"]
-        if kind in ("here", "single", "double"):
-            return f"echo {said}" if is_first else said
-        return {"skips": "", "ends": f"{said.strip() or chr(10)} ", "opens": " $(", "closes": ")", "calls": "source ", "space": " "}.get(kind or "", said)
-
-    pipelines = shellread.read(_PS_PIECE.sub(in_bash, text))
+    """A PowerShell command as `shellread.read` gives the same one in Bash,
+    each known command by the name of the program that does what it does."""
+    pipelines = shellread.read(_in_bash(text))
     for pipeline in pipelines or []:
         for at, words in enumerate(part.words for part in pipeline.commands if part.words):
             if re.match(rf"[{LIVE}\d,-]|~$", words[0]):
                 words.insert(0, "" if [word[:1] for word in words[:2]] == [LIVE, LIVE] else "echo")
-            name = _IN_POWERSHELL.get(words[0].casefold(), words[0])
+            first = words[0].casefold()
+            name = "cat" if first == "switch" and "-file" in map(str.casefold, words) else _IN_POWERSHELL.get(first, words[0])
             # platform: PowerShell's `Get-Content` takes the names of the files to read from the pipe.
             words[0] = "xargs" if at and name == "cat" else name
     return pipelines
+
+
+def _in_bash(text: str) -> str:
+    """The text of a PowerShell command in Bash: a block as a `$(…)`, an
+    expression as an `echo`, and a value without its properties."""
+    begins, before = True, ""
+
+    def in_bash(piece: re.Match[str]) -> str:
+        nonlocal begins, before
+        kind, said, is_first, follows = piece.lastgroup, piece[0], begins, piece.string[piece.end():piece.end() + 1]
+        is_command = kind == "sets" and re.match(r"[A-Za-z(@]", follows) is not None
+        begins = kind in ("opens", "ends") or is_first and kind in ("space", "skips") or is_command
+        after, before = before, kind or ""
+        if kind == "sets":
+            return f"{piece['name']}{piece['more']}=" + ("$_\n" if is_command else "")
+        if kind == "ends":
+            return f"{re.match(r'[|&;]*', said)[0] or chr(10)} "  # type: ignore[index]
+        if kind == "plain" and follows != "(":
+            said = said.removesuffix("+") if follows in ("'", '"') else said
+            return _PS_OF_A_VALUE.sub(lambda one: one[1] if one[1] or after == "closes" else one[0], said)
+        if kind == "here":
+            said = piece["q"] + piece["here"].replace(piece["q"], "'" if piece["q"] == '"' else '"') + piece["q"]
+        if kind in ("here", "double") and said[0] == '"':
+            said = _PS_IN_A_STRING.sub(lambda one: _in_bash(one[0]), said)
+        if kind in ("here", "single", "double"):
+            return f"echo {said}" if is_first else said
+        return {"skips": "", "opens": " $(", "closes": ")", "calls": "source ", "space": " "}.get(kind or "", said)
+
+    return _PS_PIECE.sub(in_bash, text)
 
 
 def _lies(one: memories.Held, sources: changes.Sources) -> str:

@@ -635,6 +635,9 @@ def test_what_a_search_opened(many, tidying):
                           ({"path": str(above.parent), "glob": "**/memory/*.md"}, PROJECTS), ({"path": str(many / "my-vault")}, set()), ({}, set())):
         assert opened_by(many, tidying, code, "Grep", {"pattern": "words", **given}) == opened, given
     assert opened_by(many, tidying, place, "Grep", {"pattern": "words"}) == GARDENS
+    ui_world.link(many / "written down", place)
+    for given in {"path": str(many / "written down")}, {"path": str(many / "written down"), "glob": "*.md"}, {"path": "../../written down"}:
+        assert opened_by(many, tidying, code, "Grep", {"pattern": "words", **given}) == GARDENS, given
     assert opened_by(many, tidying, code, "Glob", {"pattern": f"{place}/*.md"}) == set()
 
 
@@ -704,6 +707,25 @@ IN_POWERSHELL = {
     r"& 'C:\Program Files\Git\bin\git.exe' -C <V> diff -- Memory": VAULTS, r"& .\tool.ps1 -Path <F>": GARDENS, r"iex 'gc <F>\*.md'": GARDENS,
     r"$d = '<P>' + '\memory'; gc $d\style.md": {"style"}, "gc <F>/style.md | Out-File x.md; gci <F>": {"style"},
     "(gi <F>/style.md).Directory | gci | gc": GARDENS, "gc (Join-Path <P> memory/*.md)": GARDENS,
+    # The folder above it from a property.
+    r"gci ~\.claude\projects -Directory | % { gc (Join-Path $_.FullName 'memory\*.md') }": PROJECTS | VAULTS, r"$v = gi <P>; gc (Join-Path $v.FullName 'memory\style.md')": {"style"},
+    r"foreach ($d in gci ~\.claude\projects) { $m = Join-Path $d.FullName 'memory'; if (Test-Path $m) { gci $m | gc } }": PROJECTS | VAULTS,
+    r"gci <P>/.. | % { gc ($_.FullName + '\memory\*.md') }": PROJECTS | VAULTS, r"gci <P>/.. | % { gc ($_.FullName+'\memory\*.md') }": PROJECTS | VAULTS,
+    r"gc (Join-Path (Get-Item <P>).FullName 'memory\style.md')": {"style"}, r'gc "$((Get-Item <P>).FullName)\memory\style.md"': {"style"},
+    r"gc ($cfg.notes + '\memory\style.md')": {"style"}, r"gc (Join-Path $x[0].FullName 'memory\style.md')": {"style"}, r"gc ($HOME+'\.claude\projects\-code-garden\memory\*.md')": GARDENS,
+    # Its name in what sifts or completes the names that a pipe hands on.
+    r"gci ~\.claude\projects -Recurse -Filter *.md | ? { $_.Directory.Name -eq 'memory' } | gc": PROJECTS, "cd <V>; gci -Recurse *.md | ? { $_.Directory.Name -eq 'Memory' } | gc": VAULTS,
+    r"gci ~\.claude\projects -Recurse -Filter *.md | ? { $_.FullName -match '\\memory\\' } | % { gc $_.FullName }": PROJECTS, r"gci <V> -Recurse | ? { $_.FullName -like '*\Memory\*' } | gc": VAULTS,
+    r"gci ~\.claude\projects -Recurse *.md | % { if ($_.FullName -match 'memory') { gc $_.FullName } }": PROJECTS, "gci <P>/.. -Recurse | ? { $_.FullName.Contains('memory') } | gc": PROJECTS,
+    r"foreach ($f in gci ~\.claude\projects -Recurse) { if ($f.FullName -match '\\memory\\') { gc $f.FullName } }": PROJECTS | VAULTS,
+    r"gc (Join-Path ~\.claude\projects -code-garden | Join-Path -ChildPath memory\*.md)": PROJECTS, r"gci <P>/.. | ? { $_.FullName -eq '<F>' } | gci | gc": PROJECTS,
+    "gci src | ? { $_.Name -match 'memory' } | gc": set(), r"gci ~\.claude\projects -Recurse *.md | ? { $_.FullName -notmatch 'memory' } | gc": set(),
+    r"gci ~\.claude\projects -Recurse | ? { $_.Name -eq 'memory' }": set(), "if ($name -eq 'memory') { gc README.md }": set(), "foreach ($y in 1..3) { if ($y -eq 2) { gc $x } }": set(),
+    # A comment within a command, a command within a string, and two more ways to read a file.
+    "gci <F> | # list them\n  gc": GARDENS, "gci <F> |\n  # it's them\n  gc": GARDENS, "gci <F> # list them\n  | gc": GARDENS, "gci <F> # list them\ngc README.md": set(),
+    '"$(gci <F> | % { gc $_.FullName })"': GARDENS, '$t = @"\nNotes: $(gci <F> | % { gc $_.FullName })\n"@': GARDENS, '"$(gci <F> | % { $_.Name })"': set(),
+    r"switch -File <F>\style.md { 'x' { $_ } }": {"style"}, r"switch -Regex -File <F>\style.md { 'x' { $_ } }": {"style"}, "switch ($x) { 'memory' { gc README.md } }": set(),
+    r"([IO.FileInfo]'<F>\style.md').OpenText().ReadToEnd()": {"style"},
     # A list alone, by any name and handed to anything that only shows it.
     'Write-Host "`nThe `"memory`" folder:"; gci <F>': set(), '"Files: $((gci <F>).Count)"': set(), "gci (Join-Path <P> memory)": set(),
     "New-Item -ItemType Directory -Force <F> | Out-Null": set(),
@@ -758,9 +780,23 @@ def test_a_link_of_another_name_to_a_memory_folder_is_the_folder(many, tidying):
     assert told_wrongly(many, tidying, many / "code", {
         f"cat '{link.as_posix()}'/*.md": GARDENS, f"rg words '{link.as_posix()}'": GARDENS, f"cat '{link.as_posix()}/style.md'": {"style"},
         f"cd '{link.as_posix()}' && cat style.md": {"style"}, f"L='{link.as_posix()}'; grep -r words \"$L\"": GARDENS, f"ls '{link.as_posix()}'": set(),
-        "cat ~/notes/*.md $HOME/notes/*": GARDENS, f"python -c \"print(open('{link.as_posix()}/style.md').read())\"": {"style"}}) == {}
+        "cat ~/notes/*.md $HOME/notes/*": GARDENS, 'cat "$HOME/written down"/*.md': GARDENS, "python -c \"print(open(os.path.expanduser('~/written down/style.md')).read())\"": {"style"},
+        f"python -c \"print(open('{link.as_posix()}/style.md').read())\"": {"style"}}) == {}
     assert told_wrongly(many, tidying, link, {"cat *.md": GARDENS, "cat style.md": {"style"}, "ls": set()}) == {}
     assert told_wrongly(many, tidying, many / "code", {f"gc '{link}/*.md'": GARDENS, f"gci '{link}'": set()}, "PowerShell") == {}
+
+
+def test_a_link_with_a_space_in_its_name_is_the_folder_on_a_windows_drive(many, monkeypatch):
+    """Where there are no drives, a folder `C:` where the process stands is
+    one, so that the link can be followed."""
+    drive = many.as_posix() if sys.platform == "win32" else "C:/Users/me"
+    monkeypatch.chdir(many)
+    Path(drive).mkdir(parents=True, exist_ok=True)
+    ui_world.link(many / drive / "written down", folder(many))
+    for tool, command, name in (("Bash", f"cat '{drive}/written down'/*.md", ""), ("Bash", f'grep -n words "{drive}/written down/style.md"', "style.md"),
+                                ("PowerShell", f"gc '{drive}/written down/*.md'", "")):
+        named = memoryuse.named_by(sessions.Ran(tool, {"command": command}, "C:/Users/me/code"), {"memory"})
+        assert {(os.path.realpath(place), file) for place, file in named} == {(os.path.realpath(folder(many)), name)}, command
 
 
 def test_a_long_or_wild_command_takes_no_time(many, tidying):
@@ -781,8 +817,10 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         "python -c \"" + ".glob('memory')" * 3900 + '"': set[str](), "node -e \"" + "'memory' + " * 5000 + '"': set[str](), "gc 'a'" + " + 'memory/'" * 4900: set[str](),
         f"cat {place}/" + "{a/b,c/d}" * 2000: GARDENS, f"cat {place}/{{" + "/" * 19_000: GARDENS, f"cat {place}/" + "{a/" * 6000: set[str](),
         "cat " + "{a/x," * 3000 + "}" * 3000 + f" {place}/*": GARDENS, "python tool.py " + "'a memory' " * 1700: set[str](), "python tool.py " + " ".join(f"'memory/a b{n}'" for n in range(1000)): PROJECTS | VAULTS,
+        "gci a | " + "? { $_ -match 'x' } | " * 880 + "? { $_ -match 'memory' } | gc": PROJECTS | VAULTS, '"' + "$(a) " * 3900 + 'memory"': set[str](),
+        "gc $a" + "[" * 19_000 + "memory": set[str](), "gci x | % { " * 700 + f"gc {place}/*.md" + " }" * 700: GARDENS,
     }.items():
-        tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#")) else "Bash"
+        tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#", '"')) else "Bash"
         ran = sessions.Ran(tool, {"command": command}, str(code))
         assert seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"})) < limit, command[:80]
         assert opened_by(many, tidying, code, tool, {"command": command}) == opened, command[:80]
