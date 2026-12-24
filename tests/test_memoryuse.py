@@ -625,7 +625,7 @@ def test_what_a_search_opened(many, tidying):
     assert opened_by(many, tidying, code, "Glob", {"pattern": f"{place}/*.md"}) == set()
 
 
-def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(many, tidying):
+def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(many, tidying, monkeypatch):
     """The day of the newest such session, and only when it is what empties
     the list."""
     def untold(*commands: str, view: AccountView | None = None) -> str | None:
@@ -642,10 +642,16 @@ def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(ma
     every = "cat ~/.claude/projects/*/memory/*.md", f"cat {(many / 'my-vault/Memory').as_posix()}/*.md"
     assert untold("cat $X/memory/*.md") == day(3)
     assert untold("cat $X/src/memory/*.md", "cat $X/memory/*.md", "cat $X/memory/*.md") == day(4)
-    for told in ("ls",), ("cat $X/memory/style.md",), every, ("cat $X/memory/*.md", *every):
+    one, others = "cat $X/memory/style.md", f"cat <F>/other.md ~/.claude/projects/-code-shop/memory/*.md {(many / 'my-vault/Memory').as_posix()}/*.md"
+    for told in ("ls",), (one,), (one, others.replace("<F>", folder(many).as_posix())), every, ("cat $X/memory/*.md", *every):
         assert untold(*told) is None, told
     Session(many).ends("acme", days=80)
     assert untold("cat $X/memory/*.md", view=acme(many, "Memory/writing.md")) is None
+    remember(many / "my-vault/Facts", "sowing", "In rows.", days=70)
+    monkeypatch.setenv("ERUDITION_MEMORY_FOLDER", "Facts")
+    tidying = Tidying(ui_world.config())
+    assert untold("cat $X/memory/*.md") is None and untold("cat $X/facts/*.md", "cat $X/memory/*.md") == day(3)
+    tidying.stop()
 
 
 IN_POWERSHELL = {

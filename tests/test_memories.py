@@ -424,11 +424,18 @@ def test_a_second_click_on_delete_says_busy_while_the_trash_is_held(world, held)
 
 
 def test_the_trash_is_listed_without_what_is_held(world, held):
-    """And an entry too old isn't dropped by the age of a file it can't read."""
+    """And nothing is dropped by the age of its files while its record can't
+    be read."""
     for title in ("writing", "seeds"):
         undo = world.delete(title)["undo"]
-    held[world.trash / f"{undo}.json"] = 10**6
+    record = world.trash / f"{undo}.json"
+    for path in (record, record.with_suffix(".md")):
+        os.utime(path, (world.now.timestamp() - 40 * 86400,) * 2)
+    held[record] = 10**6
     assert [entry["title"] for entry in world.open().trash()] == ["writing"]
+    world.open().purge()
+    held.clear()
+    assert [entry["title"] for entry in world.open().trash()] == ["seeds", "writing"]
 
 
 @pytest.mark.parametrize("line", ["](< " * 50_000, "](" * 100_000, "[[" * 100_000, "](" + " " * 200_000, "](<" + "a" * 200_000])
