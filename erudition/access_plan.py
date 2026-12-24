@@ -954,7 +954,7 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
         if plan.rewrites:
             after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
         if approve and plan.lines:
-            denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos)
+            denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos, plan._approved)
             try:
                 access.write_lock(vault, plan.table, None, now)
             except access.AccessRefused as exc:
@@ -990,7 +990,7 @@ def _followed_through(plan: Plan, after: Digests, repos: denyrules.Survey | None
     failed: list[str] = []
     stopped: list[str] = []
     try:
-        (changes, skipped), approved = denyrules.follow_the_lock(vault, table, host_key(), repos)
+        (changes, skipped), approved = denyrules.follow_the_lock(vault, table, host_key(), repos, plan._approved)
         denied = denied + changes
         failed += [f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()]
         if approved is None:

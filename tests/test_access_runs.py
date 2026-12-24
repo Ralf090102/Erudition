@@ -28,6 +28,8 @@ can't be written is named before the lock is.
 Eight were recorded for what they show (v21/19, the security review): the six
 `approve-first-…`, `approve-lock-in-conflict` and `approve-lock-edited-by-hand` list all that the table opens below the line that
 says there is no approved one to compare it with. Nothing else in them differs.
+And the seventeen that write a record of deny rules have the other accounts'
+config folders in it, which stay closed when an account leaves its folder.
 
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.

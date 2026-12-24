@@ -286,7 +286,11 @@
    "    \"Edit(/<home>/.t3/userdata/browser-artifacts/**)\"\n",
    "  ],\n",
    "  \"t3_homes\": [],\n",
-   "  \"memory_dirs\": []\n",
+   "  \"memory_dirs\": [],\n",
+   "  \"config_dirs\": [\n",
+   "    \"<home>/.claude\",\n",
+   "    \"<home>/.claude-zed/.claude\"\n",
+   "  ]\n",
    "}\n"
   ],
   "<vault>/.erudition/deny-zed.json": [
@@ -398,7 +402,11 @@
    "    \"Edit(/<home>/.t3/userdata/browser-artifacts/**)\"\n",
    "  ],\n",
    "  \"t3_homes\": [],\n",
-   "  \"memory_dirs\": []\n",
+   "  \"memory_dirs\": [],\n",
+   "  \"config_dirs\": [\n",
+   "    \"<home>/.claude-acme/.claude\",\n",
+   "    \"<home>/.claude\"\n",
+   "  ]\n",
    "}\n"
   ],
   "<vault>/System/access.lock": [

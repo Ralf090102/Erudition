@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -1438,6 +1439,121 @@ def test_a_grant_opens_the_repo_after_an_accounts_config_folder_changed(world, m
     assert outcome.failed == () and not closed()
     _both(access_plan.plan_revoke(world.vault, "acme", "shared/garden"))
     assert closed() and denyrules.refresh(world.vault) == []
+
+
+def _acme_goes(world: World) -> None:
+    """Out of the manifest, with all it was granted."""
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text[:text.index("[accounts.acme]")] + text[text.index("[accounts.zed]"):], encoding="utf-8")
+
+
+def _acme_moves_to_no_folder(world: World) -> None:
+    _acme_moves(world, NEW)
+    (world.home / NEW).rmdir()
+
+
+def _garden_taken_from_acme(world: World, how: Callable[[World], None]) -> None:
+    """In the manifest, together with `how` its config folder changes."""
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    access_plan.apply(access_plan.plan_revoke(world.vault, "acme", "shared/garden"), approve=False)
+    how(world)
+
+
+def _denied_in(folder: Path) -> set[str]:
+    return set(json.loads((folder / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])
+
+
+LEAVES: dict[str, Callable[[World], None]] = {
+    "moved": lambda world: _acme_moves(world, NEW), "moved to where nothing is yet": _acme_moves_to_no_folder, "gone": _acme_goes}
+
+
+@pytest.mark.parametrize("record", ["whole", "of 0.21.0", "gone"])
+@pytest.mark.parametrize("how", LEAVES)
+def test_an_account_that_leaves_its_config_folder_has_what_it_lost_closed_there(world, how, record):
+    """A session can still be started on the folder, which holds its saved
+    conversations too."""
+    _garden_taken_from_acme(world, LEAVES[how])
+    garden, saved = denyrules.path_rules(world.home / "Code/Garden"), denyrules.path_rules(world.acme, "projects/**")
+    assert not set(garden) & _denied_in(world.acme)
+    for path in (denyrules.record_path(world.vault, account) for account in ("acme", "zed")):
+        if record == "of 0.21.0":
+            path.write_text(json.dumps({key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items()
+                                        if key != "config_dirs"}), encoding="utf-8")
+        elif record == "gone":
+            path.unlink()
+    assert _both(access_plan.plan_approve(world.vault)).failed == ()
+    for _ in range(2):
+        assert set(garden) <= _denied_in(world.acme) and set(saved) <= _deny_of(world, "zed")
+        assert not set(saved) & _denied_in(world.acme)
+        files = {path: of for path, of in _state(world).items() if of[1] is not None}
+        assert denyrules.refresh(world.vault) == []
+        assert {path: of for path, of in _state(world).items() if of[1] is not None} == files
+
+
+@pytest.mark.parametrize("how", LEAVES)
+def test_a_lock_approved_on_another_machine_closes_the_folder_an_account_left(world, how):
+    _garden_taken_from_acme(world, LEAVES[how])
+    access.write_lock(world.vault, load_manifest(world.vault).access, now=NOW)
+    denyrules.refresh(world.vault)
+    assert set(denyrules.path_rules(world.home / "Code/Garden")) <= _denied_in(world.acme)
+    assert set(denyrules.path_rules(world.acme, "projects/**")) <= _deny_of(world, "zed")
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["with a record", "no record"])
+@pytest.mark.parametrize("how", LEAVES)
+def test_a_folder_that_was_left_and_cant_be_closed_is_named(world, capsys, how, known):
+    _garden_taken_from_acme(world, LEAVES[how])
+    settings = world.acme / "settings.json"
+    kept = settings.read_bytes()
+    settings.write_bytes(b"{ not json")
+    if not known:
+        denyrules.record_path(world.vault, "acme").unlink()
+    for _ in range(2):
+        assert access_cli.run(["approve", "--yes", "--vault", str(world.vault)]) == 1
+        said = capsys.readouterr().out
+        assert "  Deny rules: acme not updated: in its earlier config folder, can't read " in said and str(settings) in said
+    settings.write_bytes(kept)
+    denyrules.refresh(world.vault)
+    assert set(denyrules.path_rules(world.home / "Code/Garden")) <= _denied_in(world.acme)
+
+
+def test_a_folder_that_another_account_has_now_follows_that_account(world):
+    """acme moves on, zed moves in and is granted what acme lost."""
+    _garden_taken_from_acme(world, LEAVES["moved"])
+    world.swap('config_dir = "~/.claude-zed/.claude"', f'config_dir = "~/{OLD}"')
+    grants = 'grants = [{ zone = "professional/zed", allow = ["read", "write", "log"] }]'
+    world.swap(grants, grants.replace("[{", '[{ zone = "shared/garden", allow = ["read", "write"] }, {'))
+    assert _both(access_plan.plan_approve(world.vault)).failed == ()
+    garden, saved = (set(denyrules.path_rules(world.home / "Code/Garden")), set(denyrules.path_rules(world.acme, "projects/**")))
+    assert not (garden | saved) & _denied_in(world.acme) and garden | saved <= _denied_in(world.home / NEW)
+    assert not garden & _deny_of(world, "zed"), "the folder zed left is still zed's"
+
+
+@pytest.mark.parametrize("how", LEAVES)
+def test_a_folder_that_was_left_and_is_gone_is_not_made_again(world, how):
+    _garden_taken_from_acme(world, LEAVES[how])
+    shutil.rmtree(world.acme.parent)
+    assert _both(access_plan.plan_approve(world.vault)).failed == () and not world.acme.parent.exists()
+    assert not set(denyrules.path_rules(world.acme, "projects/**")) & _deny_of(world, "zed")
+
+
+def test_the_persons_own_earlier_config_folder_stays_closed_to_the_accounts(world):
+    (world.home / ".claude/projects").mkdir(parents=True)
+    world.swap('github = ["someone"]', 'github = ["someone"]\nconfig_dir = "~/.claude-mine"')
+    assert _both(access_plan.plan_approve(world.vault)).failed == ()
+    denyrules.refresh(world.vault)
+    for folder in (".claude", ".claude-mine"):
+        assert set(denyrules.path_rules(world.home / folder, "projects/**")) <= _deny_of(world, "zed") & _deny_of(world, "acme")
+
+
+def test_a_config_folder_written_another_way_is_no_other_folder(world):
+    """What a grant opens there is still known as Erudition's rule."""
+    _acme_moves(world, "Code/../.claude-acme/.claude")
+    assert _both(access_plan.plan_approve(world.vault)).failed == ()
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+    assert garden <= _denied_in(world.acme)
+    assert _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"])).failed == ()
+    assert not garden & _denied_in(world.acme)
 
 
 @needs_modes

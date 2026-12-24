@@ -51,11 +51,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 
@@ -416,11 +417,13 @@ def path_rules(path: Path | str, inside: str = "**") -> list[str]:
 
 @dataclass(frozen=True)
 class Seen:
-    """Folders named by a variable, which the next process may not have: kept
-    in the account's record once seen, and not dropped."""
+    """Folders that this process or this table may no longer name: kept in the
+    account's record once seen, and not dropped. `t3_homes` and `memory_dirs`
+    are named by a variable, `config_dirs` are the other accounts'."""
 
     t3_homes: tuple[str, ...] = ()
     memory_dirs: tuple[str, ...] = ()
+    config_dirs: tuple[str, ...] = ()
 
     @classmethod
     def from_record(cls, record: Mapping[str, object]) -> Seen:
@@ -428,13 +431,18 @@ class Seen:
             value = record.get(key)
             return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
 
-        return cls(texts("t3_homes"), texts("memory_dirs"))
+        return cls(texts("t3_homes"), texts("memory_dirs"), texts("config_dirs"))
 
     def with_this_process(self, vault: Path) -> Seen:
         home = Path(os.environ.get("T3CODE_HOME") or "~/.t3").expanduser()
         homes = [str(home)] if home.is_absolute() and not access.same_folder(home, _default_t3_home()) else []
         memory = _personal_memory_dir(vault)
-        return Seen(_merged(self.t3_homes, homes), _merged(self.memory_dirs, [str(memory)] if memory else []))
+        return Seen(_merged(self.t3_homes, homes), _merged(self.memory_dirs, [str(memory)] if memory else []), self.config_dirs)
+
+    def with_others(self, account_id: str, host: str | None, *tables: AccessTable | None) -> Seen:
+        folders = [access.account_config_dir(table, other, host) for table in tables if table
+                   for other in sorted(table.accounts) if other != account_id]
+        return replace(self, config_dirs=_merged(self.config_dirs, [str(folder) for folder in folders if folder]))
 
 
 def _merged(known: Iterable[str], new: Iterable[str]) -> tuple[str, ...]:
@@ -458,12 +466,16 @@ def _personal_memory_dir(vault: Path) -> Path | None:
         return None
 
 
-def _conversation_rules(table: AccessTable, account_id: str, host: str | None) -> list[str]:
+def _conversation_rules(table: AccessTable, account_id: str, host: str | None, seen: Seen) -> list[str]:
+    """In every other account's config folder, and in those `seen` that one of
+    them had before, as long as they exist."""
     own = access.account_config_dir(table, account_id, host)
+    others = [folder for other in sorted(table.accounts)
+              if other != account_id and (folder := access.account_config_dir(table, other, host)) is not None]
+    others += [folder for folder in map(Path, seen.config_dirs) if folder not in others and _kind(folder) != _NOWHERE]
     rules: list[str] = []
-    for other in sorted(table.accounts):
-        folder = access.account_config_dir(table, other, host)
-        if other == account_id or folder is None or (own is not None and access.same_folder(own, folder)):
+    for folder in others:
+        if own is not None and access.same_folder(own, folder):
             continue
         real = _real(folder)
         for place in (folder,) if own is not None and access.inside(real, own) else (folder, real):
@@ -630,10 +642,11 @@ def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | 
     """The rules on what lies outside the vault and `projects_root`: repos
     that links lead to, other accounts' conversations, T3 Code's records and
     worktrees, the personal account's copy of the vault's memories. The last
-    three are written whether or not the folders exist yet."""
+    three are written whether or not the folders exist yet, but for a config
+    folder that nobody has any more."""
     homes = (_default_t3_home(), *map(Path, seen.t3_homes))
     judge = _Worktrees(table, account_id, vault, host, repos, live, homes)
-    rules = judge.linked() + _conversation_rules(table, account_id, host)
+    rules = judge.linked() + _conversation_rules(table, account_id, host, seen)
     for home in homes:
         for entry in T3_RECORDS:
             rules += path_rules(home, entry)
@@ -702,9 +715,8 @@ def _strings(record: dict, key: str) -> set[str]:
 
 
 def _by_settings(record: dict) -> dict[str, dict]:
-    """What the record knows of each settings file the account ever had. When
-    its config folder changes, and maybe back, the rules in the one before
-    are Erudition's still."""
+    """What the record knows of each settings file the account ever had: the
+    rules in it that are Erudition's."""
     before = record.get("elsewhere")
     known = {path: of for path, of in before.items() if isinstance(of, dict)} if isinstance(before, dict) else {}
     if isinstance(settings := record.get("settings"), str):
@@ -719,6 +731,60 @@ def _owned(record: dict, deny: list[str]) -> set[str]:
     what is there of them is the person's own."""
     owned, adding = _strings(record, "owned"), _strings(record, "adding")
     return owned if adding <= set(deny) else owned - adding
+
+
+def _spelled(known: dict[str, dict], settings: Path) -> dict[str, dict]:
+    """`known` with one entry for `settings`, however the manifest spelled its
+    folder before."""
+    same = {path: of for path, of in known.items() if access.same_folder(Path(path).parent, settings.parent)}
+    if not set(same) - {str(settings)}:
+        return known
+    one: dict[str, object] = {"owned": sorted({r for of in same.values() for r in _strings(of, "owned")})}
+    if any("adding" in of for of in same.values()):
+        one["adding"] = sorted({r for of in same.values() for r in _strings(of, "adding")})
+    return {str(settings): one} | {path: of for path, of in known.items() if path not in same}
+
+
+def _earlier(table: AccessTable, account_id: str, host: str | None, record: dict, was: AccessTable | None) -> list[Path]:
+    """The settings files in the config folders that the account had before,
+    by its record and by the table `was` approved, where those still exist: a
+    session can be started on one all the same. A folder that is an account's
+    now has that account's rules."""
+    now = [folder for other in table.accounts if (folder := access.account_config_dir(table, other, host)) is not None]
+    before = access.account_config_dir(was, account_id, host) if was else None
+    known = [*map(Path, _by_settings(record)), *([before / "settings.json"] if before else [])]
+    return [settings for settings in dict.fromkeys(known) if _kind(settings.parent) in (stat.S_IFDIR, None)
+            and not any(access.same_folder(settings.parent, folder) for folder in now)]
+
+
+class _Settings:
+    """One settings file of an account: what is in it, and which of its deny
+    rules are Erudition's as far as `known`, the record's entry, tells."""
+
+    def __init__(self, path: Path, known: dict) -> None:
+        self.path, self.data = path, _read_json(path)
+        perms = self.data.get("permissions")
+        self.perms = dict(perms) if isinstance(perms, dict) else {}
+        self.deny = [r for r in self.perms["deny"] if isinstance(r, str)] if isinstance(self.perms.get("deny"), list) else []
+        self.owned, self.cut_off = _owned(known, self.deny), "adding" in known
+        self.drop: list[str] = []
+        self.add: list[str] = []
+
+    def turn(self, want: list[str], stale: set[str]) -> None:
+        self.drop = [r for r in self.deny if r in stale and r in self.owned]
+        self.add = [r for r in want if r not in self.deny]
+
+    def begun(self) -> dict:
+        """The record's entry until the file is written, and the one after."""
+        return {"owned": sorted(self.owned | set(self.add)), "adding": self.add}
+
+    def done(self) -> dict:
+        return {"owned": sorted((self.owned - set(self.drop)) | set(self.add))}
+
+    def write(self, vault: Path) -> None:
+        deny = [r for r in self.deny if r not in self.drop] + self.add
+        text = json.dumps({**self.data, "permissions": {**self.perms, "deny": deny}}, indent=2, ensure_ascii=False) + "\n"
+        dailynote.write_atomic(vault, self.path, text, newline="\n")
 
 
 class _Found(NamedTuple):
@@ -740,61 +806,90 @@ class _Found(NamedTuple):
             return cls(repos, _Live(*exc.known), exc)
 
 
-def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path, lock_sha: str,
-                       host: str | None, found: _Found | None = None) -> list[Change]:
-    """Bring one account's `settings` in line with `table`; returns what
-    changed. Raises DenyRulesError for a file it can't read. When those are
-    the live hints or the lock, the rules it is sure of are added first and
-    none dropped. Nor is one dropped while the lock doesn't hold `table`: not
-    yet, or another was approved since."""
+def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str,
+                       host: str | None, found: _Found | None = None, was: AccessTable | None = None) -> list[Change]:
+    """Bring one account's `settings` in line with `table`, approved as
+    `lock_sha`, and with them those in the config folders it had `_earlier`
+    (None: there is no folder but those); returns what changed. Raises
+    DenyRulesError for a file it can't read, once the others are written. When
+    those are the live hints or the lock, the rules it is sure of are added
+    first and none dropped. Nor is one dropped while the lock doesn't hold
+    `table`: not yet, or another was approved since."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     repos, live, unread = found or _Found.on(host, vault, table)
+    changes: list[Change] = []
+    failed: list[DenyRulesError | OSError] = []
     with logline.vault_lock(vault):
         record = _read_json(record_file)
-        seen = Seen.from_record(record).with_this_process(vault)
+        seen = Seen.from_record(record).with_this_process(vault).with_others(account_id, host, was, table)
         stamp = None if unread else fingerprint(
             lock_sha, repos, live, vault, outside_rules(table, account_id, vault, host, repos, seen, live))
-        current = _read_json(settings)
-        perms = current.get("permissions")
-        perms = dict(perms) if isinstance(perms, dict) else {}
-        deny = [r for r in perms["deny"] if isinstance(r, str)] if isinstance(perms.get("deny"), list) else []
-        elsewhere, same_target = _by_settings(record), record.get("settings") == str(settings)
-        here = elsewhere.pop(str(settings), {})
-        owned = _owned(here, deny)
-        if (stamp and same_target and record.get("fingerprint") == stamp and "wanted" in record
-                and _strings(record, "wanted") <= set(deny)):
+        known = _spelled(_by_settings(record), settings) if settings else _by_settings(record)
+        earlier = [path for path in _earlier(table, account_id, host, record, was)
+                   if settings is None or not access.same_folder(path.parent, settings.parent)]
+        files: list[_Settings] = []
+        first_seen = [path for path in earlier if str(path) not in known]
+        known |= {str(path): {"owned": []} for path in first_seen}
+        for path in [*([settings] if settings else []), *earlier]:
+            try:
+                files.append(_Settings(path, known.get(str(path), {})))
+            except DenyRulesError as exc:
+                failed.append(_in_earlier(path, settings, exc))
+        main = str(settings or record.get("settings") or earlier[0])
+        if (stamp and not failed and record.get("settings") == main and record.get("fingerprint") == stamp and "wanted" in record
+                and all(_strings(record, "wanted") <= set(file.deny) for file in files)):
             return []
         if not unread:
             folderless, live = live.noteless, _with_noteless(table, vault, repos, live)
             stamp = stamp if live.noteless == folderless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
-        stale = set() if unread else owned - set(want)
+        stale = set() if unread else {r for file in files for r in file.owned} - set(want)
         approved = approved_now(vault)
-        if approved is None or access.canonical(approved) != access.canonical(table):
+        if approved is None or hashlib.sha256(access.canonical(approved)).hexdigest() != lock_sha:
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
             stale, stamp = set(), None
-        drop = [r for r in deny if r in stale]
-        add = [r for r in want if r not in deny]
-        changes = [Change(account_id, settings, r, False) for r in drop]
-        changes += [Change(account_id, settings, r, True) for r in add]
-        after: dict[str, object] = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned - stale) | set(add)),
-                 "wanted": want, "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}
-        if elsewhere:
-            after["elsewhere"] = elsewhere
-        cut_off = "adding" in here
-        if add or cut_off:
-            _write_record(vault, record_file, {**after, "fingerprint": None, "owned": sorted(owned | set(add)), "adding": add})
-        if changes:
-            perms["deny"] = [r for r in deny if r not in drop] + add
-            text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
-            dailynote.write_atomic(vault, settings, text, newline="\n")
-        if changes or cut_off or stamp:
-            _write_record(vault, record_file, after)
-    if unread:
-        raise unread
+        for file in files:
+            file.turn(want, stale)
+
+        def write_record(stamp: str | None, entries: dict[str, dict]) -> None:
+            here, elsewhere = entries.get(main, {"owned": []}), {path: of for path, of in entries.items() if path != main}
+            _write_record(vault, record_file, {
+                "settings": main, "fingerprint": stamp, "owned": here["owned"], "wanted": want, "t3_homes": seen.t3_homes,
+                "memory_dirs": seen.memory_dirs, "config_dirs": seen.config_dirs, **({"elsewhere": elsewhere} if elsewhere else {}),
+                **({"adding": here["adding"]} if "adding" in here else {})})
+
+        begun = known | {str(file.path): file.begun() for file in files}
+        cut_off = any(file.cut_off for file in files)
+        if cut_off or any(file.add for file in files):
+            write_record(None, begun)
+        done = known | {str(file.path): file.done() for file in files}
+        for file in files:
+            if file.drop or file.add:
+                try:
+                    file.write(vault)
+                except OSError as exc:
+                    failed.append(_in_earlier(file.path, settings, exc))
+                    done[str(file.path)] = begun[str(file.path)]
+                    continue
+                changes += [Change(account_id, file.path, r, False) for r in file.drop]
+                changes += [Change(account_id, file.path, r, True) for r in file.add]
+        stamp = None if failed else stamp
+        if changes or cut_off or stamp or first_seen:
+            write_record(stamp, done)
+    errors = [*([unread] if unread else []), *failed]
+    if len(errors) > 1:
+        raise DenyRulesError("; ".join(map(str, errors))) from errors[0]
+    if errors:
+        raise errors[0]
     return changes
+
+
+def _in_earlier(path: Path, settings: Path | None, exc: DenyRulesError | OSError) -> DenyRulesError | OSError:
+    """`exc`, met at `path`, which tells when that isn't the account's own
+    `settings` now."""
+    return exc if path == settings else DenyRulesError(f"in its earlier config folder, {exc}")
 
 
 def _write_record(vault: Path, path: Path, record: dict) -> None:
@@ -813,23 +908,28 @@ def config_folder(table: AccessTable, account_id: str, host: str | None) -> Path
         raise DenyRulesError(f"can't read its config folder: {exc}") from exc
 
 
-def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None = None) -> Rewritten:
+def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None = None,
+               was: AccessTable | None = None) -> Rewritten:
     """Bring every local non-personal config folder's deny rules in line with
     `table` (approved as `lock_sha`). One that doesn't exist on this host has
-    none: bootstrap creates it. An account whose folder or files can't be read
-    or written is skipped and named, so the others still get their rules.
-    `repos` is the `survey` when the caller has it."""
-    return _each_account(vault, table, lock_sha, host, repos)
+    none: bootstrap creates it. One that an account had before, by its record
+    or by `was`, the table approved before, is kept in line as long as it
+    exists, also when the account is gone from `table`: with no grant then. An
+    account whose folder or files can't be read or written is skipped and
+    named, so the others still get their rules. `repos` is the `survey` when
+    the caller has it."""
+    return _each_account(vault, table, lock_sha, host, repos, was)
 
 
-def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey | None) -> list[Change]:
+def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey | None,
+               was: AccessTable | None = None) -> list[Change]:
     """What `table` denies and the lock doesn't yet, written by the approval
     that is about to write the lock and holds the vault's lock: so no account
     is open meanwhile on what was taken from it. Nothing is dropped, and what
     couldn't be written `regenerate` tries again; it is named here as well,
     since the approval may end right after the lock. Should the lock never
     come, the next hook takes these rules back."""
-    return _named_on_stderr(_each_account(vault, table, lock_sha(table), host, repos))
+    return _named_on_stderr(_each_account(vault, table, lock_sha(table), host, repos, was))
 
 
 def _named_on_stderr(done: Rewritten) -> list[Change]:
@@ -838,36 +938,48 @@ def _named_on_stderr(done: Rewritten) -> list[Change]:
     return done.changes
 
 
-def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None) -> Rewritten:
+def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None,
+                  was: AccessTable | None) -> Rewritten:
     done = Rewritten([], {})
     found: _Found | None = None
-    for account_id in sorted(set(table.accounts) - {PERSONAL}):
+    for account_id in sorted({*table.accounts, *(was.accounts if was else ()), *_recorded(vault)} - {PERSONAL}):
+        judged = table if account_id in table.accounts else replace(
+            table, accounts={**table.accounts, account_id: access.AccountSpec(account_id)})
         try:
-            if folder := config_folder(table, account_id, host):
+            folder = config_folder(judged, account_id, host)
+            if folder or _earlier(judged, account_id, host, _read_json(record_path(vault, account_id)), was):
                 found = found or _Found.on(host, vault, table, repos)
-                done.changes.extend(
-                    regenerate_account(vault, table, account_id, folder / "settings.json", lock_sha, host, found))
+                done.changes.extend(regenerate_account(
+                    vault, judged, account_id, folder / "settings.json" if folder else None, lock_sha, host, found, was))
         except (OSError, ValueError, RuntimeError) as exc:
             done.skipped[account_id] = str(exc)
     return done
+
+
+def _recorded(vault: Path) -> list[str]:
+    """The accounts that ever had their rules written on this machine."""
+    with contextlib.suppress(OSError):
+        names = [re.fullmatch(r"deny-([a-z0-9-]+)\.json", name) for name in os.listdir(vault / dailynote.WORKDIR)]
+        return [match[1] for match in names if match]
+    return []
 
 
 def lock_sha(table: AccessTable) -> str:
     return hashlib.sha256(access.canonical(table)).hexdigest()
 
 
-def follow_the_lock(vault: Path, table: AccessTable, host: str | None,
-                    repos: Survey | None = None) -> tuple[Rewritten, AccessTable | None]:
+def follow_the_lock(vault: Path, table: AccessTable, host: str | None, repos: Survey | None = None,
+                    was: AccessTable | None = None) -> tuple[Rewritten, AccessTable | None]:
     """`regenerate` for `table`, the approved one, and the table that is
     approved now. When another approval lands meanwhile, its rules may be
     overwritten here with older ones: they are written again, until the last
     approved table's stand. None when the lock can't be read: whether one
     landed isn't known then."""
     sha = lock_sha(table)
-    changes, skipped = regenerate(vault, table, sha, host, repos)
+    changes, skipped = regenerate(vault, table, sha, host, repos, was)
     while (approved := approved_now(vault)) is not None and (newer := lock_sha(approved)) != sha:
         sha = newer
-        more, skipped = regenerate(vault, approved, sha, host)
+        more, skipped = regenerate(vault, approved, sha, host, None, table)
         changes += more
     return Rewritten(changes, skipped), approved
 
