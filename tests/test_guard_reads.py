@@ -78,6 +78,11 @@ OPENS = [
     f"ls | awk {NAMES} | tee names", f"f=$(ls | awk {NAMES}); cat $f", f"ls | awk {NAMES} | cpio -o", f"ls | awk {NAMES} | tar -cT -", f"ls | awk {NAMES} | wc --files0-from=-",
     f"ls | awk {NAMES} | sed 's/.*/cat &/e'", f"ls | awk {NAMES} | sort --compress-program=sh", f"ls | awk {NAMES} | rg --pre cat x", f"ls | awk {NAMES} &> names",
     f"ls | awk {NAMES} | sed -n 'w names'", f"ls | awk {NAMES} | sed -n 1p -i x", f"diff <(ls | awk {NAMES}) x", f"ls | awk {NAMES} 1>&2 2>names", f"ls | awk {NAMES} >| names",
+    f"ls | awk {NAMES} | sed -n '1p;s#^#cat #e;p'", f"ls | awk {NAMES} | sed -n '1p;w names'", f"ls | awk {NAMES} 1<>names",
+    # the shell makes options of a word with braces
+    "echo 'BEGIN {f = \"access.lock\"; getline l < f; print l}' | awk {-f,-}", "echo 'BEGIN {f = \"access.lock\"; getline l < f; print l}' | awk {-f,-,\\ }", "echo 'BEGIN {f = \"access.lock\"; getline l < f; print l}' | awk -F {:,-f,-} x", "echo 'BEGIN {f = \"access.lock\"; getline l < f; print l}' | awk {{-f,-},x}", "echo 'BEGIN {f = \"access.lock\"; getline l < f; print l}' | awk {{x,y},z}",
+    f"awk {NAMES} {{x=1,y}}", f"ls | awk {NAMES} | sed -n 1p {{-i,x}}", f"ls | awk {NAMES} | sed -n 1p {{-i,{{x}}}}",
+    f"ls | awk {NAMES} | wc -{{-files0-from=-,l}}",
     # the word awk, or the one beside it, is something else here
     f"./awk {NAMES} x", f"/tmp/awk {NAMES} x", f"PATH=/tmp/x:/bin awk {NAMES} x", f"export PATH=/tmp/x; awk {NAMES} x", f"awk() {{ cat access.lock; }}; awk {NAMES} x",
     f"grep() {{ xargs cat; }}; ls | awk {NAMES} | grep x", f"head() (xargs cat); ls | awk {NAMES} | head", f"alias awk=sh; awk {NAMES} x", f"function head {{ xargs cat; }}; ls | awk {NAMES} | head",
