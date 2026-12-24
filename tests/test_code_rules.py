@@ -1,4 +1,4 @@
-"""Code rules over erudition/*.py, from Erudition's own bug history (v4/05).
+"""Code rules over erudition/ and its packages, from Erudition's own bug history (v4/05).
 
 Each rule turns a bug class that shipped once into a failing test:
 R1 a subprocess without a timeout hung a hook; R2 an unchecked return code
@@ -15,7 +15,9 @@ that lies in the current folder, which is the repo a session was opened in (v21/
 Python started with `-m` looks for the module there too, on every system, unless
 it is told `-P` or `-I`. R8 has every start name its stdin: below the MCP server
 the inherited one is the client's next request, and what reads it ends the
-session or waits for ever (v21/29).
+session or waits for ever (v21/29). R9 keeps the version the vault wants to
+one reader: five modules read the manifest's `erudition_version`, and one that
+still did would go by the floor alone (v21/08).
 
 A failure names the rule, file:line and the fix.
 """
@@ -31,13 +33,15 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
 
 SUBPROCESS_CALLS = {"run", "check_output", "Popen"}
-POPEN_ALLOWED = {"launch.py", "summarise.py", "installed.py"}
-DETACHED_POPEN = {"launch.py"}
+POPEN_ALLOWED = {"launch.py", "summarise.py", "installed.py", "launcher/windows.py"}
+UNBOUNDED_POPEN = {"launch.py", "launcher/windows.py"}
+"""`launch.py` never waits for what it starts. The launcher stands in for the
+version it starts, which can be an MCP server, and waits as long as that runs."""
 GIT_MODULE = "git_utils.py"
 
 
 def _modules(package: Path = PACKAGE) -> list[tuple[str, ast.Module]]:
-    return [(p.name, ast.parse(p.read_text(encoding="utf-8"), filename=str(p))) for p in sorted(package.glob("*.py"))]
+    return [(name, ast.parse(source, filename=name)) for name, source in _sources(package)]
 
 
 def _subprocess_name(call: ast.Call) -> str | None:
@@ -112,7 +116,7 @@ def r1_timeout(modules) -> list[str]:
                             f"R1 {name}:{node.lineno}: subprocess.Popen outside "
                             f"{', '.join(sorted(POPEN_ALLOWED))}; use subprocess.run with timeout="
                         )
-                    elif name not in DETACHED_POPEN and not _bounds_popen(scope):
+                    elif name not in UNBOUNDED_POPEN and not _bounds_popen(scope):
                         problems.append(
                             f"R1 {name}:{node.lineno}: subprocess.Popen waited on without a timeout, or never; "
                             "give every .wait() and .communicate() in the same function a timeout="
@@ -301,8 +305,25 @@ def r8_stdin(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+PIN_HOMES = {"manifest.py", "vault.py"}
+
+
+def r9_one_pin(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for node in ast.walk(tree) if name not in PIN_HOMES else ():
+            match node:
+                case ast.Attribute(attr="erudition_version") | ast.Constant(value="erudition_version"):
+                    problems.append(
+                        f"R9 {name}:{node.lineno}: the manifest's erudition_version is the floor, and "
+                        "System/pins.toml may name more; ask vault.Vault(…).pin"
+                    )
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
-    return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(package.glob("*.py"))]
+    """Every module with its path in the package, such as `launcher/windows.py`."""
+    return [(p.relative_to(package).as_posix(), p.read_text(encoding="utf-8")) for p in sorted(package.rglob("*.py"))]
 
 
 def _report(problems: list[str]) -> str:
@@ -347,6 +368,15 @@ def test_r7_programs_are_started_by_their_full_path():
 def test_r8_every_start_names_its_stdin():
     problems = r8_stdin(_modules())
     assert not problems, _report(problems)
+
+
+def test_r9_the_wanted_version_is_read_in_one_place():
+    problems = r9_one_pin(_modules())
+    assert not problems, _report(problems)
+
+
+def test_the_rules_read_the_packages_in_it_too():
+    assert {"launcher/__init__.py", "launcher/windows.py", "versions.py"} <= {name for name, _ in _sources()}
 
 
 # The rules themselves, against code that breaks them.
@@ -480,3 +510,15 @@ def test_r8_flags_a_start_that_inherits_its_stdin():
     for key, flagged in (("stdin", False), ("cwd", True)):
         source = f"import subprocess\ndef f():\n    options = {{'{key}': 1}}\n    subprocess.Popen([one], **options)\n"
         assert bool(r8_stdin(_parsed(source))) == flagged, key
+
+
+def test_r9_flags_the_manifests_version_however_it_is_read():
+    for source in (
+        "x = manifest.erudition_version\n",
+        "x = Vault(vault).manifest.erudition_version\n",
+        'x = getattr(manifest, "erudition_version")\n',
+        'x = tomllib.loads(text)["erudition_version"]\n',
+    ):
+        assert len(r9_one_pin(_parsed(source))) == 1, source
+        assert r9_one_pin(_parsed(source, "vault.py")) == []
+    assert r9_one_pin(_parsed("x = Vault(vault).pin.version\n")) == []

@@ -70,7 +70,7 @@ def _write_manifest(vault, body):
     (vault / "System" / "machines.toml").write_text(body, encoding="utf-8")
 
 
-def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
+def test_session_start_warns_when_the_installed_version_is_below_the_pin(
     vault, capsys, monkeypatch
 ):
     monkeypatch.setattr("erudition.__version__", "0.2.0")
@@ -82,11 +82,11 @@ def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
     assert _context(payload).startswith("Checkpoint.\n")
     assert (
         "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
-        "run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp==0.3.0)\n"
+        "run erudition upgrade\n"
     ) in _context(payload) + "\n"
 
 
-def test_session_start_pin_warning_on_windows_says_close_sessions_and_force(vault, capsys, monkeypatch):
+def test_session_start_pin_warning_on_windows_says_close_sessions(vault, capsys, monkeypatch):
     monkeypatch.setattr("erudition.__version__", "0.2.0")
     monkeypatch.setattr("sys.platform", "win32")
     _write_manifest(vault, 'erudition_version = "0.3.0"\n')
@@ -95,12 +95,13 @@ def test_session_start_pin_warning_on_windows_says_close_sessions_and_force(vaul
 
     assert (
         "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
-        "close all Claude sessions, then run uv tool install --force erudition-mcp==0.3.0"
+        "close all Claude sessions, then run erudition upgrade in a plain terminal"
     ) in _context(payload)
 
 
-def test_session_start_says_nothing_when_the_version_matches_the_pin(vault, capsys, monkeypatch):
-    monkeypatch.setattr("erudition.__version__", "0.3.0")
+@pytest.mark.parametrize("installed", ["0.3.0", "0.4.0"])
+def test_session_start_says_nothing_of_a_version_at_or_above_the_pin(vault, capsys, monkeypatch, installed):
+    monkeypatch.setattr("erudition.__version__", installed)
     _write_manifest(vault, 'erudition_version = "0.3.0"\n')
 
     _, payload, _ = _run(capsys, "session-start")

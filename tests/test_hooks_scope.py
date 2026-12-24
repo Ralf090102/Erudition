@@ -478,14 +478,14 @@ def test_held_commit_is_a_fixed_string(env, synced, capsys):
 
 def test_version_and_host_status(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
-    manifest.write_text('erudition_version = "0.0.1"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    manifest.write_text('erudition_version = "99.0.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     env["mp"].setenv("ERUDITION_HOST", "stranger")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     lines = _context(out).splitlines()
     import erudition
 
     assert lines[0] == "Scope tundra · repo Tundra-Playground → [[Tundra]]"
-    assert f"Erudition {erudition.__version__} differs from the pinned 0.0.1." in lines
+    assert f"Erudition {erudition.__version__} differs from the pinned 99.0.0." in lines
     assert "Unknown host stranger in the manifest." in lines
 
 
@@ -847,6 +847,25 @@ def test_scoped_stop_never_commits_changed_access_files(env, synced, capsys, rel
         "stop: access files changed outside the personal account; not committed"
     )
     assert _head_files(synced).startswith("init")
+
+
+@pytest.mark.parametrize("scope", [(), ("--scope", "tundra")], ids=["personal", "account"])
+def test_a_stop_pushes_a_changed_pins_file(env, synced, capsys, scope):
+    """It is an ordinary note to the sync, where the manifest is the owner's:
+    changed beside the pin, an account's Stop holds both."""
+    vault = env["vault"]
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.0.0"\n')
+    _hook(capsys, "stop", *scope)
+    assert "System/pins.toml" in _head_files(synced)
+    if not scope:
+        return
+    pushed = _head_files(synced)
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.1.0"\n')
+    manifest = vault / "System/machines.toml"
+    manifest.write_text('erudition_version = "99.1.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    _, out, _ = _hook(capsys, "stop", *scope)
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert _head_files(synced) == pushed
 
 
 def test_personal_stop_commits_a_changed_lock(env, synced, capsys):

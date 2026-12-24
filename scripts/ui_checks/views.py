@@ -600,6 +600,25 @@ def check_health_names_errors_and_gives_every_command_copy(site: Callable[..., S
         assert row.get_by_role("button", name="Copy command").count() == 1, row.inner_text()
 
 
+def check_health_expects_the_pin_only_of_a_machine_below_it(site: Callable[..., Site]) -> None:
+    """v21/08: as doctor and the session start have it, by the numbers and not
+    as text. A build of one's own counts as below each version."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    versions = {"0.21.9": "0.21.9, expected 0.22.0", "0.22.0": "0.22.0", "0.100.0": "0.100.0",
+                "0.22.0.dev1": "0.22.0.dev1, expected 0.22.0 · older than this one (0.1.0)"}
+
+    def pinned(home: dict) -> None:
+        home["health"] |= {"pin": "0.22.0", "installed": "0.1.0"}
+        for machine, version in zip(home["health"]["machines"], versions, strict=True):
+            machine["erudition"] = version
+    answers(page, "/api/home", pinned)
+    go(page, "#/health")
+    cells = page.locator("#health .machine-table tr td:last-child")
+    page.locator("#health .machine-table").get_by_text("0.100.0").wait_for()
+    assert [squeeze(text) for text in inner_texts(cells)] == list(versions.values()), inner_texts(cells)
+
+
 LATER = "Memory/later.md"
 
 

@@ -33,19 +33,27 @@ def _trim(log: Path) -> None:
         log.write_text("".join(lines[-_KEEP_LINES:]), encoding="utf-8")
 
 
+def _this_install() -> list[str]:
+    """How the install that runs now is started. A version with a folder of
+    its own goes by its path there, by which an upgrade sees that it is in
+    use. `-P`, because a hook runs in a repo, whose own `erudition` folder
+    must not be the one that is imported."""
+    from erudition import versions
+
+    folder = Path(sys.prefix)
+    return versions.command(folder) if versions.home_of(folder) is not None else [sys.executable, "-P", "-m", "erudition"]
+
+
 def digest_command(*args: str) -> list[str]:
-    """`python -m erudition digest ...` with this interpreter: the same
-    install the hook runs from, whatever is on PATH. `-P`, because the hook
-    runs in a repo, whose own `erudition` folder must not be the one that is
-    imported."""
-    return [sys.executable, "-P", "-m", "erudition", "digest", *args]
+    """`erudition digest ...` of the same install the hook runs from,
+    whatever is on PATH."""
+    return [*_this_install(), "digest", *args]
 
 
 def launch_server(vault: Path) -> None:
-    """Start the page's server. It prints no link. `-P` as for the digest, and
-    the vault as its folder: a worktree the server sits in could not be removed
-    on Windows."""
-    argv = [sys.executable, "-P", "-m", "erudition", "ui", "--background"]
+    """Start the page's server. It prints no link. The vault is its folder: a
+    worktree the server sits in could not be removed on Windows."""
+    argv = [*_this_install(), "ui", "--background"]
     launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
 
 

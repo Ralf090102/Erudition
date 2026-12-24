@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, refusals, render, roadmap
+from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -167,6 +167,12 @@ class _Home:
         return self.declared.manifest
 
     @cached_property
+    def pin(self) -> str | None:
+        """The Erudition version the vault wants."""
+        self.sources.file(self.vault / pins.PATH)
+        return self.declared.pin.version
+
+    @cached_property
     def interface(self) -> Interface:
         interface = self.declared.interface
         if interface is None:
@@ -213,7 +219,8 @@ class _Home:
     def read_machines(self) -> list[health.MachineHealth]:
         """Empty for a vault with no manifest, which doctor doesn't check."""
         manifest = self.vault / self.manifest_path
-        read = {path: self.sources.stamp(path) for path in (manifest, self.vault / access.LOCK_PATH)}
+        read = {path: self.sources.stamp(path)
+                for path in (manifest, self.vault / pins.PATH, self.vault / access.LOCK_PATH)}
         if not self.has_manifest:
             return []
         accounts = self.lock.accounts if isinstance(self.lock, access.AccessTable) else ()
@@ -221,7 +228,7 @@ class _Home:
             read[path] = self.sources.file(path)
         read |= self.sources.stamps(manifest.parent / "health")
         found = self.sources.made("machines", read, lambda: health.read_all(
-            self.vault, self.manifest, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
+            self.declared, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
         return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
                 for machine in found]
 
@@ -418,7 +425,7 @@ class _Home:
             "problems": [*self._problems(here, "fail"), *self._problems(here, "warn")],
             "doctor_checked_at": own.checked_at if own else None,
             "lint": self._lint_counts(),
-            "pin": self.manifest.erudition_version,
+            "pin": self.pin,
             "installed": erudition.__version__,
         }
 
@@ -495,7 +502,7 @@ class _Home:
     def pin_if_other(self) -> str | None:
         """The Erudition version the vault expects, when it isn't this one."""
         try:
-            pin = self.manifest.erudition_version
+            pin = self.pin
         except Exception:  # noqa: BLE001
             return None
         return pin if pin and pin != erudition.__version__ else None

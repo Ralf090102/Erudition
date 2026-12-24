@@ -145,16 +145,21 @@ notes = ["Acme"]
 """
 
 
+@pytest.mark.parametrize("pinned_in", ["manifest", "file"])
 @pytest.mark.parametrize("scope", [(), ("--scope", "acme")], ids=["personal", "account"])
-def test_the_pin_and_the_host_are_judged_by_the_manifest_before_the_pull(machines, capsys, monkeypatch, scope):
-    """So a pin that a pull brings is said at the session after it."""
+def test_the_pin_is_judged_after_the_pull_and_the_host_before_it(machines, capsys, monkeypatch, scope, pinned_in):
+    """So a pin that a pull brings is said at once, and a changed list of
+    machines at the session after it."""
     a, b, _ = machines
     _write(a, "System/machines.toml", SYNC_ON + ACCOUNT)
     approve(a)
     _commit_all(a, "an account")
     git(a, "push", "-q")
     git(b, "pull", "-q")
-    _push_change_from(b, "System/machines.toml", 'erudition_version = "9.9.9"\n' + SYNC_ON + ACCOUNT + "\n[hosts.other-box]\n")
+    floor = 'erudition_version = "9.9.9"\n' if pinned_in == "manifest" else ""
+    if pinned_in == "file":
+        _write(b, "System/pins.toml", '[erudition]\nversion = "9.9.9"\n')
+    _push_change_from(b, "System/machines.toml", floor + SYNC_ON + ACCOUNT + "\n[hosts.other-box]\n")
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(a))
     if scope:
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(a.parent / "home/.claude-acme"))
@@ -164,7 +169,7 @@ def test_the_pin_and_the_host_are_judged_by_the_manifest_before_the_pull(machine
         assert hooks.run_hook_cli(["hook", "session-start", *scope], stdin_text="{}") == 0
         said.append(_context(json.loads(capsys.readouterr().out)).lower())
 
-    assert ["9.9.9" in text for text in said] == [False, True], said
+    assert ["9.9.9" in text for text in said] == [True, True], said
     assert [f"host {host_key()}" in text for text in said] == [False, True], said
 
 

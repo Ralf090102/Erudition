@@ -212,11 +212,11 @@ def test_no_version_pin_warns(healthy, capsys):
     assert code == 0
 
 
-WINDOWS_FIX = "close all Claude sessions, then run uv tool install --force erudition-mcp==9.9.9"
-POSIX_FIX = "run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp==9.9.9)"
+WINDOWS_FIX = "close all Claude sessions, then run erudition upgrade in a plain terminal"
+POSIX_FIX = "run erudition upgrade"
 
 
-def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys):
+def test_a_pin_above_the_installed_version_fails_with_the_upgrade_command(healthy, capsys):
     _set_manifest(healthy, f'erudition_version = "{erudition.__version__}"', 'erudition_version = "9.9.9"')
 
     code, out = _doctor(healthy, capsys)
@@ -227,15 +227,22 @@ def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys)
     assert line.startswith("❌") and line.endswith(f"→ {fix}")
 
 
-@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
-                                               ("win32", WINDOWS_FIX)])
-def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch, platform, fix):
-    from erudition.manifest import Manifest
+@pytest.mark.parametrize(("platform", "prefix", "fix"), [
+    ("linux", "uv/tools/erudition-mcp", POSIX_FIX), ("darwin", "uv/tools/erudition-mcp", POSIX_FIX),
+    ("win32", "uv/tools/erudition-mcp", WINDOWS_FIX), ("win32", "erudition/versions/0.22.0", POSIX_FIX)])
+def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, capsys, monkeypatch, platform, prefix, fix):
+    """A work account may have written the number: only `erudition upgrade`
+    asks who published it. Where each version has a folder of its own, no
+    session has to be closed for it."""
+    from erudition.pins import Pin
 
     monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / prefix))
+    for site in ("Lib/site-packages", "lib/python3.12/site-packages"):
+        (tmp_path / prefix / site / "erudition_mcp-0.22.0.dist-info").mkdir(parents=True, exist_ok=True)
     r = doctor.Report(tmp_path, False)
 
-    doctor.check_version(r, Manifest(erudition_version="9.9.9"))
+    doctor.check_version(r, Pin("9.9.9", "file"))
 
     assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
 

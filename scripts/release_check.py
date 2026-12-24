@@ -419,7 +419,9 @@ def wheel_command(args: argparse.Namespace) -> int:
             # erudition.server resolves its vault at import, so it gets an empty one.
             # The installed copy prints the page files it serves, then its version; each served kind the source
             # folder holds must be among them, so a wheel whose package data leaves a file out fails naming it.
-            code = ("import json, erudition, erudition.cli, erudition.server, erudition.ui as u; "
+            # It also makes both launchers, which reads each file that `erudition upgrade` puts on the PATH.
+            code = ("import json, erudition, erudition.cli, erudition.server, erudition.launcher as l, erudition.ui as u; "
+                    "from pathlib import Path; l.for_posix(Path('/')); l.for_windows(Path('/'), Path('/python.exe')); "
                     "print(json.dumps({'files': sorted(u.static_files()), 'kinds': sorted(u.STATIC_TYPES)})); "
                     "print(erudition.__version__)")
             # cwd: `-c` puts the working folder first on the path, so from the repo this would import the source tree.
