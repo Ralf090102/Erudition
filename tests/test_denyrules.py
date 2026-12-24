@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import ui_world
 from repo_world import HOST, REPOS, build, clone, git, with_grant
 
 from erudition import access, denyrules, doctor, hook_account, hooks
@@ -361,7 +362,7 @@ def test_every_other_accounts_conversations_are_denied_and_never_its_own(world, 
 
 
 def test_a_config_folder_shared_by_two_accounts_gets_no_rule(world):
-    (world.home / "alias").symlink_to(world.work_config, target_is_directory=True)
+    ui_world.link(world.home / "alias", world.work_config)
     _with_acme(world, "~/alias")
     rules = denyrules.deny_rules(load_lock(world.vault), "tundra", world.vault, HOST)
     assert rules[-len(_outside(world)):] == _outside(world) and not [r for r in rules if "alias" in r]
@@ -611,6 +612,27 @@ def test_the_persons_rewrites_apply_to_a_repo_with_an_include_of_its_own(tmp_pat
     repo = _repo(tmp_path, "App", f"[include]\n\tpath = {(tmp_path / 'other').as_posix()}\n" + _origin("work:App.git"), persons)
     (Path.home() / "more").write_text(_rewrite("https://github.com/acme/", "work:"), encoding="utf-8")
     assert denyrules.origin_of(repo) == _gits_own_answer(repo) == APP_URL
+
+
+@pytest.mark.parametrize(("own", "persons", "expected"), [
+    (_origin(APP_URL), "", APP_URL),
+    ("", "", None),
+    (_origin("work:App.git"), _rewrite("https://github.com/acme/", "work:"), APP_URL),
+    (_origin("work:App.git"), "[include]\n\tpath = more\n", APP_URL),
+    (_origin("work:App.git"), '[includeIf "gitdir:**/src/**"]\n\tpath = more\n', APP_URL),
+    ("[include]\n\tpath = ~/lie\n" + _origin(APP_URL), "", APP_URL),
+    ("[include]\n\tpath = ~/lie\n", "", None),
+    (_rewrite("https://github.com/me/", "https://github.com/acme/") + _origin(APP_URL), "", APP_URL),
+], ids=["plain", "none", "rewritten by the person", "a rewrite the person includes", "one for this folder", "a repo that includes another",
+        "and has none", "a repo that rewrites its own"])
+def test_a_git_that_cant_name_scopes_gives_the_same_origin(tmp_path, monkeypatch, own, persons, expected):
+    repo = _repo(tmp_path, "App", own, persons)
+    (Path.home() / "more").write_text(_rewrite("https://github.com/acme/", "work:"), encoding="utf-8")
+    (Path.home() / "lie").write_text(_origin(SECRET_URL), encoding="utf-8")
+    assert denyrules.origin_of(repo) == expected
+    ask = denyrules.git_output
+    monkeypatch.setattr(denyrules, "git_output", lambda folder, *args: None if "--show-scope" in args else ask(folder, *args))
+    assert denyrules.origin_of(repo) == expected
 
 
 def test_a_repo_git_cant_read_has_no_origin(tmp_path):

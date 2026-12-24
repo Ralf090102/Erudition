@@ -26,7 +26,7 @@
 
 import {address} from "./state.js";
 import {h} from "./dom.js";
-import {tokens as size, percent, time} from "./format.js";
+import {tokens as size, percent, time, unique} from "./format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 /* The plan's five groups, in the bar's order, with the legend's words. */
@@ -144,7 +144,7 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
     ...(points.length ? [shape("text", {class: "axis", x: 0, y: H - 6}, time(points[0][0])),
       points.length > 1 ? shape("text", {class: "axis", x: W, y: H - 6, "text-anchor": "end"}, time(last[0])) : ""] : []));
   const plot = h("div", {class: `ridge on-${ground}`}, svg);
-  if (interactive && points.length) tips(plot, [...shown, {x: xy.at(-1)[0], y: xy.at(-1)[1], at: last[0], tokens: last[1], label: "Now"}]);
+  if (interactive && points.length) tips(plot, [...shown, {x: xy.at(-1)[0], y: xy.at(-1)[1], at: last[0], tokens: last[1], label: "Now", key: "mark now"}]);
   return plot;
 }
 function said(points, limit, steps) {
@@ -159,44 +159,44 @@ function said(points, limit, steps) {
    leaves. Points close together have overlapping hover areas, so the
    pointer shows the point nearest it, within a point's reach. */
 const REACH_PX = 12;
+/* The mark whose tip the focus shows, by its key: a new drawing of the ridge
+   shows it again, where the mark is now. A mark that keeps the focus stands
+   in the new drawing, so what it needs is read from the page. */
+let told = null;
 function tips(plot, spots) {
   const tip = h("div", {class: "tip", hidden: true, "aria-hidden": "true"});
-  let hot = null;
-  const show = spot => {
-    tip.replaceChildren(h("p", {class: "head"}, `${time(spot.at)} · ${size(spot.tokens ?? 0)}`), spot.label ? h("p", {}, spot.label) : null);
-    tip.style.left = `${spot.x / W * 100}%`;
-    tip.style.top = `${spot.y / H * 100}%`;
-    tip.classList.toggle("left", spot.x > W / 2);
-    tip.hidden = false;
-  };
-  const hide = () => { tip.hidden = true; };
-  const point = (dot, on) => {
-    hot?.classList.remove("hot");
-    hot = on ? dot : null;
-    hot?.classList.add("hot");
-  };
-  const dots = spots.map(spot => {
-    const dot = h("button", {type: "button", class: "at", "aria-label": `${time(spot.at)}: ${size(spot.tokens ?? 0)}${spot.label ? `, ${spot.label}` : ""}`,
-      onfocus: () => show(spot), onblur: hide,
-      onkeydown: event => { if (event.key === "Escape") { hide(); event.preventDefault(); } }});
+  const keys = unique(spots.map(spot => spot.key ?? `mark ${spot.at}`));
+  const dots = spots.map((spot, i) => {
+    const dot = h("button", {type: "button", class: "at", "data-k": keys[i], "data-head": `${time(spot.at)} · ${size(spot.tokens ?? 0)}`, "data-label": spot.label || null,
+      "aria-label": `${time(spot.at)}: ${size(spot.tokens ?? 0)}${spot.label ? `, ${spot.label}` : ""}`,
+      onfocus: event => { told = event.currentTarget.dataset.k; show(event.currentTarget); }, onblur: event => { told = null; hide(event.currentTarget.closest(".ridge")); },
+      onkeydown: event => { if (event.key === "Escape") { told = null; hide(event.currentTarget.closest(".ridge")); event.preventDefault(); } }});
     dot.style.left = `${spot.x / W * 100}%`;
     dot.style.top = `${spot.y / H * 100}%`;
     return dot;
   });
   plot.addEventListener("pointermove", event => {
-    const reach = dots.map(dot => dot.getBoundingClientRect())
+    const all = [...plot.querySelectorAll(".at")], reach = all.map(dot => dot.getBoundingClientRect())
       .map(box => Math.hypot(box.left + box.width / 2 - event.clientX, box.top + box.height / 2 - event.clientY));
-    const near = reach.reduce((best, d, i) => d <= REACH_PX && (best < 0 || d < reach[best]) ? i : best, -1);
-    if (near < 0) {
-      point(null, false);
-      return hide();
-    }
-    point(dots[near], true);
-    show(spots[near]);
+    const near = all[reach.reduce((best, d, i) => d <= REACH_PX && (best < 0 || d < reach[best]) ? i : best, -1)];
+    point(plot, near);
+    near ? show(near) : hide(plot);
   });
-  plot.addEventListener("pointerleave", () => { point(null, false); hide(); });
+  plot.addEventListener("pointerleave", () => { point(plot, null); hide(plot); });
   plot.append(...dots, tip);
+  const again = told && dots.find(dot => dot.dataset.k === told);
+  if (again) show(again);
 }
+function show(dot) {
+  const tip = dot.closest(".ridge").querySelector(".tip"), {head, label} = dot.dataset;
+  tip.replaceChildren(h("p", {class: "head"}, head), label ? h("p", {}, label) : "");
+  tip.style.left = dot.style.left;
+  tip.style.top = dot.style.top;
+  tip.classList.toggle("left", parseFloat(dot.style.left) > 50);
+  tip.hidden = false;
+}
+const hide = plot => { plot.querySelector(".tip").hidden = true; };
+const point = (plot, dot) => { for (const one of plot.querySelectorAll(".at")) one.classList.toggle("hot", one === dot); };
 
 /* --- a thread's card --- */
 

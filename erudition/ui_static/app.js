@@ -15,6 +15,7 @@ import note, {headingAt} from "./note.js";
 import search, {listen, leave as leaveSearch} from "./search.js";
 import memories from "./memories.js";
 import * as look from "./look.js";
+import * as live from "./live.js";
 import * as rail from "./rail.js";
 import * as log from "./log.js";
 import * as health from "./health.js";
@@ -25,7 +26,8 @@ import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
    `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
-   `title(route)` and `band(route)` (rail.js says what a band holds). One
+   `title(route)` and `band(route)` (rail.js says what a band holds), and
+   `follows(route)`, the documents live.js loads again when they change. One
    without `view` yet says so. */
 const NAMES = {log: "Log", health: "Health", waiting: "Waiting on you", objectives: "Objectives", settings: "Settings", project: "Project"};
 function mounted(name, module) {
@@ -38,6 +40,7 @@ function mounted(name, module) {
       else el.append(h("p", {class: "muted"}, "Not built yet."));
       return [...el.childNodes];
     },
+    follows: module.follows && (() => module.follows(S.route)),
     ready: () => module.ready?.(S.route) ?? true,
     title: () => module.title?.(S.route) ?? NAMES[name],
     band: () => module.band?.(S.route) ?? {back: [["Home", address("home")]], name: NAMES[name]},
@@ -55,17 +58,38 @@ const left = new Map();
 
 /* --- drawing --- */
 
-const TEXT = "textarea, input:not([type=checkbox])", FIELD = `${TEXT}:not([type=radio])`, DAY_MS = 10_000, SAVED_MS = 1_000;
+/* The fields a person types text in. A radio button, a switch and a drop-down
+   that is closed can have the focus for hours and hold nothing back. */
+const TEXT = "textarea, input:is([type=text], [type=search], [type=number])", DAY_MS = 10_000, SAVED_MS = 1_000;
+/* A drop-down's list that is down, of which no event says when it closes. A
+   browser that can't tell says so of the drop-down with the focus. */
+const TELLS = CSS.supports("selector(select:open)"), DOWN = TELLS ? "select:open" : "select", CLOSED_MS = 200;
+const isDown = () => !!$("app").querySelector(DOWN)?.matches(":focus");
 const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
-let pressed = false, composing = false, waits = null;
 
-/* A button that is held down or a word an input method is composing would be
-   lost with its element, so a drawing waits for the end of both. */
+/* What a drawing would take out of a person's hands. A press (of the pointer
+   or the space bar) and a word an input method is composing are lost with
+   their element, so every drawing waits for their end. A selection and a
+   list that is down are lost too: only what the person does just now is drawn
+   over them, and the answer to a press over a selection older than the
+   press. News waits for typing as well. */
+const holding = new Set();
+let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null;
+const isActing = () => !!window.event?.isTrusted;
+const isReady = () => $("app").getAttribute("aria-busy") === "false";
+function isChoosing() {
+  const chosen = getSelection();
+  return !chosen.isCollapsed && ["app", "bar", "rail-body"].some(id => $(id).contains(chosen.anchorNode));
+}
+const isTaken = () => isReady() && (isChoosing() && chosenAt > pressedAt || TELLS && isDown());
+const isReading = () => isReady() && ($("app").contains(document.activeElement) && document.activeElement.matches(TEXT) || isDown() || isChoosing());
+
 function draw() {
   if (S.out || !S.entry) return;
-  if (pressed || composing) {
-    [waits, S.focus] = ["now", null];
-    return;
+  if (isDrawing) return wait("now");
+  if (holding.size || !isActing() && isTaken()) {
+    S.focus = null;
+    return wait("now");
   }
   waits = null;
   const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
@@ -73,7 +97,12 @@ function draw() {
   const caret = [at?.selectionStart, at?.selectionEnd];
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
-  $("app").replaceChildren(...[view.view()].flat(Infinity).filter(Boolean));
+  /* A field that goes says that it changed, and a button that it lost the
+     focus: what they ask for then is drawn after this. */
+  isDrawing = true;
+  const shown = JSON.stringify([S.route.name, S.route.arg]);
+  try { live.redraw($("app"), view.view(), shown !== drawn); } finally { isDrawing = false; }
+  drawn = shown;
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -84,11 +113,15 @@ function draw() {
   typedIn = typing;
   if (scrollY !== top) scrollTo(scrollX, top);
   if (view.ready()) settle();
+  drawWaiting();
 }
 /* The focus goes to what is asked for, else stays where it was, else goes to
-   the nearest control before it that is still there. */
+   the nearest control before it that leads somewhere: a press meant for the
+   one that is gone does nothing there. */
 function refocus(wanted, had, order, caret) {
-  const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => !now.get(key)?.matches(TEXT));
+  const at = document.activeElement;
+  if (!wanted && at.dataset.k === had && $("app").contains(at)) return;
+  const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => now.get(key)?.matches(live.LEADS));
   for (const key of [wanted, had, ...before, "title"]) {
     const el = now.get(key);
     el?.focus({preventScroll: true});
@@ -97,34 +130,70 @@ function refocus(wanted, had, order, caret) {
     return;
   }
 }
-function isReading() {
-  const at = document.activeElement, chosen = getSelection();
-  return $("app").contains(at) && at.matches(TEXT) || !chosen.isCollapsed && $("app").contains(chosen.anchorNode);
-}
 function drawSoon() {
-  if (isReading() && $("app").getAttribute("aria-busy") === "false") waits ??= "soon";
+  if (holding.size || isReading()) wait("soon");
   else draw();
 }
-/* After the click or the input that ends the wait. */
-function drawWaiting() {
-  if (waits) setTimeout(() => { if (waits && !pressed && !composing && (waits === "now" || !isReading())) draw(); });
+/* What waits is looked at again after each click or input that may end the
+   wait, and drawn as it would be if it came then. */
+function wait(how) {
+  waits = waits === "now" ? waits : how;
+  clearTimeout(looking);
+  if (isDown()) looking = setTimeout(drawWaiting, CLOSED_MS);
 }
-const press = down => { pressed = down; drawWaiting(); };
-addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press(true); }, true);
-for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => press(false), true);
-addEventListener("blur", () => press(false));
-addEventListener("pointermove", event => { if (pressed && !event.buttons) press(false); }, true);
-addEventListener("compositionstart", () => { composing = true; }, true);
-addEventListener("compositionend", () => { composing = false; drawWaiting(); }, true);
-for (const end of ["focusout", "selectionchange"]) document.addEventListener(end, drawWaiting);
+function drawWaiting() {
+  if (waits) setTimeout(() => { if (waits) waits === "now" ? draw() : drawSoon(); });
+}
+function hold(what, isHeld) {
+  isHeld ? holding.add(what) : holding.delete(what);
+  if (!isHeld) drawWaiting();
+}
+function press(what) {
+  pressedAt = performance.now();
+  if (what) hold(what, true);
+}
+addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press("pointer"); }, true);
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => hold("pointer", false), true);
+addEventListener("pointermove", event => { if (holding.has("pointer") && !event.buttons) hold("pointer", false); }, true);
+/* Beside another key the system may take the bar's release. */
+addEventListener("keydown", event => {
+  if (event.key === "Enter") press();
+  if (event.key === " " && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) press("space");
+}, true);
+/* Beside Option the bar's release types another character. */
+addEventListener("keyup", event => { if (event.key === " " || event.code === "Space" || event.key === "Meta") hold("space", false); }, true);
+addEventListener("blur", event => { if (event.target === window) for (const what of ["pointer", "space"]) hold(what, false); });
+addEventListener("compositionstart", () => hold("word", true), true);
+addEventListener("compositionend", () => hold("word", false), true);
+document.addEventListener("focusout", drawWaiting);
+document.addEventListener("selectionchange", () => {
+  chosenAt = performance.now();
+  drawWaiting();
+});
+/* The rail's news waits as the view's does. */
+addEventListener("home-changed", () => {
+  if (holding.size || isReading()) wait("soon");
+  else rail.drawRail();
+});
 
+/* What the page shows: Home's document, which the rail reads too, and what
+   the view follows. */
+live.follow(() => {
+  const own = VIEWS[S.route.name].follows?.() ?? [];
+  return own.some(topic => topic.name === rail.followed.name) ? own : [rail.followed, ...own];
+});
+/* A view that follows nothing is read again when its tab is shown again, when
+   its server is back and when a day ends. */
+function readAgain() {
+  if (!VIEWS[S.route.name].follows) load();
+}
 /* "Today" becomes "Yesterday" at midnight without any news. */
 let day = dayOf(new Date());
 setInterval(() => {
   if (day === dayOf(new Date())) return;
   day = dayOf(new Date());
   drawSoon();
-  if (document.visibilityState === "visible") load();
+  if (document.visibilityState === "visible") readAgain();
 }, DAY_MS);
 
 /* The first time a view has its content: back to where one was, or at the
@@ -237,18 +306,17 @@ addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
 addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(FIELD) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
-  ping();
-  load();
-  rail.refresh();
+  readAgain();
+  live.askNow();
 }, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button") || isTyping());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));
-addEventListener("pageshow", event => { if (event.persisted) { ping(); load(); } });
+addEventListener("pageshow", event => { if (event.persisted) shownAgain(); });
 addEventListener("pagehide", () => {
   if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
   sendWaiting();
@@ -256,5 +324,14 @@ addEventListener("pagehide", () => {
   bye();
 });
 addEventListener("resize", fit);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { ping(); load(); } });
+/* Home gone back to is a visit, which its own load records. The ping is what
+   a person asked for: without an answer the page says at once that its server
+   has stopped, where live.js waits for its third question. */
+function shownAgain() {
+  if (S.route.name === "home") load();
+  else readAgain();
+  ping();
+  live.askNow();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shownAgain(); });
 start();

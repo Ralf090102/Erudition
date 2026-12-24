@@ -10,11 +10,12 @@ import datetime as dt
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from erudition import doctor, lint
+from erudition import doctor, lint, vaultscan
 from erudition.access import LOCK_PATH, write_lock
 from erudition.config import EruditionConfig, load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
@@ -192,6 +193,15 @@ def shift_clock() -> None:
 
 def config() -> EruditionConfig:
     return load_config(in_cwd=False)
+
+
+def let_the_clock_tick() -> None:
+    """Until the stamp of all that is written by now tells it from what is
+    written later. A document that is built on a younger one is built again
+    at the next look, so a test that expects a kept one waits here first."""
+    written = time.time_ns()
+    while time.time_ns() < written + 2 * vaultscan._FINE_TICK:
+        time.sleep(0.01)
 
 
 def link(path: Path, target: Path) -> None:

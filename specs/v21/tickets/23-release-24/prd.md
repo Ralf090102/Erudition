@@ -13,4 +13,4 @@ As 06; in the vault the skills named.
 
 ## Depends on
 
-19, 21, 22, 27; 20 once the user has said merge. Without that word 0.24.0 goes out without it.
+19, 21, 22, 27, 30; 20 once the user has said merge. Without that word 0.24.0 goes out without it.

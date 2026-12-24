@@ -42,6 +42,7 @@ The route reads kept data only: the transcript (read on from where the last read
  "since": "2026-03-10T07:39:00.000Z",
  "waiting_known": true,
  "tokens": 56500,
+ "compactions": 1,
  "compacts_at": 167000,
  "share": 0.3383,
  "near": false,

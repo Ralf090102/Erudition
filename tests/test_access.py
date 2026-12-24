@@ -257,6 +257,28 @@ def test_a_granted_name_covers_its_twin_only_where_they_are_one_file(tmp_path, m
     assert decide(table, "acme", f"01-Projects/{twin}/a.md", "read", tmp_path).allowed is (platform == "darwin")
 
 
+SHARP, DOUBLE_S = "Stra\u00dfe", "Strasse"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+@pytest.mark.parametrize("entry,twin", [(SHARP, DOUBLE_S), (DOUBLE_S, SHARP)])
+def test_a_grant_covers_a_name_with_other_letters_only_where_they_are_one_file(tmp_path, monkeypatch, platform, entry, twin):
+    table = _twin_table(tmp_path, f"01-Projects/{entry}")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    assert decide(table, "acme", f"01-Projects/{entry}/a.md", "read", tmp_path).allowed
+    assert decide(table, "acme", f"01-Projects/{twin}/a.md", "read", tmp_path).allowed is (platform == "darwin")
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("entry,twin", [(SHARP, DOUBLE_S), (DOUBLE_S, SHARP), ("\u00c4pfel", "\u00e4PFEL"), ("Caf\u00e9", "CAFE\u0301")])
+def test_a_refusal_covers_every_spelling_of_a_name_that_may_be_the_same(tmp_path, monkeypatch, platform, entry, twin):
+    table = _twin_table(tmp_path, "01-Projects/Bakery", deny=f"01-Projects/Bakery/{entry}")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    for name in (entry, twin):
+        assert not decide(table, "acme", f"01-Projects/Bakery/{name}/a.md", "read", tmp_path).allowed
+    assert decide(table, "acme", "01-Projects/Bakery/Other/a.md", "read", tmp_path).allowed
+
+
 def test_a_project_is_not_loggable_while_a_hidden_note_has_its_name_in_the_other_form(tmp_path):
     """A Log line names its project by name only, so the account would read
     the hidden note's lines."""

@@ -508,13 +508,19 @@ Cards and the panel are 8 px round, controls and tiles 4 px, keys 3 px, the cont
 
 Quick (140 ms) for hover, press and focus; calm (220 ms) for folds and a new view; the context bar fills over 600 ms the first time a view shows it. A redraw never replays an animation. With reduced motion asked for, nothing moves.
 
+What changes by itself never moves under a person: while one types, selects, holds a button or a key, or has a drop-down's list open, the redraw waits until they let go. A person's own click draws at once. The focus stays on its control, and a message that says the same words is left alone, so a screen reader doesn't read it again.
+
 ## Components
 
 - **Buttons:** plain is outlined in the text colour, 4 px corners, 8 by 12 px, Montserrat 12/600. One filled accent button a view at most, for the view's one action. Compact is always plain.
+- **A button that loads what it opens** reads "Loading" until it is there. A failure is said under the list, which stays.
+- **Bar over the page:** `error` when Erudition has stopped or another program has its address, `panel` with `panel-text` when it was updated and waits for the person's text.
 - **Card:** surface, a 1 px border, 8 px corners, 16 px padding.
 - **Panel:** the contrasting region, 18 px padding, one a view.
 - **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
 - **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
+- **Story:** a file outside the vault is its name in text and its folder muted after " · ", never a link. In "How it got here" a shell command's file without a known place stands in quotes, without a link. Routine commands are mono in muted text, in their places by time; the underlined text button that brings them ends the list.
+- **Text the page didn't write** (names, folders, commands, Log lines) stands in `<bdi>`.
 - **Roadmap:** the timeline without its time column, a dot for each version; the accent fills those being built. A closed version is one line, its title cut; an open one holds its tickets, hairlines between them.
 - **How it got here:** the list of What fills it, swapped in place by a text button in the section's head. A turn is a row with the page's twisty, its time in mono, what started it in 600, its count and tokens at the right edge; hairlines between turns. An item stands under it with what brought it in as one muted line below its name. A guess carries ≈ and no colour.
 - **Inputs:** a declared input is its label in 600 with the why muted, then a line per target with its size at the right edge and its count in mono below; hairlines between inputs. "never read" is ordinary text: nothing here is red.
