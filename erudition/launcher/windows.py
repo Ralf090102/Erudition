@@ -108,8 +108,8 @@ def newest(home: str) -> str | None:
 
 def choose(home: str) -> str | None:
     """The version in use, else the newest. `current` is looked at more than
-    once: while it was being replaced without a rest, one start in 22,000 on
-    Windows found nothing in it, or not the version that it named."""
+    once: while a replace of it is slow, Windows takes the name away, for up
+    to 23 ms where it was measured (one switch in 18,000)."""
     for look in range(LOOKS):
         if look:
             time.sleep(LOOK_PAUSE)
