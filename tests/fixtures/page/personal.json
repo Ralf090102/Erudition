@@ -226,6 +226,16 @@
     },
     "total": 11
    },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
+   },
    "about": {
     "version": "<version>",
     "vault_pin": "0.13.0"
@@ -561,15 +571,7 @@
      "checked_at": "2026-03-10T03:00:00Z"
     },
     "pin": "0.13.0",
-    "installed": "<version>",
-    "update": {
-     "state": "source",
-     "line": "Runs from source; update it there.",
-     "installed": "<version>",
-     "to": null,
-     "button": null,
-     "looked": null
-    }
+    "installed": "<version>"
    },
    "access": {
     "state": "ok",
@@ -5428,6 +5430,16 @@
     },
     "total": 11
    },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
+   },
    "about": {
     "version": "<version>",
     "vault_pin": "0.13.0"
@@ -5763,15 +5775,7 @@
      "checked_at": "2026-03-10T03:00:00Z"
     },
     "pin": "0.13.0",
-    "installed": "<version>",
-    "update": {
-     "state": "source",
-     "line": "Runs from source; update it there.",
-     "installed": "<version>",
-     "to": null,
-     "button": null,
-     "looked": null
-    }
+    "installed": "<version>"
    },
    "access": {
     "state": "ok",

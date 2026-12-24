@@ -16,8 +16,10 @@ import pytest
 import erudition
 import ui_world
 import update_world
-from erudition import access, home, launch, pins, refusals, threadpage, ui, versions
+from erudition import access, changes, home, launch, pins, refusals, threadpage, ui, versions
 from erudition.access import AccountView
+from erudition.manifest import DEFAULT_MANIFEST_PATH
+from test_changes import Clock, Tab, unnamed
 from test_page_data import Page
 from test_pins import StandIn
 from test_ui_accounts import approved_without_acme
@@ -37,7 +39,7 @@ class Machine(update_world.Machine):
         return home.build(ui_world.config(), ui_world.NOW, home.SeenStore(self.vault, account, record=False), view)
 
     def update(self, account: str = access.PERSONAL) -> dict:
-        return self.page(account)["health"]["update"]
+        return self.page(account)["update"]
 
 
 @pytest.fixture
@@ -98,6 +100,23 @@ def test_the_row_says_what_can_be_installed_here(machine, row, account):
     said = machine.update(account)
     assert (said["state"], said["line"]) == (state, line)
     assert said["button"] == (None if button == BACK and account == "acme" else button)
+
+
+def test_a_vault_without_a_machine_manifest_says_it_too(machine):
+    """Health is off there, and what waits can still be installed."""
+    machine.pins(NEXT)
+    (machine.vault / DEFAULT_MANIFEST_PATH).unlink()
+    page = machine.page()
+    assert (page["health"]["state"], page["update"]["button"]) == ("off", INSTALL)
+
+
+def test_a_manifest_that_cannot_be_read_is_the_rows_own_error(machine):
+    """Its words are the personal account's."""
+    machine.pins(None)
+    (machine.vault / DEFAULT_MANIFEST_PATH).write_text("the-garden = [", encoding="utf-8")
+    said = machine.page()
+    assert (said["update"]["state"], said["activity"]["state"]) == ("error", "error")
+    assert DEFAULT_MANIFEST_PATH in said["update"]["message"] and DEFAULT_MANIFEST_PATH not in json.dumps(machine.update("acme"))
 
 
 def test_a_run_that_has_the_lock_is_said_as_installing(machine):
@@ -189,7 +208,7 @@ def tab(machine):
 def row_of(tab: Page) -> dict:
     status, home = tab.ask("/api/home?poll=1")
     assert status == 200
-    return home["health"]["update"]
+    return home["update"]
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])
@@ -275,10 +294,10 @@ def test_a_run_that_refuses_says_why_to_the_personal_account_alone(machine, tab)
     machine.upgrades(refuses=f"nothing can be written in {machine.home}")
     page = tab()
     clicked(machine, page)
-    assert row_of(page) == {"state": "failed", "installed": NOW, "to": NEXT, "button": AGAIN, "looked": None,
+    assert row_of(page) == {"state": "failed", "message": None, "fix": None, "installed": NOW, "to": NEXT, "button": AGAIN, "looked": None,
                             "line": f"{NEXT} wasn't installed: nothing can be written in {machine.home}. {NOW} is still in use."}
     acme = tab("acme").ask("/api/home?poll=1")[1]
-    assert acme["health"]["update"]["line"] == f"{NEXT} wasn't installed: it couldn't begin. {NOW} is still in use."
+    assert acme["update"]["line"] == f"{NEXT} wasn't installed: it couldn't begin. {NOW} is still in use."
     assert str(machine.home) not in json.dumps(acme)
 
 
@@ -518,3 +537,60 @@ def test_a_note_of_the_look_that_says_anything_else_counts_as_none(machine, tab,
     assert (row_of(page)["state"], row_of(page)["looked"]) == ("level", None)
     asks(page)
     until(lambda: latest(machine)["version"] == LATER)
+
+
+# --- the row is old when what it is made from is (tests/test_changes.py) ----
+
+
+@pytest.fixture
+def refused(machine) -> Machine:
+    """A click's run refused: every file that tells of an upgrade is there."""
+    machine.pins(NEXT)
+    said = machine.says()
+    machine.looked(LATER, hours_ago=30, failed=True)
+    ui_world.write(machine.vault, ".erudition/upgrade.log", "❌ upgrade: PyPI unreachable (timed out)\n")
+    note = {"pid": 2**31 - 1, "to": NEXT, "at": ui_world.NOW.isoformat(), "before": said.text()}
+    ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
+    return machine
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_every_file_the_row_is_built_from_makes_home_old(refused, account):
+    page = Tab(account)
+    try:
+        assert "wasn't installed" in row_of(page)["line"]
+        page.server.documents.built = 0
+        page.server.documents._slots.clear()
+        assert unnamed(page, "home", refused.vault) == []
+    finally:
+        page.close()
+
+
+def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypatch):
+    """By the clock alone: no file changes, and the tab is told."""
+    machine.pins(NEXT)
+    clock, page = Clock(monkeypatch), Tab()
+    try:
+        note = {"pid": os.getpid(), "to": NEXT, "at": changes._now().isoformat(), "before": None}
+        ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
+        page.tags("home")
+        ui_world.let_the_clock_tick()
+        first = page.tags("home")
+        clock.passes(minutes=50)
+        assert (page.tags("home"), row_of(page)["state"]) == (first, "installing")
+        clock.passes(minutes=11)
+        assert page.tags("home") != first and row_of(page)["state"] == "failed"
+    finally:
+        page.close()
+
+
+def test_going_back_that_failed_leaves_the_row_by_the_clock(machine, monkeypatch):
+    machine.pins(NOW)
+    clock, page = Clock(monkeypatch), Tab()
+    try:
+        machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="server", at=changes._now().isoformat(timespec="seconds"))
+        assert row_of(page)["state"] == "not back"
+        clock.passes(hours=25)
+        assert row_of(page)["state"] == "level"
+    finally:
+        page.close()

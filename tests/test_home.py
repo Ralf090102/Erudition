@@ -18,7 +18,7 @@ from erudition import access, home, logline, pending, render
 from erudition.manifest import load_manifest
 from ui_world import NOW
 
-FROM_SOURCE = {"state": "source", "line": "Runs from source; update it there.", "installed": erudition.__version__, "to": None, "button": None, "looked": None}
+FROM_SOURCE = {"state": "source", "message": None, "fix": None, "line": "Runs from source; update it there.", "installed": erudition.__version__, "to": None, "button": None, "looked": None}
 """What this machine's row says of the Erudition that runs the tests."""
 
 
@@ -117,7 +117,7 @@ def test_the_document(vault):
 
     problem = {"account": "personal", "checked_at": "2026-03-10T06:00:00Z"}
     assert doc["health"] == {
-        **ok, "pin": "0.13.0", "installed": erudition.__version__, "update": FROM_SOURCE, "doctor_checked_at": "2026-03-10T06:00:00Z",
+        **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T06:00:00Z",
         "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T03:00:00Z"},
         "machines": [
             reported("my-laptop", "failed", "2026-03-10T06:00:00Z", ["Skills", "Commands"], ["Version"], "0.13.0"),
@@ -156,6 +156,7 @@ def test_the_document_of_a_work_account(vault):
     by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
     assert {key: value for key, value in doc.items() if key not in ("rail", "waiting", "about")} == {
+        "update": FROM_SOURCE,
         "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [
@@ -175,7 +176,7 @@ def test_the_document_of_a_work_account(vault):
                 {"key": "s1", "what": "Fixed the order form", "outcome": "Live, two orders resent", "source": "session",
                  "account": "acme", "at": "2026-03-10", "new": False}]}]}]},
         "health": {
-            **ok, "pin": "0.13.0", "installed": erudition.__version__, "update": FROM_SOURCE, "doctor_checked_at": "2026-03-10T05:00:00Z",
+            **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T05:00:00Z",
             "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T07:00:00Z"},
             "machines": [
                 {"host": "my-laptop", "this_machine": True, "state": "failed", "pin": "0.13.0", "erudition": "0.13.0",

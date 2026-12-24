@@ -98,6 +98,7 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
     return {
         "rail": home.panel(lambda: home.rail(got(), waiting)),
         "waiting": waiting,
+        "update": home.panel(lambda: home.update),
         "about": {"version": erudition.__version__, "vault_pin": home.pin_if_other()},
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
@@ -174,7 +175,8 @@ class _Home:
 
     @cached_property
     def update(self) -> dict[str, Any]:
-        """What this machine's row says of its version (`updates.row`)."""
+        """What this machine's row in Health says of its version
+        (`updates.row`), with a `state` of its own in place of a panel's."""
         return updates.row(self.vault, self.pin, self.view is None, self.sources)
 
     @cached_property
@@ -442,7 +444,6 @@ class _Home:
             "lint": self._lint_counts(),
             "pin": self.pin,
             "installed": erudition.__version__,
-            "update": self.update,
         }
 
     def _machine(self, machine: health.MachineHealth) -> dict[str, Any]:
