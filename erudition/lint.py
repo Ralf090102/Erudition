@@ -84,13 +84,10 @@ _MAX_INPUTS = 8
 CLIENT_TERMS = "erudition-client-terms.txt"
 _LARGEST_TERMS = 1_000_000
 _MOST_TERM_LINES = 5
-_FEW_WORDS = 8
+_FEW_WORDS = 24
 _SHORTEST_ANCHOR = 3
 _HEAD = 1000
 _ASCII = bytes(range(128))
-_SPELLED_OUT = frozenset("\u00df\u0149\u017f\u1e9a\u1e9e\u212a\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06")
-"""Every letter outside ASCII that `folded` makes ASCII letters of, as `ss` of
-a sharp s, but for those it makes one ASCII letter with its marks of."""
 
 RULES_BASELINE = "System/rules-baseline.json"
 _RULES_VERSION = 1
@@ -240,12 +237,13 @@ def parse_note(rel: str, text: str, size: int) -> Note:
             continue
         if in_fence:
             continue
-        prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
+        prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line) if "`" in line else line
         note.prose.append((index, prose))
         heading = _HEADING_LINE_RE.match(prose) if index >= body_start else None
         if heading:
             note.headings.append((index, len(heading[1]), heading[2].rstrip().rstrip("#").rstrip()))
-        note.links += [(bang == "!", target) for bang, target in _WIKILINK_RE.findall(prose)]
+        if "[[" in prose:
+            note.links += [(bang == "!", target) for bang, target in _WIKILINK_RE.findall(prose)]
         note.md_embeds += _md_embeds(prose)
     return note
 
@@ -613,8 +611,8 @@ class ClientTerms:
     digit or mark follows. Nothing an instance gives out holds a term.
 
     A note is read in two steps, since most hold no term: `_candidates` looks
-    for one word of each term in the note's bytes, and only a term whose word
-    is there is looked for in the text."""
+    for one word of each term, and only a term whose word is there is looked
+    for as a whole."""
 
     def __init__(self, texts: Iterable[str] = (), but: Iterable[str] = ()) -> None:
         lines = (" ".join(line.split()) for text in texts for line in folded(text).splitlines())
@@ -624,35 +622,32 @@ class ClientTerms:
         self._by_word: dict[bytes, list[str]] = {}
         self._by_letters: dict[str, list[str]] = {}
         for term in sorted(terms):
-            forms = _anchor(term, runs[term], common)
-            for form in forms:
-                self._by_word.setdefault(form, []).append(term)
-            if not forms:
+            if word := _anchor(term, runs[term], common):
+                self._by_word.setdefault(word.encode(), []).append(term)
+            else:
                 self._by_letters.setdefault(_RUN_RE.findall(term)[0], []).append(term)
         self._words = frozenset(self._by_word)
         self._letters = frozenset(char for found in self._by_letters.values() for term in found for char in term if not char.isascii())
-        used = {byte for word in self._words for byte in word}
+        used = frozenset(b"abcdefghijklmnopqrstuvwxyz").union(*self._words)
         self._table = bytes(low if (low := ord(chr(byte).lower())) in used else 32 for byte in range(128)) + b" " * 128
+        self._ended = {word: re.compile(re.escape(word) + rb"(?![a-z0-9])") for word in self._words if len(self._words) <= _FEW_WORDS}
         self._patterns: dict[str, re.Pattern[str]] = {}
 
     def __bool__(self) -> bool:
         return bool(self._by_word or self._by_letters)
 
-    def _candidates(self, text: str) -> list[str]:
-        """The terms the text may hold, every one that it does among them."""
-        if not self:
-            return []
+    def _candidates(self, data: bytes, letters: set[str]) -> list[str]:
+        """The terms that what `_spelled_out` made of a text may hold, every
+        one that it does among them."""
         found: set[str] = set()
-        data = text.encode("utf-8", "surrogatepass")
-        if not text.isascii():
-            others = data.translate(None, _ASCII).decode("utf-8", "surrogatepass")
-            for letter in _SPELLED_OUT.intersection(others):
-                data = data.replace(letter.encode(), folded(letter).encode())
-            if self._by_letters and not self._letters.isdisjoint(folded(others)):
-                found.update(*(self._by_letters[run] for run in self._by_letters.keys() & {*_RUN_RE.findall(folded(text))}))
-        data = data.translate(self._table)
-        is_few = len(self._words) <= _FEW_WORDS
-        words = {word for word in self._words if word in data} if is_few else self._words.intersection(data.split())
+        if not self._letters.isdisjoint(letters):
+            found.update(*(self._by_letters[run] for run in self._by_letters.keys() & {*_RUN_RE.findall(_small(data))}))
+        words: Iterable[bytes] = ()
+        if self._ended:
+            data = data.lower()
+            words = [word for word, ended in self._ended.items() if word in data and ended.search(data)]
+        elif self._words:
+            words = self._words.intersection(data.translate(self._table).split())
         found.update(*(self._by_word[word] for word in words))
         return sorted(found)
 
@@ -660,7 +655,8 @@ class ClientTerms:
         """Where the term stands as a whole word in a `folded` text."""
         pattern = self._patterns.get(term)
         if pattern is None:
-            pattern = self._patterns[term] = re.compile(r"\s+".join(map(re.escape, term.split())))
+            ended = "(?![a-z0-9])" if term[-1].isascii() and term[-1].isalnum() else ""
+            pattern = self._patterns[term] = re.compile(r"\s+".join(map(re.escape, term.split())) + ended)
         found = pattern.search(whole)
         while found:
             start, end = found.span()
@@ -673,11 +669,14 @@ class ClientTerms:
     def lines(self, text: str) -> tuple[dict[int, str], bool]:
         """The first `_MOST_TERM_LINES` lines that hold a term, by number, each
         `masked`, and whether there are more. A text's head often has them all."""
-        terms = self._candidates(text)
+        if not self:
+            return {}, False
+        data, letters = _spelled_out(text)
+        terms = self._candidates(data, letters)
         held: dict[int, list[tuple[int, int]]] = {}
         whole = ""
-        for part in (text[: text.find("\n", _HEAD) + 1], text) if terms else ():
-            whole = folded(part)
+        for end in (data.find(b"\n", _HEAD) + 1, len(data)) if terms else ():
+            whole = _small(data[:end])
             held = self._held(whole, terms)
             if len(held) > _MOST_TERM_LINES:
                 break
@@ -705,10 +704,10 @@ class ClientTerms:
             return [self.masked(item) for item in value]
         if isinstance(value, dict):
             return {self.masked(key): self.masked(item) for key, item in value.items()}
-        terms = self._candidates(value) if isinstance(value, str) else []
+        terms = self._candidates(*_spelled_out(value)) if self and isinstance(value, str) else []
         if not terms:
             return value
-        starts = [0, *(i for i, char in enumerate(value) if i and not unicodedata.combining(char)), len(value)]
+        starts = [0, *(i for i, char in enumerate(value) if i and not _is_mark(char)), len(value)]
         letters = [folded(value[start:end]) for start, end in zip(starts, starts[1:], strict=False)]
         place = [i for i, letter in enumerate(letters) for _ in letter]
         whole, is_hidden = "".join(letters), [False] * len(letters)
@@ -721,25 +720,43 @@ class ClientTerms:
         return "".join(shown)
 
 
-def _anchor(term: str, runs: list[str], common: Counter[str]) -> list[bytes]:
+def _spelled_out(text: str) -> tuple[bytes, set[str]]:
+    """A text as `folded` has it, in bytes, but for the case of its ASCII
+    letters, and the other characters in it. It takes a third of the time for
+    a note, whose few characters outside ASCII are replaced one by one. Accents
+    that stand by themselves can change places with one another, so a text with
+    one is left to `folded`."""
+    data = text.encode("utf-8", "surrogatepass")
+    if text.isascii():
+        return data, set()
+    forms = {char: folded(char) for char in {*data.translate(None, _ASCII).decode("utf-8", "surrogatepass")}}
+    if any(unicodedata.combining(char) or unicodedata.combining(form[0]) for char, form in forms.items()):
+        data = folded(text).encode("utf-8", "surrogatepass")
+    else:
+        for char, form in forms.items():
+            if form != char:
+                data = data.replace(char.encode("utf-8", "surrogatepass"), form.encode("utf-8", "surrogatepass"))
+    return data, {*"".join(forms.values())}
+
+
+def _small(data: bytes) -> str:
+    return data.lower().decode("utf-8", "surrogatepass")
+
+
+def _anchor(term: str, runs: list[str], common: Counter[str]) -> str:
     """The word a note is searched for before it is searched for the term: of
-    the term's ASCII runs the one fewest terms have, in both its forms when a
-    mark follows, which can be one letter with the run's last. Empty for a
-    term in other letters that has no such run, or only short ones, which
-    many names share."""
-    if len(runs) == 1 and runs[0] == term:
-        return [term.encode()]
+    the term's ASCII runs the one fewest terms have. "" for a term in other
+    letters that has no such run, or only short ones, which many names share."""
     shortest = 1 if term.isascii() else _SHORTEST_ANCHOR
-    found: list[tuple[int, int, list[str]]] = []
-    for run in _ASCII_RUN_RE.finditer(term):
-        is_marked = unicodedata.combining(term[run.end() : run.end() + 1] or " ") != 0
-        if len(run[0]) - is_marked >= shortest:
-            found.append((common[run[0]], -len(run[0]), [run[0], run[0][:-1]] if is_marked else [run[0]]))
-    return [form.encode() for form in min(found)[2]] if found else []
+    return min((run for run in runs if len(run) >= shortest), key=lambda run: (common[run], -len(run), run), default="")
+
+
+def _is_mark(char: str) -> bool:
+    return unicodedata.category(char)[0] == "M"
 
 
 def _in_word(char: str) -> bool:
-    return char.isalnum() or unicodedata.category(char)[0] == "M"
+    return char.isalnum() or _is_mark(char)
 
 
 def _without(whole: str, line: int, places: list[tuple[int, int]]) -> str:

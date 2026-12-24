@@ -6,6 +6,7 @@ import random
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import pace
@@ -14,7 +15,7 @@ import pytest
 from erudition import hooks, lint
 from erudition.interface import load_interface
 from erudition.lint import lint_vault, parse_frontmatter, stop_check
-from erudition.manifest import Manifest
+from erudition.manifest import Manifest, folded
 from erudition.vault import Vault
 
 INTERFACE = """\
@@ -1494,16 +1495,12 @@ def test_a_term_that_is_added_is_in_the_next_stops_state_though_no_note_changed(
 
 
 LETTERS = ["s", "S", "\u00df", "\u1e9e", "\u017f", "k", "\u212a", "f", "i", "\ufb01", "n", "\u0149", "\u02bc", "a", "\u1e9a", "\u02be", "e", "\u00e9",
-           "e\u0301", "\u0301", "\u0323", "\u0130", "\u0391", "\u03b1", "\u03ac", "\u0903", "\ubd81", "7", " ", " ", "\n", "\t", "\u00a0", "-", "_", "+", ".", "(", "\\"]
+           "e\u0301", "\u0301", "\u0323", "\u0130", "\u0391", "\u03b1", "\u03ac", "\u0345", "\u0f73", "\u0903", "\ubd81", "7", " ", " ", "\n", "\t", "\u00a0", "-", "_", "+", ".", "(", "\\"]
 """What is one letter to a reader and another to a machine, and what ends a word."""
 
 
 def _by_hand(text, term):
     """Each place of a term in a text, by reading it letter for letter."""
-    import unicodedata
-
-    from erudition.manifest import folded
-
     def is_letter(char):
         return char.isalnum() or unicodedata.category(char).startswith("M")
 
@@ -1523,15 +1520,15 @@ def _by_hand(text, term):
 
 @pytest.mark.parametrize("seed", range(4))
 def test_the_search_finds_what_a_reader_finds(seed):
-    """Ten terms or more are searched another way than a few."""
+    """Many terms are searched another way than a few."""
     rng, hits = random.Random(seed), 0
     for _ in range(1500):
         term = "".join(rng.choices(LETTERS, k=rng.randint(1, 4)))
         text = "".join(rng.choices(LETTERS, k=rng.randint(0, 14)))
         if rng.random() < 0.6:
             text = f"{text[:5]}{rng.choice([term, term.upper(), term.swapcase()])}{text[5:]}"
-        others = [f"{n}q" for n in range(rng.choice([0, 20]))]
-        whole, places = _by_hand(text, term) if any(char.isalnum() for char in term) and term.strip() else ("", [])
+        others = [f"{n}q" for n in range(rng.choice([0, 10, 40]))]
+        whole, places = _by_hand(text, term) if any(char.isalnum() for char in folded(term)) and term.strip() else ("", [])
         terms = lint.ClientTerms(["\n".join([" ".join(term.split()), *others])])
         lines = {whole.count("\n", 0, start) + 1 for start in places}
         if len(lines) <= 5 and "\n" not in term:
@@ -1553,8 +1550,8 @@ MANY = {
 
 @pytest.mark.parametrize("terms", MANY)
 def test_no_file_of_terms_makes_a_run_much_longer(terms):
-    """Held against the reading of the same notes, which is most of a run. By
-    itself a run of 2,000 notes takes less than a tenth longer for each."""
+    """Held against the reading of the same notes, which is most of a run. What
+    each file costs a whole run is in `specs/v21/evidence/rules.md`."""
     text = "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up()} and a {_made_up()}, `x{n}`" for n in range(60))
     notes = [f"{text}\n{n}\n" for n in range(100)]
     client_terms = lint.ClientTerms([MANY[terms]()])
