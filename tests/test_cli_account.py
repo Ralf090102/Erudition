@@ -559,6 +559,28 @@ def test_an_accounts_lint_opens_the_vault_whose_lock_it_was_judged_by(shell, mon
     assert "Lint is off" in capsys.readouterr().out, "none of them got as far as the vault"
 
 
+def test_a_link_that_was_away_when_its_path_was_resolved_is_still_a_link(shell, monkeypatch, capsys, audited, tmp_path):
+    """The path then stands for itself, and what it leads to can change
+    between the look at the lock and the notes."""
+    place, by_the_link, load_lock = Place(tmp_path / "place", shell), [], access.load_lock
+
+    def loaded(vault: Path) -> access.AccessTable | access.LockProblem:
+        lock = load_lock(vault)
+        if vault == place.path:
+            by_the_link.append(vault)
+            place.holds("strange")
+        return lock
+
+    monkeypatch.setattr(access, "load_lock", loaded)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(place.path))
+    look, looks = 0, 20
+    while look < looks:
+        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: None, look + 1: "works"}, shell.vault("strange"))
+        assert opened == set(), look
+        look += 1
+    assert by_the_link, "no path was resolved while the link was away"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the end is part of the name")
 @pytest.mark.parametrize("command", ["doctor", "bootstrap --dry-run"])
 @pytest.mark.parametrize("end", [" ", ".", ". ."])

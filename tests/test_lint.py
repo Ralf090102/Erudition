@@ -971,6 +971,15 @@ def test_the_next_stop_tells_what_a_held_note_says(vault, monkeypatch):
     assert stop_check(vault, _interface(vault)) is None
 
 
+@pytest.mark.parametrize("state", ["lint", "lint-acme"])
+def test_a_state_that_is_held_for_a_moment_makes_no_first_run(vault, monkeypatch, state):
+    stop_check(vault, _interface(vault), state_name=state)
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    hold(monkeypatch, f"{state}.json", times=3)
+    message = stop_check(vault, _interface(vault), state_name=state)
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
 def test_a_finding_of_a_note_that_is_only_held_is_told_once(vault, monkeypatch):
     """Something else changes while it is held, and Health keeps its count."""
     stop_check(vault, _interface(vault))

@@ -178,7 +178,7 @@ def _options(rest: list[str]) -> tuple[list[Path], Path]:
         given = parser.parse_known_args(rest)[0]
     except argparse.ArgumentError:
         return [], Path.home()
-    return named_vault(given.vault), Path(given.home) if given.home else Path.home()
+    return named_vault(given.vault), _resolved(Path(given.home)) if given.home else Path.home()
 
 
 def _vaults_doctor_finds(home: Path) -> list[Path]:
