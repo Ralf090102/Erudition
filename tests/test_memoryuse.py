@@ -527,6 +527,7 @@ FOLDER_READ = {
     "cat ~/.claude/{projects/{-code-garden,-code-x}/memory/*,x}.md": GARDENS, "while read -r d; do cat \"$d\"/*.md; done <<< \"<F>\"": GARDENS,
     "while read -r d; do cat \"$d\"/*.md; done <<'E'\n<F>\nE": GARDENS, "read -r M <<< \"<F>\"; cat \"$M\"/style.md": GARDENS,
     "git --git-dir <V>/.git show HEAD:Memory/writing.md": VAULTS, "GIT_DIR=<V>/.git git show HEAD:Memory/writing.md": VAULTS,
+    "echo -ne \"<F>\" > dirs.txt; python3 tool.py dirs.txt": GARDENS,
 }
 FILE_READ = {
     "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
