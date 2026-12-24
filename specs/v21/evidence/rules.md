@@ -6,8 +6,8 @@ Run 2026-12-24 on macOS with Python 3.15.2. Each rule of the audit that nothing 
 
 | Rule | Check | Why, and where it was seen failing |
 |---|---|---|
-| no client names in vault notes | lint **L17** (error) | A word list on the machine can decide it, and the list stays out of the vault. Seen failing: variants 1 to 14 |
-| a rule names its check, or says that it has none | lint **L18** (warn), `erudition lint --accept-rules` for the old ones | The words can be found, so a new rule can't come in without either. Seen failing: variants 15 to 24 |
+| no client names in vault notes | lint **L17** (error) | A word list on the machine can decide it, and the list stays out of the vault. Seen failing: variants 1 to 14, 30 to 36 and 38 to 50 |
+| a rule names its check, or says that it has none | lint **L18** (warn), `erudition lint --accept-rules` for the old ones | The words can be found, so a new rule can't come in without either. Seen failing: variants 15 to 24 and 51 to 63 |
 | stop at secrets in a diff | git-guard, ticket 27 | **Open until 27 is built**: nothing in this ticket checks it, and 27 shows its own test failing |
 | a builder's diff stays in its may-touch list | **coordinator**: a script beside the skill compares `git diff --name-only` with the ticket's list | Two lists can be compared. To see: a diff with one file outside the list ends with an error that names the file, one inside passes, and the coordinator's step names the script |
 | `--ci-fallback` only where the note allows it | **coordinator**: `merge_gate.py` reads the note | The decision is a line in the note. To see: the flag is refused for a note without the decision and for a note that can't be read, and works with it |
@@ -22,7 +22,7 @@ Run 2026-12-24 on macOS with Python 3.15.2. Each rule of the audit that nothing 
 | the build mode only on the user's word | prose only | The word is said in the chat |
 | one level of subagents | prose only | The harness starts them, and no hook of ours sees the level |
 
-A rule that gets a check names it in its own paragraph or list item, as `enforced: <what>`; one without says `prose only`. The marks in the vault's skills are the coordinator's.
+A rule that gets a check names it in its own paragraph or list item, as `enforced: <what>`; one without says `prose only`. A list item goes on after an empty line as long as the text stands further in than the item's mark. The marks in the vault's skills are the coordinator's.
 
 ## A file that a shell makes on a done version
 
@@ -37,6 +37,10 @@ What was seen, step by step, before the test was written:
 
 `test_a_file_that_a_shell_makes_on_a_done_version_is_not_blocked` holds this. The gate wasn't changed.
 
+## Which notes are read for client terms
+
+Every note but the archive and what is rendered, its name and its text. A vault exempts folders from the rules for note types, and an inbox is one of them, so exempt notes are read too. A path in a finding of L17 has `***` for a term; the same path beside another rule's finding, and in the state's list of files, is as it is. The name of a folder is no finding of its own.
+
 ## What a file of client terms does
 
 | `erudition-client-terms.txt` | What happens |
@@ -47,13 +51,35 @@ What was seen, step by step, before the test was written:
 | one letter | a term like any other, where it stands alone |
 | a term of 5,000 characters | found, across lines too |
 | 5,000 lines | all are looked for |
-| not UTF-8, or larger than 1 MB | not used, "client terms: … so it isn't used", exit code 1 |
+| not UTF-8 (UTF-16 or the ANSI code page, as Windows PowerShell 5 writes it), larger than 1 MB, or without the right to read it | not used, and an error of its own: "error erudition-client-terms.txt: L17 isn't UTF-8 text, so it isn't used: save it as …" |
 | a link, a file with a second name, a folder, a pipe | the same: through a link, an account's lint could tell what a hidden note says |
-| held by another program | waited for up to a second, then the same; a Stop keeps its earlier findings and tells none twice |
+| held by another program | waited for up to a second, then not used, "client terms: … can't be read just now", exit code 1 |
+
+## A Stop while a rule's own file can't be read
+
+The files are the terms, the approved accounts that say whose terms there are, and `System/rules-baseline.json`. In each case the rule's earlier findings stay, and what changed meanwhile is told once after it, never twice.
+
+| | No waiting mends it | Another program holds it |
+|---|---|---|
+| told | once, by the first Stop that sees it, a machine's first Stop too | not at all |
+| counted in the state, so in `CURRENT.md` and Health | one error for each file | no |
+| the next Stop on an unchanged vault | ends early: 95 M instructions, 18 ms (before: 3,732 M, 640 ms) | reads the vault again |
+
+A work account hears of its own file, and of the list only where it may write it. The personal account's message says whose file it is, its state doesn't.
 
 ## What it costs
 
-The whole command on 2,000 made-up notes (10.2 MB of this repo's own prose), counted in instructions of the process, which don't depend on what else the machine does. The middle of two runs; they differed by less than 1%.
+At a Stop, on 2,020 made-up notes, 300 of them exempt; the middle of nine and of seven runs, twice, less than 3% apart:
+
+| | before round 2 (`bdadb67`) | now |
+|---|---|---|
+| unchanged vault, 50 terms | 98 M | 96 M |
+| one changed note, 50 terms | 4.42 G | 4.29 G |
+| one changed note, no file | 3.81 G | 3.57 G |
+
+Exempt notes and names cost 2.5% more. A line is now asked for a fence, a heading and an image only when it holds the characters of one, which saves 5 to 6%; 150,000 random notes were read as before.
+
+The whole command, measured at `bdadb67`, on 2,000 other made-up notes (10.2 MB of this repo's own prose), counted in instructions of the process, which don't depend on what else the machine does. The middle of two runs; they differed by less than 1%.
 
 | Terms file | G instructions | against the same run without a file | against a run before this ticket (9.70) |
 |---|---|---|---|
@@ -71,7 +97,7 @@ No file makes a run of today longer. Two patterns that ran on every line, for li
 
 ## Broken variants
 
-Each was made alone in a copy of the tree. All 30 were caught; row 14 holds two.
+Each was made alone in a copy of the tree. All 64 were caught; row 14 holds two.
 
 | # | Broken on purpose | Caught by |
 |---|---|---|
@@ -104,8 +130,33 @@ Each was made alone in a copy of the tree. All 30 were caught; row 14 holds two.
 | 27 | the gate is asked before a shell too | the same |
 | 28 | the gate lets a new file pass on a done version | `test_done_version_blocks_new_files` |
 | 29 | the gate lets a plan pass that isn't agreed | `test_a_plan_still_being_planned_blocks` |
+| 30 | "and more" from the seventh line on | `test_l17_is_an_error_of_the_note_that_names_its_lines` |
+| 31 | a file of terms that changes while it is read is taken as read | `test_a_file_of_terms_that_is_written_while_it_is_read_is_read_again` |
+| 32 | accounts that can't be read are none | `test_the_personal_run_says_when_it_does_not_know_the_accounts`, `test_accounts_that_cant_be_read_just_now_are_asked_for_again` |
+| 33 | the stamp of the terms without the file's time | `test_a_stop_sees_a_file_of_terms_that_changed_in_its_time_alone` |
+| 34 | the stamp is kept for a file that is held | `test_a_file_of_terms_that_was_held_is_read_at_the_next_stop_though_nothing_changed` |
+| 35 | a quote is cut before it is masked | `test_no_finding_quotes_a_term` |
+| 36 | an account that isn't on this machine is counted | `test_an_account_that_isnt_on_this_machine_isnt_missed` |
+| 37 | another home is asked about as it is spelled (ticket 22) | `test_another_homes_vault_is_asked` |
+| 38, 39 | L17 reads linted notes alone; it reads the archive and rendered files too | `test_l17_reads_the_notes_that_are_exempt_from_the_rules_for_notes_too` |
+| 40, 41 | names aren't read; the path is shown as it is | `test_l17_reads_a_notes_name_and_shows_it_without_the_term` |
+| 42 | the masked path stands for the path | the same |
+| 43 to 46 | a broken file of terms is told at each Stop; isn't counted; isn't told by the first Stop; is read again at each Stop | `test_a_file_of_terms_that_no_waiting_mends_is_told_by_the_first_stop_and_counted` |
+| 47, 48 | what changed meanwhile is forgotten; only what changed last waits | `test_a_file_of_terms_that_cant_be_read_loses_no_finding_and_tells_none_twice` |
+| 49 | a held file of terms is taken for a broken one | `test_a_file_of_terms_that_was_held_is_read_at_the_next_stop_though_nothing_changed` |
+| 50 | the state says whose file is broken | `test_an_account_hears_of_its_own_broken_file_alone` |
+| 51 | an account's Stop tells of a list it can't write | `test_a_broken_list_an_account_may_only_read_is_told_by_the_command_alone` |
+| 52, 53 | nobody is told how old rules are accepted; it is said where there is a list | `test_without_a_list_it_is_said_how_the_old_rules_are_accepted` |
+| 54 | the list of rules is written in place | `test_a_list_that_cant_be_written_leaves_the_old_one_whole` |
+| 55 | a held list is taken for a broken one | `test_a_list_that_cant_be_read_loses_no_finding_and_tells_none_twice` |
+| 56 to 58 | rules are accepted while a folder of them can't be listed; while one above can't; any closed folder refuses | `test_nothing_is_accepted_while_a_folder_of_rules_cant_be_listed` |
+| 59 | a folder in the list's place ends in a traceback | `test_a_folder_in_the_place_of_the_list_is_told_as_a_sentence` |
+| 60 | an empty line ends a list item | `test_l18_leaves_a_rule_with_its_check_alone` |
+| 61, 62 | all that is indented belongs to the item; a fence before an empty line doesn't end it | `test_l18_reads_a_check_in_the_rules_own_paragraph_or_item` |
+| 63 | a Stop tells of rules whose age it can't check | `test_a_stop_is_silent_of_rules_whose_age_it_cant_check` |
 
 ## Not seen here
 
 - A file that another program holds open, on Windows: the tests stand in for it.
+- A quote that a Stop cut in the middle of a word, before that word became a term: if its note changes too, the same finding is told once more.
 - The real vault (check 6 of the eval): the coordinator's, with the findings read one by one.
