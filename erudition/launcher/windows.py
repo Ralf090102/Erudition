@@ -5,6 +5,9 @@ with the folder of the versions written into it, and Python runs it with
 `-I -S`. So it uses the standard library alone, reads nothing of the current
 folder and nothing of the environment, and names each file by its full path.
 
+The bridge (`erudition.launcher.with_bridge`) is this file too, beside the
+`cli.py` of a uv tool install that it stands in for (`instead_of`).
+
 It starts the version that `current` names and gives back its exit code. When
 `current` can't be used, that is the newest whole version, with a line on
 stderr. `read` is also how every other reader of `current` and `state.json`
@@ -28,7 +31,7 @@ import time
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any
+    from typing import Any, NoReturn
 
 HOME = "@HOME@"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
@@ -99,11 +102,26 @@ def is_whole(home: str, version: str) -> bool:
 
 
 def newest(home: str) -> str | None:
+    """The newest whole version. One that this machine went back from is the
+    last to be taken: it was left on purpose."""
     try:
         names = os.listdir(os.path.join(home, "versions"))
     except OSError:
         return None
-    return max((name for name in names if rank(name) and is_whole(home, name)), key=rank, default=None)
+    there = [name for name in names if rank(name) and is_whole(home, name)]
+    left = held(home) if len(there) > 1 else None
+    return max((name for name in there if name != left), key=rank, default=None)
+
+
+def held(home: str) -> str | None:
+    """The version that `state.json` holds back."""
+    import json
+
+    try:
+        version = json.loads(read(os.path.join(home, "state.json")) or b"")["held"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return version if isinstance(version, str) and rank(version) else None
 
 
 def choose(home: str) -> str | None:
@@ -197,6 +215,10 @@ def run_version(home: str, args: list[str]) -> int:
     if version is None:
         say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
         return code_for_nothing(args)
+    return start_version(home, version, args)
+
+
+def start_version(home: str, version: str, args: list[str]) -> int:
     if is_guard(args):
         return 0 if start([python(home, version), "-P", "-c", ASK, program(home, version), *args]) == YES else 2
     return start([python(home, version), "-P", "-m", "erudition", *args])
@@ -209,8 +231,42 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001
         say(f"the launcher failed ({type(exc).__name__}: {exc})")
         code = code_for_nothing(args)
+    leave(code)
+
+
+def leave(code: int) -> NoReturn:
     # platform: Windows' exit codes have 32 bits without a sign (Ctrl-C is 3221225786), and Python's exit takes them with one.
     os._exit(code if code < 2**31 else code - 2**32)
+
+
+def instead_of(before: Callable[[], object]) -> object:
+    """What the bridge in a uv tool install runs in place of `before`, that
+    install's own `main`: the version that the launcher would run, and
+    `before` only where there is none. Its answer as the guard is held to the
+    same rule as a version's (`ASK`)."""
+    args = sys.argv[1:]
+    try:
+        version = choose(HOME)
+        if version is not None:
+            leave(start_version(HOME, version, args))
+    except Exception as exc:  # noqa: BLE001
+        say(f"the bridge failed ({type(exc).__name__}: {exc})")
+        leave(code_for_nothing(args))
+    if not is_guard(args):
+        return before()
+    said: object = None
+    try:
+        said = before()
+    except SystemExit as end:
+        said = end.code
+    except BaseException as exc:  # noqa: BLE001
+        say(f"the guard failed ({type(exc).__name__}: {exc})")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            continue
+    leave(0 if said == 0 else 2)
 
 
 if __name__ == "__main__":

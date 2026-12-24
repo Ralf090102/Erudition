@@ -64,6 +64,7 @@ SCOPE_STATUS = {
     "sync": "Vault sync failed; open a personal session to fix it.",
     "conflict": "Vault has unresolved conflicts; open a personal session.",
     "version": "Erudition {installed} differs from the pinned {pin}.",
+    "held_back": "Erudition {held} is held back on this machine; {installed} is in use.",
     "host": "Unknown host {host} in the manifest.",
     "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
     "access": "stop: access files changed outside the personal account; not committed",
