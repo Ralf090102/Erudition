@@ -758,16 +758,39 @@ def test_a_load_that_follows_a_question_finds_the_world_as_the_question_did(vaul
     """Every open tab loads what changed at the same moment, while threads go
     on writing: with a look at the disk for each load, each tab had the
     document built again. What a person asks for is from now."""
-    page = tab(account, look_every=3600, look_lively=3600)
-    topics = page.topics()
-    told, built = page.tags(*topics), page.server.documents.built
+    changes_with_the_note = [topic for topic in tab(account).topics() if not topic.startswith("settings:")]
+    for n, topic in enumerate(changes_with_the_note):
+        page = tab(account, look_every=3600, look_lively=3600)
+        told, built = page.tags(topic)[topic], page.server.documents.built
+        asked = json.loads(json.dumps(ASKED).replace("toolu_q1", f"toolu_{n}").replace("tomatoes", f"crop {n}"))
+        append(vault, THREAD[account], asked, {"type": "custom-title", "customTitle": f"Crop {n}"})
+        note = vault / PROJECT[account]
+        note.write_text(note.read_text(encoding="utf-8") + "\nWritten after the question.\n", encoding="utf-8", newline="\n")
+        assert (page.load(topic, follows=True)[1], page.server.documents.built) == (told, built), topic
+        now = page.load(topic)[1]
+        assert now != told and page.load(topic, follows=True)[1] == now, topic
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_what_a_question_built_after_home_is_compared_with_the_disk_once(vault, tab, clock, account):
+    """Home takes a while, and by then the question's look is old: the first
+    load of another document makes sure of it for those of the other tabs."""
+    page, topic = tab(account, look_every=3600, look_lively=3600), f"thread:{THREAD[account]}"
+    told = page.tags("home", topic)[topic]
+    assert page.load(topic, follows=True)[1] == told
+    built = page.server.documents.built
     append(vault, THREAD[account], ASKED)
-    note = vault / PROJECT[account]
-    note.write_text(note.read_text(encoding="utf-8") + "\nWritten after the question.\n", encoding="utf-8", newline="\n")
-    assert {topic: page.load(topic, follows=True)[1] for topic in topics} == told and page.server.documents.built == built
-    now = {topic: page.load(topic)[1] for topic in topics}
-    assert [topic for topic in topics if now[topic] == told[topic]] == [f"settings:{THREAD[account]}"]
-    assert {topic: page.load(topic, follows=True)[1] for topic in topics} == now
+    assert (page.load(topic, follows=True)[1], page.server.documents.built) == (told, built)
+    assert told != page.load(topic)[1]
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_what_a_visit_built_is_compared_with_the_disk_by_the_load_that_follows(vault, tab, clock, account):
+    """A visit builds Home twice on one look, the second time with the visit in it."""
+    page = tab(account, look_every=3600, look_lively=3600)
+    visited = page.get("/api/home")[1]
+    append(vault, THREAD[account], ASKED)
+    assert page.load("home", follows=True)[1] not in (None, visited)
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -796,8 +819,57 @@ def test_a_document_that_couldnt_be_built_for_a_question_is_built_for_the_load_t
     assert threadpage.Threads.active is real and page.load("active", follows=True)[0] == 200
 
 
+def becomes_a_link_to_a_personal_session(vault: Path) -> None:
+    """acme's transcript does."""
+    session = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Garden")
+    session.prompt("Who comes?")
+    session.title("The surprise party")
+    private = session.save(personal_config_dir())
+    own = Path.home() / ".claude-acme/projects/-code" / private.name
+    own.rename(own.with_name("aside"))
+    ui_world.link(own, private)
+
+
+def test_a_transcript_that_moves_while_home_is_built_is_shown_from_where_it_lies(vault, tab, clock, monkeypatch):
+    """The list of threads is built after Home, on the same look."""
+    page, real = tab("acme", look_every=3600, look_lively=3600), home.build
+    page.tags("home", "active")
+    append(vault, "thread-bakery", ASKED)
+    with monkeypatch.context() as patched:
+        def build(*args, **kwargs):
+            built = real(*args, **kwargs)
+            becomes_a_link_to_a_personal_session(vault)
+            return built
+
+        patched.setattr(home, "build", build)
+        page.server.documents._look = None
+        page.tags("home", "active")
+    said = page.load("active", follows=True)[2]
+    assert "surprise" not in json.dumps(said) and said["threads"] == []
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["a file can't be opened", "it can't be built"])
+def test_what_is_built_again_and_again_without_a_change_doesnt_make_the_server_look_more_often(vault, tab, clock, monkeypatch, fails):
+    held, page = Held(monkeypatch), tab(look_every=3600, look_lively=0, lively=0.3)
+    page.tags("home", "active")
+    append(vault, "thread-bakery", ASKED)
+    if fails:
+        monkeypatch.setattr(threadpage.Threads, "active", lambda *args, **kwargs: 1 / 0)
+    else:
+        binding = threadpage._file(vault, "thread-bakery", ".json")
+        os.utime(binding, ns=(binding.stat().st_atime_ns, binding.stat().st_mtime_ns + 1_500_000_000))
+        held.paths = {binding: 0}
+    until = time.monotonic() + 0.6
+    while time.monotonic() < until:
+        page.tags("active")
+        time.sleep(0.02)
+    built = page.server.documents.built
+    page.tags("active")
+    assert page.server.documents.built == built
+
+
 @pytest.mark.parametrize("asks_again", [False, True], ids=["loaded at once", "asked about first"])
-def test_a_transcript_is_opened_only_where_it_lies_at_that_moment(vault, tab, clock, asks_again):
+def test_a_transcript_is_shown_only_from_where_it_lies_at_that_moment(vault, tab, clock, asks_again):
     """acme's thread wrote, Home was asked about, and then its transcript
     becomes a link to a session of the personal account. The look that Home
     took goes on to serve what follows."""
@@ -806,13 +878,7 @@ def test_a_transcript_is_opened_only_where_it_lies_at_that_moment(vault, tab, cl
     append(vault, "thread-bakery", ASKED)
     page.server.documents.look()
     page.tags("home")
-    session = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Garden")
-    session.prompt("Who comes?")
-    session.title("The surprise party")
-    private = session.save(personal_config_dir())
-    own = Path.home() / ".claude-acme/projects/-code" / private.name
-    own.rename(own.with_name("aside"))
-    ui_world.link(own, private)
+    becomes_a_link_to_a_personal_session(vault)
     if asks_again:
         page.tags("active")
     said = page.load("active", follows=True)[2]

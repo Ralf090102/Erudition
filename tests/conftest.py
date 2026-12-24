@@ -16,6 +16,7 @@ import pytest
 from hypothesis import settings
 
 import own_temp
+import pace
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
@@ -52,6 +53,25 @@ _ENV_VARS = (
     "ERUDITION_SCOPE",
     "CLAUDE_CONFIG_DIR",
 )
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _the_guards_time_is_its_own():
+    """git-guard counts the processor time of its process, which has just
+    started where it is a hook. Here thousands of tests ran in it before:
+    with Python's look for unused objects a harmless command took more than
+    the 0.6 s there are (CI, 2026-12-25)."""
+    from erudition import hook_guard
+
+    real = hook_guard._in_time
+
+    def in_time(*args, **kwargs):
+        with pace.no_tidying():
+            return real(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(hook_guard, "_in_time", in_time)
+        yield
 
 
 @pytest.fixture(autouse=True, scope="session")

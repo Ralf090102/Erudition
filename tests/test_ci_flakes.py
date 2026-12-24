@@ -4,6 +4,7 @@ a throwaway repo."""
 
 from __future__ import annotations
 
+import gc
 import os
 import subprocess
 
@@ -41,6 +42,17 @@ def test_an_existing_git_config_count_is_appended_to(tmp_path):
     assert _git(repo, "config", "--get", "user.name", env=merged) == "Someone"
     assert _git(repo, "config", "--get", "gc.auto", env=merged) == "0"
     assert _git(repo, "config", "--get", "maintenance.auto", env=merged) == "false"
+
+
+def test_a_command_is_judged_without_pythons_look_for_unused_objects():
+    """The guard counts its process's time, and after thousands of tests one
+    look takes longer than a judgement may."""
+    from erudition import guard, hook_guard
+
+    seen: list[bool] = []
+    with guard.judging() as answers:
+        assert hook_guard._in_time(lambda: seen.append(gc.isenabled()) or (guard.ALLOW, ""), answers) == (guard.ALLOW, "")
+    assert seen == [False] and gc.isenabled()
 
 
 def _vault_with_remote(tmp_path):

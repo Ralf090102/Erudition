@@ -1210,7 +1210,7 @@ class Server(ThreadingHTTPServer):
     def _look_every(self) -> float:
         """How old a look may be that answers a question. While things change
         a card would come too late with one of a second ago."""
-        is_lively = time.monotonic() - self.documents.built_at < self.limits.lively
+        is_lively = time.monotonic() - self.documents.changed_at < self.limits.lively
         return min(self.limits.look_lively, self.limits.look_every) if is_lively else self.limits.look_every
 
     def _tag(self, topic: str, view: AccountView | None, look: changes.Look) -> str:
