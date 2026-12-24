@@ -1297,6 +1297,7 @@ def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
         return looks_at_subagents(lambda: server.ask(topic, view, server.documents.look()), vault.parent)
 
     assert [asks(topic) for topic in page.topics() for _ in range(2)] == [0] * 10
+    settled(page)
     built = server.documents.built
     clock.passes(minutes=5)
     assert asks(f"thread:{THREAD[account]}") == 0 and server.documents.built == built
