@@ -47,7 +47,7 @@ READS = [
     "awk '/access.lock/ {c = 3} c-- <= 0 {next} {print}' src/*.py | grep -v '^$' | nl",
     "grep -n access.lock src/a.py | awk '{print $1}'",
     "grep -rn 'machines.toml' src docs", "rg -n 'access\\.lock|machines\\.toml' src | head", "git commit -m 'Say what access.lock holds'", "git log -S access.lock --oneline",
-    "cat tests/data/machines.toml", "cp tests/data/machines.toml /tmp/x/machines.toml", "sed -n '/access.lock/p' src/a.py",
+    "cat tests/data/machines.toml", "cp tests/data/machines.toml <code>/x/machines.toml", "sed -n '/access.lock/p' src/a.py",
 ]
 
 

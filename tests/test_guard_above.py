@@ -79,6 +79,7 @@ def test_each_way_to_read_the_vault_as_a_whole_is_refused_from_above(judged, way
     command = way.replace("<vault>", folder.rstrip("/") if way.count("<vault>/") else folder)
     if "/*/*.md" in way:
         command = command.replace("/*/*.md", "/**/*.md" if folder == "/" else "/*" * depth + "/*/*.md")
+    command = command.replace("'/'/", "'/'")  # `'/'/x` is `//x`, on Windows a computer of the network
     if "-exec" in way:
         assert judged(command)[0] == 2, command
     elif NAMES_ONLY.search(way):
@@ -117,18 +118,18 @@ def test_a_program_that_may_read_all_it_is_given_is_refused_a_folder_that_holds_
 @pytest.mark.parametrize("command", [
     "ls ~", "ls -la ~ ~/Projects /", "ls ~/Projects/*", "ls -d ~/Projects/*/", "ls ~/*/*/*", "find ~ -name x", "find / -name x -type f", "find ~ -maxdepth 3 -name '*.md' | head",
     "fd x ~", "tree -L 1 ~/Projects", "du -sh ~", "df -h /", "stat ~", "test -d ~/Projects && echo yes", "[ -d ~ ]", "[[ -d ~/Projects ]] && echo yes", "echo ~ $HOME /",
-    "cd ~ && ls", "cd ~/Projects && ls -la && pwd", "cd ~ && cd Projects/code && rg x", "cd ~ && git -C Projects/code/Playground log -3", "git -C ~/Projects status", "mkdir -p ~/Projects",
-    "grep -rn x <code>", "rg x <code>/Playground", "rg x <code>/Playground <code>/JAT /usr/include", "grep -r x ~/Projects/code", "cd ~ && rg x Projects/code",
-    "cd ~/Projects && grep -rn x code", "grep -r x ~/.config /etc", "rg x ~/Projects/code/*/src", "cat ~/Projects/code/*/README.md", "cat ~/Projects/*/README.md", "cat ~/.zshrc ~/*.txt",
-    "grep x ~/Projects/code/*/*.md", "cp -r <code>/Playground /tmp/x", "cp -r /tmp/x ~", "cp notes.txt ~/", "mv x.txt y.txt ~/Projects/", "rsync -a host:x ~/", "scp host:x ~",
-    "ln -s /tmp/x ~", "tar -xzf x.tgz -C ~", "tar -C ~ -czf x.tgz .config", "tar -C ~/Projects -c code | wc -c", "cat x | rg y", "cd ~ && cat x | grep y", "cd ~ && cat .zshrc | rg alias",
+    "cd ~ && ls", "cd ~/Projects && ls -la && pwd", "cd ~ && cd Projects/Code && rg x", "cd ~ && git -C Projects/Code/Playground log -3", "git -C ~/Projects status", "mkdir -p ~/Projects",
+    "grep -rn x <code>", "rg x <code>/Playground", "rg x <code>/Playground <code>/JAT /usr/include", "grep -r x ~/Projects/Code", "cd ~ && rg x Projects/Code",
+    "cd ~/Projects && grep -rn x Code", "grep -r x ~/.config /etc", "rg x ~/Projects/Code/*/src", "cat ~/Projects/Code/*/README.md", "cat ~/Projects/*/README.md", "cat ~/.zshrc ~/*.txt",
+    "grep x ~/Projects/Code/*/*.md", "cp -r <code>/Playground /tmp/x", "cp -r /tmp/x ~", "cp notes.txt ~/", "mv x.txt y.txt ~/Projects/", "rsync -a host:x ~/", "scp host:x ~",
+    "ln -s /tmp/x ~", "tar -xzf x.tgz -C ~", "tar -C ~ -czf x.tgz .config", "tar -C ~/Projects -c Code | wc -c", "cat x | rg y", "cd ~ && cat x | grep y", "cd ~ && cat .zshrc | rg alias",
     "tr / - < x", "tr -d '~'", "cut -d / -f 2 x", "awk -F / '{print $2}' x", "sort -t / -k 2 x", "grep -n / x", "grep -rn '~' src", "grep -rn / src", "rg '~/' src", "rg / src",
     "sed 's/a/b/' x", "sed -n '/a/,/b/p' x", "sed -i '' 's/x/~/' y", "grep -vE '^\\s+(~|\\^)' x", "grep -rnE '/:a|/b' src", "awk '/a/ {print}' x", "sed s,/,~, x",
     "git log HEAD~..", "git diff HEAD~ -- src", "git show HEAD~:x", "ROOT=~/Projects make", "export ROOT=~/Projects", "npx vite build --base=/", "curl http://localhost:3000/",
     "curl -s https://example.com/ -o ~/x.html", "docker run -v <code>:/x image", "docker exec app cat /etc/hosts", "python3 -c \"print('a / b')\"", "git commit -m 'a / b ~ c'",
     "uv run erudition doctor --projects-root ~/Projects", "erudition ui --link", "grep -r x $D", "cp -r \"$D\" /tmp/x", "du -sh ~/* | sort -h | tail", "ls ~ | grep x",
-    "ls ~/Projects | while read -r d; do git -C ~/Projects/code/$d status; done", "ls -d ~/Projects/*/ | xargs -n 1 basename", "make ROOT=~/Projects",
-    "(cd ~ && ls Projects/code) | xargs -n 1 echo", "{ [ -d ~ ] && ls /tmp; } | xargs cat",
+    "ls ~/Projects | while read -r d; do git -C ~/Projects/Code/$d status; done", "ls -d ~/Projects/*/ | xargs -n 1 basename", "make ROOT=~/Projects",
+    "(cd ~ && ls Projects/Code) | xargs -n 1 echo", "{ [ -d ~ ] && ls /tmp; } | xargs cat",
     "for g in 'a b'; do wc -l \"ids-${g// /}.txt\"; done", "paste -sd~ - < x", "$R/bin/python - <<'E'\nprint(x.split(\"/\")[-3], len(y))\nE",
     "curl http://localhost/", "curl -s http://127.0.0.1/ | head", "wget -qO- http://localhost/", "docker exec app ls /", "docker exec -it app grep -r x /", "docker run --rm node:22 ls /",
     "docker compose exec db du -sh /", "docker run --rm -v <code>:/x node:22 find / -name x", "kubectl exec api-0 -- ls /", "kubectl exec api-0 -- tar cz /", "kubectl cp x api-0:/",
@@ -158,7 +159,7 @@ def test_where_the_session_stands_counts(judged, built):
     for folder in (built.home, built.vault.parent):
         for command in ("rg x", "grep -r x .", "grep -r x", "cp -r . /tmp/x", "tar cz . | wc -c", "cat */*.md" if folder != built.home else "cat */*/*.md"):
             refused(judged, command, cwd=folder)
-        for command in ("ls", "rg x code" if folder != built.home else "rg x Projects/code", "git status", "ls *", "cat *.md", "grep x *.md"):
+        for command in ("ls", "rg x Code" if folder != built.home else "rg x Projects/Code", "git status", "ls *", "cat *.md", "grep x *.md"):
             assert judged(command, cwd=folder) == (0, ""), command
 
 
@@ -175,7 +176,7 @@ def test_the_same_in_powershell(judged, command):
 @pytest.mark.parametrize("command", [
     "Get-ChildItem ~", "gci $HOME", "ls ~/Projects | Select-Object Name", "Get-ChildItem ~ -Recurse -Filter x.md | Select-Object FullName", "Test-Path ~/Projects", "Set-Location ~; Get-ChildItem",
     "Copy-Item x.txt ~", "Copy-Item -Recurse /tmp/x $HOME", "rg x <code>/Playground", "Copy-Item -Recurse <code>/Playground /tmp/x", "New-Item -ItemType Directory ~/Projects/new",
-    "cd ~; git -C Projects/code/Playground log -3", "Get-Content ~/x.txt", "Write-Output $HOME",
+    "cd ~; git -C Projects/Code/Playground log -3", "Get-Content ~/x.txt", "Write-Output $HOME",
 ])
 def test_ordinary_powershell_runs(judged, command):
     assert judged(command, tool="PowerShell") == (0, "")
