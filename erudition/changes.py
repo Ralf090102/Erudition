@@ -39,6 +39,9 @@ T = TypeVar("T")
 DOCUMENTS_KEPT = 64
 UNASKED = 600.0
 LOOK_AGAIN = dt.timedelta(seconds=15)
+READ_AGAIN = 1.0
+"""Seconds until a question on a kept look has a document built again that
+couldn't be read or built, though nothing it is made of changed."""
 TAG_DIGITS = 32
 
 
@@ -68,11 +71,20 @@ class _Values:
 
 class Look:
     """The world as it was found from one moment on: the vault's `scan`, the
-    `disk`, and beside them each viewer's own values."""
+    `disk`, and beside them each viewer's own values. One that is `kept` was
+    begun before its asker came, and one that is `spent` had a document built
+    on it, which takes a while."""
 
     def __init__(self, number: int, began: float, scan: Scan, disk: Disk | None = None):
         self.number, self.began, self.scan, self.disk = number, began, scan, disk or Disk()
+        self.kept = self.spent = False
         self._values: dict[str, _Values] = {}
+
+    def for_later(self) -> Look:
+        """This look, for one who comes after it began."""
+        other = Look(self.number, self.began, self.scan, self.disk)
+        other.kept, other._values = True, self._values
+        return other
 
     def values_of(self, viewer: str, table: access.AccessTable | None) -> _Values:
         """The viewer's values with this access: with another, none is taken over."""
@@ -82,8 +94,10 @@ class Look:
         return kept
 
     def without(self, name: Hashable, number: int) -> Look:
-        """The same look, but for the value `name`: that is asked for again."""
+        """The same look, but for the value `name`: that is asked for again.
+        It may be old by now, so it counts as `spent`."""
         other = Look(number, self.began, self.scan, self.disk)
+        other.spent = True
         other._values = {viewer: values.without(name) for viewer, values in list(self._values.items())}
         return other
 
@@ -260,6 +274,7 @@ class _Built:
     document: Document
     table: access.AccessTable | None
     look: int
+    ended: float
     vault: int
     asked: Asked
     named: dict[Hashable, tuple[Callable[[], object], object]]
@@ -274,7 +289,7 @@ class _Built:
             return False
         if self.look >= look.number:
             return self.look > look.number or self._is_as(look, values)
-        return self.settled and self._is_as(look, values)
+        return (self.settled or _was_just_tried(self.ended, look)) and self._is_as(look, values)
 
     def _is_as(self, look: Look, values: _Values) -> bool:
         try:
@@ -282,6 +297,10 @@ class _Built:
                 values.at(name, see) == found for name, (see, found) in self.named.items())
         except Exception:  # noqa: BLE001
             return False
+
+
+def _was_just_tried(ended: float, look: Look) -> bool:
+    return look.kept and time.monotonic() - ended < READ_AGAIN
 
 
 @dataclass(frozen=True)
@@ -296,10 +315,14 @@ class _Failed:
 
 @dataclass
 class _Slot:
-    """One viewer's document of one topic."""
+    """One viewer's document of one topic. It `is_sure` when its files lay
+    where they were judged to while it was read: it was built right after a
+    look, or a look that began later found the same. `tag`: the last one."""
 
     asked: float
     built: _Built | None = None
+    is_sure: bool = False
+    tag: str | None = None
     failed: _Failed | None = None
     table: access.AccessTable | None = None
     parts: Derived = field(default_factory=Derived)
@@ -309,11 +332,12 @@ class _Slot:
 class Documents:
     """The last document of each viewer and topic, `DOCUMENTS_KEPT` at most,
     and none that nobody asked for in `UNASKED` seconds. `vault` counts what
-    was read, `built` the documents built."""
+    was read, `built` the documents built. One came out other than before at
+    `changed_at`."""
 
     def __init__(self, vault: Path, manifest_path: str = DEFAULT_MANIFEST_PATH):
         self.vault = Kept(vault, manifest_path)
-        self.built = 0
+        self.built, self.changed_at = 0, float("-inf")
         self._slots: dict[tuple[str, str], _Slot] = {}
         self._numbers = itertools.count(1)
         self._look: Look | None = None
@@ -322,12 +346,15 @@ class Documents:
     def look(self, max_age: float = 0) -> Look:
         """The world from now on, or as a look that began in the last
         `max_age` seconds found it. Askers of the same moment share one."""
-        since = time.monotonic() - max_age
+        came = time.monotonic()
+        since = came - max_age
         with self._looking:
             # platform: Windows' clock stands still for 15.6 ms at a time (Python 3.11 and 3.12), so a look that began at `since` can be older.
             if self._look is None or self._look.began <= since:
                 began = time.monotonic()
                 self._look = Look(next(self._numbers), began, self.vault.scan())
+            elif self._look.began <= came:
+                return self._look.for_later()
             return self._look
 
     def look_again(self, name: Hashable) -> Look:
@@ -343,7 +370,9 @@ class Documents:
         without one). `table`: the viewer's access as this request found it,
         None for the personal account. Those who ask while it is built wait
         for that build. One that fails raises `NotBuilt` for each of them,
-        and is tried again at the next look."""
+        and is tried again at the next look (`READ_AGAIN`). A look that was kept says
+        only whether anything changed: whose a file is, is judged by a look, so
+        what is read is read right after one."""
         came = time.monotonic()
         look = look or self.look()
         slot = self._slot(viewer, topic)
@@ -351,11 +380,16 @@ class Documents:
         with slot.lock:
             now = _now()
             if slot.built and slot.built.holds(table, look, values, now):
+                slot.is_sure = slot.is_sure or look.began > slot.built.ended
                 return slot.built.document
             failed = slot.failed
-            if failed and failed.table == table and (came < failed.ended or look.number <= failed.look):
+            if failed and failed.table == table and (came < failed.ended or look.number <= failed.look or _was_just_tried(failed.ended, look)):
                 raise NotBuilt(failed.why)
-            slot.built = slot.failed = None
+            if look.kept:
+                look = self.look()
+                values = look.values_of(viewer, table)
+            slot.built, slot.failed, slot.is_sure = None, None, not look.spent
+            look.spent = True
             if slot.table != table:
                 slot.table, slot.parts = table, Derived()
             try:
@@ -366,7 +400,18 @@ class Documents:
                 raise NotBuilt(exc) from None
             if not slot.built.settled:
                 slot.parts = Derived()
+            if slot.built.document.tag != slot.tag:
+                slot.tag, self.changed_at = slot.built.document.tag, time.monotonic()
             return slot.built.document
+
+    def ask_after(self, viewer: str, topic: str, table: access.AccessTable | None, build: Builder, max_age: float) -> Document:
+        """As `ask`, for a load that follows from the answer to a question:
+        what the question found in the last `max_age` seconds is new enough,
+        if all of it could be read and `is_sure`."""
+        look, slot = self.look(max_age), self._slot(viewer, topic)
+        with slot.lock:
+            will_do = slot.built is not None and slot.built.settled and slot.is_sure
+        return self.ask(viewer, topic, table, build, look if will_do or not look.kept else None)
 
     def _slot(self, viewer: str, topic: str) -> _Slot:
         now = time.monotonic()
@@ -389,7 +434,7 @@ class Documents:
         parts.drop_unasked()
         body = json.dumps({name: value for name, value in content.items() if name != "generated_at"}, ensure_ascii=False)
         document = Document(content, tag_of(body) if sources.to_load else "", body, sources.beside)
-        return _Built(document, table, look.number, look.scan.version, sources.asked, sources.named, sources.was_read(), now,
+        return _Built(document, table, look.number, time.monotonic(), look.scan.version, sources.asked, sources.named, sources.was_read(), now,
                       sources.until or _NEVER)
 
 

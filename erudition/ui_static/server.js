@@ -164,7 +164,8 @@ function unanswered(isOneOfMany) {
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
    server is known to be gone or never proved itself. After `limit` ms it is
-   waited for no more. */
+   waited for no more: a load that has one follows from the server's word that
+   something changed, and what the server found then is new enough. */
 export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null) {
   const login = path === "/api/login";
   if ((!S.key || S.out) && !login) return null;
@@ -175,6 +176,7 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
+  if (limit && path !== CHANGES) headers["X-Erudition-Follows"] = "1";
   const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {

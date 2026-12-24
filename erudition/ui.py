@@ -30,6 +30,7 @@ import functools
 import hashlib
 import hmac
 import html
+import itertools
 import json
 import os
 import queue
@@ -78,6 +79,7 @@ _VERSION_META = b'<meta name="version" content="%s">'
 CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 LEAVING_HEADER = "X-Erudition-Leaving"
+FOLLOWS_HEADER = "X-Erudition-Follows"
 STATIC_TYPES = {
     "html": "text/html; charset=utf-8",
     "js": "text/javascript; charset=utf-8",
@@ -117,6 +119,8 @@ T3_ASKS_AT_ONCE = 4
 T3_TRIES = 3
 """How often T3 Code is asked about what a transcript shows and its word
 doesn't, before that is left to the round."""
+_NEWS, _ROUND = range(2)
+"""What an ask is for, the first in line first."""
 TOPICS_A_QUESTION = 8
 TAG_HEADER = "X-Erudition-Tag"
 # platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
@@ -137,6 +141,8 @@ class Limits:
     bind_wait: float = 3
     memories_kept: float = 10
     look_every: float = 1
+    look_lively: float = 0.3
+    lively: float = 3
     bye: float = 10
     idle: float = 600
     no_page: float = 120
@@ -363,7 +369,11 @@ class T3Watch:
     Beside that round a listed thread is asked about at once when its
     transcript shows what the kept word doesn't know of: a question opened or
     answered, or a turn ended. T3 Code can learn of it a moment later than the
-    transcript, so it is asked `T3_TRIES` times, `t3_again` seconds apart."""
+    transcript, so it is asked `T3_TRIES` times, `t3_again` seconds apart.
+    Such an ask goes ahead of the round's, since the page waits for it and the
+    first round of a server is a day of threads long. A thread that round has
+    in line and T3 Code said nothing of yet keeps its place there, unless a
+    question is open."""
 
     def __init__(self, threads: threadpage.Threads, limits: Limits,
                  ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
@@ -373,8 +383,12 @@ class T3Watch:
         self.wake, self.stopped = threading.Event(), threading.Event()
         self.lock = threading.Lock()
         self.worker: threading.Thread | None = None
-        self.asking: set[str] = set()
-        self.queue: queue.SimpleQueue[tuple[str, threading.Event]] = queue.SimpleQueue()
+        self.asking: dict[str, threading.Event] = {}
+        """What says that the answer is there, of each thread in line or being asked about."""
+        self.in_round: set[str] = set()
+        """Those of them that only a round has in line."""
+        self.queue: queue.PriorityQueue[tuple[int, int, str]] = queue.PriorityQueue()
+        self.places = itertools.count()
         self.askers: list[threading.Thread] = []
         self.asked_at = 0.0
         self.refreshed_at = float("-inf")
@@ -421,11 +435,10 @@ class T3Watch:
             for thread, one in self.followed.items():
                 if account not in (None, one.account):
                     continue
-                if thread not in self.asking and one.tries < T3_TRIES and now - one.asked >= self.limits.t3_again and one.shows.is_news(self.said(thread)):
-                    one.asked, one.answered = now, threading.Event()
+                can_ask = thread not in self.asking or thread in self.in_round and (one.shows.asking or thread in self.kept)
+                if can_ask and one.tries < T3_TRIES and now - one.asked >= self.limits.t3_again and one.shows.is_news(self.said(thread)):
+                    one.asked, one.answered = now, self._line_up(thread, _NEWS)
                     one.tries += 1
-                    self.asking.add(thread)
-                    self.queue.put((thread, one.answered))
                 if thread in self.asking and one.tries:
                     under_way.append((thread, one.answered))
         if under_way:
@@ -471,11 +484,9 @@ class T3Watch:
             with self.lock:
                 if bound.thread in self.asking:
                     continue
-                self.asking.add(bound.thread)
                 is_settled = written is not None and abs(time.time() - written.mtime / 1e9) >= self.limits.t3_settles
                 self.rounds[bound.thread] = written if is_settled else None, time.monotonic()
-            waits.append(threading.Event())
-            self.queue.put((bound.thread, waits[-1]))
+                waits.append(self._line_up(bound.thread, _ROUND))
         self._start_askers()
         until = time.monotonic() + self.limits.t3_every
         for answered in waits:
@@ -496,6 +507,26 @@ class T3Watch:
         due = [(bound, written) for bound, written in watched if now - asked.get(bound.thread, float("-inf")) >= self.limits.t3_quiet]
         return sorted(due, key=lambda one: (one[0].account not in viewers, -(one[1].mtime if one[1] else 0)))
 
+    def _line_up(self, thread: str, rank: int) -> threading.Event:
+        """Have `thread` asked about, with the lock held. One that a round
+        has in line moves ahead with its news."""
+        if rank == _ROUND:
+            self.in_round.add(thread)
+        else:
+            self.in_round.discard(thread)
+        self.queue.put((rank, next(self.places), thread))
+        return self.asking.setdefault(thread, threading.Event())
+
+    def _next(self) -> str:
+        """The thread to ask about now. The place that one with news left in
+        the round's line is passed over."""
+        while True:
+            rank, _, thread = self.queue.get()
+            with self.lock:
+                if rank == _NEWS or thread in self.in_round:
+                    self.in_round.discard(thread)
+                    return thread
+
     def _start_askers(self) -> None:
         with self.lock:
             self.askers = [asker for asker in self.askers if asker.is_alive()]
@@ -505,7 +536,7 @@ class T3Watch:
 
     def _ask_on(self) -> None:
         while True:
-            thread, answered = self.queue.get()
+            thread = self._next()
             try:
                 found = None if self.stopped.is_set() else self.ask(thread)
                 with self.lock:
@@ -515,8 +546,7 @@ class T3Watch:
                         self.kept[thread] = found
             finally:
                 with self.lock:
-                    self.asking.discard(thread)
-                answered.set()
+                    self.asking.pop(thread).set()
 
 
 class SplitWarmer:
@@ -1161,7 +1191,7 @@ class Server(ThreadingHTTPServer):
         self.newest.wanted()
         if view is None:
             self.doctor.look()
-        look = self.documents.look(self.limits.look_every)
+        look = self.documents.look(self._look_every())
         tags = {topic: self._tag(topic, view, look) for topic in have}
         again = self._after_t3(view)
         return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags}
@@ -1169,13 +1199,19 @@ class Server(ThreadingHTTPServer):
     def _after_t3(self, view: AccountView | None) -> changes.Look | None:
         """The world with T3 Code's word on what a transcript just showed; None
         when nothing is asked, or no answer came in `t3_hold` seconds. The page
-        loads a document that changed once in 2 s: told of the transcript
+        loads a document that changed once in 1.5 s: told of the transcript
         first, it would show T3 Code's word that much later."""
         until, told = time.monotonic() + self.limits.t3_hold, None
         for thread, answered in self.t3.ask_at_once(view.account if view else None):
             if answered.wait(max(until - time.monotonic(), 0)):
                 told = self.documents.look_again(("t3 code on", thread))
         return told
+
+    def _look_every(self) -> float:
+        """How old a look may be that answers a question. While things change
+        a card would come too late with one of a second ago."""
+        is_lively = time.monotonic() - self.documents.changed_at < self.limits.lively
+        return min(self.limits.look_lively, self.limits.look_every) if is_lively else self.limits.look_every
 
     def _tag(self, topic: str, view: AccountView | None, look: changes.Look) -> str:
         try:
@@ -1185,11 +1221,15 @@ class Server(ThreadingHTTPServer):
         except changes.NotBuilt as exc:
             return failed_tag(exc, view.account if view else access.PERSONAL)
 
-    def ask(self, topic: str, view: AccountView | None, look: changes.Look | None = None) -> changes.Document:
+    def ask(self, topic: str, view: AccountView | None, look: changes.Look | None = None, follows: bool = False) -> changes.Document:
         """The viewer's document of `topic`, kept or built now. That there is
-        none for the viewer is kept as well, and raised as its builder did."""
-        document = self.documents.ask(view.account if view else access.PERSONAL, topic, view.table if view else None,
-                                      self._builder(topic, view), look)
+        none for the viewer is kept as well, and raised as its builder did.
+        One that `follows` from a question's answer is as the question found
+        it, or newer: every open page loads what changed at that moment, and
+        one look serves them."""
+        viewer, table, build = view.account if view else access.PERSONAL, view.table if view else None, self._builder(topic, view)
+        document = (self.documents.ask_after(viewer, topic, table, build, self.limits.look_lively) if follows
+                    else self.documents.ask(viewer, topic, table, build, look))
         if refused := document.beside.get("refused"):
             raise refused.with_traceback(None)
         if topic in ("home", "active"):
@@ -1215,13 +1255,13 @@ class Server(ThreadingHTTPServer):
 
         return build
 
-    def home_document(self, view: AccountView | None, visit: bool) -> changes.Document:
+    def home_document(self, view: AccountView | None, visit: bool, follows: bool = False) -> changes.Document:
         """The home document. Without a `visit` (the rail's poll) nothing is
         recorded of what it showed; a visit is, also when the document was
         kept, and the document says what is new since."""
         if view is None:
             self.doctor.start_if_old()
-        document = self.ask("home", view)
+        document = self.ask("home", view, follows=follows)
         shown = document.beside.get("log lines")
         if not visit or shown is None:
             return document
@@ -1326,11 +1366,11 @@ class Server(ThreadingHTTPServer):
         sources = changes.Sources(self.documents.look())
         return sources, _reading(view, sources)
 
-    def thread(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
-        return self.ask(f"thread:{_text(body, 'thread', _THREAD_CHARS)}", view)
+    def thread(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask(f"thread:{_text(body, 'thread', _THREAD_CHARS)}", view, follows=follows)
 
-    def active(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
-        return self.ask("active", view)
+    def active(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask("active", view, follows=follows)
 
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"split": self.threads.split(_text(body, "thread", _THREAD_CHARS), view)}
@@ -1347,8 +1387,8 @@ class Server(ThreadingHTTPServer):
         session = self.threads.session(_text(body, "thread", _THREAD_CHARS), view)
         return {"tree": loadtree.document(self.config, session, view) if session else None}
 
-    def context_settings(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
-        return self.ask(f"settings:{_text(body, 'thread', _THREAD_CHARS)}", view)
+    def context_settings(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask(f"settings:{_text(body, 'thread', _THREAD_CHARS)}", view, follows=follows)
 
     def change_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         thread = _text(body, "thread", _THREAD_CHARS)
@@ -1377,13 +1417,13 @@ class Server(ThreadingHTTPServer):
         return reader.search(self.config.vault_path, seeing, interface, query, project=project or None, archive=archive,
                              extra=self._memories_outside(view), scan=sources.scan)
 
-    def project(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any] | changes.Document:
+    def project(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> dict[str, Any] | changes.Document:
         """One project note as the project view reads it, with its listed
         threads; `page` is which twenty of its activity."""
         path, page = _text(body, "path"), body.get("page", 0)
         if not isinstance(page, int) or isinstance(page, bool) or page < 0:
             raise Refused(400, "page is a whole number from 0.")
-        return self._project(*self._look_now(view), path, page) if page else self.ask(f"project:{path}", view)
+        return self._project(*self._look_now(view), path, page) if page else self.ask(f"project:{path}", view, follows=follows)
 
     def decisions(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Every decision of a project, of which its document has the newest."""
@@ -1802,6 +1842,9 @@ def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView 
 
 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
+_FOLLOWED: dict[str, Callable[[Server, dict[str, Any], AccountView | None, bool], dict[str, Any] | changes.Document]] = {
+    "/api/thread": Server.thread, "/api/active": Server.active, "/api/project": Server.project}
+"""The documents a page follows, beside those it loads with a GET."""
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/routine": Server.routine, "/api/unnamed": Server.unnamed,
@@ -1891,11 +1934,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._image(view)
         if path == "/api/context-settings":
             asked = {name: values[0] for name, values in parse_qs(urlsplit(self.path).query).items()}
-            return self._json(self.server.context_settings(asked, view))
+            return self._json(self.server.context_settings(asked, view, self._follows()))
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
-        return self._json(self.server.home_document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"]))
+        visit = parse_qs(urlsplit(self.path).query).get("poll") != ["1"]
+        return self._json(self.server.home_document(view, visit, self._follows()))
+
+    def _follows(self) -> bool:
+        """Whether the page loads this by itself, told that it changed. What
+        a person asks for is as it is now."""
+        return bool(self.headers.get(FOLLOWS_HEADER))
 
     def _image(self, view: AccountView | None) -> None:
         path = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
@@ -1961,6 +2010,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.server.refresh(view))
         if path in _ROUTES:
             try:
+                if path in _FOLLOWED:
+                    return self._json(_FOLLOWED[path](self.server, body, view, self._follows()))
                 return self._json(_ROUTES[path](self.server, body, view))
             except TimeoutError:
                 raise Refused(503, _VAULT_BUSY) from None

@@ -62,6 +62,8 @@ COMMANDS_LIMIT = 200
 UNNAMED_LIMIT = 40
 NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0, "routine": 0}
 READERS_KEPT = 24
+"""How many transcripts beside the listed threads' are read on from where
+the last read ended; any other is read from its start."""
 JUST_STARTED = dt.timedelta(minutes=10)
 ITEMS_KEPT = 500
 STEPS_KEPT = sessions.GROWTH_POINTS
@@ -359,11 +361,13 @@ def busy(said: T3Said | None) -> bool:
     return said is not None and (said.pending > 0 or said.status in T3_WORKING)
 
 
-def _written_since(transcript: Path, since: dt.datetime) -> bool:
+def _written_since(transcript: Path, stamp: Stamp | None, since: dt.datetime) -> bool:
     """The transcript changed at or after `since`: its last record can be no
-    later. One that can't be looked at wasn't."""
+    later. One that can't be looked at wasn't. A caller that has its stamp
+    spares a look at the disk."""
     try:
-        return dt.datetime.fromtimestamp(transcript.stat().st_mtime, dt.timezone.utc) >= since
+        written = _time_of(stamp) if stamp else dt.datetime.fromtimestamp(transcript.stat().st_mtime, dt.timezone.utc)
+        return written >= since
     except (OSError, OverflowError, ValueError):
         return False
 
@@ -414,13 +418,16 @@ def _send(thread: str, message: str) -> Sent:
 
 
 class Threads:
-    """The sessions this machine's page shows. It keeps one reader per
-    transcript, so a poll reads only what was added."""
+    """The sessions this machine's page shows. It keeps the reader of each
+    listed thread's transcript, however many there are, so that a poll reads
+    only what was added, and those of `READERS_KEPT` others."""
 
     def __init__(self, config: EruditionConfig):
         self.config, self.vault = config, config.vault_path
         self.cache = self.vault / dailynote.WORKDIR / SESSION_CACHE
         self._readers: dict[Path, sessions.Reader] = {}
+        self._listed: dict[str, frozenset[Path]] = {}
+        """The transcripts that each viewer's list was last made of."""
         self._told: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
@@ -499,10 +506,11 @@ class Threads:
         problems = [] if problems is None else problems
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows, seen = [], {}
-        for bound in self._bound(view, sources):
-            word, written = said(bound.thread), sources.stamp(bound.transcript)
-            if not busy(word) and not _written_since(bound.transcript, now - idle_for):
-                continue
+        found = [(bound, said(bound.thread), sources.stamp(bound.transcript)) for bound in self._bound(view, sources)]
+        listed = [one for one in found if busy(one[1]) or _written_since(one[0].transcript, one[2], now - idle_for)]
+        with self._lock:
+            self._listed[view.account if view else access.PERSONAL] = frozenset(bound.transcript for bound, _, _ in listed)
+        for bound, word, written in listed:
             record = self._record(bound, sources)
             last = sessions._timestamp(record.updated) if record else None
             if record is None or last is None:
@@ -582,7 +590,7 @@ class Threads:
         """Every bound thread on this machine, of any account, whose
         transcript was written in the last `seconds` or that is in `busy`."""
         since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
-        return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
+        return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, None, since)]
 
     def _bound(self, view: AccountView | None, sources: Sources | None = None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound.
@@ -593,11 +601,12 @@ class Threads:
         records = self._records(sources)
         places = [_transcript_place(record, sources) for record in records]
 
-        def judged() -> list[Bound]:
-            found = sorted((bound for record in records if (bound := _bound(record, folders, view))), key=lambda bound: bound.at)
-            return list({bound.transcript: bound for bound in found}.values())
+        def judged(record: dict[str, Any], place: str) -> Bound | None:
+            return sources.parts.once(("bound", str(record.get("thread"))), (record, folders, sessions_at, place),
+                                      lambda: _bound(record, folders, view))
 
-        return sources.parts.once("bound threads", (records, folders, sessions_at, places), judged)
+        found = sorted(filter(None, map(judged, records, places)), key=lambda bound: bound.at)
+        return list({bound.transcript: bound for bound in found}.values())
 
     def _records(self, sources: Sources) -> list[dict[str, Any]]:
         """What each thread's file says, one opened again when it changed."""
@@ -779,7 +788,8 @@ class Threads:
         with self._lock:
             reader = self._readers.pop(bound.transcript, None) or sessions.PROVIDERS[bound.provider].open(bound.transcript)
             self._readers[bound.transcript] = reader
-            for oldest in list(self._readers)[:-READERS_KEPT]:
+            listed = frozenset[Path]().union(*self._listed.values())
+            for oldest in [path for path in self._readers if path not in listed][:-READERS_KEPT]:
                 del self._readers[oldest]
         return reader.read()
 

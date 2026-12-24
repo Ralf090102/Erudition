@@ -2697,7 +2697,7 @@ def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> N
         assert 14 <= paths.count("/api/changes") <= 21, f"{name} asked {paths.count('/api/changes')} times in 20 s"
 
 
-def check_what_changes_ten_times_a_second_is_loaded_every_two(site: Callable[..., Site]) -> None:
+def check_what_changes_ten_times_a_second_is_loaded_every_one_and_a_half(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     settled(s.page)
     asked = requests_of(s.page)
@@ -2707,9 +2707,9 @@ def check_what_changes_ten_times_a_second_is_loaded_every_two(site: Callable[...
     s.page.locator("#today li", has_text="Tray 99").wait_for(timeout=2 * WITHIN)
     for topic in ("/api/home", "/api/active"):
         at = [when for when, path in asked if path.startswith(topic)]
-        assert all(later - earlier > 1.95 for earlier, later in zip(at, at[1:], strict=False)), (topic, [round(when - at[0], 2) for when in at])
+        assert all(later - earlier > 1.45 for earlier, later in zip(at, at[1:], strict=False)), (topic, [round(when - at[0], 2) for when in at])
     homes = [path for _, path in asked if path.startswith("/api/home")]
-    assert 4 <= len(homes) <= 8 and set(homes) == {"/api/home?poll=1"}, homes
+    assert 5 <= len(homes) <= 10 and set(homes) == {"/api/home?poll=1"}, homes
 
 
 def check_an_answer_older_than_the_document_loads_nothing(site: Callable[..., Site]) -> None:

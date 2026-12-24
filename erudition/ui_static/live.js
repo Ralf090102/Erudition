@@ -9,7 +9,7 @@ import {S} from "./state.js";
 import {h} from "./dom.js";
 import {question, tagOf} from "./server.js";
 
-const EVERY_MS = 1_000, LOAD_MS = 2_000, LIMIT_MS = 5_000, LONGEST_MS = 40_000;
+const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000;
 const loads = new Map();
 let shown = () => [], timer = 0, asking = false, atOnce = false;
 

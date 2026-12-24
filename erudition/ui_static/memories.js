@@ -215,7 +215,7 @@ function newSince() {
     M.unmarked ? h("p", {class: "bad small", role: "status"}, M.unmarked) : null,
     h("ul", {class: "bare new-list"}, items.map(item => h("li", {},
       h("span", {class: "mono muted"}, item.kind === "decision" ? "Decision" : "Memory"),
-      h("a", {class: "title", href: item.kind === "decision" ? address("project", item.path) : address("memories", "", {open: item.id}),
+      h("a", {class: "title", href: item.kind === "decision" ? address(item.side ? "note" : "project", item.path) : address("memories", "", {open: item.id}),
         "data-k": `new ${item.kind} ${item.id ?? item.path} ${item.title}`}, nameOf(item.title)),
       h("span", {class: "small muted"}, [item.project, /^\d{4}-\d{2}-\d{2}$/.test(item.at) ? shortDay(item.at) : moment(instant(item).toISOString())].filter(Boolean).join(" · "))))),
     more > 0 ? muted(`and ${plural(more, "more")}`) : null);

@@ -8,7 +8,7 @@ Every open tab learns of a change within 2 seconds, and nothing is loaded when n
    - The timers that did this go: `thread.js`'s 5 s, `rail.js`'s 30 s, `home.js`'s follow-ups for `active`. `sync.js`, `settings.js` and doctor's follow-up keep theirs.
    - A hidden tab pings as today and asks at once when it is shown.
    - After three failed questions 01's bar takes over.
-2. **How it is drawn.** With `drawSoon`: nothing moves while a person types, has text selected or holds a button. A document that keeps changing is asked for at most once every 2 s.
+2. **How it is drawn.** With `drawSoon`: nothing moves while a person types, has text selected or holds a button. A document that keeps changing is asked for at most once every 1.5 s (2 s until 0.24.1, see the plan's amendments).
 3. Loads that follow a tag use `/api/home?poll=1`: they are no visit. A visit is a page opened or gone back to, as today.
 4. **What the old timers also did:**
    - the context settings of the open thread follow the topic `settings:<id>`, so a change made in a terminal shows;
