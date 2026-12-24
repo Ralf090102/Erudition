@@ -961,15 +961,43 @@ def test_with_a_mapped_note_missing_an_unchanged_session_start_works_nothing_out
 
     assert runs() == 0 and third <= set(_deny(world))
     side.parent.mkdir()
+    assert runs() == 0 and third <= set(_deny(world))
     side.write_text("---\ntype: idea\n---\n\n# Side\n", encoding="utf-8")
     assert runs() == 1 and third <= set(_deny(world))
     side.write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
     world.write_manifest(MANIFEST.replace("[zones.", '[zones."shared/side"]\nnotes = ["01-Projects/Group"]\n\n[zones.', 1) + SIDE)
     world.approve()
     assert runs() == 0 and not third & set(_deny(world))
+    text = side.read_text(encoding="utf-8")
+    side.unlink()
+    assert runs() == 0 and third <= set(_deny(world))
+    side.write_text(text, encoding="utf-8")
+    assert runs() == 0 and not third & set(_deny(world))
     side.unlink()
     side.parent.rmdir()
     assert runs() == 0 and third <= set(_deny(world))
+
+
+def test_a_projects_note_is_looked_for_once_in_a_run(world, monkeypatch):
+    """However many accounts and repos ask, a checkout and a link among them:
+    each search reads the notes of all projects."""
+    asked, project_note = [], access.project_note
+    monkeypatch.setattr(access, "project_note", lambda *args: asked.append(args[2]) or project_note(*args))
+    for name in ("Side", "Other"):
+        (world.vault / f"01-Projects/{name}").mkdir()
+        (world.vault / f"01-Projects/{name}/{name}.md").write_text(
+            f"---\ntype: {'idea' if name == 'Side' else 'project'}\n---\n\n# {name}\n", encoding="utf-8")
+    for name in ("Second", "Third"):
+        clone(world.code, name, REPOS["ThirdParty"])
+        _t3_worktree(world, world.code / name, "one")
+    _moved(world.code / "Third", world.home / "store/Third")
+    world.write_manifest(MANIFEST + ACME + SIDE + 'Second = "Other"\nThird = "Side"\n')
+    world.approve()
+    _refresh(world)
+    assert sorted(asked) == ["Other", "Side"]
+    assert _closed(world, *(world.code / name for name in ("ThirdParty", "Second", "Third"))) == [True] * 3
+    asked.clear()
+    assert _refresh(world) == [] and sorted(asked) == ["Other", "Side"]
 
 
 def test_the_projects_map_alone_closes_no_repo_that_a_zone_claims_and_tells_the_guards_nothing(world):

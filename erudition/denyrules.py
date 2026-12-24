@@ -282,14 +282,22 @@ class HintsUnread(DenyRulesError):
         self.hides_repos = hides_repos
 
 
-class _Live(NamedTuple):
+@dataclass(frozen=True)
+class _Live:
     """The live hints, what a repo that no zone claims counts as, and the
-    `noteless` repos, which only the deny rules ask for."""
+    `noteless` repos, which only the deny rules ask for. Good for one run: it
+    keeps the answers of `note_of`, each a search through all projects."""
 
     projects: Mapping[str, str]
     notes: str
     unclaimed: str | None = None
     noteless: frozenset[str] = frozenset()
+    _notes_of: dict[str, str | None] = field(default_factory=dict, compare=False)
+
+    def note_of(self, table: AccessTable, vault: Path, project: str) -> str | None:
+        if project not in self._notes_of:
+            self._notes_of[project] = access.project_note(table, vault, project, self.notes)
+        return self._notes_of[project]
 
 
 def survey(root: Path | None) -> Survey:
@@ -378,7 +386,7 @@ def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dic
     Whose they are isn't known, so their deny rules are a personal repo's;
     the guards leave them unjudged."""
     return {folder: project for folder, project in _by_the_map_alone(table, repos, live).items()
-            if access.project_note(table, vault, project, live.notes) is None}
+            if live.note_of(table, vault, project) is None}
 
 
 def _by_the_map_alone(table: AccessTable, repos: Survey, live: _Live) -> dict[Path, str]:
@@ -387,15 +395,18 @@ def _by_the_map_alone(table: AccessTable, repos: Survey, live: _Live) -> dict[Pa
             and access.repo_zone(table, folder, origin, folder.parent) is None}
 
 
-def _folderless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> frozenset[str]:
-    """Those of the `noteless` repos whose project has no folder either. No
-    note is read for that, and such a project gets its note only with one."""
-    alone, folders = _by_the_map_alone(table, repos, live), set()
+def _fileless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> frozenset[str]:
+    """Those of the `noteless` repos whose project has no file where its note
+    would lie. None is read for that, and such a project gets its note only
+    with one."""
+    alone = _by_the_map_alone(table, repos, live)
+    mapped, there = {folded(project.strip()) for project in alone.values()}, set()
     if alone:
         with contextlib.suppress(OSError):
             for first in _folders_in(vault / live.notes.strip("/")):
-                folders |= {folded(folder.name) for folder in (first, *_folders_in(first))}
-            return frozenset(folder.name for folder, project in alone.items() if folded(project.strip()) not in folders)
+                there |= {folded(folder.name) for folder in (first, *_folders_in(first))
+                          if folded(folder.name) in mapped and _kind(folder / f"{folder.name}.md") != _NOWHERE}
+            return frozenset(folder.name for folder, project in alone.items() if folded(project.strip()) not in there)
     return frozenset()
 
 
@@ -638,7 +649,8 @@ def _holds(folder: Path, place: Path) -> bool:
 
 def _survey_zone(table: AccessTable, folder: Path, origin: str | None, root: Path, vault: Path,
                  live: _Live) -> str | None:
-    zone = access.repo_zone(table, folder, origin, root, automation_projects=live.projects, vault=vault, projects_notes=live.notes)
+    zone = access.repo_zone(table, folder, origin, root, automation_projects=live.projects, vault=vault,
+                            projects_notes=live.notes, note_of=functools.partial(live.note_of, table, vault))
     return zone or live.unclaimed
 
 
@@ -688,7 +700,7 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
 
 
 def _with_noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> _Live:
-    return live._replace(noteless=frozenset(folder.name for folder in noteless(table, vault, repos, live)))
+    return replace(live, noteless=frozenset(folder.name for folder in noteless(table, vault, repos, live)))
 
 
 def _repo_rules(folder: Path) -> list[str]:
@@ -824,19 +836,20 @@ class _Settings:
 
 class _Found(NamedTuple):
     """What the rules of every account are made from besides the approved
-    table. `live` knows the `_folderless` repos. `unread`: why it isn't all
-    of the live hints."""
+    table. `live` knows the `_fileless` repos. `unread`: why it isn't all of
+    the live hints. `held`: looked up while the vault's lock is held."""
 
     repos: Survey
     live: _Live
     unread: HintsUnread | None
+    held: bool = False
 
     @classmethod
     def on(cls, host: str | None, vault: Path, table: AccessTable, repos: Survey | None = None) -> _Found:
         repos = survey(table.projects_root(host)) if repos is None else repos
         try:
             live = _repo_hints(vault, table)
-            return cls(repos, live._replace(noteless=_folderless(table, vault, repos, live)), None)
+            return cls(repos, replace(live, noteless=_fileless(table, vault, repos, live)), None)
         except HintsUnread as exc:
             return cls(repos, _Live(*exc.known), exc)
 
@@ -860,7 +873,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
-    repos, live, unread = found
+    repos, live, unread, held = found
     changes: list[Change] = []
     failed: list[DenyRulesError | OSError] = []
     with logline.vault_lock(vault):
@@ -885,8 +898,8 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                 and all(_strings(record, "wanted") <= set(file.deny) for file in files)):
             return []
         if not unread:
-            folderless, live = live.noteless, _with_noteless(table, vault, repos, live)
-            stamp = stamp if live.noteless == folderless else None
+            fileless, live = live.noteless, _with_noteless(table, vault, repos, live)
+            stamp = stamp if live.noteless == fileless else None
         want = _wanted(table, account_id, vault, host, repos, seen, live)
         root = table.projects_root(host)
         away = root is not None and _kind(root) == _NOWHERE and (was is None or was.projects_root(host) == root)
@@ -896,10 +909,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             if stale and approved is None:
                 unread = DenyRulesError(f"can't read {access.LOCK_PATH}, so no rule was taken away")
             stale, stamp = set(), None
-        if stale:
-            now = _Found.on(host, vault, table, _asked_again(repos, root, stale))
-            if now != found:
-                return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
+        if stale and not held:
+            now = _Found.on(host, vault, table, _asked_again(repos, root, stale))._replace(held=True)
+            return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 

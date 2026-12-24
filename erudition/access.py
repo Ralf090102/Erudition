@@ -423,7 +423,7 @@ def repo_zone(
     table: AccessTable, repo_dir: Path, remote_url: str | None, projects_root: Path,
     *, automation_projects: Mapping[str, str] | None = None, vault: Path | None = None,
     projects_notes: str = DEFAULT_PROJECTS_NOTES, name_key: Callable[[str], str] = same_path_key,
-    resolve_aliases: bool = True,
+    resolve_aliases: bool = True, note_of: Callable[[str], str | None] | None = None,
 ) -> str | None:
     """The zone a code repo belongs to, or None (unjudged).
 
@@ -434,7 +434,8 @@ def repo_zone(
     `file://`), or its folder maps (`[automation.projects]`) to
     a personal project note; else None. `name_key` is the form folder names
     are compared in; without `resolve_aliases` an ssh alias host matches no
-    `remotes` prefix.
+    `remotes` prefix. `note_of` answers for `project_note` when the caller
+    asks about many repos.
     """
     folder = _top_folder(repo_dir, projects_root)
     if folder is None:
@@ -453,7 +454,7 @@ def repo_zone(
         return PERSONAL
     note_name = next((note for name, note in (automation_projects or {}).items() if same_path_key(name) == key), None)
     if note_name and vault is not None:
-        note = project_note(table, vault, note_name, projects_notes)
+        note = note_of(note_name) if note_of else project_note(table, vault, note_name, projects_notes)
         if note is not None and zone_of(table, note) == PERSONAL:
             return PERSONAL
     return None
