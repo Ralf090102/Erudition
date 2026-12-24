@@ -1000,7 +1000,7 @@ def check_access_is_taken_away_from_the_page(site: Callable[..., Site], shots: P
         box(page, "professional/acme", action).uncheck()
     text = look_at_it(page)
     in_order(text, "Your change", "acme loses its access to professional/acme: read, write, add Log lines", "acme can no longer read",
-             "It opens nothing that is closed now.", "Apply")
+             "It opens nothing on this machine that is closed now.", "Apply")
     assert access_part(page, "What changes").get_by_role("checkbox").count() == 0
     seen_at_every_width(page, shots, "revoke")
     apply_it(page)
@@ -1285,7 +1285,7 @@ def check_a_plan_that_opens_nothing_says_so(site: Callable[..., Site], shots: Pa
     page = access_tab(s)
     box(page, "shared/tools", "read").check()
     text = look_at_it(page)
-    in_order(text, "acme gets access to shared/tools: read", "It opens nothing that is closed now.", "Apply")
+    in_order(text, "acme gets access to shared/tools: read", "It opens nothing on this machine that is closed now.", "Apply")
     seen_at_every_width(page, shots, "opens-nothing")
 
 

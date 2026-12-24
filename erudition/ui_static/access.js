@@ -203,7 +203,7 @@ function planPart() {
     plan.opens.map(line => h("p", {class: "accent"}, line)),
     all(plan.gains, "gains", "accent"),
     all(plan.losses, "losses"),
-    plan.gains.length || plan.opens.length || plan.found.length ? null : h("p", {}, "It opens nothing that is closed now."),
+    plan.gains.length || plan.opens.length || plan.found.length ? null : h("p", {}, "It opens nothing on this machine that is closed now."),
     plan.closed.length ? h("div", {class: "counted"}, lines(key("closed"), plan.closed, "small muted")) : null,
     offers.length ? h("div", {class: "offers"}, headed("Linked from what becomes readable, and closed", plan.offers),
       muted("Tick what is to be opened too. What isn't ticked stays closed."), offers.map(offer => offered(offer, key)), more) : null,

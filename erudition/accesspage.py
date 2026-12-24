@@ -85,7 +85,7 @@ class Desk:
             "state": "ok",
             "accounts": [{"account": spec.id, "allow": _grants(spec), "in_force": _grants(lock.accounts.get(spec.id))}
                          for spec in sorted(table.accounts.values(), key=lambda spec: spec.id) if spec.id != PERSONAL],
-            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos)]}
+            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos, *zone.remotes)]}
                       for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
             "waiting": [in_words(line) for line in _waiting(plan)],
         }

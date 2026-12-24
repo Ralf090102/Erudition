@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 import own_temp
-from erudition import access, access_plan, accesspage, logline, ui
+from erudition import access, access_plan, accesspage, logline, syncing, ui
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_access_plan import needs_modes, shut
@@ -209,6 +209,22 @@ def test_what_the_content_scan_finds_is_said_of_the_plan_and_of_each_offer(desk,
         ("Look at 1 place that may be private:", ["Notes/Linked.md:3: personal note: Rowing"], 1)]
 
 
+def test_what_could_not_be_searched_is_said(desk, world):
+    (world.vault / "Shared/Alpha/pic.png").write_bytes(b"\x89PNG\x00\x00")
+    plan = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]})
+    assert says(plan["found"]) == [("1 file or folder couldn't be searched for private things:", ["Shared/Alpha/pic.png: not scanned: not text"], 1)]
+
+
+def test_the_links_of_what_waits_are_offered_with_a_grant_of_another_zone(desk, world):
+    """What waits is approved with it, and its links wouldn't be offered again."""
+    world.write("Shared/Alpha/Alpha.md", "# Alpha\n")
+    world.write("Shared/Beta/One.md", "# One\n\n[[Second]]\n")
+    world.swap('allow = ["read", "write", "log"] }]\n', 'allow = ["read", "write", "log"] }, { zone = "shared/beta", allow = ["read"] }]\n')
+    plan = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]})
+    assert plan["waiting"] == ["zed gets access to shared/beta: read"]
+    assert [offer["says"] for offer in plan["offers"]] == ["Add Notes/Second.md to shared/beta"]
+
+
 def test_a_long_list_is_counted_whole_and_named_in_part(desk, world):
     for number in range(250):
         world.write(f"Shared/Alpha/n{number:03}.md", "# Note\n")
@@ -291,6 +307,7 @@ def test_the_table_says_what_the_manifest_allows_and_what_is_in_force(desk, worl
     own = {"professional/acme": ["read", "write", "log"]}
     assert said["accounts"][0] == {"account": "acme", "allow": {**own, "shared/alpha": ["read"]}, "in_force": own}
     assert [account["account"] for account in said["accounts"]] == ["acme", "zed"]
+    assert said["zones"][0] == {"zone": "professional/acme", "holds": ["01-Projects/Acme", "github.com/acme-corp"]}
     assert said["zones"][2:] == [{"zone": "shared/alpha", "holds": ["Shared/Alpha"]}, {"zone": "shared/beta", "holds": ["Shared/Beta"]},
                                  {"zone": "shared/garden", "holds": ["01-Projects/Garden", "Garden"]}]
     assert said["waiting"] == ["acme gets access to shared/alpha: read"]
@@ -484,6 +501,33 @@ def test_an_apply_while_another_program_writes_is_answered(world, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("since", [None, "another grant", "the lock"])
+def test_only_what_was_approved_here_is_sent_to_the_other_machines(world, tmp_path, monkeypatch, since):
+    """What another program makes of the two files after the apply waits for a yes of its own."""
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world.vault))
+    git = ("git", "-C", str(world.vault), "-c", "commit.gpgsign=false")
+    for args in (["git", "init", "-q", "--bare", str(tmp_path / "remote.git")], [*git, "init", "-q", "-b", "main"], [*git, "add", "-A"], [*git, "commit", "-q", "-m", "x"],
+                 [*git, "remote", "add", "origin", str(tmp_path / "remote.git")], [*git, "push", "-q", "-u", "origin", "main"]):
+        subprocess.run(args, check=True, capture_output=True, timeout=60)
+    written: list[access_plan.Digests] = []
+    desk = accesspage.Desk(world.vault, 600, written.append)
+    apply(desk, desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]}))
+    if since == "another grant":
+        world.swap('{ zone = "shared/alpha", allow = ["read"] }', '{ zone = "shared/alpha", allow = ["read", "write"] }')
+    elif since == "the lock":
+        world.lock.write_bytes(world.lock.read_bytes() + b"\n")
+    asked_for: list[tuple[str | None, bool]] = []
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",), started_as="personal")
+    try:
+        monkeypatch.setattr(server.syncer, "ask", lambda version, at_once: asked_for.append((version, at_once)))
+        server._send_approved(*written)
+    finally:
+        server.server_close()
+    change = syncing._access_change(load_config(in_cwd=False), None)
+    assert change is not None and set(change.files) == {DEFAULT_MANIFEST_PATH, access.LOCK_PATH}
+    assert asked_for == [(None if since else change.version, True)]
 
 
 # --- the page and the commands end in the same files ------------------------------------
