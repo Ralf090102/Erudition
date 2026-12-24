@@ -13,7 +13,7 @@ const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null,
 /* What there is to tidy (v21/15): `given` is what the server said last,
    `whose` the threads it was last drawn for. */
 const T = {asked: 0, given: null, error: null, whose: null};
-const READING_MS = 2_000, ENOUGH_DAYS = 60;
+const READING_MS = 2_000, ENOUGH_DAYS = 60, BUSY = 503;
 
 /* Whether there is anything new. */
 async function ask() {
@@ -36,7 +36,7 @@ async function askTidy(asked = call("/api/memory-tidy", {})) {
   const turn = ++T.asked, said = await asked, was = JSON.stringify([T.given, T.error]);
   if (turn !== T.asked) return false;
   T.error = said.error ?? null;
-  if (said.state === "reading") setTimeout(() => { if (turn === T.asked && !S.out && S.route.name === "memories") loadTidy(); }, READING_MS);
+  if (said.state === "reading" || said.status === BUSY) setTimeout(() => { if (turn === T.asked && !S.out && S.route.name === "memories") loadTidy(); }, READING_MS);
   if (!said.error) T.given = said.state === "reading" && T.given?.state === "ready" ? {...said, state: "ready", unopened: T.given.unopened, untold: T.given.untold} : said;
   return JSON.stringify([T.given, T.error]) !== was;
 }

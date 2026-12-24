@@ -617,6 +617,16 @@ def test_what_a_shell_command_opened(many, tidying, commands):
     assert told_wrongly(many, tidying, many / "code/Garden", commands) == {}
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has drives")
+@pytest.mark.parametrize("slash", ["/", "\\\\"], ids=["Git Bash", "PowerShell"])
+def test_a_script_reads_from_the_drive_its_folder_is_named_by(many, tidying, slash):
+    """`/c/x`, and `C:\\x` in quotes, as a program is given its folder."""
+    above = folder(many).parent
+    named = f"/{above.drive[0].lower()}{above.as_posix()[2:]}" if slash == "/" else str(above)
+    command = f"uv run --directory '{named}' python -c \"print(open('memory/style.md').read())\""
+    assert opened_by(many, tidying, many / "code/Garden", "Bash", {"command": command}) == {"style"}
+
+
 def test_what_a_command_opened_where_it_stands(many, tidying):
     """It started in the folder, above it, in the vault."""
     inside = {"cat *.md": GARDENS, "cat style.md": {"style"}, "rg words": GARDENS, "python tool.py": GARDENS, "cat ../memory/*": GARDENS, "ls": set(),

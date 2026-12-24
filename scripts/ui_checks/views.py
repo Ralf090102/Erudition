@@ -1481,6 +1481,25 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     s.context.unroute_all(behavior="ignoreErrors")
 
 
+def check_what_there_is_to_tidy_comes_back_once_the_vault_is_free(site: Callable[..., Site]) -> None:
+    """Without anything pressed, with a list from before and without one."""
+    s = site(untidy, page_world)
+    busy, vault = [True], "Another program is writing to the vault. Try again."
+    s.context.route("**/api/memory-tidy", lambda route: route.fulfill(status=503, json={"error": vault}) if busy else route.fallback())
+    page = s.beside(SHOP, at="#/memories")
+    tidy = page.locator("#tidy")
+    tidy.get_by_text(vault).wait_for()
+    busy.clear()
+    page.locator("#tidy summary", has_text="To tidy, 5").wait_for(timeout=5_000)
+    busy.append(True)
+    come_back(page)
+    tidy.get_by_text(f"Not up to date: {vault}").wait_for()
+    busy.clear()
+    tidy.get_by_text(vault).wait_for(state="detached", timeout=5_000)
+    s.context.unroute_all(behavior="ignoreErrors")
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
 def check_what_there_is_to_tidy_moves_nothing_that_is_typed(site: Callable[..., Site]) -> None:
     """The sessions are read while a person types in the list's own field."""
     s = site(untidy, page_world)

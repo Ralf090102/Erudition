@@ -201,6 +201,8 @@ _KEEPS_A_PATH = re.compile(r"(?:\b(?:os|path|pathlib|fs)\.)*\.?\b(?:Path|PurePat
                            r"iterdir|listdir|scandir|readdirSync|mkdtemp)\(|\)")
 _ONE_NAME = re.compile(r"""[\w.]*?(\w+)(?:\[['"]?([A-Za-z_]\w*)['"]?\]|\[\w*\])?""")
 _SETS_IN_TEXT = re.compile(r"\s*(?:(?:export|const|let|var|my|local)\s+)?\$?([A-Za-z_]\w*)\s*(\+?)=(?!=)\s*(.{0,400}?)\s*")
+# platform: on Windows a whole path begins at its drive, `C:\x` or Git Bash's `/c/x`, so nothing can stand before it.
+_FROM_A_DRIVE = re.compile(r"[A-Za-z]:[\\/]|/[A-Za-z]/")
 _EACH_IN_TEXT = re.compile(r"""\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\s+((?:[^:'"\n]|'[^'\n]*'|"[^"\n]*"){0,400})""")
 _MANY, _LONG, _MOST_FOLDERS, _MOST_PATHS = 100, 400, 20, 10_000
 
@@ -460,7 +462,8 @@ class _Walk:
         quoted = list(dict.fromkeys(next(filter(None, one)) for one in _QUOTED.findall(text) if any(one)))
         parts = dict.fromkeys((*quoted, *_GAPS.split(_QUOTE.sub(" ", text))))
         pieces = dict.fromkeys(piece for part in parts for way in self._filled(part) for piece in (*_pieces(way), *way.split("*")))
-        heads = [f"{LIVE}/{piece}" for piece in (*quoted, *said, *itertools.chain.from_iterable(self.values.values())) if re.search(r"\w", _canonical(piece))]
+        firsts = [piece for piece in (*quoted, *said, *itertools.chain.from_iterable(self.values.values())) if re.search(r"\w", _canonical(piece))]
+        heads = [*(f"{LIVE}/{piece}" for piece in firsts), *filter(_FROM_A_DRIVE.match, firsts)]
         found = self._joined([*heads, *(piece for piece in pieces if re.search(rf"[\\/][\w.]|[{LIVE}$]\w", piece))], pieces)
         whole = (way for part in _GAPS.split(bare) if _SLASH.search(part) for way in self._filled(part))
         for piece in filter(self.may_name, dict.fromkeys((*pieces, *whole))):
