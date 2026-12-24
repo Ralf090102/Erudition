@@ -9,6 +9,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 
 import pytest
@@ -16,7 +17,7 @@ import pytest
 import erudition
 import ui_world
 import update_world
-from erudition import access, changes, home, launch, pins, refusals, threadpage, ui, versions
+from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, versions
 from erudition.access import AccountView
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import Clock, Tab, unnamed
@@ -255,6 +256,10 @@ def test_no_other_version_is_installed(machine, tab, account):
     for body in ({"to": LATER}, {"to": NOW}, {"to": OLD}, {"to": "--back"}, {"to": "latest"}, {"to": 1}, {"to": ""}, {}):
         status, said = page.ask("/api/upgrade", body)
         assert (status, list(said)) == (400, ["error"]), body
+    only = "Only the version that the vault pins can be installed here, or the one before it."
+    assert page.ask("/api/upgrade", {"to": LATER})[1]["error"] == only
+    machine.pins(NOW)
+    assert page.ask("/api/upgrade", {"to": NOW}) == (400, {"error": f"{NOW} is in use already."})
     assert machine.ran() == []
 
 
@@ -324,6 +329,18 @@ def test_a_run_that_is_killed_was_cut_short(machine, tab, step):
     os.kill(run["pid"], signal.SIGTERM)
     until(lambda: row_of(page)["state"] != "installing")
     assert row_of(page)["line"] == f"{NEXT} wasn't installed: the run was cut short. {NOW} is still in use."
+
+
+@pytest.mark.skipif(versions.WINDOWS, reason="a session of processes is not a thing of Windows")
+def test_a_run_has_a_session_of_its_own(machine, tab):
+    """Else it ends with the terminal that the server was started in."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    tab().ask("/api/upgrade", {"to": NEXT})
+    run, = until(machine.ran)
+    assert os.getsid(run["pid"]) == run["pid"] != os.getsid(0)
+    machine.go("begin")
+    until(lambda: not logline._pid_alive(run["pid"]))
 
 
 def test_the_server_that_comes_next_knows_of_the_run(machine, tab):
@@ -455,6 +472,18 @@ def test_pypi_is_asked_once_a_day_however_many_tabs_and_servers_there_are(machin
     assert [(path, sorted(headers.items())) for path, headers in pypi.asked] == [
         (PACKAGE, [("Accept-Encoding", "identity"), ("Connection", "close"), ("Host", pypi.url.removeprefix("http://")), ("User-Agent", "erudition-mcp")])]
     assert row_of(pages[0])["line"] == row_of(pages[2])["line"] == f"{LATER} is out, not pinned yet."
+
+
+def test_two_servers_that_look_at_the_same_moment_ask_once(machine, tab, pypi):
+    """Both find that a look is due, and one has to wait for the other's note."""
+    machine.pins(NOW)
+    path = machine.vault / ".erudition/latest.json.lock"
+    with logline.file_lock(path):
+        asks(tab(version_look=0), times=1)
+        asks(tab(version_look=0), times=1)
+        until(lambda: sum(thread.name == "newest version" for thread in threading.enumerate()) == 2)
+    until(lambda: not any(thread.name == "newest version" for thread in threading.enumerate()))
+    assert len(pypi.asked) == 1 and latest(machine)["version"] == LATER
 
 
 @pytest.mark.parametrize("looked, tried, asked", [(23, 23, False), (25, 25, True), (72, 0.5, False), (72, 1.5, True), (-3, -3, True), (None, 0.5, False)])
