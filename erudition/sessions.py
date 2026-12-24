@@ -17,6 +17,7 @@ import base64
 import binascii
 import collections
 import datetime as dt
+import functools
 import hashlib
 import html
 import itertools
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
+from urllib.parse import unquote
 
 from erudition import access, commands, inputs, programs, shellfiles, summarise
 from erudition.access import AccountView
@@ -675,13 +677,15 @@ class _Summary:
     capitals. "The plan" names no `plan.md`, "the README" its `README.md`."""
 
     _MARKED = re.compile(r"\[\[([^\[\]\n]+)\]\]|\[([^\[\]\n]+)\]\(([^()\n]*)\)|`([^`\n]+)`")
-    _WORD = re.compile(r"[^\W_]+")
+    _WORD = re.compile(r"[a-z\d]+", re.ASCII)
+    _IN_A_FOLDER = re.compile(r"(?<!^\.)(?<![^\w./]\.)/$")
 
     def __init__(self, text: str) -> None:
-        self.written = _spelled_out(unicodedata.normalize("NFD", text).replace("\\", "/"))
+        self.written = _spelled_out(unicodedata.normalize("NFD", _without_markdown(text)).replace("\\", "/"))
         self.text = folded(self.written)
         self.marked = "\n".join(itertools.chain.from_iterable(self._MARKED.findall(self.text)))
         self.words = set(self._WORD.findall(self.text))
+        self._names = functools.cache(self._find)
 
     def of(self, path: str, came: list[Came], stays: bool) -> Held:
         folder, name = ("", *unicodedata.normalize("NFD", path).replace("\\", "/").split("/"))[-2:]
@@ -689,84 +693,77 @@ class _Summary:
         return Held(path, tuple(came), stays, folded(folder), folded(name), named, named and folder != "" and self._names(f"{folder}/{name}"),
                     named and self._names(name, alone=True))
 
-    def _names(self, written: str, alone: bool = False) -> bool:
+    def _find(self, written: str, alone: bool = False) -> bool:
         name = folded(written)
         note = name.removesuffix(".md")
         if not self.words.issuperset(self._WORD.findall(note)):
             return False
-        if self._stands(name, self.text, "_", alone):
+        if self._stands(name, self.text, "", alone):
             return True
         if note == name:
             return False
         if re.search(r"[-\d]", note.rpartition("/")[2]):
-            return self._stands(note, self.text, "_-", alone)
+            return self._stands(note, self.text, "-", alone)
         bare = written[:-len(".md")]
         own = bare.rpartition("/")[2]
-        return self._stands(note, self.marked, "_-", alone) or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "_-", alone)
+        return self._stands(note, self.marked, "-", alone) or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "-", alone)
 
-    @staticmethod
-    def _stands(name: str, text: str, joined_by: str, alone: bool) -> bool:
+    def _stands(self, name: str, text: str, joined_by: str, alone: bool) -> bool:
         """Whether `name` is in `text` and no part of a longer one, which
-        may go on behind it with a character of `joined_by`; `alone`: with no
-        folder before it."""
+        may go on behind it with `joined_by`. Markdown's `_` around it are no
+        part of it. `alone`: with no folder before it."""
         at = text.find(name)
         while at >= 0:
-            before, after = text[at - 1:at], text[at + len(name):at + len(name) + 2]
-            if not (_in_a_name(before) or before and before in "_-." or alone and _IN_A_FOLDER.search(text[max(0, at - 3):at])) and not (
-                    _in_a_name(after[:1]) or after[:1] and after[:1] in joined_by or after[:1] == "." and _in_a_name(after[1:])):
+            end = at + len(name)
+            before, after = text[max(0, at - 5):at], text[end:end + 5]
+            emphasis = len(before) - len(before.rstrip("_"))
+            if emphasis and len(after) - len(after.lstrip("_")) == emphasis:
+                before, after = before[:-emphasis], after[emphasis:]
+            behind = after[1:] if after.startswith(".") else after.lstrip("_")
+            if not (_in_a_name(before[-1:]) or before.endswith(("_", "-", ".")) or alone and self._IN_A_FOLDER.search(before)
+                    or _in_a_name(behind[:1]) or joined_by and after.startswith(joined_by)):
                 return True
             at = text.find(name, at + 1)
         return False
 
 
-_IN_A_FOLDER = re.compile(r"(?<!^\.)(?<![^\w./]\.)/$")
+def _without_markdown(text: str) -> str:
+    """The text with what Markdown writes for a character of a name: `%20`
+    in a link's target, and `\\_`, which can be a Windows path's too and so
+    is read both ways."""
+    text = re.sub(r"\]\([^()\n]*\)", lambda target: unquote(target[0]), text)
+    return f"{text}\n{unescaped}" if (unescaped := text.replace("\\_", "_")) != text else text
+
+
+_IN_BRACES = re.compile(r"\{([^{},]*(?:,[^{},]*)+)\}")
 SPELLINGS, SPELLED_CHARS = 100, 100_000
 
 
 def _spelled_out(text: str) -> str:
     """The text with each word that has braces as a shell spells it out:
-    `{prd,eval}.md` is `prd.md eval.md`. A word that is no such thing, that
-    nests braces deeper than two or makes more than `SPELLINGS` stands as it
-    is, and so do all once `SPELLED_CHARS` were written: the text is another
-    program's, and must not grow without end."""
+    `{prd,eval}.md` is `prd.md eval.md`; of braces in braces only the inner
+    ones. A word that makes more than `SPELLINGS` stands as it is, and so do
+    all once `SPELLED_CHARS` were written: the text is another program's, and
+    must not grow without end."""
     room = SPELLED_CHARS
 
-    def spelled(found: re.Match[str]) -> str:
+    def spelled(word: re.Match[str]) -> str:
         nonlocal room
-        ways = _spellings(found[0], room)
-        room -= sum(map(len, ways)) if len(ways) > 1 else 0
-        return " ".join(ways)
+        ways = [part.split(",") if n % 2 else [part] for n, part in enumerate(_IN_BRACES.split(word[0]))]
+        count = math.prod(map(len, ways))
+        if count == 1 or count > SPELLINGS or count * len(word[0]) > room:
+            return word[0]
+        room -= count * len(word[0])
+        return " ".join(map("".join, itertools.product(*ways)))
 
     return re.sub(r"(?<![^\s`])[^\s`{]*\{[^\s`]*", spelled, text)
 
 
-def _spellings(word: str, room: int) -> list[str]:
-    """`_spelled_out` for a word: `[word]` when it stands as it is, or would
-    take more than `room` characters."""
-    open_braces: list[tuple[list[str], list[list[str]]]] = [([], [])]
-    for piece in re.findall(r"[{},]|[^{},]+", word):
-        before_comma, parts = open_braces[-1]
-        if piece == "{":
-            open_braces.append(([], []))
-        elif piece in ",}" and len(open_braces) > 1:
-            if len(before_comma) + math.prod(map(len, parts)) > SPELLINGS:
-                return [word]
-            before_comma += map("".join, itertools.product(*parts))
-            parts.clear()
-            if piece == "}":
-                open_braces.pop()
-                open_braces[-1][1].append(before_comma if len(before_comma) > 1 else [f"{{{before_comma[0]}}}"])
-        else:
-            parts.append([piece])
-        if len(open_braces) > 3:
-            return [word]
-    ways = math.prod(map(len, open_braces[0][1]))
-    return [word] if len(open_braces) > 1 or ways > SPELLINGS or ways * len(word) > room else list(map("".join, itertools.product(*open_braces[0][1])))
-
-
 def _in_a_name(char: str) -> bool:
-    """Whether it is a letter, a digit, or a mark on one; "" is not."""
-    return char.isalnum() or char != "" and unicodedata.combining(char) != 0
+    """Whether a name goes on with it: a digit, an accent, or a letter of a
+    script that has capitals, since one without them may put no space
+    between a name and the next word. "" is not."""
+    return char.isdigit() or char.lower() != char.upper() or "\u0300" <= char <= "\u036f"
 
 
 def _with_its_reads(event: Event) -> list[Event]:

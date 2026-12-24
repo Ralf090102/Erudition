@@ -1005,11 +1005,13 @@ class _Asked(Sources):
         super().__init__()
         self._answers: dict[Hashable, tuple[Callable[[], object], object]] = {}
         self._failed = False
+        self._latest = Sources()
 
     def holds(self, sources: Sources) -> bool:
         """Asks `sources` from now on, first of all what was asked before,
         so that it is named there too: whether every answer is the same."""
-        vars(self).update(vars(sources), _latest=sources)
+        vars(self).update(vars(sources))
+        self._latest = sources
         return not self._failed and all(ask() == found for ask, found in self._answers.values())
 
     def value(self, name: Hashable, see: Callable[[], T]) -> T:

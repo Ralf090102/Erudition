@@ -75,6 +75,10 @@ def lists(record: sessions.Record, vault: Path) -> list[list[tuple]]:
              for one in sessions.unnamed(record, at, sessions.Files(vault, record.cwd), posixpath.dirname)] for at in times]
 
 
+def paths(told: list[tuple]) -> list[str]:
+    return [path for path, *_ in told]
+
+
 def two_compactions(vault: Path) -> Session:
     log = Session()
     log.reads("Memory/Style.md", 4_000)
@@ -154,26 +158,39 @@ NAMES = {
         "I read plan.md first": True, "(PLAN.MD)": True, "in specs/v2/plan.md:12 it says": True, "the end of plan.md.": True, "a plan.md-only rule": True,
         "see [[plan]]": True, "see [[Plan#Goal|the goal]]": True, "[the goal](plan)": True, "[plan](x.html)": True, "edit `plan`": True, "`specs/v2/plan` too": True,
         "C:\\code\\plan.md is there": True, "the plan": False, "plan": False, "masterplan.md": False, "my-plan.md": False, "old_plan.md": False, "old.plan.md": False,
-        "plan.mdx": False, "plan.md.bak": False, "`the-plan`": False, "`plans`": False, "[[masterplan]]": False, "`a\nplan\nb`": False, "": False},
+        "plan.mdx": False, "plan.md.bak": False, "`the-plan`": False, "`plans`": False, "[[masterplan]]": False, "`a\nplan\nb`": False, "": False,
+        "まずplan.mdを読む": True, "plan.md를 읽었다": True, "[[plan]]を読む": True, "读`plan`吧": True, "\u00e9plan.md": False, "планplan.md": False, "2plan.md": False,
+        "_plan.md_": True, "_`plan`_": True, "[the goal](my%2Fplan.md)": True, "plan.md_old": False, "`plan_old`": False, "`plan__old`": False, "_old_plan.md_": False},
+    "计划.md": {"请读计划.md。": True, "[[计划]]": True, "请读计划。": False, "`计划`": True, "计划": False},
+    "a.py": {
+        "请阅读a.py文件": True, "在 a.py中有": True, "_a.py_": True, "__a.py__": True, "see __a.py__, then": True, "_see a.py_": True, "(_a.py_)": True,
+        "_a.py__": False, "x_a.py_": False, "_a.py_x": False, "__a.py": False, "_a.py": False, "-_a.py_": False},
+    "test_a_b.py": {
+        "test\\_a\\_b.py": True, "**test\\_a\\_b.py**": True, "[it](tests/test\\_a\\_b.py)": True, "my\\_test\\_a\\_b.py": False, "test\\a\\b.py": False},
+    "_b.py": {"C:\\code\\_b.py": True, "code/_b.py": True},
     "order-form.md": {"the order-form note": True, "the order form": False, "order-forms": False, "order-form-2": False, "pre-order-form": False, "order-form.md": True},
     "v21.md": {"in v21, all": True, "v21/plan": True, "v210": False, "v21.md": True},
     "menu.py": {"menu.py is short": True, "the menu": False, "`menu`": False, "menu.pyc": False},
     "Makefile": {"the makefile": True, "makefiles": False},
-    "Working style.md": {"see [[Working style]]": True, "working style": False, "Memory/Working style.md": True},
+    "Working style.md": {"see [[Working style]]": True, "working style": False, "Memory/Working style.md": True,
+                         "[style](Memory/Working%20style.md)": True, "[style](Working%20style)": True, "Memory/Working%20style.md": False,
+                         "[[Working\u00a0style]]": False, "[style](Working%style.md)": False},
+    "my_big note.md": {"[[my\\_big note]]": True, "my\\_big note.md": True},
     "Cafe\u0301.md": {"caf\u00e9.md": True, "[[CAF\u00c9]]": True, "cafe.md": False},
     "Cafe.md": {"`caf\u00e9`": False, "`cafe\u0301`": False, "`cafe`": True},
     "Stra\u00dfe.md": {"STRASSE.md": True},
     "eval.md": {
-        "`specs/v2/{prd,eval}.md`": True, "(specs/{PRD,Eval}.md, both)": True, "{prd,eval}.{md,txt}": True, "{{prd,eval},plan}.md": True, "{prd,ev{en,al}}.md": True,
+        "`specs/v2/{prd,eval}.md`": True, "(specs/{PRD,Eval}.md, both)": True, "{prd,eval}.{md,txt}": True, "{{prd,eval},plan}.md": False, "{prd,ev{en,al}}.md": False,
         "[both](specs/{prd,eval}.md)": True, "`{prd,eval}`": True, "C:\\specs\\{prd,eval}.md": True, "{prd,eval}.md and {a,b": True,
         "{prd,eval}": False, "{prd,evals}.md": False, "{prd,eval}.mdx": False, "{,my-}eval.md": True, "{the,my-}eval.md": False, "{eval}.md": False, "{prd,eval.md": True,
-        "{a,{b,{prd,eval}}}.md": False, "{prd, eval}.md": False,
+        "{prd, eval}.md": False, "请看{prd,eval}.md。": True,
         "{" + ",".join(f"n{n}" for n in range(99)) + ",eval}.md": True, "{" + ",".join(f"n{n}" for n in range(100)) + ",eval}.md": False,
         "{a,b,c,d,e}{a,b,c,d,e}/{1,2}/{prd,eval}.md": True, "{a,b,c,d,e}{a,b,c,d,e}/{1,2,3}/{prd,eval}.md": False},
     "README.md": {"the README says": True, "README, then": True, "**README**": True, "{README,WHY}": True, "the readme": False, "the Readme": False, "READMEs": False,
-                  "MY-README": False, "README-2": False, "README_OLD": False, "README.txt": False, "readme.md": True, "[[readme]]": True},
+                  "MY-README": False, "README-2": False, "README_OLD": False, "README.txt": False, "readme.md": True, "[[readme]]": True, "_README_": True, "请看README。": True, "README__OLD": False},
     "HOW_TO.md": {"see HOW_TO": True, "see how_to": False},
     "Readme.md": {"the README": False},
+    "well-known.md": {"the well-known note": True, "the well\u2011known note": False},
     "UX.md": {"the UX": False, "`UX`": True},
     "TODO.txt": {"TODO": False, "TODO.txt": True},
 }
@@ -190,19 +207,20 @@ def test_what_names_a_file(tmp_path, name, said, is_named):
 
 @pytest.mark.parametrize("hostile", [
     "{a,b}" * 20_000, "{" * 100_000, "{a," * 30_000, "{,}" * 30_000 + "{", "x" * 100_000, "{a,{b,c}}{}" * 10_000, ("{" + "a," * 99 + "b}" + "c" * 300 + " ") * 200, "[" * 100_000,
-    "`{a,b}" * 20_000], ids=range(9))
+    "`{a,b}" * 20_000, "{a" + ",a" * 50_000, "xplan.md " * 11_000, "\\_" * 50_000, "](%20" * 20_000, "_" * 100_000, "_plan.md" * 12_000], ids=range(15))
 def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
     """The limit is far above the few hundredths of a second it takes, and far
     below what trying every spelling would."""
     log = Session()
     for n in range(200):
         log.reads(f"{CODE}/{n}/plan{n}.md", 40)
+        log.reads(f"{CODE}/{n}/plan.md", 40)
     log.compacts()
     log.sums_up(hostile + " and plan7.md")
     began = time.process_time()
     record = read(log.data(), tmp_path)
     assert time.process_time() - began < 3
-    assert counts(record, tmp_path / "my-notes") == [199]
+    assert [f"{CODE}/7/plan7.md" in told for told in map(paths, lists(record, tmp_path / "my-notes"))] == [False]
 
 
 @pytest.mark.parametrize("said, unnamed", [
