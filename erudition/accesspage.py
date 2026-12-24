@@ -1,0 +1,303 @@
+"""Settings' "Account and access" as documents for the page: who may do what in
+each zone, what a change would open and close, and what became of it.
+
+`ROUTES` is all there is of it on the server. `ui.py` lets a request through
+to them in one place only, for the owner's own login on a server the owner
+started (`Server.may_change_access`), before it looks at what was sent. The
+page sends the actions it wants for accounts and zones of the manifest, the id
+of a plan it was shown and the numbers of offers in it; never an account to act
+as, a path or a text of the manifest.
+
+`access_plan` makes the plan and applies it. What waited for an approval
+already is part of every plan, and is named first. A plan is kept for the login
+that asked, `lives` seconds, and one apply uses it up.
+
+The sentences are for a person who knows neither the manifest nor the lock by
+name. Every name in them went through `access.shown`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+import secrets
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from erudition import access, access_plan, suggest
+from erudition.access import ACTIONS, PERSONAL, AccessTable
+from erudition.access_plan import NAMED, AccessCliError, Moves, Plan, Prescan, Reach
+from erudition.interface import InterfaceError
+from erudition.manifest import ManifestError
+from erudition.vault import Vault
+
+PREFIX = "/api/access"
+REFUSED = "Access can't be changed from here."
+AGAIN = "Access changed since you looked. Look again."
+OVER = "This was applied already, or you looked at it more than 10 minutes ago. Look again."
+NOT_LISTED = "Send accounts and zones of the table, each once, with the actions read, write and log."
+NOT_OFFERED = "offers are numbers of the files this plan offers."
+MOST_ROWS = 2000
+
+_BROKEN = (AccessCliError, ManifestError, InterfaceError, UnicodeError)
+
+
+class Refusal(Exception):
+    """A request that nothing came of: `status` is HTTP's, the text the page's."""
+
+    def __init__(self, status: int, why: str) -> None:
+        super().__init__(why)
+        self.status = status
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class _Kept:
+    """A plan that `login` was shown, and may apply `until` then."""
+
+    login: str
+    until: float
+    plan: Plan
+    offers: Mapping[int, suggest.Offer]
+
+
+class Desk:
+    """The one of a server. `applied` is told what the two files are after an
+    approval was written."""
+
+    def __init__(self, vault: Path, lives: float, applied: Callable[[access_plan.Digests], None]) -> None:
+        self.vault, self.lives, self.applied = vault, lives, applied
+        self.lock = threading.Lock()
+        self.plans: dict[str, _Kept] = {}
+
+    def table(self, login: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Who may do what as the manifest has it, with what is in force, and
+        what waits. A manifest that can't be used is told of with its reason."""
+        try:
+            plan = access_plan.plan_approve(self.vault)
+        except _BROKEN as exc:
+            return {"state": "error", "message": access.shown(str(exc.__cause__ or exc))}
+        table, lock = plan.table, plan.lock if isinstance(plan.lock, AccessTable) else AccessTable()
+        return {
+            "state": "ok",
+            "accounts": [{"account": spec.id, "allow": _grants(spec), "in_force": _grants(lock.accounts.get(spec.id))}
+                         for spec in sorted(table.accounts.values(), key=lambda spec: spec.id) if spec.id != PERSONAL],
+            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos)]}
+                      for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
+            "waiting": [in_words(line) for line in _waiting(plan)],
+        }
+
+
+    def plan(self, login: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """What setting each of the body's `grants` to exactly its `allow`
+        changes, on top of what waits already. With none it is the approval of
+        what waits. The login's plan from before is gone."""
+        wanted = _wanted(body)
+        with self.lock:
+            self.plans = {id: kept for id, kept in self.plans.items() if kept.login != login and kept.until > time.monotonic()}
+        try:
+            plan = self._planned(wanted)
+            offers = _Offers(plan)
+            document = {**_changes(plan), **offers.document(), "nothing": not (plan.lines or plan.rewrites)}
+        except access_plan.Changed:
+            raise Refusal(409, AGAIN) from None
+        except _BROKEN as exc:
+            raise Refusal(409, access.shown(str(exc))) from None
+        id = secrets.token_urlsafe(16)
+        with self.lock:
+            self.plans[id] = _Kept(login, time.monotonic() + self.lives, plan, offers.taken)
+        return {"plan": id, **document}
+
+    def _planned(self, wanted: Mapping[tuple[str, str], list[str]]) -> Plan:
+        """The plan, whose offers are the links of all it opens: what waits is
+        approved with it, and wouldn't be offered again."""
+        if not wanted:
+            return access_plan.plan_approve(self.vault)
+        plan = access_plan.plan_grants(self.vault, wanted)
+        return dataclasses.replace(plan, linking=None)
+
+    def apply(self, login: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Writes the plan that `login` was shown, with the offers whose
+        numbers the body names, and approves it: this once."""
+        id, numbers = body.get("plan"), body.get("offers")
+        if not isinstance(id, str) or not isinstance(numbers, list) or not all(type(number) is int for number in numbers):
+            raise Refusal(400, NOT_OFFERED)
+        with self.lock:
+            kept = self.plans.get(id)
+            if kept is None or kept.login != login or kept.until <= time.monotonic():
+                raise Refusal(409, OVER)
+            del self.plans[id]
+        if not set(numbers) <= set(kept.offers):
+            raise Refusal(400, NOT_OFFERED)
+        try:
+            plan = access_plan.with_offers(kept.plan, [kept.offers[number] for number in numbers])
+            outcome = access_plan.apply(plan, approve=True)
+        except access_plan.Changed:
+            raise Refusal(409, AGAIN) from None
+        except _BROKEN as exc:
+            raise Refusal(409, access.shown(str(exc))) from None
+        self.applied(outcome.after)
+        return {"failed": list(outcome.failed), "lines": [line for line in outcome.lines if line not in outcome.failed],
+                "approved": bool(plan.lines)}
+
+
+def _wanted(body: Mapping[str, Any]) -> dict[tuple[str, str], list[str]]:
+    """The body's rows. Whether the manifest has an account or a zone of that
+    name, the plan finds out."""
+    rows = body.get("grants")
+    if not isinstance(rows, list) or len(rows) > MOST_ROWS:
+        raise Refusal(400, NOT_LISTED)
+    wanted: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        account, zone, allow = (row.get(name) for name in ("account", "zone", "allow")) if isinstance(row, dict) else (None,) * 3
+        if not (isinstance(account, str) and isinstance(zone, str) and isinstance(allow, list)
+                and all(action in ACTIONS for action in allow) and (account, zone) not in wanted):
+            raise Refusal(400, NOT_LISTED)
+        wanted[account, zone] = [action for action in ACTIONS if action in allow]
+    return wanted
+
+
+def _grants(account: access.AccountSpec | None) -> dict[str, list[str]]:
+    return {grant.zone: [action for action in ACTIONS if action in grant.allow] for grant in account.grants} if account else {}
+
+
+def _waiting(plan: Plan) -> tuple[str, ...]:
+    """What the manifest holds unapproved. A vault that says nothing of
+    access and has no lock waits for nothing."""
+    return () if plan.waiting == ("first approval",) else plan.waiting
+
+
+def _list(says: str, names: Iterable[str], count: int | None = None) -> dict[str, Any]:
+    """A sentence with what it counts, of which at most `NAMED` are named."""
+    all_of = [access.shown(name) for name in names]
+    return {"says": says, "names": all_of[:NAMED], "count": len(all_of) if count is None else count}
+
+
+def _changes(plan: Plan) -> dict[str, Any]:
+    """What approving `plan` does, in the order it is to be read."""
+    waited, all_of = _waiting(plan), plan.lines
+    return {
+        "waiting": [in_words(line) for line in waited if line in all_of],
+        "yours": [in_words(line) for line in all_of if line not in waited],
+        "dropped": [in_words(line) for line in waited if line not in all_of],
+        "found": _found(plan.hits),
+        "opens": list(plan.opens),
+        "gains": _moves(plan.gains, "can", " more"),
+        "losses": _moves(plan.losses, "can no longer", ""),
+        "closed": list(plan.closed_by_map),
+    }
+
+
+def _found(scan: Prescan) -> list[dict[str, Any]]:
+    """What the content scan has to say, and what it couldn't look into."""
+    hits, unread = len(scan.hits), len(scan.unread)
+    return [_list(says, lines) for says, lines in (
+        (f"Look at {_counted(hits, 'place')} that may be private:", scan.hits),
+        (f"{_counted(unread, 'file or folder', 'files or folders')} couldn't be searched for private things:", scan.unread)) if lines]
+
+
+def _counted(count: int, one: str, many: str = "") -> str:
+    return f"{count} {one if count == 1 else many or f'{one}s'}"
+
+
+_NOTES = {"read": "read {}", "write": "change {}", "log": "add Log lines about {}"}
+_REPOS = {"read": "open {}", "write": "change files in {}"}
+
+
+def _moves(moves: Moves, can: str, more: str) -> list[dict[str, Any]]:
+    """A sentence for each account and action, notes and repos apart."""
+    said = []
+    for account, by_action in moves.items():
+        for action, reach in by_action.items():
+            for what, one, count, names in ((_NOTES, "note", reach.count, reach.paths), (_REPOS, "repo", len(reach.repos), reach.repos)):
+                if count:
+                    counted = f"{count}{more} {one}{'' if count == 1 else 's'}"
+                    said.append(_list(f"{account} {can} {what[action].format(counted)}", names, count))
+    return said
+
+
+class _Offers:
+    """The linked files a plan offers, each with what taking it opens. Those
+    that can be `taken` have a number; the others say why not."""
+
+    def __init__(self, plan: Plan) -> None:
+        self.plan, self.taken = plan, dict(enumerate(plan.offers.offers()))
+
+    def document(self) -> dict[str, Any]:
+        """Also drops from `taken` what the manifest leaves no room for."""
+        offers, others = [], [report.line() for report in self.plan.offers.reports]
+        deny_terms = Vault(self.plan.vault).manifest.automation.deny_terms if self.taken else ()
+        for number, offer in list(self.taken.items()):
+            try:
+                wider = access_plan.with_offers(self.plan, [offer])
+            except access_plan.NotOneTable as exc:
+                del self.taken[number]
+                others.append(f"{', '.join(_targets(offer))}: {exc}")
+                continue
+            told = self._zone(offer, wider, deny_terms) if isinstance(offer, suggest.ZoneOffer) else self._file(offer)
+            offers.append({"number": number, "from": _list("Linked from", offer.sources), **told})
+        return {"offers": offers, "others": [_list(f"{_counted(len(others), 'linked file')} can't be added here:", others)] if others else []}
+
+    def _zone(self, offer: suggest.ZoneOffer, wider: Plan, deny_terms: Sequence[str]) -> dict[str, Any]:
+        return {"says": f"Let {' and '.join(offer.readers)} read all of {offer.zone}", "holds": _list("It holds", offer.targets),
+                "gains": _moves(_beyond(wider.gains, self.plan.gains), "can then", " more"),
+                "found": _found(access_plan.prescan(self.plan.vault, wider.table, offer.zone, deny_terms))}
+
+    def _file(self, offer: suggest.PersonalOffer) -> dict[str, Any]:
+        by = [f"{account.id} ({_named(','.join(grant.allow))})" for account in self.plan.table.accounts.values()
+              for grant in account.grants if grant.zone == offer.source_zone]
+        return {"says": f"Add {access.shown(offer.target)} to {offer.source_zone}", "holds": None,
+                "gains": [_list(f"Everyone with access to {offer.source_zone} then has it to this file too: {', '.join(by)}", ())],
+                "found": _found(self.plan.hits_in(offer))}
+
+
+def _targets(offer: suggest.Offer) -> tuple[str, ...]:
+    return offer.targets if isinstance(offer, suggest.ZoneOffer) else (offer.target,)
+
+
+def _beyond(wider: Moves, plan: Moves) -> Moves:
+    """What `wider` opens that `plan`, which it holds, doesn't."""
+    nothing = Reach(0, ())
+    return {account: {action: Reach(reach.count - had.count, tuple(name for name in reach.paths if name not in had.paths),
+                                    tuple(name for name in reach.repos if name not in had.repos))
+                      for action, reach in by_action.items() for had in [plan.get(account, {}).get(action, nothing)]}
+            for account, by_action in wider.items()}
+
+
+_ACTION = {"read": "read", "write": "write", "log": "add Log lines"}
+_SAYS_OF_ITSELF = {
+    "notes": "its notes", "repos": "its repos", "remotes": "its remotes", "label": "its name", "config_dir": "its Claude folder",
+    "host_config_dirs": "its Claude folder on one machine", "deny": "what stays closed to it", "github": "its GitHub logins",
+    "skills": "its skills", "claude_md": "the template of its CLAUDE.md"}
+_NOT_YET = "Nothing was approved yet, so this lists all the access there would be."
+_UNREADABLE = "What was approved before can't be read, so this lists all the access there would be."
+
+
+def _named(actions: str) -> str:
+    return ", ".join(_ACTION.get(action, action) for action in actions.split(","))
+
+
+def in_words(line: str) -> str:
+    """A line of `access_plan.diff_lines` as a sentence. One it doesn't know
+    stays as it is, so that no change is ever left out."""
+    if line.startswith("first approval"):
+        return _NOT_YET if line == "first approval" else _UNREADABLE
+    if said := re.fullmatch(r"([+~-]) grant (\S+) (\S+) (\S+)(?: -> (\S+))?", line):
+        sign, account, zone, was, now = said.groups()
+        if sign == "~":
+            return f"{account}'s access to {zone} changes to: {_named(now or '')} (before: {_named(was)})"
+        return f"{account} {'gets' if sign == '+' else 'loses its'} access to {zone}: {_named(was)}"
+    if said := re.fullmatch(r"([+-]) (zone|account) (\S+)", line):
+        return f"New {said[2]}: {said[3]}" if said[1] == "+" else f"The {said[2]} {said[3]} goes"
+    if said := re.fullmatch(r"~ projects_root (\S+) (.*)", line):
+        return f"The projects folder on {said[1]}: {said[2]}"
+    if (said := re.fullmatch(r"([+~-]) (\w+) (\S+) (.*)", line)) and said[2] in _SAYS_OF_ITSELF:
+        return f"{said[3]}, {_SAYS_OF_ITSELF[said[2]]}{' until now' if said[1] == '-' else ''}: {said[4]}"
+    return line
+
+
+ROUTES: dict[str, Callable[[Desk, str, dict[str, Any]], dict[str, Any]]] = {
+    PREFIX: Desk.table, f"{PREFIX}/plan": Desk.plan, f"{PREFIX}/apply": Desk.apply,
+}

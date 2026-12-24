@@ -53,7 +53,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
+from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
 from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
@@ -159,6 +159,7 @@ class Limits:
     t3_hold: float = 0.8
     split_after: float = 0
     split_again: float = 600
+    access_plan: float = 600
     body: int = 64 * 1024
 
 
@@ -995,11 +996,12 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
 
     def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,),
-                 background: bool = False):
-        """Listens on the first of `ports` that is free."""
+                 background: bool = False, started_as: str = ""):
+        """Listens on the first of `ports` that is free. `started_as`: the
+        account whose session or terminal started it, for good."""
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
-        self.config, self.limits = config, limits
+        self.config, self.limits, self.started_as = config, limits, started_as
         self.locks = access.LockCache(config.vault_path)
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
         self.session.restore(self._ended_meanwhile)
@@ -1015,6 +1017,7 @@ class Server(ThreadingHTTPServer):
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
+        self.access_desk = accesspage.Desk(config.vault_path, limits.access_plan, self._send_approved)
         self.documents = changes.Documents(config.vault_path, config.manifest_path)
         self.inputs = inputsread.Comparison(config, self.documents)
         self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
@@ -1102,6 +1105,15 @@ class Server(ThreadingHTTPServer):
             self.session.end(hash or "")
             return None
         return kept.login
+
+    def may_change_access(self, login: Login) -> bool:
+        """Whether `login` may see and change who may do what: only the
+        owner's own, where the owner started the server, and never beside a
+        thread whose agent may be another account's."""
+        return self.started_as == login.account == access.PERSONAL and self._is_anothers_thread(login) is False
+
+    def _send_approved(self, written: access_plan.Digests) -> None:
+        pass
 
     def hello(self, body: dict[str, Any]) -> dict[str, Any]:
         """The proof a tab asks for before it sends its key."""
@@ -1927,6 +1939,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/hello":
             return self._json(self.server.hello(self._document()))
         view = self._viewer(may_leave=path in _LEAVING)
+        if path.startswith(accesspage.PREFIX):
+            return self._access(path)
         body = self._document()
         if path == "/api/refresh":
             session.seen()
@@ -1955,6 +1969,22 @@ class Handler(BaseHTTPRequestHandler):
             if not session.has_pages():
                 self.server.t3.rest()
         return self._json({"ok": True})
+
+    def _access(self, path: str) -> None:
+        """The one way to `accesspage`. Who may not ask is told the same for
+        every path and body, before either is looked at."""
+        assert self.login is not None
+        if not self.server.may_change_access(self.login):
+            raise Refused(403, accesspage.REFUSED)
+        body, route = self._document(), accesspage.ROUTES.get(path)
+        if route is None:
+            raise Refused(404, "Nothing here.")
+        try:
+            return self._json(route(self.server.access_desk, _hash(self.headers.get(KEY_HEADER) or ""), body))
+        except accesspage.Refusal as exc:
+            raise Refused(exc.status, str(exc)) from None
+        except TimeoutError:
+            raise Refused(503, _VAULT_BUSY) from None
 
     def _read_body(self) -> bytes:
         length = self.headers.get("Content-Length") or ""
@@ -2222,7 +2252,7 @@ def serve(
             link = _running_link(path, limits, account)
         if link is None:
             address = Address(config.vault_path)
-            server = Server(config, limits, doctor_command, address.ports(may_answer_yet), background)
+            server = Server(config, limits, doctor_command, address.ports(may_answer_yet), background, account)
             address.keep(server.server_port)
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
             _write_state(path, server, account)
