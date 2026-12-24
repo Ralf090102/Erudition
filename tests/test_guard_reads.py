@@ -71,7 +71,7 @@ OPENS = [
     "awk 'BEGIN {x = 1 / system(\"cat access.lock\") / 1}'", "awk '/[]/] , / system(\"cat access.lock\") /' x", "awk '/[^]/] , / system(\"cat access.lock\") /' x",
     "awk '/[[:alpha:]/ system(\"cat access.lock\") /]/' x", "awk '{print a[1] / system(\"cat access.lock\") / 2}' x", "awk '{print (1) / system(\"cat access.lock\") / 2}' x",
     "awk '# \"\nBEGIN {system(\"cat access.lock\")} #\"' x", "awk '{print \"\\\\\" system(\"cat access.lock\") \"\"}' x", "awk '{print \"a\\\\\"; system(\"cat access.lock\"); print \"\"}' x",
-    "awk '/a\\\\/ && system(\"cat access.lock\") && /b/' x", "awk 'BEGIN {sys\\\ntem(\"cat access.lock\")}'",
+    "awk '/a\\\\/ && system(\"cat access.lock\") && /b/' x", "awk 'BEGIN {sys\\\ntem(\"cat access.lock\")}'", "awk '/[/] {system(\"cat access.lock\")} #/' x",
     # what awk prints is a name that something else opens, now or later
     f"ls | awk {NAMES} | xargs cat", f"cat $(ls | awk {NAMES})", f"cat `ls | awk {NAMES}`", "ls | awk '/access.lock/ {print \"cat \" $0}' | sh",
     f"ls | awk {NAMES} | while read -r f; do cat \"$f\"; done", f"ls | awk {NAMES} > names; cat names", f"for f in $(ls | awk {NAMES}); do cat $f; done",
