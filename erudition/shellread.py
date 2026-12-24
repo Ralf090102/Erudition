@@ -53,7 +53,9 @@ _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
 class Command:
     """One simple command: its words (redirect targets too), which of them, by position, an output redirect writes to,
     the text fed to it by heredocs and here-strings, and the pipelines its words run. `scripts` adds the words redirects
-    take, the parentheses around it, those it opens and closes, whether it `feeds` a `>(…)`, and what it hands to a shell."""
+    take, the parentheses around it, those it opens and closes, whether it `feeds` a `>(…)`, and what it hands to a shell.
+    `psread` adds how many blocks it stands in, the words a comma joins to the one before, the variable its output is
+    `assigned` to, whether it is a value and no command, and whether its errors are hidden or go with its output."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
@@ -65,6 +67,12 @@ class Command:
     closed: int = 0
     feeds: bool = False
     scripts: list[Script] = field(default_factory=list)
+    depth: int = 0
+    listed: set[int] = field(default_factory=set)
+    assigned: str = ""
+    is_value: bool = False
+    is_quiet: bool = False
+    is_merged: bool = False
 
     @property
     def args(self) -> list[str]:
