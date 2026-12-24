@@ -595,11 +595,13 @@ HALF = "import sys\n\ndef main():\n    sys.stdin.read()\n    print('{\"hookSpeci
 
 
 @pytest.mark.parametrize("args", FILTER, ids=" ".join)
-@pytest.mark.parametrize("ends", ["return 1", "return None", "raise RuntimeError(9)", "raise SystemExit(2)", "raise KeyboardInterrupt"])
+@pytest.mark.parametrize("ends", ["return 1", "return None", "raise RuntimeError(9)", "raise SystemExit(2)", "raise KeyboardInterrupt", "__import__('os')._exit(0)"])
 @pytest.mark.parametrize("whose", ["the version's", "uv's, where there is no version"])
 def test_an_answer_that_breaks_off_is_hidden_whole(tmp_path, form, args, ends, whose):
     """What was said until then isn't JSON, and with it Claude Code shows the
     tool's answer as it was."""
+    if "_exit" in ends and whose != "the version's":
+        pytest.skip("uv's own filter runs in the bridge's process, and ends it")
     if whose == "the version's":
         machine = Machine(tmp_path, form, "0.22.0")
         _cli_is(HALF + ends)(machine)
@@ -609,6 +611,14 @@ def test_an_answer_that_breaks_off_is_hidden_whole(tmp_path, form, args, ends, w
     else:
         pytest.skip("only the bridge has uv's install behind it")
     assert is_hidden(machine.run(*args, stdin=b"hook input"))
+
+
+@pytest.mark.parametrize("says", ["", "\\n\\n"], ids=["nothing", "empty lines"])
+def test_a_filter_that_lets_through_and_says_nothing_hides_the_answer(tmp_path, form, says):
+    """Erudition's own always says what it decided."""
+    machine = Machine(tmp_path, form, "0.22.0")
+    _cli_is(f"def main():\n    print('{says}', end='')\n    return 0\n")(machine)
+    assert is_hidden(machine.run(*FILTER[0], stdin=b"hook input"))
 
 
 LONG = """
@@ -640,17 +650,18 @@ def test_an_answer_of_the_filter_is_handed_on_as_it_is(tmp_path, form, args, who
     assert said["answer"] == "\u00fc\u4e2d 'q' \\ %s $(x)\n" * 60000 and len(done.stdout) > 10**6
 
 
+@pytest.mark.parametrize("args", [GUARD[0], FILTER[0]], ids=["the guard", "the filter"])
 @pytest.mark.parametrize("how", ["read only", "nobody reads"])
-def test_a_version_that_is_killed_lets_nothing_through_also_when_nobody_reads_why(tmp_path, form, how):
+def test_a_version_that_is_killed_lets_nothing_through_also_when_nobody_reads_why(tmp_path, form, how, args):
     """The shell itself says "Terminated" then."""
     machine = Machine(tmp_path, form, "0.22.0")
     NO_ANSWER["it is killed"](machine)
     stderr = nobody_reads(how)
     try:
-        done = subprocess.run([*machine.command, *GUARD[0]], input=b"", stdout=subprocess.PIPE, stderr=stderr, timeout=60, cwd=machine.repo)
+        done = subprocess.run([*machine.command, *args], input=b"", stdout=subprocess.PIPE, stderr=stderr, timeout=60, cwd=machine.repo)
     finally:
         os.close(stderr)
-    assert done.returncode == 2, done
+    assert is_hidden(done) if args in FILTER else done.returncode == 2, done
 
 
 # --- the bridge in uv's install --------------------------------------------
