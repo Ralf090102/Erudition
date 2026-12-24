@@ -35,6 +35,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 import erudition
+import own_temp
 from erudition import doctor, launch, launcher, pins, upgrade, versions
 from erudition.versions import State, Versions
 from pace import SLOW, passes
@@ -137,7 +138,7 @@ class Machine:
         self.running = world["tmp"] / "the page's server"
         for path in (self.home, self.shelf, Path.home(), *(os.environ[name] for name in (
                 "XDG_CONFIG_HOME", "XDG_DATA_HOME", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR", "ERUDITION_HOME"))):
-            assert "pytest-of" in str(path)
+            assert own_temp.holds(path)
 
     def release(self, version: str, **how) -> bytes:
         wheel = a_wheel(version, **how)

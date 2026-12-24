@@ -11,6 +11,7 @@ is the small package below. The tests in `test_versions.py` that are marked
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import itertools
 import json
@@ -29,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import own_temp
 from erudition import launcher
 from erudition.upgrade import Refusal
 from erudition.versions import Versions
@@ -120,7 +122,7 @@ class Machine:
     its stub would start: all of it but the stub and the job."""
 
     def __init__(self, tmp: Path, form: str, *versions: str, home: str = "share/erudition") -> None:
-        assert "pytest-of" in str(tmp) and "pytest-of" in str(Path.home())
+        assert own_temp.holds(tmp, Path.home())
         self.form, self.home, self.repo = form, tmp / home, tmp / "a repo"
         self.versions = self.home / "versions"
         self.program = tmp / "bin" / ("erudition.exe" if form == "windows" else "erudition")
@@ -485,10 +487,20 @@ NO_ANSWER: dict[str, Callable[[Machine], object]] = {
 }
 
 
+@functools.cache
+def the_system_has_one() -> bool:
+    """Erudition is installed for the machine's own Python, as CI does. A
+    version without its `pyvenv.cfg` starts as that Python, and that
+    Erudition answers."""
+    return subprocess.run([str(BASE_PYTHON), "-P", "-c", "import erudition"], cwd=BASE_PYTHON.parent, capture_output=True, timeout=60).returncode == 0
+
+
 @pytest.mark.parametrize("beside", [(), ("0.21.0",)], ids=["alone", "with an older one"])
 @pytest.mark.parametrize("change", NO_ANSWER.values(), ids=NO_ANSWER)
 def test_a_version_that_does_not_answer_lets_no_work_command_through(tmp_path, form, change, beside):
     """An older version that is whole may answer in its place."""
+    if change is NO_ANSWER["its pyvenv.cfg is gone"] and the_system_has_one():
+        pytest.skip("the machine's own Python has an Erudition, which answers")
     machine = Machine(tmp_path, form, *beside, "0.22.0")
     change(machine)
 
@@ -537,7 +549,8 @@ def test_a_machine_with_no_room_for_a_process_lets_no_work_command_through(tmp_p
     """The guard's launcher waits for its version, so it needs one more."""
     machine = Machine(tmp_path, "posix", "0.22.0")
     _cli_is(SAYS.format(ends=ends))(machine)
-    argv = ["/bin/sh", "-c", 'ulimit -u 1; exec "$0" "$@"', *machine.command, *GUARD[0]]
+    # platform: the limit is `-u` in bash and zsh, and `-p` in dash, which is Ubuntu's sh.
+    argv = ["/bin/sh", "-c", 'ulimit -u 1 2>/dev/null || ulimit -p 1 || exit 9; exec "$0" "$@"', *machine.command, *GUARD[0]]
     done = subprocess.run(argv, input=b"x", capture_output=True, timeout=60, cwd=machine.repo)
     assert (done.returncode, done.stdout) == (2, b"") and b"ork" in done.stderr, done
 

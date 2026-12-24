@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import erudition
+import own_temp
 import ui_world
 from access_world import git
 from erudition import access, cli, doctor, health, home, hooks, logline, pins, refusals
@@ -39,7 +40,7 @@ def pinned(version: str) -> str:
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
-    assert "pytest-of" in str(Path.home())
+    assert own_temp.holds(Path.home())
     path = ui_world.build(tmp_path, monkeypatch)
     set_floor(path, FLOOR)
     monkeypatch.chdir(tmp_path)

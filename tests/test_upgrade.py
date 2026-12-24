@@ -31,6 +31,7 @@ import pytest
 
 import erudition
 from conftest import approve
+import own_temp
 from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
@@ -600,6 +601,8 @@ def test_what_an_earlier_run_left_in_the_wheels_folder_is_gone_before_uv_looks_t
 
 def test_uv_hears_of_no_index_from_the_environment(world, capsys, monkeypatch):
     """Where its folders are and how it reaches the network stays as the user has it."""
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
     kept = {"UV_CACHE_DIR": str(world["tmp"] / "cache"), "UV_PYTHON": sys.executable, "UV_SYSTEM_CERTS": "true"}
     for name, value in kept.items():
         monkeypatch.setenv(name, value)
@@ -1507,7 +1510,7 @@ def real(world, monkeypatch):
                          ("APPDATA", world["home"] / "appdata"), ("LOCALAPPDATA", world["home"] / "localappdata"),
                          ("ERUDITION_HOME", world["tmp"] / "share" / "erudition")):
         monkeypatch.setenv(name, str(folder))
-        assert "pytest-of" in os.environ[name]
+        assert own_temp.holds(os.environ[name])
     monkeypatch.setenv("UV_PYTHON", sys.executable)
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
     monkeypatch.setattr(upgrade, "PYPI_INDEX", f"{world['pypi'].url}/simple")

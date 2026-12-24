@@ -375,6 +375,14 @@ def test_r9_the_wanted_version_is_read_in_one_place():
     assert not problems, _report(problems)
 
 
+def test_the_tests_ask_own_temp_where_they_are():
+    """Four files looked for the name pytest gives its temp folder, and CI on
+    Windows names another one: their tests failed there and nowhere else."""
+    name = "pytest" + "-of"
+    found = [path.name for path in Path(__file__).parent.glob("*.py") if name in path.read_text(encoding="utf-8")]
+    assert not found, f"ask own_temp.holds(path) for {name!r} in: {', '.join(found)}"
+
+
 def test_the_rules_read_the_packages_in_it_too():
     assert {"launcher/__init__.py", "launcher/windows.py", "versions.py"} <= {name for name, _ in _sources()}
 
