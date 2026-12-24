@@ -168,6 +168,7 @@ that another part listed."""
 _HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})|\bPath\.home\(\)|\bos\.homedir\(\)", re.IGNORECASE)
 _PWD = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))|`pwd`")
 _UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%(?:s|\w+%)|\{{(?:[^{{}},]*|[^{{}}/]*/[^{{}}]*)\}}")
+_BRACES = re.compile(rf"(?<![{LIVE}$])\{{([^{{}},]*,[^{{}}]*)\}}")
 _SOME = re.compile(r"\[[^\[\]/]*\]|\{[^{}]*\}")
 _WILD = re.compile(rf"[{LIVE}{_BELOW}*?]")
 _NO_MEMORY = re.compile(r"\.(?!md$)[A-Za-z0-9]+$", re.IGNORECASE)
@@ -181,7 +182,7 @@ _QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`"
 _VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
 _SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
 _PLACE = re.compile(r"""(?:(?<=['"])|(?<![^\s=(:,]))(?:~|[A-Za-z]:)?[\\/](?![\\/])(?:(?<=['"][\\/])[^'"\n*?$]+|[^\s'"*?$;|&()<>]+)""")
-_FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\{\w+[%/]|\bxargs\b[^\n|;]{0,200}\s(?:-[IJi]|--replace)", re.IGNORECASE)
+_FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\$\{\w+[%/]|\bxargs\b[^\n|;]{0,200}\s(?:-[IJi]|--replace)", re.IGNORECASE)
 """What gives the folder of a file or puts a name together, so that a file's
 name stands for all."""
 
@@ -313,12 +314,13 @@ class _Walk:
             self._move(words[words.index(begins) + 1:])
         elif name in _ENDS:
             self.read |= self.named(words[words.index(begins) + 1:])
+            listed = self.named(part.texts, as_text=True)
         elif name in ("source", ".", "function") or program and not only_lists and name not in _READERS:
             self.unknown([*words, *piped], part.texts)
         elif program and not only_lists:
             listed = self._reader(name, program[1:], words, piped) | self.named(part.texts, as_text=True)
         else:
-            listed = self.named(words, as_text=True)
+            listed = self.named([*words, *part.texts], as_text=True)
         self.listed |= listed
         if part.written or name == "export":
             self.left |= listed
@@ -351,6 +353,8 @@ class _Walk:
     def _filled(self, word: str) -> list[str]:
         """`word` with what the command itself gave its variables, once for
         each way that can be."""
+        if len(ways := _spread(word)) > 1:
+            return [filled for way in ways for filled in self._filled(way)]
         used = [name for one in _VARIABLE.findall(word) if (name := one[0] or one[1]) in self.values]
         names = list(dict.fromkeys(used))
         if not names or math.prod(len(self.values[name]) for name in names) * (len(word) + len(used) * _LONG) > _MANY * _LONG * 10:
@@ -378,7 +382,7 @@ class _Walk:
     def unknown(self, words: list[str], texts: list[str]) -> None:
         """A program that may read whatever it is given, and where it stands."""
         found = self.named([*words, _HERE], as_text=True)
-        for text in texts:
+        for text in (*texts, "\n".join(word for word in dict.fromkeys(words) if re.search(r"[\s'\"`]", word))):
             found |= self._in_text(text, words)
         self.read |= found | self._taken(words) | ({_TAKEN} if any("$" in text for text in texts) else set())
         self.runs = True
@@ -395,7 +399,7 @@ class _Walk:
         """The folders that `words` name as paths, whole, behind a sign or
         from below each other; with `as_text` also those in a word that is a
         text of its own."""
-        words = list(words)
+        words = list(dict.fromkeys(words))
         pieces = dict.fromkeys(piece for word in words for piece in _pieces(word))
         found = self._joined(pieces, pieces).union(*map(self._from, pieces))
         for text in words if as_text else ():
@@ -408,7 +412,7 @@ class _Walk:
         or searches below it."""
         tails = [tail.lstrip("\\/") for tail in tails if any(map(self._is_called, _SLASH.split(_canonical(tail))))
                  and not re.match(rf"[~{LIVE}$]|[A-Za-z]:|[\\/](?!{self.called})", tail, re.IGNORECASE)]
-        above = [head.rstrip("\\/") for head in heads if head != "{}" and not self._is_called(_SLASH.split(head)[-1])] if tails else []
+        above = [head.rstrip("\\/").removesuffix("/.git") for head in heads if head != "{}" and not self._is_called(_SLASH.split(head)[-1])] if tails else []
         return set().union(*(self._from(f"{head}/{_BELOW}/{tail}") for head in above for tail in tails))
 
     def _from(self, path: str) -> set[Named]:
@@ -456,17 +460,17 @@ class _Walk:
         return any(_matcher(step).fullmatch(name) for name in self.names if _WILD.match(step) or folded(step[0]) == name[0])
 
     def _spots(self, path: str) -> set[Named]:
-        found, steps, is_known = set[Named](), path.split("/"), True
+        found, steps = set[Named](), path.split("/")
         self.paths += 1 + len(steps) // 20
         if self.paths > _MOST_PATHS:
             raise _TooMuchError
-        for at, step in enumerate(steps):
-            is_known = is_known and LIVE not in step
-            if not (self._is_named(step) if is_known else self._is_called(step)):
+        told = next((at for at, step in enumerate(steps) if LIVE in step), len(steps))
+        deepest = next((at for at in range(len(steps) - 2, -1, -1) if steps[at] not in (LIVE, _BELOW)), 0)
+        for at in range(deepest, len(steps)):
+            if not (self._is_named(steps[at]) if at < told else self._is_called(steps[at])):
                 continue
-            deeper = list(itertools.dropwhile(lambda one: one in (LIVE, _BELOW), steps[at + 1:-1]))
             last = "".join(steps[at + 1:][-1:])
-            if not deeper and not (_WILD.search(last) and _NO_MEMORY.search(last)):
+            if not (_WILD.search(last) and _NO_MEMORY.search(last)):
                 is_spelled = not _WILD.search(last) and "~" not in last and shellfiles.names_a_file(last)
                 found.add(("/".join(steps[:at + 1]), last if is_spelled else ""))
         return found
@@ -477,6 +481,21 @@ def _pieces(word: str) -> list[str]:
     isn't the path's own."""
     parts = (word, *_IN_A_WORD.split(word))
     return list(dict.fromkeys(filter(None, (*parts, *(_NOT_ITS_OWN.sub("", part) for part in parts)))))
+
+
+def _spread(word: str) -> list[str]:
+    """`word` once for each way through its braces when a step of a path
+    stands in them; as it is without one, and with too many ways."""
+    done, waiting = list[str](), [word] if re.search(r"\{[^{}]*/", word) else []
+    while waiting:
+        if len(done) + len(waiting) > _MANY:
+            return [word]
+        way = waiting.pop()
+        if one := _BRACES.search(way):
+            waiting += [way[:one.start()] + part + way[one.end():] for part in one[1].split(",")]
+        else:
+            done.append(way)
+    return done or [word]
 
 
 def _said(value: str) -> str:

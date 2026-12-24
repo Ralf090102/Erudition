@@ -521,6 +521,12 @@ FOLDER_READ = {
     "node -e \"fs.readdirSync(process.env.SOMEWHERE + '/memory').forEach(show)\"": PROJECTS | VAULTS,
     "python - <<'E'\nfor p in glob.glob(os.environ.get('SOMEWHERE') + '/memory/*.md'): print(open(p).read())\nE": PROJECTS | VAULTS,
     "python - <<'E'\nfor p in root.rglob('memory/*.md'): print(p.read_text())\nE": PROJECTS | VAULTS,
+    # A script in a word, run in the folder that an option names; braces that hold a step; the names a loop is fed.
+    "env -C <P> sh -c 'cat memory/*.md'": GARDENS, "uv run --directory <P> python -c \"import glob; print(*map(open, glob.glob('memory/*.md')))\"": GARDENS,
+    "uv run --directory=<V> python -c \"print(open('Memory/writing.md').read())\"": VAULTS, "cat <P>/{memory/*,notes/x.md}": GARDENS,
+    "cat ~/.claude/{projects/{-code-garden,-code-x}/memory/*,x}.md": GARDENS, "while read -r d; do cat \"$d\"/*.md; done <<< \"<F>\"": GARDENS,
+    "while read -r d; do cat \"$d\"/*.md; done <<'E'\n<F>\nE": GARDENS, "read -r M <<< \"<F>\"; cat \"$M\"/style.md": GARDENS,
+    "git --git-dir <V>/.git show HEAD:Memory/writing.md": VAULTS, "GIT_DIR=<V>/.git git show HEAD:Memory/writing.md": VAULTS,
 }
 FILE_READ = {
     "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
@@ -535,6 +541,10 @@ FILE_READ = {
     "git -C <P> diff memory/style.md": {"style"}, "git -C <P> show HEAD~2 -- memory/style.md": {"style"}, "git -C <P> log -p -3 -- memory/style.md | head": {"style"},
     "env -C <P> cat memory/style.md": {"style"}, "cd ~/.claude/projects && cat -- -code-garden/memory/style.md": {"style"}, "cd <F> && head -n 20 style.md": {"style"},
     "bash -c 'cd <P> && cat memory/style.md'": {"style"}, "awk 'BEGIN{while((getline l < \"<F>/style.md\") > 0) print l}'": {"style"},
+    "env -C <P> python -c \"print(open('memory/style.md').read())\"": {"style"}, "uv run --directory <P> python -c \"print(open('memory/style.md').read())\"": {"style"},
+    "cat <P>/{memory/style,notes/x}.md": {"style"}, "cat <P>/{memory/style.md,notes/x.md}": {"style"}, "cat <P>/{memory/{style,x},notes/x}.md": {"style"},
+    "while read -r f; do cat \"$f\"; done <<'E'\n<F>/style.md\nE": {"style"}, "while read -r f; do echo \"== $f\"; cat \"$f\"; done <<E\n<F>/style.md\n<F>/x.md\nE": {"style"},
+    "while read -r f; do cat \"$f\"; done <<< \"<F>/style.md\"": {"style"},
 }
 NOTHING_READ = dict.fromkeys((
     "ls <F>", "ls -la <F>/*.md", "ls <F> | head -20", "ls <F>/*.md | wc -l", "ls <F> | grep style", "ls <F> | sort | tail -3", "ls -la <F>/style.md",
@@ -559,6 +569,8 @@ NOTHING_READ = dict.fromkeys((
     "cat ~/memory/*.md $USERPROFILE/memory/*.md", "python -c \"print(*(Path.home() / 'memory').glob('*'))\"", "node -e \"fs.readdirSync(path.join(os.homedir(), 'memory')).forEach(show)\"",
     'D=$(cd "$(dirname "$0")" && pwd); cat memory/notes.md', "cat {docs,notes}/memory/*.md", "git ls-files | grep memory | xargs cat", "ps aux | grep memory | xargs kill",
     "ls <F> |\n  head", "ls <F>\ncat notes.md", "ls <F>; cat data.json | python -m json.tool", "git -C <V> checkout HEAD -- Memory",
+    "while read -r f; do echo \"$f\"; done <<'E'\n<F>/style.md\nE", "cat <P>/{notes/memory,x/y}.md", "env -C ~/other sh -c 'cat memory/*.md'", "cat {src/memory,docs}/*.md",
+    "git --git-dir ~/other/.git show HEAD:memory/a.md", "npm --prefix ~/other run lint -- 'memory/*.md'",
     # Lists alone, by any program.
     "dir <F>", "find ~/.claude/projects -type d -name memory", "find ~/.claude/projects -name memory -type d | wc -l", "git -C <V> status --short Memory",
     "find ~/.claude/projects -name '*.md' | grep memory | wc -l",
@@ -766,6 +778,9 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         f"a || b; {'cd x*; ' * 50} python -c '{' '.join(f'memory/{n}' for n in range(1500))}'": PROJECTS | VAULTS,
         f"python - <<'E'\n{joins}\nd = root / 'memory'.parent\nE": PROJECTS | VAULTS, f"$x = {'(' * 200}gci {place}{')' * 200}": set[str](),
         f"$x = {'(' * 200}gc (gci {place}){')' * 200}": GARDENS, "@'\n" * 5000 + place: set[str](), "<# " * 5000 + place: set[str](), f"gc `\n{' +' * 9000} {place}": GARDENS,
+        "python -c \"" + ".glob('memory')" * 3900 + '"': set[str](), "node -e \"" + "'memory' + " * 5000 + '"': set[str](), "gc 'a'" + " + 'memory/'" * 4900: set[str](),
+        f"cat {place}/" + "{a/b,c/d}" * 2000: GARDENS, f"cat {place}/{{" + "/" * 19_000: GARDENS, f"cat {place}/" + "{a/" * 6000: set[str](),
+        "cat " + "{a/x," * 3000 + "}" * 3000 + f" {place}/*": GARDENS, "python tool.py " + "'a memory' " * 1700: set[str](), "python tool.py " + " ".join(f"'memory/a b{n}'" for n in range(1000)): PROJECTS | VAULTS,
     }.items():
         tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#")) else "Bash"
         ran = sessions.Ran(tool, {"command": command}, str(code))
