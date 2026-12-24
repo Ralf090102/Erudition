@@ -862,6 +862,35 @@ def inside(child: Path, parent: Path) -> bool:
     return _starts_with(have, want)
 
 
+class AnothersFile(OSError):
+    """What was to be written for one account lies in another one's config folder."""
+
+
+def refuse_anothers(table: AccessTable, account_id: str, host: str | None, path: Path) -> None:
+    """Raises AnothersFile when `path`, a file in a config folder of
+    `account_id`, leads through a link into another account's: written, it
+    would be that account's file. A link to anywhere else is the person's
+    choice, as dotfile managers make them. Of two folders that are one, it is
+    the account's whose path has no link on it."""
+    own, real = path.parent, Path(os.path.realpath(path))
+    for other in sorted(table.accounts):
+        folder = account_config_dir(table, other, host)
+        if other == account_id or folder is None or not inside(real, folder):
+            continue
+        if not inside(real, own) or (inside(folder, own) and not (same_folder(folder, own) and _without_a_link(own, folder))):
+            raise AnothersFile(f"{path} leads into the config folder of {other}")
+
+
+def _without_a_link(path: Path, beside: Path) -> bool:
+    """Whether no link is on `path` below the folder that it shares with `beside`."""
+    try:
+        shared = os.path.commonpath([path, beside])
+    except ValueError:
+        shared = path.anchor
+    return same_path_key(os.path.realpath(path)) == same_path_key(
+        os.path.join(os.path.realpath(shared), os.path.relpath(path, shared)))
+
+
 def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
     """`System/access.lock`: who approved it and when, the sha256 of the
     canonical table, then the table in the manifest's own shape, so the

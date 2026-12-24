@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+import ui_world
 from test_access_runs import (
     ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, clock, crafted, placed, played, really_held,
     refused, wider,
@@ -1439,6 +1440,68 @@ def test_a_grant_opens_the_repo_after_an_accounts_config_folder_changed(world, m
     assert outcome.failed == () and not closed()
     _both(access_plan.plan_revoke(world.vault, "acme", "shared/garden"))
     assert closed() and denyrules.refresh(world.vault) == []
+
+
+def _personal(world: World) -> dict[str, bytes]:
+    """The person's own two files, as they are."""
+    folder = world.home / ".claude"
+    folder.mkdir(exist_ok=True)
+    for name, text in (("CLAUDE.md", "# Mine\n"), ("settings.json", '{"model": "opus"}\n')):
+        if not (folder / name).exists():
+            (folder / name).write_text(text, encoding="utf-8", newline="\n")
+    return {name: (folder / name).read_bytes() for name in ("CLAUDE.md", "settings.json")}
+
+
+no_links = pytest.mark.skipif(sys.platform == "win32", reason="a link to a file needs a privilege there")
+
+
+@pytest.mark.parametrize("linked", [pytest.param("CLAUDE.md", marks=no_links), pytest.param("settings.json", marks=no_links),
+                                    "the folder"])
+def test_what_is_written_for_an_account_never_lands_in_another_ones_config_folder(world, linked):
+    """The account can make such a link itself. The others are brought up to
+    date, and a hook changes nothing there either."""
+    mine = _personal(world)
+    if linked == "the folder":
+        shutil.rmtree(world.acme)
+        ui_world.link(world.acme, world.home / ".claude")
+    else:
+        (world.acme / linked).unlink(missing_ok=True)
+        (world.acme / linked).symlink_to(world.home / ".claude" / linked)
+    world.swap("# Work setup", "# Set up", "System/Claude/CLAUDE.scope.md")
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read"]))
+    names = ["CLAUDE.md", "settings.json"] if linked == "the folder" else [linked]
+    assert len(outcome.failed) == len(names)
+    for name in names:
+        assert [line for line in outcome.failed if line.startswith(("Deny rules: acme", "CLAUDE.md: acme"))
+                and line.endswith(f"{world.acme / name} leads into the config folder of personal")]
+    denyrules.refresh(world.vault)
+    with contextlib.suppress(OSError):
+        bootstrap.refresh_scope_claude_md(world.vault, load_manifest(world.vault), "acme")
+    assert _personal(world) == mine
+    assert access.load_lock(world.vault).accounts["acme"].has_grant_on("shared/garden")
+
+
+@no_links
+@pytest.mark.parametrize("folder", ["dotfiles", ".claude/work/acme"], ids=["a folder of its own", "in the person's, its own"])
+def test_a_link_to_where_no_account_is_stays_and_is_written_through(world, folder):
+    """As dotfile managers do it. An account's folder may lie in the person's."""
+    mine, kept = _personal(world), world.home / folder
+    kept.mkdir(parents=True)
+    if folder != "dotfiles":
+        shutil.rmtree(world.acme)
+        world.acme.symlink_to(kept, target_is_directory=True)
+        world.swap("~/.claude-acme/.claude", f"~/{folder}")
+        world.approve()
+    else:
+        for name in ("CLAUDE.md", "settings.json"):
+            (kept / name).write_text("{}", encoding="utf-8")
+            (world.acme / name).unlink(missing_ok=True)
+            (world.acme / name).symlink_to(kept / name)
+    world.swap("# Work setup", "# Set up", "System/Claude/CLAUDE.scope.md")
+    assert _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read"])).failed == ()
+    assert "Set up" in (kept / "CLAUDE.md").read_text(encoding="utf-8") and _personal(world) == mine
+    assert not set(denyrules.path_rules(world.home / "Code/Garden")) <= _denied_in(kept)
+    assert folder != "dotfiles" or (world.acme / "settings.json").is_symlink()
 
 
 def _acme_goes(world: World) -> None:

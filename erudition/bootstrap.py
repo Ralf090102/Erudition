@@ -961,6 +961,20 @@ def _under_vault(path: str, vault: Path) -> bool:
     return mine == root or mine.startswith(root + "/")
 
 
+def _led_to_another(vault: Path, name: str, config_dir: Path) -> str:
+    """Which file of `name` a link leads into another account's config folder,
+    or "". A lock that went away since `approved_scope` is step_scope_deny's to tell."""
+    lock = access.load_lock(vault)
+    if isinstance(lock, access.LockProblem):
+        return ""
+    try:
+        for file in ("CLAUDE.md", "settings.json"):
+            access.refuse_anothers(lock, name, host_key(), config_dir / file)
+    except access.AnothersFile as exc:
+        return str(exc)
+    return ""
+
+
 def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     scope = approved_scope(vault, manifest, name)
     if isinstance(scope, str):
@@ -971,6 +985,9 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.config_dir = config_dir
+    if led_away := _led_to_another(vault, name, config_dir):
+        r.fail("scope", f"Refused: {led_away}", "remove the link")
+        return 1
     r.same("scope", f"{name} → {config_dir}")
 
     step_prerequisites(r, manifest)
@@ -1048,12 +1065,16 @@ def missing_scope_template(vault: Path, manifest: Manifest, account: str) -> str
 def scope_claude_md_path(vault: Path, account: str) -> Path | None:
     """The account's CLAUDE.md on this host, found the way the deny rules
     find its settings.json (`access.account_config_dir` on the approved lock),
-    or None when the lock isn't valid or the folder isn't on this host."""
+    or None when the lock isn't valid or the folder isn't on this host. Raises
+    `access.AnothersFile` for one that leads into another account's folder."""
     lock = access.load_lock(vault)
     if isinstance(lock, access.LockProblem):
         return None
     folder = access.account_config_dir(lock, account, host_key())
-    return folder / "CLAUDE.md" if folder is not None and folder.is_dir() else None
+    if folder is None or not folder.is_dir():
+        return None
+    access.refuse_anothers(lock, account, host_key(), folder / "CLAUDE.md")
+    return folder / "CLAUDE.md"
 
 
 def refresh_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> bool:

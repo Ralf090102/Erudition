@@ -371,6 +371,21 @@ def test_scope_bootstrap_refuses_without_an_approved_lock(setup, capsys):
     assert not setup["config"].exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a link to a file needs a privilege there")
+@pytest.mark.parametrize("name", ["CLAUDE.md", "settings.json"])
+def test_scope_bootstrap_writes_nothing_into_the_persons_own_file(setup, capsys, monkeypatch, name):
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(setup["home"]))
+    mine = setup["home"] / ".claude" / name
+    for folder in (mine.parent, setup["config"]):
+        folder.mkdir(parents=True)
+    mine.write_text("{}\n", encoding="utf-8")
+    (setup["config"] / name).symlink_to(mine)
+    code, out = _run(setup, capsys, "--scope", "tundra")
+    assert code == 1 and f"{setup['config'] / name} leads into the config folder of personal" in out
+    assert mine.read_text(encoding="utf-8") == "{}\n" and [p.name for p in setup["config"].iterdir()] == [name]
+
+
 def test_scope_bootstrap_uses_the_lock_not_the_live_manifest(setup, capsys):
     """An unapproved edit (a new skill) doesn't reach the account until approved."""
     manifest = setup["vault"] / "System" / "machines.toml"

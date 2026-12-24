@@ -833,8 +833,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         known |= {str(path): {"owned": []} for path in first_seen}
         for path in [*([settings] if settings else []), *earlier]:
             try:
+                access.refuse_anothers(table, account_id, host, path)
                 files.append(_Settings(path, known.get(str(path), {})))
-            except DenyRulesError as exc:
+            except (DenyRulesError, access.AnothersFile) as exc:
                 failed.append(_in_earlier(path, settings, exc))
         main = str(settings or record.get("settings") or earlier[0])
         if (stamp and not failed and record.get("settings") == main and record.get("fingerprint") == stamp and "wanted" in record
