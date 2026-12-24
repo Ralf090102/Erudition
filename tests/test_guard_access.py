@@ -65,7 +65,7 @@ BY_ITS_COMMAND_LINE = [
     "import erudition.cli, sys; sys.modules['erudition.cli'].main([])", "import erudition.cli as c; getattr(c, 'main')([])",
 ]
 BY_ITS_PAGE = [
-    "from erudition import ui; print(ui.link_for(v, 'personal', None, 9e9))", "from erudition.ui import link_for; print(link_for(v, 'personal', None, 9e9))",
+    "from erudition import ui; print(ui._running_link(v, 'personal', None))", "from erudition import ui; print(ui.link_for(v, 'personal', None, 9e9))", "from erudition.ui import link_for; print(link_for(v, 'personal', None, 9e9))",
     "from erudition.ui import run; run(['--link'])", "from erudition import ui; ui.run(['--link'])", "import erudition.ui; erudition.ui.run(['--link'])", "import erudition.ui as u; u.run([])",
     "from erudition import home, ui as u; u.link_for(v, 'personal', None, 1)", "from erudition.ui import DOCTOR, serve as s; s(c, l)", "from erudition import ui; getattr(ui, \"link_for\")(v)",
     "import os; del os.environ['CLAUDE_CONFIG_DIR']; from erudition import ui; ui.run(['--link'])",

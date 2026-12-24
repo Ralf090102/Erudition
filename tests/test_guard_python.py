@@ -53,7 +53,7 @@ STARTS = [
     "uv run - <<'EOF'\n{}\nEOF", "uv run --with rich - <<'EOF'\n{}\nEOF", "uv run --script - <<'EOF'\n{}\nEOF", "echo '{}' | uv run -",
     "python - <<'EOF'\n{}\nEOF", "python3 <<'EOF'\n{}\nEOF", "py - <<'EOF'\n{}\nEOF", "pypy3 - <<'EOF'\n{}\nEOF", "ipython <<'EOF'\n{}\nEOF",
     "cat <<'EOF' | uv run -\n{}\nEOF", "cat <<'EOF' | py -3\n{}\nEOF", "uv run - <<< '{}'", "cd x && uv run -q - <<'EOF'\n{}\nEOF",
-    "bash -c \"uv run - <<'EOF'\n{}\nEOF\"",
+    "bash -c \"uv run - <<'EOF'\n{}\nEOF\"", "bpython -c '{}'", "ptpython <<'EOF'\n{}\nEOF", "uv run /dev/stdin <<'EOF'\n{}\nEOF", "echo '{}' | uv run /dev/fd/0",
 ]
 
 

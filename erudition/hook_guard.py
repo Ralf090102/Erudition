@@ -285,17 +285,18 @@ def _searched(command: str, cwd: str | None, reader: ModuleType) -> Verdict:
     found = list[str]()
     read, commits = 0, list(guard.commits(command, cwd, reader))
     own = (("the command itself", number, line) for number, line in enumerate(command.split("\n") if commits else (), 1))
-    for name, number, line in chain(own, *map(_adds, commits)):
+    for name, number, line in chain(own, *map(_adds, filter(None, commits))):
         form = redact.token_in(line := line[: MOST_READ - read])
         if form and not line.rstrip().endswith(NOT_A_SECRET):
             found.append(f"{redact.redact(name).text}:{number} ({form})")
         if (read := read + len(line) + 1) >= MOST_READ:
             break
-    more = "only the first 2 MB of the commit were searched for tokens" if read >= MOST_READ else ""
+    more = "only the first 2 MB of the commit were searched for tokens" if read >= MOST_READ else (
+        "the commit isn't searched for tokens (can't tell in which repo it is)" if None in commits else "")
     if not found:
         return guard.ALLOW, more and f"erudition hook git-guard: {more}"
     return guard.BLOCK, (f"BLOCKED: the commit would add what looks like a token: {', '.join(dict.fromkeys(found[:5]))}"
-                         f"{f' and {len(found) - 5} more' if found[5:] else ''}. Take it out, or end the line with "
+                         f"{f' and {len(found) - 5} more' if found[5:] else ''}. Take it out in a command of its own before the commit, or end the line with "
                          f"`{NOT_A_SECRET}` when it is none{more and f' ({more})'}.")
 
 

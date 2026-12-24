@@ -102,6 +102,24 @@ def test_each_form_is_refused_with_its_file_line_and_name(judged, repo, form):
     assert MARKER in err
 
 
+def test_what_a_manual_writes_for_a_token_passes(judged, repo):
+    for line in ("gh" + "p_" + "x" * 36, "AK" + "IA" + "X" * 16, "AK" + "IA" + "IOSFODNN7EXAMPLE", "github" + "_pat_" + "0" * 40):
+        _changes(repo, "kept.txt", f"key = '{line}'")
+        assert judged("git commit -am x", repo) == (0, "", ""), line
+    _changes(repo, "kept.txt", f"not {'AK' + 'IA' + 'X' * 16} but {TOKENS['aws-key']}")
+    assert "kept.txt:2 (aws-key)" in judged("git commit -am x", repo)[1]
+
+
+def test_the_newer_form_of_githubs_tokens_is_known(judged, repo):
+    _changes(repo, "kept.txt", "github" + "_pat_" + "11Fa0KeFa1Ke" * 5)
+    assert "kept.txt:2 (github-token)" in judged("git commit -am x", repo)[1]
+
+
+def test_the_marker_counts_at_the_end_of_the_line_alone(judged, repo):
+    _changes(repo, "kept.txt", f"# {MARKER}: key = '{GITHUB}'")
+    assert "kept.txt:2 (github-token)" in judged("git commit -am x", repo)[1]
+
+
 WAYS = {
     "staged before": ("kept.txt", True, "git commit -m x"),
     "a new file staged before": ("new.txt", True, "git commit -m x"),
@@ -148,6 +166,44 @@ def test_whichever_way_it_is_committed(judged, repo, way, who):
     cwd = repo.parent if "<repo>" in command else repo
     code, err, _ = judged(command.replace("<repo>", repo.as_posix()), cwd, who)
     assert code == 2 and f"{name}:2 (github-token)" in err, err
+
+
+def test_a_new_file_that_git_takes_for_no_text_is_not_read(judged, repo, tmp_path):
+    """Nor is what a link leads to: the commit holds the link's own text."""
+    (repo / "new.bin").write_bytes(b"\0\n" + GITHUB.encode())
+    assert judged("git add -A && git commit -m x", repo) == (0, "", "")
+    (tmp_path / "outside.txt").write_text(GITHUB, encoding="utf-8")
+    try:
+        (repo / "link.txt").symlink_to(tmp_path / "outside.txt")
+    except OSError:
+        pytest.skip("no links here")
+    assert judged("git add -A && git commit -m x", repo) == (0, "", "")
+
+
+def test_a_key_to_sign_with_is_no_list_of_options(judged, repo):
+    _changes(repo, "kept.txt", f"key = '{GITHUB}'")
+    for command in ("git commit -Sabba -m x", "git commit -uall -m x", "git hash-object kept.txt && git commit -m x"):
+        assert judged(command, repo) == (0, "", ""), command
+
+
+@pytest.mark.parametrize("command", [
+    "GIT_DIR=<repo>/.git git commit -am x", "export GIT_WORK_TREE=<repo>; git commit -am x", "cd $(git rev-parse --show-toplevel) && git commit -am x", "git -C \"$X\" commit -am x",
+])
+def test_a_commit_in_a_repo_that_cant_be_told_is_said(judged, repo, command):
+    _changes(repo, "kept.txt", f"key = '{GITHUB}'")
+    command = command.replace("<repo>", repo.as_posix())
+    said = "erudition hook git-guard: the commit isn't searched for tokens (can't tell in which repo it is)"
+    code, err, out = judged(command, repo, "personal")
+    assert (code, err.strip(), json.loads(out)) == (0, said, {"systemMessage": said})
+    assert "can't tell which repo" in judged(command, repo)[1]
+    assert judged(command.replace("commit -am x", "status"), repo, "personal") == (0, "", "")
+
+
+def test_a_message_may_name_a_variable_of_git(judged, repo):
+    _changes(repo, "kept.txt", f"key = '{GITHUB}'")
+    for command in ("git commit -am 'Respect GIT_DIR in hooks'", "grep -rn GIT_DIR . ; git commit -am x", f"cd $(pwd) && git -C {repo.as_posix()} commit -am x"):
+        code, err, _ = judged(command, repo, "personal")
+        assert code == 2 and "kept.txt:2 (github-token). Take it out in a command of its own before the commit" in err, (command, err)
 
 
 ONLY_THE_NAMED = "git commit -m x -- sub/kept.txt"
@@ -325,6 +381,10 @@ def test_a_search_that_takes_too_long_lets_the_commit_go_and_says_so(judged, rep
     assert time.monotonic() - begun < 15
     assert code == 0 and err == "erudition hook git-guard: the commit isn't searched for tokens (it took too long)\n", err
     assert json.loads(out)["systemMessage"] == err.strip()
+
+
+def test_the_search_has_a_second():
+    assert hook_guard.SEARCH == 1
 
 
 def test_a_search_that_fails_says_no_more_than_the_kind_of_error(judged, repo, monkeypatch):

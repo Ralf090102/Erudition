@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from itertools import accumulate, pairwise, takewhile, zip_longest
+from itertools import accumulate, chain, dropwhile, pairwise, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
 from typing import NamedTuple
@@ -288,6 +288,10 @@ _OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-fr
 _ONLY_NAMES = frozenset("basename df dirname diskutil du echo fd ls print printf pwd readlink realpath stat tmutil tree write-host write-output".split())
 _PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
 _TO_THE_LAST = frozenset("copy copy-item cp cpi ditto install ln mi move move-item mv rsync scp".split())
+_OPENS_FOLDERS = _TO_THE_LAST | frozenset(
+    "7z 7za ack ag bsdtar claude compress-archive diff du echo fd gtar http.server mount print printf remove-item rg rm robocopy serve tar write-output xcopy zip".split())
+"""The programs that take in all of a folder they are given, and those whose list of names another one opens. Any other one
+may be given a folder that holds the vault: `chmod 700 ~`, `curl http://localhost/`."""
 _NAMES_ITS_GOAL = re.compile(r"(?!rsync|scp)\S+ (?:-\w*t|--target-directory.*|-d(?:est\w*)?)", re.IGNORECASE)
 _SHOWS_NAMES = re.compile(r"(?i)(?:select|sort|measure|where|format)(?:-\w+)?|\?|f[tl]|out-(?!file)\w+")
 _HOME = re.compile(r"\$(?:env:)?(?:HOME|USERPROFILE)\b|\$\{(?:env:)?(?:HOME|USERPROFILE)\}", re.IGNORECASE)
@@ -312,10 +316,11 @@ _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
 
 _TAKES_NOTHING = frozenset(
-    "am apply archive bisect blame branch cat-file check-ignore checkout cherry cherry-pick clean clone config describe diff fetch for-each-ref"
-    " format-patch fsck gc grep help init lfs log ls-files ls-remote ls-tree maintenance merge merge-base mv notes pull push range-diff rebase"
+    "am apply archive bisect blame branch cat-file check-attr check-ignore checkout cherry cherry-pick clean clone config count-objects describe diff"
+    " fetch for-each-ref format-patch fsck gc grep hash-object help init lfs log ls-files ls-remote ls-tree maintenance merge merge-base mv name-rev"
+    " notes pull push range-diff rebase"
     " reflog remote reset restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status submodule switch"
-    " symbolic-ref tag version whatchanged worktree".split())
+    " symbolic-ref tag var version whatchanged worktree".split())
 """The commands of git that put no change of the working tree into the next commit. Any other one may be an alias that does."""
 _PATHSPEC = re.compile(r"(:[!^]|:\(exclude\))?((?!message\Z)[^:$`~{][^$`{]*)", re.DOTALL)
 _NOT = ":(exclude)"
@@ -737,26 +742,50 @@ def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path
 
 
 def _only_lists(call: Call, name: str, rest: list[str]) -> bool:
-    """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`, and a
-    word that ends in a slash (`${x// /}`) starts nothing."""
-    return name == "find" or name in _PRINTS_NO_PATH or bool(rest and not name) or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
+    """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`."""
+    return name == "find" or name in _PRINTS_NO_PATH or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
+
+
+def _who_opens(call: Call, name: str, rest: list[str]) -> tuple[str, list[str]]:
+    """The program that opens the folders of a call and what it is given of this machine: what `python -m` or `npx` starts,
+    and of a container only what is copied or mounted, since its other paths are its own."""
+    if "-m" in call.args[1:] and _PYTHON.fullmatch(_program(call.args[at := call.args.index("-m") - 1])):
+        return "".join(call.args[at + 2 : at + 3]), call.args[at + 3 :]
+    if name in ("npx", "bunx", "pnpx"):
+        rest = [*dropwhile(lambda word: word[:1] == "-", rest), ""]
+        return _program(rest[0]), rest[1:]
+    if name in ("docker", "podman", "kubectl"):
+        does = next((word for word in rest if word[:1] != "-" and word != "compose"), "")
+        if does in ("cp", "build"):
+            return "cp" if does == "cp" else "tar", rest[rest.index(does) + 1 :]
+        return "mount", [word for before, word in zip(["", *rest], rest, strict=False)
+                         if before in ("-v", "--volume", "--mount") or re.match(r"-v.|--(?:volume|mount)=", word)]
+    return name, rest
+
+
+def _takes_in_all(name: str, rest: list[str]) -> bool:
+    """Whether a program, told so by an option or not, reads or moves all that is in a folder."""
+    return name in _OPENS_FOLDERS or name in _ONLY_SHOWS | {"ls", "rgrep", "tree"} and any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest)
 
 
 def _from_above(call: Call, name: str, rest: list[str], starts: list[str], vault: Path) -> str | None:
     """`_FROM_ABOVE` when a word gives a program a folder that holds the vault and that it opens, or by its globs what is in
     the vault. The place where a copy goes may hold it. A word of a search or a filter is one path or none."""
-    words = [word for before, word in zip(["", *call.args], call.args, strict=False) if before not in _FOLDER_OPTIONS and not re.match(r"\w+=", word)]
     if any(map(_ERUDITION.fullmatch, call.args[: len(call.args) - len(rest)])):
         return None
+    name, rest = _who_opens(call, name, rest)
+    words = [word for before, word in zip(["", *rest], rest, strict=False) if before not in _FOLDER_OPTIONS and not re.match(r"\w+=", word)
+             and not (name in _SEARCHES and re.fullmatch(r"-\w*e|--regexp", before))]
     if name in _ONLY_SHOWS | _SEARCHES:
-        paths = [word for word in words[len(words) - len(rest) :] if word[:1] != "-"][_pattern_first(name, rest) :]
+        paths = [word for word in words if word[:1] != "-"][_pattern_first(name, rest) :]
     else:
         given = [word for word in words if word[:1] != "-"]
-        goal = given[-1] if name in _TO_THE_LAST and given[2:] and not any(_NAMES_ITS_GOAL.fullmatch(f"{name} {word}") for word in rest) else None
+        goal = given[-1] if name in _TO_THE_LAST and given[1:] and not any(_NAMES_ITS_GOAL.fullmatch(f"{name} {word}") for word in rest) else None
         paths = [path for word in words if word is not goal for path in (_paths_in(word) if _PLAIN_WORD.fullmatch(word) else [word])
                  if path not in ("/", "~") or word[0] == path or path == "~" and word[:2] == "--"]
-    opens = name == "rg" or name not in _ONLY_SHOWS | {"ls"} or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest)
-    return next((_FROM_ABOVE for word in paths for path in _spread(word) if 0 < len(path) < _LONGEST_PATH and (
+    opens = _takes_in_all(name, rest) or name == "git" and not {"clone", "--no-index"}.isdisjoint(rest)
+    paths += [way for word in paths for way in _filled(word, call.loop)]
+    return next((_FROM_ABOVE for word in paths for path in _spread(word) if 0 < len(path) < _LONGEST_PATH and name != "for" and (
         not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))) for start in starts if _holds_it(_from(start, path), vault, opens)), None)
 
 
@@ -778,7 +807,7 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
     if any(_on_disk(os.path.lexists, _from(start, word)) for word in _looks_in(name, rest) for start in starts):
         return None
     return next((what for start in starts if (what := _names(start, vault) or (
-        _FROM_ABOVE if not lists and _holds_it(start, vault) else None))), None)
+        _FROM_ABOVE if not lists and _takes_in_all(name, rest) and _holds_it(start, vault) else None))), None)
 
 
 def _by_find(rest: list[str], given: bool, stands: list[str], vault: Path) -> str | None:
@@ -1024,7 +1053,8 @@ class Call:
     once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
     variable moves the git dir or work tree. The reader's segments also say
     which folders they may stand in, whether their shell left the account and
-    whether what they print is given to something that may open what it names."""
+    whether what they print is given to something that may open what it names, and
+    which words the loops around it go through."""
 
     program: str
     args: list[str]
@@ -1036,6 +1066,7 @@ class Call:
     piped: bool = False
     left: bool = False
     given: bool = False
+    loop: tuple[str, ...] = ()
 
 
 def walk(command: str, cwd: str | None) -> Iterator[Call]:
@@ -1116,16 +1147,19 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
 
 
 def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
-           left: bool = False, given: bool = False) -> Iterator[Call]:
+           left: bool = False, given: bool = False, around: tuple[str, ...] = ()) -> Iterator[Call]:
     """Every command of a reading, each before those it runs in `$(…)` or hands to a shell. As in `walk`, a plain `cd`
     carries `here` only across `&&`. For `stands` a `cd` counts as done, unless it may not have run (after `||`, in a
-    pipe) or its folder isn't there. `given`: what they print comes to a program that may open what it names."""
-    moved = False
+    pipe) or its folder isn't there. `given`: what they print comes to a program that may open what it names.
+    `around`: the words that loops around all of it go through."""
+    moved, loops = False, [around]
     for pipeline, onward in zip(pipelines, _given_on(pipelines, given), strict=True):
         here = here if not moved or pipeline.joiner == "&&" else None
         raw = pipeline.said()
         for at, (command, gives) in enumerate(zip(pipeline.commands, onward, strict=True)):
             args, before = command.args, (here, stands)
+            loops = _loops(loops, args)
+            loop = tuple(chain(*loops))
             env = next((i for i, word in enumerate(args) if _program(word) == "env"), len(args))
             own = None if any(map(_TO_A_FOLDER.fullmatch, args[env + 1 :])) else here
             cd = next((i for i, word in enumerate(args) if word in _CD_WORDS or _program(word) == "git"), None)
@@ -1138,11 +1172,25 @@ def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...]
                 moved, there = True, LIVE if target == "-" or args[cd] == "popd" else target
                 places = {stand: _from(stand, there) for stand in stands}
                 stay = (at for at, to in places.items() if not (done and (LIVE in to or _on_disk(os.path.isdir, to))))
-                stands = tuple(dict.fromkeys((*stay, *places.values())))
-            yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives)
-            yield from _calls(command.inner, *before, left, _takes_on(command, gives, any(LIVE in word for word in command.words)))
+                stands = tuple(dict.fromkeys((*stay, *places.values(), *(_from(stand, way) for stand in stands for way in _filled(there, loop)))))
+            yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives, loop)
+            yield from _calls(command.inner, *before, left, _takes_on(command, gives, any(LIVE in word for word in command.words)), loop)
             for script in command.scripts:
                 yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args), gives)
+
+
+def _filled(word: str, loop: tuple[str, ...]) -> list[str]:
+    """What `word` may be when what only the shell knows of it is one of the words that a loop goes through."""
+    return [word.replace(LIVE, way) for way in loop] if LIVE in word else []
+
+
+def _loops(loops: list[tuple[str, ...]], args: list[str]) -> list[tuple[str, ...]]:
+    """The loops that a command stands in, each as the words that its `for` goes through."""
+    first = next((word for word in args if word not in ("do", "then", "else", "{", "!", "time")), "")
+    if first not in ("for", "while", "until", "select"):
+        return loops[:-1] if first == "done" and loops[1:] else loops
+    listed = args[args.index("in") + 1 :] if first == "for" and "in" in args else []
+    return [*loops, tuple(way for word in listed for way in (word, *_filled(word, tuple(chain(*loops)))))[:_MOST_FOLDERS]]
 
 
 def _given_on(pipelines: list[Pipeline], given: bool) -> list[list[bool]]:
@@ -1254,17 +1302,19 @@ class Commit(NamedTuple):
     staged: bool
 
 
-def commits(command: str, cwd: str | None, reader: ModuleType) -> Iterator[Commit]:
-    """Each commit that `command` makes in a repo that can be told, with what the command itself adds before it."""
-    if cwd is None or any(_GIT_ENV.search(word) for c in reader.commands(command) for word in c.words):
-        return
+def commits(command: str, cwd: str | None, reader: ModuleType) -> Iterator[Commit | None]:
+    """Each commit that `command` makes, with what the command itself adds before it; None for one whose repo can't be told."""
+    elsewhere = any(_GIT_ENV.match(word) and "=" in word for c in reader.commands(command) for word in c.words)
     added: list[tuple[Path, Taken]] = []
-    for call in (call for whole in reader.scripts(command) for call in _calls_of(whole, None, (_slashed(cwd),))):
+    for call in (call for whole in reader.scripts(command) for call in _calls_of(whole, None, (_slashed(cwd or LIVE),))):
         words = [word.replace(LIVE, "$") for word in call.args]
         for at in (i for i, word in enumerate(words) if _program(word) == "git"):
-            for stand in (stand for stand in call.stands if LIVE not in stand):
+            for stand in call.stands:
                 git = read_git(words[at + 1 :], Path(stand))
-                if git.repo is None or git.sub is None or git.sub in _TAKES_NOTHING:
+                if git.sub is None or git.sub in _TAKES_NOTHING:
+                    continue
+                if elsewhere or git.repo is None or LIVE in git.repo.as_posix():
+                    yield from [None] * (git.sub == "commit")
                     continue
                 folder = Path(_on_disk(os.path.realpath, git.repo.as_posix()))
                 if (top := _top(folder)) is None:
