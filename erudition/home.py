@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap
+from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap, updates
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -56,7 +56,7 @@ class PanelOff(Exception):
     """The vault doesn't set this panel up; the text names the setting."""
 
 
-WAITING_KINDS = ("question", "error", "check", "access", "blocked", "machine", "draft")
+WAITING_KINDS = ("question", "error", "check", "access", "update", "blocked", "machine", "draft")
 """Waiting on you's order (the plan's R7)."""
 WAITING_CAPPED = ("blocked", "machine", "draft")
 WAITING_SHOWN = 5
@@ -173,6 +173,11 @@ class _Home:
         return self.declared.pin.version
 
     @cached_property
+    def update(self) -> dict[str, Any]:
+        """What this machine's row says of its version (`updates.row`)."""
+        return updates.row(self.vault, self.pin, self.view is None, self.sources)
+
+    @cached_property
     def interface(self) -> Interface:
         interface = self.declared.interface
         if interface is None:
@@ -265,7 +270,7 @@ class _Home:
         return pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today, self.sources.scan)
 
     def need_sources(self) -> list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]]:
-        return [("doctor's results", self._failed_checks), ("the access change", self._access_change),
+        return [("doctor's results", self._failed_checks), ("the access change", self._access_change), ("this machine's version", self._update),
                 ("blocked projects", self._blocked), ("other machines", self._quiet_machines), ("drafts", self._drafts)]
 
     def needs_you(self) -> dict[str, Any]:
@@ -287,6 +292,8 @@ class _Home:
         for machine in self.machines:
             if machine.this_machine:
                 for problem in self._problems(machine, "fail"):
+                    if self._waits_as_an_update(problem):
+                        continue
                     fix = problem["fix"] or ""
                     yield _item("check", f"{problem['name']} failed on this machine", problem["detail"],
                                 command=fix if _COMMAND.fullmatch(fix) else None, fix=fix or None,
@@ -317,6 +324,14 @@ class _Home:
         if line:
             detail = "\n".join(self._access_diff(self.lock)) if isinstance(self.lock, access.AccessTable) else line
             yield _item("access", "An access change waits for your approval", detail, command=APPROVE)
+
+    def _update(self) -> Iterator[dict[str, Any]]:
+        if self.update["state"] in updates.WAIT:
+            yield _item("update", self.update["line"], None, state=self.update["state"], button=self.update["button"])
+
+    def _waits_as_an_update(self, problem: dict[str, Any]) -> bool:
+        """Whether doctor's check says what `_update` says with a button."""
+        return problem["name"] == _check_name("version") and self.update["state"] in updates.WAIT
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
         for project in self.project_entries:
@@ -427,6 +442,7 @@ class _Home:
             "lint": self._lint_counts(),
             "pin": self.pin,
             "installed": erudition.__version__,
+            "update": self.update,
         }
 
     def _machine(self, machine: health.MachineHealth) -> dict[str, Any]:
@@ -605,7 +621,8 @@ class _AccountHome(_Home):
         return "Some Daily notes couldn't be read; their lines aren't listed."
 
     def need_sources(self) -> list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]]:
-        return [("doctor's results", self._failed_checks), ("blocked projects", self._blocked), ("drafts", self._drafts)]
+        return [("doctor's results", self._failed_checks), ("this machine's version", self._update), ("blocked projects", self._blocked),
+                ("drafts", self._drafts)]
 
     def read_machines(self) -> list[health.MachineHealth]:
         """This machine, and each other one that reported on this account.
@@ -638,6 +655,8 @@ class _AccountHome(_Home):
                 continue
             where = "this machine" if machine.this_machine else machine.host
             for problem in self._problems(machine, "fail"):
+                if machine.this_machine and self._waits_as_an_update(problem):
+                    continue
                 yield _item("check", f"{problem['name']} failed on {where}", self.advice, fix=None, host=machine.host,
                             account=problem["account"], checked_at=problem["checked_at"])
 

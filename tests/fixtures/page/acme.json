@@ -119,6 +119,7 @@
      "error": 0,
      "check": 2,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -294,7 +295,15 @@
      "checked_at": "2026-03-10T07:00:00Z"
     },
     "pin": "0.13.0",
-    "installed": "<version>"
+    "installed": "<version>",
+    "update": {
+     "state": "source",
+     "line": "Runs from source; update it there.",
+     "installed": "<version>",
+     "to": null,
+     "button": null,
+     "looked": null
+    }
    },
    "access": {
     "state": "ok",
@@ -354,7 +363,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false
   }
@@ -2325,6 +2335,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -2670,6 +2681,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -3360,7 +3372,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "look": {
     "theme": "ridge",
@@ -3459,6 +3472,16 @@
     },
     "default_accent": "#d42a20"
    }
+  }
+ },
+ {
+  "route": "POST /api/upgrade",
+  "request": {
+   "to": "0.13.0"
+  },
+  "status": 400,
+  "answer": {
+   "error": "Runs from source; update it there."
   }
  },
  {
@@ -3611,6 +3634,7 @@
      "error": 0,
      "check": 2,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -3786,7 +3810,15 @@
      "checked_at": "2026-03-10T07:00:00Z"
     },
     "pin": "0.13.0",
-    "installed": "<version>"
+    "installed": "<version>",
+    "update": {
+     "state": "source",
+     "line": "Runs from source; update it there.",
+     "installed": "<version>",
+     "to": null,
+     "button": null,
+     "looked": null
+    }
    },
    "access": {
     "state": "ok",
@@ -3847,7 +3879,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false
   }

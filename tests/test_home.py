@@ -18,6 +18,9 @@ from erudition import access, home, logline, pending, render
 from erudition.manifest import load_manifest
 from ui_world import NOW
 
+FROM_SOURCE = {"state": "source", "line": "Runs from source; update it there.", "installed": erudition.__version__, "to": None, "button": None, "looked": None}
+"""What this machine's row says of the Erudition that runs the tests."""
+
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
@@ -114,7 +117,7 @@ def test_the_document(vault):
 
     problem = {"account": "personal", "checked_at": "2026-03-10T06:00:00Z"}
     assert doc["health"] == {
-        **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T06:00:00Z",
+        **ok, "pin": "0.13.0", "installed": erudition.__version__, "update": FROM_SOURCE, "doctor_checked_at": "2026-03-10T06:00:00Z",
         "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T03:00:00Z"},
         "machines": [
             reported("my-laptop", "failed", "2026-03-10T06:00:00Z", ["Skills", "Commands"], ["Version"], "0.13.0"),
@@ -172,7 +175,7 @@ def test_the_document_of_a_work_account(vault):
                 {"key": "s1", "what": "Fixed the order form", "outcome": "Live, two orders resent", "source": "session",
                  "account": "acme", "at": "2026-03-10", "new": False}]}]}]},
         "health": {
-            **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T05:00:00Z",
+            **ok, "pin": "0.13.0", "installed": erudition.__version__, "update": FROM_SOURCE, "doctor_checked_at": "2026-03-10T05:00:00Z",
             "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T07:00:00Z"},
             "machines": [
                 {"host": "my-laptop", "this_machine": True, "state": "failed", "pin": "0.13.0", "erudition": "0.13.0",

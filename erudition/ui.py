@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
@@ -149,6 +149,7 @@ class Limits:
     doctor_recheck: float = 60
     doctor_look: float = 60
     doctor_timeout: float = 120
+    version_look: float = 60
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
@@ -1005,6 +1006,7 @@ class Server(ThreadingHTTPServer):
         """Each account with the ids of the drafts it had and asked to end: a
         tab that closes asks once more, and that is no refusal."""
         self.doctor = Doctor(config, limits, doctor_command)
+        self.newest = updates.DailyLook(config.vault_path, limits.version_look)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
@@ -1127,6 +1129,7 @@ class Server(ThreadingHTTPServer):
         for topic in have:
             self._builder(topic, view)
         self.tally(questions=1)
+        self.newest.wanted()
         if view is None:
             self.doctor.look()
         look = self.documents.look(self.limits.look_every)
@@ -1548,6 +1551,22 @@ class Server(ThreadingHTTPServer):
         self.syncer.ask(push_access, at_once=True)
         return {"sync": self.syncer.document(view)}
 
+    def upgrade(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Installs the version `to` that a button named, in a process that
+        stops this server and starts the new one, and answers with this
+        machine's row as it is then."""
+        to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
+        pin = Vault.of(self.config).pin.version
+        try:
+            updates.begin(vault, pin, to, view is None, _personal_env())
+        except updates.NotOffered as exc:
+            raise Refused(400, str(exc)) from None
+        except updates.PersonalOnly:
+            refusals.record(vault, account=view.account if view else access.PERSONAL, action="upgrade", path="", zone=None,
+                            rule=f"back to {to}", surface="ui")
+            raise Refused(403, "Only the personal account goes back to an older version.") from None
+        return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the
         look they give."""
@@ -1765,6 +1784,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact, "/api/capture": Server.capture,
+    "/api/upgrade": Server.upgrade,
     "/api/memory-tidy": Server.memories_to_tidy, "/api/memory-keep": Server.keep_memory,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
