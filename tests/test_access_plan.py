@@ -706,13 +706,14 @@ def test_a_lock_that_cant_be_read_gives_no_plan(world, kind):
 
 @needs_modes
 @pytest.mark.parametrize("approve", [True, False], ids=["with its approval", "the manifest alone"])
-@pytest.mark.parametrize(("rel", "what"), [("System/machines.toml", "manifest"), (access.LOCK_PATH, "approved access")])
-def test_a_file_that_cant_be_read_at_the_apply_refuses_the_plan(world, rel, what, approve):
+@pytest.mark.parametrize("rel", ["System/machines.toml", access.LOCK_PATH])
+def test_a_file_that_cant_be_read_at_the_apply_refuses_the_plan(world, rel, approve):
+    """It is held or shut, which isn't a change: looking again wouldn't help."""
     plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
     before = world.tree()
-    with shut(world.vault / rel), pytest.raises(Changed) as caught:
+    with shut(world.vault / rel), pytest.raises(access_plan.Unreadable) as caught:
         access_plan.apply(plan, approve=approve)
-    assert str(caught.value) == f"The {what} changed meanwhile; look again."
+    assert str(caught.value) == f"Can't read {rel} (Permission denied), so nothing was changed."
     assert world.tree() == before
 
 

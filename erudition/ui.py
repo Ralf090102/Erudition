@@ -710,19 +710,21 @@ class Login:
 @dataclass(frozen=True)
 class KeptLogin:
     """What a key opens and until when, in the wall clock's seconds, at the
-    `port` it was given at. `restored`: an earlier server gave the key."""
+    `port` it was given at; or, as `is_link`, what a link gives a key for that
+    nobody used yet. `restored`: an earlier server gave it."""
 
     login: Login
     until: float
     port: int
     restored: bool = False
+    is_link: bool = False
 
     def lives(self, now: float, port: int, limits: Limits) -> bool:
         """Whether the key opens something `now` at `port`. No tab can use it
         at another port, but a program that had the old one may hold it. One
         that would outlast a login made now is from before the clock was set
         back."""
-        return self.port == port and now < self.until <= now + limits.kept_login
+        return self.port == port and now < self.until <= now + (limits.thread_login if self.is_link else limits.kept_login)
 
 
 def _hash(key: str) -> str:
@@ -735,9 +737,10 @@ def _proof(hash: str, word: str, origin: str) -> str:
 
 
 class LoginFile:
-    """`ui-logins.json`: every login by its key's hash, so that they outlive
-    the server that made them. A key is 256 random bits, so its hash opens
-    nothing; only the key itself does, and that is in its tab alone."""
+    """`ui-logins.json`: every login by its key's hash, and every link nobody
+    used yet by its token's, so that they outlive the server that made them.
+    Each is 256 random bits, so its hash opens nothing; only the key itself
+    does, and that is in its tab alone."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -762,13 +765,13 @@ class LoginFile:
         if not isinstance(hash, str) or not re.fullmatch(r"[0-9a-f]{64}", hash) or not isinstance(account, str) or not account \
                 or not isinstance(thread, str | None) or type(until) not in (int, float) or type(port) is not int:
             raise ValueError("not a login")
-        return hash, KeptLogin(Login(account, thread), until, port, restored=True)
+        return hash, KeptLogin(Login(account, thread), until, port, restored=True, is_link=entry.get("link") is True)
 
     def write(self, logins: dict[str, KeptLogin]) -> None:
         """A file that can't be replaced is removed: a login that just ended
         must not come back with the next server, and tabs can log in again."""
-        text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until, "port": kept.port}
-                           for hash, kept in logins.items()])
+        text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until, "port": kept.port,
+                            **({"link": True} if kept.is_link else {})} for hash, kept in logins.items()])
         try:
             _write_private(self.path, text)
         except OSError as exc:
@@ -788,7 +791,7 @@ class Page:
 @dataclass
 class Session:
     """Who may use the server at `port`, which pages are open, and when to
-    stop. With a `file`, the logins are kept there too. A server in the
+    stop. With a `file`, the logins and links are kept there too. A server in the
     `background` ends `unused` seconds after its last use, whatever page
     closed; one that was started in a terminal ends soon after its last page,
     and gives it back."""
@@ -799,7 +802,7 @@ class Session:
     port: int = 0
     clock: Callable[[], float] = lambda: time.time()
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    tokens: dict[str, tuple[float, Login]] = field(default_factory=dict)
+    links: dict[str, KeptLogin] = field(default_factory=dict)
     logins: dict[str, KeptLogin] = field(default_factory=dict)
     pages: dict[str, Page] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -821,12 +824,12 @@ class Session:
     def new_token(self, account: str, thread: str | None = None) -> str:
         """A login token for `account`, and time for the browser to use it.
         The agent of a thread may get to its link later."""
-        token, now = secrets.token_urlsafe(32), time.monotonic()
-        good_for = self.limits.thread_login if thread else self.limits.login
+        token = secrets.token_urlsafe(32)
+        until = self.clock() + (self.limits.thread_login if thread else self.limits.login)
         with self.lock:
             self._must_be_ours()
-            self.tokens = {known: entry for known, entry in self.tokens.items() if entry[0] > now}
-            self.tokens[token] = (now + good_for, Login(account, thread))
+            self.links[_hash(token)] = KeptLogin(Login(account, thread), until, self.port, is_link=True)
+            self._write()
             self.deadline = max(self.deadline, self._time_left(self.limits.no_page))
         return token
 
@@ -834,28 +837,30 @@ class Session:
         """A new key for a token that is still good, which it uses up."""
         with self.lock:
             self._must_be_ours()
-            until, login = self.tokens.pop(token, (0, Login("")))
-            if until <= time.monotonic():
+            link = self.links.pop(_hash(token), None)
+            if link is None or not self._lives(link):
                 return None
             key = secrets.token_urlsafe(32)
-            self.logins[_hash(key)] = KeptLogin(login, self.clock() + self.limits.kept_login, self.port)
+            self.logins[_hash(key)] = KeptLogin(link.login, self.clock() + self.limits.kept_login, self.port)
             self._write()
-            return key, login
+            return key, link.login
 
     def restore(self, is_over: Callable[[Login], bool]) -> None:
-        """Take over the living logins an earlier server left, but for those
-        `is_over` says ended while none ran."""
+        """Take over the living logins and links an earlier server left, but
+        for those `is_over` says ended while none ran."""
         if self.file is None:
             return
         found = self.file.read()
         with self.lock:
-            self.logins = {hash: kept for hash, kept in found.items() if self._lives(kept) and not is_over(kept.login)}
-            if len(self.logins) != len(found):
+            living = {hash: kept for hash, kept in found.items() if self._lives(kept) and not is_over(kept.login)}
+            self.logins = {hash: kept for hash, kept in living.items() if not kept.is_link}
+            self.links = {hash: kept for hash, kept in living.items() if kept.is_link}
+            if len(living) != len(found):
                 self._write()
 
     def _write(self) -> None:
         if self.file is not None and not self.handed_over:
-            self.file.write(self.logins)
+            self.file.write(self.logins | self.links)
 
     def hand_over(self) -> None:
         """This server ends, and the next one may already run with the logins
@@ -869,11 +874,11 @@ class Session:
             raise Refused(503, "This server is stopping. Try again.")
 
     def _keep(self, stays: Callable[[str, KeptLogin], bool]) -> None:
-        """End the logins that don't stay, here and in the file; the caller
-        holds the lock."""
-        staying = {hash: kept for hash, kept in self.logins.items() if stays(hash, kept)}
-        if len(staying) != len(self.logins):
-            self.logins = staying
+        """End the logins and links that don't stay, here and in the file; the
+        caller holds the lock."""
+        logins, links = ({hash: kept for hash, kept in held.items() if stays(hash, kept)} for held in (self.logins, self.links))
+        if (len(logins), len(links)) != (len(self.logins), len(self.links)):
+            self.logins, self.links = logins, links
             self._write()
 
     def _lives(self, kept: KeptLogin) -> bool:
@@ -921,7 +926,6 @@ class Session:
 
         with self.lock:
             self._must_be_ours()
-            self.tokens = {token: entry for token, entry in self.tokens.items() if stays(entry[1])}
             self._keep(lambda hash, kept: stays(kept.login))
             self.pages = {id: page for id, page in self.pages.items() if stays(page.login)}
 
@@ -966,7 +970,8 @@ class Session:
 
     def _ends(self) -> float:
         """A link given to a thread's agent is good until it runs out."""
-        return max([self.deadline, *(until for until, login in self.tokens.values() if login.thread)])
+        since = time.monotonic() - self.clock()
+        return max([self.deadline, *(since + link.until for link in self.links.values() if link.login.thread)])
 
     def wait(self) -> None:
         """Until told to stop or no page is left, looked at every `tick`. A jump
@@ -2116,7 +2121,8 @@ def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] 
         return None
     is_taken_over = opened_by == access.PERSONAL != state.get("account")
     if is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
-        _ask(state, "stop", limits.probe, {})
+        if _is_held(state["port"]):
+            _ask(state, "stop", limits.probe, {})
         return None
     return state
 
@@ -2191,7 +2197,7 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
     answer = said()
     if answer is None:
         kept, port = LoginFile(path.with_name(LOGINS)).read().values(), next(Address(vault).ports())
-        if not any(one.login == Login(account, thread) and one.lives(time.time(), port, limits) for one in kept):
+        if not any(one.login == Login(account, thread) and not one.is_link and one.lives(time.time(), port, limits) for one in kept):
             return False
         launch.launch_server(vault)
         until = time.monotonic() + limits.link_wait

@@ -457,6 +457,11 @@ def kept_port(vault: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def used_logins(vault: Path) -> list[dict]:
+    """The kept logins, without the links nobody opened yet."""
+    return [entry for entry in json.loads((vault / ".erudition/ui-logins.json").read_text(encoding="utf-8")) if "link" not in entry]
+
+
 def quits(server: Ui, vault: Path) -> None:
     """Told to stop, as an upgrade tells it, and gone."""
     ui._ask(state(vault), "stop", 5, {})
@@ -595,7 +600,7 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
     """The machine is busy, or the process was paused: it is still this
     vault's server, and its address and logins stay."""
     old = in_background(start, vault)
-    logins = (vault / ".erudition/ui-logins.json").read_bytes()
+    logins = used_logins(vault)
     os.kill(old.process.pid, signal.SIGSTOP)
     waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
     waking.start()
@@ -605,7 +610,7 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
         waking.join()
     assert beside.port == old.port and beside.ends() == 0
     assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
-    assert (vault / ".erudition/ui-logins.json").read_bytes() == logins
+    assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
 
 

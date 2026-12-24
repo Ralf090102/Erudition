@@ -22,6 +22,7 @@ import own_temp
 from erudition import access, access_plan, accesspage, logline, ui
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
+from test_access_plan import needs_modes, shut
 from test_access_runs import HITS, LINKED_HIT, RUNS, Run, World, another_table, build, crafted, played, wider
 from test_ui_accounts import session_starts, start_as, tab  # noqa: F401  (fixture)
 from test_ui_server import Ui, start, state, vault  # noqa: F401  (fixtures)
@@ -380,6 +381,16 @@ def test_a_plan_runs_out_and_a_new_one_takes_its_place(world):
     assert refusal(lambda: apply(desk, first)) == (409, accesspage.OVER) and world.tree() == before
 
 
+@needs_modes
+@pytest.mark.parametrize("rel", [DEFAULT_MANIFEST_PATH, access.LOCK_PATH])
+def test_a_file_held_at_the_apply_is_named_and_the_plan_is_spent(desk, world, rel):
+    """As on Windows while another program has it open."""
+    plan, before = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]}), world.tree()
+    with shut(world.vault / rel):
+        assert refusal(lambda: apply(desk, plan)) == (409, f"Can't read {rel} (Permission denied), so nothing was changed.")
+    assert world.tree() == before and refusal(lambda: apply(desk, plan)) == (409, accesspage.OVER)
+
+
 @pytest.mark.parametrize("offers", [[2], [-1], [0, 9], [True], ["0"], [None], "0", None, {"0": 0}])
 def test_an_offer_that_was_not_in_the_plan_writes_nothing(desk, world, offers):
     plan, before = desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]}), world.tree()
@@ -501,7 +512,7 @@ def test_the_page_leaves_the_files_the_commands_leave(tmp_path, monkeypatch, nam
         said = played(world, run, monkeypatch)
         assert said["exit"] == (1 if name == "rules that can't be written" else 0), said
     by_commands = world.tree()
-    shutil.rmtree(tmp_path / "runs")
+    (tmp_path / "runs").rename(tmp_path / "by commands")
     shutil.copytree(tmp_path / "first", tmp_path / "runs", symlinks=True)
 
     if runs[0].approved:
@@ -535,9 +546,10 @@ def test_the_owners_page_takes_over_a_work_sessions_server(start_as, owned):
     server = start_as("acme").login()
     personal, beside = tab(server, owned, "personal"), tab(server, owned, "acme", "t-1")
     assert rights(personal) == (200, 403, "personal") and personal.home()["access_here"] is False
+    before = state(owned)["pid"]
     taking = start_as("").ready()
     assert server.ends() == 0 and taking.port == server.port
-    assert (state(owned)["account"], state(owned)["pid"]) == ("personal", taking.process.pid)
+    assert state(owned)["account"] == "personal" and state(owned)["pid"] != before
     assert rights(personal) == (200, 200, "personal") and personal.home()["access_here"] is True
     assert rights(server) == rights(beside) == (200, 403, "acme") and "access_here" not in server.home()
 

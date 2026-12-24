@@ -1053,7 +1053,7 @@ def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:
         headers: {'X-Erudition-Key': sessionStorage.getItem('key'), 'Content-Type': 'application/json'}}).then(answer => answer.status)""")
     assert status == 200, status
     page.get_by_role("button", name="Apply", exact=True).click()
-    told(page, "This was applied already, or you looked at it more than 10 minutes ago. Look again.")
+    told(page, "This is no longer good: it was applied already, 10 minutes went by, or the page's server started again. Look again.")
     assert access_files(s) == before
     expected_trouble(s, "409")
 
@@ -1235,6 +1235,38 @@ def check_many_linked_files_are_counted(site: Callable[..., Site], shots: Path) 
     apply_it(page)
     zone = load_manifest(s.vault).access.zones["shared/tools"]  # type: ignore[union-attr]
     assert zone.notes == ("01-Projects/Tools", "Ideas/Idea 27.md"), zone.notes
+
+
+def check_a_plan_folds_nothing_that_is_approved(site: Callable[..., Site], shots: Path) -> None:
+    """All that Apply approves is in sight before it is pressed, however long
+    the list is, and so is what opens beside the notes. A tick after the look
+    ends the plan. The long lists are made up here; tests/test_accesspage.py
+    has the real ones."""
+    s = site(granting)
+    page = access_tab(s)
+    long = {"waiting": 25, "yours": 24, "dropped": 23}
+
+    def longer(said: dict) -> None:
+        for word, count in long.items():
+            said[word] = [f"{word} number {n}" for n in range(count)]
+        said["opens"] = ["~/code/oven opens to acme: it was in no zone.", "~/code/scales opens to acme: it was in no zone."]
+        said["gains"] = [{"says": "acme can read 250 more notes", "names": [f"Areas/{n:03}.md" for n in range(200)], "count": 250}]
+        said["others"] = [{"says": "1 linked file can't be added here:", "names": ["Ideas/Gone.md: it isn't there"], "count": 1}]
+
+    answers(page, "/api/access/plan", longer)
+    box(page, "shared/tools", "read").check()
+    text = look_at_it(page)
+    plan = access_part(page, "What changes")
+    in_order(text, "This waited for your approval already, 25", "waiting number 0", "waiting number 24", "And this is your change, 24", "yours number 23",
+             "This waited too, and your change takes its place, 23", "dropped number 22", "~/code/oven opens to acme", "~/code/scales opens to acme",
+             "acme can read 250 more notes", "1 linked file can't be added here:", "Ideas/Gone.md: it isn't there", "Apply")
+    assert plan.get_by_role("button", name="Show all").count() == 1, "only the names of the notes are folded"
+    assert "aren't named here" not in text, text
+    plan.get_by_role("button", name="Show all (200)").click()
+    plan.get_by_text("And 50 more, which aren't named here.").wait_for()
+    seen_at_every_width(page, shots, "long-plan")
+    box(page, "shared/tools", "log").check()
+    assert plan.count() == 0, "a plan stays though another box was ticked"
 
 
 def check_a_plan_that_opens_nothing_says_so(site: Callable[..., Site], shots: Path) -> None:

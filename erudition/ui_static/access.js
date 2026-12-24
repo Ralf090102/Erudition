@@ -187,18 +187,18 @@ function lookPart() {
 }
 
 /* What approving does, first; then what that opens, what it closes, and what
-   could join. What opens is never folded away. */
+   could join. What is approved and what opens are never folded away. */
 function planPart() {
   const {plan} = A, key = word => `${word} ${plan.plan}`;
   const headed = (name, list) => h("h4", {}, list.length > NAMES ? `${name}, ${list.length}` : name);
-  const listed = (name, list, word) => list.length ? h("div", {class: "counted"}, headed(name, list), lines(key(word), list)) : null;
+  const listed = (name, list) => list.length ? h("div", {class: "counted"}, headed(name, list), h("ul", {class: "bare"}, list.map(one => h("li", {}, one)))) : null;
   const [offers, more] = limited(key("offers"), plan.offers, NAMES, offer => A.taken.has(offer.number));
   const all = (list, word, says, names) => list.map((one, at) => counted(one, key(`${word} ${at}`), says, names));
   if (plan.nothing) return part("What changes", "access plan", h("p", {}, "Nothing: access is this way already."), h("div", {class: "acts"}, btn("Close", notNow, "access not now")));
   return part("What changes", "access plan",
-    listed("This waited for your approval already", plan.waiting, "waiting"),
-    listed(plan.waiting.length ? "And this is your change" : "Your change", plan.yours, "yours"),
-    listed("This waited too, and your change takes its place", plan.dropped, "dropped"),
+    listed("This waited for your approval already", plan.waiting),
+    listed(plan.waiting.length ? "And this is your change" : "Your change", plan.yours),
+    listed("This waited too, and your change takes its place", plan.dropped),
     all(plan.found, "found", "accent", "small accent"),
     plan.opens.map(line => h("p", {class: "accent"}, line)),
     all(plan.gains, "gains", "accent"),
@@ -226,7 +226,8 @@ function donePart() {
   watch(sync);
   return part("Applied", "access done",
     missing.length ? [missing.map(line => h("p", {class: "bad"}, line)),
-      h("p", {}, "The new access is in force, but this part of it wasn't done. Once that is put right, run ", h("code", {}, "erudition access approve"), " in your own terminal.")]
+      h("p", {}, approved ? "The new access is in force, but this part of it wasn't done." : "Access stays as it was approved, but this wasn't done.",
+        " Once that is put right, run ", h("code", {}, "erudition access approve"), " in your own terminal.")]
       : h("p", {}, approved ? "The new access is in force." : "What waited is taken back. Access stays as it was approved."),
     lines("access done", did, "small muted"), syncLine(sync, "access sync"));
 }
@@ -243,7 +244,7 @@ export function accessPart() {
     part("Other accounts", "access of", accounts.length ? [
       muted("Read opens a zone's notes and repos, Write changes them, Log adds Log lines about its projects."), accounts.map(accountTable)]
       : h("p", {}, "There's no other account yet, so nobody else reads anything here. ", h("code", {}, "erudition scope add <name>"), " in your own terminal adds one.")),
-    waiting.length ? part("Waiting for your approval", "access waiting", waiting.length > NAMES ? h("p", {}, plural(waiting.length, "change")) : null, lines("access waiting", waiting)) : null,
+    waiting.length && !A.plan ? part("Waiting for your approval", "access waiting", waiting.length > NAMES ? h("p", {}, plural(waiting.length, "change")) : null, lines("access waiting", waiting)) : null,
     A.plan ? planPart() : A.done ? [donePart(), accounts.length ? lookPart() : null] : accounts.length || waiting.length ? h("section", {class: "access-part"}, lookPart()) : null,
   ];
 }
