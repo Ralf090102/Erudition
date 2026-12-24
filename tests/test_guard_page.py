@@ -16,6 +16,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from repo_world import build, guard
 from test_guard_files import in_a_cage, needs_a_cage, stand_in
+from ui_world import link
 
 from erudition import guard as git_guard
 
@@ -310,12 +311,18 @@ def test_naming_its_own_folder_changes_nothing(world, capsys, monkeypatch, setti
 
 
 def test_a_link_to_the_pages_file_is_refused(world, capsys):
-    (world.code / "Playground" / "conf").symlink_to(world.vault / ".erudition", target_is_directory=True)
-    (world.code / "Playground" / "ui.json").symlink_to(world.vault / ".erudition/ui.json")
-    (world.code / "Playground" / "other").symlink_to(world.vault / ".erudition/ui.json")
-    (world.code / "Playground" / "up").symlink_to(world.vault.parent, target_is_directory=True)
-    for command in ("cat conf/ui.json", "cd conf && cat ui.json", "cat ui.json", "cat conf/u*", "cat other", "cp -r conf x", "cat conf/$n.json",
-                    "cat up/v*/.erudition/ui.json", "cat up/v*/.e*/u*", "grep -r x up/v*/.erudition", "cat up/{vault,x}/.erudition/ui.json"):
+    link(world.code / "Playground" / "ui.json", world.vault / ".erudition/ui.json")
+    link(world.code / "Playground" / "other", world.vault / ".erudition/ui.json")
+    for command in ("cat ui.json", "cat other"):
+        assert _run(world, capsys, command)[0] == 2, command
+
+
+def test_a_link_to_the_folder_or_above_it_is_refused(world, capsys):
+    link(world.code / "Playground" / "conf", world.vault / ".erudition")
+    link(world.code / "Playground" / "up", world.vault.parent)
+    for command in ("cat conf/ui.json", "cd conf && cat ui.json", "cat conf/u*", "cp -r conf x", "cat conf/$n.json",
+                    "cat up/v*/.erudition/ui.json", "cat up/v*/.e*/u*", "grep -r x up/v*/.erudition",
+                    "cat up/{vault,x}/.erudition/ui.json"):
         assert _run(world, capsys, command)[0] == 2, command
     for command in ("cat conf/ui.log", "cd conf && cat ui.log", "ls up", "cat up/v*/x.md", "cat up/x*/.erudition/ui.json"):
         assert _run(world, capsys, command) == (0, ""), command

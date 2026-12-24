@@ -16,6 +16,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from repo_world import build, clone, guard
+from ui_world import link
 
 from erudition import guard as git_guard
 
@@ -154,12 +155,12 @@ def test_opening_or_changing_the_vaults_is_refused(world, capsys, command):
 
 
 def test_a_link_to_the_lock_is_refused(world, capsys):
-    (world.code / "Playground" / "my-access.lock").symlink_to(world.vault / "System" / LOCK)
+    link(world.code / "Playground" / "my-access.lock", world.vault / "System" / LOCK)
     assert _run(world, capsys, "cp a b && cat my-access.lock")[0] == 2
 
 
 def test_a_linked_folder_into_the_vault_is_refused(world, capsys):
-    (world.code / "Playground" / "conf").symlink_to(world.vault / "System", target_is_directory=True)
+    link(world.code / "Playground" / "conf", world.vault / "System")
     assert _run(world, capsys, "cat conf/access.lock")[0] == 2
     assert _run(world, capsys, "cd conf && cat access.lock")[0] == 2
 
@@ -169,7 +170,7 @@ def test_the_vaults_own_file_linked_elsewhere_is_refused(world, capsys):
     real = world.home / "real.lock"
     real.write_bytes(lock.read_bytes())
     lock.unlink()
-    lock.symlink_to(real)
+    link(lock, real)
     assert _run(world, capsys, "cat <vault>/System/access.lock")[0] == 2
 
 
