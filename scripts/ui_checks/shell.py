@@ -1366,7 +1366,7 @@ def check_the_nearest_ridge_mark_wins_the_hover(site: Callable[..., Site]) -> No
 
 ROW = {"thread": "thread-shop", "title": "Order form and prices", "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"},
        "machine": "This Mac", "state": "working", "since": "2026-03-10T09:12:00+01:00", "waiting_known": True, "tokens": 324_000,
-       "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
+       "compactions": 0, "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
        "reserve": 100_000, "frees": 210_000, "turns_left": None, "ridge": None}
 
 
@@ -2219,6 +2219,84 @@ def check_a_control_that_keeps_the_focus_acts_on_what_it_shows(site: Callable[..
     page.keyboard.press("Space")
     toast(page, "Ticked.")
     assert re.search(r"^- \[x\] Photos of the cakes .*\^cakes$", (s.vault / BAKERY).read_text(encoding="utf-8"), re.MULTILINE)
+
+
+def check_a_control_that_had_the_focus_acts_for_the_thread_it_shows(site: Callable[..., Site]) -> None:
+    """The browser's Back leads to another thread, whose page has the same
+    button: the press asks for that thread, not for the one that was left."""
+    s = site(shop, page_world)
+    page = s.page
+    for thread in (SHOP, GARDEN):
+        go(page, f"#/thread/{thread}")
+        page.get_by_role("button", name="How it got here").wait_for()
+        settled(page)
+    page.get_by_role("button", name="How it got here").focus()
+    page.evaluate("window.pressed = document.activeElement")
+    page.go_back()
+    title(page, "Order form and prices")
+    settled(page)
+    assert page.evaluate("pressed.isConnected") is False, "the other thread's button stayed"
+    asked = []
+    page.on("request", lambda request: asked.append((request.url.rsplit("/", 1)[1], request.post_data_json)) if request.url.endswith("/api/load-tree") else None)
+    page.get_by_role("button", name="How it got here").focus()
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="What fills it").wait_for()
+    soon(page, lambda: bool(asked))
+    assert {body["thread"] for _, body in asked} == {SHOP}, asked
+
+
+def check_a_space_bar_let_go_beside_option_holds_nothing_back(site: Callable[..., Site]) -> None:
+    """On a Mac the release of the space bar then types another character."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    page.get_by_role("link", name="Whole log").focus()
+    page.keyboard.down("Space")
+    page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keyup', {key: '\\u00a0', code: 'Space', altKey: true, bubbles: true}))")
+    log_line(s, "Greased the tins")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    page.keyboard.up("Space")
+
+
+def takes(page: Page, path: str, ms: int) -> None:
+    """Every answer to `path` comes `ms` later than the server gives it."""
+    def late(route: Route) -> None:
+        got = route.fetch()
+        page.wait_for_timeout(ms)
+        with contextlib.suppress(PlaywrightError):
+            route.fulfill(response=got)
+
+    page.route(f"**{path}", late)
+
+
+def check_a_project_whose_reads_take_long_together_appears(site: Callable[..., Site]) -> None:
+    """Each of the two answers well within the limit, both together after it."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    for path in ("/api/project", "/api/objectives"):
+        takes(page, path, 3_200)
+    page.evaluate("at => { location.hash = at; }", f"#/project/{BAKERY}")
+    page.get_by_role("checkbox", name="Holiday menu page").wait_for(timeout=9_000)
+    page.wait_for_timeout(12_000)
+    assert page.get_by_role("checkbox", name="Holiday menu page").is_visible()
+    assert page.get_by_text("Not up to date").count() == 0
+
+
+def check_threads_that_take_long_appear_when_they_are_there(site: Callable[..., Site]) -> None:
+    """The first answer counts although a second question was asked meanwhile,
+    and that one's end without an answer is no news."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    takes(page, "/api/active", 7_000)
+    page.reload()
+    began = time.monotonic()
+    page.locator("#working .feature h3").wait_for(timeout=9_500)
+    print(f"  threads that take 7 s show after {time.monotonic() - began:.1f} s")
+    for _ in range(6):
+        page.wait_for_timeout(2_000)
+        assert page.get_by_text("Not up to date").count() == 0
 
 
 def check_an_unchanged_bar_is_left_alone(site: Callable[..., Site]) -> None:

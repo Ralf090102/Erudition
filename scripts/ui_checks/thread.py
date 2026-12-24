@@ -328,6 +328,18 @@ def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> Non
     assert "- [ ] Zero\n- [x] First, in my words ✅ 2026-03-10\n- [ ] Second" in note_of(s)
 
 
+def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(site: Callable[..., Site]) -> None:
+    """Nothing was typed, so there is nothing to copy: the note's own line
+    isn't shown once the note is gone, or no longer the viewer's to read."""
+    s, page = working(site)
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, (s.vault / BAKERY).unlink)
+    objective(page, "Second").wait_for(state="hidden")
+    assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
+
+
 def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
     s, page = working(site)
     page.locator("#needs").get_by_role("button", name="Edit").nth(1).click()
@@ -936,7 +948,32 @@ def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Ca
     assert checked(switch(page, "calendar"))
     assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
     page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
-    assert focused(page) == "turn off unused", focused(page)
+    assert focused(page) == "turn off unused calendar", focused(page)
+
+
+def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable[..., Site]) -> None:
+    """News puts another server in the place of one that is unused: the
+    button's words are the same, the focus doesn't go to it, and its press
+    turns off the two that are shown."""
+    names = ["calendar"]
+
+    def renamed(said: dict) -> None:
+        text = json.dumps(said).replace("calendar", names[-1])
+        said.clear()
+        said.update(json.loads(text))
+
+    s, page = opened_setup(site, before=lambda s: answers(s.context, "/api/thread", lambda said: (calendar(said), renamed(said))))
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.focus()
+    names.append("diary")
+    log_line(s, "Greased the tins")
+    switch(page, "diary").wait_for(timeout=2 * WITHIN)
+    assert switch(page, "calendar").count() == 0 and not focused(page).startswith("turn off unused"), focused(page)
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.post_data_json["key"]) if request.url.endswith("/api/context-setting") else None)
+    button.click()
+    toast(page, "2 servers off for this account")
+    assert sorted(asked) == ["diary", "weather"], asked
 
 
 def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:

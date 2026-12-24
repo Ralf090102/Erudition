@@ -74,7 +74,7 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    over them, and the answer to a press over a selection older than the
    press. News waits for typing as well. */
 const holding = new Set();
-let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false;
+let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null;
 const isActing = () => !!window.event?.isTrusted;
 const isReady = () => $("app").getAttribute("aria-busy") === "false";
 function isChoosing() {
@@ -100,7 +100,9 @@ function draw() {
   /* A field that goes says that it changed, and a button that it lost the
      focus: what they ask for then is drawn after this. */
   isDrawing = true;
-  try { live.redraw($("app"), view.view()); } finally { isDrawing = false; }
+  const shown = JSON.stringify([S.route.name, S.route.arg]);
+  try { live.redraw($("app"), view.view(), shown !== drawn); } finally { isDrawing = false; }
+  drawn = shown;
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -158,7 +160,8 @@ addEventListener("keydown", event => {
   if (event.key === "Enter") press();
   if (event.key === " " && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) press("space");
 }, true);
-addEventListener("keyup", event => { if (event.key === " " || event.key === "Meta") hold("space", false); }, true);
+/* Beside Option the bar's release types another character. */
+addEventListener("keyup", event => { if (event.key === " " || event.code === "Space" || event.key === "Meta") hold("space", false); }, true);
 addEventListener("blur", event => { if (event.target === window) for (const what of ["pointer", "space"]) hold(what, false); });
 addEventListener("compositionstart", () => hold("word", true), true);
 addEventListener("compositionend", () => hold("word", false), true);

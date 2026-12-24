@@ -4,7 +4,7 @@
    change is older than the change, so `feed` refuses it (`mark` says when it
    began). */
 
-import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, edits, isChanged, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, limited, field, editForm, fold, GONE} from "./dom.js";
 import {plain, unique} from "./format.js";
 import {call} from "./server.js";
@@ -145,8 +145,9 @@ export function block(path, openOnly = false) {
     O.told?.path === path && !shown.some(item => item.id === O.told.id) ? told() : null);
 }
 const told = () => h("p", {class: "bad small", role: "status"}, O.told.text);
-/* What was typed for a note that is gone. */
-export const unsaved = path => [...edits.values()].filter(edit => edit.path === path)
+/* What was typed for a note that is gone. An edit that was only opened holds
+   the note's own words, and nobody's else. */
+export const unsaved = path => [...edits.values()].filter(edit => edit.path === path && isChanged(edit))
   .map(edit => h("section", {class: "card"}, editForm(edit, {back: "title", told: GONE}, field(edit, "text", "Objective"))));
 
 function itemRow(path, item, list, edit) {

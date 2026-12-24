@@ -515,7 +515,7 @@ class Threads:
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
-            "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
+            "compactions": record.compactions, "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
             "link": said.link if said else None,
         }
 

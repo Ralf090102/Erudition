@@ -2,12 +2,12 @@
    title, the panel of how full it is, what fills it, its story, then its
    project and drafts. */
 
-import {S, address, draw, drawSoon, say} from "./state.js";
+import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, read, keep, kept as stored} from "./server.js";
 import {loading} from "./live.js";
-import {panel, breakdown} from "./context.js";
+import {panel, breakdown, unusedKey} from "./context.js";
 import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
 import {notify} from "./toasts.js";
@@ -156,6 +156,7 @@ async function offAll(thread, t, keys) {
   if (t.turningOff || keys.some(key => t.moving.has(`server ${key}`))) return;
   for (const key of keys) t.moving.set(`server ${key}`, "off");
   t.turningOff = true;
+  passFocus(unusedKey([]), unusedKey(keys));
   draw();
   const made = [];
   let refused = null;
@@ -168,6 +169,7 @@ async function offAll(thread, t, keys) {
   await askSettings(thread, t);
   for (const key of keys) t.moving.delete(`server ${key}`);
   t.turningOff = false;
+  if (made.length < keys.length) passFocus(unusedKey(keys.slice(made.length)), unusedKey([]));
   if (refused) notify(`${reason(refused)}.`);
   if (made.length) {
     notify(`${plural(made.length, "server")} off for this account ${WHEN(t.settings?.live)}.`, "Undo", async () => {

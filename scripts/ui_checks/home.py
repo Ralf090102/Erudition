@@ -47,6 +47,7 @@ def row(thread: str, title: str, share: float | None, state: str = "working", *,
     tokens = round(share * compacts_at) if share is not None else 120_000
     return {"thread": thread, "title": title, "project": {"letter": letter, "name": name, "path": f"01-Projects/{name}/{name}.md"},
             "machine": "my-laptop", "state": state, "since": since, "waiting_known": True, "tokens": tokens,
+            "compactions": sum(mark["kind"] == "compaction" for mark in (ridge or {}).get("marks", [])),
             "compacts_at": compacts_at if share is not None else None, "share": share,
             "near": share is not None and share >= 0.8, "groups": split(tokens) if groups else None,
             "reserve": reserve if share is not None else None, "frees": {"tokens": frees, "mark": "≈"} if frees else None,
@@ -452,6 +453,26 @@ def check_homes_sync_wait_ends_when_home_is_left(site: Callable[..., Site]) -> N
     page.locator(".memory").first.wait_for()
     page.wait_for_timeout(2_500)
     assert len(asked) == 1, asked
+
+
+def check_sync_now_sends_the_files_it_was_shown_with(site: Callable[..., Site]) -> None:
+    """The access files wait for the person's word and change again: the
+    button with the focus says the same and is another one."""
+    versions = ["first"]
+    held = {"state": "held", "at": None, "lines": [], "files": ["System/machines.toml"]}
+    s = stubbed(site, threads(), change=shop, base=page_world, home=lambda home: home.update(sync={**held, "version": versions[-1]}))
+    page = s.page
+    button = page.locator("#sync").get_by_role("button", name="Sync now")
+    button.focus()
+    versions.append("second")
+    log_line(s, "Greased the tins")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    assert not focused(page).startswith("sync"), focused(page)
+    asked: list[dict] = []
+    page.route("**/api/sync", lambda route: (asked.append(route.request.post_data_json), route.fulfill(json={})))
+    button.click()
+    soon(page, lambda: bool(asked))
+    assert asked[0]["push_access"] == "second", asked
 
 
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
@@ -1192,6 +1213,26 @@ def check_the_panel_keeps_its_thread_while_a_person_is_in_it(site: Callable[...,
     page.get_by_role("link", name="Whole log").focus()
     page.locator("#working .feature h3", has_text="Sow the winter seeds").wait_for(timeout=WITHIN)
     assert panel.get_attribute("aria-label") == "The fullest thread: Sow the winter seeds"
+
+
+def check_a_compaction_is_seen_in_a_thread_that_isnt_the_fullest_any_more(site: Callable[..., Site]) -> None:
+    """It makes the thread small, so the answer that brings it gives the
+    ridge of another one. The panel keeps the thread under the focus."""
+    s = site(shop, page_world)
+    page = s.page
+    page.route("**/api/compact", lambda route: route.fulfill(json={"asked": True}))
+    fills_up(s, sowing(s), 60_000)
+    settled(page)
+    panel = page.locator("#working .feature")
+    assert panel.locator("h3").inner_text() == "Order form and prices"
+    panel.get_by_role("button", name="Compact", exact=True).focus()
+    page.keyboard.press("Enter")
+    panel.get_by_text("Compaction asked").wait_for()
+    log = talk(s.vault)
+    log.compaction(167_000, 24_000)
+    save(s.vault, log)
+    panel.get_by_text("Compacted", exact=True).wait_for(timeout=2 * WITHIN)
+    assert panel.locator("h3").inner_text() == "Order form and prices"
 
 
 def check_text_about_compacting_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:

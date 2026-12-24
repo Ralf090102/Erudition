@@ -17,7 +17,7 @@ import {syncLine, watch} from "./sync.js";
 import {heard, asking, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
 const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
-const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeAsked: 0, panel: null};
+const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeAsked: 0, activeDrawn: 0, panel: null};
 
 function load(refresh) {
   loadHome(refresh === true);
@@ -38,15 +38,17 @@ async function loadHome(refresh = false, limit = undefined) {
   }
   drawSoon();
 }
-/* What fails here leaves the rows drawn before, marked as not up to date. */
+/* What fails here leaves the rows drawn before, marked as not up to date,
+   unless an earlier question was answered while nobody answered this one. */
 async function loadActive(limit = undefined) {
-  const turn = ++H.activeAsked;
+  const turn = ++H.activeAsked, had = H.activeDoc;
   const said = await loading("active", read("/api/active", {}, limit));
-  if (turn !== H.activeAsked) return;
+  if (turn < H.activeDrawn || said.error && !said.status && H.activeDoc !== had) return;
+  H.activeDrawn = turn;
   H.activeError = said.error ?? null;
   if (!said.error) {
     [H.active, H.activeDoc] = [said.threads ?? [], said];
-    H.active.filter(row => row.ridge).forEach(row => seen(row.thread, compactions(row)));
+    H.active.forEach(row => seen(row.thread, row.compactions));
   }
   drawSoon();
 }
@@ -64,8 +66,6 @@ addEventListener("home-changed", () => {
 
 /* --- Working now --- */
 
-/* `ridge.marks` names every compaction, and the ridge is given with the fullest thread. */
-const compactions = row => (row.ridge?.marks ?? []).filter(mark => mark.kind === "compaction").length;
 const letterOf = project => String(project?.letter ?? project?.name ?? "").slice(0, 1).toUpperCase();
 const STATES = {working: ["ok", () => "Working"], waiting: ["accent", () => "Waiting on your answer"], gone: ["quiet", () => "Not running any more"]};
 function stateLine(row) {
@@ -111,7 +111,7 @@ function feature(row, question) {
     question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: t3Link(question.link) ?? row.link}, true))
       : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), openInT3({thread: row.thread, link: row.link}, true)) : null,
     h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
-      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: compactions(row)}, row.frees?.tokens ?? null),
+      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: row.compactions}, row.frees?.tokens ?? null),
         h("a", {class: "button", href: address("thread", row.thread), "data-k": `open ${row.thread}`}, "Open thread"))));
 }
 function nothingRunning(hours) {

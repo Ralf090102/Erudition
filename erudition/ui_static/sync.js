@@ -15,7 +15,9 @@ export function syncLine(sync, key = "sync") {
   if (!sync || sync.state === "off") return h("p", {class: "small muted"}, "This vault isn't synced.");
   if (sync.state === "syncing") return h("p", {class: "small muted"}, "Syncing…");
   const why = (sync.lines ?? []).join(". ");
-  const now = btn("Sync now", () => syncNow(sync.state === "held" ? sync.version : ""), key, isTrouble(sync) ? "" : "text");
+  /* It sends the files as they are shown: other files, another control. */
+  const version = sync.state === "held" ? sync.version : "";
+  const now = btn("Sync now", () => syncNow(version), version ? `${key} ${version}` : key, isTrouble(sync) ? "" : "text");
   if (!isTrouble(sync)) return h("p", {class: "small muted"}, `Synced ${when(sync.at)} `, now);
   return h("div", {class: "trouble"}, h("p", {class: "bad small"}, sync.state === "held" && sync.files.length
     ? `Not synced: ${sync.files.map(access).join(" and ")} changed here and ${sync.files.length === 1 ? "waits" : "wait"} for your word.`

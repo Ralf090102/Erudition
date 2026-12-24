@@ -26,7 +26,8 @@ const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", chec
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
 
-/* `docs` and `failures` by path; `host`, the machine the cards were drawn
+/* `docs` and `failures` by path; `answered`, by path, the newest question
+   whose answer was taken; `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the
    first that were opened; `ticking`, the ticks sent and not yet read back;
    `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
@@ -37,7 +38,7 @@ const WEB = /^https?:\/\//i;
    the focus may be from an older drawing; `drafts`, by path, the ids of the
    drafts that waited on the project so far; `card`, what its card shows, and
    `isKept`, whether that is no longer the first thing. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+const P = {asked: 0, answered: new Map(), docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -46,13 +47,16 @@ const shown = route => P.docs.get(pathOf(route));
 /* --- reading --- */
 
 /* A list read while a tick was on its way is older than the tick: it is
-   dropped, and the tick reads the list again when it is answered. */
+   dropped, and the tick reads the list again when it is answered. An answer
+   counts although a newer question is on its way, and a question nobody
+   answered says nothing once an earlier one was. */
 export const load = (route = S.route) => bring(route);
 async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
-  const path = pathOf(route), turn = ++P.asked, from = S.changes;
+  const path = pathOf(route), turn = ++P.asked, from = S.changes, had = P.docs.get(path);
   const [said, goals] = await both(path, limit);
-  if (turn !== P.asked || from !== S.changes) return;
+  if (turn < (P.answered.get(path) ?? 0) || from !== S.changes || said.error && !said.status && P.docs.get(path) !== had) return;
+  P.answered.set(path, turn);
   if (said.error) {
     P.failures.set(path, said);
     if (said.status === 404 || said.status === 400) P.docs.delete(path);

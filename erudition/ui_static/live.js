@@ -27,7 +27,7 @@ const loadOf = name => {
    another tag asks for the next. A load that nobody answered tried nothing.
    One that isn't answered within the `limit` is given up, so what changes
    after it isn't held up; a server that is only slow gets twice as long the
-   next time. */
+   next time, whether its answer came too late or not at all. */
 export async function loading(name, answer) {
   const load = loadOf(name), at = performance.now();
   load.under++;
@@ -36,7 +36,8 @@ export async function loading(name, answer) {
     const said = await answer, took = performance.now() - at;
     load.failed = !!said.error;
     if (took < LIMIT_MS) load.limit = LIMIT_MS;
-    else if (load.failed && !said.status) load.limit = Math.min(2 * load.limit, LONGEST_MS);
+    else if (!load.failed) load.limit = Math.min(Math.max(2 * took, load.limit), LONGEST_MS);
+    else if (!said.status) load.limit = Math.min(2 * load.limit, LONGEST_MS);
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
     else if (load.failed && !said.status) load.tried = undefined;
     return said;
@@ -113,7 +114,8 @@ next(EVERY_MS);
    around it, and the rest is new. A control that stays keeps what its press
    does, so one that acts stays only while it, and the item or the form it is
    part of, shows the same; what it can't show it looks up when it is
-   pressed. */
+   pressed. Another view, or the same one for another thread or note, keeps
+   nothing: its controls look the same and act on something else. */
 
 /* These only show something or lead somewhere: they take a new label. The
    focus of a control that is gone goes to one of these, never to one that
@@ -122,8 +124,9 @@ export const LEADS = "a[href], h1, summary, button[aria-expanded], button.at, bu
 const WHOLE = ".graph, form.edit, .item, .objective", SPEAKS = "[role=status], [role=alert], [aria-live]", FIELDS = "input, textarea, select";
 const named = key => `[data-k="${CSS.escape(key)}"]`;
 
-export function redraw(el, nodes) {
+export function redraw(el, nodes, isOther = false) {
   const next = h("div", {}, nodes), at = document.activeElement, stays = {twins: new Map(), whole: new Set()};
+  if (isOther) return el.replaceChildren(...next.childNodes);
   if (at !== el && el.contains(at) && at.dataset.k) {
     const place = [...el.querySelectorAll(named(at.dataset.k))].indexOf(at);
     stay(stays, [at, el], [next.querySelectorAll(named(at.dataset.k))[place], next]);

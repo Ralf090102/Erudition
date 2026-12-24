@@ -23,6 +23,7 @@ import json
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -31,7 +32,7 @@ import time
 import traceback
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import ModuleType
 
@@ -57,14 +58,28 @@ import erudition
 from erudition import ui
 erudition.__version__ = os.environ.get("UI_CHECK_VERSION") or erudition.__version__
 first = int(os.environ["UI_CHECK_PORTS"])
-ui.PORTS = range(first, first + 100)
+ui.PORTS = range(first, first + 99)
 sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(split_after=float(os.environ["UI_CHECK_SPLIT_AFTER"])), (sys.executable, "-c", "print('{}')")))
 """
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
-PORTS = 23_000 + os.getpid() % 80 * 100
-"""The first of this run's hundred ports. No run beside it, and no real vault's
-page, takes one that a stopped server is to come back on."""
+
+
+def own_ports() -> tuple[socket.socket, int]:
+    """A hundred ports of this run's own: the first one stays bound for as long
+    as it runs, so no run beside it and no real vault's page takes a port that
+    a stopped server is to come back on. Returns that socket and the next port."""
+    for n in range(80):
+        first, held = 23_000 + (os.getpid() + n) % 80 * 100, socket.socket()
+        try:
+            held.bind(("127.0.0.1", first))
+            return held, first + 1
+        except OSError:
+            held.close()
+    raise SystemExit("80 other runs have every port")
+
+
+HELD, PORTS = own_ports()
 
 
 class Env:
@@ -923,6 +938,18 @@ def all_checks() -> list[tuple[str, Callable[..., None]]]:
     return found
 
 
+@contextmanager
+def pictured(browser: Browser, path: Path) -> Iterator[None]:
+    """Every page as it is when a check fails."""
+    try:
+        yield
+    except Exception:
+        for n, page in enumerate(page for context in browser.contexts for page in context.pages):
+            with suppress(PlaywrightError):
+                page.screenshot(path=f"{path}-{n}.png", full_page=True)
+        raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "erudition-ui-shots")
@@ -936,11 +963,8 @@ def main() -> int:
         for name, check in checks:
             started = time.monotonic()
             try:
-                with world(browser) as site:
-                    if "shots" in check.__annotations__:
-                        check(site, args.shots)
-                    else:
-                        check(site)
+                with world(browser) as site, pictured(browser, args.shots / f"failed-{name}"):
+                    check(*[site, args.shots][: 1 + ("shots" in check.__annotations__)])
                 print(f"ok   {name.replace('_', ' ')} ({time.monotonic() - started:.0f} s)", flush=True)
             except Exception:  # noqa: BLE001
                 red += 1
