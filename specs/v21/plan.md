@@ -105,6 +105,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 ## Needed from the user
 
 - **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word (given 2026-12-23, D21): 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2; and, on their word of 2026-12-24, 17 rule 2. In no other case does a ticket use that account.
+- **Still to ask, with 12's commands:** 21 rule 1 needs two scripts beside the vault's skills (the comparison with the may-touch list, and `merge_gate.py` reading the note before it takes `--ci-fallback`). The vault's tools write markdown only, so the work account can't; one more step for the personal account, or the rows end as "prose only".
 - **Windows:** reachable from T3 Code on 2026-12-23. 07 and 24 need no Claude session open there but their own.
 - **20:** a look at the built page before it is merged.
 
@@ -244,3 +245,4 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-24, 15 on Windows: 13 of its 15 points hold there. Two didn't and are closed: a script that is given its folder by a drive path (`uv run --directory C:/…`) didn't count as reading a memory there, so that memory could be listed as unopened with Delete beside it; and "another program is writing to the vault" stayed on the page after the vault was free, which now asks again after two seconds.
 - 2026-12-24, 22's last three points from Windows are built and wait for its next review, which 21's reviewer does with it.
 - 2026-12-24, 26 is built on the fourth wave and with its reviewer and on Windows. Between its two renames there is about a millisecond on Windows without an `erudition.exe`; no order of the two avoids it there.
+- 2026-12-24, 21's part in this repo is built and with its reviewer. Lint takes a fifth to a third less time than before it, terms included, since two patterns now run only on the lines that can match. An account that may not read the list of accepted rules gets L18 as information, so the list needs no new grant.
