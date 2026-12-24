@@ -973,6 +973,15 @@ def test_the_next_stop_tells_what_a_held_note_says(vault, monkeypatch):
     assert stop_check(vault, _interface(vault)) is None
 
 
+@pytest.mark.parametrize("state", ["lint", "lint-acme"])
+def test_a_state_that_is_held_for_a_moment_makes_no_first_run(vault, monkeypatch, state):
+    stop_check(vault, _interface(vault), state_name=state)
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope"))
+    hold(monkeypatch, f"{state}.json", times=3)
+    message = stop_check(vault, _interface(vault), state_name=state)
+    assert message is not None and "Alpha.md: L1 status is 'nope'" in message
+
+
 def test_a_finding_of_a_note_that_is_only_held_is_told_once(vault, monkeypatch):
     """Something else changes while it is held, and Health keeps its count."""
     stop_check(vault, _interface(vault))
@@ -1229,9 +1238,10 @@ def test_a_hostile_line_takes_no_time(piece):
 # --- L17: client terms -----------------------------------------------------------------------
 
 
-def _made_up(letters="bdfgklmnprtvz", length=9):
-    """A word no company is called by, another one in each run."""
-    return "".join(random.choice(letters if n % 2 == 0 else "aeiou") for n in range(length))
+def _made_up(letters="bdfgklmnprtvz", length=9, start="zx"):
+    """A word no company is called by, another one in each run. No message
+    has a word that starts as it does."""
+    return start + "".join(random.choice(letters if n % 2 == 0 else "aeiou") for n in range(length))
 
 
 TERM = _made_up()
@@ -1389,7 +1399,7 @@ def test_what_an_odd_file_of_terms_does(vault, capsys, content, found, said):
 
 
 def test_a_term_as_long_as_a_page_is_found_across_lines(vault, capsys):
-    words = [_made_up() for _ in range(500)]
+    words = [_made_up(length=7) for _ in range(500)]
     term = " ".join(words)
     assert len(term) == 4999
     assert _l17(vault, capsys, "x\n" + "\n".join(words) + "\n", term) == ["line 2 holds a client term"]
@@ -1534,7 +1544,7 @@ def test_the_search_finds_what_a_reader_finds(seed):
 MANY = {
     "5,000 names": lambda: "\n".join(_made_up() for _ in range(5000)),
     "5,000 names of three words, two of them in every note": lambda: "\n".join(f"the note {_made_up()}" for _ in range(5000)),
-    "5,000 names in Greek letters": lambda: "\n".join(_made_up("\u03b2\u03b3\u03b4\u03b8\u03ba\u03bb") for _ in range(5000)),
+    "5,000 names in Greek letters": lambda: "\n".join(_made_up("\u03b2\u03b3\u03b4\u03b8\u03ba\u03bb", start="") for _ in range(5000)),
     "a term of 5,000 letters": lambda: _made_up(length=5000),
     "a term of 5,000 letters in words": lambda: "the note " * 555 + "end",
     "one letter": lambda: "a",

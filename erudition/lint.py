@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from erudition import inputs, pending
-from erudition.dailynote import _retrying, read_json, write_atomic
+from erudition.dailynote import _retrying, read_json, read_text, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, folded, host_key, path_under
@@ -1368,6 +1368,14 @@ def write_state(
     write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
 
 
+def _wait_until_free(state: Path) -> None:
+    """Wait for a state that another program holds, as long as its write
+    would. Taken for none, it makes this run a first one, which tells nothing
+    of what is new."""
+    with contextlib.suppress(OSError, ValueError):
+        read_text(state)
+
+
 def stop_check(
     vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None,
     reach: Reach | None = None,
@@ -1392,6 +1400,7 @@ def stop_check(
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
 
     reach = reach or Reach()
+    _wait_until_free(_state_path(vault, state_name))
     previous, stamp = read_state(vault, state_name), reach.term_files.stamp()
     has_these_terms = (previous or {}).get("terms", "") == stamp
     if (previous is not None and has_these_terms
@@ -1616,6 +1625,8 @@ def _on_this_machine(given: Path | None) -> tuple[Account, AccessTable | LockPro
     try:
         if vault := configured_vault_path() or given:
             lock = access.load_lock(vault)
+            if vault.resolve(strict=True) != vault:
+                raise ValueError(f"{vault} leads elsewhere now")
     except (OSError, RuntimeError, ValueError) as exc:
         lock = access.LockProblem("unreadable", str(exc))
     return access.current_account(Path("."), lock=lock), lock, vault
