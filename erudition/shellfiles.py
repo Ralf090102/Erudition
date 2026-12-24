@@ -15,18 +15,24 @@ known misses are many: a branch's or a `case`'s files, what stands after
 `||` or after a test that isn't the command's last word, and all that follows
 a function's definition, an alias or a program it doesn't know, for a name
 that isn't absolute.
+
+`place` alone says where a file lies that a tool or a command named. It knows
+few forms, and a name of any other has no place: it stays the name that was
+given, and nothing takes it for a file of the folder it was given in.
 """
 
 from __future__ import annotations
 
 import itertools
 import ntpath
+import os
 import posixpath
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import ModuleType
 
 from erudition import commands, shellread
 from erudition.commands import LONGEST_COMMAND
@@ -40,7 +46,14 @@ is kept with all before it. A real command has a dozen."""
 
 _BARE_FILES = frozenset(("Makefile", "Dockerfile", "LICENSE"))
 _DOT_FOLDERS = frozenset(".git .github .claude .venv .config .cache .vscode .idea .obsidian .erudition .ssh .tox".split())
-_DRIVE = re.compile(r"[A-Za-z]:[\\/]|\\\\")
+_WHOLE = {posixpath: re.compile(r"/(?!/)"), ntpath: re.compile(r"[A-Za-z]:[\\/]")}
+_SPOILS = {
+    posixpath: re.compile(r"[\x00-\x1f]|\s\Z"),
+    ntpath: re.compile(r"[\x00-\x1f:]|(?:\A|[\\/])(?!\.\.?(?:[\\/]|\Z))[^\\/]*[\s.](?=[\\/]|\Z)"),
+}
+"""What makes a path another one than it reads as, or none: on Windows also a
+stream's colon, and the dots and spaces that it drops from the end of a name."""
+_STARTS_ELSEWHERE = re.compile(r"[\s~$%\\/]")
 _NOT_SPELLED = re.compile(rf"[{LIVE}*?\[\]{{}}\n\x00]")
 
 
@@ -148,7 +161,6 @@ _PS_MOVES = re.compile(
     rf"(?<![\w./\\-])(?:{'|'.join(_PS_CD)}|push-location|pushd|pop-location|popd|iex|invoke-expression|set-alias|sal)(?![\w./\\-])", re.I)
 _PS_ENDS = frozenset(("exit", "return", "break", "continue", "throw"))
 _PS_HIDES = re.compile(r"-(?:ea|errora\w*)(?::.*)?", re.IGNORECASE)
-_PS_DRIVE = re.compile(r"\w{2,}:")
 
 
 def names_a_file(path: str) -> bool:
@@ -160,9 +172,57 @@ def names_a_file(path: str) -> bool:
         re.fullmatch(r"\w+", extension) and re.search(r"[^\W\d_]", extension))
 
 
+def system_of(cwd: str) -> ModuleType:
+    """`posixpath` or `ntpath`: the system that a session ran on, as its
+    folder tells, and this one without a folder."""
+    return posixpath if cwd.startswith("/") else ntpath if cwd else os.path
+
+
+def is_whole(path: str, system: ModuleType = os.path) -> bool:
+    """Whether `path` says by itself which file it is on that system: it is
+    absolute, on Windows with its drive, and is no device, no stream and
+    nothing of another machine."""
+    begins = _WHOLE[system].match(path)
+    return begins is not None and not _SPOILS[system].search(path[begins.end() - 1:])
+
+
+def place(name: str, folder: str | None, system: ModuleType) -> str | None:
+    """Where the file lies that a tool or a command called `name`, as an
+    absolute path of `system`; None when nobody can say. `folder` is the
+    absolute path of the one that very call ran in, None for one that isn't
+    known."""
+    found = reach(name, folder, system)
+    return found and system.normpath(found)
+
+
+def reach(name: str, folder: str | None, system: ModuleType) -> str | None:
+    """The same with its `..` still in it: `name` itself when it is whole,
+    below the home folder for `~` alone or before a slash, and below
+    `folder` for a relative path of plain parts."""
+    is_windows = system is ntpath
+    # platform: Git Bash writes the drive `C:\` as `/c/`.
+    if is_windows and (drive := re.match(r"/([A-Za-z])(?=/|$)", name)):
+        name = f"{drive[1].upper()}:/{name[3:]}"
+    if is_whole(name, system):
+        return name
+    if re.match(r"~(?:[/\\]|$)" if is_windows else r"~(?:/|$)", name):
+        name, folder = name[1:].lstrip("/\\" if is_windows else "/"), str(Path.home())
+    elif not name:
+        return None
+    if folder is None or not is_whole(folder, system) or not _is_plain(name, system):
+        return None
+    return str((PureWindowsPath if is_windows else PurePosixPath)(folder) / name)
+
+
+def _is_plain(name: str, system: ModuleType) -> bool:
+    """Whether a relative path says no more than the folders and the file it names."""
+    return _STARTS_ELSEWHERE.match(name) is None and ":" not in name and (system is ntpath or "\\" not in name) and not _SPOILS[system].search(name)
+
+
 @dataclass(frozen=True)
 class Read:
-    """A file a command read; `searched` when only a search program did, so
+    """A file a command read, by its path, "" when it has no place, and by
+    the name the command gave; `searched` when only a search program did, so
     that no more of it came in than the lines it found."""
 
     path: str
@@ -170,15 +230,24 @@ class Read:
     reached: str = ""
     """The path before its `..` were folded, when it has any: a link on the
     way can make it another file's."""
+    given: str = ""
+    top: tuple[str, str] | None = None
+    """The folder `git show` ran in, and the one taken for its repo's top,
+    which it counts the path from: the path is right when the disk says so."""
 
 
 def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
-    """The files the command names for a program to read, each once, as
-    absolute paths in the order they are named (a `$(…)`'s after those of
-    the command that holds it), at most `MOST_FILES`; [] for a command that
-    can't be read or is longer than `LONGEST_COMMAND`. `cwd` is the folder it
-    starts in; without one only absolute names are told. A Windows folder
-    gives Windows paths."""
+    """The paths of `opened_by`, for the files that have a place."""
+    return [one.path for one in opened_by(command, cwd, powershell) if one.path]
+
+
+def opened_by(command: str, cwd: str, powershell: bool = False) -> list[Read]:
+    """The files the command names for a program to read, each once, in the
+    order they are named (a `$(…)`'s after those of the command that holds
+    it), at most `MOST_FILES`; [] for a command that can't be read or is
+    longer than `LONGEST_COMMAND`. `cwd` is the folder it starts in, and says
+    which system's paths it names; without one, or once the command moved to
+    a folder it doesn't spell out, no relative name is told."""
     shell = _Shell(cwd)
     if len(command) > LONGEST_COMMAND:
         return []
@@ -186,43 +255,38 @@ def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
         _run_powershell(shell, command)
     else:
         _run(shell, shellread.read(command) or [])
-    return list(dict.fromkeys(shell.files))[:MOST_FILES]
+    return _each_once(shell.files)[:MOST_FILES]
 
 
 class _Shell:
     """The folder the shell is in, None once the command moved to one it
-    doesn't spell out, and the files read so far."""
+    doesn't spell out and "" in one that has no place, and the files read so
+    far."""
 
-    def __init__(self, cwd: str, windows: bool | None = None) -> None:
+    def __init__(self, cwd: str, system: ModuleType | None = None) -> None:
         self.start = self.folder = cwd or None
-        self.windows = bool(_DRIVE.match(cwd)) if windows is None else windows
-        self.files: list[str] = []
+        self.system = system or system_of(cwd)
+        self.files: list[Read] = []
 
-    def place(self, path: str, folder: str | None) -> str | None:
-        """`path` as an absolute one; None when the command doesn't say it."""
-        whole = self.whole(path, folder)
-        return whole and (ntpath if _DRIVE.match(whole) else posixpath).normpath(whole)
+    @property
+    def is_windows(self) -> bool:
+        return self.system is ntpath
 
-    def whole(self, path: str, folder: str | None) -> str | None:
+    def place(self, name: str, folder: str | None) -> str | None:
+        """`place` of a name the command gave: "" when it has none, and None
+        when the command doesn't spell out the name or the folder."""
+        found = self.whole(name, folder)
+        return found and self.system.normpath(found)
+
+    def whole(self, name: str, folder: str | None) -> str | None:
         """The same with its `..` still in it."""
-        if _NOT_SPELLED.search(path):
+        if _NOT_SPELLED.search(name) or folder is None and _is_plain(name, self.system):
             return None
-        if path.startswith("~"):
-            if path[1:2] not in ("", "/", "\\"):
-                return None
-            path = str(Path.home()) + path[1:]
-        # platform: Git Bash writes the drive `C:\` as `/c/`.
-        if self.windows and (drive := re.match(r"/([A-Za-z])(?=/|$)", path)):
-            path = f"{drive.group(1).upper()}:/{path[3:]}"
-        if not path.startswith("/") and not _DRIVE.match(path):
-            if folder is None or (self.windows and path[1:2] == ":"):
-                return None
-            path = f"{folder}/{path}"
-        return path
+        return reach(name, folder, self.system) or ""
 
-    def read(self, name: str, folder: str | None) -> None:
-        if names_a_file(name) and (path := self.place(name, folder)):
-            self.files.append(path)
+    def read(self, name: str, folder: str | None, top: tuple[str, str] | None = None) -> None:
+        if names_a_file(name) and (path := self.place(name, folder)) is not None:
+            self.files.append(Read(path, False, given=name, top=top if path else None))
 
     def move(self, to: str) -> None:
         self.folder = None if to == "-" else self.place(to, self.folder)
@@ -243,8 +307,8 @@ def _run(shell: _Shell, pipelines: list[Pipeline]) -> None:
             else:
                 _read(shell, commands._from_program(words))
             if command.inner:
-                inside = _Shell(shell.folder or "", shell.windows)
-                inside.start = shell.start
+                inside = _Shell("", shell.system)
+                inside.start, inside.folder = shell.start, shell.folder
                 _run(inside, command.inner)
                 shell.files += inside.files
 
@@ -264,7 +328,7 @@ def _read(shell: _Shell, words: list[str]) -> None:
     name = re.split(r"[\\/]", words[0])[-1].removesuffix(".exe")
     if name == "git":
         for shown in _shown(shell, words[1:], shell.folder, shell.folder):
-            shell.read(shown.path, shown.folder)
+            shell.read(shown.path, shown.folder, shown.top)
     elif name in _READERS:
         operands, options = _file_operands(name, words[1:])
         for operand in operands if name != "sed" or not options & _IN_PLACE else []:
@@ -307,12 +371,13 @@ def _operands(words: list[str], program: _Program) -> tuple[list[str], set[str]]
 @dataclass(frozen=True)
 class _Shown:
     """A file of a `git show`: its path, the folder that counts from, the
-    way there from the one git runs in, and the revision."""
+    way there from the one git runs in, the revision, and `Read.top`."""
 
     path: str
     folder: str | None
     way: str | None
     revision: str
+    top: tuple[str, str] | None
 
 
 def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | None) -> Iterator[_Shown]:
@@ -321,7 +386,7 @@ def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | No
     one it moved to when that is outside it. None when either isn't known.
     `ran_in` is `folder` with its `..` still in it."""
     is_outside = folder and shell.start and _inside(folder, shell.start) is None
-    top = folder if is_outside or folder is None else shell.start
+    top = shell.start if folder and not is_outside else folder
     while words and words[0].startswith("-"):
         if words[0] == "-C" and len(words) > 1:
             ran_in = shell.whole(words[1], ran_in)
@@ -335,7 +400,8 @@ def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | No
         revision, _, path = word.partition(":")
         if revision and not _NOT_SPELLED.search(revision) and not path.startswith("/"):
             is_near = path.startswith(("./", "../"))
-            yield _Shown(path, folder if is_near else top, ran_in and f"{ran_in}/{'' if is_near else up}{path}", revision)
+            yield _Shown(path, folder if is_near else top, ran_in and f"{ran_in}/{'' if is_near else up}{path}", revision,
+                         None if is_near or not folder or not top else (folder, top))
 
 
 def _run_powershell(shell: _Shell, command: str) -> None:
@@ -353,7 +419,7 @@ def _run_powershell(shell: _Shell, command: str) -> None:
 
 
 def _with_slashes(words: list[list[str]], shell: _Shell) -> list[list[str]]:
-    return words if shell.windows else [[value.replace("\\", "/") for value in word] for word in words]
+    return words if shell.is_windows else [[value.replace("\\", "/") for value in word] for word in words]
 
 
 def _parameters(words: list[list[str]]) -> tuple[list[list[str]], list[list[str]], bool]:
@@ -479,18 +545,16 @@ class Reading:
         """The files read by a command that ended well with this `result`,
         each once and in the order they are named, at most `MOST_FILES`."""
         failed = self._failed((one.steps for one in self._files), result)
-        return _each_once([one for one in self._files if failed.isdisjoint(one.steps)])[:MOST_FILES]
+        return _each_once([one.read for one in self._files if failed.isdisjoint(one.steps)])[:MOST_FILES]
 
-    def misplaced(self, paths: list[str], result: str = "") -> dict[str, str | None]:
-        """Those of `read_by`'s paths that this reading doesn't place where
-        they say: a path with the way that leads to it when a link can turn
-        that, or None when the command's folder isn't clear."""
-        failed = self._failed((one.led_by for one in self._files), result)
-        placed: dict[str, set[str]] = {}
-        for one in self._files:
-            if failed.isdisjoint(one.led_by):
-                placed.setdefault(one.path, set()).add(one.reached)
-        return {path: max(placed[path]) if path in placed else None for path in paths if "" not in placed.get(path, ())}
+    def placed(self, result: str = "") -> dict[str, Read]:
+        """The files, by path, that lie where their paths say if they were
+        opened at all, as far as the text says it: the shell stood where it
+        seems to, and nothing before them made a name, a program or git's
+        repo another one."""
+        failed = self._failed((one.placed_by for one in self._files), result)
+        return {one.path: one for one in _each_once([
+            one.read for one in self._files if one.read.path and failed.isdisjoint(one.placed_by)])}
 
     def _failed(self, steps: Iterable[Iterable[_Step]], result: str) -> set[_Step]:
         """The steps that didn't go well. Both questions come with the same
@@ -510,11 +574,14 @@ def reading(command: str, cwd: str, powershell: bool = False) -> Reading:
         return Reading([])
 
 
-def _each_once(files: list[_Opened]) -> list[Read]:
+def _each_once(files: list[Read]) -> list[Read]:
+    """A file read more than once is as sure as the surest of its reads."""
     found: dict[str, Read] = {}
     for one in files:
-        known = found.get(one.path, Read(one.path, True, one.reached))
-        found[one.path] = Read(one.path, known.searched and one.searched, known.reached and one.reached)
+        key = one.path or f"\n{one.given}"
+        if known := found.get(key):
+            one = replace(known, searched=known.searched and one.searched, reached=known.reached and one.reached, top=known.top and one.top)
+        found[key] = one
     return list(found.values())
 
 
@@ -611,7 +678,7 @@ class _Result:
 
     def _says_is_missing(self, name: str) -> bool:
         if self.powershell:
-            return f"'{name.casefold()}'" in self._missing
+            return re.search(rf"['\\/:]{re.escape(name.casefold())}'", self._missing) is not None
         if any(absent in name for absent in self._absent):
             return False
         if name not in self.text:
@@ -624,13 +691,11 @@ class _Result:
 @dataclass
 class _Opened:
     """A file that the text says a program opens: `steps` are all that had to
-    go well, `led_by` those that make the folder it is named from the right one."""
+    go well, `placed_by` those that make its path the right one."""
 
-    path: str
-    reached: str
-    searched: bool
+    read: Read
     steps: list[_Step]
-    led_by: tuple[_Step, ...]
+    placed_by: tuple[_Step, ...]
 
 
 @dataclass(frozen=True)
@@ -777,7 +842,7 @@ class _Walk:
                 self._open("loop", is_fed, is_negated)
                 self.levels[-1].runs_once = word == "for" and words[1:2] == ["in"] and any(
                     not _NOT_SPELLED.search(one) for one in words[2:])
-                self._run(["for", *words], part, after, False, False)
+                self._command(["for", *words], part, after, False, False)
                 return
             elif word in ("then", "else", "elif", "do"):
                 if self.levels[-1].kind != ("loop" if word == "do" else "if"):
@@ -786,7 +851,7 @@ class _Walk:
             elif word == "case":
                 raise _UnclearError
             elif word != "time":
-                self._run([word, *words], part, after, is_fed, is_negated)
+                self._command([word, *words], part, after, is_fed, is_negated)
                 return
             elif words[:1] == ["-p"]:
                 words = words[1:]
@@ -841,7 +906,7 @@ class _Walk:
     def _step(self, errors: str, names: tuple[str, ...] = (), program: str = "") -> _Step:
         return _kept(self.steps, _Step(HIDDEN if self.place.is_quiet else errors, names, program))
 
-    def _run(self, words: list[str], part: Command, after: list[Command], is_fed: bool, is_negated: bool) -> None:
+    def _command(self, words: list[str], part: Command, after: list[Command], is_fed: bool, is_negated: bool) -> None:
         """A command with a program, a word of the shell's own, or only
         assignments."""
         start, output = self.place, _redirected(part)
@@ -926,9 +991,9 @@ class _Walk:
                 folder = self.shell.place(target or "~", here.folder)
                 led_by = () if self.shell.place(target or "~", None) else led_by
             pushed = (here.folder, *pushed) if program == "pushd" else pushed
-        step = self._step(errors, tuple(filter(None, (target.removeprefix("-"), folder))))
+        step = self._step(errors, tuple(filter(None, (target.removeprefix("-"), *_spellings(folder, self.shell.system)))))
         needs = self.levels[-1].needs(here)
-        self.place = _Place(folder, here.folder, pushed if folder else (), _all_of(led_by, needs, (step,)), here.needs, here.is_quiet)
+        self.place = _Place(folder, here.folder, () if folder is None else pushed, _all_of(led_by, needs, (step,)), here.needs, here.is_quiet)
         return step
 
     def _opens(self, words: list[str], before: list[str], errors: list[str]) -> list[_Step]:
@@ -942,22 +1007,36 @@ class _Walk:
             path, whole = self.shell.place(given.path, given.folder), given.way or self.shell.whole(given.path, ran_in)
             is_seen = path is not None and not given.is_quiet
             step = self._step(
-                errors[bool(steps)] if is_seen else HIDDEN, tuple(filter(None, given.errors or (given.path, path, elsewhere))),
-                words[0].rpartition("/")[2])
+                errors[bool(steps)] if is_seen else HIDDEN,
+                tuple(filter(None, given.errors or (given.path, *_spellings(path, self.shell.system), elsewhere))), words[0].rpartition("/")[2])
             steps.append(step)
-            if path and given.is_read and names_a_file(given.path):
+            if path is not None and given.is_read and names_a_file(given.path):
                 led_by = () if self.shell.place(given.path, None) else here.led_by
-                reached = whole if whole and ".." in re.split(r"[\\/]", whole) else ""
-                self.files.append(_Opened(path, reached, given.searched, [*needs, *led_by, step], led_by))
+                read = Read(path, given.searched, _way(whole) if path else "", given.path, given.top if path else None)
+                self.files.append(_Opened(read, [*needs, *led_by, step], _all_of(here.needs, led_by)))
         return steps
+
+
+def _way(whole: str | None) -> str:
+    """`Read.reached` of a path with its `..` still in it."""
+    return whole if whole and ".." in re.split(r"[\\/]", whole) else ""
+
+
+def _spellings(path: str | None, system: ModuleType) -> tuple[str, ...]:
+    """Every name that an error can call the path by."""
+    if not path or system is not ntpath:
+        return (path,) if path else ()
+    # platform: Git Bash puts `/c/` in the place of `~`, and hands a program that isn't its own `C:/`.
+    slashed = path.replace("\\", "/")
+    return path, slashed, f"/{slashed[0].lower()}{slashed[2:]}"
 
 
 @dataclass(frozen=True)
 class _Given:
     """A file a program is given: how it is named and the folder that counts
     from, with the way there when `..` could lead elsewhere; whether its
-    content is only searched, or not read at all; and the names an error
-    would say, when they aren't the file's own."""
+    content is only searched, or not read at all; the names an error would
+    say, when they aren't the file's own; and `Read.top`."""
 
     path: str
     folder: str | None
@@ -966,6 +1045,7 @@ class _Given:
     is_read: bool = True
     is_quiet: bool = False
     errors: tuple[str, ...] = ()
+    top: tuple[str, str] | None = None
 
 
 def _given_files(shell: _Shell, words: list[str], folder: str | None, ran_in: str | None) -> Iterator[_Given]:
@@ -975,7 +1055,7 @@ def _given_files(shell: _Shell, words: list[str], folder: str | None, ran_in: st
     if name == "git":
         for shown in _shown(shell, words[1:], None if _names_a_repo(words) else folder, ran_in):
             errors = (shown.path, f"object name '{shown.revision}", f"revision '{shown.revision}", "not a git repository")
-            yield _Given(shown.path, shown.folder, shown.way, errors=errors)
+            yield _Given(shown.path, shown.folder, shown.way, errors=errors, top=shown.top)
     elif name in _READERS or name in _SAYS_WHATS_GONE:
         operands, options = _file_operands(name, words[1:]) if name in _READERS else _operands(words[1:], _CAT)
         is_read = name in _READERS and not (name == "sed" and any(
@@ -1102,13 +1182,12 @@ class _PowerShellWalk:
 
     def _read(self, name: str, program: str, needs: list[_Step], is_quiet: bool) -> _Step:
         here = self.place
-        path = None if _PS_DRIVE.match(name) else self.shell.place(name, here.folder)
-        step = _kept(self.steps, _Step(HIDDEN if is_quiet or path is None else ERRORS, tuple(filter(None, (path,))), "get-content"))
-        if path and names_a_file(name):
-            whole = self.shell.whole(name, here.folder) or ""
+        path = self.shell.place(name, here.folder)
+        step = _kept(self.steps, _Step(HIDDEN if is_quiet or path is None else ERRORS, _ps_named(path, name), "get-content"))
+        if path is not None and names_a_file(name):
             led_by = () if self.shell.place(name, None) else here.led_by
-            self.files.append(_Opened(
-                path, whole if ".." in re.split(r"[\\/]", whole) else "", _PS_READERS[program], [*needs, *led_by, step], led_by))
+            read = Read(path, _PS_READERS[program], _way(self.shell.whole(name, here.folder)) if path else "", name)
+            self.files.append(_Opened(read, [*needs, *led_by, step], _all_of(here.needs, led_by)))
         return step
 
     def _move(self, name: str, words: list[list[str]], operands: list[list[str]], needs: list[_Step], is_quiet: bool) -> list[_Step]:
@@ -1119,9 +1198,15 @@ class _PowerShellWalk:
             folder, pushed = (pushed[0], pushed[1:]) if pushed and not words else (None, ())
         elif target == "-" and len(words) == 1:
             folder = here.before
-        elif target and is_plain and not _PS_DRIVE.match(target):
+        elif target and is_plain:
             folder = self.shell.place(target, here.folder)
             pushed = (here.folder, *pushed) if name in ("push-location", "pushd") else pushed
-        step = _kept(self.steps, _Step(HIDDEN if is_quiet else ERRORS, tuple(filter(None, (folder,)))))
-        self.place = _Place(folder, here.folder, pushed if folder else (), _all_of(here.led_by, needs, (step,)), here.needs, here.is_quiet)
+        step = _kept(self.steps, _Step(HIDDEN if is_quiet else ERRORS, _ps_named(folder, target)))
+        self.place = _Place(folder, here.folder, () if folder is None else pushed, _all_of(here.led_by, needs, (step,)), here.needs, here.is_quiet)
         return [step]
+
+
+def _ps_named(path: str | None, given: str) -> tuple[str, ...]:
+    """What stands between quotes in PowerShell's error: the path, of which
+    only the last part is known when it has no place."""
+    return tuple(filter(None, (path or re.split(r"[\\/:]", given)[-1],)))

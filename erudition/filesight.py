@@ -3,9 +3,10 @@ calls the folder one lies in.
 
 The Story names the notes a session read there, and "How it got here" each
 file. An account may know of one only by where it lies, as its path is written
-and with the links on it followed; the personal account may know of each. A
-path in the vault is the caller's to judge, however it is spelled: it is a
-note's.
+and with the links on it followed: of none that the disk can't be asked for,
+since its path isn't whole here or its folder is gone. The personal account
+may know of each. A path in the vault is the caller's to judge, however it is
+spelled: it is a note's.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple, TypeVar
 
-from erudition import changes, projectnote, roadmap, sessionrepo
+from erudition import changes, projectnote, roadmap, sessionrepo, shellfiles
 from erudition.access import AccountView
 from erudition.changes import Sources
 from erudition.config import EruditionConfig
@@ -106,28 +107,41 @@ class FileSight:
         self.declared, self.view, self.config_dir = declared, view, config_dir
         self.own, self.sources = _Repo(repo, roots), sources or Sources()
         self._repos: dict[str, _Repo] = {}
-        self._places: dict[str, tuple[str, dict[str, str] | None]] = {}
+        self._places: dict[str, tuple[bool, str, dict[str, str] | None]] = {}
         self._open: dict[str, bool] = {}
 
     def may_see(self, path: str) -> bool:
         if self.view is None:
             return True
-        if ".." in re.split(r"[\\/]", path):
+        if ".." in re.split(r"[\\/]", path) or not shellfiles.is_whole(path):
             return False
-        real = self.real(path)
-        return real is not None and self._is_open(os.path.dirname(path), self.view) and self._is_open(os.path.dirname(real), self.view)
+        folder, real = os.path.dirname(path), self.real(path)
+        return real is not None and self._look(folder)[0] and self._is_open(folder, self.view) and self._is_open(os.path.dirname(real), self.view)
 
     def real(self, path: str) -> str | None:
-        """Where a file really lies, None when its folder can't be listed."""
+        """Where a file really lies, None when its folder can't be listed and
+        for a path that isn't whole."""
+        if not shellfiles.is_whole(path):
+            return None
         folder, name = os.path.split(path)
-        if not os.path.isabs(path):
-            return path
+        _, place, targets = self._look(folder)
+        if targets is None:
+            return None
+        # platform: Windows also opens a file by its short name (`HIDDEN~1.MD`), which no list of the folder holds.
+        return targets.get(folded(name)) or (followed(path) if "~" in name else os.path.join(place, name))
+
+    def _look(self, folder: str) -> tuple[bool, str, dict[str, str] | None]:
+        """Whether the folder is there, where it leads, and its links."""
         if folder not in self._places:
             seen = self.sources.parts.once(("folder", folder), None, lambda: _Folder(folder)).seen
-            _, place, links = self.sources.value(("links in", folder), seen)
-            self._places[folder] = place, None if links is None else dict(links)
-        place, targets = self._places[folder]
-        return None if targets is None else targets.get(folded(name)) or os.path.join(place, name)
+            stamp, place, links = self.sources.value(("links in", folder), seen)
+            self._places[folder] = stamp is not None, place, None if links is None else dict(links)
+        return self._places[folder]
+
+    def is_top(self, folder: str, top: str) -> bool:
+        """Whether git, run in `folder`, takes `top` for its repo's top: the
+        nearest `.git` above it lies there."""
+        return shellfiles.is_whole(folder) and _above(folder, self.sources)[0] == top
 
     def _is_open(self, folder: str, view: AccountView) -> bool:
         """Whether the account may know of the files right in this folder."""

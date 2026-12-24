@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, summarise, themes, threads,
+    programs, shellfiles, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
@@ -822,7 +822,8 @@ class Threads:
         if bound is None or record is None:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), self._outside(bound, record, view, sources))
+        outside, is_top = self._outside(bound, record, view, sources)
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside, is_top)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
         return {"events": told[:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
@@ -842,10 +843,11 @@ class Threads:
 
         return Shown(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, sources) if view else None)
 
-    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> Callable[[str], str | None]:
+    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources
+                 ) -> tuple[Callable[[str], str | None], Callable[[str, str], bool]]:
         """The folder a file outside the vault is named with, None for one
         the viewer may not know of and for a note of the vault that only a
-        link or another spelling leads to."""
+        link or another spelling leads to; and `FileSight.is_top`."""
         from erudition import filesight
 
         sight = filesight.of(self.config, record, view, bound.config_dir, sources)
@@ -855,7 +857,7 @@ class Threads:
         def folder(path: str) -> str | None:
             return sight.folder(path) if shown._relative(path) is None and sight.may_see(path) else None
 
-        return folder
+        return folder, sight.is_top
 
     def _projects_root(self, sources: Sources | None = None) -> str:
         interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
@@ -970,8 +972,10 @@ class Shown:
         slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
-        real = self.sight.real(slashed) if self.sight else None
-        for spelling in (slashed, Path(real or sessions.followed(slashed)).as_posix()):
+        spellings = [slashed]
+        if shellfiles.is_whole(slashed):
+            spellings.append(Path(self.sight and self.sight.real(slashed) or sessions.followed(slashed)).as_posix())
+        for spelling in spellings:
             parts = _parts(spelling)
             for root in self.roots:
                 if [folded(part) for part in parts[: len(root)]] == root:

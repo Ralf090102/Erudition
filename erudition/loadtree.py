@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from erudition import filesight, inputs, reader, sessionrepo, sessions, threadpage
+from erudition import filesight, inputs, reader, sessionrepo, sessions, shellfiles, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import same_path_key
@@ -38,7 +38,8 @@ class _Shown(threadpage.Shown):
     viewer may not know of."""
 
     def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, roots: tuple[str, ...]) -> None:
-        super().__init__(config.vault_path, view, filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots))
+        self.files = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots)
+        super().__init__(config.vault_path, view, self.files)
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
         shown = super().item(item)
@@ -55,6 +56,11 @@ class _Shown(threadpage.Shown):
 
     def path(self, path: str) -> str:
         return path if path == HIDDEN_FILE else super().path(path)
+
+    def is_right(self, read: shellfiles.Read) -> bool:
+        """Whether the disk says that the file lies where its path does."""
+        return (not read.top or self.files.is_top(*read.top)) and (
+            not read.reached or sessions.leads_to(read.reached, read.path, self.view is not None))
 
     def is_told(self, path: str) -> bool:
         return self.path(path) not in (HIDDEN_NOTE, HIDDEN_FILE)
@@ -108,7 +114,7 @@ def _pattern(path: str) -> re.Pattern[str]:
 def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown: _Shown) -> dict[str, Any]:
     """One turn with its `ROWS_KEPT` largest rows, in the order they came
     in; `count` and `tokens` are of all of them."""
-    rows = _merged([shown.item(_row(_placed(item, place, shown.view), project, shown)) for item in turn["items"]])
+    rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown)) for item in turn["items"]])
     largest = set(sorted(range(len(rows)), key=lambda n: -rows[n]["tokens"])[:ROWS_KEPT])
     says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
@@ -116,19 +122,28 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
             "more": max(len(rows) - ROWS_KEPT, 0), "items": [row for n, row in enumerate(rows) if n in largest]}
 
 
-def _placed(item: dict[str, Any], place: sessions._Vault, view: AccountView | None) -> dict[str, Any]:
+def _placed(item: dict[str, Any], place: sessions._Vault, shown: _Shown) -> dict[str, Any]:
     """An item as `sessions._placed` has it, with every path beside its
-    target placed too. A file that a shell command may have read elsewhere
-    is `HIDDEN_FILE` to an account: its name is a guess, and what it guesses
-    at can be a file the account may not know of."""
+    target placed too."""
     more: dict[str, Any] = {}
     if "named_by" in item:
         more["named_by"] = sessions._placed(item["named_by"], place)
     if "files" in item:
-        ways = item["shell"].misplaced if view else {}
-        more["files"] = [place.relative(path) or path if path not in ways or (way := ways[path]) and sessions.leads_to(way, path)
-                         else HIDDEN_FILE for path in item["files"]]
+        more["files"] = [_file(one, item["shell"], place, shown) for one in item["shell"].opened]
     return {**sessions._placed(item, place), **more}
+
+
+def _file(one: shellfiles.Read, shell: sessions.ShellCall, place: sessions._Vault, shown: _Shown) -> str:
+    """A file that a shell command read. One that it may have read elsewhere
+    is `HIDDEN_FILE` to an account: its name is a guess, and what it guesses
+    at can be a file the account may not know of. The personal account reads
+    the guess, and of a file without a place the name alone, in quotes: it is
+    no path, and the page makes no link of it."""
+    found = shell.placed.get(one.path) if shown.view else one
+    if found and found.path and shown.is_right(found):
+        return place.relative(found.path) or found.path
+    name = re.split(r"[\\/]", one.given)[-1]
+    return HIDDEN_FILE if shown.view else f'"{name}"'
 
 
 def _row(item: dict[str, Any], project: _Project, shown: _Shown) -> dict[str, Any]:
