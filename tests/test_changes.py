@@ -820,26 +820,35 @@ def test_a_document_that_couldnt_be_built_for_a_question_is_built_for_the_load_t
     assert threadpage.Threads.active is real and page.load("active", follows=True)[0] == 200
 
 
-def becomes_a_link_to_a_personal_session(vault: Path) -> None:
-    """acme's transcript does."""
+def a_link_to_a_personal_session(vault: Path) -> Callable[[], None]:
+    """What puts it where acme's transcript lies. The link is made here, as
+    `link` skips the test where the account may not make one, and a skip in the
+    server's thread is a crash."""
     session = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Garden")
     session.prompt("Who comes?")
     session.title("The surprise party")
     private = session.save(personal_config_dir())
     own = Path.home() / ".claude-acme/projects/-code" / private.name
-    own.rename(own.with_name("aside"))
-    ui_world.link(own, private)
+    ready = own.with_name("ready")
+    ui_world.link(ready, private)
+
+    def swap() -> None:
+        own.rename(own.with_name("aside"))
+        ready.rename(own)
+
+    return swap
 
 
 def test_a_transcript_that_moves_while_home_is_built_is_shown_from_where_it_lies(vault, tab, clock, monkeypatch):
     """The list of threads is built after Home, on the same look."""
     page, real = tab("acme", look_every=3600, look_lively=3600), home.build
+    swap = a_link_to_a_personal_session(vault)
     page.tags("home", "active")
     append(vault, "thread-bakery", ASKED)
     with monkeypatch.context() as patched:
         def build(*args, **kwargs):
             built = real(*args, **kwargs)
-            becomes_a_link_to_a_personal_session(vault)
+            swap()
             return built
 
         patched.setattr(home, "build", build)
@@ -903,11 +912,12 @@ def test_a_transcript_is_shown_only_from_where_it_lies_at_that_moment(vault, tab
     becomes a link to a session of the personal account. The look that Home
     took goes on to serve what follows."""
     page = tab("acme", look_every=3600, look_lively=3600)
+    swap = a_link_to_a_personal_session(vault)
     page.tags("home", "active")
     append(vault, "thread-bakery", ASKED)
     page.server.documents.look()
     page.tags("home")
-    becomes_a_link_to_a_personal_session(vault)
+    swap()
     if asks_again:
         page.tags("active")
     said = page.load("active", follows=True)[2]
