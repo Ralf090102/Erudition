@@ -125,8 +125,8 @@ def to_judge(command: str, composed: bool, reader: ModuleType) -> list[tuple[str
     if reader is shellread or not composed:
         return [(command, composed)] if reader is shellread else []
     pipelines = [p for whole in reader.scripts(command) for script in whole.within() for p in script.pipelines]
-    given = "\n".join(p.said() for p in pipelines for c in p.commands if not c.scripts and any(
-        _INTERPRETER.fullmatch(name) and name not in ("powershell", "pwsh") for name in map(_program, c.args[: shellread.program_at(c.args) + 1])))
+    given = "\n".join(p.said() for p in pipelines for c in p.commands if not c.scripts and (_starts_python(c.args) or any(
+        _INTERPRETER.fullmatch(name) and name not in ("powershell", "pwsh") for name in map(_program, c.args[: shellread.program_at(c.args) + 1]))))
     if LIVE in given:
         given += "\n".join(["", *(p.said() for p in pipelines if p.commands[0].is_value)])
     return [*([(given.replace(LIVE, "$"), False)] if given else []), (command, True)]
@@ -215,6 +215,8 @@ _MOST_FOLDERS = 64
 _ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
                     r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
+_OTHER_PYTHON = re.compile(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
+_ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
@@ -223,6 +225,7 @@ _UNPLACEABLE = {"--git-dir", "--work-tree"}
 _CONFIG_OPTIONS = ("-c", "--config-env")
 _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
 _REDIRECT_KEYS = ("remote", "url.", "include")
+_NOT_FROM_PYTHON = "{} can't call erudition's {} from Python: only the personal account changes access"
 _ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
 _ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
@@ -485,13 +488,20 @@ def _covers_the_vault(part: str, folders: _Folders, vault: Path) -> bool:
     return part != "" and any(access.inside(p, vault) or access.inside(vault, p) for p in folders.place(part) or [])
 
 
+def _starts_python(args: list[str]) -> bool:
+    """Whether `args` start Python under another name than its own, or give `uv run` a script on standard input."""
+    before = args[: shellread.program_at(args) + 1]
+    return bool(_OTHER_PYTHON.fullmatch(_program("".join(before[-1:])))) or (
+        {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
+
+
 def _in_code(pipelines: list[Pipeline]) -> bool:
     """True when code given to an interpreter names an access file: in a
     heredoc, here-string or pipe into it, or beside its inline-code option."""
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
             at = next((n for n, word in enumerate(command.words)
-                       if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), None)
+                       if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), 0 if _starts_python(command.args) else None)
             if at is None:
                 continue
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
@@ -530,7 +540,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     if what := _access_change(_STRIP.sub(" ", text)):
         return _ONLY_PERSONAL.format(account, what)
     if _PYTHON.search(text) and (code := _ADMIN_CODE.search(text)):
-        return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
+        return _NOT_FROM_PYTHON.format(account, code.group(1))
     for call in composed_calls(command, cwd, reader) if composed else walk(command, cwd):
         if call.program == "git" and (
                 reason := _git_block(call.args, call.here, account, can_write, call.redirected)):
@@ -552,6 +562,8 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                 if call.args[i + 1 : i + 2] == ["ui"] and (left or call.left or _leaves_the_account(call.args[:i])):
                     return (f"{account} can't start the page as another account: run `erudition ui --link` with "
                             f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
+            if _starts_python(call.args) and (code := _ADMIN_CODE.search(command)):
+                return _NOT_FROM_PYTHON.format(account, code.group(1))
             if refused := _reaches(call, vault):
                 return f"{account} {refused}"
         if what := unread(whole):
@@ -642,7 +654,7 @@ def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path
 def _in_its_code(call: Call, at: int, starts: list[str], vault: Path | None) -> str | None:
     """What the code given to an interpreter that is no shell names."""
     programs = map(_program, call.args[: at + 1])
-    if not any(_INTERPRETER.fullmatch(name) and not shellread.TAKES_CODE.fullmatch(name) for name in programs):
+    if not _starts_python(call.args) and not any(_INTERPRETER.fullmatch(name) and not shellread.TAKES_CODE.fullmatch(name) for name in programs):
         return None
     return next((what for part in _FRAGMENT.split(call.raw) if _OF_THE_PAGE.search(part)
                  and (what := _reached(part, [start for start in starts if LIVE not in start], vault))), None)
