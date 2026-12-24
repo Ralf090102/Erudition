@@ -19,6 +19,7 @@
 | nothing changes for 20 s | no vault file read, no document sent, in the fourth try: agents wrote during the first three |
 | the largest of 7 project pages | 40.8 KB (limit 45) |
 | Inputs of the project with most sessions (200), asked again | 141 ms (limit 200) |
+| a new thread is in the open tab | three threads, from their session file being made to the card being drawn: 0.5, 0.6 and 1.0 s, with five agents and two test runs beside it. **Three of three within 2 s** |
 
 ## What a person would find unclear
 
