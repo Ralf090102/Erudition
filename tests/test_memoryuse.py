@@ -389,6 +389,19 @@ def test_a_memory_a_session_opened_in_the_last_60_days_isnt_listed(world, tidyin
     assert unopened(world, tidying) == ({"style", "other"} if is_listed else left)
 
 
+def test_a_file_is_known_by_every_name_a_tool_takes(many, tidying):
+    """A path from the home folder, Windows' slashes, and its short name of
+    eight signs, which can be any file's there."""
+    place, code = folder(many).as_posix(), many / "code/Garden"
+    for tool, given, opened in (
+            ("Read", {"file_path": "~/.claude/projects/-code-garden/memory/style.md"}, {"style"}),
+            ("Read", {"file_path": "~\\.claude\\projects\\-code-garden\\memory\\style.md"}, {"style"}),
+            ("Edit", {"file_path": "~/.claude/projects/-code-garden/memory/style.md", "old_string": "a", "new_string": "b"}, {"style"}),
+            ("Read", {"file_path": "~/.claude/projects/-code-other/memory/style.md"}, set()), ("Read", {"file_path": f"{place}/STYLE~1.MD"}, GARDENS),
+            ("mcp__my-notes__read_note", {"path": "Memory\\writing.md"}, VAULTS), ("mcp__my-notes__read_note", {"path": "Memory/WRITIN~1.MD"}, VAULTS)):
+        assert opened_by(many, tidying, code, tool, given) == opened, given
+
+
 def test_an_edit_that_failed_opened_nothing(world, tidying):
     one, _ = aged(world, "one", "two")
     Session(world).edits(one, error=True).ends(days=1)
@@ -648,6 +661,18 @@ def test_a_folder_a_link_leads_to_is_the_one_a_command_named(many, tidying):
     assert told_wrongly(many, tidying, many / "code", {
         f"cat {linked}/Memory/*.md": VAULTS, f"cat {linked}/Mem*/*.md": VAULTS,
         f"cat {claude}/projects/-code-garden/memory/*": GARDENS, f"cat {claude}/projects/*/memory/*": PROJECTS}) == {}
+
+
+def test_a_link_of_another_name_to_a_memory_folder_is_the_folder(many, tidying):
+    link = many / "home/written down"
+    for path in (link, many / "home/notes"):
+        ui_world.link(path, folder(many))
+    assert told_wrongly(many, tidying, many / "code", {
+        f"cat '{link.as_posix()}'/*.md": GARDENS, f"rg words '{link.as_posix()}'": GARDENS, f"cat '{link.as_posix()}/style.md'": {"style"},
+        f"cd '{link.as_posix()}' && cat style.md": {"style"}, f"L='{link.as_posix()}'; grep -r words \"$L\"": GARDENS, f"ls '{link.as_posix()}'": set(),
+        "cat ~/notes/*.md $HOME/notes/*": GARDENS, f"python -c \"print(open('{link.as_posix()}/style.md').read())\"": {"style"}}) == {}
+    assert told_wrongly(many, tidying, link, {"cat *.md": GARDENS, "cat style.md": {"style"}, "ls": set()}) == {}
+    assert told_wrongly(many, tidying, many / "code", {f"gc '{link}/*.md'": GARDENS, f"gci '{link}'": set()}, "PowerShell") == {}
 
 
 def test_a_long_or_wild_command_takes_no_time(many, tidying):

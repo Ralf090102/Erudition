@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import json
 import math
+import os
 import re
 import sys
 import threading
@@ -177,6 +178,7 @@ _NOT_ITS_OWN = re.compile(rf"^(?:-\w(?=..)|\^)|[{LIVE}$]$")
 _QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`")
 _VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
 _SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
+_PLACE = re.compile(rf"""(?:(?<=['"])|(?<![^\s=(:,]))(?:[~{_AT_HOME}]|[A-Za-z]:)?[\\/](?![\\/])(?:(?<=['"][\\/])[^'"\n*?$]+|[^\s'"*?$;|&()<>]+)""")
 _FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\{\w+%", re.IGNORECASE)
 """What gives the folder of a file, so that a file's name stands for all."""
 
@@ -190,7 +192,7 @@ _KEEPS_A_PATH = re.compile(r"(?:\b(?:os|path|pathlib|fs)\.)*\.?\b(?:Path|PurePat
 _ONE_NAME = re.compile(r"""[\w.]*?(\w+)(?:\[['"]?([A-Za-z_]\w*)['"]?\]|\[\w*\])?""")
 _SETS_IN_TEXT = re.compile(r"\s*(?:(?:export|const|let|var|my|local)\s+)?\$?([A-Za-z_]\w*)\s*(\+?)=(?!=)\s*(.{0,400}?)\s*")
 _EACH_IN_TEXT = re.compile(r"""\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\s+((?:[^:'"\n]|'[^'\n]*'|"[^"\n]*"){0,400})""")
-_MANY, _LONG, _MOST_FOLDERS, _MOST_STEPS = 100, 400, 20, 100_000
+_MANY, _LONG, _MOST_FOLDERS, _MOST_PATHS = 100, 400, 20, 10_000
 
 _KNOWN = {"home": ["~"], "HOME": ["~"], **{name: ["/tmp"] for name in ("TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile")}}
 """What a variable, or a name in a script, gives beside what the command sets."""
@@ -212,14 +214,17 @@ def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
     a step of a path, whatever stands before it, unless each part of it only
     lists or the path is known to lie elsewhere. A file counts alone when it
     is spelled out; any other way to read there counts for the whole folder."""
-    walk = _Walk(names, ran.cwd)
+    walk = _Walk(names, _links_followed(f"'{ran.cwd}'", ran.cwd, names)[1:-1])
     if ran.tool == "Grep":
         path, glob = (one if isinstance(one := ran.given.get(key), str) else "" for key in ("path", "glob"))
         return walk.named([path or _HERE, *([f"{path or _HERE}/{glob}"] if glob else [])])
     command = ran.given.get("command")
-    if not isinstance(command, str) or not walk.may_name(f"{ran.cwd}\n{command}"):
+    if not isinstance(command, str):
         return set()
     text = _PWD.sub(_HERE, _HOME.sub(_AT_HOME, re.sub(f"[{_AT_HOME}{_BELOW}\0]", "?", command)))
+    text = _links_followed(text, ran.cwd, names)
+    if not walk.may_name(f"{walk.folders[0]}\n{text}"):
+        return set()
     walk.may_stand_elsewhere = "||" in text or re.search(r"(?<![$<>\w])\(|\bif\b", text) is not None
     walk.in_powershell = ran.tool == "PowerShell"
     pipelines = None if len(text) > shellfiles.LONGEST_COMMAND else _in_powershell(text) if walk.in_powershell else shellread.read(text)
@@ -233,6 +238,23 @@ def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
     except _TooMuchError:
         return {(f"{LIVE}/{name}", "") for name in names}
     return {(folder, "") for folder, _ in walk.opened()} if _FROM_A_FILE.search(text) else walk.opened()
+
+
+def _links_followed(text: str, cwd: str, names: Collection[str]) -> str:
+    """`text` with the folder itself for a link of another name to it."""
+    for path in dict.fromkeys(_PLACE.findall(text)):
+        for link in (path.rstrip("\\/"), re.sub(r"[\\/]+[^\\/]*$", "", path)):
+            leads_to = _leads_to(link, cwd)
+            if folded(leads_to.rpartition("/")[2]) in names:
+                text = re.sub(rf"{re.escape(link)}(?!\w)", lambda _, to=leads_to: to, text)  # type: ignore[misc]
+    return text
+
+
+@functools.lru_cache(maxsize=4096)
+def _leads_to(path: str, cwd: str) -> str:
+    """Where a link leads, `?` for the signs a shell would read; "" for no link."""
+    path = _whole(path, cwd)
+    return re.sub(r"[^\w/:.-]", "?", os.path.realpath(path).replace("\\", "/")) if _is_link(Path(path)) else ""
 
 
 class _TooMuchError(Exception):
@@ -251,7 +273,7 @@ class _Walk:
         self.read, self.listed, self.left = set[Named](), set[Named](), set[Named]()
         self.values = {name: list(values) for name, values in _KNOWN.items()}
         self.may_stand_elsewhere = self.in_powershell = self.runs = False
-        self.steps = 0
+        self.paths = 0
 
     def opened(self) -> set[Named]:
         return (self.read | (self.listed if _TAKEN in self.read else set()) | (self.left if self.runs else set())) - {_TAKEN}
@@ -429,12 +451,14 @@ class _Walk:
         return re.search(r"\w", step) is not None and self._is_named(step)
 
     def _is_named(self, step: str) -> bool:
-        return any(_matcher(step).fullmatch(name) for name in self.names) if _WILD.search(step) else folded(step) in self.names
+        if not _WILD.search(step):
+            return folded(step) in self.names
+        return any(_matcher(step).fullmatch(name) for name in self.names if _WILD.match(step) or folded(step[0]) == name[0])
 
     def _spots(self, path: str) -> set[Named]:
         found, steps, is_known = set[Named](), path.split("/"), True
-        self.steps += len(steps)
-        if self.steps > _MOST_STEPS:
+        self.paths += 1 + len(steps) // 20
+        if self.paths > _MOST_PATHS:
             raise _TooMuchError
         for at, step in enumerate(steps):
             is_known = is_known and LIVE not in step
@@ -483,6 +507,7 @@ def _paths_joined(text: str) -> str:
     return _TWO_STRINGS.sub(lambda one: one[2].strip("+"), _JOINED_TO.sub(value, text))
 
 
+@functools.lru_cache(maxsize=4096)
 def _canonical(path: str) -> str:
     """`path` with `LIVE` and `*` for all that a shell or a program fills in."""
     path = _SOME.sub("*", re.sub(r"\*\*+", _BELOW, _UNTOLD.sub(LIVE, path)))
@@ -600,7 +625,9 @@ class _Lying:
                                    *([folded((given / "projects" / place.folder.parent.name / place.folder.name).as_posix())] if given else [])}
 
     def opened(self, files: Iterable[File], folders: Iterable[Named]) -> set[str]:
-        found = {id for name, path in files if name in self.named for id in [self.named[name].get(self._folder(path))] if id}
+        # platform: a name with `~` can be Windows' short one of any file there.
+        lying = ((path, self.named.values() if "~" in name else [self.named[name]]) for name, path in files if "~" in name or name in self.named)
+        found = {id for path, held in lying for folder in [self._folder(path)] for one in held if (id := one.get(folder))}
         for folder, name in folders:
             places = self._places(folder)
             found |= {id for lying in ([self.named.get(folded(name), {})] if name else self.named.values()) for place, id in lying.items() if place in places}
@@ -609,6 +636,7 @@ class _Lying:
     def _folder(self, path: str) -> str:
         """The folder of a file a session named: from Erudition's own tools
         the path is one in the vault."""
+        path = re.sub(r"^(?:.*[\\/])?~(?=[\\/])", Path.home().as_posix(), path.replace("\\", "/") if "~" in path else path)
         rel = None if sessions._pure(path).is_absolute() else access.normalise(path)
         return folded(self.sources.place((self.vault / rel if rel else Path(path)).parent))
 
@@ -755,11 +783,12 @@ class _Sessions:
         """Whatever a reader raises, even what ends a thread: with the thread
         gone nobody would get an answer any more."""
         before = self.kept.get(transcript.path) or _Kept(None, turn)
+        _leads_to.cache_clear()
         try:
             record = self._record(transcript)
             paths = (*record.reads, *record.shown, *(event["path"] for event in record.events if event["kind"] == "changed"))
             return _Kept(transcript.stamp, turn, frozenset(
-                (folded(name), path) for path in paths for name in [sessions._pure(path).name] if name.lower().endswith(".md")),
+                (folded(name), path) for path in paths for name in [_SLASH.split(path)[-1]] if name.lower().endswith(".md")),
                 frozenset(itertools.chain.from_iterable(named_by(ran, self.names) for ran in record.ran)))
         except BaseException as exc:  # noqa: BLE001
             failed = before.failed + 1 if before.stamp is None else 1
