@@ -432,6 +432,7 @@ def test_folders_beside_one_another_are_asked_for_once_where_they_lie(world, mon
         folder = world / f"code/Shop-Site/src/{n}"
         folder.mkdir(parents=True)
         os.utime(folder, (time.time() - 60,) * 2)
+    ui_world.let_the_clock_tick()
     monkeypatch.setattr(os.path, "realpath", lambda path, **more: (asked.append(path), real(path, **more))[1])
 
     def at_the_second_look(folders: int) -> int:

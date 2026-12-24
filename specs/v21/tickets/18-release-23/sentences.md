@@ -19,3 +19,23 @@ What each builder of this release proposes. The release's ticket puts them in, i
 **CLAUDE.md:**
 
 > - `sessions.story` tells every event; what costs more per event (`with_unnamed`) is added only for those a page shows, with a `sessions.Files` that knows where each path leads; `threadpage._Asked` keeps what was found of outside files between two looks.
+
+## 14 subagents
+
+**README, How it got here:**
+
+> What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it read. One still at work stands in the turn that started it.
+
+**README, Inputs:**
+
+> Sessions in which only a subagent read a target are counted apart. "Never read" means neither did.
+
+Drop "a subagent or" from "what a subagent or a failed shell command read isn't counted".
+
+**DESIGN, How it got here:**
+
+> - A subagent's own window is one muted line under its row, with a twisty when it read files. Its numbers are never cut.
+
+**CLAUDE.md:**
+
+> - `subagents.py` reads a session's subagents, only when asked; no once-a-second question may.

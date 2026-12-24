@@ -478,7 +478,7 @@ FOLDER_READ = {
     "git -C <V> diff -- Memory/": VAULTS, "git -C <V> log -p -3 -- Memory": VAULTS, "git -C <V> show HEAD -- Memory": VAULTS, "git -C <V> grep -n words Memory/": VAULTS,
     "git -C <V> diff HEAD~3 -- 'Memory/*.md'": VAULTS, 'V=<V>; git -C "$V" diff -- Memory': VAULTS, "git --git-dir=<V>/.git --work-tree=<V> diff -- Memory": VAULTS,
     "git -C ../../my-vault diff -- Memory": VAULTS, 'git -C "$SOMEWHERE" diff -- Memory': PROJECTS | VAULTS, "git -C <V> add Memory && git -C <V> diff --cached -- Memory": VAULTS,
-    "tar czf m.tgz -C <P> memory": GARDENS, "tar -cf - -C<P> memory | gzip > m.tgz": GARDENS, "tar -C <P> -cf - memory | tar xf - -C /tmp": GARDENS,
+    "tar czf m.tgz -C <P> memory": GARDENS, "tar -cf - -C<P> memory | gzip > m.tgz": GARDENS, "tar -C <P> -cf - memory | tar xf - -C /opt": GARDENS,
     "env -C <P> cat memory/*.md": GARDENS, "env -C <F> cat *.md": GARDENS, "uv run --directory <P> python tool.py memory": GARDENS,
     "npm --prefix <P> exec prettier memory": GARDENS, "rg --glob 'memory/*.md' words <P>": GARDENS, "bash -c 'git -C <V> diff -- Memory'": VAULTS,
     "bash -c 'cd <V> && cat Memory/*.md'": VAULTS, 'V=<V>; sh -c "cd $V && cat Memory/*.md"': VAULTS, 'sh -c "cd $SOMEWHERE && cat memory/*.md"': PROJECTS | VAULTS,
@@ -1448,13 +1448,29 @@ def no_wait(monkeypatch):
     monkeypatch.setattr(dailynote, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
 
 
-def busy(work: Callable[[], object]) -> bool:
+def says_busy(told: Exception) -> bool:
     """Whether it says that another program was in the way, as the page's
     server tells it from any other failure, and names no path."""
+    why = told.why if isinstance(told, changes.NotBuilt) else told
+    return isinstance(why, TimeoutError) and "memory-keep" not in str(why)
+
+
+def busy(work: Callable[[], object]) -> bool:
     with pytest.raises((TimeoutError, changes.NotBuilt)) as told:
         work()
-    why = told.value.why if isinstance(told.value, changes.NotBuilt) else told.value
-    return isinstance(why, TimeoutError) and "memory-keep" not in str(why)
+    return says_busy(told.value)
+
+
+def pressed_until_it_is_done(work: Callable[[], object]) -> None:
+    """As a person does who is told that it is busy."""
+    until = time.monotonic() + 60
+    while True:
+        try:
+            work()
+            return
+        except (TimeoutError, changes.NotBuilt) as told:
+            if not says_busy(told) or time.monotonic() > until:
+                raise
 
 
 def test_a_kept_file_that_cant_be_read_is_waited_for_and_never_called_not_kept(world, tidying, untidy, monkeypatch, no_wait):
@@ -1531,11 +1547,11 @@ def test_two_tabs_and_two_servers_at_once_leave_whole_files(world, tidying, unti
         try:
             for step in range(12):
                 if (step + turn) % 4 == 3:
-                    server.bring_back(None)
+                    pressed_until_it_is_done(lambda: server.bring_back(None))
                 else:
-                    server.keep(None, named[(step + turn) % 2], (step + turn) % 3 > 0)
+                    pressed_until_it_is_done(partial(server.keep, None, named[(step + turn) % 2], (step + turn) % 3 > 0))
             for id in named:
-                server.keep(None, id, True)
+                pressed_until_it_is_done(partial(server.keep, None, id, True))
         except Exception as exc:  # noqa: BLE001
             failed.append(exc)
 

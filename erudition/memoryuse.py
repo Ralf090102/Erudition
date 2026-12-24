@@ -207,7 +207,9 @@ _EACH_IN_TEXT = re.compile(r"""\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?
 _MANY, _LONG, _MOST_FOLDERS, _MOST_PATHS = 100, 400, 20, 10_000
 
 _TEMPORARY = "TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile"
-"""Variables, and names in a script, that hold the folder for passing files."""
+"""Variables, and names in a script, that hold a folder for passing files."""
+_ITS_OWN = "/tmp/a-folder-of-its-own"
+"""What they hold: a place that no memories lie below, wherever they lie."""
 _MOVES, _ENDS = frozenset(("cd", "pushd", "popd")), frozenset(("done", "fi", "esac", "}"))
 _LISTS = frozenset("ls dir find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep tee".split())
 _GIT_LISTS = frozenset("add branch checkout commit fetch init ls-files mv pull push restore rm stash status switch tag".split())
@@ -287,7 +289,7 @@ class _Walk:
         self.names, self.folders = names, [cwd or LIVE]
         self.called = "|".join(map(re.escape, names))
         self.read, self.listed, self.left = set[Named](), set[Named](), set[Named]()
-        self.values = {name: ["/tmp"] for name in _TEMPORARY}
+        self.values = {name: [_ITS_OWN] for name in _TEMPORARY}
         self.may_stand_elsewhere = self.in_powershell = self.runs = False
         self.paths = 0
 

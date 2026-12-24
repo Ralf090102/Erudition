@@ -493,12 +493,14 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     said = {"unnamed": 1}
     answers(page, "/api/thread", lambda document: [event.update(said) for event in document["story"]["events"] if "unnamed" in event])
     answers(page, "/api/unnamed", lambda answer: answer.update(items=answer["items"][:1], more=7))
+    poll(page)
     page.get_by_text("1 note or file isn't named in the summary", exact=True).wait_for(timeout=8_000)
     line.click()
     page.get_by_text("7 more not listed").wait_for()
     assert ends.count() == 3 and len(set(ends.evaluate_all(right))) == 1, "a list of short names stands apart from the edge"
     page.locator("#story").screenshot(path=shots / "unnamed-more.png")
     said["unnamed"] = 0
+    poll(page)
     line.wait_for(state="detached", timeout=8_000)
     assert compactions.count() == 2
 

@@ -302,7 +302,7 @@ def settled(page: Tab) -> dict[str, str]:
     """The tags once no file is as young as a tick of its file system: until
     then each question looks into it again."""
     page.tags(*page.topics())
-    time.sleep(0.1)
+    ui_world.let_the_clock_tick()
     return page.tags(*page.topics())
 
 
@@ -1156,7 +1156,7 @@ def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
         page = tab(account)
         topics = [f"project:{rel}" for rel in ("01-Projects/Gone/Gone.md", unseen, "01-Projects/Bakery/Prices.md")]
         page.tags(*topics)
-        time.sleep(0.1)
+        ui_world.let_the_clock_tick()
         assert set(page.tags(*topics).values()) == {""}
         built = page.server.documents.built
         for _ in range(3):
