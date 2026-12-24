@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import uuid
 
+import update_world
 from ui_check import *  # noqa: F403
+from ui_checks import shell
+from update_world import NEXT, NOW
 
 from erudition import lint
 
@@ -1660,3 +1663,265 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
     again.get_by_role("button", name="Delete").first.click()
     again.get_by_role("button", name="Delete", exact=True).click()
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
+
+
+# --- installing a version that is ready (v21/10) -----------------------------
+
+
+INSTALLING = f"Installing {NEXT}. This page comes back by itself."
+BEFORE = update_world.OLD
+KEEP = f"Running sessions keep {NOW} until they end."
+
+
+class Installed:
+    """`s`, whose server is the Erudition of `update_world`'s made-up machine:
+    its `erudition upgrade` is the stand-in, which installs nothing. What the
+    real one does to the page's server, the check does: `comes_back`. Nothing
+    here reaches PyPI: the server's way to any https address leads nowhere."""
+
+    def __init__(self, s: Site, stage: Callable[[update_world.Machine], object]):
+        self.s, self.machine = s, update_world.Machine(s.vault.parent, s.vault)
+        s.page.close()
+        s.kill()
+        stage(self.machine)
+        own = s.vault.parent / "runs-from"
+        ui_world.write(own, "sitecustomize.py", "import os, sys\nsys.prefix = os.environ['UI_CHECK_PREFIX']\n")
+        s.env |= {"PYTHONPATH": f"{own}{os.pathsep}{s.env['PYTHONPATH']}", "UI_CHECK_PREFIX": str(self.machine.prefix),
+                  "https_proxy": "http://127.0.0.1:9"}
+        s.env.pop("HTTPS_PROXY", None)
+        self.comes_back(NOW)
+
+    def comes_back(self, version: str) -> None:
+        """The upgrade stopped the server, and `version` starts its own."""
+        self.s.kill()
+        self.s.env["UI_CHECK_VERSION"] = version
+        self.s.start(version)
+        shell.without_a_server(self.s)
+
+    def tab(self, at: str = "#/health", account: str = "") -> Page:
+        page = self.s.open(self.s.new_link(account))
+        go(page, at)
+        return page
+
+    def in_use(self, version: str) -> None:
+        until(lambda: self.machine.versions.current() == version)
+
+
+def ready(machine: update_world.Machine) -> None:
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin", "install", "page"))
+
+
+def says_update(page: Page, line: str) -> None:
+    """What the view says of this machine's version, without its buttons."""
+    page.locator("#app .update .line").filter(has_text=re.compile(rf"^{re.escape(line)}$")).wait_for()
+
+
+def toasts_of(page: Page) -> list[str]:
+    """Every message at the foot from now on, over reloads too."""
+    told: list[str] = []
+    page.expose_function("told", told.append)
+    watch = """() => {
+      const foot = document.getElementById("toasts");
+      if (foot) new MutationObserver(all => all.forEach(one => one.addedNodes.forEach(el => window.told(el.textContent)))).observe(foot, {childList: true});
+    }"""
+    page.add_init_script(f"addEventListener('DOMContentLoaded', {watch})")
+    page.evaluate(watch)
+    return told
+
+
+def check_a_click_installs_the_version_that_is_ready(site: Callable[..., Site], shots: Path) -> None:
+    """v21/10: the page asks once in place, says that it installs, is gone with
+    its server, and comes back in the new version, which it tells once."""
+    here = Installed(site(shop, page_world), ready)
+    machine, page, other = here.machine, here.tab(), here.tab("#/waiting")
+    told, told_too = toasts_of(page), toasts_of(other)
+    says_update(page, f"Erudition {NEXT} is ready to install.")
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.locator("#app").get_by_text(f"Install {NEXT}? {KEEP}").wait_for()
+    page.wait_for_timeout(300)
+    assert machine.ran() == [], "it began before the question was answered"
+    page.screenshot(path=shots / "update-asked.png", full_page=True)
+    page.get_by_role("button", name="Not now").click()
+    page.get_by_role("button", name="Install", exact=True).wait_for()
+    assert page.locator("#app").get_by_text(KEEP).count() == 0 and machine.ran() == []
+
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).dblclick()
+    says_update(page, INSTALLING)
+    assert page.locator("#app .update button").count() == 0
+    page.screenshot(path=shots / "update-installing.png", full_page=True)
+    other.locator("#app").get_by_text("is ready to install").wait_for(state="detached")
+    page.reload()
+    says_update(page, INSTALLING)
+
+    machine.go("begin", "install")
+    here.in_use(NEXT)
+    reloads = shell.loads(page)
+    here.comes_back(NEXT)
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    says_update(page, INSTALLING)
+    assert told == [], told
+    machine.go("page")
+    says_update(page, f"{NEXT}, up to date.")
+    done = f"Erudition {NEXT} is in use now."
+    soon(page, lambda: told == [done])
+    soon(other, lambda: told_too == [done])
+    page.screenshot(path=shots / "update-done.png", full_page=True)
+    page.reload()
+    says_update(page, f"{NEXT}, up to date.")
+    page.wait_for_timeout(1_500)
+    assert (told, told_too) == ([done], [done]), "the outcome is told twice"
+    assert [run["args"][-2:] for run in machine.ran()] == [["--to", NEXT]]
+    shell.without_a_server(here.s)
+
+
+def check_a_failed_install_says_why_and_can_be_tried_again(site: Callable[..., Site], shots: Path) -> None:
+    """The server comes back in the version it was. Then a run that refuses."""
+    def stage(machine: update_world.Machine) -> None:
+        machine.pins(NEXT)
+        machine.upgrades(check="server", waits=("install",))
+
+    here = Installed(site(shop, page_world), stage)
+    machine, page = here.machine, here.tab()
+    told = toasts_of(page)
+
+    def press(button: str) -> None:
+        page.get_by_role("button", name=button, exact=True).click()
+        page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+
+    press("Install")
+    says_update(page, INSTALLING)
+    here.comes_back(NOW)
+    machine.go("install")
+    failed = page.locator("#app .update .line").filter(has_text=re.compile(rf"^{NEXT} wasn't installed: .+\. {NOW} is still in use\.$"))
+    failed.wait_for()
+    page.screenshot(path=shots / "update-failed.png", full_page=True)
+    machine.upgrades(refuses="uv isn't on this machine.")
+    press("Try again")
+    says_update(page, f"{NEXT} wasn't installed: uv isn't on this machine. {NOW} is still in use.")
+    machine.upgrades()
+    press("Try again")
+    says_update(page, f"{NEXT}, up to date.")
+    assert told == [], "a page of the version before says that the new one is in use"
+    here.comes_back(NEXT)
+    soon(page, lambda: told == [f"Erudition {NEXT} is in use now."])
+    shell.without_a_server(here.s)
+
+
+def check_an_answer_that_refuses_the_install_is_said_in_place(site: Callable[..., Site]) -> None:
+    here = Installed(site(shop, page_world), ready)
+    page = here.tab()
+    page.route("**/api/upgrade", lambda route: route.fulfill(
+        status=400, content_type="application/json", body=json.dumps({"error": f"{NEXT} is in use already."})))
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+    page.locator("#app .update").get_by_text(f"{NEXT} is in use already.").wait_for()
+    soon(page, lambda: focused(page) == f"install {NEXT} health")
+    assert page.locator("#app").get_by_text(KEEP).count() == 0
+    shell.expected_trouble(here.s, "400")
+
+
+def check_a_version_is_installed_with_tab_and_enter(site: Callable[..., Site]) -> None:
+    """From Home's list. Escape and "Not now" lead back to the button."""
+    here = Installed(site(shop, page_world), ready)
+    page = here.tab("#/")
+    install = page.locator("#needs").get_by_role("button", name="Install", exact=True)
+    install.wait_for()
+    for _ in range(80):
+        page.keyboard.press("Tab")
+        if focused(page) == f"install {NEXT} waiting":
+            break
+    assert focused(page) == f"install {NEXT} waiting"
+    page.keyboard.press("Enter")
+    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
+    page.keyboard.press("Escape")
+    soon(page, lambda: focused(page) == f"install {NEXT} waiting")
+    page.keyboard.press("Enter")
+    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
+    page.keyboard.press("Tab")
+    assert focused(page) == f"install no {NEXT} waiting"
+    page.keyboard.press("Enter")
+    soon(page, lambda: focused(page) == f"install {NEXT} waiting")
+    page.keyboard.press("Enter")
+    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
+    page.keyboard.press("Enter")
+    page.locator("#toasts").get_by_text(INSTALLING).wait_for()
+    page.locator("#needs").get_by_text("is ready to install").wait_for(state="detached")
+    assert page.evaluate("document.activeElement.matches('#app a, #app h1, #app summary')"), focused(page)
+    until(here.machine.ran)
+    go(page, "#/health")
+    says_update(page, INSTALLING)
+
+
+def check_only_the_personal_account_is_offered_to_go_back(site: Callable[..., Site], shots: Path) -> None:
+    def stage(machine: update_world.Machine) -> None:
+        machine.pins(NOW)
+        machine.says()
+        machine.upgrades()
+
+    here = Installed(site(shop, page_world), stage)
+    theirs = here.tab(account="acme")
+    says_update(theirs, f"{NOW}, up to date.")
+    assert theirs.locator("#app .update button").count() == 0
+    theirs.screenshot(path=shots / "update-work-account.png", full_page=True)
+    page = here.tab()
+    told = toasts_of(page)
+    page.get_by_role("button", name=f"Go back to {BEFORE}", exact=True).click()
+    page.locator("#app").get_by_text(f"Go back to {BEFORE}? {KEEP}").wait_for()
+    page.get_by_role("group").get_by_role("button", name=f"Go back to {BEFORE}", exact=True).click()
+    here.in_use(BEFORE)
+    here.comes_back(BEFORE)
+    soon(page, lambda: told == [f"Erudition {BEFORE} is in use now."])
+    assert [run["args"][-1] for run in here.machine.ran()] == ["--back"]
+    shell.without_a_server(here.s)
+
+
+def check_every_state_of_this_machines_version_reads_well(site: Callable[..., Site], shots: Path) -> None:
+    """Day and night, 400 to 1280 px, in Health and in what waits: nothing
+    scrolls sideways, axe finds nothing serious, and nothing of it is red."""
+    at_hours = (ui_world.NOW - dt.timedelta(hours=50)).isoformat()
+
+    def failed(machine: update_world.Machine) -> None:
+        machine.pins(NEXT)
+        machine.looked(None, looked_at=None, tried_at=ui_world.NOW.isoformat(), failed=True)
+        machine.says(result="failed", was=NOW, to=NEXT, check="server")
+
+    def level(machine: update_world.Machine) -> None:
+        machine.pins(NOW)
+        machine.says()
+        machine.looked(NOW, looked_at=at_hours, tried_at=ui_world.NOW.isoformat(), failed=True)
+
+    never = "Couldn't look for new versions yet."
+    for stage in (failed, level):
+        for scheme in ("dark", "light"):
+            here = Installed(site(shop, page_world, color_scheme=scheme), stage)
+            page = here.tab()
+            if stage is level:
+                page.get_by_text("Last looked for new versions 2 days ago.").wait_for()
+            mine = page.locator("#health .machine-table tr").first
+            assert "older than this one" not in squeeze(mine.inner_text()), "it says the last report's version beside the one in use"
+            for view in ("health", *(["waiting", ""] if stage is failed else [])):
+                go(page, f"#/{view}")
+                page.locator("#app .update .line").first.wait_for()
+                assert page.locator("#app").get_by_text(never).locator("visible=true").count() == (stage is failed and view == "health"), view
+                for asked in (False, True):
+                    if asked:
+                        page.locator("#app .update button").first.click()
+                        page.locator("#app").get_by_text(KEEP).wait_for()
+                    name = f"update-{stage.__name__}-{view or 'home'}{'-asked' if asked else ''}-{scheme}"
+                    shots_at(page, shots, name)
+                    no_findings(page)
+                    assert [use for use in red_uses(page) if ".update" in use["at"]] == [], name
+                page.get_by_role("button", name="Not now").click()
+            here.s.close()
+
+
+def check_health_says_this_machines_version_where_it_has_no_report(site: Callable[..., Site]) -> None:
+    """A vault without a machine manifest has no Health, and one version."""
+    here = Installed(site(shop, page_world), ready)
+    page = here.s.open(here.s.new_link())
+    answers(page, "/api/home", lambda home: home.update(health={"state": "off", "message": "This vault has no machine manifest."}))
+    go(page, "#/health")
+    says_update(page, f"Erudition {NEXT} is ready to install.")
+    page.get_by_text("This vault has no machine manifest.").wait_for()

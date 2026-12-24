@@ -1,11 +1,14 @@
 /* Health: each machine's doctor report and the notes' lint, folded under
    one line. Home shows it below its columns; the `health` route shows it
-   open, under its summary. */
+   open, under its summary. This machine's row says which version it uses, and
+   its button installs another (`updatePart`). */
 
-import {S, address, drawSoon} from "./state.js";
-import {h, muted, table, fold, stateText, tag, failed, copyButton} from "./dom.js";
+import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
+import {h, btn, muted, table, fold, stateText, tag, failed, copyButton} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
+import {call, keep, kept} from "./server.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {notify} from "./toasts.js";
 
 /* `open` is the key the fold's state is kept under: Home's, by default,
    and the route's own, so a visit to one leaves the other as it was. */
@@ -43,12 +46,81 @@ function versionOf(machine, panel) {
   return isOlder(machine.erudition, panel.installed)
     ? [`${machine.erudition}${pin}`, h("span", {class: "older"}, ` · older than this one (${panel.installed})`)] : `${machine.erudition}${pin}`;
 }
+const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
+
+/* --- the version this machine uses, and the one its button installs --- */
+
+/* `asking` is the button whose question is open, and at which `place`: once
+   the button is for another version, nobody asked that. `told` is why the
+   last press came to nothing. */
+const U = {asking: null, sending: false, told: null};
+const isAsked = (place, button) => U.asking?.place === place && U.asking.ask === button.ask;
+const yesTo = button => button.ask.split("?")[0];
+
+/* `place` tells Health's row from the item among what waits: both can stand
+   on one page. */
+export function updatePart(update, place) {
+  if (!update?.line) return null;
+  const {line, button, looked} = update;
+  const key = `${button?.to} ${place}`;
+  return h("div", {class: "update"}, h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, line),
+    looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${ago(hoursSince(looked.at))}.` : "Couldn't look for new versions yet.") : null,
+    !button ? null : !isAsked(place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
+      : [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(); }},
+        btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
+    U.told?.place === place ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
+}
+function askFor(place) {
+  const button = homeDoc()?.update?.button;
+  if (!button || U.sending) return;
+  Object.assign(U, {asking: {...button, place}, told: null});
+  S.focus = `install yes ${button.to} ${place}`;
+  say(button.ask);
+  draw();
+}
+function letBe() {
+  if (!U.asking || U.sending) return;
+  S.focus = `install ${U.asking.to} ${U.asking.place}`;
+  U.asking = null;
+  draw();
+}
+/* The question stays open until the page has the answer's news, so that no
+   button for what is under way is shown in between. */
+async function install() {
+  if (!U.asking || U.sending) return;
+  U.sending = true;
+  const {to, place} = U.asking, said = await call("/api/upgrade", {to});
+  if (said.update?.state === "installing") keep("installing", said.update.to);
+  if (!said.error) await refresh();
+  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, text: `${said.error}.`} : null});
+  passFocus(said.error ? `install ${to} ${place}` : `update ${place}`, `${to} ${place}`);
+  if (said.update && place === "waiting") notify(said.update.line);
+  else say(said.error ? `${said.error}.` : said.update.line);
+  draw();
+}
+/* What came of it is told once in each tab that saw it begin, by the page of
+   the version that is in use then: the one before it is about to reload. */
+const VERSION_HERE = () => document.querySelector("meta[name=version]")?.content;
+function outcome() {
+  const update = homeDoc()?.update, awaited = kept("installing");
+  if (!update?.line) return;
+  if (update.state === "installing") return keep("installing", update.to);
+  if (!awaited || update.installed === awaited && VERSION_HERE() !== awaited) return;
+  keep("installing", null);
+  if (update.installed === awaited) notify(`Erudition ${awaited} is in use now.`);
+}
+addEventListener("home-changed", outcome);
+
+/* This machine's version is the one in use now, whatever its last report
+   said. */
 function machineRow(machine, panel) {
+  const update = machine.this_machine ? homeDoc()?.update : null, inUse = update?.state === "source" ? null : update?.installed;
   const accounts = Object.entries(machine.accounts).map(([name, account]) => h("p", {}, `${name}: `,
     account.failed.length ? h("span", {class: "bad"}, `failed: ${account.failed.join(", ")}`) : "nothing failed",
     account.warned.length ? `; warnings: ${account.warned.join(", ")}` : "", `; reported ${moment(account.checked_at)}`));
   const quiet = {silent: "Silent for over 7 days.", never: "Never reported.", unreadable: "Its report can't be read."}[machine.state];
-  return [[h("b", {}, machine.host), machine.this_machine ? h("p", {class: "muted"}, "this machine") : null], [quiet, accounts], versionOf(machine, panel)];
+  return [[h("b", {}, machine.host), machine.this_machine ? h("p", {class: "muted"}, "this machine") : null],
+    [quiet, accounts, updatePart(update, "health")], versionOf({...machine, erudition: inUse ?? machine.erudition}, panel)];
 }
 /* Text with its `code` drawn as code; a command among it can be copied (F11). */
 const COMMAND = /^(erudition|git|brew|uv|uvx|pip|pipx|claude|t3|npm|winget|apt|sudo)\b/;
@@ -73,14 +145,16 @@ function problemRow(problem, at) {
   return h("p", {class: "problem"}, h("b", {}, `${problem.name}${problem.status === "fail" ? " failed" : ", warning"}`),
     tag(problem.account), problem.detail ? [": ", withCode(problem.detail, key)] : null, problem.fix ? [" → ", fixOf(problem.fix, `fix ${key}`)] : null);
 }
-const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
+/* Where no row is this machine's: Health is off or can't be read, or the
+   vault doesn't name the machine. */
+const apart = panel => panel.state === "ok" && panel.machines.some(machine => machine.this_machine) ? null : updatePart(homeDoc()?.update, "health");
 
 const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(hoursSince(panel.lint.checked_at))}.`
   : "Notes haven't been checked on this machine.";
 export function healthPanel(panel, running, open = "health") {
-  if (panel.state !== "ok") return below("health", "Health", foldState(panel), stateText(panel, "health"), open);
+  if (panel.state !== "ok") return below("health", "Health", foldState(panel), [stateText(panel, "health"), apart(panel)], open);
   return below("health", "Health", healthLine(panel, running), [panel.message ? h("p", {class: "bad"}, panel.message) : null,
-    table(panel.machines.map(machine => machineRow(machine, panel))), panel.problems.map(problemRow), h("p", {class: "muted"}, lintLine(panel))], open);
+    table(panel.machines.map(machine => machineRow(machine, panel))), apart(panel), panel.problems.map(problemRow), h("p", {class: "muted"}, lintLine(panel))], open);
 }
 
 /* --- the route: the same report, open, under its summary --- */
@@ -99,11 +173,11 @@ function summary(panel, running) {
   return running ? `${line}, checking now` : line;
 }
 function report(panel, running) {
-  if (panel.state !== "ok") return h("section", {id: "health"}, stateText(panel, "health"));
+  if (panel.state !== "ok") return h("section", {id: "health"}, stateText(panel, "health"), apart(panel));
   return h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, summary(panel, running)),
     panel.message ? h("p", {class: "bad"}, panel.message) : null,
     panel.problems.length ? h("section", {}, h("h2", {class: "section-label"}, "To fix"), panel.problems.map(problemRow)) : null,
-    h("section", {}, h("h2", {class: "section-label"}, "Machines"), h("div", {class: "machine-table"}, table(panel.machines.map(machine => machineRow(machine, panel))))),
+    h("section", {}, h("h2", {class: "section-label"}, "Machines"), h("div", {class: "machine-table"}, table(panel.machines.map(machine => machineRow(machine, panel)))), apart(panel)),
     h("section", {}, h("h2", {class: "section-label"}, "Notes"), h("p", {}, lintLine(panel).replace(/^Notes: (.)/, (_, first) => first.toUpperCase()))));
 }
 export function view(el) {
