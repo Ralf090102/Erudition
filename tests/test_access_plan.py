@@ -1292,6 +1292,64 @@ def test_an_approval_killed_at_any_write_opens_nothing_and_a_hook_brings_the_rul
     assert _gardeners(world) == (let_in, let_in)
 
 
+def _acme_moves(world: World, folder: str) -> None:
+    """acme's config folder, as the manifest says it."""
+    text = world.manifest.read_text(encoding="utf-8")
+    was = next(line for line in text.splitlines() if line.startswith('config_dir = "~/.claude-acme'))
+    (world.home / folder).mkdir(parents=True, exist_ok=True)
+    world.swap(was, f'config_dir = "~/{folder}"')
+
+
+def _approval_ends(world: World, monkeypatch, end: BaseException, *, after: bool = False) -> None:
+    """It gets as far as the lock, and that isn't written; or `after` it was."""
+    write_lock = access.write_lock
+
+    def ends(*args):
+        if after:
+            write_lock(*args)
+        raise end
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "write_lock", ends)
+        with pytest.raises(type(end)):
+            _both(access_plan.plan_approve(world.vault))
+
+
+OLD, NEW = ".claude-acme/.claude", ".claude-acme-new/.claude"
+MOVES = {
+    "the lock can't be written": (OSError(28, "No space left on device"), [NEW]),
+    "killed before the lock": (_Cut(), [NEW]),
+    "the folder is changed back after it": (_Cut(), [OLD]),
+    "approved there and back": (None, [NEW, OLD]),
+}
+
+
+@pytest.mark.parametrize("hook", [True, False], ids=["a session starts", "no session"])
+@pytest.mark.parametrize("move", MOVES)
+def test_a_grant_opens_the_repo_after_an_accounts_config_folder_changed(world, monkeypatch, move, hook):
+    """Whatever became of the change's first approval: the rules are still
+    known as Erudition's, in the folder the lock says."""
+    ended, then = MOVES[move]
+    if ended:
+        _acme_moves(world, NEW)
+        _approval_ends(world, monkeypatch, ended)
+    for folder in then:
+        if hook:
+            denyrules.refresh(world.vault)
+        _acme_moves(world, folder)
+        assert _both(access_plan.plan_approve(world.vault)).failed == ()
+    settings, garden = world.home / folder / "settings.json", set(denyrules.path_rules(world.home / "Code/Garden"))
+
+    def closed() -> bool:
+        return garden <= set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
+
+    assert closed()
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    assert outcome.failed == () and not closed()
+    _both(access_plan.plan_revoke(world.vault, "acme", "shared/garden"))
+    assert closed() and denyrules.refresh(world.vault) == []
+
+
 @pytest.mark.parametrize("held", ["settings", "lock", "manifest"])
 def test_what_is_taken_away_is_closed_though_a_file_is_held_once_the_lock_is_written(world, monkeypatch, held):
     """An hour long: whatever comes after the lock doesn't get to it."""

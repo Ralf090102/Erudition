@@ -626,13 +626,22 @@ def _strings(record: dict, key: str) -> set[str]:
     return {r for r in record.get(key, []) if isinstance(r, str)}
 
 
-def _owned(record: dict, settings: Path, deny: list[str]) -> set[str]:
-    """The rules of `deny` that are Erudition's. A record with `adding` is
+def _by_settings(record: dict) -> dict[str, dict]:
+    """What the record knows of each settings file the account ever had. When
+    its config folder changes, and maybe back, the rules in the one before
+    are Erudition's still."""
+    before = record.get("elsewhere")
+    known = {path: of for path, of in before.items() if isinstance(of, dict)} if isinstance(before, dict) else {}
+    if isinstance(settings := record.get("settings"), str):
+        known[settings] = {key: record[key] for key in ("owned", "adding") if key in record}
+    return known
+
+
+def _owned(record: dict, deny: list[str]) -> set[str]:
+    """The rules of `deny` that are Erudition's. A `record` with `adding` is
     from a run that was cut off: it was about to write those rules, all in one
     rename. With all of them in `deny` it did. Else it never got there, and
     what is there of them is the person's own."""
-    if record.get("settings") != str(settings):
-        return set()
     owned, adding = _strings(record, "owned"), _strings(record, "adding")
     return owned if adding <= set(deny) else owned - adding
 
@@ -673,7 +682,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         perms = current.get("permissions")
         perms = dict(perms) if isinstance(perms, dict) else {}
         deny = [r for r in perms["deny"] if isinstance(r, str)] if isinstance(perms.get("deny"), list) else []
-        owned, same_target = _owned(record, settings, deny), record.get("settings") == str(settings)
+        elsewhere, same_target = _by_settings(record), record.get("settings") == str(settings)
+        here = elsewhere.pop(str(settings), {})
+        owned = _owned(here, deny)
         if (stamp and same_target and record.get("fingerprint") == stamp and "wanted" in record
                 and _strings(record, "wanted") <= set(deny)):
             return []
@@ -690,9 +701,11 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         add = [r for r in want if r not in deny]
         changes = [Change(account_id, settings, r, False) for r in drop]
         changes += [Change(account_id, settings, r, True) for r in add]
-        after = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned - stale) | set(add)),
+        after: dict[str, object] = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned - stale) | set(add)),
                  "wanted": want, "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}
-        cut_off = "adding" in record
+        if elsewhere:
+            after["elsewhere"] = elsewhere
+        cut_off = "adding" in here
         if add or cut_off:
             _write_record(vault, record_file, {**after, "fingerprint": None, "owned": sorted(owned | set(add)), "adding": add})
         if changes:
