@@ -18,7 +18,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessions, ui, vaultscan
+from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessions, subagents, ui, vaultscan
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -1437,6 +1437,29 @@ def test_a_subagents_file_that_cant_be_opened_for_now_is_read_the_next_time(worl
     monkeypatch.setattr(Path, "open", refuses)
     assert alone_of(answer(comparison)) == [0]
     monkeypatch.setattr(Path, "open", real)
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_a_subagents_folder_that_cant_be_listed_for_now_is_listed_the_next_time(world, comparison, monkeypatch):
+    """The refusal stands in for a folder that Windows holds from the moment
+    on when its files are to be read."""
+    declare(world, "always: `specs/board.md`")
+    held, scandir, look = subagent_of(read_nothing(world), "a", world / "code/Shop-Site", "specs/board.md").parent, os.scandir, subagents.look
+
+    def refuses(path=".", *args):
+        if Path(os.fspath(path)) == held:
+            raise PermissionError(13, "Permission denied")
+        return scandir(path, *args)
+
+    def looks_while_held(*args) -> subagents.Found:
+        with monkeypatch.context() as holding:
+            holding.setattr(os, "scandir", refuses)
+            return look(*args)
+
+    ui_world.let_the_clock_tick()
+    monkeypatch.setattr(subagents, "look", looks_while_held)
+    assert alone_of(answer(comparison)) == [0]
+    monkeypatch.setattr(subagents, "look", look)
     assert alone_of(answer(comparison)) == [1]
 
 
