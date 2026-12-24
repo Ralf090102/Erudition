@@ -2,7 +2,7 @@
 
 Written 2026-12-24 from the fourth review and the second run on Windows, both on `68c2ba5`. What held there: the rules matched the lock when a second approval landed at any step of the first (11 functions, before and after); no deny rule was lost while the manifest was held, gone or empty; no work account's push, commit or merge got through; a writer killed at 27 steps left no lock behind and none cut short.
 
-The round waits for the user's answer on one bar for all reviews, since points 1 and 2 are rarer forms of what the fourth round was to close.
+The user answered on 2026-12-24: one bar for all reviews (`plan.md`, amendments), so this round is the last that goes through rarer forms, and point 12 below.
 
 ## To close
 
@@ -18,6 +18,8 @@ The round waits for the user's answer on one bar for all reviews, since points 1
 10. **A file named twice** under two entries that differ only in case: key by `same_path_key`.
 11. **`zone grant` with the manifest held right after its write** says "Permission denied" alone; it says that the grant is in the manifest and waits for the approval.
 
+12. **A repo that only the manifest's list of automated projects calls personal counts as personal** (decided by the user on 2026-12-24): today it loses its two deny rules when its project note is missing at the moment another rule change is written. About four lines in `denyrules.py`. An outdated entry then closes its repo to a work account; the plan names such a repo's rules with the reason, so that a person sees where they come from.
+
 ## The tests' own faults on Windows
 
 - `…lands_while_the_lock_is_held_is_not_passed_over` and `…rules_were_skipped_is_named_though_its_file_is_free_again` refuse one read, and Windows reads again after its wait: `HELD_SECONDS` to `-1.0` in both.
@@ -25,7 +27,6 @@ The round waits for the user's answer on one bar for all reviews, since points 1
 
 ## Not in this round
 
-- The user's question: whether a repo that only the manifest's list of automated projects names counts as personal.
 - A personal repo whose link leads nowhere during one hook loses its rule until the next hook; a config folder whose link leads nowhere is skipped without a word (backlog).
 - A manifest that can be read and has lost its accounts and its project map (backlog).
 
