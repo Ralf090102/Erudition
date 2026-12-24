@@ -238,11 +238,13 @@ def test_other_mcp_tools_are_not_merges(tool):
 # --- failures -----------------------------------------------------------------
 
 
-def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_account(world, capsys, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+@pytest.mark.parametrize("fails", ["policy", "judged"])
+def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_account(world, capsys, monkeypatch, fails, error):
     def boom(*a, **k):
-        raise RuntimeError("boom")
+        raise error("boom")
 
-    monkeypatch.setattr(review, "policy", boom)
+    monkeypatch.setattr(review, fails, boom)
     code, err = guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "personal"))
     assert code == 0 and "review policy" in err and "allowing" in err
     assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "tundra"))[0] == 2
@@ -565,9 +567,10 @@ def test_a_checkout_with_a_remote_that_needs_review_counts(world, capsys):
     assert guard(capsys, "gh pr merge 7", world.code / "Kestrel", _as(world, "personal"))[0] == 2
 
 
-def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatch, error):
     def boom(*a, **k):
-        raise RuntimeError("boom")
+        raise error("boom")
 
     monkeypatch.setattr(hook_account, "account_of", boom)
     tool_input = {"expectedHeadSha": "abc", "repository": "Ralf090102/Kestrel"}

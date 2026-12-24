@@ -486,6 +486,17 @@ def test_a_rule_that_ends_the_program_lets_no_work_command_through(world, capsys
     assert _judged(world, capsys, "ls -la", world.personal_transcript)[0] == 0
 
 
+@pytest.mark.parametrize("ends", [SystemExit("no"), RuntimeError("no")], ids=repr)
+def test_a_destructive_check_that_ends_the_program_leaves_the_others_at_work(world, capsys, monkeypatch, ends):
+    def dangerous(*args):
+        raise ends
+
+    monkeypatch.setattr(git_guard, "dangerous", dangerous)
+    for command, says in (("cat <vault>/.erudition/ui.json", "hold the page's logins"), (IN_ANOTHERS_REPO[0], "can't commit to JAT")):
+        code, err = _judged(world, capsys, command)
+        assert code == 2 and says in err and "git-guard failed (allowing): no" in err, err
+
+
 def test_a_question_is_asked_once_in_a_judgement():
     asked: list[int] = []
     with git_guard.judging():

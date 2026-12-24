@@ -33,6 +33,9 @@ SECONDS = 0.6
 LONGEST = 3.0
 """By the clock, for a question that never ends."""
 
+ANY_FAILURE = (Exception, SystemExit)
+"""How a rule may fail: one that ends the program has judged nothing either."""
+
 Verdict = tuple[int, str]
 
 
@@ -82,7 +85,7 @@ def git_guard(hook_input: dict) -> Verdict:
     check: Callable[[], Verdict] | None = partial(guard.check, hook_input, composed=True)
     try:
         code, message = guard.check(hook_input)
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         err(f"erudition hook git-guard failed (allowing): {exc}")
         code, message, check = guard.ALLOW, "", None
     if code != guard.ALLOW:
@@ -99,7 +102,7 @@ def git_guard(hook_input: dict) -> Verdict:
             return _account_guard(hook_input, command, check, answers)
     except TooMuchError as exc:
         return guard.BLOCK, f"BLOCKED: {exc}."
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({scoped_error(exc, None, 'git-guard')})."
 
 
@@ -159,7 +162,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         return verdict
     try:
         return _in_time(partial(judged, True), answers)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         err(f"erudition hook git-guard: the command as a shell reads it isn't judged (allowing): {exc}")
         return guard.ALLOW, ""
 
@@ -184,7 +187,7 @@ def _review_guard(command: str, cwd: str | None, vault: Path | None, policy_of: 
 
     try:
         reason = review.command_block(command, cwd, vault, policy_of, strict, composed)
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         if strict:
             raise
         err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
@@ -210,7 +213,7 @@ def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
 
     try:
         vault, lock, account = hook_account.account_of(hook_input, quiet=True)
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({scoped_error(exc, None, 'git-guard')})."
     table = lock if isinstance(lock, access.AccessTable) else None
     strict = account.kind != "personal"
@@ -219,7 +222,7 @@ def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
         targets = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
         reason = review.judged(targets, _policy_of(vault, table, strict), strict)
         return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
-    except Exception as exc:  # noqa: BLE001
+    except ANY_FAILURE as exc:  # noqa: BLE001
         if strict:
             return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({scoped_error(exc, None, 'git-guard')})."
         err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
