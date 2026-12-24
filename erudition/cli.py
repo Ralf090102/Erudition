@@ -51,7 +51,7 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
 
 NOBODY_SAYS = (
     "nothing says whose Claude account this is, as there is no approved lock where this machine's vault should be; "
-    "if the vault was moved, run erudition bootstrap --vault <its new place>"
+    "if the vault was moved, leave nothing in its old place and run erudition bootstrap --vault <its new place>"
 )
 
 

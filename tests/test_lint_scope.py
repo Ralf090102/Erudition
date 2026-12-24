@@ -758,7 +758,7 @@ def test_a_link_that_leads_out_is_as_good_as_not_there(new_world, monkeypatch, c
 # --- which account, which vault ---------------------------------------------------------------
 
 NOBODY_SAYS = ("Refused: nothing says whose Claude account this is, as there is no approved lock where this machine's vault should be; "
-               "if the vault was moved, run erudition bootstrap --vault <its new place>.\n")
+               "if the vault was moved, leave nothing in its old place and run erudition bootstrap --vault <its new place>.\n")
 
 
 def _revoke(world: World) -> None:

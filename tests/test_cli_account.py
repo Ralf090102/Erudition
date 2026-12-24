@@ -215,6 +215,11 @@ def test_the_commands_mend_the_config_of_a_vault_that_was_moved(shell, monkeypat
             cli.main([*argv])
         return capsys.readouterr().out
 
+    (left := tmp_path / "old place/.obsidian").mkdir(parents=True)
+    assert "leave nothing in its old place" in says("pending")
+    assert says("bootstrap", "--vault", str(moved)).startswith("Refused")
+    left.rmdir()
+    left.parent.rmdir()
     for command in ("doctor", "bootstrap", "doctor"):
         assert str(moved) in says(command, "--vault", str(moved)).splitlines()[0]
     assert tomllib.loads(config.read_text(encoding="utf-8")) == {"vault_path": moved.as_posix()}
