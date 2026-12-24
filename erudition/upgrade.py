@@ -1211,7 +1211,8 @@ class _Beside:
         the PATH finds where that is the launcher already, since uv can put its
         programs elsewhere by now, else uv's. None when nobody knows it."""
         if (found := self.host.found(self.host.prefix)) and self.versions.on_the_path(Path(found)) == "launcher":
-            return Path(found)
+            # platform: Windows gives a program that it finds the ending as PATHEXT has it, which is `.EXE`
+            return Path(found).with_name(os.path.basename(found).lower())
         return self.paths.shim(self.host.platform == "win32") if self.paths else None
 
     def launcher_is_right(self) -> bool:
