@@ -146,9 +146,9 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
+      "detail": "New zone: shared/recipes\nshared/recipes, its notes: 01-Projects/Garden\nacme gets access to shared/recipes: read",
       "note": null,
-      "command": "erudition access approve"
+      "command": null
      },
      {
       "kind": "blocked",
@@ -306,9 +306,9 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
+      "detail": "New zone: shared/recipes\nshared/recipes, its notes: 01-Projects/Garden\nacme gets access to shared/recipes: read",
       "note": null,
-      "command": "erudition access approve"
+      "command": null
      },
      {
       "kind": "blocked",
@@ -5352,9 +5352,9 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
+      "detail": "New zone: shared/recipes\nshared/recipes, its notes: 01-Projects/Garden\nacme gets access to shared/recipes: read",
       "note": null,
-      "command": "erudition access approve"
+      "command": null
      },
      {
       "kind": "blocked",
@@ -5512,9 +5512,9 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
+      "detail": "New zone: shared/recipes\nshared/recipes, its notes: 01-Projects/Garden\nacme gets access to shared/recipes: read",
       "note": null,
-      "command": "erudition access approve"
+      "command": null
      },
      {
       "kind": "blocked",

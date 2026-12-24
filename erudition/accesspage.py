@@ -139,8 +139,8 @@ class Desk:
         except _BROKEN as exc:
             raise Refusal(409, access.shown(str(exc))) from None
         self.applied(outcome.after)
-        return {"failed": list(outcome.failed), "lines": [line for line in outcome.lines if line not in outcome.failed],
-                "approved": bool(plan.lines)}
+        return {"failed": [_done_in_words(line) for line in outcome.failed],
+                "lines": [_done_in_words(line) for line in outcome.lines if line not in outcome.failed], "approved": bool(plan.lines)}
 
 
 def _wanted(body: Mapping[str, Any]) -> dict[tuple[str, str], list[str]]:
@@ -241,7 +241,7 @@ class _Offers:
         return {"offers": offers, "others": [_list(f"{_counted(len(others), 'linked file')} can't be added here:", others)] if others else []}
 
     def _zone(self, offer: suggest.ZoneOffer, wider: Plan, deny_terms: Sequence[str]) -> dict[str, Any]:
-        return {"says": f"Let {' and '.join(offer.readers)} read all of {offer.zone}", "holds": _list("It holds", offer.targets),
+        return {"says": f"Let {' and '.join(offer.readers)} read all of {offer.zone}", "holds": _list("Linked files in it", offer.targets),
                 "gains": _moves(_beyond(wider.gains, self.plan.gains), "can then", " more"),
                 "found": _found(access_plan.prescan(self.plan.vault, wider.table, offer.zone, deny_terms))}
 
@@ -296,6 +296,26 @@ def in_words(line: str) -> str:
     if (said := re.fullmatch(r"([+~-]) (\w+) (\S+) (.*)", line)) and said[2] in _SAYS_OF_ITSELF:
         return f"{said[3]}, {_SAYS_OF_ITSELF[said[2]]}{' until now' if said[1] == '-' else ''}: {said[4]}"
     return line
+
+
+_RULES = r"Rules changed that keep each account out of what isn't its own: \1."
+_DONE = tuple((re.compile(form), said) for form, said in (
+    (r"Approved: wrote (\S+) \(sha256 \w+\)\.", r"What you approved is kept in \1."),
+    (r"The live access table is already approved; nothing changed\.", "There was nothing to approve."),
+    (r"The live access table is already approved; nothing changed\. Deny rules: (\d+) change\(s\)\.",
+     f"There was nothing to approve. {_RULES}"),
+    (r"Deny rules: (\d+) change\(s\)\.", _RULES),
+    (r"Deny rules: (\S+) not updated: (.*)", r"The rules that keep \1 out of what isn't its own weren't updated: \2"),
+    (r"CLAUDE\.md: re-rendered for (\S+)", r"\1's CLAUDE.md now says what it may do."),
+    (r"CLAUDE\.md: (\S+) not re-rendered: (.*)", r"\1's CLAUDE.md wasn't updated: \2"),
+    (r"CLAUDE\.md: (\S+) (has no template at .*)", r"\1's CLAUDE.md wasn't updated: \1 \2"),
+    (r"Other machines pick it up on their next git pull\.", "Your other machines follow once this has reached them.")))
+
+
+def _done_in_words(line: str) -> str:
+    """A line of an `Outcome` as a sentence; one it doesn't know
+    stays as it is."""
+    return next((found.expand(said) for form, said in _DONE if (found := form.fullmatch(line))), line)
 
 
 ROUTES: dict[str, Callable[[Desk, str, dict[str, Any]], dict[str, Any]]] = {

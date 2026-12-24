@@ -365,14 +365,32 @@ def test_what_the_table_does_not_list_is_refused(desk, world, row):
     assert refusal(lambda: desk.plan("tab", {"grants": [{**row, "allow": ["read"]}]}))[0] == 409 and world.tree() == before
 
 
+KEPT = "What you approved is kept in System/access.lock."
+
+
+def test_what_was_done_is_said_in_words(desk):
+    said = apply(desk, desk.plan("tab", {"grants": [{"account": "acme", "zone": "shared/garden", "allow": ["read"]}]}))
+    kept, rules, claude_md, others = said["lines"]
+    assert said["failed"] == [] and said["approved"] is True and kept == KEPT
+    assert rules == "Rules changed that keep each account out of what isn't its own: 1."
+    assert claude_md == "acme's CLAUDE.md now says what it may do."
+    assert others == "Your other machines follow once this has reached them."
+
+
+def test_a_template_that_is_gone_is_said_in_words(desk, world):
+    (world.vault / "System/Claude/CLAUDE.scope.md").unlink()
+    said = apply(desk, desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]}))
+    assert said["failed"] == ["acme's CLAUDE.md wasn't updated: acme has no template at System/Claude/CLAUDE.scope.md"]
+
+
 def test_what_was_not_done_is_told_apart_from_what_was(world):
     """The approval stands though acme's rules couldn't be written."""
     (world.acme / "settings.json").write_bytes(b"{ not json")
     written = []
     desk = accesspage.Desk(world.vault, 600, written.append)
     said = apply(desk, desk.plan("tab", {"grants": [{**ALPHA, "allow": ["read"]}]}))
-    assert len(said["failed"]) == 1 and said["failed"][0].startswith("Deny rules: acme not updated:")
-    assert said["lines"][0].startswith("Approved: wrote System/access.lock") and not set(said["failed"]) & set(said["lines"])
+    assert len(said["failed"]) == 1 and said["failed"][0].startswith("The rules that keep acme out of what isn't its own weren't updated: ")
+    assert said["lines"][0] == KEPT and not [line for line in said["lines"] if "weren't" in line]
     assert in_force(world, "acme")["shared/alpha"] == ("read",) and written == [access_plan.plan_approve(world.vault).before]
 
 

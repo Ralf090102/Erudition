@@ -78,7 +78,8 @@ def test_the_document(vault):
 
     items = doc["needs_you"].pop("items")
     assert doc["needs_you"] == ok
-    assert sorted(items[3].pop("detail").splitlines()) == sorted(diff)
+    assert sorted(items[3].pop("detail").splitlines()) == [
+        "New zone: shared/recipes", "acme gets access to shared/recipes: read", "shared/recipes, its notes: 01-Projects/Garden"]
     draft1 = "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
     draft2 = "- [[Garden]] Labelled the photos → 41 photos (auto:session) ^d2"
     assert items == [
@@ -90,8 +91,7 @@ def test_the_document(vault):
          "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
          "command": "erudition doctor", "fix": None, "host": "desk-pc", "account": "personal",
          "checked_at": "2026-03-09T20:00:00Z"},
-        {"kind": "access", "title": "An access change waits for your approval", "note": None,
-         "command": "erudition access approve"},
+        {"kind": "access", "title": "An access change waits for your approval", "note": None, "command": None},
         {"kind": "blocked", "title": "Bakery is blocked", "detail": "Waiting for the price list",
          "note": note("01-Projects/Bakery/Bakery.md"), "command": None, "project": "Bakery"},
         {"kind": "machine", "title": "attic has never reported", "note": None, "detail": (
