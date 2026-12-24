@@ -212,6 +212,12 @@ def test_a_closed_folder_in_the_inbox_hides_no_title(world):
         closed.chmod(0o700)
 
 
+def test_the_title_of_a_note_whose_ending_is_in_capitals_is_looked_for(world):
+    (world.vault / "02-Areas/KAYAK.MD").write_text("# Kayak\n", encoding="utf-8")
+    (world.vault / "01-Projects/Kestrel/plan.md").write_text("After the Kayak trip.\n", encoding="utf-8")
+    assert _scan(world) == ["01-Projects/Kestrel/plan.md:1: personal note: Kayak"]
+
+
 def test_repo_commit_messages_are_scanned(world):
     repo = world.code / "Kestrel"
     (repo / "notes.txt").write_text("plain\n", encoding="utf-8")

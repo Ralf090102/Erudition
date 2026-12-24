@@ -14,6 +14,19 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
 5. Killed between the manifest and the lock: the next `approve` shows the difference and finishes it, as today.
 6. (Added 2026-12-24, from the first review.) `plan_grants(vault, wanted)` sets each grant it is given, by account and zone, to exactly the actions given, in one plan: a row of 20's page may add one and take another away.
 7. (Added 2026-12-24, from the first review.) A first approval killed between an account's settings and the record of which deny rules are Erudition's left rules there that nobody owned, so a later grant didn't take effect. The record is written first, with what is about to be added.
+8. (Added 2026-12-24, from the Windows run and the second review.) What follows an approval:
+   - Whatever wasn't done is a line of `Outcome.failed`, and `Outcome.stopped` goes. The command then says that the approval stands, names what is missing and ends with 1. Two recorded runs change by it, `approve-settings-not-json` and `approve-template-gone`.
+   - One account whose folder or files can't be read or written stops no other: `denyrules.regenerate` returns the changes and, by account, why it skipped one. `denyrules.refresh`, which the hooks run, still returns the changes and says the rest on stderr.
+   - A run that finds the record of one that was cut off keeps every rule in it, also when it only takes rules away.
+   - A file that another program holds for a moment is waited for (5 s, on Windows only): the settings, the record, the manifest, the note interface.
+9. (Added 2026-12-24.) The live hints, `[automation.projects]` and the projects folder, can only add a deny rule. When they can't be read, `denyrules.live_hints` raises `HintsUnread` (it holds what could be read), and nobody takes that for "no hints":
+   - the rules: what the approved table alone denies is added, none is dropped, and the account is named as not updated;
+   - `folder_zone` and `deny_rules`: a repo that no zone claims counts as personal;
+   - `review.policy`: review is required of a non-personal account; the personal account is judged by the zones and the notes that can be found.
+   A missing manifest counts as one that can't be read once another account is approved.
+10. (Added 2026-12-24.) The content scan and `access.personal_notes` go through no link and no junction below the folder they start in. A folder among the personal notes that can't be listed or entered is named "not scanned", as those of the zone are, on every Python.
+11. (Added 2026-12-24.) `apply` refuses a plan that says it leaves the manifest alone when its text isn't the manifest's.
+12. (Added 2026-12-24.) Files a kill left empty: `.erudition/.gitignore` counts as missing. An empty lock file older than 2 s counts as abandoned on Windows only, when nobody has it open and it is still empty after that. Elsewhere an open file can be deleted, so a writer that is merely stopped could lose its lock: there it waits for the 30 s as before. Its text is worked out before it is created, which leaves two system calls in a row.
 
 ## Non-goals
 
@@ -21,7 +34,7 @@ The page (20); new access rules; zones.
 
 ## Files
 
-**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rule 7), `erudition/dailynote.py` (the line end of `.erudition/.gitignore`), `tests/test_denyrules.py`, `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
+**May touch:** `erudition/access_plan.py` (new), `erudition/access_cli.py`, `erudition/access.py` (only what moves, and rule 10), `erudition/guard.py` (`_ADMIN_CODE`), `erudition/denyrules.py` (rules 7–9), `erudition/dailynote.py` (`.erudition/.gitignore`), `erudition/suggest.py`, `erudition/logline.py` (rule 12: `file_lock`, `_abandoned`, `_take_over`), `erudition/review.py` (rule 9: `policy`), `tests/test_denyrules.py`, `tests/test_review_policy.py`, `tests/test_access_plan.py` (new), `test_access*.py`, `test_suggest.py`, `test_prescan.py`, `test_scope_cli.py`, `test_guard*.py`.
 **Must not touch:** `ui.py`, `ui_static/`, `home.py`, `lint.py`.
 
 ## Depends on

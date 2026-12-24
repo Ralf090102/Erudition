@@ -991,6 +991,21 @@ def test_an_approval_that_lands_meanwhile_keeps_its_own_deny_rules(world, monkey
     assert denyrules.refresh(world.vault) == [] and (world.acme / "settings.json").read_bytes() == settings
 
 
+def test_an_account_skipped_for_the_approval_that_landed_meanwhile_is_named(world, monkeypatch):
+    """The first round went well for it; the one that counts is the last."""
+    rounds = [denyrules.Rewritten([], {"zed": "first"}), denyrules.Rewritten([], {"acme": "last"})]
+
+    def meanwhile(*_args):
+        if len(rounds) == 2:
+            world.swap(ACME_OWN, ACME_OWN + ALPHA)
+            access.write_lock(world.vault, load_manifest(world.vault).access)
+        return rounds.pop(0)
+
+    plan = access_plan.plan_grant(world.vault, "zed", "shared/beta", ["log"])
+    monkeypatch.setattr(denyrules, "regenerate", meanwhile)
+    assert _both(plan).failed == ("Deny rules: acme not updated: last",) and rounds == []
+
+
 # Who may
 
 

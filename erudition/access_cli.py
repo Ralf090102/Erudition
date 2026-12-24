@@ -33,7 +33,8 @@ between the two leaves a diff the next `approve` completes.
 What a change comes to and how it is written is `erudition.access_plan`'s;
 the words and the questions around it are here. A manifest or lock that
 another program changed while a question stood is left alone: the command
-says so and exits 1.
+says so and exits 1. So does an approval after which some deny rules or
+CLAUDE.md files couldn't be written: it stands, and what is missing is named.
 """
 
 from __future__ import annotations
