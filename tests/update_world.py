@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.modules.pop("erudition", None)
 sys.path[:0] = {path!r}
-from erudition.versions import State, Versions
+from erudition.versions import WORDS, State, Versions
 
 home, args = Path({home!r}), sys.argv[1:]
 plan = json.loads((home / "plan.json").read_text(encoding="utf-8"))
@@ -57,7 +57,8 @@ with here.locked():
     wait_for("install")
     if plan["check"]:
         here.tell(begun.failed(plan["check"]))
-        sys.exit(print("❌ upgrade: " + to + " wasn't installed") or 1)
+        what = "isn't in use again" if back else "wasn't installed"
+        sys.exit(print(f"❌ upgrade: {{to}} {{what}}: {{WORDS[plan['check']]}} ({{plan['why']}}); {{was}} is still in use") or 1)
     if not here.folder(to).exists():
         {make}
     here.switch(to)
@@ -114,10 +115,12 @@ class Machine:
         kept = {"version": version, "looked_at": at, "tried_at": at, "failed": False, **more}
         ui_world.write(self.vault, ".erudition/latest.json", json.dumps(kept))
 
-    def upgrades(self, refuses: str | None = None, check: str | None = None, waits: tuple[str, ...] = ()) -> None:
-        """What the stand-in comes to from now on. It is the program of the
-        version that runs. Before each step it `waits` for `go(step)`."""
-        plan = {"refuses": refuses, "check": check, "waits": waits}
+    def upgrades(self, refuses: str | None = None, check: str | None = None, why: str = "it said so", waits: tuple[str, ...] = ()) -> None:
+        """What the stand-in comes to from now on: it `refuses` before it has
+        written anything, or a `check` fails, and it says `why`. It is the
+        program of the version that runs. Before each step it `waits` for
+        `go(step)`."""
+        plan = {"refuses": refuses, "check": check, "why": why, "waits": waits}
         (self.home / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
         for step in ("begin", "install", "page"):
             (self.home / step).unlink(missing_ok=True)

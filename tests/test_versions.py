@@ -852,7 +852,7 @@ def test_an_upgrade_through_a_link_to_its_own_folder_names_the_version(machine, 
 
 MISSING, UNREADABLE = ("hooks", "Stop", "Stop isn't wired", None), ("vault_hooks", None, "can't be read", "acme")
 FAILS = {
-    "nobody vouches for it": ({}, "published", "PyPI doesn't prove who published it (PyPI"),
+    "nobody vouches for it": ({}, "published", "PyPI didn't prove who published it (PyPI"),
     "it needs another Python": ({"more": {f"erudition_mcp-{NEW}.dist-info/METADATA":
                                           f"Metadata-Version: 2.1\nName: erudition-mcp\nVersion: {NEW}\nRequires-Python: >=3.99\n"}},
                                 "install", "it couldn't be installed ("),
@@ -2207,7 +2207,7 @@ def a_move_that_fails(unmoved: BeforeTheMove, monkeypatch, how: str) -> str:
     """Have the move to NEW fail in this way; what it says of it."""
     if how == "nobody published it":
         unmoved.world["pypi"].answers[f"/pypi/erudition-mcp/{NEW}/json"] = NOT_FOUND
-        return f"PyPI doesn't prove who published it (erudition-mcp {NEW} is not on PyPI (yet?))"
+        return f"PyPI didn't prove who published it (erudition-mcp {NEW} is not on PyPI (yet?))"
     if how == "its server":
         unmoved.release(NEW, breaks="server")
         return "its MCP server doesn't answer (ImportError: no server here)"

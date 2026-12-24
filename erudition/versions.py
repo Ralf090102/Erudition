@@ -60,7 +60,7 @@ Result = Literal["installing", "installed", "failed", "back"]
 OnThePath = Literal["launcher", "bridge", "another", "unread", "nothing"]
 Check = Literal["published", "install", "files", "version", "server", "doctor"]
 WORDS: dict[Check, str] = {
-    "published": "PyPI doesn't prove who published it",
+    "published": "PyPI didn't prove who published it",
     "install": "it couldn't be installed",
     "files": "its files aren't what was judged",
     "version": "its --version doesn't say it",

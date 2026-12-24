@@ -1797,9 +1797,9 @@ def check_a_failed_install_says_why_and_can_be_tried_again(site: Callable[..., S
     failed = page.locator("#app .update .line").filter(has_text=re.compile(rf"^{NEXT} wasn't installed: .+\. {NOW} is still in use\.$"))
     failed.wait_for()
     page.screenshot(path=shots / "update-failed.png", full_page=True)
-    machine.upgrades(refuses="uv isn't on this machine.")
+    machine.upgrades(check="install", why="uv not found")
     press("Try again")
-    says_update(page, f"{NEXT} wasn't installed: uv isn't on this machine. {NOW} is still in use.")
+    says_update(page, f"{NEXT} wasn't installed: it couldn't be installed (uv not found). {NOW} is still in use.")
     machine.upgrades()
     press("Try again")
     says_update(page, f"{NEXT}, up to date.")
@@ -1826,7 +1826,8 @@ def check_an_answer_that_refuses_the_install_is_said_in_place(site: Callable[...
 
 
 def check_a_version_is_installed_with_tab_and_enter(site: Callable[..., Site]) -> None:
-    """From Home's list. Escape and "Not now" lead back to the button."""
+    """From Home's list. Escape and "Not now" lead back to the button, and an
+    Enter that is held installs nothing."""
     here = Installed(site(shop, page_world), ready)
     page = here.tab("#/")
     install = page.locator("#needs").get_by_role("button", name="Install", exact=True)
@@ -1837,17 +1838,23 @@ def check_a_version_is_installed_with_tab_and_enter(site: Callable[..., Site]) -
             break
     assert focused(page) == f"install {NEXT} waiting"
     page.keyboard.press("Enter")
-    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
+    soon(page, lambda: focused(page) == f"install no {NEXT} waiting")
     page.keyboard.press("Escape")
     soon(page, lambda: focused(page) == f"install {NEXT} waiting")
     page.keyboard.press("Enter")
-    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
-    page.keyboard.press("Tab")
-    assert focused(page) == f"install no {NEXT} waiting"
+    soon(page, lambda: focused(page) == f"install no {NEXT} waiting")
     page.keyboard.press("Enter")
     soon(page, lambda: focused(page) == f"install {NEXT} waiting")
-    page.keyboard.press("Enter")
-    soon(page, lambda: focused(page) == f"install yes {NEXT} waiting")
+    for _ in range(7):
+        page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(300)
+    assert here.machine.ran() == [], "a held Enter answers the question that it opened"
+    if focused(page) == f"install {NEXT} waiting":
+        page.keyboard.press("Enter")
+    soon(page, lambda: focused(page) == f"install no {NEXT} waiting")
+    page.keyboard.press("Shift+Tab")
+    assert focused(page) == f"install yes {NEXT} waiting"
     page.keyboard.press("Enter")
     page.locator("#toasts").get_by_text(INSTALLING).wait_for()
     page.locator("#needs").get_by_text("is ready to install").wait_for(state="detached")
@@ -1858,6 +1865,7 @@ def check_a_version_is_installed_with_tab_and_enter(site: Callable[..., Site]) -
 
 
 def check_only_the_personal_account_is_offered_to_go_back(site: Callable[..., Site], shots: Path) -> None:
+    """The server can be gone before the page has asked once after the click."""
     def stage(machine: update_world.Machine) -> None:
         machine.pins(NOW)
         machine.says()
@@ -1872,12 +1880,23 @@ def check_only_the_personal_account_is_offered_to_go_back(site: Callable[..., Si
     told = toasts_of(page)
     page.get_by_role("button", name=f"Go back to {BEFORE}", exact=True).click()
     page.locator("#app").get_by_text(f"Go back to {BEFORE}? {KEEP}").wait_for()
+    unanswered: list[str] = []
+
+    def gone(route: Route) -> None:
+        unanswered.append(route.request.url)
+        route.abort()
+
+    page.route("**/api/home*", gone)
     page.get_by_role("group").get_by_role("button", name=f"Go back to {BEFORE}", exact=True).click()
     here.in_use(BEFORE)
+    soon(page, lambda: unanswered)
+    page.wait_for_timeout(300)
+    page.unroute("**/api/home*")
     here.comes_back(BEFORE)
     soon(page, lambda: told == [f"Erudition {BEFORE} is in use now."])
     assert [run["args"][-1] for run in here.machine.ran()] == ["--back"]
     shell.without_a_server(here.s)
+    shell.expected_trouble(here.s, "ERR_FAILED")
 
 
 def check_every_state_of_this_machines_version_reads_well(site: Callable[..., Site], shots: Path) -> None:

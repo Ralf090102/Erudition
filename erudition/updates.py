@@ -26,6 +26,7 @@ import datetime as dt
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -276,8 +277,10 @@ class Here:
         return None
 
     def _version_before(self) -> str | None:
-        """The older version that `erudition upgrade --back` takes."""
-        before = self.state.previous if self.state else None
+        """The older version that `erudition upgrade --back` takes. It ends a
+        run first that was cut short after it had switched."""
+        switched = self.state is not None and self.state.result == "installing" and self.state.to == self.installed
+        before = (self.state.was if switched else self.state.previous) if self.state else None
         if before is None or not older(before, self.installed) or versions.is_link(self.versions.folder(before)):
             return None
         return before if self.versions.is_whole(before) else None
@@ -292,19 +295,32 @@ class Here:
             return Failure(self.run.to, self._last_word(), self.run.at)
         if self.state is None or self.state.result not in ("failed", "installing"):
             return None
-        why = versions.WORDS[self.state.check] if self.state.check else _CUT_SHORT
+        why = self._with_its_reason(self.state.to, versions.WORDS[self.state.check]) if self.state.check else _CUT_SHORT
         return Failure(self.state.to, why, dt.datetime.fromisoformat(self.state.at).astimezone())
 
-    def _last_word(self) -> str:
-        """Why the run refused. The words can hold a path of the personal
-        account's, so another is told only that it did."""
+    def _refused(self) -> str | None:
+        """The last thing that the click's run refused with."""
         log = self.vault / WORKDIR / RUN_LOG
         self.sources.file(log)
         with contextlib.suppress(OSError):
             for line in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines()):
                 if line.startswith(_REFUSED):
-                    return line.removeprefix(_REFUSED).rstrip(". ") if self.personal else "it couldn't begin"
-        return _CUT_SHORT
+                    return line.removeprefix(_REFUSED)
+        return None
+
+    def _last_word(self) -> str:
+        """Why the run refused. The words can hold a path of the personal
+        account's, so another is told only that it did."""
+        if (refused := self._refused()) is None:
+            return _CUT_SHORT
+        return refused.rstrip(". ") if self.personal else "it couldn't begin"
+
+    def _with_its_reason(self, to: str, words: str) -> str:
+        """The `words` of the check that failed and, for the personal account,
+        what the command said beside them: a check fails without an answer
+        too. The log has it when a click began the run."""
+        said = re.match(rf"{re.escape(to)} .*?: ({re.escape(words)} \(.*\)); ", self._refused() or "") if self.personal else None
+        return said[1] if said else words
 
 
 def row(vault: Path, pin: str | None, personal: bool, sources: Sources) -> dict[str, Any]:
@@ -336,7 +352,8 @@ def row(vault: Path, pin: str | None, personal: bool, sources: Sources) -> dict[
     latest = here.looked.version
     if latest and older(here.installed, latest) and (pin is None or older(pin, latest)):
         return said("out", f"{latest} is out, not pinned yet.")
-    return said("level", f"{here.installed}, up to date.", to=back, button=(f"Go back to {back}", f"Go back to {back}? {kept}") if back else None)
+    is_newest = any(one and not older(one, here.installed) for one in (pin, latest))
+    return said("level", f"{here.installed}{', up to date' if is_newest else ' is in use'}.", to=back, button=(f"Go back to {back}", f"Go back to {back}? {kept}") if back else None)
 
 
 def _row(state: str, line: str, installed: str, to: str | None = None, button: tuple[str, str] | None = None,

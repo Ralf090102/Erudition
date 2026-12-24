@@ -74,7 +74,7 @@ function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;
   Object.assign(U, {asking: {...button, place}, told: null});
-  S.focus = `install yes ${button.to} ${place}`;
+  S.focus = `install no ${button.to} ${place}`;
   draw();
 }
 function letBe() {
@@ -97,11 +97,12 @@ async function install() {
   draw();
 }
 /* What came of it is told once in each tab that saw it begin, by the page of
-   the version that is in use then: the one before it is about to reload. */
+   the version that is in use then: the one before it is about to reload. A
+   look that failed says nothing: what is held is from before the click. */
 const VERSION_HERE = () => document.querySelector("meta[name=version]")?.content;
 function outcome() {
   const update = homeDoc()?.update, awaited = kept("installing");
-  if (!update?.line) return;
+  if (!update?.line || homeFailed()) return;
   if (update.state === "installing") return keep("installing", update.to);
   if (!awaited || update.installed === awaited && VERSION_HERE() !== awaited) return;
   keep("installing", null);

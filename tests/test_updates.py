@@ -4,7 +4,9 @@ its `erudition upgrade` is a stand-in, and so is PyPI. Nothing is installed."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import signal
@@ -18,7 +20,7 @@ import pytest
 import erudition
 import ui_world
 import update_world
-from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, versions
+from erudition import access, changes, home, launch, logline, pins, refusals, threadpage, ui, updates, upgrade, versions
 from erudition.access import AccountView
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import Clock, Tab, unnamed
@@ -27,6 +29,8 @@ from test_pins import StandIn
 from test_ui_accounts import approved_without_acme
 from update_world import LATER, NEXT, NOW, OLD, SITE, until
 
+CANNOT_BEGIN = f"another run has put {OLD} in use meanwhile; run it again"
+"""What `erudition upgrade` can refuse with before it has written anything."""
 ASK = f"Running sessions keep {NOW} until they end."
 INSTALL = {"label": "Install", "to": NEXT, "ask": f"Install {NEXT}? {ASK}"}
 AGAIN = {**INSTALL, "label": "Try again"}
@@ -76,6 +80,15 @@ def newer_on_pypi(machine: Machine) -> None:
     machine.looked(LATER)
 
 
+def newest_on_pypi(machine: Machine) -> None:
+    machine.pins(None)
+    machine.looked(NOW)
+
+
+def without_a_pin(machine: Machine) -> None:
+    machine.pins(None)
+
+
 def pinned(version: str):
     def pin(machine: Machine) -> None:
         machine.pins(version)
@@ -90,6 +103,8 @@ ROWS = {
     "newer on PyPI than the pin": (newer_on_pypi, "out", f"{LATER} is out, not pinned yet.", None),
     "held back": (held_back, "held", f"{NEXT} is held back on this machine.", INSTALL),
     "level": (pinned(NOW), "level", f"{NOW}, up to date.", BACK),
+    "level with PyPI": (newest_on_pypi, "level", f"{NOW}, up to date.", None),
+    "nobody knows a newest": (without_a_pin, "level", f"{NOW} is in use.", None),
 }
 
 
@@ -143,6 +158,16 @@ def test_only_an_older_version_that_can_run_is_offered_to_go_back_to(machine, be
         if before == "a link":
             ui_world.link(folder, elsewhere)
     assert machine.update()["button"] is None
+
+
+def test_going_back_leads_where_the_command_goes_after_a_run_that_was_cut_short(machine):
+    """The version was switched to and nothing written of it: `--back` ends
+    that run first, and then takes the version from before it."""
+    machine.pins(NEXT)
+    machine.has(NEXT)
+    machine.uses(NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT, previous=OLD)
+    assert machine.update()["button"]["to"] == NOW
 
 
 @pytest.mark.parametrize("url", ["a checkout", None])
@@ -225,6 +250,7 @@ def test_a_click_installs_what_the_vault_pins(machine, tab, account):
     assert (status, said["update"]["line"], said["update"]["button"]) == (200, installing, None)
     run, = until(machine.ran)
     assert run["args"] == ["upgrade", "--vault", str(machine.vault), "--to", NEXT]
+    assert os.path.samefile(run["cwd"], machine.vault)
     assert row_of(page)["line"] == installing
     machine.go("begin")
     until(machine.versions.is_busy)
@@ -276,6 +302,27 @@ def test_a_second_click_while_one_runs_changes_nothing(machine, tab):
     assert len(machine.ran()) == 1
 
 
+def test_clicks_at_the_same_moment_start_one_run(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    pages = [tab() for _ in range(8)]
+    together, answers = threading.Barrier(len(pages)), []
+
+    def click(page: Page) -> None:
+        together.wait()
+        answers.append(page.ask("/api/upgrade", {"to": NEXT})[1]["update"]["state"])
+
+    clicks = [threading.Thread(target=click, args=(page,)) for page in pages]
+    for one in clicks:
+        one.start()
+    for one in clicks:
+        one.join()
+    assert answers == ["installing"] * len(pages)
+    machine.go("begin")
+    until(lambda: row_of(pages[0])["state"] != "installing")
+    assert len(machine.ran()) == 1
+
+
 def test_an_account_that_left_installs_nothing(machine, tab):
     machine.pins(NEXT)
     machine.upgrades()
@@ -307,12 +354,56 @@ def test_a_run_that_refuses_says_why_to_the_personal_account_alone(machine, tab)
     assert str(machine.home) not in json.dumps(acme)
 
 
+NO_ANSWER = "PyPI didn't prove who published it"
+
+
+@pytest.mark.parametrize("lacks", ["PyPI", "uv"])
+def test_the_real_commands_own_reason_is_told_to_the_personal_account(machine, monkeypatch, lacks):
+    """As a click has it run, with its output in `upgrade.log`. It names what
+    failed in fixed words, which another account gets alone: the reason can
+    hold a path."""
+    machine.pins(NEXT)
+    machine.says()
+    program = str(machine.prefix / versions.PROGRAM)
+    host = upgrade.Host(prefix=machine.prefix, which=lambda name: None, found=lambda prefix: program, stop_page=lambda vault: None,
+                        start_page=lambda *page: None)
+    if lacks == "uv":
+        monkeypatch.setattr(upgrade, "judged", lambda version: None)
+    before = machine.versions.state()
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        assert upgrade.run(["--to", NEXT, "--vault", str(machine.vault)], host) == 1
+    ui_world.write(machine.vault, ".erudition/upgrade.log", printed.getvalue())
+    updates.Run(own_dead_process(), None, NEXT, updates._now(), before.text()).write(machine.vault)
+    words = NO_ANSWER if lacks == "PyPI" else "it couldn't be installed"
+    line = machine.update()["line"]
+    assert line.startswith(f"{NEXT} wasn't installed: {words} ({lacks} ") and line.endswith(f"). {NOW} is still in use."), line
+    assert machine.update("acme")["line"] == f"{NEXT} wasn't installed: {words}. {NOW} is still in use."
+
+
+def own_dead_process() -> int:
+    ended = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
+    ended.wait(timeout=30)
+    return ended.pid
+
+
+def test_what_a_terminal_run_failed_with_later_is_not_told_with_the_clicks_reason(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(check="install", why="uv not found")
+    page = tab()
+    clicked(machine, page)
+    assert "it couldn't be installed (uv not found)" in row_of(page)["line"]
+    machine.says(result="failed", was=NOW, to=NEXT, check="server")
+    assert row_of(page)["line"] == f"{NEXT} wasn't installed: its MCP server doesn't answer. {NOW} is still in use."
+
+
 def test_try_again_after_a_failed_check_can_install_it(machine, tab):
     machine.pins(NEXT)
     machine.upgrades(check="doctor")
     page = tab("acme")
     clicked(machine, page)
     assert row_of(page)["line"] == f"{NEXT} wasn't installed: its doctor fails what the version before didn't. {NOW} is still in use."
+    assert row_of(tab())["line"] == f"{NEXT} wasn't installed: its doctor fails what the version before didn't (it said so). {NOW} is still in use."
     machine.upgrades()
     clicked(machine, page)
     assert row_of(page)["line"] == f"{NEXT}, up to date."
@@ -358,10 +449,10 @@ def test_the_server_that_comes_next_knows_of_the_run(machine, tab):
 
 def test_a_run_that_says_nothing_is_not_told_with_the_last_ones_words(machine, tab):
     machine.pins(NEXT)
-    machine.upgrades(refuses="PyPI unreachable (timed out)")
+    machine.upgrades(refuses=CANNOT_BEGIN)
     page = tab()
     clicked(machine, page)
-    assert "PyPI unreachable" in row_of(page)["line"]
+    assert CANNOT_BEGIN in row_of(page)["line"]
     machine.upgrades(waits=("begin",))
     page.ask("/api/upgrade", {"to": NEXT})
     os.kill(until(lambda: machine.ran()[1:])[0]["pid"], signal.SIGTERM)
@@ -394,7 +485,7 @@ def test_what_a_terminal_did_later_counts_and_not_the_click_before(machine, tab)
     version, and `--back` held it back."""
     machine.pins(NEXT)
     machine.says()
-    machine.upgrades(refuses="PyPI unreachable (timed out)")
+    machine.upgrades(refuses=CANNOT_BEGIN)
     page = tab()
     clicked(machine, page)
     assert row_of(page)["state"] == "failed"
@@ -406,13 +497,13 @@ def test_a_click_that_refuses_after_an_older_run_was_tidied_up_says_its_own_reas
     """Every run begins with writing that the one before was cut short."""
     machine.pins(NEXT)
     machine.says(result="installing", was=NOW, to=NEXT)
-    machine.upgrades(refuses="PyPI unreachable (timed out)", waits=("begin",))
+    machine.upgrades(refuses=CANNOT_BEGIN, waits=("begin",))
     page = tab()
     page.ask("/api/upgrade", {"to": NEXT})
     machine.says(result="failed", was=NOW, to=NEXT, check=None)
     machine.go("begin")
     until(lambda: row_of(page)["state"] != "installing")
-    assert "PyPI unreachable" in row_of(page)["line"]
+    assert CANNOT_BEGIN in row_of(page)["line"]
 
 
 def test_going_back_that_fails_is_said_for_a_day(machine):
