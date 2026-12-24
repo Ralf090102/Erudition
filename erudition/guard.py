@@ -27,6 +27,7 @@ PowerShell command is judged by the commands that `psread` finds (`to_judge`).
 
 from __future__ import annotations
 
+import ast
 import math
 import os
 import posixpath
@@ -39,7 +40,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from itertools import accumulate, takewhile, zip_longest
+from itertools import accumulate, pairwise, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
 from typing import NamedTuple
@@ -218,6 +219,14 @@ _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _OTHER_PYTHON = re.compile(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
 _ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
+_STARTS_ERUDITION = r"\b(main|link_for|_running_link|run|serve)\b(?!\.__(?:code|doc)__)"
+"""What `erudition.cli` and `erudition.ui` run their commands or give a login by: asked only of code that Python is given."""
+_RUNS_IT = re.compile(r"\berudition\.__main__\b|\brun_module\(\W*erudition\b")
+_IMPORTS_IT = re.compile(r"\berudition\.(?:cli|ui)\s+import\b\s*(\([^()]*|[^\n;(]*)")
+_LONGEST_CODE = 100_000
+_INLINE_PYTHON = re.compile(r"-[bBdEhiIOPqRsSuvVx]*c(.*)", re.DOTALL)
+_NAMES_IT = re.compile(r"\b(?:cli|ui)\s+as\s+(\w+)|\b(\w+)\s*=(?=[^\n;=]*\berudition\.(?:cli|ui)\b)")
+_USES_IT = re.compile(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_STARTS_ERUDITION}")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 _CONFIG_WRITE_VERBS = {"set", "unset", "rename-section", "remove-section"}
@@ -226,6 +235,7 @@ _CONFIG_OPTIONS = ("-c", "--config-env")
 _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
 _REDIRECT_KEYS = ("remote", "url.", "include")
 _NOT_FROM_PYTHON = "{} can't call erudition's {} from Python: only the personal account changes access"
+_NOT_STARTED_BY_PYTHON = "{} can't start erudition by its {} from Python: run the `erudition` command itself"
 _ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
 _ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
@@ -513,6 +523,37 @@ def _starts_python(args: list[str]) -> bool:
         {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
 
 
+def _starts_erudition(call: Call, command: str) -> str | None:
+    """The function by which code that Python is given in a call starts erudition's command line or its page, whatever name
+    the code gives the module: read in all of `command` where the code alone doesn't tell what it runs."""
+    at, words = shellread.program_at(call.args), list(pairwise([*call.args, ""]))
+    if "erudition" not in command or not _starts_python(call.args) and not any(
+            _PYTHON.fullmatch(_program(word)) and (i <= at or after[:1] == "-") for i, (word, after) in enumerate(words)):
+        return None
+    inline = [given[1] or after for word, after in words if (given := _INLINE_PYTHON.fullmatch(word))]
+    runs = _what_runs("\n".join(inline or call.command.texts or [call.raw] * call.piped))
+    code = command if runs is None else runs
+    names = {"cli", "ui", *(name for pair in _NAMES_IT.findall(code) for name in pair)}
+    if by := re.search(rf"\*|{_STARTS_ERUDITION}", " ".join(_IMPORTS_IT.findall(code))):
+        return by[1] or "main"
+    return "main" if _RUNS_IT.search(code) else next((by for name, by in _USES_IT.findall(code) if name in names), None)
+
+
+def _what_runs(code: str) -> str | None:
+    """Python's `code` without its strings, which are text to it unless they are a mere name, or None when it can't be
+    read, is too long to be read in time or runs a string itself."""
+    if len(code) > _LONGEST_CODE:
+        return None
+    try:
+        nodes = list(ast.walk(tree := ast.parse(code)))
+        for node in nodes:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and not re.fullmatch(r"[\w.]+", node.value):
+                node.value = ""
+        return None if any(isinstance(node, ast.Name) and node.id in ("exec", "eval") for node in nodes) else ast.unparse(tree)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+
 def _only_prints(command: shellread.Command) -> bool:
     """Whether a command does nothing but print what it reads in files that its own words name."""
     if command.inner or command.texts or command.grouped or command.opened or command.closed or LIVE in "".join(command.words) or any(
@@ -601,6 +642,8 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                             f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
             if _starts_python(call.args) and (code := _ADMIN_CODE.search(command)):
                 return _NOT_FROM_PYTHON.format(account, code.group(1))
+            if by := _starts_erudition(call, command):
+                return _NOT_STARTED_BY_PYTHON.format(account, by)
             if refused := _reaches(call, vault):
                 return f"{account} {refused}"
         if what := unread(whole):

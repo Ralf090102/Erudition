@@ -44,6 +44,7 @@ CODE = {
     "only the personal account changes access": [
         "from erudition import access_plan", "from erudition.access import write_lock", "from erudition import cli; cli.main()"],
     "the access files are the personal account's": ["print(open(\"access.lock\").read())", "open(\"machines.toml\", \"a\")"],
+    "from Python: run the `erudition` command itself": ["from erudition import ui; ui.run([])", "from erudition.cli import main"],
     "hold the page's logins": ["print(open(\"<vault>/.erudition/ui.json\").read())"],
 }
 STARTS = [
@@ -70,7 +71,8 @@ def test_code_that_python_is_refused_is_refused_however_python_is_started(judged
     "'from erudition import access_plan' | uv run -", "$c = 'from erudition import access_plan'\n$c | uv run -",
     "@'\nfrom erudition.access import write_lock\n'@ | uv run --with rich -", "py -3 -c \"from erudition.access import write_lock\"",
     "ipython -c \"from erudition import access_plan\"", "'print(open(\"access.lock\").read())' | uv run -",
-    "'print(open(\"<vault>/.erudition/ui.json\").read())' | uv run -",
+    "'print(open(\"<vault>/.erudition/ui.json\").read())' | uv run -", "python -c \"from erudition.ui import link_for\"", "'from erudition.cli import main' | python -",
+    "$env:CLAUDE_CONFIG_DIR = $null; python -c 'from erudition import ui; ui.run([])'", "@'\nfrom erudition import ui\nui.run([])\n'@ | uv run -",
 ])
 def test_the_same_in_powershell(judged, command):
     answer, err = judged(command, tool="PowerShell")
