@@ -562,7 +562,7 @@ class _Worktrees:
     def _keeps_open(self, real: Path) -> bool:
         """Whether a link to the repo at `real` closes nothing there: it holds
         the projects folder, the home folder or the account's config folder,
-        or is in the last; it holds T3 Code's home or is in it; or it holds a
+        or is in the last; it is T3 Code's home or in it; or it holds a
         repo that the account is granted. Nothing an account can make itself
         counts: T3 Code's home only where it is without a link or a variable,
         a repo only by what is at its own place, and not one around `real`."""
@@ -570,8 +570,7 @@ class _Worktrees:
         if (own is not None and access.inside(real, own)) or any(
                 access.inside(place, real) for place in (self.root, Path.home(), own) if place is not None):
             return True
-        t3 = _real(Path.home()) / _default_t3_home().name
-        if _holds(real, t3) or _holds(t3, real):
+        if _holds(_real(Path.home()) / _default_t3_home().name, real):
             return True
         account, places = self.table.accounts[self.account_id], {*self._links.values(), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
