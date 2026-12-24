@@ -652,7 +652,8 @@ def ended_at(machine: Machine, step: str | None, *args: str, uv: str | None = No
     another word, as a killed one does; the steps it came to."""
     said = {"pypi": machine.world["pypi"].url, "killed": step, "prefix": str(machine.versions.folder(machine.versions.current())),
             "tmp": str(machine.world["tmp"]), "running": str(machine.running), "uv": uv or REAL_UV, "args": [*args, "--vault", str(machine.world["vault"])]}
-    done = subprocess.run([sys.executable, "-c", UPGRADES, json.dumps(said)], capture_output=True, text=True, encoding="utf-8", timeout=120)
+    done = subprocess.run([sys.executable, "-c", UPGRADES, json.dumps(said)], capture_output=True, text=True, encoding="utf-8", timeout=120,
+                          env=os.environ | {"PYTHONIOENCODING": "utf-8"})
     assert done.returncode == (9 if step else 0), done
     return [line.removeprefix("step ") for line in done.stdout.splitlines() if line.startswith("step ")]
 
@@ -1215,7 +1216,8 @@ def test_a_changed_folder_that_a_session_runs_from_is_left_and_not_used(machine,
 def test_the_version_is_chosen_as_for_a_uv_tool_install(machine, capsys):
     machine.install(OLD)
     with machine.versions.locked():
-        before = _tree(machine.home)
+        pass
+    before = _tree(machine.home)
     for version in ("0.10.5", NEW):
         machine.release(version)
 

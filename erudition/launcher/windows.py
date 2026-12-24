@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 HOME = "@HOME@"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
-READ_TRIES, READ_PAUSE = 5, 0.01
+READ_TRIES, READ_PAUSE = 25, 0.01
 YES = 77
 ASK = """import sys
 del sys.argv[0]
