@@ -167,24 +167,49 @@ def test_a_note_and_a_folder_that_cant_be_opened_are_named(world):
 @pytest.mark.parametrize("folder", ["01-Projects", "01-Projects/Kestrel"])
 def test_a_folder_that_cant_be_opened_is_named_itself(world, folder, mode):
     """The one the zone's notes are in too, and the repo is scanned all the
-    same. Before Python 3.14 `access.notes_under` raises on a folder inside it
-    that can only be listed, and nothing is shared."""
+    same."""
     repo = world.code / "Kestrel"
     (repo / "docs.md").write_text("Write to someone@example.com\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "docs")
     try:
         (world.vault / folder).chmod(mode)
-        if (folder, mode) == ("01-Projects/Kestrel", 0o444) and sys.version_info < (3, 14):
-            with pytest.raises(PermissionError):
-                _scan(world)
-            return
         said = _scan(world)
     finally:
         (world.vault / folder).chmod(0o700)
     assert f"{folder}: not scanned: can't be read (PermissionError)" in said
     assert len({line for line in said if ": not scanned: " in line and line.startswith("01-Projects")}) == 1, said
     assert any(line.startswith("Kestrel/docs.md:1: email") for line in said), said
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its own user can't read")
+@pytest.mark.parametrize("mode", [0, 0o444, 0o111], ids=["closed", "listed only", "entered only"])
+@pytest.mark.parametrize("folder", ["02-Areas", "02-Areas/Fitness", "05-Self/Old", "00-Inbox", "01-Projects/Orion/Sub"])
+def test_a_folder_whose_titles_cant_be_looked_for_is_named_and_needs_a_yes(world, folder, mode):
+    """A note in there may lend its name to a line of what is shared, and
+    nobody would know."""
+    (world.vault / folder / "Deep").mkdir(parents=True, exist_ok=True)
+    assert _scan(world) == []
+    try:
+        (world.vault / folder).chmod(mode)
+        assert _scan(world) == [f"{folder}: not scanned: can't be read (PermissionError)"]
+        result = cli(world, *ADD_KESTREL)
+    finally:
+        (world.vault / folder).chmod(0o700)
+    assert result.returncode == 2, result.stdout
+    assert f"{folder}: not scanned: " in result.stdout and "rerun with --yes" in result.stdout, result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its own user can't read")
+def test_a_closed_folder_in_the_inbox_hides_no_title(world):
+    """Only the notes at the inbox's top level are looked for."""
+    closed = world.vault / "00-Inbox/Old"
+    closed.mkdir(parents=True)
+    try:
+        closed.chmod(0)
+        assert _scan(world) == []
+    finally:
+        closed.chmod(0o700)
 
 
 def test_repo_commit_messages_are_scanned(world):

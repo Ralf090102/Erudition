@@ -449,8 +449,7 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
-        # platform: Windows can't list a junction that leads back into its own folder, and `rglob` raises for one up to Python 3.12.
-        below = (Path(folder, name) for folder, _, names in os.walk(path) for name in names if not name.startswith(".git"))
+        below = (folder / name for folder, _, names in access.walk(path) for name in names if not name.startswith(".git"))
         for candidate in [path] if os.path.isfile(path) else sorted(p for p in below if os.path.isfile(p)):
             try:
                 real = candidate.resolve().relative_to(root).as_posix()
@@ -516,45 +515,26 @@ def _unreadable(exc: OSError) -> str:
     return f"can't be read ({exc.__class__.__name__})"
 
 
-def _closed(folder: str | Path) -> OSError | None:
-    """Why `folder` can't be listed or entered, None for one that can or isn't there."""
-    try:
-        os.scandir(folder).close()
-        os.stat(os.path.join(folder, os.curdir))
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    except OSError as exc:
-        return exc
+def _closed_on_the_way(vault: Path, to: str) -> OSError | None:
+    """Why the first of the folders above `to` that can't be listed or
+    entered can't be; None when they all can, or aren't there."""
+    failed: list[OSError] = []
+    for folder in reversed(PurePosixPath(to).parents):
+        next(access.walk(vault / folder, failed.append), None)
+        if failed:
+            return failed[0]
     return None
 
 
-def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[str]:
-    """A line for each folder that hides something from the scan: the first
-    closed one on the way to an entry or to the `projects` notes, whose names
-    are looked for, and each one under an entry."""
-    failed: list[OSError] = []
-    for way in (*(PurePosixPath(entry).parents for entry in entries), (PurePosixPath(projects), *PurePosixPath(projects).parents)):
-        failed += [exc for folder in reversed(way) if (exc := _closed(vault / folder))][:1]
-    for entry in entries:
-        for folder, _, _ in os.walk(vault / entry, onerror=failed.append) if os.path.isdir(vault / entry) else ():
-            failed += filter(None, [_closed(folder)])
-    return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
-
-
-def _personal_notes(vault: Path, projects: str) -> tuple[list[Path], list[str]]:
-    """`access.personal_notes`, with those of the projects only when they can
-    be listed, and a line when a junction among them stops that. The projects'
-    own folder is `_closed_folders`' to name. Before Python 3.14 a folder that
-    can be listed and not entered raises PermissionError: nothing is shared."""
-    unread = []
-    if _closed(vault / projects) is None:
-        try:
-            return access.personal_notes(vault, projects), []
-        except PermissionError:
-            raise
-        except OSError as exc:
-            unread.append(f"{projects}{_NOT_SCANNED}{_unreadable(exc)}")
-    return access.personal_notes(vault, os.devnull), unread
+def _not_scanned(vault: Path, failed: Iterable[OSError | None]) -> list[str]:
+    """A line for each folder that hides something from the scan, but for one
+    inside another of them."""
+    why: dict[str, str] = {}
+    for exc in filter(None, failed):
+        folder = Path(exc.filename).relative_to(vault).as_posix()
+        if not any(path_under(folder, known) for known in why):
+            why[folder] = _unreadable(exc)
+    return [f"{folder}{_NOT_SCANNED}{text}" for folder, text in why.items()]
 
 
 def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
@@ -568,17 +548,27 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
     its repo names and the account IDs (`touched_by`, Log tags) are never
     personal terms."""
     zone = table.zones[zone_id]
-    return _scanned(vault, table, zone, deny_terms, _files_under(vault, zone.notes), zone.repos)
+    return _scanned(vault, table, zone, deny_terms, zone.notes, _files_under(vault, zone.notes), zone.repos)
 
 
 def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms: Sequence[str],
-             files: Sequence[Path], repos: Sequence[str]) -> Prescan:
-    """`prescan` of only those `files` and `repos` of `zone`."""
+             entries: Sequence[str], files: Sequence[Path], repos: Sequence[str]) -> Prescan:
+    """`prescan` of only those `files`, which are under `entries`, and `repos`
+    of `zone`. A folder that can't be read counts when it may hold one of the
+    files, or a note whose name they are searched for."""
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    personal_notes, unlisted = _personal_notes(vault, root)
-    shared_notes = [n for n in personal_notes
-                    if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
+
+    def shared(path: str | Path) -> bool:
+        return any(path_under(Path(path).relative_to(vault).as_posix(), entry) for entry in zone.notes)
+
+    failed = [_closed_on_the_way(vault, entry) for entry in entries]
+    for entry in entries:
+        for _ in access.walk(vault / entry, failed.append):
+            pass
+    unnamed: list[OSError] = []
+    shared_notes = [note for note in access.personal_notes(vault, root, unnamed.append) if not shared(note)]
+    failed += [_closed_on_the_way(vault, root), *(exc for exc in unnamed if not shared(exc.filename))]
     visible = repo_names | {account.casefold() for account in table.accounts}
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
     checks = [_words("deny term", deny_terms)] if deny_terms else []
@@ -586,7 +576,7 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    found = Prescan(unread=[*_closed_folders(vault, zone.notes, root), *unlisted])
+    found = Prescan(unread=_not_scanned(vault, failed))
     for path in files:
         found.add_file(path.relative_to(vault).as_posix(), path, checks)
     projects_root = table.projects_root(host_key())
@@ -610,16 +600,12 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
 
 def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) -> Prescan:
     """What `prescan` finds in personal file `target` alone, judged as if it
-    had joined `zone_id`: the zone's own notes are no personal terms there.
-    A folder above it that can't be read counts too, and the projects', whose
-    names it is searched for."""
+    had joined `zone_id`: the zone's own notes are no personal terms there."""
     zone = table.zones[zone_id]
     widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
     probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
-    found = _scanned(vault, probe, widened, Vault(vault).manifest.automation.deny_terms, _files_under(vault, [target]), ())
-    return Prescan(found.hits,
-                   [line for line in found.unread for where in [line.partition(_NOT_SCANNED)[0]]
-                    if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
+    deny_terms = Vault(vault).manifest.automation.deny_terms
+    return _scanned(vault, probe, widened, deny_terms, [target], _files_under(vault, [target]), ())
 
 
 Kind = Literal["approve", "grant", "revoke", "grants", "suggest"]
@@ -674,7 +660,7 @@ class Plan:
             files = [f for f in _files_under(self.vault, zone.notes) if self._newly_read(f)]
             repos = [name for name in zone.repos if self._newly_read_repo(zone, name)]
             if files or repos or (zone.id in widened and suggest.readers(self.table, zone.id)):
-                scanned = _scanned(self.vault, self.table, zone, deny_terms, files, repos)
+                scanned = _scanned(self.vault, self.table, zone, deny_terms, zone.notes, files, repos)
                 found.hits.extend(scanned.hits)
                 found.unread.extend(line for line in scanned.unread if line not in found.unread)
         return found
@@ -824,12 +810,12 @@ def plan_suggest(vault: Path, zone: str) -> Plan:
     """Nothing but the offers of shared zone `zone`, whatever the last
     approval held."""
     _require_personal(vault, "change access")
-    read, _ = _live(vault)
+    read, declared = _live(vault)
     table = _checked_table(read.text)
     if zone not in table.zones or table.zones[zone].kind != "shared":
         known = ", ".join(sorted(z for z, spec in table.zones.items() if spec.kind == "shared")) or "none"
         raise AccessCliError(f"{zone!r} is not a shared zone; suggestions are for shared zones: {known}", 2)
-    return _planned("suggest", vault, read, read.text, table, linking=(zone,))
+    return _planned("suggest", vault, read, read.text, table, linking=(zone,), rewrites="access" not in declared)
 
 
 def with_offers(plan: Plan, chosen: Iterable[suggest.Offer]) -> Plan:
@@ -886,6 +872,8 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
     writes = plan.rewrites or (approve and bool(plan.lines))
     with logline.vault_lock(vault) if writes else contextlib.nullcontext():
         _refuse_unless(vault, plan.before)
+        if not plan.rewrites and _manifest_text(vault).text != plan.text:
+            raise AccessCliError("The plan's text isn't the manifest's; look again.")
         if plan.rewrites:
             after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
         if approve and plan.lines:

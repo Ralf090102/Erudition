@@ -1165,13 +1165,40 @@ def title(note: Path) -> str:
     return re.sub(r"\[\[|\]\]|[*_`]", "", found).strip()
 
 
-def notes_under(folder: Path, recursive: bool = True) -> list[Path]:
-    found = folder.rglob("*.md") if recursive else folder.glob("*.md")
-    return sorted(p for p in found if p.is_file())
+Closed = Callable[[OSError], object]
 
 
-def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES) -> list[Path]:
-    """Every note the personal-term list is built from.
+def walk(folder: Path, closed: Closed | None = None) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """`folder` and each folder below it, as (path, names of its folders,
+    names of its files). It goes through no link and no junction, which can
+    lead in a circle. `closed` is told of each folder that is there and can't
+    be listed or entered."""
+    from erudition.lint import is_junction
+
+    def told(exc: OSError) -> None:
+        if closed is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            closed(exc)
+
+    for at, below, names in os.walk(folder, onerror=told):
+        try:
+            os.stat(os.path.join(at, os.curdir))
+        except OSError as exc:
+            told(exc)
+        folders = sorted(below)
+        below[:] = [name for name in folders if not is_junction(os.path.join(at, name))]
+        yield Path(at), folders, names
+
+
+def notes_under(folder: Path, recursive: bool = True, closed: Closed | None = None) -> list[Path]:
+    """Every note in `folder`, and with `recursive` in the folders `walk`
+    finds below it."""
+    folders = walk(folder, closed) if recursive else itertools.islice(walk(folder, closed), 1)
+    return sorted(at / name for at, _, names in folders for name in names
+                  if name.lower().endswith(".md") and os.path.isfile(at / name))
+
+
+def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES, closed: Closed | None = None) -> list[Path]:
+    """Every note the personal-term list is built from; `closed` as in `walk`.
 
     Terms that mark a note as personal: the H1 and the file name of every note
     under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
@@ -1182,11 +1209,10 @@ def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES) -> 
     characters, a few generic words that would match ordinary code, and tool,
     skill and MCP names (`Erudition`, `mcp__*`, `ALLOWED_NAMES`) are never terms.
     """
-    notes = notes_under(vault / "02-Areas") + notes_under(vault / "05-Self") + notes_under(vault / "00-Inbox", False)
-    projects = vault / projects_root
-    if projects.is_dir():
-        for folder in sorted(p for p in projects.iterdir() if p.is_dir()):
-            notes += notes_under(folder)
+    notes = [note for folder in ("02-Areas", "05-Self") for note in notes_under(vault / folder, closed=closed)]
+    notes += notes_under(vault / "00-Inbox", False, closed)
+    for projects, folders, _ in itertools.islice(walk(vault / projects_root, closed), 1):
+        notes += [note for name in folders for note in notes_under(projects / name, closed=closed)]
     return notes
 
 

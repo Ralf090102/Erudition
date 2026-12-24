@@ -23,7 +23,7 @@ from test_access_runs import (
     ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, really_held, refused, wider,
 )
 
-from erudition import access, access_cli, access_plan, bootstrap, denyrules, suggest
+from erudition import access, access_cli, access_plan, bootstrap, denyrules, lint, suggest
 from erudition.access import ACTIONS
 from erudition.access_plan import AccessCliError, Changed, Plan, Reach
 from erudition.manifest import load_manifest
@@ -202,8 +202,7 @@ def test_a_file_the_scan_cant_judge_is_named_with_the_hits(world):
 @pytest.mark.parametrize(("zone", "folder"), [("shared/alpha", "Shared/Alpha"), ("shared/garden", "01-Projects/Garden")])
 def test_a_folder_that_leads_back_into_its_own_zone_is_not_scanned(world, monkeypatch, zone, folder):
     """A junction does on Windows, and listing it ends in an error that is no
-    PermissionError. Here a refused `os.scandir` stands in for it. Among the
-    projects it can also cost the names of their notes: that is said too."""
+    PermissionError. Here a refused `os.scandir` stands in for it."""
     world.write(f"{folder}/loop/in.md", "x\n")
     world.write(f"{folder}/mail.md", "someone@example.com\n")
     scandir = os.scandir
@@ -215,10 +214,75 @@ def test_a_folder_that_leads_back_into_its_own_zone_is_not_scanned(world, monkey
 
     monkeypatch.setattr(os, "scandir", refusing)
     hits = access_plan.plan_grant(world.vault, "acme", zone, ["read"]).hits
-    loop, *names = hits.unread
-    assert loop == f"{folder}/loop: not scanned: can't be read (OSError)"
-    assert names == [] or (zone, names) == ("shared/garden", ["01-Projects: not scanned: can't be read (OSError)"])
+    assert hits.unread == [f"{folder}/loop: not scanned: can't be read (OSError)"]
     assert f"{folder}/mail.md:1: email: someone@example.com" in hits.hits
+
+
+def _links_as_junctions(monkeypatch) -> None:
+    """Links to folders as Windows' junctions are: a walk takes them for plain
+    folders. One that ends up in a circle fails here before it runs away."""
+    walk = os.walk
+
+    def through(top, topdown=True, onerror=None, followlinks=False):
+        for count, step in enumerate(walk(top, topdown, onerror, followlinks=True)):
+            assert count < 500, "the walk goes in circles"
+            yield step
+
+    monkeypatch.setattr(os, "walk", through)
+    monkeypatch.setattr(lint, "is_junction", os.path.islink)
+
+
+def _linked(world: World, link: str, to: str) -> None:
+    (world.vault / link).symlink_to(world.vault / to, target_is_directory=True)
+
+
+def _junction(world: World, link: str, to: str) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(str(world.vault / to), str(world.vault / link))
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(_linked, marks=pytest.mark.skipif(sys.platform == "win32", reason="stands in for a junction")),
+    pytest.param(_junction, marks=pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows' own")),
+], ids=["a stand-in", "a junction"])
+@pytest.mark.parametrize("links", [
+    ("Shared/Alpha/back",), ("Shared/Alpha/back", "Shared/Alpha/again"), ("02-Areas/Rowing/back", "02-Areas/again"),
+    ("01-Projects/Zed/back", "01-Projects/Garden/again"),
+], ids=["one in the zone", "two in the zone", "the areas", "the projects"])
+def test_the_scan_goes_through_no_junction(world, monkeypatch, make, links):
+    """Two that lead back in never ended; one gave a copy of each hit for
+    every turn it could take."""
+    world.write("Shared/Alpha/mail.md", "someone@example.com about Rowing\n")
+    plain = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).hits
+    assert plain.hits == ["Shared/Alpha/mail.md:1: email: someone@example.com", "Shared/Alpha/mail.md:1: personal note: Rowing"]
+    if make is _linked:
+        _links_as_junctions(monkeypatch)
+    for link in links:
+        make(world, link, link.rpartition("/")[0])
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    assert (plan.hits.hits, plan.hits.unread) == (plain.hits, []) and plan.gains["acme"]["read"].count == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a privilege there")
+def test_a_linked_project_folder_still_lends_the_names_of_its_notes(world):
+    """It is entered once, as the folder it stands for would be."""
+    world.write("Archive/Kayak/Kayak.md", "# Kayak\n")
+    _linked(world, "01-Projects/Kayak", "Archive/Kayak")
+    world.write("Shared/Alpha/More.md", "Bring the Kayak\n")
+    hits = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).hits
+    assert hits.hits == ["Shared/Alpha/More.md:1: personal note: Kayak"]
+
+
+@needs_modes
+def test_a_folder_closed_in_the_areas_is_named_with_an_offered_file_too(world):
+    """The offered file is searched for the names in there; the zone's own
+    folders say nothing about it."""
+    world.write("Shared/Alpha/Sub/x.md", "x\n")
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    offer = plan.offers.personal_offers[0]
+    with shut(world.vault / "02-Areas/Rowing"), shut(world.vault / "Shared/Alpha/Sub"):
+        assert plan.hits_in(offer).unread == ["02-Areas/Rowing: not scanned: can't be read (PermissionError)"]
 
 
 # With offers
@@ -239,6 +303,31 @@ def test_a_chosen_file_joins_the_plan_and_the_first_plan_stays(world):
     assert plan.text == text and plan.gains["acme"]["read"].count == 2
     assert access_plan.with_offers(plan, [linked, beta]).text == access_plan.with_offers(taken, [beta]).text != taken.text
     assert access_plan.with_offers(plan, []).text == plan.text
+
+
+def test_a_file_that_joined_brings_no_offers_of_its_own(world):
+    """Offers go one hop: what the granted notes link to, and no further."""
+    world.write("Notes/Linked.md", "# Linked\n\n[[Second]]\n")
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    taken = access_plan.with_offers(plan, plan.offers.personal_offers)
+    assert "Notes/Linked.md" in taken.table.zones["shared/alpha"].notes
+    assert "Notes/Second.md" not in {**plan.offers.kinds(), **taken.offers.kinds()} and taken.offers.personal_offers == ()
+
+
+def test_a_revoke_offers_nothing_though_a_wider_grant_waits(world):
+    wider(world)
+    assert access_plan.plan_approve(world.vault).offers.offers()
+    plan = access_plan.plan_revoke(world.vault, "acme", "professional/acme", ["log"])
+    assert plan.offers.offers() == [] and plan.offers.kinds() == {}
+
+
+def test_several_grants_offer_only_what_is_linked_from_a_zone_newly_read(world):
+    world.write("Shared/Beta/One.md", "# One\n\n[[Second]]\n")
+    wider(world)
+    world.approve()
+    plan = access_plan.plan_grants(world.vault, {("acme", "shared/alpha"): "read,write", ("acme", "shared/beta"): "read"})
+    assert plan.table.accounts["acme"].allows("shared/alpha", "write") and set(plan.offers.kinds()) == {"Notes/Second.md"}
+    assert access_plan.plan_grants(world.vault, {("acme", "shared/alpha"): "read,write"}).offers.kinds() == {}
 
 
 def test_a_term_that_is_never_shared_is_found_in_an_offered_file(world):
@@ -401,6 +490,24 @@ def test_a_plan_whose_table_is_not_its_texts_is_refused(world, how, approve):
     with pytest.raises(AccessCliError, match=r"^The plan's table isn't the one its manifest declares; look again\.$"):
         access_plan.apply(_of_another_plan(plan, other)[how], approve=approve)
     assert _state(world) == before
+
+
+@pytest.mark.parametrize("approve", [True, False], ids=["with its approval", "the manifest alone"])
+def test_a_plan_that_hides_its_change_of_the_manifest_is_refused(world, approve):
+    """Applied, it would approve a table that no manifest declares."""
+    plan = dataclasses.replace(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), rewrites=False)
+    before = world.tree()
+    with pytest.raises(AccessCliError, match=r"^The plan's text isn't the manifest's; look again\.$"):
+        access_plan.apply(plan, approve=approve)
+    assert world.tree() == before
+
+
+def test_a_plan_of_offers_alone_is_applied_whatever_the_manifest_lacks(world):
+    """Without `[access]` its text has that table added."""
+    world.swap("[access]\nschema = 2\n", "")
+    plan = access_plan.plan_suggest(world.vault, "shared/alpha")
+    access_plan.apply(plan, approve=False)
+    assert plan.text.count("[access]") == 1 and world.manifest.read_text(encoding="utf-8") == plan.text
 
 
 def test_a_plan_stays_with_its_vault_when_the_working_folder_changes(world, monkeypatch):

@@ -117,6 +117,11 @@ def test_a_wiki_link_to_a_personal_note_is_a_personal_suggestion(world):
     assert kinds(world) == {"Notes/Linked.md": "personal"}
 
 
+def test_a_note_whose_ending_is_in_capitals_is_searched_for_links_too(world):
+    (world.vault / "Shared/Alpha/UP.MD").write_text("# Up\n\nSee [[Second]].\n", encoding="utf-8")
+    assert kinds(world) == {"Notes/Second.md": "personal"}
+
+
 @pytest.mark.parametrize(("body", "target"), [
     ("[[Linked]]", "Notes/Linked.md"),
     ("[[Linked|the linked note]]", "Notes/Linked.md"),
