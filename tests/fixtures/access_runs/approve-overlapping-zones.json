@@ -1,0 +1,12 @@
+{
+ "command": "access approve --yes",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Nothing approved: zones.\"shared/alpha\" and zones.\"shared/beta\": notes 'Shared/Alpha' and 'Shared/Alpha/Deep' overlap\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

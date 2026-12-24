@@ -1,0 +1,12 @@
+{
+ "command": "zone revoke personal shared/alpha",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "The personal account holds every grant; nothing to change.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

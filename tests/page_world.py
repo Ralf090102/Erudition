@@ -15,7 +15,9 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, Protocol
 
 import ui_world
 from erudition import threadpage
@@ -217,6 +219,46 @@ class Transcript:
         return path
 
 
+class Writes(Protocol):
+    """A made-up transcript, this one or a test file's own."""
+
+    def add(self, kind: str, **fields: Any) -> None: ...
+
+
+def called(log: Writes, call: str, tool: str, given: dict, said: str, tokens: int, more: dict, **fields: object) -> None:
+    """A call with its answer, and what Claude Code notes beside that."""
+    log.add("assistant", message={"model": MODEL, "content": [{"type": "tool_use", "id": call, "name": tool, "input": given}],
+                                  "usage": {"input_tokens": tokens}}, **fields)
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": call, "content": said}]}, toolUseResult=more, **fields)
+
+
+def launched(log: Writes, call: str, agent: str, says: str = "Survey", *, tool: str = "Agent", in_the_background: bool = True,
+             tokens: int = 1_000, **fields: object) -> None:
+    """A subagent's call. In the background its answer comes at once, with
+    `isAsync` (counted 2026-12-24: 106 of 398 calls)."""
+    more = {"status": "async_launched", "isAsync": True} if in_the_background else {"status": "completed"}
+    called(log, call, tool, {"description": says, "prompt": "p"}, "Async agent launched" if in_the_background else "Done", tokens, {**more, "agentId": agent}, **fields)
+
+
+def ends(log: Writes, agent: str, call: str = "", status: str = "completed", as_attachment: bool = False) -> None:
+    """The report of a subagent's end. It names the call that started it, or
+    the message that resumed it; a stopped one's names none."""
+    said = (f"<task-notification>\n<task-id>{agent}</task-id>\n" + (f"<tool-use-id>{call}</tool-use-id>\n" if call else "")
+            + f"<status>{status}</status>\n<summary>Agent ended</summary>\n<result>See <task-id>another</task-id></result>\n</task-notification>")
+    origin = {"kind": "task-notification"}
+    if as_attachment:
+        log.add("attachment", attachment={"type": "queued_command", "prompt": said, "commandMode": "task-notification", "origin": origin})
+    else:
+        log.add("user", promptSource="system", origin=origin, message={"role": "user", "content": said})
+
+
+def messaged(log: Writes, agent: str, resumed: bool) -> None:
+    """A message to a subagent resumes one that had ended, and waits for one
+    at work."""
+    more = {"resumedAgentId": agent, "revivedAgentId": agent} if resumed else {"queuedForAgent": agent}
+    called(log, "toolu_message", "SendMessage", {"to": agent, "message": "Go on"}, "Sent", 1_000, {"success": True, **more})
+
+
 def garden_session(vault: Path, code: Path) -> Transcript:
     log = Transcript(GARDEN, code / "Garden")
     log.prompt("Plan the beds")
@@ -388,3 +430,30 @@ def declare_inputs(vault: Path) -> None:
         for rel in ("docs/ovens.md", *(["specs/v2/plan.md"] if n > 1 else [])):
             log.tool("Read", {"file_path": str(code / rel)}, "text", 1000)
         log.save(vault.parent / "home/.claude")
+
+
+# --- subagents (v21/14) ---------------------------------------------------------------------
+
+
+def subagent(transcript: Path, name: str, cwd: Path, reads: Iterable[Path | str] = (), call: str = "", tokens: int = 1000,
+             ran: Iterable[str] = (), loaded: Iterable[Path] = (), **meta: str) -> Path:
+    """The files of a subagent of the session `transcript`, which worked in
+    `cwd`, read these and `ran` these commands, after Claude Code had
+    `loaded` some for it; its meta file names the `call` that started it."""
+    log = Transcript(transcript.stem, cwd)
+    log.base = {**log.base, "isSidechain": True, "agentId": name}
+    log.prompt("Look into it")
+    if files := [{"path": str(path), "type": "Project", "content": "Be brief."} for path in loaded]:
+        log.add("attachment", attachment={"type": "instructions", "files": files})
+    for path in reads:
+        log.tool("Read", {"file_path": str(path)}, "text", tokens)
+    for command in ran:
+        log.tool("Bash", {"command": command}, "text", tokens)
+    log.add("assistant", message={"model": MODEL, "content": [], "usage": {"input_tokens": tokens}})
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"agentType": "general-purpose", "spawnDepth": 1, **({"toolUseId": call} if call else {}), **meta}
+    (folder / f"agent-{name}.meta.json").write_text(json.dumps(said), encoding="utf-8")
+    path = folder / f"agent-{name}.jsonl"
+    path.write_text("".join(line + "\n" for line in log.lines), encoding="utf-8", newline="\n")
+    return path

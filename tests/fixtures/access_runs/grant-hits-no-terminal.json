@@ -1,0 +1,14 @@
+{
+ "command": "zone grant acme shared/alpha read",
+ "account": "personal",
+ "answers": null,
+ "exit": 2,
+ "stdout": [
+  "Shared/Alpha/More.md:3: email: someone@example.com\n",
+  "Shared/Alpha/More.md:4: personal note: Rowing\n",
+  "rerun with --yes\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

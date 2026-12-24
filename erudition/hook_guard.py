@@ -39,6 +39,8 @@ LONGEST = 3.0
 """By the clock, for a question that never ends."""
 WAITS = 3.0
 """For one question of the personal account's first reading, which may reckon as long as it did in 0.20.0."""
+HELD = 1.0
+"""For a file that another program holds, so that both the manifest and the note interface leave time to judge."""
 ANSWERS = 2.0
 """For the machine that a network share is on to say anything, which Windows may wait a minute for."""
 TOO_MUCH = "this command is too much to judge at once: split it into separate commands"
@@ -202,7 +204,8 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
             return None
         if table is None:
             return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
-        zone = denyrules.folder_zone(table, root / top, root, vault)
+        with denyrules.waiting_at_most(HELD):
+            zone = denyrules.folder_zone(table, root / top, root, vault)
         spec = table.accounts.get(account.id)
         if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
             return None
@@ -254,8 +257,11 @@ def _policy_of(vault: Path | None, table: access.AccessTable | None, strict: boo
     from erudition import review
 
     def policy_of(target: review.Target) -> str:
+        from erudition import denyrules
+
         root = _projects_root(vault, table, host_key()) if vault is not None else None
-        return review.policy(vault, table, root, target, strict)
+        with denyrules.waiting_at_most(HELD):
+            return review.policy(vault, table, root, target, strict)
 
     return policy_of
 

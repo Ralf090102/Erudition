@@ -4,15 +4,20 @@ without touching the user's own rules."""
 
 from __future__ import annotations
 
+import errno
 import json
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import ui_world
-from repo_world import HOST, REPOS, build, clone, git, with_grant
+from repo_world import HOST, MANIFEST, REPOS, build, clone, git, with_grant
+from test_access_runs import clock, really_held, refused
 
-from erudition import access, denyrules, doctor, hook_account, hooks
+from erudition import access, dailynote, denyrules, doctor, hook_account, hooks, vault
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -158,6 +163,193 @@ def test_a_folder_without_git_has_no_origin_even_inside_a_repo(world):
     assert denyrules.origin_of(world.code / "JAT" / "docs") is None
 
 
+SIGNS = ["Pay[slips]", "a[b", "[!a]", "[]"] + ([] if os.name == "nt" else [
+    "*", "**", "a*b", "[a-z]*", "?", "a?b", "a\\b", "\\[a]", "a\\", "x ", " ", "!x", "a{b,c}", "a(b)"])
+SIBLINGS = ["Payslip", "Pays", "a", "b", "ab", "axb", "a.b", "x", "zz", "a-b"]
+
+
+@pytest.mark.parametrize("name", SIGNS)
+def test_the_rule_on_a_folder_means_that_folder_whatever_signs_its_name_holds(world, name):
+    """Claude Code reads the path in a rule as a gitignore pattern, so git is
+    the judge here. Claude Code 2.1.356 itself was asked too, on 2026-12-24:
+    it agrees, and with the backslash that git also takes it does not."""
+    git(world.code, "init", "-q")
+    for rule in denyrules.path_rules(Path("/", name)):
+        (world.code / ".gitignore").write_text(rule.partition("(")[2][1:-1] + "\n", encoding="utf-8")
+        asked = "".join(f"{folder}/deep/note.md\0" for folder in (name, *SIBLINGS))
+        ignored = subprocess.run(["git", "-C", str(world.code), "check-ignore", "--no-index", "-z", "--stdin"],
+                                 input=asked, capture_output=True, encoding="utf-8")
+        assert ignored.stdout == f"{name}/deep/note.md\0"
+
+
+@pytest.mark.parametrize("name", ["Pay[slips]"] if os.name == "nt" else ["Pay[slips]", "*", "a?b", "a\\b"])
+def test_a_rule_in_the_spelling_of_an_older_release_is_replaced(world, monkeypatch, name):
+    repo = clone(world.code, name, None)
+    plain = [rule.replace(vault_rule(repo), f"{vault_rule(repo.parent)}/{name}") for rule in _rules(repo)]
+    assert plain != _rules(repo)
+    with monkeypatch.context() as older:
+        older.setattr(denyrules, "RULES_VERSION", 4)
+        older.setattr("erudition.bootstrap._AS_ITSELF", {})
+        _refresh(world)
+    assert set(plain) <= set(_deny(world)) and not set(_rules(repo)) & set(_deny(world))
+    assert {(change.rule, change.added) for change in _refresh(world)} == {
+        *((rule, False) for rule in plain), *((rule, True) for rule in _rules(repo))}
+    assert set(_rules(repo)) <= set(_deny(world)) and not set(plain) & set(_deny(world))
+
+
+def test_settings_with_a_byte_order_mark_are_read_and_keep_it(world):
+    """PowerShell 5 and older editors on Windows put one there."""
+    mark = "\ufeff".encode()
+    world.settings.write_bytes(mark + b'{"theme": "dark"}')
+    _refresh(world)
+    data = world.settings.read_bytes()
+    assert data.startswith(mark) and not data.removeprefix(mark).startswith(mark)
+    saved = json.loads(data.removeprefix(mark))
+    assert saved["theme"] == "dark" and set(_rules(world.vault)) <= set(saved["permissions"]["deny"])
+    assert _refresh(world) == [] and world.settings.read_bytes() == data
+
+
+def _saved_meanwhile(world, monkeypatch, texts: list[str]) -> None:
+    """Another program saves the settings, one of `texts` each time that
+    something of ours is on its way to the disk."""
+    flushed = os.fsync
+
+    def saving(file) -> None:
+        flushed(file)
+        if texts:
+            world.settings.write_text(texts.pop(0), encoding="utf-8")
+
+    monkeypatch.setattr(dailynote.os, "fsync", saving)
+
+
+def _themed(world, theme: str) -> str:
+    return json.dumps({**json.loads(world.settings.read_text(encoding="utf-8")), "theme": theme})
+
+
+@pytest.mark.parametrize("times", [1, 4, 10])
+def test_what_another_program_saved_since_the_settings_were_read_is_kept(world, monkeypatch, times):
+    _refresh(world)
+    repo = clone(world.code, "New", None)
+    _saved_meanwhile(world, monkeypatch, [_themed(world, f"dark {n}") for n in range(times)])
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
+    assert json.loads(world.settings.read_text(encoding="utf-8"))["theme"] == f"dark {times - 1}"
+    assert set(_rules(repo)) <= set(_deny(world)) and _refresh(world) == []
+    shutil.rmtree(repo)
+    assert [(change.rule, change.added) for change in _refresh(world)] == [(rule, False) for rule in _rules(repo)]
+
+
+def test_a_rule_that_another_programs_older_copy_brings_back_stays_erudition_s(world, monkeypatch):
+    """Only some of those that are missing, so it isn't this run's own write."""
+    old = clone(world.code, "Old", None)
+    _refresh(world)
+    older = world.settings.read_text(encoding="utf-8")
+    world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
+    new = clone(world.code, "New", None)
+    _saved_meanwhile(world, monkeypatch, [older])
+    assert [change.rule for change in _refresh(world)] == _rules(new)
+    for repo in (old, new):
+        shutil.rmtree(repo)
+    assert {(change.rule, change.added) for change in _refresh(world)} == {(rule, False) for rule in _rules(old) + _rules(new)}
+
+
+def test_settings_that_are_saved_again_and_again_are_left_as_they_are_and_named(world, monkeypatch, capsys):
+    _refresh(world)
+    repo = clone(world.code, "New", None)
+    with monkeypatch.context() as busy:
+        _saved_meanwhile(world, busy, [_themed(world, f"dark {n}") for n in range(100)])
+        capsys.readouterr()
+        assert _refresh(world) == []
+        assert capsys.readouterr().err == (
+            f"erudition: deny rules for tundra not updated: {world.settings} was changed by another program meanwhile\n")
+        assert "theme" in json.loads(world.settings.read_text(encoding="utf-8")) and not set(_rules(repo)) & set(_deny(world))
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
+    shutil.rmtree(repo)
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
+
+
+def _home_is(monkeypatch, home: Path) -> None:
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+
+
+@pytest.mark.parametrize("config", ["under the home folder", "named in full"])
+@pytest.mark.parametrize("code", ["under the home folder", "named in full"])
+def test_a_run_with_another_home_folder_leaves_the_rules_as_they_are(world, monkeypatch, capsys, config, code):
+    """A hook in a sandbox or a test: `~` leads it to other repos and other
+    config folders, or to none. The next one with the real home goes on."""
+    text = MANIFEST if config == "under the home folder" else MANIFEST.replace("~/", f"{world.home.as_posix()}/")
+    if code == "under the home folder":
+        text = text.replace("{code}", "~/Code")
+        shutil.move(world.code, world.home / "Code")
+    world.write_manifest(text)
+    world.approve()
+    _refresh(world)
+    before, record = world.settings.read_bytes(), denyrules.record_path(world.vault, "tundra")
+    known = record.read_bytes()
+    with monkeypatch.context() as sandbox:
+        for folder in (other := world.home.parent / "other", other / "Code", other / ".claude"):
+            folder.mkdir()
+        _home_is(sandbox, other)
+        capsys.readouterr()
+        assert _refresh(world) == []
+        assert f"its rules in {world.settings} are of the home folder {world.home}" in capsys.readouterr().err
+    assert (world.settings.read_bytes(), record.read_bytes()) == (before, known)
+    assert _refresh(world) == [] and capsys.readouterr().err == ""
+
+
+def test_a_home_folder_that_was_renamed_takes_the_rules_along(world, monkeypatch, capsys):
+    config = _made(world.home.parent / "claude-work")
+    world.write_manifest(MANIFEST.replace("~/.claude-work/.claude", config.as_posix()))
+    world.approve()
+    _refresh(world)
+    was, now = world.home, world.home.rename(world.home.parent / "renamed")
+    _home_is(monkeypatch, now)
+    capsys.readouterr()
+    _refresh(world)
+    deny = set(json.loads((config / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])
+    assert set(_both(now / ".t3", *T3)) <= deny and not set(_both(was / ".t3", *T3)) & deny and capsys.readouterr().err == ""
+
+
+def test_a_projects_folder_that_is_gone_for_a_while_loses_no_rule(world):
+    """It lies on a disk that isn't there just now."""
+    _refresh(world)
+    before = _deny(world)
+    away = world.code.rename(world.code.parent / "unmounted")
+    assert _refresh(world) == [] and _deny(world) == before
+    away.rename(world.code)
+    assert _refresh(world) == [] and _deny(world) == before
+    shutil.rmtree(world.code / "JAT")
+    assert {change.rule for change in _refresh(world)} == set(_rules(world.code / "JAT"))
+
+
+@pytest.mark.parametrize("name", ["testbox-2", "otherbox"])
+def test_a_run_under_another_machines_name_loses_no_rule(world, capsys, name):
+    """macOS adds "-2" to its name when another machine has it, and a session
+    can set `ERUDITION_HOST` to that of a machine the manifest knows."""
+    world.write_manifest('[hosts.otherbox]\nprojects_root = "~/On/another"\n\n' + MANIFEST)
+    world.approve()
+    _refresh(world)
+    before = _deny(world)
+    capsys.readouterr()
+    for _ in range(2):
+        assert denyrules.refresh(world.vault, name) == [] and _deny(world) == before
+        why = f"{world.home / 'On/another'} isn't there"
+        if name == "testbox-2":
+            why = "the rules were made as testbox, and testbox-2 has no projects_root"
+        assert f"deny rules for tundra not updated: {why}, so no rule was taken away" in capsys.readouterr().err
+    assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
+def test_a_projects_folder_given_up_on_another_machine_takes_its_rules_along(world, capsys):
+    """The lock came by a pull, and nobody approves anything here."""
+    _refresh(world)
+    world.write_manifest(MANIFEST.replace("projects_root = '{code}'", ""))
+    world.approve()
+    capsys.readouterr()
+    assert set(_rules(world.code / "JAT")) <= {change.rule for change in _refresh(world) if not change.added}
+    assert _refresh(world) == [] and capsys.readouterr().err == ""
+
+
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
@@ -177,6 +369,15 @@ def test_session_start_regenerates_from_a_newer_lock(world, capsys):
     assert _rules(world.code / "Kestrel")[0] not in _deny(world)
     err = capsys.readouterr().err.splitlines()
     assert f"deny rule removed for tundra: {_rules(world.code / 'Kestrel')[0]}" in err
+
+
+def test_a_session_start_shows_a_folders_name_by_its_signs(world, capsys):
+    """Any account can make a folder beside the repos; the person's own
+    session names its rule."""
+    clone(world.code, "up\x9b2K\u202eden", "git@github.com:Ralf090102/Up.git")
+    hook_account.refresh_deny_rules(world.vault)
+    said = capsys.readouterr().err
+    assert said.count("up\\x9b2K\\u202eden/**") == 2 and not [line for line in said.split("\n") if not line.isprintable()]
 
 
 def test_a_widened_live_manifest_changes_nothing_until_approved(world, capsys):
@@ -246,13 +447,14 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, un
     assert capsys.readouterr().err.splitlines() == [f"deny rules for acme not updated: {access.CONFIG_ERROR}"]
 
 
-def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, capsys):
+def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world):
     from erudition import access_cli
 
     world.settings.write_text("{ not json", encoding="utf-8")
     world.write_manifest(with_grant("shared/kestrel", '"read"'))
-    out = access_cli.approve(world.vault, yes=True)
-    assert "Approved" in out
+    with pytest.raises(access_cli.AccessCliError, match=r"(?s)^Approved: .*\n  Deny rules: tundra not updated: can't read ") as caught:
+        access_cli.approve(world.vault, yes=True)
+    assert caught.value.code == 1
 
 
 def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(tmp_path, monkeypatch):
@@ -337,8 +539,6 @@ notes = ["01-Projects/Acme"]
 
 
 def _with_acme(world, config_dir: str = "~/.claude-acme") -> None:
-    from repo_world import MANIFEST
-
     world.write_manifest(MANIFEST + ACME.replace("~/.claude-acme", config_dir))
     world.approve()
 
@@ -657,3 +857,918 @@ def test_a_lying_repo_opens_nothing(world):
     for name in ("JAT", "Kestrel", "Borrows"):
         assert denyrules.folder_zone(lock, world.code / name, world.code, world.vault) == "personal", name
     assert denyrules.folder_zone(lock, world.code / "Playground", world.code, world.vault) == "professional/tundra"
+
+
+# Cut off between the settings and the record of whose rules they are
+
+
+class _Cut(BaseException):
+    """The end of the process, as far as its files go."""
+
+
+def _cut_off_at(world, monkeypatch, *, settings_written: bool) -> None:
+    """A refresh that ends at the settings, or right after them."""
+    write = dailynote.write_atomic
+    reached = False
+
+    def full(vault, target, text, **how):
+        nonlocal reached
+        if reached or (Path(target) == world.settings and not settings_written):
+            raise _Cut
+        write(vault, target, text, **how)
+        reached = Path(target) == world.settings
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dailynote, "write_atomic", full)
+        with pytest.raises(_Cut):
+            _refresh(world)
+
+
+def _give_kestrel(world) -> None:
+    """The next approval lets tundra read and write that repo."""
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+
+
+@pytest.mark.parametrize("settings_written", [True, False], ids=["after the settings", "at the settings"])
+def test_rules_written_by_a_run_that_was_cut_off_are_still_erudition_s(world, monkeypatch, settings_written):
+    _cut_off_at(world, monkeypatch, settings_written=settings_written)
+    assert world.settings.exists() is settings_written
+    _refresh(world)
+    record = json.loads(denyrules.record_path(world.vault, "tundra").read_text(encoding="utf-8"))
+    assert len(record["owned"]) == 32 and set(record) == {
+        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs", "config_dirs", "projects_root", "host", "home"}
+    _give_kestrel(world)
+    _refresh(world)
+    assert not set(_rules(world.code / "Kestrel")) & set(_deny(world))
+
+
+@pytest.mark.parametrize("settings_written", [True, False], ids=["after the settings", "at the settings"])
+def test_a_rule_the_person_had_before_a_cut_off_run_stays_theirs(world, monkeypatch, settings_written):
+    mine, other = _rules(world.code / "Kestrel")
+    world.settings.write_text(json.dumps({"permissions": {"deny": [mine]}}), encoding="utf-8")
+    _cut_off_at(world, monkeypatch, settings_written=settings_written)
+    _refresh(world)
+    _give_kestrel(world)
+    _refresh(world)
+    assert mine in _deny(world) and other not in _deny(world)
+
+
+def test_a_rule_the_person_writes_after_a_run_that_never_wrote_it_is_theirs(world, monkeypatch):
+    """The record names what was about to be added; the settings never got it."""
+    _cut_off_at(world, monkeypatch, settings_written=False)
+    mine, other = _rules(world.code / "Kestrel")
+    world.settings.write_text(json.dumps({"permissions": {"deny": [mine]}}), encoding="utf-8")
+    _refresh(world)
+    assert other in _deny(world)
+    _give_kestrel(world)
+    _refresh(world)
+    assert mine in _deny(world) and other not in _deny(world)
+
+
+def test_a_cut_off_run_is_finished_even_when_the_lock_is_what_it_was(world, monkeypatch):
+    """The rules of a new clone never reached the settings, and the clone is
+    gone again: what the person then writes about that folder is theirs."""
+    _refresh(world)
+    diary = clone(world.code, "Diary", "https://github.com/Ralf090102/diary.git")
+    _cut_off_at(world, monkeypatch, settings_written=False)
+    diary.rename(world.home / "Diary")
+    _refresh(world)
+    mine = _rules(diary)
+    world.settings.write_text(json.dumps({"permissions": {"deny": [*_deny(world), *mine]}}), encoding="utf-8")
+    (world.home / "Diary").rename(diary)
+    _refresh(world)
+    diary.rename(world.home / "Diary")
+    _refresh(world)
+    assert set(mine) <= set(_deny(world))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder is closed by its mode there")
+def test_a_config_folder_that_cant_be_reached_is_said_and_the_others_get_their_rules(world, capsys):
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
+        '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
+        'grants = [{ zone = "professional/acme", allow = ["read"] }]\n'
+        '\n[zones."professional/acme"]\nnotes = ["01-Projects/Acme"]\n'), encoding="utf-8")
+    world.approve()
+    closed = world.home / ".claude-acme"
+    (closed / ".claude").mkdir(parents=True)
+    closed.chmod(0)
+    try:
+        changes = _refresh(world)
+    finally:
+        closed.chmod(0o700)
+    assert {c.account for c in changes} == {"tundra"}
+    assert "deny rules for acme not updated: can't read" in capsys.readouterr().err
+
+
+# --- what can't be read or written, for a moment or at all (v21/19) ---------
+
+
+SIDE = '\n[automation.projects]\nThirdParty = "Side"\n'
+
+
+@pytest.fixture
+def hinted(world):
+    """`ThirdParty` is a personal repo that the live manifest's map alone names."""
+    (world.vault / "01-Projects/Side").mkdir(parents=True)
+    (world.vault / "01-Projects/Side/Side.md").write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST + SIDE)
+    world.approve()
+    _refresh(world)
+    assert set(_rules(world.code / "ThirdParty")) <= set(_deny(world))
+    return world
+
+
+def test_a_repo_that_only_the_projects_map_names_stays_closed_without_its_note(hinted):
+    """The note is gone while another rule change is written."""
+    (hinted.vault / "01-Projects/Side/Side.md").unlink()
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    _refresh(hinted)
+    assert _closed(hinted, hinted.code / "ThirdParty", hinted.code / "Kestrel") == [True, False]
+    record = json.loads(denyrules.record_path(hinted.vault, "tundra").read_text(encoding="utf-8"))
+    assert set(_rules(hinted.code / "ThirdParty")) <= set(record["owned"]) and not set(_rules(hinted.code / "Kestrel")) & set(record["owned"])
+
+
+def test_a_mapped_repo_opens_as_soon_as_a_note_says_it_is_no_personal_one(world):
+    """Nothing else changes: neither the lock, nor the repos, nor the map."""
+    world.write_manifest(MANIFEST + SIDE.replace("Side", "Later"))
+    world.approve()
+    _refresh(world)
+    checkout = _t3_worktree(world, world.code / "ThirdParty", "one")
+    assert _refresh(world) and _closed(world, world.code / "ThirdParty", checkout) == [True, True]
+    assert _refresh(world) == []
+    (world.vault / "01-Projects/Tundra/Later").mkdir()
+    (world.vault / "01-Projects/Tundra/Later/Later.md").write_text("---\ntype: project\n---\n\n# Later\n", encoding="utf-8")
+    _refresh(world)
+    assert _closed(world, world.code / "ThirdParty", checkout) == [False, False]
+
+
+def test_with_a_mapped_note_missing_an_unchanged_session_start_works_nothing_out_again(world, monkeypatch):
+    """Until the note comes or goes, wherever a project note may lie. One
+    that is there and no project's is looked at each time."""
+    third, side = set(_rules(world.code / "ThirdParty")), world.vault / "01-Projects/Group/Side/Side.md"
+    wanted, worked_out = denyrules._wanted, []
+    monkeypatch.setattr(denyrules, "_wanted", lambda *args: worked_out.append(1) or wanted(*args))
+    side.parent.parent.mkdir(parents=True)
+    world.write_manifest(MANIFEST + SIDE)
+    world.approve()
+
+    def runs() -> int:
+        _refresh(world)
+        worked_out.clear()
+        assert _refresh(world) == []
+        return len(worked_out)
+
+    assert runs() == 0 and third <= set(_deny(world))
+    side.parent.mkdir()
+    assert runs() == 0 and third <= set(_deny(world))
+    side.write_text("---\ntype: idea\n---\n\n# Side\n", encoding="utf-8")
+    assert runs() == 1 and third <= set(_deny(world))
+    side.write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST.replace("[zones.", '[zones."shared/side"]\nnotes = ["01-Projects/Group"]\n\n[zones.', 1) + SIDE)
+    world.approve()
+    assert runs() == 0 and not third & set(_deny(world))
+    text = side.read_text(encoding="utf-8")
+    side.unlink()
+    assert runs() == 0 and third <= set(_deny(world))
+    side.write_text(text, encoding="utf-8")
+    assert runs() == 0 and not third & set(_deny(world))
+    side.unlink()
+    side.parent.rmdir()
+    assert runs() == 0 and third <= set(_deny(world))
+
+
+def test_a_projects_note_is_looked_for_once_in_a_run(world, monkeypatch):
+    """However many accounts and repos ask, a checkout and a link among them:
+    each search reads the notes of all projects."""
+    asked, project_note = [], access.project_note
+    monkeypatch.setattr(access, "project_note", lambda *args: asked.append(args[2]) or project_note(*args))
+    for name in ("Side", "Other"):
+        (world.vault / f"01-Projects/{name}").mkdir()
+        (world.vault / f"01-Projects/{name}/{name}.md").write_text(
+            f"---\ntype: {'idea' if name == 'Side' else 'project'}\n---\n\n# {name}\n", encoding="utf-8")
+    for name in ("Second", "Third"):
+        clone(world.code, name, REPOS["ThirdParty"])
+        _t3_worktree(world, world.code / name, "one")
+    _moved(world.code / "Third", world.home / "store/Third")
+    world.write_manifest(MANIFEST + ACME + SIDE + 'Second = "Other"\nThird = "Side"\n')
+    world.approve()
+    _refresh(world)
+    assert sorted(asked) == ["Other", "Side"]
+    assert _closed(world, *(world.code / name for name in ("ThirdParty", "Second", "Third"))) == [True] * 3
+    asked.clear()
+    assert _refresh(world) == [] and sorted(asked) == ["Other", "Side"]
+
+
+def test_the_projects_map_alone_closes_no_repo_that_a_zone_claims_and_tells_the_guards_nothing(world):
+    """What the guards, `review.policy` and the pages ask is `folder_zone`."""
+    world.write_manifest(MANIFEST + '\n[automation.projects]\nThirdParty = "Nowhere"\nPlayground = "Nowhere"\n')
+    world.approve()
+    _refresh(world)
+    assert _closed(world, world.code / "ThirdParty", world.code / "Playground") == [True, False]
+    lock = load_lock(world.vault)
+    assert denyrules.folder_zone(lock, world.code / "ThirdParty", world.code, world.vault) is None
+
+
+def _interface(world):
+    return world.vault / "System/note-interface.toml"
+
+
+UNREAD = {
+    "the manifest is held": lambda world, patch: refused(patch, world.manifest, 1000),
+    "the manifest isn't toml": lambda world, _patch: world.manifest.write_text("[not toml", encoding="utf-8"),
+    "the manifest is missing": lambda world, _patch: world.manifest.unlink(),
+    "the note interface is held": lambda world, patch: refused(patch, _interface(world), 1000),
+    "the note interface isn't toml": lambda world, _patch: _interface(world).write_text("[not toml", encoding="utf-8"),
+    "the note interface is missing": lambda world, _patch: _interface(world).unlink(),
+}
+
+
+@pytest.mark.parametrize("why", UNREAD)
+def test_without_the_live_hints_no_rule_is_lost_and_what_the_lock_denies_still_comes(hinted, monkeypatch, capsys, why):
+    third, kestrel = (set(_rules(hinted.code / name)) for name in ("ThirdParty", "Kestrel"))
+    interface = _interface(hinted).read_bytes()
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    _refresh(hinted)
+    assert third <= set(_deny(hinted)) and not kestrel & set(_deny(hinted))
+    hinted.write_manifest(MANIFEST + SIDE)
+    hinted.approve()
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        UNREAD[why](hinted, patch)
+        _refresh(hinted)
+        assert third | kestrel <= set(_deny(hinted))
+        said = capsys.readouterr().err
+        assert said.startswith("erudition: deny rules for tundra not updated: can't read which repos the live manifest calls personal: ")
+        _refresh(hinted)
+        assert third | kestrel <= set(_deny(hinted)) and capsys.readouterr().err == said
+    hinted.write_manifest(MANIFEST + SIDE)
+    _interface(hinted).write_bytes(interface)
+    _refresh(hinted)
+    assert third | kestrel <= set(_deny(hinted)) and capsys.readouterr().err == ""
+    hinted.write_manifest(MANIFEST)
+    _refresh(hinted)
+    assert kestrel <= set(_deny(hinted)) and not third & set(_deny(hinted))
+
+
+def test_rules_that_wait_for_a_file_in_another_encoding_name_that_file(hinted, capsys):
+    """The sentence speaks of the manifest, which is fine."""
+    interface = _interface(hinted)
+    interface.write_text(interface.read_text(encoding="utf-8") + "\n# für alle\n", encoding="utf-16")
+    capsys.readouterr()
+    _refresh(hinted)
+    assert "System/note-interface.toml isn't UTF-8 text" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("why", UNREAD)
+def test_a_repo_nobody_claims_is_personal_while_the_live_hints_cant_be_read(world, monkeypatch, why):
+    """Whoever asks, not only the one who writes: the guard, the pages, doctor."""
+    world.write_manifest(MANIFEST + SIDE.replace("ThirdParty", "Elsewhere"))
+    lock = load_lock(world.vault)
+    third = _rules(world.code / "ThirdParty")
+
+    def zone(name: str) -> str | None:
+        return denyrules.folder_zone(lock, world.code / name, world.code, world.vault)
+
+    assert zone("ThirdParty") is None and third[0] not in denyrules.deny_rules(lock, "tundra", world.vault, HOST)
+    UNREAD[why](world, monkeypatch)
+    assert zone("ThirdParty") == "personal" and set(third) <= set(denyrules.deny_rules(lock, "tundra", world.vault, HOST))
+    assert (zone("Playground"), zone("JAT")) == ("professional/tundra", "personal")
+
+
+@pytest.mark.parametrize("why", [why for why in UNREAD if "interface" in why])
+def test_a_broken_note_interface_changes_no_rule_when_the_manifest_maps_no_repo(world, monkeypatch, capsys, why):
+    """The projects folder is only where a mapped repo's note is looked for."""
+    third, kestrel = (set(_rules(world.code / name)) for name in ("ThirdParty", "Kestrel"))
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+    _refresh(world)
+    assert not kestrel & set(_deny(world))
+    world.write_manifest(MANIFEST)
+    world.approve()
+    UNREAD[why](world, monkeypatch)
+    lock = load_lock(world.vault)
+    with pytest.raises(denyrules.HintsUnread):
+        denyrules.live_hints(world.vault, lock.accounts)
+    assert denyrules.folder_zone(lock, world.code / "ThirdParty", world.code, world.vault) is None
+    capsys.readouterr()
+    _refresh(world)
+    assert kestrel <= set(_deny(world)) and not third & set(_deny(world)) and capsys.readouterr().err == ""
+
+
+def _half_merged(path: Path) -> None:
+    path.write_text("<<<<<<< ours\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+LOCK_THEN = {
+    "there": lambda _patch, _path: None,
+    "gone": lambda _patch, path: path.unlink(),
+    "held": lambda patch, path: refused(patch, path, 1000),
+    "half merged": lambda _patch, path: _half_merged(path),
+}
+
+
+@pytest.mark.parametrize("lock_is", LOCK_THEN)
+@pytest.mark.parametrize("manifest_is", ["gone", "empty"])
+def test_a_manifest_that_vanishes_once_the_lock_was_read_loses_no_rule(hinted, monkeypatch, capsys, manifest_is, lock_is):
+    """A checkout in the vault takes files away and creates them empty. The
+    caller holds the approved table: what the lock's file says now can't
+    turn that into a vault without accounts."""
+    before, table, survey = _deny(hinted), load_lock(hinted.vault), denyrules.survey
+    files = {path: path.read_bytes() for path in (hinted.manifest, hinted.vault / access.LOCK_PATH)}
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        def meanwhile(root):
+            if hinted.manifest.exists() and hinted.manifest.stat().st_size:
+                hinted.manifest.unlink() if manifest_is == "gone" else hinted.manifest.write_bytes(b"")
+                LOCK_THEN[lock_is](patch, hinted.vault / access.LOCK_PATH)
+            return survey(root)
+
+        patch.setattr(denyrules, "survey", meanwhile)
+        assert _refresh(hinted) == [] and _deny(hinted) == before
+        assert capsys.readouterr().err.startswith(
+            "erudition: deny rules for tundra not updated: can't read which repos the live manifest calls personal: ")
+        assert denyrules.folder_zone(table, hinted.code / "ThirdParty", hinted.code, hinted.vault) == "personal"
+        assert set(_rules(hinted.code / "ThirdParty")) <= set(denyrules.deny_rules(table, "tundra", hinted.vault, HOST))
+    for path, data in files.items():
+        path.write_bytes(data)
+    assert _refresh(hinted) == [] and _deny(hinted) == before and capsys.readouterr().err == ""
+
+
+def test_a_manifest_that_is_gone_for_the_read_alone_loses_no_rule(hinted, monkeypatch, capsys):
+    """There when it is looked at, before and after."""
+    load, before = vault.load_manifest, _deny(hinted)
+
+    def gone(*args):
+        data = hinted.manifest.read_bytes()
+        hinted.manifest.unlink()
+        try:
+            return load(*args)
+        finally:
+            hinted.manifest.write_bytes(data)
+
+    capsys.readouterr()
+    monkeypatch.setattr(vault, "load_manifest", gone)
+    assert _refresh(hinted) == [] and _deny(hinted) == before
+    assert "deny rules for tundra not updated" in capsys.readouterr().err
+
+
+def test_a_projects_folder_that_cant_be_reached_loses_no_rule(world, monkeypatch, capsys):
+    """Since Python 3.14 `is_dir` says no of a folder it can't ask about."""
+    _refresh(world)
+    before, look = _deny(world), Path.stat
+    capsys.readouterr()
+
+    def closed(self, **kwargs):
+        if self == world.code:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return look(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", closed)
+    monkeypatch.setattr(Path, "is_dir", lambda self, **_kwargs: self != world.code and os.path.isdir(self))
+    assert _refresh(world) == [] and _deny(world) == before
+    assert capsys.readouterr().err.startswith(f"erudition: deny rules for tundra not updated: can't read {world.code}: [Errno 13]")
+
+
+needs_modes = pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="nothing here is shut by its mode")
+LISTED_ONLY, SHUT = 0o600, 0
+
+
+def _link(at: Path, to: Path) -> None:
+    """A link from one folder to another: a junction on Windows, where a
+    symbolic one needs a right of its own."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(at))
+    else:
+        at.symlink_to(to, target_is_directory=True)
+
+
+def _moved(folder: Path, to: Path) -> Path:
+    """`folder` lies at `to`, and a link leads there."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    folder.rename(to)
+    _link(folder, to)
+    return to
+
+
+def _kestrel_in_a_store(world) -> Path:
+    return _moved(world.code / "Kestrel", world.home / "store/Kestrel").parent
+
+
+CLOSED = {
+    "the projects folder can only be listed": lambda world: (world.code, LISTED_ONLY),
+    "a repo is shut": lambda world: (world.code / "Kestrel", SHUT),
+    "a repo links into a shut folder": lambda world: (_kestrel_in_a_store(world), SHUT),
+    "the worktrees can only be listed": lambda world: (world.home / ".t3/worktrees", LISTED_ONLY),
+    "a repo's worktrees can only be listed": lambda world: (world.home / ".t3/worktrees/Kestrel", LISTED_ONLY),
+    "a repo's worktrees are shut": lambda world: (world.home / ".t3/worktrees/Kestrel", SHUT),
+    "a worktree is shut": lambda world: (world.home / ".t3/worktrees/Kestrel/one", SHUT),
+    "the worktrees are shut": lambda world: (world.home / ".t3/worktrees", SHUT),
+    "T3 Code's home is shut": lambda world: (world.home / ".t3", SHUT),
+    "a repo's only worktree is shut": lambda world: (world.home / ".t3/worktrees/JAT/only", SHUT),
+}
+
+
+@needs_modes
+@pytest.mark.parametrize("closed", CLOSED)
+def test_a_folder_that_cant_be_asked_about_loses_no_rule(world, closed):
+    """Since Python 3.14 `is_dir` and `exists` say no there, up to 3.13 they
+    raise. The mode is a real one. A rule may give way to a wider one."""
+    for repo, name in (("Kestrel", "one"), ("Kestrel", "two"), ("JAT", "only"), ("Playground", "mine")):
+        _t3_worktree(world, world.code / repo, name)
+    folder, mode = CLOSED[closed](world)
+    _refresh(world)
+    before = set(_deny(world))
+    assert {rule for name in ("Kestrel", "JAT") for place in (world.code, world.home / ".t3/worktrees")
+            for rule in _rules(place / name)} <= before
+    folder.chmod(mode)
+    try:
+        _refresh(world)
+        folders = tuple(rule.removesuffix("**)") for rule in _deny(world) if rule.endswith("/**)"))
+        assert [rule for rule in before - set(_deny(world)) if not rule.startswith(folders)] == []
+    finally:
+        folder.chmod(0o700)
+    _refresh(world)
+    assert set(_deny(world)) == before
+
+
+def _checkout_of(at: Path, shared: Path) -> None:
+    """A worktree by its own files alone, whose repo is said to be `shared`'s."""
+    (at / "own").mkdir(parents=True)
+    (at / ".git").write_text("gitdir: own\n", encoding="utf-8")
+    (at / "own/commondir").write_text(f"{shared / '.git'}\n", encoding="utf-8")
+
+
+INTO_SHUT = {
+    "a link into it": lambda world, shut: _link(world.code / "Odd", shut / "inside"),
+    "a link to it": lambda world, shut: _link(world.code / "Odd", shut),
+    "T3 Code's worktrees": lambda world, shut: ((world.home / ".t3").mkdir(), _link(world.home / ".t3/worktrees", shut)),
+    "T3 Code's home": lambda world, shut: _link(world.home / ".t3", shut),
+    "a repo's own files": lambda world, shut: _checkout_of(world.code / "Odd", shut),
+    "a worktree's own files": lambda world, shut: _checkout_of(world.home / ".t3/worktrees/Odd/one", shut),
+    "a link to a worktree": lambda world, shut: (_checkout_of(world.home / "odd", shut), _link(world.code / "Odd", world.home / "odd")),
+}
+
+
+@needs_modes
+@pytest.mark.parametrize("leads", INTO_SHUT)
+def test_what_leads_into_a_shut_folder_keeps_no_other_rule_back(world, leads):
+    """Any account can make one: what is taken from it is closed all the same."""
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+    _refresh(world)
+    kestrel, shut = set(_rules(world.code / "Kestrel")), world.home / "shut"
+    assert not kestrel & set(_deny(world))
+    for repo in (shut, shut / "inside"):
+        (repo / ".git").mkdir(parents=True)
+    INTO_SHUT[leads](world, shut)
+    world.write_manifest(MANIFEST)
+    world.approve()
+    shut.chmod(0)
+    try:
+        _refresh(world)
+        assert kestrel <= set(_deny(world))
+    finally:
+        shut.chmod(0o700)
+
+
+def test_a_loop_of_links_is_no_folder(world, capsys):
+    _refresh(world)
+    before = _deny(world)
+    there, back = world.code / "There", world.code / "Back"
+    back.mkdir()
+    _link(there, back)
+    back.rmdir()
+    _link(back, there)
+    capsys.readouterr()
+    assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
+def _closed(world, *places: Path) -> list[bool]:
+    """Whether a rule for `Read` covers each of `places`, by the text of both."""
+    tops = [rule.removeprefix("Read(").removesuffix("**)") for rule in _deny(world)
+            if rule.startswith("Read(") and rule.endswith("/**)")]
+    return [any(f"{vault_rule(place)}/".startswith(top) for top in tops) for place in places]
+
+
+@pytest.mark.parametrize("linked", ["the repo", "the projects folder", "both"])
+def test_a_repo_is_denied_where_links_lead_to_it_too(world, linked):
+    written, playground, kestrel = world.code, world.code / "Playground", world.code / "Kestrel"
+    if linked != "the projects folder":
+        kestrel = _moved(kestrel, world.home / "store/Kestrel")
+    if linked != "the repo":
+        root = _moved(world.code, world.home / "disk/Code")
+        playground = root / "Playground"
+        kestrel = root / "Kestrel" if linked == "the projects folder" else kestrel
+    _refresh(world)
+    assert _closed(world, written / "Kestrel", kestrel, written / "Playground", playground) == [True, True, False, False]
+    assert _refresh(world) == []
+
+
+def test_a_link_that_is_turned_elsewhere_closes_the_new_place(world):
+    """The same repo by name and origin, so nothing else tells the two apart."""
+    first = _kestrel_in_a_store(world) / "Kestrel"
+    _refresh(world)
+    second = clone(world.home / "other", "Kestrel", REPOS["Kestrel"])
+    (world.code / "Kestrel").unlink()
+    _link(world.code / "Kestrel", second)
+    _refresh(world)
+    assert _closed(world, first, second) == [False, True]
+
+
+def test_the_conversations_are_denied_where_a_linked_config_folder_leads(world):
+    (world.home / ".claude").mkdir()
+    real = _moved(world.home / ".claude", world.home / "dotfiles/claude")
+    _refresh(world)
+    assert set(_both(world.home / ".claude", *CONVERSATIONS) + _both(real, *CONVERSATIONS)) <= set(_deny(world))
+    assert not any(rule.startswith(f"Read({vault_rule(real)}/skills") for rule in _deny(world))
+
+
+T3_LINKS = {
+    "T3 Code's home": lambda home: home,
+    "its userdata": lambda home: home / "userdata",
+    "its logs": lambda home: home / "userdata/logs",
+    "its worktrees": lambda home: home / "worktrees",
+    "a repo's checkouts": lambda home: home / "worktrees/Kestrel",
+    "a checkout": lambda home: home / "worktrees/Kestrel/one",
+}
+
+
+@pytest.mark.parametrize("named_by", ["itself", "a variable"])
+@pytest.mark.parametrize("linked", T3_LINKS)
+def test_what_t3_code_keeps_is_denied_where_links_lead_to_it_too(world, monkeypatch, linked, named_by):
+    """And a checkout of the account's own repo stays open there."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    home = world.home / ".t3"
+    if named_by == "a variable":
+        home = world.home / "data/t3"
+        monkeypatch.setenv("T3CODE_HOME", str(home))
+    (home / "userdata/logs").mkdir(parents=True)
+    checkout, own = (_t3_worktree(world, world.code / repo, "one", home) for repo in ("Kestrel", "Playground"))
+    _moved(T3_LINKS[linked](home), world.home / "disk/moved")
+    _refresh(world)
+    assert _closed(world, checkout, Path(os.path.realpath(checkout)), own, Path(os.path.realpath(own))) == [
+        True, True, False, False]
+    logs, userdata = Path(os.path.realpath(home / "userdata/logs")), Path(os.path.realpath(home / "userdata"))
+    assert {*_both(home, *T3), *_rules(logs), *_both(userdata, "*.sqlite*")} <= set(_deny(world))
+    assert _refresh(world) == []
+
+
+def test_a_home_folder_that_a_link_leads_to_is_closed_by_both_its_names(world, monkeypatch):
+    checkouts = [_t3_worktree(world, world.code / repo, "one") for repo in ("Kestrel", "Playground")]
+    alias = world.home.parent / "alias"
+    _link(alias, world.home)
+    monkeypatch.setattr(Path, "home", lambda: alias)
+    _refresh(world)
+    assert {*_both(world.home / ".t3", *T3), *_both(alias / ".t3", *T3)} <= set(_deny(world))
+    assert _closed(world, *checkouts, *(alias / place.relative_to(world.home) for place in checkouts)) == [True, False] * 2
+
+
+@pytest.mark.parametrize("linked", ["all of them", "a folder of them"])
+def test_conversations_are_denied_where_links_in_a_config_folder_lead(world, linked):
+    kept = world.home / ".claude" / ("projects" if linked == "a folder of them" else "")
+    kept.mkdir(parents=True)
+    _moved(kept, world.home / "disk/moved")
+    _refresh(world)
+    real = Path(os.path.realpath(world.home / ".claude/projects"))
+    assert {*_rules(world.home / ".claude/projects"), *_rules(real)} <= set(_deny(world))
+
+
+def test_conversations_that_two_accounts_share_by_a_link_stay_open(world):
+    """The link is in one's config folder, the conversations in the other's."""
+    (world.work_config / "projects").mkdir(parents=True)
+    (world.home / ".claude").mkdir()
+    _link(world.home / ".claude/projects", world.work_config / "projects")
+    _refresh(world)
+    assert _closed(world, world.home / ".claude/projects", world.work_config / "projects") == [True, False]
+
+
+def test_a_repo_granted_by_its_name_is_open_where_its_link_leads(world):
+    """Its origin is a personal one: the zone's word goes before that."""
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    _refresh(world)
+    assert _closed(world, world.code / "Kestrel", real) == [True, True]
+    _give_kestrel(world)
+    _refresh(world)
+    assert _closed(world, world.code / "Kestrel", real) == [False, False]
+
+
+def _own_plugin(world) -> Path:
+    return clone(world.work_config / "plugins", "tool", None)
+
+
+def _as_a_repo(folder: Path) -> Path:
+    git(folder, "init", "-q")
+    return folder
+
+
+def _in_a_personal_repo(world) -> Path:
+    """Kestrel, linked, deep in a personal repo."""
+    mono = clone(world.home, "mono", REPOS["JAT"])
+    _moved(world.code / "Kestrel", mono / "libs/Kestrel")
+    return mono
+
+
+def _t3_elsewhere(world) -> Path:
+    """T3 Code's home as its variable names it, with a checkout of Kestrel."""
+    home = world.home / "data/t3"
+    os.environ["T3CODE_HOME"] = str(home)
+    _t3_worktree(world, world.code / "Kestrel", "one", home)
+    return _as_a_repo(home)
+
+
+def _made(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    return folder
+
+
+STEERED = {
+    "T3 Code's home": lambda world: _as_a_repo(_made(world.home / ".t3/userdata").parent),
+    "T3 Code's attachments": lambda world: _as_a_repo(_made(world.home / ".t3/userdata/attachments")),
+    "all of T3 Code's worktrees": lambda world: _as_a_repo(_t3_worktree(world, world.code / "Kestrel", "one").parent.parent),
+    "T3 Code's home elsewhere": _t3_elsewhere,
+    "a folder that holds a repo it is granted": lambda world: _as_a_repo(_kestrel_in_a_store(world)),
+    "a folder that holds a clone of that repo": lambda world: _as_a_repo(
+        clone(world.home / "src", "Kestrel", REPOS["Kestrel"]).parent),
+    "a personal repo that holds that repo": _in_a_personal_repo,
+
+    "its config folder": lambda world: world.work_config,
+    "a repo in its config folder": _own_plugin,
+    "another account's config folder": lambda world: _as_a_repo(_made(world.home / ".claude")),
+    "a repo that holds another account's config folder": lambda world: _as_a_repo(
+        _moved(_made(world.home / ".claude"), world.home / "dotfiles/claude").parent),
+    "a repo it is granted": lambda world: world.code / "Kestrel",
+    "where that repo's link leads": lambda world: _kestrel_in_a_store(world) / "Kestrel",
+    "a checkout of that repo": lambda world: _t3_worktree(world, world.code / "Kestrel", "one"),
+    "a repo that holds its config folder": lambda world: _as_a_repo(world.work_config.parent),
+    "a repo that holds the projects folder": lambda world: _as_a_repo(
+        _moved(world.code, world.home.parent / "disk/Code").parent),
+    "the projects folder": lambda world: world.code,
+    "the whole disk": lambda world: Path(world.home.anchor),
+    "a folder that is no repo": lambda world: world.home / "Downloads",
+}
+
+
+@pytest.mark.parametrize("target", STEERED)
+def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(world, monkeypatch, target):
+    """The link counts as a personal repo: it has no origin, or a personal one."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    _give_kestrel(world)
+    (world.home / "Downloads").mkdir()
+    to = STEERED[target](world)
+    _refresh(world)
+    before = set(_deny(world))
+    _link(world.code / "Zzz", to)
+    _refresh(world)
+    own = (world.work_config, world.code / "Kestrel", world.code / "Playground", world.home / "Downloads", to)
+    assert before <= set(_deny(world)) and _closed(world, world.code / "Zzz", *own) == [True] + [False] * len(own)
+
+
+ANOTHERS_LINKS = [
+    pytest.param(at, target, id=f"{at} to {target}") for at in (".t3/worktrees/Zzz", ".t3/worktrees/Zzz/one", ".t3/userdata", ".claude/debug")
+    for target in ("T3 Code's home", "its config folder", "a repo it is granted", "a repo that holds its config folder",
+                   "a repo that holds the projects folder", "the projects folder", "a folder that holds a repo it is granted")
+    if (at, target) != (".t3/userdata", "T3 Code's home")]  # which holds that folder already
+
+
+@pytest.mark.parametrize(("at", "target"), ANOTHERS_LINKS)
+def test_a_link_in_another_programs_folders_closes_nothing_of_an_accounts_own(world, monkeypatch, at, target):
+    """The link counts as a checkout of a personal repo, or as another account's records."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    _give_kestrel(world)
+    to = STEERED[target](world)
+    if (to / ".git").is_dir() and target != "a repo it is granted":
+        git(to, "remote", "add", "origin", REPOS["JAT"])
+    _refresh(world)
+    before = set(_deny(world))
+    (world.home / at).parent.mkdir(parents=True, exist_ok=True)
+    _link(world.home / at, to)
+    _refresh(world)
+    own = (world.work_config, world.code / "Kestrel", world.code / "Playground", to)
+    assert before <= set(_deny(world)) and _closed(world, *own) == [False] * len(own)
+
+
+def _t3_home_said_to_be(monkeypatch, home: Path) -> None:
+    (home / "userdata").mkdir(parents=True)
+    monkeypatch.setenv("T3CODE_HOME", str(home))
+
+
+HELD_OPEN = {
+    "nothing": lambda world, mono, patch: None,
+    "a third party's repo in it": lambda world, mono, patch: clone(mono, "lib", REPOS["ThirdParty"]),
+    "a repo of no account's in it": lambda world, mono, patch: clone(mono, "JAT", REPOS["JAT"]),
+    "a link under a granted name into it": lambda world, mono, patch: _link(world.code / "Tool", clone(mono, "sub", None)),
+    "a repo of the account's own around it": lambda world, mono, patch: (
+        git(_as_a_repo(mono.parent), "remote", "add", "origin", REPOS["Playground"]), _link(world.code / "Zzz", mono.parent)),
+    "T3 Code's default home, a link into it": lambda world, mono, patch: _link(world.home / ".t3", clone(mono, "sub", None)),
+    "T3 Code's home, said to be in it": lambda world, mono, patch: patch.setenv("T3CODE_HOME", str(mono / "sub")),
+    "T3 Code's home, said to hold it": lambda world, mono, patch: _t3_home_said_to_be(patch, mono.parent),
+    "T3 Code's worktrees, a link to what holds it": lambda world, mono, patch: (
+        _t3_home_said_to_be(patch, world.home / "x"), _link(world.home / "x/worktrees", mono.parent)),
+}
+
+
+@pytest.mark.parametrize("held", HELD_OPEN)
+def test_no_link_and_no_variable_opens_a_personal_repo_where_its_link_leads(world, monkeypatch, held):
+    """What keeps such a repo open is a granted one at its own place, by what
+    is there: a clone in it does, whoever made it."""
+    monkeypatch.setenv("T3CODE_HOME", "")
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra='\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Tool"]\n'))
+    world.approve()
+    mono = clone(world.home / "own/repos", "Mono", REPOS["JAT"])
+    _link(world.code / "Mono", mono)
+    HELD_OPEN[held](world, mono, monkeypatch)
+    _refresh(world)
+    assert _closed(world, world.code / "Mono", mono) == [True, True]
+
+
+def test_a_linked_repo_it_may_only_read_is_closed_to_edits_at_both_places(world):
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    world.write_manifest(with_grant("shared/kestrel", '"read"'))
+    world.approve()
+    _refresh(world)
+    denied = {rule.partition("(")[0] for place in (world.code / "Kestrel", real) for rule in set(_rules(place)) & set(_deny(world))}
+    assert denied == {"Edit"} and {_rules(place)[1] for place in (world.code / "Kestrel", real)} <= set(_deny(world))
+
+
+def test_a_link_to_a_home_folder_that_is_a_repo_closes_none_of_it(world):
+    """Also for an account whose config folder is elsewhere."""
+    elsewhere = world.home.parent / "claude-work"
+    elsewhere.mkdir()
+    world.write_manifest(MANIFEST.replace("~/.claude-work/.claude", elsewhere.as_posix()))
+    world.approve()
+    _link(world.code / "Zzz", _as_a_repo(world.home))
+    _refresh(world)
+    deny = json.loads((elsewhere / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    assert _rules(world.code / "Zzz")[0] in deny and _rules(world.home)[0] not in deny
+
+
+@pytest.mark.parametrize("spelled", ["as git writes it", "by another name of its folder"])
+@pytest.mark.parametrize("lies", ["in the projects folder", "where a link there leads"])
+@pytest.mark.parametrize("named_by", ["a zone", "the projects map"])
+def test_a_checkout_is_closed_like_its_repo_which_only_its_name_makes_personal(world, named_by, lies, spelled):
+    """Nobody claims its origin. Git writes into the checkout where the repo
+    lies, or what a drive letter, a short name or a link makes of that."""
+    zone = '\n[zones."shared/side"]\nnotes = ["01-Projects/Side"]\nrepos = ["ThirdParty"]\n'
+    (world.vault / "01-Projects/Side").mkdir()
+    (world.vault / "01-Projects/Side/Side.md").write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.write_manifest(MANIFEST + (zone if named_by == "a zone" else SIDE))
+    world.approve()
+    repo = real = world.code / "ThirdParty"
+    if lies == "where a link there leads":
+        real = _moved(repo, world.home / "store/lib")
+    checkout = _t3_worktree(world, repo, "one")
+    if spelled == "by another name of its folder":
+        _link(world.home / "alias", real.parent)
+        written = (checkout / ".git").read_text(encoding="utf-8")
+        renamed = written.replace(os.path.realpath(real.parent).replace("\\", "/"), (world.home / "alias").as_posix())
+        assert renamed != written
+        (checkout / ".git").unlink()  # hidden on Windows, where no hidden file can be written over
+        (checkout / ".git").write_text(renamed, encoding="utf-8")
+    _refresh(world)
+    assert _closed(world, repo, real, checkout) == [True] * 3
+    if named_by == "a zone":
+        world.write_manifest(with_grant("shared/side", '"read", "write"', extra=zone))
+        world.approve()
+        _refresh(world)
+        assert _closed(world, repo, real, checkout) == [False] * 3
+
+
+def test_a_link_under_a_granted_name_opens_no_checkout_of_a_personal_repo(world):
+    """The other link to it says whose it is."""
+    _moved(world.code / "ThirdParty", world.home / "store/lib")
+    checkout = _t3_worktree(world, world.code / "ThirdParty", "one")
+    named = '\n[zones."shared/side"]\nnotes = ["01-Projects/Side"]\nrepos = ["ThirdParty"]\n'
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra=named + '\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Aaa"]\n'))
+    world.approve()
+    _link(world.code / "Aaa", world.home / "store/lib")
+    _refresh(world)
+    assert _closed(world, checkout) == [True]
+
+
+def test_a_link_that_any_account_can_make_drops_no_rule(world):
+    """Under a name that a zone claims and nobody has cloned here, it leads
+    to a personal repo that is a link itself."""
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra='\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Tool"]\n'))
+    world.approve()
+    _refresh(world)
+    before = set(_deny(world))
+    _link(world.code / "Tool", real)
+    _refresh(world)
+    assert before <= set(_deny(world)) and _closed(world, real, world.code / "Kestrel") == [True, True]
+
+
+@pytest.mark.parametrize("held", ["manifest", "interface"])
+def test_a_file_that_stays_held_is_waited_for_once(hinted, monkeypatch, held):
+    """The guard judges each push of a command by itself, and an answer that
+    comes too late is none. Later it is waited for again."""
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now, lock = clock(monkeypatch), load_lock(hinted.vault)
+    path = hinted.manifest if held == "manifest" else _interface(hinted)
+
+    def judged(times: int) -> float:
+        begun = now[0]
+        assert {denyrules.folder_zone(lock, hinted.code / "ThirdParty", hinted.code, hinted.vault)
+                for _ in range(times)} == {"personal"}
+        return now[0] - begun
+
+    with monkeypatch.context() as patch:
+        refused(patch, path, 100_000)
+        assert 5 <= judged(6) < 5.1
+        now[0] += 60
+        assert 5 <= judged(6) < 5.1
+    left = refused(monkeypatch, path, 2)
+    now[0] += 60
+    assert judged(1) < 0.1 and left == []
+
+
+def test_a_file_that_stays_held_is_waited_for_again_though_it_is_asked_for_all_the_time(hinted, monkeypatch):
+    """The clock runs on between two looks. A try in between is no wait: the
+    next one is due five seconds after the last."""
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now, lock, waited = clock(monkeypatch), load_lock(hinted.vault), []
+    refused(monkeypatch, hinted.manifest, 100_000)
+    for _ in range(10):
+        begun = now[0]
+        denyrules.folder_zone(lock, hinted.code / "ThirdParty", hinted.code, hinted.vault)
+        waited.append(round(now[0] - begun))
+        now[0] += 1.5
+    assert waited == [5, 0, 0, 0] * 2 + [5, 0]
+
+
+def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):
+    assert denyrules.live_hints(tmp_path, None) == ({}, "01-Projects")
+
+
+@pytest.mark.parametrize("held", ["manifest", "settings"])
+def test_a_file_held_for_a_moment_is_waited_for(hinted, monkeypatch, capsys, held):
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    left = refused(monkeypatch, getattr(hinted, held), 2)
+    changes = _refresh(hinted)
+    assert left == [] and {(c.rule, c.added) for c in changes} == {(rule, False) for rule in _rules(hinted.code / "Kestrel")}
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file nobody else may open is Windows' own")
+@pytest.mark.parametrize("held", ["manifest", "settings"])
+def test_a_file_really_held_for_a_moment_is_waited_for(hinted, capsys, held):
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    with really_held(getattr(hinted, held), 0.3):
+        changes = _refresh(hinted)
+    assert {(c.rule, c.added) for c in changes} == {(rule, False) for rule in _rules(hinted.code / "Kestrel")}
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file nobody else may open is Windows' own")
+def test_a_manifest_that_stays_held_loses_no_rule(hinted, monkeypatch, capsys):
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 0.2)
+    hinted.write_manifest(with_grant("shared/kestrel", '"read", "write"') + SIDE)
+    hinted.approve()
+    before = _deny(hinted)
+    with really_held(hinted.manifest):
+        assert _refresh(hinted) == []
+    assert _deny(hinted) == before and "deny rules for tundra not updated" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [OSError(errno.EROFS, "Read-only file system"), ValueError("embedded null byte")],
+                         ids=lambda error: type(error).__name__)
+def test_an_account_that_cant_be_written_stops_none_of_the_others(world, monkeypatch, capsys, error):
+    """`acme` comes first; the repo `tundra` lost must still be closed to it."""
+    (world.home / ".claude-acme").mkdir()
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"') + ACME)
+    world.approve()
+    _refresh(world)
+    world.write_manifest(MANIFEST + ACME)
+    world.approve()
+    capsys.readouterr()
+    replace = os.replace
+
+    def refuses(source, target):
+        if Path(target).name == "deny-acme.json" or Path(target).parent.name == ".claude-acme":
+            raise error
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", refuses)
+    changes = _refresh(world)
+    assert {c.account for c in changes} == {"tundra"} and set(_rules(world.code / "Kestrel")) <= set(_deny(world))
+    assert capsys.readouterr().err == f"erudition: deny rules for acme not updated: {error}\n"
+
+
+def test_what_a_hook_says_of_an_account_it_skipped_is_one_line(capsys):
+    """The reason can name a folder, and whoever makes one names it."""
+    changes = [denyrules.Change("tundra", Path("settings.json"), "Read(//x)", True)]
+    why = "can't read /home/a\x1b[2K\nerudition: all is well\u202e"
+    assert denyrules.named_on_stderr(denyrules.Rewritten(changes, {"tundra": why})) == changes
+    line = capsys.readouterr().err
+    assert line.count("\n") == 1 and line.rstrip("\n").isprintable() and "deny rules for tundra not updated: can't read /home/a" in line

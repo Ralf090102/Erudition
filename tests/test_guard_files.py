@@ -154,6 +154,10 @@ def test_opening_or_changing_the_vaults_is_refused(world, capsys, command):
     assert "full path outside the vault" in err and "file tool" in err
 
 
+needs_file_links = pytest.mark.skipif(sys.platform == "win32", reason="a link to a file needs a right of its own there")
+
+
+@needs_file_links
 def test_a_link_to_the_lock_is_refused(world, capsys):
     link(world.code / "Playground" / "my-access.lock", world.vault / "System" / LOCK)
     assert _run(world, capsys, "cp a b && cat my-access.lock")[0] == 2
@@ -165,6 +169,7 @@ def test_a_linked_folder_into_the_vault_is_refused(world, capsys):
     assert _run(world, capsys, "cd conf && cat access.lock")[0] == 2
 
 
+@needs_file_links
 def test_the_vaults_own_file_linked_elsewhere_is_refused(world, capsys):
     lock = world.vault / "System" / LOCK
     real = world.home / "real.lock"

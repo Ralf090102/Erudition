@@ -18,11 +18,13 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessions, ui, vaultscan
+from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessions, subagents, ui, vaultscan
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_changes import GRANT, approved, opened, replaced
+from test_subagents import put
+from test_subagents import sub as subagents_log
 
 BAKERY = "01-Projects/Bakery/Bakery.md"
 
@@ -48,6 +50,20 @@ def test_an_input_is_counted_over_the_sessions_that_called_for_it():
     sessions = [reading("plan the menu", "specs/board.md"), reading("version two", "README.md"), reading("fix it", "specs/board.md")]
     counts = inputsread.compare(declared("when plan, version: `specs/board.md`, `WHY.md`", "always: `README.md`", "when !: `WHY.md`"), sessions)
     assert counts.inputs == [(2, [1, 0]), (3, [1]), (0, [0])]
+
+
+def test_what_only_a_subagent_read_is_counted_apart():
+    """In sessions that called for the input, and never beside the session's
+    own read of the same file, whatever its version's folder."""
+    def session(words: str, own: list[str], theirs: list[str]) -> Reading:
+        return Reading(set(words.split()), reading("", *own).files, reading("", *theirs).files)
+
+    board, old, new = "specs/board.md", "specs/v18/plan.md", "specs/v19/plan.md"
+    sessions = [session("plan", [board], []), session("plan", [], [board, new]), session("plan", [old], [new, board]), session("plan", [], []),
+                session("fix", [], [board, old])]
+    counts = inputsread.compare(declared("when plan: `specs/BOARD.md`, `specs/vN/plan.md`", "always: `specs/v19/plan.md`"), sessions)
+    assert (counts.inputs, counts.alone) == ([(4, [1, 1]), (5, [0])], [[2, 1], [2]])
+    assert counts.often == [], "what a subagent read is no undeclared file"
 
 
 def test_a_version_folder_counts_for_any_where_vn_is_declared():
@@ -199,14 +215,14 @@ def test_each_input_is_counted_over_the_projects_sessions(world, comparison):
         "state": "ready", "done": 5, "of": 5, "days": 30, "sessions": 5, "repo": "here",
         "inputs": [
             {"label": "always", "why": "how it bakes", "matched": 5, "targets": [
-                {"said": "`README.md`", "kind": "repo", "read": 2, "tokens": 500},
-                {"said": "[[Oven|the oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 1, "tokens": 110}]},
+                {"said": "`README.md`", "kind": "repo", "read": 2, "by_subagent": 0, "tokens": 500},
+                {"said": "[[Oven|the oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 1, "by_subagent": 0, "tokens": 110}]},
             {"label": "when plan, version", "why": "", "matched": 3, "targets": [
-                {"said": "`specs/vN/plan.md`", "kind": "repo", "read": 2, "tokens": 300},
-                {"said": "`specs/board.md`", "kind": "repo", "read": 1, "tokens": 100}]},
+                {"said": "`specs/vN/plan.md`", "kind": "repo", "read": 2, "by_subagent": 0, "tokens": 300},
+                {"said": "`specs/board.md`", "kind": "repo", "read": 1, "by_subagent": 0, "tokens": 100}]},
             {"label": "when frost", "why": "", "matched": 0, "targets": [
-                {"said": "`WHY.md`", "kind": "repo", "read": 0, "missing": True},
-                {"said": "[[Nowhere]]", "kind": "note", "read": 0, "missing": True}]},
+                {"said": "`WHY.md`", "kind": "repo", "read": 0, "by_subagent": 0, "missing": True},
+                {"said": "[[Nowhere]]", "kind": "note", "read": 0, "by_subagent": 0, "missing": True}]},
             {"label": "when form", "why": "just words", "matched": 1, "targets": []}],
         "undeclared": [], "more": 0}
 
@@ -250,8 +266,8 @@ def test_nothing_is_said_of_the_files_of_a_repo_that_isnt_here(world, comparison
     said = answer(comparison)
     assert said is not None and {key: said[key] for key in ("repo",) if key in said} == state
     assert said["inputs"][0]["targets"] == [
-        {"said": "`README.md`", "kind": "repo", "read": 0}, {"said": "`WHY.md`", "kind": "repo", "read": 0},
-        {"said": "[[Oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 0, "tokens": 110}]
+        {"said": "`README.md`", "kind": "repo", "read": 0, "by_subagent": 0}, {"said": "`WHY.md`", "kind": "repo", "read": 0, "by_subagent": 0},
+        {"said": "[[Oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 0, "by_subagent": 0, "tokens": 110}]
 
 
 # --- what an account gets -------------------------------------------------------------------
@@ -280,8 +296,8 @@ def test_an_account_gets_its_own_sessions_and_no_trace_of_a_note_it_may_not_read
     assert said == {
         "state": "ready", "done": 3, "of": 3, "days": 30, "sessions": 3, "repo": "here", "inputs": [
             {"label": "when version", "why": "", "matched": 3, "targets": [
-                {"said": "[[Oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 3, "tokens": 110},
-                {"said": "[[01-Projects/Bakery/Later]]", "kind": "note", "read": 0, "missing": True}]}],
+                {"said": "[[Oven]]", "kind": "note", "path": "01-Projects/Bakery/Oven.md", "read": 3, "by_subagent": 0, "tokens": 110},
+                {"said": "[[01-Projects/Bakery/Later]]", "kind": "note", "read": 0, "by_subagent": 0, "missing": True}]}],
         "undeclared": [{"name": "specs/board.md", "sessions": 3, "tokens": 100}], "more": 0}
     whole = answer(comparison)
     assert whole is not None and whole["sessions"] == 6
@@ -329,7 +345,7 @@ def test_an_account_learns_nothing_of_a_repo_it_may_not_read(world):
         made.stop()
     assert said == [{
         "state": "ready", "done": 3, "of": 3, "days": 30, "sessions": 3, "inputs": [{"label": "always", "why": "", "matched": 3, "targets": [
-            {"said": "`specs/board.md`", "kind": "repo", "read": 3}, {"said": "`WHY.md`", "kind": "repo", "read": 0}]}],
+            {"said": "`specs/board.md`", "kind": "repo", "read": 3, "by_subagent": 0}, {"said": "`WHY.md`", "kind": "repo", "read": 0, "by_subagent": 0}]}],
         "undeclared": [], "more": 0}] * 3
 
 
@@ -865,7 +881,7 @@ def test_a_file_of_the_repo_that_cant_be_opened_for_now_has_its_size_the_next_ti
     with monkeypatch.context() as while_held:
         refusing(while_held, world / "code/Shop-Site/README.md")
         said = answer(comparison)
-        assert said is not None and said["inputs"][0]["targets"] == [{"said": "`README.md`", "kind": "repo", "read": 0}]
+        assert said is not None and said["inputs"][0]["targets"] == [{"said": "`README.md`", "kind": "repo", "read": 0, "by_subagent": 0}]
     said = answer(comparison)
     assert said is not None and said["inputs"][0]["targets"][0]["tokens"] == 500
 
@@ -1302,3 +1318,166 @@ def test_the_repo_is_said_to_be_here_or_away_when_nothing_else_tells(world, comp
         happens()
         said.append(answer(comparison))
     assert [one and one["repo"] for one in said] == ["here", "away", "here"]
+
+
+# --- the subagents (v21/14) -----------------------------------------------------------------
+
+
+def subagent_of(session: Path, name: str, cwd: Path, *paths: str, ago: float = 1) -> Path:
+    """A subagent of the session that ran in `cwd` and read these there."""
+    log = subagents_log(str(cwd))
+    for path in paths:
+        log.tool("Read", {"file_path": str(cwd / path)}, "text")
+    return put(session, name, log, f"toolu_{name}", ago)
+
+
+def alone_of(said: dict | None) -> list[int]:
+    assert said is not None and said["state"] == "ready"
+    return [target["by_subagent"] for one in said["inputs"] for target in one["targets"]]
+
+
+def test_each_input_says_how_often_a_subagent_alone_read_it(world, comparison):
+    """Six sessions: one read the board itself, two left it to a subagent,
+    one did both, one neither, and one that didn't call for the plan left
+    that to a subagent. The first number and the undeclared files are the
+    same as without the subagents."""
+    repo = world / "code/Shop-Site"
+    declare(world, "always: `specs/board.md`, [[Oven]]", "when plan: `specs/vN/plan.md`")
+
+    def session(prompt: str, *own: str) -> Path:
+        log = Session(world, "code/Shop-Site", prompt)
+        log.reads("README.md", *own)
+        return log.ends()
+
+    paths = [session("Plan it", "specs/board.md"), session("Plan it"), session("Plan it"), session("Plan it", "specs/board.md"),
+             session("Plan it"), session("Fix it")]
+    before = answer(comparison)
+    assert (reads_of(before), alone_of(before)) == ([2, 0, 0], [0, 0, 0])
+    for n, path in enumerate(paths[1:4]):
+        subagent_of(path, "a", repo, "specs/board.md", "docs/far.md", ago=n)
+        subagent_of(path, "b", repo, "specs/v19/plan.md", str(world / "my-vault/01-Projects/Bakery/Oven.md"), ago=n)
+    subagent_of(paths[5], "c", repo, "specs/v18/plan.md")
+    said = answer(comparison)
+    assert (reads_of(said), alone_of(said)) == ([2, 0, 0], [2, 3, 3])
+    assert said is not None and before is not None and said["undeclared"] == before["undeclared"] == [{"name": "README.md", "sessions": 6, "tokens": 500}]
+    assert [one["matched"] for one in said["inputs"]] == [6, 5]
+
+
+def test_a_subagent_in_a_worktree_of_its_own_read_the_repos_file(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    path = Session(world, "code/Shop-Site").ends()
+    subagent_of(path, "a", world / "code/Shop-Site/.claude/worktrees/agent-a", "specs/board.md")
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_every_folder_a_subagent_was_in_places_its_files(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    path, inner = Session(world, "code/Shop-Site").ends(), world / "code/Shop-Site/.claude/worktrees/agent-a"
+    log = subagents_log(str(world / "code/Other"))
+    log.base = {**log.base, "cwd": str(inner)}
+    log.tool("Read", {"file_path": str(inner / "specs/board.md")}, "text")
+    put(path, "a", log, "toolu_1")
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_a_subagents_worktree_places_none_of_the_sessions_own_files(world, comparison):
+    """The first number stays what it was: the session was never in it."""
+    declare(world, "always: `specs/board.md`")
+    log, inner = Session(world, "code/Shop-Site"), "code/Shop-Site/.claude/worktrees/agent-a"
+    log.reads(str(world / inner / "specs/board.md"))
+    path = log.ends()
+    before = reads_of(answer(comparison))
+    subagent_of(path, "a", world / inner, "README.md")
+    said = answer(comparison)
+    assert before == reads_of(said) == alone_of(said) == [0]
+
+
+def test_a_subagent_that_comes_or_goes_on_later_is_noticed(world, comparison, provider):
+    """The session's own transcript is as it was, and isn't read again."""
+    repo = world / "code/Shop-Site"
+    declare(world, "always: `specs/board.md`, `README.md`")
+    path = read_nothing(world)
+    ui_world.let_the_clock_tick()
+    assert alone_of(answer(comparison)) == [0, 0] and provider.read == [path]
+    subagent_of(path, "a", repo, "specs/board.md")
+    assert alone_of(answer(comparison)) == [1, 0]
+    subagent_of(path, "a", repo, "specs/board.md", "README.md")
+    assert alone_of(answer(comparison)) == [1, 1]
+    subagent_of(path, "b", repo, "specs/board.md")
+    for file in path.with_suffix("").rglob("agent-a*"):
+        file.unlink()
+    assert alone_of(answer(comparison)) == [1, 0] and provider.read == [path]
+
+
+def read_nothing(world: Path) -> Path:
+    return Session(world, "code/Shop-Site").ends()
+
+
+def test_a_kept_answer_opens_no_subagents_file(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    path = read_nothing(world)
+    subagent_of(path, "a", world / "code/Shop-Site", "specs/board.md")
+    ui_world.let_the_clock_tick()
+    kept = answer(comparison)
+    assert {how for how, _ in opened(lambda: comparison.document(BAKERY, None), path.parent)} <= {"listed"}
+    assert comparison.document(BAKERY, None) is kept
+
+
+def test_a_subagents_file_that_cant_be_opened_for_now_is_read_the_next_time(world, comparison, monkeypatch):
+    """The refusal stands in for a file that Windows holds."""
+    declare(world, "always: `specs/board.md`")
+    held = subagent_of(read_nothing(world), "a", world / "code/Shop-Site", "specs/board.md")
+    real = Path.open
+
+    def refuses(self, *args, **kwargs):
+        if self == held:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuses)
+    assert alone_of(answer(comparison)) == [0]
+    monkeypatch.setattr(Path, "open", real)
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_a_subagents_folder_that_cant_be_listed_for_now_is_listed_the_next_time(world, comparison, monkeypatch):
+    """The refusal stands in for a folder that Windows holds from the moment
+    on when its files are to be read."""
+    declare(world, "always: `specs/board.md`")
+    held, scandir, look = subagent_of(read_nothing(world), "a", world / "code/Shop-Site", "specs/board.md").parent, os.scandir, subagents.look
+
+    def refuses(path=".", *args):
+        if Path(os.fspath(path)) == held:
+            raise PermissionError(13, "Permission denied")
+        return scandir(path, *args)
+
+    def looks_while_held(*args) -> subagents.Found:
+        with monkeypatch.context() as holding:
+            holding.setattr(os, "scandir", refuses)
+            return look(*args)
+
+    ui_world.let_the_clock_tick()
+    monkeypatch.setattr(subagents, "look", looks_while_held)
+    assert alone_of(answer(comparison)) == [0]
+    monkeypatch.setattr(subagents, "look", look)
+    assert alone_of(answer(comparison)) == [1]
+
+
+def test_an_account_is_told_of_its_own_subagents_and_of_no_hidden_note(world, comparison):
+    """Its session's subagent read a note it may not see, which is neither
+    declared to it nor counted; the personal account's subagents are none of
+    its own, also when a link of its own leads to them: that folder isn't
+    even listed."""
+    declare(world, "always: `specs/board.md`, [[Garden]], [[Oven]]")
+    vault, repo = world / "my-vault", world / "code/Shop-Site"
+    mine = Session(world, "code/Shop-Site").ends()
+    subagent_of(mine, "a", repo, "specs/board.md", str(vault / "01-Projects/Bakery/Oven.md"))
+    theirs, linked = (Session(world, "code/Shop-Site").ends("acme") for _ in range(2))
+    subagent_of(theirs, "a", repo, str(vault / "01-Projects/Garden/Garden.md"), str(vault / "01-Projects/Bakery/Oven.md"))
+    linked.with_suffix("").mkdir()
+    ui_world.link(linked.with_suffix("") / "subagents", mine.with_suffix("") / "subagents")
+    said: list = []
+    looked_at = opened(lambda: said.append(answer(comparison, acme(world))), world)
+    assert not [path for _, path in looked_at if path.is_relative_to(mine.with_suffix("")) or path.is_relative_to(linked.with_suffix("") / "subagents")]
+    assert [(target["said"], target["by_subagent"]) for one in said[0]["inputs"] for target in one["targets"]] == [("`specs/board.md`", 0), ("[[Oven]]", 1)]
+    assert alone_of(answer(comparison)) == [1, 1, 2]

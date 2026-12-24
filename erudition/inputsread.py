@@ -7,6 +7,10 @@ in its repo are as they were. Of a session only what its transcript holds
 outlives an answer: whose it is, and which of the files it named lie in the
 repo, follows each time from the vault's notes and from what the disk says of
 its folders then (`sessionrepo.Projects`).
+
+What a session's subagents read (`subagents.py`) is counted apart from its own
+reads (v21 D13): an input that only a subagent read never came into the
+session's context.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from erudition import (
     search_index,
     sessionrepo,
     sessions,
+    subagents,
     threadpage,
 )
 from erudition.access import AccountView
@@ -64,21 +69,25 @@ _VERSION = re.compile(r"v[0-9]{1,6}")
 @dataclass(frozen=True)
 class Reading:
     """What one session was asked and read: the words of its prompts, and
-    each file as a target's `kind` and `path` name it."""
+    each file as a target's `kind` and `path` name it, its own and those of
+    its subagents."""
 
     words: set[str]
     files: frozenset[Name]
+    by_subagents: frozenset[Name] = frozenset()
 
 
 @dataclass(frozen=True)
 class Counts:
     """`inputs`: for each declared input how many sessions called for it, and
-    how many of those read each of its targets. `often`: each note and
-    Markdown file that `OFTEN` sessions or more read and no input names,
-    with how many did, the most read first. What the program itself loads
-    is never one."""
+    how many of those read each of its targets. `alone`: in how many more of
+    them only a subagent read each. `often`: each note and Markdown file that
+    `OFTEN` sessions or more read themselves and no input names, with how
+    many did, the most read first. What the program itself loads is never
+    one."""
 
     inputs: list[tuple[int, list[int]]]
+    alone: list[list[int]]
     often: list[tuple[Name, int]]
 
 
@@ -87,22 +96,29 @@ def compare(declared: Sequence[inputs.Input], sessions: Iterable[Reading]) -> Co
     `path` is its vault path here."""
     wanted = [[_key((target.kind, target.path)) for target in one.targets] for one in declared]
     named = {key for keys in wanted for key in keys}
-    matched, read = [0] * len(wanted), [[0] * len(keys) for keys in wanted]
+    matched, read, alone = [0] * len(wanted), [[0] * len(keys) for keys in wanted], [[0] * len(keys) for keys in wanted]
     listed: dict[Name, Name] = {}
     undeclared = Counter[Name]()
     for session in sessions:
-        held = {key for name in session.files for key in (_key(name), _key(_general(name)))}
+        held = _spellings(session.files)
+        theirs = _spellings(session.by_subagents) - held
         for at, one in enumerate(declared):
             if one.label == "always" or inputs.matched(one, session.words):
                 matched[at] += 1
                 read[at] = [count + (key in held) for count, key in zip(read[at], wanted[at], strict=True)]
+                alone[at] = [count + (key in theirs) for count, key in zip(alone[at], wanted[at], strict=True)]
         others = {_key(_general(name)): _general(name) for name in session.files
                   if _is_a_text(name) and _key(name) not in named and _key(_general(name)) not in named}
         undeclared.update(others.keys())
         for key, name in others.items():
             listed.setdefault(key, name)
     often = [(listed[key], count) for key, count in undeclared.items() if count >= OFTEN]
-    return Counts(list(zip(matched, read, strict=True)), sorted(often, key=lambda found: (-found[1], found[0][1].casefold(), found[0])))
+    return Counts(list(zip(matched, read, strict=True)), alone, sorted(often, key=lambda found: (-found[1], found[0][1].casefold(), found[0])))
+
+
+def _spellings(files: Iterable[Name]) -> set[Name]:
+    """The keys an input can name these files by."""
+    return {key for name in files for key in (_key(name), _key(_general(name)))}
 
 
 def _is_a_text(name: Name) -> bool:
@@ -127,18 +143,21 @@ def _key(name: Name) -> Name:
 
 @dataclass(frozen=True)
 class _Transcript:
-    """A session file as it is now, by its path with links followed."""
+    """A session file as it is now, by its path with links followed, of the
+    account with this config folder."""
 
     provider: sessions.Provider
     listed_as: Path
     path: Path
     stamp: Stamp
+    config_dir: Path
 
 
 @dataclass
 class _Held:
     """What a session's transcript holds: the `words` it was asked with, the
-    `folders` it was in and the `paths` it read."""
+    `folders` it was in and the `paths` it read; or what those of all its
+    subagents do, without words."""
 
     words: set[str]
     folders: tuple[str, ...]
@@ -163,17 +182,24 @@ def _name(path: str, roots: tuple[str, ...], vault: sessions._Vault) -> Name | N
     return ("repo", in_repo) if in_repo else None
 
 
+Stamps = dict[Path, Stamp | None]
+
+
 @dataclass(frozen=True)
 class _Kept:
     """What a transcript held at `stamp`, looked at in round `turn`:
     `folder` is the one its session started in, None when it lists none.
     Without a `stamp` it couldn't be read, and is looked at again in the next
-    round. `held` is None until it was read whole."""
+    round. `held` is None until it was read whole, and with it what its
+    subagents' files held (`theirs`), at the stamps `beside`; None for those
+    when one couldn't be read."""
 
     stamp: Stamp | None
     turn: int
     folder: str | None
     held: _Held | None = None
+    beside: Stamps | None = None
+    theirs: _Held | None = None
 
     def went_on(self, now: Stamp) -> bool:
         """Whether the file only grew, as far as can be told (`_Readers`)."""
@@ -183,19 +209,22 @@ class _Kept:
 @dataclass(frozen=True)
 class _Look:
     """One transcript to look at: without a `folder` only for the one its
-    session started in, else whole."""
+    session started in, else whole, with its subagents' files, which had the
+    stamps `beside`."""
 
     transcript: _Transcript
     folder: str | None = None
+    beside: Stamps | None = None
 
 
 @dataclass(frozen=True)
 class _Found:
-    """The project's sessions that were read, each with its repo's name, the
-    newest first; how many there are; which are still to be read; and the
-    transcripts of which another state than the listed one is known."""
+    """The project's sessions that were read, each with its repo's name and
+    what its subagents' files held, the newest first; how many there are;
+    which are still to be read; and the transcripts of which another state
+    than the listed one is known, or of a subagent of theirs."""
 
-    read: list[tuple[str, _Held]]
+    read: list[tuple[str, _Held, _Held | None]]
     total: int
     missing: list[_Look]
     passing: list[_Transcript]
@@ -308,7 +337,7 @@ class Comparison:
         found = self._sessions(asked)
         for transcript in (*(look.transcript for look in found.missing), *found.passing):
             sources.asked.lost("file", str(transcript.listed_as))
-        return asked.answer([asked.reading(repo, held, self.vault) for repo, held in found.read], found.total, bool(found.missing))
+        return asked.answer([asked.reading(repo, held, theirs, self.vault) for repo, held, theirs in found.read], found.total, bool(found.missing))
 
     def stop(self) -> None:
         """Read no further transcript: the server is ending."""
@@ -360,7 +389,7 @@ class Comparison:
                         break
                     if sources.parts.once(("inside", path, folder), (stamp.place, place), partial(access.inside, path, folder)):
                         leaves, real = min(leaves, ends), Path(stamp.place)
-                        found.setdefault(real, _Transcript(provider, path, real, stamp))
+                        found.setdefault(real, _Transcript(provider, path, real, stamp, folder))
         if leaves < now + 86400:
             sources.changes_at(dt.datetime.fromtimestamp(math.ceil(leaves), dt.timezone.utc))
         return sorted(found.values(), key=lambda transcript: transcript.stamp, reverse=True)
@@ -380,15 +409,18 @@ class Comparison:
             if kept is None or not is_known and not (repo and kept.went_on(transcript.stamp)):
                 found.missing.append(_Look(transcript))
                 continue
+            beside = asked.beside(transcript) if repo else {}
+            if repo and kept.held is not None and kept.beside != beside:
+                is_now, is_known = False, kept.turn >= since
             if not is_now:
                 found.passing.append(transcript)
             if repo is None:
                 continue
             total += 1
             if is_known and kept.held is not None:
-                found.read.append((repo, kept.held))
+                found.read.append((repo, kept.held, kept.theirs))
             else:
-                found.missing.append(_Look(transcript, kept.folder))
+                found.missing.append(_Look(transcript, kept.folder, beside))
             if total == MOST:
                 break
         return replace(found, total=total)
@@ -438,13 +470,24 @@ class Comparison:
             if look.folder is None:
                 glanced = transcript.provider.glance(transcript.listed_as)
                 return _Kept(stamp, turn, glanced.cwd if glanced else None)
-            record = self.readers.read(transcript)
-            return _Kept(stamp, turn, record.cwd, _Held(record.words, tuple(record.cwds), tuple(record.reads))) if record else _Kept(None, turn, None)
+            before = self.kept.get(transcript.path)
+            if before is None or before.stamp != stamp or before.held is None:
+                record = self.readers.read(transcript)
+                if record is None:
+                    return _Kept(None, turn, None)
+                before = _Kept(stamp, turn, record.cwd, _Held(record.words, tuple(record.cwds), tuple(record.reads)))
+            found = subagents.look(transcript.path, transcript.config_dir)
+            return replace(before, turn=turn, beside=None if found.one_is_unread else look.beside, theirs=_held_by(found.subagents))
         except Exception as exc:  # noqa: BLE001
             with contextlib.suppress(OSError, ValueError):
                 print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
                       file=sys.stderr, flush=True)
             return _Kept(None, turn, None)
+
+
+def _held_by(found: list[subagents.Subagent]) -> _Held:
+    return _Held(set(), tuple(dict.fromkeys(folder for one in found for folder in one.folders)),
+                 tuple(dict.fromkeys(path for one in found for path in one.reads)))
 
 
 def _transcripts(provider: sessions.Provider, folder: Path) -> tuple[Path, ...]:
@@ -531,6 +574,14 @@ class _Question:
         lists none either."""
         return self.sources.value(("lists a session", transcript.listed_as), partial(_has_a_session, transcript))
 
+    def beside(self, transcript: _Transcript) -> Stamps:
+        """The stamps of what lies in the folder of the session's subagents,
+        which isn't looked into when it leads out of the account's."""
+        folder, sources = subagents.folder_of(transcript.path), self.sources
+        on = sources.place(folder), sources.place(transcript.config_dir)
+        is_the_accounts = sources.parts.once(("inside", folder, transcript.config_dir), on, partial(access.inside, folder, transcript.config_dir))
+        return sources.stamps(folder) if is_the_accounts else {}
+
     def answer(self, read: list[Reading], total: int, is_reading: bool) -> dict[str, Any] | None:
         declared = self._declared()
         counts = compare([one for one, _ in declared], read)
@@ -541,8 +592,8 @@ class _Question:
             "state": "reading" if is_reading else "ready", "done": len(read), "of": total, "days": DAYS, "sessions": len(read),
             **({"repo": "here" if self.is_here else "away"} if self.repo else {}),
             "inputs": [{"label": one.label, "why": one.why, "matched": matched, "targets": [
-                self._target(target, count, target in missing) for target, count in zip(one.targets, times, strict=True)]}
-                for (one, missing), (matched, times) in zip(declared, counts.inputs, strict=True)],
+                self._target(target, count, more, target in missing) for target, count, more in zip(one.targets, times, alone, strict=True)]}
+                for (one, missing), (matched, times), alone in zip(declared, counts.inputs, counts.alone, strict=True)],
             "undeclared": [{**self._named(name), "sessions": count, **self._size(name)} for name, count in often[:SHOWN]],
             "more": max(len(often) - SHOWN, 0),
         }
@@ -574,12 +625,17 @@ class _Question:
         path = access.normalise(link if link.lower().endswith(".md") else f"{link}.md")
         return self.view is None or (path is not None and self.view.may(path, "read"))
 
-    def reading(self, repo: str, held: _Held, vault: sessions._Vault) -> Reading:
-        """A session as the viewer may see it."""
-        names = held.names(self.projects.roots(repo, held.folders, self.sources.value), vault)
+    def reading(self, repo: str, held: _Held, theirs: _Held | None, vault: sessions._Vault) -> Reading:
+        """A session as the viewer may see it. A subagent can have a worktree
+        of its own, which says nothing of where the session's files lie."""
+        return Reading(held.words, self._seen(repo, held, held.folders, vault),
+                       self._seen(repo, theirs, (*held.folders, *theirs.folders), vault) if theirs and theirs.paths else frozenset())
+
+    def _seen(self, repo: str, held: _Held, folders: tuple[str, ...], vault: sessions._Vault) -> frozenset[Name]:
+        names = held.names(self.projects.roots(repo, folders, self.sources.value), vault)
         found = [("note", self._note(path)) if kind == "note" else (kind, path) for kind, path in names
                  if kind == "note" or self._may_name(repo)]
-        return Reading(held.words, frozenset((kind, path) for kind, path in found if path))
+        return frozenset((kind, path) for kind, path in found if path)
 
     def _may_name(self, repo: str) -> bool:
         """Whether the viewer may be told which files of `repo` its sessions
@@ -612,8 +668,8 @@ class _Question:
         kind, path = name
         return {"name": search_index.stem(path), "path": path} if kind == "note" else {"name": path}
 
-    def _target(self, target: inputs.Target, count: int, is_missing: bool) -> dict[str, Any]:
-        said = {"said": target.said, "kind": target.kind, "read": count}
+    def _target(self, target: inputs.Target, count: int, alone: int, is_missing: bool) -> dict[str, Any]:
+        said = {"said": target.said, "kind": target.kind, "read": count, "by_subagent": alone}
         if is_missing:
             return {**said, "missing": True}
         if target.kind == "note":

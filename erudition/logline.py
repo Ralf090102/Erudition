@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
 _TAKEOVER_STALE_SECONDS = 5.0
+_UNWRITTEN_SECONDS = 2.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 _REMOVE_RETRY_SECONDS = 2.0
 
@@ -400,9 +401,26 @@ def _abandoned(path: Path, stale_seconds: float | None = None) -> bool:
     try:
         if time.time() - path.stat().st_mtime > (_STALE_LOCK_SECONDS if stale_seconds is None else stale_seconds):
             return True
-        return _holder_died(path.read_text(encoding="utf-8"))
+        content = path.read_text(encoding="utf-8")
+        return _holder_died(content) if content else _never_written(path)
     except OSError:
         return False
+
+
+def _never_written(path: Path) -> bool:
+    """Whether the holder of an empty lock died before it wrote its name. It
+    keeps the file open from creating it until the name is in, so a file that
+    nobody has open and that is still empty afterwards has no holder. Only
+    Windows tells whether a file is open: elsewhere a holder that is merely
+    stopped looks the same, and the lock waits for the stale age."""
+    if sys.platform != "win32":
+        return False
+    before = path.stat()
+    if time.time() - before.st_mtime <= _UNWRITTEN_SECONDS or not before.st_ino:
+        return False
+    # platform: Windows refuses to rename a file, even to its own name, while another process has it open.
+    os.rename(path, path)
+    return not path.read_bytes() and path.stat().st_ino == before.st_ino
 
 
 def _take_over(path: Path, stale_seconds: float | None = None) -> None:
@@ -482,6 +500,7 @@ def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
         return
     dailynote.ensure_workdir(path.parent)
     wait = _LOCK_TIMEOUT_SECONDS if wait is None else wait
+    mine = f"{os.getpid()} {machine_name()}".encode()
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -503,8 +522,10 @@ def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
     released = threading.Event()
     heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
-        os.write(fd, f"{os.getpid()} {machine_name()}".encode())
-        os.close(fd)
+        try:
+            os.write(fd, mine)
+        finally:
+            os.close(fd)
         heartbeat.start()
         yield
     finally:

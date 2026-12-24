@@ -537,7 +537,7 @@ def watching(answers: dict[str, threadpage.T3Said | None], **limits) -> tuple[ui
         word = answers.get(thread, said())
         return dataclasses.replace(word, at=time.monotonic()) if word else None
 
-    return ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(**limits), ask), told
+    return ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(**{"t3_settles": 0, **limits}), ask), told
 
 
 def round_of(watch: ui.T3Watch, told: list[str]) -> list[str]:
@@ -555,6 +555,28 @@ def test_a_thread_that_is_done_is_asked_about_again_only_once_it_writes(vault):
     assert round_of(watch, told) == round_of(watch, told) == []
     append(vault, "thread-garden", ASKED)
     assert round_of(watch, told) == ["thread-garden"]
+
+
+def test_a_thread_that_wrote_just_before_it_was_asked_about_is_asked_about_again(vault):
+    """T3 Code can still say done of a thread whose turn has just begun, and
+    a turn can go on for long without writing."""
+    def written(thread: str, ago: float) -> None:
+        bound = threadpage.lookup(vault, thread)
+        assert bound is not None
+        os.utime(bound.transcript, (time.time() - ago,) * 2)
+
+    answers: dict[str, threadpage.T3Said | None] = {}
+    watch, told = watching(answers, t3_settles=60)
+    written("thread-bakery", 600)
+    written("thread-garden", 1)
+    assert round_of(watch, told) == ["thread-bakery", "thread-garden"]
+    answers["thread-garden"] = said("running")
+    assert round_of(watch, told) == ["thread-garden"]
+    word = watch.said("thread-garden")
+    assert word is not None and threadpage.busy(word)
+    del answers["thread-garden"]
+    written("thread-garden", 600)
+    assert round_of(watch, told) == ["thread-garden"] and round_of(watch, told) == []
 
 
 @pytest.mark.parametrize("word", [said("running"), said("waiting"), said("completed", pending=1), None],

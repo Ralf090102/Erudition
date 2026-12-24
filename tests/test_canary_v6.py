@@ -34,6 +34,7 @@ from pathlib import Path
 import page_world
 import pytest
 import ui_world
+import update_world
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
@@ -294,6 +295,9 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
                     ["bootstrap", "--yes", "--vault", vault], ["pin"]):
         _cli(world, f"cli {command[0]}", lambda c=command: cli.main(c))
     _cli(world, "cli pin a version", lambda: cli.main(["pin", "9.9.9", "--check"]))
+    _cli(world, "lint paths", lambda: cli.main(["lint", *_paths(), "05-Self", "01-Projects/Tundra/Secret", str(world.vault / "02-Areas")]))
+    for other in ("personal", *ACCOUNTS):
+        _cli(world, f"lint --scope {other}", lambda o=other: cli.main(["lint", "--scope", o]))
     _cli(world, "scope export", lambda: access_cli.run_scope(["export", account, "--out", str(world.tmp / f"ex-{account}"),
                                                        "--vault", vault]))
     with mp.context() as personal:
@@ -306,6 +310,19 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
             ["--scope", account, "--vault", vault, "--home", home, "--yes"], ask=no_prompt), as_account=False)
         _cli(world, "doctor --scope", lambda: doctor.run(["--scope", account, "--vault", vault, "--home", home]),
              as_account=False)
+        _cli(world, "lint as the account", lambda: cli.main(["lint", "--scope", account]))
+
+
+def plant_lint(world: World) -> None:
+    """A personal note whose folder and link lint would quote, and a note of
+    the same name, with a link that leads nowhere, for each account. The
+    link of each is a client term of the other's."""
+    for account, others in (("tundra", "ACME-linted-7f3a"), ("acme", "TUNDRA-linted-7f3a")):
+        _write(world.config(account) / lint.CLIENT_TERMS, f"{others}\n")
+    world.before = _outside_files(world)  # type: ignore[arg-type]
+    for folder, link in (("05-Self/PERSONAL-linted-7f3a", "PERSONAL-linted-7f3a"), ("01-Projects/Tundra", "TUNDRA-linted-7f3a"),
+                         ("01-Projects/Acme", "ACME-linted-7f3a")):
+        _write(world.vault / folder / "Faulty.md", f"[[{link}]]\n")
 
 
 PINS = """# PERSONAL-pins-7f3a
@@ -668,6 +685,20 @@ PAGE_BREAKS = {
 }
 
 
+def plant_upgrade(world: World) -> update_world.Machine:
+    """This Erudition as one of a machine's versions, with a newer one pinned
+    that a click of the personal account's didn't install. Its programs are
+    none, so that a click here can't start one."""
+    machine = update_world.Machine(world.home, world.vault)
+    machine.pins(update_world.NEXT)
+    machine.says()
+    for name, text in (("upgrade.log", "❌ upgrade: nothing can be written in /PERSONAL-why-7f3a/ACME-why-7f3a/TUNDRA-why-7f3a"),
+                       ("upgrade-run.json", json.dumps({"pid": 2**31 - 1, "began": None, "to": update_world.NEXT, "at": "2026-03-10T09:00:00+01:00",
+                                                        "before": machine.versions.state().text()}))):  # type: ignore[union-attr]
+        (world.vault / ".erudition" / name).write_text(text, encoding="utf-8")
+    return machine
+
+
 def _whole_lines(text: str) -> str:
     """A search answer's lines in one piece: a hit cuts a marker in two."""
     return "".join("\n" + "".join(piece for piece, _ in result["line"]) for result in json.loads(text).get("results", []))
@@ -716,6 +747,7 @@ def sweep_page(world: World, account: str) -> None:
     changes = plant_settings(world)
     planted = {owner: settings_of(world, owner).read_bytes() for owner in SESSIONS}
     env, sent = fake_t3(world)
+    prefix, sys.prefix = sys.prefix, str(plant_upgrade(world).prefix)
     server, ask = page_server(world, account)
     server.t3.refresh()
 
@@ -790,6 +822,8 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"settings theme, {state}", "/api/settings", {"theme": "vault/PERSONAL-file-7f3a"})
         ask(f"look, {state}", "/api/look", {})
         ask(f"count, {state}", "/api/count", {"what": "open"})
+        for to in (update_world.NEXT, update_world.OLD, update_world.LATER):
+            ask(f"upgrade {to}, {state}", "/api/upgrade", {"to": to})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
         captured(state)
         written(state)
@@ -803,6 +837,7 @@ def sweep_page(world: World, account: str) -> None:
             (vault / rel).write_bytes(unbroken)
     finally:
         server.finish()
+        sys.prefix = prefix
         for name, value in env.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -935,11 +970,12 @@ def world(tmp_path, monkeypatch):
 
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
-            "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page"}
+            "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page", "lint"}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
+    plant_lint(world)
     found = sweep(world, monkeypatch, account)
     assert found == []
     surfaces = {surface.split(" ")[0] for surface, _, _ in world.outputs}
@@ -947,7 +983,7 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     out = {surface: text for surface, text, _ in world.outputs}
     for surface in ("bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
-    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli lint", "cli doctor", "cli bootstrap",
+    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli doctor", "cli bootstrap",
                     "cli pin", "cli pin a version"):
         assert not out[surface].startswith("exit 0"), out[surface]
     assert out["write_note committed"].startswith("Written: ") and "auto-commit" not in out["write_note committed"]
@@ -955,10 +991,28 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     for surface in ("write_note", "append_log_line", "cli pin"):
         for step in ("commit", "add"):
             assert f"auto-commit skipped: git {step} failed" in out[f"{surface}, git {step} fails"], surface
+    assert out["cli lint"] == out[f"lint --scope {account}"] == out["lint as the account"]
+    assert f"{account.upper()}-linted-7f3a" in out["cli lint"] and f"\nas {account}: " in out["lint paths"]
+    assert ": L17 " not in out["cli lint"]
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
         counts[surface.split(" ")[0]] = counts.get(surface.split(" ")[0], 0) + 1
     print(f"{account}: swept {len(world.outputs)} outputs: {counts}")
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("broken", ["its view", "its run"])
+def test_an_accounts_lint_of_the_whole_vault_is_caught(world, monkeypatch, account, broken):
+    plant_lint(world)
+    of = lint.Reach.of
+    if broken == "its view":
+        monkeypatch.setattr(lint.Reach, "of", lambda vault, view=None: of(vault))
+    else:
+        monkeypatch.setattr(lint, "_run_as", lint._run_whole)
+        monkeypatch.setattr(cli, "why_not_opened", lambda vault: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
+    _cli(world, "cli lint", lambda: cli.main(["lint"]))
+    assert "PERSONAL-linted-7f3a" in _forbidden(account, world.outputs[-1][1]) and ": L17 " in world.outputs[-1][1]
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -1005,6 +1059,8 @@ THREAD_SHOWS = {
     "undo {own}'s t-{own}": ['{"ok": true}'],
     "compact t-{own}": ['{"asked": true}'],
     "compacted": ["{OWN}-compacted-7f3a"],
+    "home": ["0.23.0 wasn't installed: it couldn't begin. 0.22.0 is still in use."],
+    "upgrade 0.21.0": ["Only the personal account goes back to an older version."],
     "settings of {own}": ['"tidy": "off"', "mcp__weather"],
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
     "image {Own}": ["{OWN}-picture-7f3a"],
@@ -1833,11 +1889,33 @@ def load_session(world: World, account: str) -> list[str]:
     log.tool("Skill", {"skill": "PERSONAL-skillname-7f3a"}, "Launching", 1000)
     log.add("assistant", attributionSkill="PERSONAL-skillname-7f3a", message={
         "model": page_world.MODEL, "content": [{"type": "text", "text": "PERSONAL-replied-7f3a"}], "usage": {"input_tokens": 1000}})
+    log.tool("Agent", {"description": "PERSONAL-calltext-7f3a", "prompt": "PERSONAL-callprompt-7f3a"}, "text", 1000)
     log.prompt("Go on.")
-    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 1001}})
+    log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 1001}, "content": [
+        {"type": "tool_use", "id": "toolu_atwork", "name": "Agent", "input": {"description": "PERSONAL-calltext-7f3a"}}]})
     threadpage.bind(world.vault, "t-load", str(log.save(folder)))
-    return ["PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
+    theirs = plant_subagents(world, log.save(folder), {"done": f"toolu_{log.calls}", "atwork": "toolu_atwork", "lost": ""}, other)
+    return [*theirs, "PERSONAL-calltext-7f3a", "PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
             "PERSONAL-skillname-7f3a", "PERSONAL-replied-7f3a", *(m.group(0) for path in (*hidden, *map(str, outside)) for m in MARKER.finditer(path))]
+
+
+def plant_subagents(world: World, transcript: Path, calls: dict[str, str], other: str) -> list[str]:
+    """A subagent for each of `calls`, that worked in the personal repo, with
+    a marker in its file's name, in every field of its meta file and in what
+    it read, by a tool and by a command. Returns those that the personal
+    page names: of one whose call isn't known it says the type, and of the
+    others what the call says."""
+    told = []
+    for name, call in calls.items():
+        read = [world.vault / f"05-Self/PERSONAL-{name}note-7f3a.md", world.code / f"Personal-Repo/PERSONAL-{name}file-7f3a.md",
+                world.code / SESSIONS[other.lower()] / f"{other}-{name}file-7f3a.md"]
+        ran = [world.home / f"PERSONAL-{name}ran-7f3a.md", world.vault / f"01-Projects/{other.title()}/{other}-{name}ran-7f3a.md"]
+        says = {"description": f"PERSONAL-{name}says-7f3a"} if call else {}
+        page_world.subagent(transcript, f"PERSONAL-{name}id-7f3a", world.code / "Personal-Repo", read, call, ran=[
+            f"cat '{ran[0].as_posix()}' '{ran[1].as_posix()}'", f"cat PERSONAL-{name}here-7f3a.md"],
+            agentType=f"PERSONAL-{name}type-7f3a", worktreePath=str(world.code / f"PERSONAL-{name}tree-7f3a"), **says)
+        told += [*(path.stem for path in (*read, *ran)), f"PERSONAL-{name}here-7f3a", *([] if call else [f"PERSONAL-{name}type-7f3a"])]
+    return told
 
 
 def sweep_load_tree(world: World, account: str, viewer: str) -> list[str]:
@@ -1896,6 +1974,63 @@ def test_a_load_tree_without_a_filter_is_caught(world, monkeypatch, part):
     assert page_leaks(world, "tundra") != []
 
 
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_an_account_is_told_of_its_subagents_without_a_word_or_a_place(world, account):
+    """What each held and read is counted, whatever it was: two notes and four
+    files of others."""
+    sweep_load_tree(world, account, account)
+    tree = _answer(world, "load t-load, whole")["tree"]
+    [done] = [row["own"] for turn in tree["turns"] for row in turn["items"] if "own" in row]
+    [atwork], [lost] = [turn["running"] for turn in tree["turns"] if "running" in turn], tree["others"]["items"]
+    for [own] in (done, atwork[0]["own"], lost["own"]):
+        assert (own["tokens"], own["read"], sorted(own["files"]), own["more"]) == (1000, 6, ["a file"] * 4 + ["a vault note"] * 2, 0)
+    assert set(atwork[0]) == {"name", "state", "own"} and set(lost) == {"own"} and page_leaks(world, account) == []
+
+
+SUBAGENT_FILTERS = {
+    "its words": (ui.loadtree._Subagents, "_text", lambda self, said: {"target": said}),
+    "its files": (ui.loadtree._Subagents, "_file", lambda self, one, path: path),
+}
+
+
+@pytest.mark.parametrize("part", list(SUBAGENT_FILTERS))
+def test_the_subagents_of_a_load_tree_without_a_filter_are_caught(world, monkeypatch, part):
+    module, name, put = SUBAGENT_FILTERS[part]
+    monkeypatch.setattr(module, name, put)
+    sweep_load_tree(world, "tundra", "tundra")
+    assert page_leaks(world, "tundra") != []
+
+
+def test_the_subagents_behind_a_link_to_another_accounts_are_nobodys(world, monkeypatch):
+    """The session's folder is its own, and what is linked there isn't: its
+    call is still running, and how far that one got isn't said."""
+    sweep_load_tree(world, "tundra", "tundra")
+    [folder] = world.config("tundra").glob(f"projects/*/{SESSION.format(n=7)}/subagents")
+    theirs = world.home / ".claude/projects/theirs/subagents"
+    theirs.parent.mkdir(parents=True)
+    folder.rename(theirs)
+    ui_world.link(folder, theirs)
+
+    def tells_of_any() -> bool:
+        server, ask = page_server(world, "tundra")
+        try:
+            ask("load t-load, linked", "/api/load-tree", {"thread": "t-load"})
+            ask("thread t-load, linked", "/api/thread", {"thread": "t-load"})
+        finally:
+            server.finish()
+        tree = _answer(world, "load t-load, linked")["tree"]
+        [atwork] = [row for turn in tree["turns"] for row in turn.get("running", [])]
+        listed = "others" in tree or bool(atwork["own"]) or any("own" in row for turn in tree["turns"] for row in turn["items"])
+        grown = _answer(world, "thread t-load, linked")["subagents"]
+        assert grown["open"] == 1 and ((grown["files"], grown["bytes"]) != (0, 0)) is listed
+        return listed
+
+    assert not tells_of_any()
+    inside = access.inside
+    monkeypatch.setattr(access, "inside", lambda child, parent: inside(child, theirs) or inside(child, parent))
+    assert tells_of_any(), "and only the account's folder keeps them out"
+
+
 # --- declared inputs against what was read (v20/05) -----------------------------------------
 
 
@@ -1906,7 +2041,8 @@ def plant_reads(world: World) -> None:
     """Each project note names its own repo and declares every owner's note
     and file, by path and by name. Three sessions of each account in each
     repo read every owner's note, and there the file with their own
-    account's marker."""
+    account's marker. A subagent of each, whose files hold that marker
+    wherever they can, read the plan, which no session did itself."""
     links = [f"[[{form}]]" for rel in LINKED.values() for form in (rel, Path(rel).stem)]
     items = ", ".join(["`docs/plan.md`", *links])
     for owner, repo in SESSIONS.items():
@@ -1920,7 +2056,11 @@ def plant_reads(world: World) -> None:
             for rel in LINKED.values():
                 log.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
             log.tool("Read", {"file_path": str(world.code / repo / READ_FILES[reader_of.upper()])}, "text", 1000)
-            log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of))
+            marked = f"{reader_of.upper()}-sub{{}}-7f3a".format
+            page_world.subagent(
+                log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of)), marked("id"), world.code / repo,
+                [world.code / repo / "docs/plan.md", world.code / repo / f"docs/{marked('file')}.md"], marked("call"),
+                description=marked("says"), agentType=marked("type"), worktreePath=str(world.code / marked("tree")))
 
 
 def ask_inputs(world: World, account: str, paths: tuple[str, ...]) -> dict[str, str]:
@@ -1975,6 +2115,31 @@ def test_the_personal_account_gets_every_sessions_reads(world):
     plant_reads(world)
     said = ask_inputs(world, "personal", every_path())["01-Projects/Tundra/Tundra.md"]
     assert [marker for marker in (*(Path(rel).stem for rel in LINKED.values()), *READ_FILES.values()) if marker not in said] == []
+
+
+def subagents_that_read_the_plan(world: World, account: str) -> tuple[int, int]:
+    """In how many sessions the account is told that the plan of its own
+    project was read, by the session and by a subagent alone."""
+    path = f"01-Projects/{account.title()}/{account.title()}.md"
+    ask_inputs(world, account, (path,))
+    [item] = _answer(world, f"inputs {path}")["inputs"]["inputs"]
+    return item["targets"][0]["read"], item["targets"][0]["by_subagent"]
+
+
+@pytest.mark.parametrize(("viewer", "told"), [("personal", (0, 9)), ("tundra", (0, 3)), ("acme", (0, 3))])
+def test_only_the_accounts_own_subagents_are_counted(world, viewer, told):
+    """The three sessions of each other account in its repo aren't."""
+    plant_reads(world)
+    assert subagents_that_read_the_plan(world, viewer) == told
+    if viewer != "personal":
+        assert page_leaks(world, viewer) == []
+
+
+def test_the_subagents_of_other_accounts_without_the_filter_are_caught(world, monkeypatch):
+    module, name, at = INPUT_FILTERS["whose sessions"]
+    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    plant_reads(world)
+    assert subagents_that_read_the_plan(world, "tundra") == (0, 9)
 
 
 def test_an_unreadable_repo_gives_one_answer_whatever_is_there(world):

@@ -119,11 +119,22 @@
      "error": 0,
      "check": 2,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
     },
     "total": 4
+   },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
    },
    "about": {
     "version": "<version>",
@@ -354,7 +365,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false
   }
@@ -2325,6 +2337,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -2670,6 +2683,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -3360,7 +3374,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "look": {
     "theme": "ridge",
@@ -3459,6 +3474,16 @@
     },
     "default_accent": "#d42a20"
    }
+  }
+ },
+ {
+  "route": "POST /api/upgrade",
+  "request": {
+   "to": "0.13.0"
+  },
+  "status": 400,
+  "answer": {
+   "error": "Runs from source; update it there."
   }
  },
  {
@@ -3611,11 +3636,22 @@
      "error": 0,
      "check": 2,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
     },
     "total": 4
+   },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
    },
    "about": {
     "version": "<version>",
@@ -3847,7 +3883,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false
   }

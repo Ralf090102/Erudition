@@ -1,0 +1,12 @@
+{
+ "command": "zone grant acme shared/alpha read",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Can't read System/machines.toml: <tomllib>\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

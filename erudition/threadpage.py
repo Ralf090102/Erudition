@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, shellfiles, summarise, themes, threads,
+    programs, shellfiles, subagents, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
@@ -82,17 +82,18 @@ Setting = bool | str | int
 DEFAULTS: dict[str, Setting] = {
     "open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": "",
     "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest",
+    "new_versions": "daily",
 }
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
     "accent": "a hex colour, or empty for the theme's own",
     "idle_hours": "a whole number from 0 to 24", "today_lines": "a whole number from 5 to 50",
     "near_limit": "a whole number from 50 to 95", "motion": "system, on or reduced",
-    "breakdown_open": "largest, all or none",
+    "breakdown_open": "largest, all or none", "new_versions": "daily or off",
 }
 _WHOLE_SETTINGS = {"idle_hours": (0, 24), "today_lines": (5, 50), "near_limit": (50, 95)}
 _CHOICE_SETTINGS = {"appearance": ("system", "light", "dark"), "motion": ("system", "on", "reduced"),
-                    "breakdown_open": ("largest", "all", "none")}
+                    "breakdown_open": ("largest", "all", "none"), "new_versions": ("daily", "off")}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
@@ -301,6 +302,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
+SUBAGENTS_LOOKED_AT, STILL_ONES_LOOKED_AT = dt.timedelta(seconds=10), dt.timedelta(minutes=5)
 _AFTER = dt.timedelta(milliseconds=1)
 _SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
 
@@ -467,7 +469,20 @@ class Threads:
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view, sources), nothing),
             "story": part("story", lambda: self._story(bound, shown, view, sources), NO_STORY),
             "problems": problems,
+            **(self._at_work(bound, shown, now, sources) if bound and shown else {}),
         }
+
+    def _at_work(self, bound: Bound, record: sessions.Record, now: dt.datetime, sources: Sources) -> dict[str, Any]:
+        """How far the subagents have got while one has no end: the session's
+        own transcript can stand still then. Their folder is looked at here
+        and at no question of the page: the clock makes the document old,
+        seldom once they all stand still, as those of a killed session do."""
+        open_calls = [call for call in record.subagents.values() if call.is_open]
+        if not open_calls:
+            return {}
+        got = subagents.progress(bound.transcript, bound.config_dir, open_calls, now)
+        sources.changes_at(now + (SUBAGENTS_LOOKED_AT if got.moving else STILL_ONES_LOOKED_AT))
+        return {"subagents": got._asdict()}
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
                said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None,

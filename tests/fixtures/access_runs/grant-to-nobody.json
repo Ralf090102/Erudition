@@ -1,0 +1,12 @@
+{
+ "command": "zone grant nobody shared/alpha read",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Unknown account 'nobody'; add it with `erudition scope add <Name>`.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

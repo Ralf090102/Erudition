@@ -17,7 +17,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import bootstrap, doctor
+from erudition import access, bootstrap, doctor
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 FAKE_CLAUDE = textwrap.dedent(
@@ -232,6 +232,20 @@ def test_deny_rule_absolute_form(vault, windows, expected, monkeypatch):
     assert bootstrap.vault_rule(vault) == expected
 
 
+def test_the_whole_vaults_rule_stays_in_either_spelling_until_the_deny_step(setup):
+    """An older release wrote the signs in a vault's name as they are. The
+    deny step drops that rule, once the new one is there."""
+    vault = setup["vault"].parent / "my [notes]"
+    spelled = bootstrap.vault_rule(vault)
+    plain = spelled.replace("[[]", "[")
+    assert plain != spelled
+    whole = [f"{tool}({path}/**)" for path in (plain, spelled) for tool in ("Read", "Edit")]
+    parts = [f"Read({path}/02-Areas/**)" for path in (plain, spelled)]
+    scope = bootstrap.Scope("tundra", (), vault)
+    after = bootstrap.scope_settings({"permissions": {"deny": [*parts, *whole, "Bash(rm -rf:*)"]}}, vault, scope, {})
+    assert after["permissions"]["deny"] == [*whole, "Bash(rm -rf:*)"]
+
+
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
     vault = setup["vault"]
     rule = bootstrap.vault_rule(vault)
@@ -388,6 +402,21 @@ def test_scope_bootstrap_refuses_without_an_approved_lock(setup, capsys):
     assert not setup["config"].exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a link to a file needs a privilege there")
+@pytest.mark.parametrize("name", ["CLAUDE.md", "settings.json"])
+def test_scope_bootstrap_writes_nothing_into_the_persons_own_file(setup, capsys, monkeypatch, name):
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(setup["home"]))
+    mine = setup["home"] / ".claude" / name
+    for folder in (mine.parent, setup["config"]):
+        folder.mkdir(parents=True)
+    mine.write_text("{}\n", encoding="utf-8")
+    (setup["config"] / name).symlink_to(mine)
+    code, out = _run(setup, capsys, "--scope", "tundra")
+    assert code == 1 and f"{setup['config'] / name} leads into the config folder of personal" in out
+    assert mine.read_text(encoding="utf-8") == "{}\n" and [p.name for p in setup["config"].iterdir()] == [name]
+
+
 def test_scope_bootstrap_uses_the_lock_not_the_live_manifest(setup, capsys):
     """An unapproved edit (a new skill) doesn't reach the account until approved."""
     manifest = setup["vault"] / "System" / "machines.toml"
@@ -432,7 +461,14 @@ def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
 # --- personal guard --------------------------------------------------------
 
 
-def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
+@pytest.fixture
+def as_the_lock_says(monkeypatch):
+    """The approved lock calls the shell's config folder the personal one,
+    whatever a manifest that isn't approved yet says of it."""
+    monkeypatch.setattr(access, "current_account", lambda *args, **kwargs: access.PERSONAL_IDENTITY)
+
+
+def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _run(setup, capsys)
     assert code == 1
@@ -442,14 +478,14 @@ def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch)
     assert _calls(setup) == []
 
 
-def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
+def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _doctor(setup, capsys)
     assert code == 1
     assert "Refused: this shell is scope 'tundra'" in out
 
 
-def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkeypatch):
+def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkeypatch, as_the_lock_says):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["tmp"] / "elsewhere"))
     code, out = _run(setup, capsys)
     assert code == 0, out

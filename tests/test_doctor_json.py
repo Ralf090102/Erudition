@@ -125,6 +125,7 @@ def test_text_of_a_scope_run_is_unchanged(scoped, capsys):
 
 def test_text_of_the_scope_shell_refusal_is_unchanged(scoped, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(scoped["config"]))
+    monkeypatch.setattr(access, "current_account", lambda *args, **kwargs: access.PERSONAL_IDENTITY)
     code, out = _text(scoped, capsys)
     _golden("scope_shell_refusal", code, out, scoped["tmp"])
 
@@ -160,6 +161,7 @@ FROZEN_CHECK_IDS = {
     "credential_helper": "credential helper",
     "gh_login": "gh login",
     "identity": "identity",
+    "launcher": "launcher",
 }
 
 

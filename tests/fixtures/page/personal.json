@@ -146,7 +146,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -219,11 +219,22 @@
      "error": 0,
      "check": 5,
      "access": 1,
+     "update": 0,
      "blocked": 1,
      "machine": 2,
      "draft": 2
     },
     "total": 11
+   },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
    },
    "about": {
     "version": "<version>",
@@ -295,7 +306,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -589,6 +600,7 @@
     ],
     "pending_lines": [
      "+ zone shared/recipes",
+     "+ notes shared/recipes 01-Projects/Garden",
      "+ grant acme shared/recipes read"
     ]
    },
@@ -652,7 +664,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false,
    "counts": {
@@ -3871,6 +3884,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -4087,6 +4101,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 0,
      "machine": 0,
      "draft": 1
@@ -4331,6 +4346,7 @@
      "error": 0,
      "check": 0,
      "access": 0,
+     "update": 0,
      "blocked": 1,
      "machine": 0,
      "draft": 1
@@ -5037,7 +5053,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "look": {
     "theme": "ridge",
@@ -5136,6 +5153,16 @@
     },
     "default_accent": "#d42a20"
    }
+  }
+ },
+ {
+  "route": "POST /api/upgrade",
+  "request": {
+   "to": "0.13.0"
+  },
+  "status": 400,
+  "answer": {
+   "error": "Runs from source; update it there."
   }
  },
  {
@@ -5324,7 +5351,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -5397,11 +5424,22 @@
      "error": 0,
      "check": 5,
      "access": 1,
+     "update": 0,
      "blocked": 1,
      "machine": 2,
      "draft": 2
     },
     "total": 11
+   },
+   "update": {
+    "state": "source",
+    "message": null,
+    "fix": null,
+    "line": "Runs from source; update it there.",
+    "installed": "<version>",
+    "to": null,
+    "button": null,
+    "looked": null
    },
    "about": {
     "version": "<version>",
@@ -5473,7 +5511,7 @@
      {
       "kind": "access",
       "title": "An access change waits for your approval",
-      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "detail": "+ zone shared/recipes\n+ notes shared/recipes 01-Projects/Garden\n+ grant acme shared/recipes read",
       "note": null,
       "command": "erudition access approve"
      },
@@ -5767,6 +5805,7 @@
     ],
     "pending_lines": [
      "+ zone shared/recipes",
+     "+ notes shared/recipes 01-Projects/Garden",
      "+ grant acme shared/recipes read"
     ]
    },
@@ -5831,7 +5870,8 @@
     "today_lines": 12,
     "near_limit": 80,
     "motion": "system",
-    "breakdown_open": "largest"
+    "breakdown_open": "largest",
+    "new_versions": "daily"
    },
    "doctor_running": false,
    "counts": {

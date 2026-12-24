@@ -1,0 +1,12 @@
+{
+ "command": "access approve --yes",
+ "account": "acme",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Refused: only the personal account can approve access (this is acme).\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}
