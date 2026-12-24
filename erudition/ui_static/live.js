@@ -27,7 +27,8 @@ const loadOf = name => {
    on its way, and one older than the newest answer doesn't. A load that nobody
    answered stands in no answer's way, and counts only while none came since it
    was asked. `tried` is the tag that asked for a load which failed: only
-   another tag asks for the next. A load that nobody answered tried nothing.
+   another tag asks for the next. A load that nobody answered tried nothing,
+   and neither did one whose answer didn't count.
    One that isn't answered within the `limit` is given up, so what changes
    after it isn't held up; one that took longer than usual, answered or given
    up, gives the next twice that time. */
@@ -38,7 +39,10 @@ export async function loading(name, answer) {
   try {
     const said = await answer, took = performance.now() - at, isAnswer = !said.error || !!said.status;
     load.limit = took < LIMIT_MS ? LIMIT_MS : Math.min(2 * took, LONGEST_MS);
-    if (isAnswer ? turn < load.newest : load.answers !== before) return null;
+    if (isAnswer ? turn < load.newest : load.answers !== before) {
+      load.tried = undefined;
+      return null;
+    }
     if (isAnswer) counted(load, turn);
     load.failed = !!said.error;
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
@@ -94,6 +98,7 @@ function changed(topic, had, now) {
   const load = loadOf(topic.name);
   if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
+    load.tried = undefined;
     if (!had) return EVERY_MS;
     counted(load, load.asked + 1);
     topic.lost();

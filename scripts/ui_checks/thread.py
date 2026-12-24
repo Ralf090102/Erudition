@@ -213,8 +213,9 @@ def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    poll(page)
-    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=8_000)
+    go(page, "#/log")
+    go(page, "#/thread")
+    page.get_by_text("The story couldn't be read. disk full").wait_for()
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -1001,6 +1002,23 @@ def check_a_refusal_moves_no_focus_in_another_thread(site: Callable[..., Site]) 
     toast(page, "The settings file changed while it was being written.")
     page.wait_for_timeout(300)
     assert focused(page) == before and not before.startswith("turn off unused"), (before, focused(page))
+
+
+def check_a_refusal_moves_no_focus_in_another_view(site: Callable[..., Site]) -> None:
+    """Home was opened meanwhile. The thread is still the tab's, but its
+    button isn't on the page."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+    go(page, "#/")
+    page.evaluate("document.activeElement.blur()")
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement === document.body"), focused(page)
 
 
 def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable[..., Site]) -> None:

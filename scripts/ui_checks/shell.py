@@ -2417,6 +2417,36 @@ def check_a_thread_that_failed_is_asked_for_again(site: Callable[..., Site]) -> 
     a_failure_is_asked_about_again(site, f"#/thread/{SHOP}", r"/api/thread$")
 
 
+def a_change_is_loaded_after_all(site: Callable[..., Site], at: str, path: str, place: str) -> None:
+    """The page itself asked for what changed. A visit asked later is
+    refused, without a tag, and then the first answer comes: it is dropped,
+    and the change counts as not loaded."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    comes_back_to(page, at)
+    settled(page)
+    page.route(re.compile(path), lambda route: held.append(route) if len(held) < 2 else route.fallback())
+    log_line(s, "Greased the tins")
+    soon(page, lambda: len(held) == 1)
+    comes_back_to(page, at)
+    soon(page, lambda: len(held) == 2)
+    before = held[0].fetch()
+    held[1].fulfill(status=500, json={"error": "The disk is busy"})
+    page.get_by_text(re.compile("The disk is busy")).first.wait_for()
+    held[0].fulfill(response=before)
+    page.locator(place, has_text="Greased the tins").first.wait_for(timeout=3 * WITHIN)
+    assert page.get_by_text("Not up to date").count() == 0
+    expected_trouble(s, "500")
+
+
+def check_a_change_on_home_is_loaded_after_all(site: Callable[..., Site]) -> None:
+    a_change_is_loaded_after_all(site, "#/", r"/api/home(\?poll=1)?$", "#today")
+
+
+def check_a_change_of_a_project_is_loaded_after_all(site: Callable[..., Site]) -> None:
+    a_change_is_loaded_after_all(site, f"#/project/{BAKERY}", r"/api/project$", ".activity")
+
+
 def a_late_visit_is_no_news(site: Callable[..., Site], refusal: dict | None) -> None:
     """Home was gone back to, and its answer comes after that of a poll which
     was asked later: once the visit has been under way for its 5 s."""
@@ -2518,6 +2548,44 @@ def check_a_note_that_is_gone_stays_gone(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(300)
         assert gone.is_visible()
     expected_trouble(s, "ERR_FAILED", "404")
+
+
+def a_note_comes_back_as_it_was(site: Callable[..., Site], is_late: bool) -> None:
+    """A change of it was being loaded when it was deleted, and the load is
+    answered before (its own 404) or after (`is_late`, what stood in it) the
+    page was told that it is gone. Put back with that change it shows again."""
+    s = site(shop, page_world)
+    page, held, note = s.page, list[Route](), s.vault / BAKERY
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", lambda route: route.fallback() if held else held.append(route))
+    text = note.read_text(encoding="utf-8").replace("Prices come next.", "Prices are in.")
+    note.write_text(text, encoding="utf-8", newline="\n")
+    soon(page, lambda: len(held) == 1)
+    before = held[0].fetch() if is_late else None
+    note.unlink()
+    if before is None:
+        held[0].fallback()
+    else:
+        comes_back_to(page, f"#/project/{BAKERY}")
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    if before is not None:
+        held[0].fulfill(response=before)
+    page.wait_for_timeout(WITHIN)
+    assert gone.is_visible()
+    note.write_text(text, encoding="utf-8", newline="\n")
+    page.get_by_text("Prices are in.").first.wait_for(timeout=3 * WITHIN)
+    assert gone.count() == 0
+    expected_trouble(s, "404")
+
+
+def check_a_note_that_is_gone_comes_back_as_it_was(site: Callable[..., Site]) -> None:
+    a_note_comes_back_as_it_was(site, is_late=False)
+
+
+def check_a_note_that_is_gone_comes_back_after_a_late_answer(site: Callable[..., Site]) -> None:
+    a_note_comes_back_as_it_was(site, is_late=True)
 
 
 def check_after_a_slow_answer_the_next_gets_the_time_it_needs(site: Callable[..., Site]) -> None:
