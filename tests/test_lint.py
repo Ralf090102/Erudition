@@ -1287,6 +1287,9 @@ def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
     _terms(f"{TERM}\n")
     _write(vault, "02-Areas/note.md", f"---\nclient: {TERM}\n---\n\nfree\n{TERM} and {TERM}\n")
     assert _command(vault, capsys) == (1, ["error 02-Areas/note.md: L17 lines 2 and 6 hold a client term", "1 error, 0 warnings"])
+    for count, said in ((5, "lines 2, 3, 4, 5 and 6"), (6, "lines 2, 3, 4, 5, 6 and more"), (40, "lines 2, 3, 4, 5, 6 and more")):
+        _write(vault, "02-Areas/note.md", "free\n" + f"a {TERM}\n" * count)
+        assert _command(vault, capsys)[1][0] == f"error 02-Areas/note.md: L17 {said} hold a client term"
 
 
 def test_l17_reads_the_notes_that_are_exempt_from_the_rules_for_notes_too(vault, capsys):
@@ -1353,7 +1356,7 @@ touched_by: [{term}, "x {Term}"]
 ### Inputs
 - {term}: [[Alpha]]
 - when {term} b, c: [[Alpha#{Term}]], `/{term}/x.md`
-- always: {pad}{term}
+- always: {pad8}{term}
 """,
     "02-Areas/typed/typed.md": "---\ntype: {term}\n---\n",
     "Daily/2026-12/2026-12-05.md": """\
@@ -1363,20 +1366,21 @@ date: 2026-12-05
 ---
 ## Log
 - {term} without a link
-- [[Alpha]] {pad}{term}
+- [[Alpha]] {pad12}{term}
 - [[Alpha]] called (manual, {term})
 ## Log (pending)
 - [[Alpha]] {term} without an id (manual)
 """,
     "Memory/mine.md": "---\ntype: {term}\n---\nI like tea.\n",
 }
-"""A term in each text that a rule quotes. With `pad`, `_short` would cut it
-in two."""
+"""A term in each text that a rule quotes. After a `pad` it lies where a long
+quote is cut, so that a cut before it is masked would show its first letters."""
 
 
-def _quoted_everywhere(vault, term):
+def _quoted_everywhere(vault, term, is_cut=True):
     for rel, text in QUOTED.items():
-        _write(vault, rel, text.format(term=term, Term=term.capitalize(), pad="x" * 35 + " "))
+        pads = {f"pad{at}": "x" * (51 - at) + " " if is_cut else "" for at in (8, 12)}
+        _write(vault, rel, text.format(term=term, Term=term.capitalize(), **pads))
 
 
 def test_no_finding_quotes_a_term(vault, capsys):
@@ -1387,6 +1391,7 @@ def test_no_finding_quotes_a_term(vault, capsys):
         _quoted_everywhere(vault, term)
         found.append([line for line in _command(vault, capsys)[1][:-1] if ": L17 " not in line])
     plain, masked = found
+    assert sum(f" {free[:5]}..." in line for line in plain) == 2, "two quotes are cut within the word"
     assert len(plain) == len(masked) and {line for line in plain if free[:4] not in line.lower()} == {line for line in masked if "***" not in line}
     assert TERM[:4] not in "\n".join(masked).lower()
     said = {line.split(": ")[1].split()[0] for line in masked if "***" in line}
@@ -1407,7 +1412,8 @@ def test_a_quote_keeps_all_but_the_terms(term, text, shown):
 # --- the file itself ---
 
 
-NONE_READ = "client terms: erudition-client-terms.txt for personal {}, so it isn't used"
+NOT_USED = ("error erudition-client-terms.txt for personal: L17 {}, so it isn't used: "
+            "save it as UTF-8 text of at most 1 MB, in a file of its own")
 
 
 @pytest.mark.parametrize("content, found, said", [
@@ -1426,9 +1432,10 @@ def test_what_an_odd_file_of_terms_does(vault, capsys, content, found, said):
     _terms(terms)
     _write(vault, "02-Areas/note.md", f"a word, e.g. {TERM} here\n")
     code, lines = _command(vault, capsys)
-    assert [line.partition(": L17 ")[2] for line in lines if ": L17 " in line] == found
-    assert [line for line in lines if "client terms" in line] == ([NONE_READ.format(said)] if said else [])
-    assert code == (1 if found or said else 0) and TERM not in "\n".join(lines)
+    assert [line.partition(": L17 ")[2] for line in lines if "note.md: L17 " in line] == found
+    assert [line for line in lines if TERMS_FILE in line or "client terms" in line] == ([NOT_USED.format(said)] if said else [])
+    is_told = bool(found or said)
+    assert code == is_told and lines[-1] == f"{'1 error' if is_told else '0 errors'}, 0 warnings" and TERM not in "\n".join(lines)
 
 
 def test_a_term_as_long_as_a_page_is_found_across_lines(vault, capsys):
@@ -1447,7 +1454,9 @@ def test_a_file_of_terms_that_is_another_file_is_not_read(vault, capsys, make):
     path = _terms("")
     path.unlink()
     make(_write(vault, "05-Self/mine.md", f"{TERM}\n"), path)
-    assert _command(vault, capsys) == (1, [NONE_READ.format("is a link or no file"), "0 errors, 0 warnings"])
+    said = NOT_USED.format("is a link or no file")
+    assert _command(vault, capsys) == (1, [said, "1 error, 0 warnings"])
+    assert (_stop_told(vault), _stop_told(vault)) == ([said], [])
 
 
 # --- at a Stop ---
@@ -1487,31 +1496,135 @@ def test_a_stop_tells_of_a_name_with_a_term_once(vault):
     assert state is not None and state["errors"] == 2 and _stop_told(vault) == []
 
 
+def _reads(monkeypatch, vault):
+    """Whether a Stop reads the vault, or ends early."""
+    scans, scan = [], lint.scan_vault
+    with monkeypatch.context() as patch:
+        patch.setattr(lint, "scan_vault", lambda *args: scans.append(args) or scan(*args))
+        assert _stop_told(vault) == []
+    return bool(scans)
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_file_of_terms_that_is_written_while_it_is_read_is_read_again(vault, capsys, monkeypatch, ends):
+    """Half of the old text and half of the new one could be neither."""
+    path, read, times = _terms("nobody\n"), Path.read_bytes, iter(range(2_000_000_000, 2_100_000_000))
+    _write(vault, "02-Areas/note.md", f"{TERM}\n")
+
+    def written(self):
+        data = read(self)
+        if self == path and (data == b"nobody\n" or not ends):
+            path.write_bytes(f"{TERM}\n".encode())
+            time_ = next(times)
+            os.utime(path, (time_, time_))
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", written)
+    never = ["client terms: erudition-client-terms.txt for personal can't be read just now, so it isn't used", "0 errors, 0 warnings"]
+    assert _command(vault, capsys) == (1, ["error 02-Areas/note.md: L17 line 1 holds a client term", "1 error, 0 warnings"] if ends else never)
+
+
+def test_a_stop_sees_a_file_of_terms_that_changed_in_its_time_alone(vault):
+    """A name was mended for another of the same length."""
+    _write(vault, "02-Areas/note.md", f"{TERM}\n")
+    for n, (term, errors) in enumerate(((_made_up(), 0), (TERM, 1), (_made_up(), 0))):
+        os.utime(_terms(f"{term}\n"), (2_000_000_000 + n, 2_000_000_000 + n))
+        assert _stop_told(vault) == []
+        state = lint.read_state(vault)
+        assert state is not None and state["errors"] == errors, n
+
+
+def test_a_file_of_terms_that_was_held_is_read_at_the_next_stop_though_nothing_changed(vault, monkeypatch):
+    _write(vault, "02-Areas/note.md", f"{TERM}\n")
+    _terms("nobody\n")
+    assert _stop_told(vault) == []
+    _terms(f"{TERM}\n")
+    with monkeypatch.context() as patch:
+        hold(patch, TERMS_FILE)
+        assert _reads(patch, vault) and _reads(patch, vault)
+    assert _reads(monkeypatch, vault) and not _reads(monkeypatch, vault)
+    state = lint.read_state(vault)
+    assert state is not None and state["errors"] == 1
+
+
 @pytest.mark.parametrize("broken", ["held", "not text"])
 def test_a_file_of_terms_that_cant_be_read_loses_no_finding_and_tells_none_twice(vault, monkeypatch, broken):
+    """A note that didn't change while it was so is told of by the command alone."""
+    _terms("nobody\n")
+    old, new, other = (_write(vault, f"02-Areas/{name}.md", "x\n") for name in ("old", "new", "other"))
+    _write(vault, "02-Areas/still.md", f"{TERM}\n")
+    _stop_told(vault)
     _terms(f"{TERM}\n")
-    old, new = _write(vault, "02-Areas/old.md", f"{TERM}\n"), _write(vault, "02-Areas/new.md", "x\n")
-    assert _stop_told(vault) == []
+    old.write_text(f"{TERM}\n", encoding="utf-8")
+    assert _stop_told(vault) == ["error 02-Areas/old.md: L17 line 1 holds a client term"]
+    before = lint.read_state(vault)
     with monkeypatch.context() as patch:
         if broken == "held":
             hold(patch, TERMS_FILE)
         else:
             _terms(b"\xff")
-        for n, note in enumerate((old, new)):
-            note.write_text(f"{TERM}\nmore\n", encoding="utf-8")
+        told = []
+        for n, note in enumerate((old, new, other)):
+            note.write_text(f"{TERM}\nmore\n" if note != other else "free\n", encoding="utf-8")
             os.utime(note, (2_000_000_000 + n, 2_000_000_000 + n))
-            assert _stop_told(vault) == []
+            told += _stop_told(vault)
+            assert _reads(patch, vault) == (broken == "held")
         state = lint.read_state(vault)
-        assert state is not None and [finding["path"] for finding in state["findings"]] == ["02-Areas/old.md"]
+        assert told == ([NOT_USED.format("isn't UTF-8 text")] if broken == "not text" else [])
+        assert state is not None and before is not None
+        assert [f for f in state["findings"] if f["path"] != TERMS_FILE] == before["findings"] and len(before["findings"]) == 2
+        assert state["errors"] == 2 + len(told)
     _terms(f"{TERM}\n")
     assert _stop_told(vault) == ["error 02-Areas/new.md: L17 line 1 holds a client term"]
+    state = lint.read_state(vault)
+    assert state is not None and state["errors"] == 3 and not _reads(monkeypatch, vault)
+
+
+@pytest.mark.parametrize("content", ["{term}\n".encode("utf-16"), "M\u00fcller\n".encode("cp1252"), b"nobody\n" * 150_000], ids=["utf-16", "ansi", "too large"])
+def test_a_file_of_terms_that_no_waiting_mends_is_told_by_the_first_stop_and_counted(vault, monkeypatch, capsys, content):
+    """The first Stop on a machine tells nothing that was there before. That a
+    rule doesn't work is another thing: Windows PowerShell 5 saves a text so."""
+    path = _terms(content)
+    told = _stop_told(vault)
+    assert len(told) == 1 and told == _command(vault, capsys)[1][:-1]
+    for step in range(2):
+        state = lint.read_state(vault)
+        assert state is not None and (state["errors"], state["warnings"]) == (1, 0) and not _reads(monkeypatch, vault), step
+        _write(vault, "02-Areas/note.md", "x\n")
+        assert _stop_told(vault) == []
+    path.write_bytes(b"nobody\n")
     assert _stop_told(vault) == []
+    state = lint.read_state(vault)
+    assert state is not None and state["errors"] == 0 and not _reads(monkeypatch, vault)
+    path.write_bytes(content)
+    assert _stop_told(vault) == told, "and again once it was mended"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+def test_a_file_of_terms_without_the_right_to_read_it_is_not_waited_for(vault, monkeypatch):
+    path = _terms(f"{TERM}\n")
+    path.chmod(0)
+    try:
+        assert _stop_told(vault) == [NOT_USED.format("can't be read")] and not _reads(monkeypatch, vault)
+    finally:
+        path.chmod(0o600)
+    assert _reads(monkeypatch, vault)
+
+
+def test_a_state_with_something_else_among_what_waits_is_no_end_to_the_stops(vault, monkeypatch):
+    _terms(b"\xff")
+    _stop_told(vault)
+    path = vault / ".erudition/lint.json"
+    for waiting in ({"L17": [["x"], {}, 5, "02-Areas/note.md"], "L18": "x"}, ["L17"], 5):
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "waiting": waiting}), encoding="utf-8")
+        _write(vault, "02-Areas/note.md", "x\n")
+        assert _stop_told(vault) == []
 
 
 def test_a_term_that_is_new_in_the_file_is_in_no_state_after_it(vault):
     """What the last Stop quoted before the word was a term isn't kept or told
     again. The Daily is unchanged and was judged at the Stop between."""
-    _quoted_everywhere(vault, TERM)
+    _quoted_everywhere(vault, TERM, is_cut=False)
     assert _stop_told(vault) == []
     state = vault / ".erudition/lint.json"
     assert TERM in state.read_text(encoding="utf-8")
@@ -1640,7 +1753,9 @@ def test_l18_tells_of_a_rule_that_names_no_check(rules, capsys, line, word):
     "mustard, nevertheless, don'ts and dont", "`never` is a value", "```\nnever push\n```", "We push.", "do so, not that",
     "You must ask (enforced: `tests/test_a.py`).", "You must ask. `enforced: git-guard`", "Never push. Enforced: .github/main.yml",
     "Never push.\nIt breaks.\nProse only.", "Never push (prose\nonly).", "- never push\n  enforced: git-guard", "> never push\n> prose only",
-    "never push\n`enforced: git-guard`\nand always ask"])
+    "never push\n`enforced: git-guard`\nand always ask", "- never push\n\n  enforced: git-guard", "- never push\n\n\n\tprose only",
+    "1. free\n2. never push\n   at all\n\n   free\n\n   enforced: git-guard\n3. free", "> - never push\n>\n>   prose only",
+    "- a\n  - never push\n\n    enforced: git-guard"])
 def test_l18_leaves_a_rule_with_its_check_alone(rules, capsys, text):
     _write(rules, SKILL, text + "\n")
     assert _l18(rules, capsys) == []
@@ -1649,7 +1764,9 @@ def test_l18_leaves_a_rule_with_its_check_alone(rules, capsys, text):
 @pytest.mark.parametrize("text, lines", [
     ("must a\n\nenforced: x", [1]), ("- must a\n- enforced: x", [1]), ("- must a\n  - enforced: x", [1]), ("must a\n- enforced: x", [1]),
     ("| must a | enforced: x |\n| never b | |", [2]), ("## Never a\nprose only", [1]), ("must a\n---\nprose only", [1]),
-    ("must a\n```\nenforced: x\n```", [1]), ("must a\n```\nx\n```\nprose only", [1]), ("must a (enforced: )", [1]), ("must a (enforced: <what>)", [1]),
+    ("must a\n```\nenforced: x\n```", [1]), ("must a\n```\nx\n```\nprose only", [1]), ("- must a\n  ```\n  x\n  ```\n\n  prose only", [1]), ("must a (enforced: )", [1]), ("must a (enforced: <what>)", [1]),
+    ("- must a\n\nenforced: x", [1]), ("- must a\n\n- enforced: x", [1]), ("- must a\n\n  - enforced: x", [1]), ("- free\n\n  must a\n\n  must b\n\nprose only", [3, 5]),
+    ("- a\n  - must b\n\n  enforced: x", [2]), ("must a\n\n  enforced: x", [1]), ("- must a\n\n## b\n\n  enforced: x", [1]),
     ("must a, unenforced: x", [1]), ("must a in prose-only", [1]), ("must a\nfree\nnever b", [1, 3]),
     ("---\nname: plan\ndescription: Always plan.\n---\nmust a", [3, 5])])
 def test_l18_reads_a_check_in_the_rules_own_paragraph_or_item(rules, capsys, text, lines):
@@ -1721,6 +1838,8 @@ def test_two_machines_read_the_list_alike(rules, tmp_path, capsys):
     assert _command(other, capsys) == _command(rules, capsys) and _l18(rules, capsys) == [(3, "must")]
 
 
+BROKEN_LIST = ("error System/rules-baseline.json: L18 {}, so no rule is checked: "
+               "restore it, or write it anew from the personal account with `erudition lint --accept-rules`")
 BROKEN = {"not json": "{", "a conflict": '<<<<<<< a\n{"version": 1, "accepted": []}\n>>>>>>> b\n', "a list": "[]", "another version": '{"version": 2, "accepted": []}',
           "no digests": '{"version": 1, "accepted": [1]}', "nested": "[" * 100_000}
 
@@ -1728,7 +1847,8 @@ BROKEN = {"not json": "{", "a conflict": '<<<<<<< a\n{"version": 1, "accepted": 
 @pytest.mark.parametrize("broken", [*BROKEN, "held"])
 def test_a_list_that_cant_be_read_loses_no_finding_and_tells_none_twice(rules, capsys, monkeypatch, broken):
     """Every old rule would count as new. It is accepted anew only when the
-    personal account asks for it."""
+    personal account asks for it. One that is only held is tried again at
+    each Stop; the others are told once and count as an error."""
     skill = _write(rules, SKILL, "Never a.\n")
     _accept(rules, capsys)
     good = (rules / BASELINE).read_bytes()
@@ -1741,14 +1861,35 @@ def test_a_list_that_cant_be_read_loses_no_finding_and_tells_none_twice(rules, c
         else:
             _write(rules, BASELINE, BROKEN[broken])
         os.utime(_write(rules, SKILL, "Never a.\n\nmust b\n\nalways c\n"), (2_000_000_000, 2_000_000_000))
-        assert _command(rules, capsys) == (1, [f"{BASELINE}: couldn't be read", "0 errors, 0 warnings"])
+        said = [] if broken == "held" else [BROKEN_LIST.format("is no list of accepted rules")]
+        assert _command(rules, capsys) == (1, [*said, "1 error, 0 warnings"] if said else [f"{BASELINE}: couldn't be read", "0 errors, 0 warnings"])
         assert _command(rules, capsys, "01-Projects") == (0, ["0 errors, 0 warnings"])
-        assert _stop_told(rules) == []
+        assert _stop_told(rules) == said
         kept = lint.read_state(rules)
-        assert told is not None and kept is not None and kept["findings"] == told["findings"] != []
+        assert told is not None and kept is not None and kept["errors"] == len(said)
+        assert [f for f in kept["findings"] if f["path"] != BASELINE] == told["findings"] != []
+        assert _reads(patch, rules) == (broken == "held")
     os.utime(_write(rules, BASELINE, good), (2_000_000_001, 2_000_000_001))
     assert [line.partition(": L18 ")[2][:18] for line in _stop_told(rules)] == ["line 5 says always"]
+    assert not _reads(monkeypatch, rules)
+
+
+def test_both_files_that_rules_read_can_be_broken_and_are_mended_one_by_one(rules, capsys):
+    """What changed meanwhile is judged by each rule as soon as it can."""
+    skill = _write(rules, SKILL, "Never a.\n")
+    _accept(rules, capsys)
+    good = (rules / BASELINE).read_bytes()
+    _terms(b"\xff")
+    _write(rules, BASELINE, "{")
+    told = [NOT_USED.format("isn't UTF-8 text"), BROKEN_LIST.format("is no list of accepted rules")]
+    assert _stop_told(rules) == told
+    os.utime(_write(rules, SKILL, f"Never a {TERM}.\n"), (2_000_000_000, 2_000_000_000))
     assert _stop_told(rules) == []
+    _terms(f"{TERM}\n")
+    assert _stop_told(rules) == [f"error {SKILL}: L17 line 1 holds a client term"]
+    os.utime(_write(rules, BASELINE, good), (2_000_000_001, 2_000_000_001))
+    assert [line.partition(": L18 ")[2][:17] for line in _stop_told(rules)] == ["line 1 says never"]
+    assert _stop_told(rules) == [] and skill.is_file()
 
 
 def test_nothing_is_accepted_while_a_rule_file_cant_be_read(rules, capsys, monkeypatch):
@@ -1760,6 +1901,70 @@ def test_nothing_is_accepted_while_a_rule_file_cant_be_read(rules, capsys, monke
     hold(monkeypatch, "SKILL.md")
     assert _accept(rules, capsys) == (1, [f"{SKILL}: couldn't be read", "nothing is accepted"])
     assert (rules / BASELINE).read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a mode closes a folder only for a non-root POSIX user")
+@pytest.mark.parametrize("closed, is_refused", [("System/Claude/skills/other", True), ("System/Claude/skills", True), ("System/Claude", True), ("05-Self", False)])
+def test_nothing_is_accepted_while_a_folder_of_rules_cant_be_listed(rules, capsys, closed, is_refused):
+    """The list would lack its lines without a word. A template that lies
+    elsewhere is read, so there is something to accept."""
+    _write(rules, "System/machines.toml", (rules / "System/machines.toml").read_text(encoding="utf-8").replace(
+        'claude_md_import = "System/Claude/CLAUDE.md"', 'claude_md_import = "Templates/CLAUDE.md"'))
+    for rel in (SKILL, "System/Claude/skills/other/SKILL.md", "05-Self/mine.md"):
+        _write(rules, rel, f"Never {rel}.\n")
+    _accept(rules, capsys)
+    before = (rules / BASELINE).read_bytes()
+    _write(rules, "Templates/CLAUDE.md", "must b\n")
+    (rules / closed).chmod(0)
+    try:
+        said = _accept(rules, capsys)
+    finally:
+        (rules / closed).chmod(0o755)
+    refused = (1, [f"{closed}/: couldn't be listed", "nothing is accepted"])
+    assert said == (refused if is_refused else (0, [f"accepted: 3 rule lines without a check, listed in {BASELINE}"]))
+    assert ((rules / BASELINE).read_bytes() == before) == is_refused
+
+
+def test_a_folder_in_the_place_of_the_list_is_told_as_a_sentence(rules, capsys):
+    _write(rules, SKILL, "Never a.\n")
+    (rules / BASELINE).mkdir()
+    assert _command(rules, capsys) == (1, [BROKEN_LIST.format("is a folder"), "1 error, 0 warnings"])
+    assert _accept(rules, capsys) == (1, [f"{BASELINE} is a folder: move it away first", "nothing is accepted"])
+    assert [*(rules / BASELINE).iterdir()] == []
+
+
+def test_a_list_that_cant_be_written_leaves_the_old_one_whole(rules, capsys, monkeypatch):
+    """It is written beside the vault's notes and renamed into place."""
+    _write(rules, SKILL, "Never a.\n")
+    _accept(rules, capsys)
+    before = (rules / BASELINE).read_bytes()
+    _write(rules, SKILL, "Never a.\n\nmust b\n")
+
+    def full(*paths):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", full)
+        assert _accept(rules, capsys) == (1, [f"{BASELINE}: couldn't be written (No space left on device)", "nothing is accepted"])
+    assert (rules / BASELINE).read_bytes() == before
+    assert _accept(rules, capsys)[0] == 0 and (rules / BASELINE).read_bytes() != before
+
+
+NO_LIST = f"rules: {BASELINE} isn't there, so every rule without a check counts as new; the personal account accepts those of now with `erudition lint --accept-rules`"
+
+
+def test_without_a_list_it_is_said_how_the_old_rules_are_accepted(rules, capsys):
+    """Beside the rules, and not where there are none."""
+    skill = _write(rules, SKILL, "Plan.\n")
+    assert _command(rules, capsys) == (0, ["0 errors, 0 warnings"]) and _stop_told(rules) == []
+    os.utime(_write(rules, SKILL, "\n\n".join(f"Never {n}." for n in range(7))), (2_000_000_000, 2_000_000_000))
+    code, lines = _command(rules, capsys)
+    assert code == 0 and lines[-2:] == [NO_LIST, "0 errors, 7 warnings"] and lines.count(NO_LIST) == 1
+    assert NO_LIST not in _command(rules, capsys, "01-Projects")[1]
+    assert _stop_told(rules)[-2:] == ["+2 more", NO_LIST]
+    _accept(rules, capsys)
+    os.utime(_write(rules, SKILL, skill.read_text(encoding="utf-8") + "\n\nmust b\n"), (2_000_000_001, 2_000_000_001))
+    assert len(_stop_told(rules)) == 1 and NO_LIST not in _command(rules, capsys)[1]
 
 
 def test_a_vault_without_skills_accepts_nothing(vault, capsys):

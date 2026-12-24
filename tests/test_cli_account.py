@@ -268,7 +268,9 @@ def test_another_homes_vault_is_asked(machine, monkeypatch, capsys, tmp_path, co
     config = tmp_path / "other/.config/erudition/erudition.toml"
     config.parent.mkdir(parents=True)
     config.write_text(f"vault_path = '{machine.vault('works')}'\n", encoding="utf-8")
-    for options in (["--home", str(tmp_path / "other")], [f"--home={tmp_path / 'other'}"]):
+    spelled = f"{tmp_path / 'other'} " if sys.platform == "win32" else f"{tmp_path}/gone/../other"
+    assert Path(spelled).resolve() == tmp_path / "other"
+    for options in (["--home", str(tmp_path / "other")], [f"--home={tmp_path / 'other'}"], ["--home", spelled]):
         assert outcome(capsys, command, *options) == "acme"
 
 

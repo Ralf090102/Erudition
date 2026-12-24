@@ -1027,38 +1027,102 @@ def test_a_term_in_an_exempt_folder_is_told_to_both_accounts(new_world, monkeypa
 
 
 NONE_HERE = "client terms: none on this machine"
-UNREADABLE = f"client terms: {TERMS_FILE} isn't UTF-8 text, so it isn't used"
+BROKEN = f"error {TERMS_FILE}: L17 isn't UTF-8 text, so it isn't used: save it as UTF-8 text of at most 1 MB, in a file of its own"
 ONLY_SHARED = MANIFEST.replace('  {{ zone = "professional/acme", allow = ["read", "write", "log"] }},\n', "")
 
 
-@pytest.mark.parametrize("content, manifest, code, said", [
-    (None, TWIN, 0, [NONE_HERE]), ("\n \n", TWIN, 0, [NONE_HERE]), ("nobody\n", TWIN, 0, []), (None, ONLY_SHARED, 0, []), (b"\xff", TWIN, 1, [UNREADABLE])])
-def test_the_summary_says_when_no_client_term_is_known(new_world, monkeypatch, capsys, content, manifest, code, said):
+@pytest.mark.parametrize("content, manifest, told, said", [
+    (None, TWIN, [], [NONE_HERE]), ("\n \n", TWIN, [], [NONE_HERE]), ("nobody\n", TWIN, [], []), (None, ONLY_SHARED, [], []), (b"\xff", TWIN, [BROKEN], [])])
+def test_the_summary_says_when_no_client_term_is_known(new_world, monkeypatch, capsys, content, manifest, told, said):
     """The personal account's own run says whose file it is about."""
     world = new_world("box", {NOTE: "x\n"} if manifest == TWIN else {"Templates/a.md": "x\n"}, manifest)
     terms = world.home / f".claude-acme/{TERMS_FILE}"
     terms.unlink() if content is None else _write(terms, content)
-    summary = "\n".join(["as acme: 1 note", *said, ""])
+    count = "1 error" if told else "0 errors"
     _at(world, monkeypatch)
     own = command(capsys, *(NOTE, "Templates")[manifest != TWIN :][:1])
-    assert own[0] == code and own[1].endswith(f"{summary}0 errors, 0 warnings\n")
+    assert own == (len(told), "\n".join([*told, "as acme: 1 note", *said, f"{count}, 0 warnings", ""]), "")
     _at(world, monkeypatch, account=None)
     assert command(capsys, "--scope", "acme", *(NOTE, "Templates")[manifest != TWIN :][:1]) == own
     whole = command(capsys)[1].splitlines()
-    assert [line for line in whole if "client terms" in line] == [
-        line.replace("machine", "machine for acme").replace(TERMS_FILE, f"{TERMS_FILE} for acme") for line in said]
+    assert [line for line in whole if "client terms" in line or TERMS_FILE in line] == [
+        line.replace("machine", "machine for acme").replace(TERMS_FILE, f"{TERMS_FILE} for acme") for line in (*told, *said)]
+
+
+def test_an_account_that_isnt_on_this_machine_isnt_missed(new_world, monkeypatch, capsys):
+    """Nobody can work as it here, so a file of its terms would be of no use."""
+    world = new_world("box", {NOTE: "x\n"}, WITH_TUNDRA)
+    _at(world, monkeypatch, account=None)
+    assert "client terms" not in command(capsys)[1]
+    (world.home / ".claude-tundra").mkdir()
+    assert f"{NONE_HERE} for tundra" in command(capsys)[1].splitlines()
+
+
+def personal_stop(world: World, monkeypatch, capsys) -> list[str]:
+    """What L17 says at a Stop of the personal account's session."""
+    _at(world, monkeypatch, account=None)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
+    capsys.readouterr()
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text="{}") == 0
+    return l17(json.loads(capsys.readouterr().out).get("systemMessage", ""))
+
+
+def counted(world: World, state_name: str | None = None) -> int:
+    state = lint.read_state(world.vault, state_name)
+    assert state is not None
+    return state["errors"]
+
+
+def test_an_account_hears_of_its_own_broken_file_alone(new_world, monkeypatch, capsys):
+    """The personal account hears of each, and its state doesn't say whose it was."""
+    home: dict[str, str | bytes] = {f".claude-tundra/{TERMS_FILE}": b"\xff", f".claude/{TERMS_FILE}": "nobody\n"}
+    world = new_world("box", {NOTE: "x\n"}, WITH_TUNDRA, home=home)
+    _at(world, monkeypatch)
+    assert stop(capsys) == ("", "") and counted(world, "lint-acme") == 0
+    theirs = BROKEN.replace(TERMS_FILE, f"{TERMS_FILE} for tundra")
+    assert [personal_stop(world, monkeypatch, capsys) for _ in range(2)] == [[theirs], []]
+    _write(world.home / f".claude-acme/{TERMS_FILE}", b"\xff\xff")
+    assert [personal_stop(world, monkeypatch, capsys) for _ in range(2)] == [[theirs.replace("tundra", "acme")], []] and counted(world) == 2
+    state = lint.read_state(world.vault)
+    kept = [str(finding) for finding in (state or {})["findings"] if finding["path"] == TERMS_FILE]
+    assert len(kept) == 2 and "acme" not in str(kept) and "tundra" not in str(kept)
+    _at(world, monkeypatch)
+    assert stop(capsys)[0].splitlines()[1:] == [BROKEN] and stop(capsys) == ("", "")
+    assert counted(world, "lint-acme") == 1 and kept_at_stop(world)[:1] == [BROKEN] == command(capsys)[1].splitlines()[:1]
+
+
+UNKNOWN = f"error {access.LOCK_PATH}: L17 the approved accounts can't be read, so only the personal account's client terms are looked for"
 
 
 def test_the_personal_run_says_when_it_does_not_know_the_accounts(new_world, monkeypatch, capsys):
-    """What it found with their files before still stands."""
+    """What it found with their files before still stands, and is found anew
+    once they are known. A Stop says it once and doesn't read the vault again."""
     world = new_world("box", SEEN, TWIN, home={f".claude/{TERMS_FILE}": "Plan\n"})
-    _at(world, monkeypatch, account=None)
-    free = command(capsys)[1]
+    personal_stop(world, monkeypatch, capsys)
+    free, errors, lock = command(capsys)[1], counted(world), (world.vault / access.LOCK_PATH).read_bytes()
     _spoil(world)
     code, out, _ = command(capsys)
-    unknown = "client terms: the approved accounts can't be read, so only the personal account's are used"
-    assert code == 1 and unknown in out.splitlines() and unknown not in free
-    assert len(l17(free)) == len(l17(out)) + 1 and l17(out) != []
+    assert code == 1 and UNKNOWN in out.splitlines() and UNKNOWN not in free
+    assert len(l17(free)) == len(l17(out)) and l17(out) != [UNKNOWN]
+    assert [personal_stop(world, monkeypatch, capsys) for _ in range(2)] == [[UNKNOWN], []] and counted(world) == errors + 1
+    with monkeypatch.context() as patch:
+        patch.setattr(lint, "scan_vault", None)
+        assert personal_stop(world, monkeypatch, capsys) == []
+    _write(world.vault / access.LOCK_PATH, lock)
+    assert personal_stop(world, monkeypatch, capsys) == [] and counted(world) == errors
+
+
+def test_accounts_that_cant_be_read_just_now_are_asked_for_again(new_world, monkeypatch, capsys):
+    """They aren't none: the next Stop finds what is in their files."""
+    world = new_world("box", {NOTE: "x\n"}, TWIN)
+    personal_stop(world, monkeypatch, capsys)
+    os.utime(_write(world.vault / NOTE, f"{CLIENT}\n"), (1_790_000_060, 1_790_000_060))
+    with monkeypatch.context() as patch:
+        hold(patch, access.LOCK_PATH.rsplit("/", 1)[-1])
+        code, out, _ = command(capsys)
+        assert code == 1 and "client terms: the approved accounts can't be read" in out and l17(out) == [] and "\n0 errors, " in out
+        assert [personal_stop(world, monkeypatch, capsys) for _ in range(2)] == [[], []] and counted(world) == 0
+    assert personal_stop(world, monkeypatch, capsys) == [NAMED] and counted(world) == 1
 
 
 def test_a_held_file_of_terms_loses_an_account_no_finding(new_world, monkeypatch, capsys):
@@ -1093,6 +1157,20 @@ def test_an_account_cant_check_whether_a_rule_is_new(new_world, monkeypatch, cap
         "System/skills/plan/SKILL.md:", "Templates/CLAUDE.acme.md:", "Templates/other.md:"]
 
 
+def test_a_stop_is_silent_of_rules_whose_age_it_cant_check(new_world, monkeypatch, capsys):
+    """The first change of a skill would tell of every rule it ever had. The
+    command goes on listing them."""
+    skill = "System/skills/plan/SKILL.md"
+    world = new_world("box", {skill: "Plan.\n"}, TWIN.replace('allow = ["read"] }}', 'allow = ["read", "write"] }}'))
+    _at(world, monkeypatch)
+    assert stop(capsys) == ("", "")
+    os.utime(_write(world.vault / skill, f"{RULE}\n\n{RULE} Always.\n\n[[Nowhere]]\n"), (1_790_000_060, 1_790_000_060))
+    link = f"info {skill}: L7 link [[Nowhere]] can't be checked from this account"
+    assert stop(capsys) == (f"Lint: 1 new finding (erudition lint)\n{link}", "") and stop(capsys) == ("", "")
+    told = [line for line in command(capsys)[1].splitlines() if ": L18 " in line]
+    assert len(told) == 2 and [line for line in kept_at_stop(world) if ": L18 " in line] == told
+
+
 SHARES_THE_LIST = TWIN.replace('"System/skills/plan"', f'"System/skills/plan", "{lint.RULES_BASELINE}"').replace(
     'allow = ["read"] }}', 'allow = ["read", "write"] }}')
 
@@ -1109,7 +1187,11 @@ def test_an_account_that_may_read_the_list_is_told_of_new_rules(new_world, monke
     assert command(capsys) == (0, f"{new}\nas acme: 1 note\n0 errors, 1 warning\n", "")
     assert stop(capsys) == (f"Lint: 1 new finding (erudition lint)\n{new}", "") and kept_at_stop(world) == [new]
     _write(world.vault / lint.RULES_BASELINE, "{")
-    assert command(capsys) == (1, f"{lint.RULES_BASELINE}: couldn't be read\nas acme: 1 note\n0 errors, 0 warnings\n", "")
+    broken = (f"error {lint.RULES_BASELINE}: L18 is no list of accepted rules, so no rule is checked: "
+              "restore it, or write it anew from the personal account with `erudition lint --accept-rules`")
+    assert command(capsys) == (1, f"{broken}\nas acme: 1 note\n1 error, 0 warnings\n", "")
+    os.utime(world.vault / lint.RULES_BASELINE, (1_790_000_070, 1_790_000_070))
+    assert stop(capsys) == (f"Lint: 1 new finding (erudition lint)\n{broken}", "") and stop(capsys) == ("", "")
 
 
 @pytest.mark.parametrize("account, given", [("acme", []), ("acme", ["--scope", "acme"]), ("acme", ["--scope", "personal"]),

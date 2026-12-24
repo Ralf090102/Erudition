@@ -2,9 +2,10 @@
 
 Lint reports and never fixes. It reads every file once (`scan_vault`), runs
 the rules below, and returns findings as `level path: rule message`. The
-archive folder, exempt paths and rendered files are never linted, though
-links from the archive still count as links (an archived note can embed an
-image or link a resource).
+archive folder and rendered files are never linted, though links from the
+archive still count as links (an archived note can embed an image or link a
+resource). An exempt path is so from the rules for notes: L17 and L18 read
+it too.
 
 | Rule | Checks | Level |
 |---|---|---|
@@ -24,12 +25,15 @@ image or link a resource).
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
 | L16 | a project note's `### Inputs` (`inputs`): a line that can't be read, a target that isn't there | warn |
-| L17 | a line that holds a client term, a word of `erudition-client-terms.txt` in an account's Claude config folder | error |
+| L17 | a note whose name or text holds a client term, a word of `erudition-client-terms.txt` in an account's Claude config folder | error |
 | L18 | a line of a skill or a CLAUDE.md template that says must, never, always or don't, and names no check | warn |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
-for findings that are new in files that changed.
+for findings that are new in files that changed. L17 and L18 read a file of
+their own, the client terms and the list of accepted rules. One that no
+waiting mends is an error itself; what the rule found before still stands,
+and what changed meanwhile is told once the file is mended.
 
 A work account, at its Stop and by the command, gets what the notes it may
 read say (v21 D18). Each rule is handed a `Seen`, which holds nothing else:
@@ -83,6 +87,7 @@ _MAX_INPUTS = 8
 
 CLIENT_TERMS = "erudition-client-terms.txt"
 _LARGEST_TERMS = 1_000_000
+_NOT_USED = f"so it isn't used: save it as UTF-8 text of at most {_LARGEST_TERMS // 1_000_000} MB, in a file of its own"
 _MOST_TERM_LINES = 5
 _FEW_WORDS = 24
 _SHORTEST_ANCHOR = 3
@@ -91,6 +96,11 @@ _ASCII = bytes(range(128))
 
 RULES_BASELINE = "System/rules-baseline.json"
 _RULES_VERSION = 1
+_NOT_A_LIST = "so no rule is checked: restore it, or write it anew from the personal account with `erudition lint --accept-rules`"
+_NO_LIST = (f"rules: {RULES_BASELINE} isn't there, so every rule without a check counts as new; "
+            "the personal account accepts those of now with `erudition lint --accept-rules`")
+_OWN_FILE = "own file "
+_HELD = "held"
 _ABOUT_RULES = "Rule lines without a check that the personal account accepted with `erudition lint --accept-rules`, by digest."
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
@@ -176,12 +186,14 @@ class Note:
 class VaultScan:
     """`files`: every file's vault-relative path and mtime. `notes`: every
     .md file but the `unread`, which are there and couldn't be read. Those
-    have the mtime 0.0, so that the next Stop takes them for changed."""
+    have the mtime 0.0, so that the next Stop takes them for changed.
+    `unlisted`: the folders nobody could look into."""
 
     files: dict[str, float]
     notes: dict[str, Note]
     resolver: "Resolver"
     unread: tuple[str, ...] = field(default=(), kw_only=True)
+    unlisted: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def parse_frontmatter(text: str) -> tuple[dict, int]:
@@ -370,12 +382,18 @@ def is_junction(path: str) -> bool:
         return False
 
 
-def names_by_folder(vault: Path, enters: Callable[[str], bool] = lambda folder: True) -> Iterator[tuple[str, str, list[str]]]:
+def names_by_folder(vault: Path, enters: Callable[[str], bool] = lambda folder: True,
+                    misses: Callable[[str], object] = lambda folder: None) -> Iterator[tuple[str, str, list[str]]]:
     """Each folder a walk of the vault goes into, as (vault-relative path
     with a `/` at its end, "" for the vault; full path; the names of its
     files), all in name order. No walk goes into a dot folder or through a
-    link, which can lead in a circle, nor where `enters` says no."""
-    for dirpath, dirnames, filenames in os.walk(vault):
+    link, which can lead in a circle, nor where `enters` says no. `misses`
+    is told of a folder that is there and can't be listed."""
+    def unlisted(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            misses(Path(exc.filename or vault).relative_to(vault).as_posix())
+
+    for dirpath, dirnames, filenames in os.walk(vault, onerror=unlisted):
         rel = Path(dirpath).relative_to(vault).as_posix()
         folder = "" if rel == "." else f"{rel}/"
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and enters(f"{folder}{d}")
@@ -383,11 +401,11 @@ def names_by_folder(vault: Path, enters: Callable[[str], bool] = lambda folder: 
         yield folder, dirpath, sorted(filenames)
 
 
-def _walk(vault: Path, reach: Reach) -> Iterator[tuple[str, str, os.stat_result | None]]:
+def _walk(vault: Path, reach: Reach, misses: Callable[[str], object] = lambda folder: None) -> Iterator[tuple[str, str, os.stat_result | None]]:
     """Every file of `names_by_folder` that the run may read and that is
     there, as (vault-relative path, full path, stat). The stat is None for
     one whose folder names it and lets nobody look at it."""
-    for folder, dirpath, names in names_by_folder(vault, reach.enters):
+    for folder, dirpath, names in names_by_folder(vault, reach.enters, misses):
         for name in names:
             if not reach.sees(f"{folder}{name}"):
                 continue
@@ -418,7 +436,8 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
     notes: dict[str, Note] = {}
     left: dict[str, Path] = {}
     unread: set[str] = set()
-    for rel, full, found in _walk(Path(vault), reach or Reach()):
+    unlisted: list[str] = []
+    for rel, full, found in _walk(Path(vault), reach or Reach(), unlisted.append):
         is_a_note = rel.endswith(".md")
         if found or is_a_note:
             files[rel] = found.st_mtime if found else 0.0
@@ -454,7 +473,7 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
         unread.update(left)
         notes = {rel: notes[rel] for rel in files if rel in notes}
     files.update(dict.fromkeys(unread, 0.0))
-    return VaultScan(files=files, notes=notes, resolver=Resolver(files), unread=tuple(sorted(unread)))
+    return VaultScan(files=files, notes=notes, resolver=Resolver(files), unread=tuple(sorted(unread)), unlisted=tuple(unlisted))
 
 
 def child_folders(scan: VaultScan, root: str, depth: int) -> list[str]:
@@ -499,12 +518,24 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 @dataclass(frozen=True)
 class TermsRead:
     """What was read of a run's files of client terms. `said` is what the
-    command says of them. Without `is_whole` one couldn't be read, so that
-    nobody knows what it would find."""
+    command says of them. `broken` has a finding for each that no waiting
+    mends. `is_held` when one couldn't be read just now. With either, nobody
+    knows what the rule would find."""
 
     texts: tuple[str, ...] = field(default=(), repr=False)
     said: tuple[str, ...] = ()
-    is_whole: bool = True
+    broken: tuple[Finding, ...] = ()
+    is_held: bool = False
+
+    @property
+    def is_whole(self) -> bool:
+        return not (self.broken or self.is_held)
+
+
+def _of_its_own_file(path: str, rule: str, message: str, which: object = "", shown: str = "") -> Finding:
+    """An error about a file that a rule reads for itself, which no waiting
+    mends. Two runs know it by `which` file it is and why."""
+    return Finding("error", path, rule, message, f"{_OWN_FILE}{_digest(f'{which} {message}')}", shown)
 
 
 @dataclass(frozen=True)
@@ -520,11 +551,13 @@ class TermFile:
 
 @dataclass(frozen=True)
 class TermFiles:
-    """Where a run looks for client terms. Without `is_every` the approved
-    accounts couldn't be read, and there may be more files."""
+    """Where a run looks for client terms. With an `unknown`, the file that
+    names the approved accounts couldn't be read, and there may be more;
+    `is_held` when that may be over soon."""
 
     files: tuple[TermFile, ...] = ()
-    is_every: bool = True
+    unknown: str = ""
+    is_held: bool = False
 
     @classmethod
     def of(cls, vault: Path, view: AccountView | None) -> TermFiles:
@@ -540,44 +573,60 @@ class TermFiles:
             has_clients = any(table.zones[grant.zone].kind == "professional" for grant in table.accounts[name].grants)
             if view or folder and os.path.isdir(folder):
                 files.append(TermFile(folder and folder / CLIENT_TERMS, "" if view else f" for {name}", has_clients))
-        return cls(tuple(files), isinstance(lock, access.AccessTable) or lock.kind == "missing")
+        problem = None if isinstance(lock, access.AccessTable) or lock.kind == "missing" else lock
+        return cls(tuple(files), access.LOCK_PATH if problem else "", bool(problem and problem.transient))
 
     def stamp(self) -> str:
         """Another one when a file changed, without a word of whose or what it
         holds. "" when there is none."""
-        found = []
+        found: list[tuple[object, ...]] = [(self.unknown, self.is_held)] if self.unknown else []
         for number, file in enumerate(self.files):
             with contextlib.suppress(OSError, ValueError):
                 looked = os.lstat(file.path or "")
-                found.append((number, looked.st_size, looked.st_mtime_ns))
+                found.append((number, looked.st_size, looked.st_mtime_ns, looked.st_mode, looked.st_nlink))
         return _digest(repr(found)) if found else ""
 
     def read(self) -> TermsRead:
         """All that are held by another program share one wait."""
         texts: list[str] = []
-        said = [] if self.is_every else ["the approved accounts can't be read, so only the personal account's are used"]
-        is_whole, ends = self.is_every, time.monotonic() + _HELD_WITHIN
-        for file in self.files:
+        said: list[str] = []
+        broken: list[Finding] = []
+        is_held, ends = self.is_held, time.monotonic() + _HELD_WITHIN
+        if self.unknown:
+            why = "the approved accounts can't be read, so only the personal account's client terms are looked for"
+            said += [f"client terms: {why}"] if is_held else []
+            broken += [] if is_held else [_of_its_own_file(self.unknown, "L17", why)]
+        for number, file in enumerate(self.files):
             try:
                 text = _terms_text(file.path, ends - time.monotonic()) if file.path else ""
             except _NotRead as exc:
-                said.append(f"{CLIENT_TERMS}{file.whose} {exc}, so it isn't used")
-                is_whole = False
-                continue
-            texts.append(text)
-            if file.has_clients and _RUN_RE.search(text) is None:
-                said.append(f"none on this machine{file.whose}")
-        return TermsRead(tuple(texts), tuple(f"client terms: {line}" for line in said), is_whole)
+                broken.append(_of_its_own_file(CLIENT_TERMS, "L17", f"{exc}, {_NOT_USED}", number, f"{CLIENT_TERMS}{file.whose}"))
+            except (OSError, ValueError):
+                said.append(f"client terms: {CLIENT_TERMS}{file.whose} can't be read just now, so it isn't used")
+                is_held = True
+            else:
+                texts.append(text)
+                if file.has_clients and _RUN_RE.search(text) is None:
+                    said.append(f"client terms: none on this machine{file.whose}")
+        return TermsRead(tuple(texts), tuple(said), tuple(broken), is_held)
 
 
 class _NotRead(Exception):
-    """Why a file of client terms isn't read, without a word of what it holds."""
+    """Why a file of client terms can't be read, however long one waits, and
+    without a word of what it holds."""
+
+
+def _may_not_read(path: Path) -> bool:
+    """Whether a file is there that this user has no right to read, which
+    looks like one that another program holds."""
+    return os.path.exists(path) and not os.access(path, os.R_OK)
 
 
 def _terms_text(path: Path, within: float) -> str:
     """A file of client terms, "" when it isn't there. An account can write in
     its config folder, and what its lint finds would tell what a link there
-    leads to: a file is read only when it is no link and has no second name."""
+    leads to: a file is read only when it is no link and has no second name.
+    Raises `OSError` for one that may be read soon."""
 
     def looked_at() -> tuple[int, ...]:
         found = os.lstat(path)
@@ -599,8 +648,10 @@ def _terms_text(path: Path, within: float) -> str:
         return ""
     except UnicodeDecodeError:
         text = "\0"
-    except (OSError, ValueError):
-        raise _NotRead("can't be read") from None
+    except PermissionError:
+        if _may_not_read(path):
+            raise _NotRead("can't be read") from None
+        raise
     if "\0" in text:
         raise _NotRead("isn't UTF-8 text")
     return text
@@ -835,13 +886,23 @@ def _places(*declared: str | None) -> tuple[str, ...]:
 class RulesRead:
     """The skills and templates among the files of a run, and the digests of
     the lines in them that the personal account accepted without a check.
-    Without `is_shown` the run may not read that list, without `is_whole` it
-    couldn't be read."""
+    Without `is_shown` the run may not read that list. `broken` has a finding
+    when no waiting mends it, `is_held` when it couldn't be read just now."""
 
     files: tuple[str, ...] = ()
     accepted: frozenset[str] = frozenset()
     is_shown: bool = True
-    is_whole: bool = True
+    broken: tuple[Finding, ...] = ()
+    is_held: bool = False
+    is_missing: bool = False
+
+    @property
+    def is_whole(self) -> bool:
+        return not (self.broken or self.is_held)
+
+    def hint(self, told: Iterable[Finding]) -> list[str]:
+        """How the rules that a vault always had are accepted, once some are told of."""
+        return [_NO_LIST] if self.is_missing and any(finding.rule == "L18" for finding in told) else []
 
     @classmethod
     def of(cls, vault: Path, scan: VaultScan, interface: Interface, reach: Reach) -> RulesRead:
@@ -850,15 +911,23 @@ class RulesRead:
         if not files or not reach.sees(RULES_BASELINE):
             return cls(files, is_shown=not files)
         path = Path(vault) / RULES_BASELINE
+
+        def broken(why: str) -> RulesRead:
+            return cls(files, broken=(_of_its_own_file(RULES_BASELINE, "L18", f"{why}, {_NOT_A_LIST}"),))
+
+        if path.is_dir():
+            return broken("is a folder")
         try:
             listed = json.loads(_retrying(path.read_bytes, path, _HELD_WITHIN))
         except (FileNotFoundError, NotADirectoryError):
-            return cls(files)
-        except (OSError, ValueError, RecursionError):
-            return cls(files, is_whole=False)
+            return cls(files, is_missing=True)
+        except OSError:
+            return broken("can't be read") if _may_not_read(path) else cls(files, is_held=True)
+        except (ValueError, RecursionError):
+            listed = None
         accepted = listed.get("accepted") if isinstance(listed, dict) and listed.get("version") == _RULES_VERSION else None
         if not isinstance(accepted, list) or not all(isinstance(line, str) and _DIGEST_RE.fullmatch(line) for line in accepted):
-            return cls(files, is_whole=False)
+            return broken("is no list of accepted rules")
         return cls(files, frozenset(accepted))
 
 
@@ -890,6 +959,11 @@ class Seen:
     def unjudged(self) -> tuple[str, ...]:
         """The rules whose own file couldn't be read."""
         return (*(() if self.terms_read.is_whole else ("L17",)), *(() if self.rules.is_whole else ("L18",)))
+
+    @property
+    def broken(self) -> tuple[Finding, ...]:
+        """What is wrong with the files that rules read for themselves."""
+        return (*self.terms_read.broken, *self.rules.broken)
 
     def quoted(self, value: Any) -> Any:
         return self.terms.masked(value)
@@ -1288,18 +1362,27 @@ class _Rule:
 def _paragraphs(note: Note) -> Iterator[list[tuple[int, str, str]]]:
     """The note's prose in parts, as (line index, line, line with its inline
     code), without the marks of a quote: a paragraph or an item of a list
-    each, and a heading, a row of a table and a ruler by itself. A fence ends
-    one too."""
+    each, and a heading, a row of a table and a ruler by itself. What stands
+    further in than an item's mark is the item's, after an empty line too. A
+    fence ends a part."""
     part: list[tuple[int, str, str]] = []
-    lines, is_alone = note.lines, False
+    lines, is_alone, is_cut, last, item = note.lines, False, False, -1, -1
     for index, line in note.prose:
         said, written = line.lstrip("> \t"), lines[index].lstrip("> \t")
+        is_cut, last = is_cut or index > last + 1, index
+        if not written.strip():
+            continue
+        margin = len(line[: len(line) - len(said)].rpartition(">")[2].expandtabs(4))
         was_alone, is_alone = is_alone, bool(said.startswith("|") or _HEADING_LINE_RE.match(said) or _RULER_RE.fullmatch(said))
-        if part and (was_alone or is_alone or not written.strip() or index > part[-1][0] + 1 or _LIST_ITEM_RE.match(said)):
+        is_item = _LIST_ITEM_RE.match(said) is not None
+        is_after_a_gap = bool(part) and index > part[-1][0] + 1
+        if part and (was_alone or is_alone or is_item or is_cut or is_after_a_gap and not 0 <= item < margin):
             yield part
             part = []
-        if written.strip():
-            part.append((index, said, written))
+        if not part:
+            item = margin if is_item else -1
+        is_cut = False
+        part.append((index, said, written))
     if part:
         yield part
 
@@ -1371,10 +1454,12 @@ def read_state(vault: Path, state_name: str | None = None) -> dict | None:
     """The last run's result, None where there is none. What isn't a finding
     is left out of it: the next Stop writes the file anew."""
     data = read_json(_state_path(vault, state_name))
-    findings = data.get("findings", [])
+    findings, waiting = data.get("findings", []), data.get("waiting")
     if data.get("version") != _state_version(state_name) or not isinstance(findings, list) or not isinstance(data.get("mtimes", {}), dict):
         return None
-    return {**data, "findings": [found for found in findings if _is_finding(found)]}
+    waiting = {rule: [rel for rel in files if isinstance(rel, str)]
+               for rule, files in waiting.items() if isinstance(files, list)} if isinstance(waiting, dict) else {}
+    return {**data, "findings": [found for found in findings if _is_finding(found)], "waiting": waiting}
 
 
 def _is_finding(found: object) -> bool:
@@ -1386,9 +1471,11 @@ def _is_finding(found: object) -> bool:
 
 def write_state(
     vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None, terms: str = "",
+    waiting: dict[str, list[str]] | None = None,
 ) -> None:
-    """`terms` is the `TermFiles.stamp` the findings go with, "" for one that
-    the next Stop is not to take for its own."""
+    """`terms` is the `TermFiles.stamp` the findings go with, `_HELD` for one
+    that the next Stop is not to take for its own. `waiting` has the files
+    that changed while a rule couldn't be asked."""
     errors, warnings, _ = counts(findings)
     data = {
         "version": _state_version(state_name),
@@ -1397,6 +1484,7 @@ def write_state(
         "findings": [{name: value for name, value in dataclasses.asdict(f).items() if name != "shown"} for f in findings],
         "mtimes": mtimes,
         "terms": terms,
+        "waiting": waiting or {},
     }
     write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
 
@@ -1415,7 +1503,7 @@ def stop_check(
 ) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
-    is a silent baseline.
+    is a silent baseline, but for a rule whose own file can't be used.
 
     `only` (vault-relative folders) limits the changes watched, the findings
     kept and the state to those folders; `state_name` keeps that state in
@@ -1426,8 +1514,11 @@ def stop_check(
     a rule found whose own file can't be read (`Seen.unjudged`). The files
     that changed count as changed at the next Stop too, which can judge
     them; not so after the first run, or that one would tell of old things.
-    A file of client terms that changed is a reason to lint and none to tell
-    of a note that didn't."""
+    When no waiting mends a rule's own file (`Seen.broken`), that is told once
+    and counted, an unchanged vault isn't read again, and what changed
+    meanwhile waits for the rule. A file of client terms that changed is a
+    reason to lint and none to tell of a note that didn't. A rule of which
+    nobody can say here whether it is new (L18 as `info`) is kept, not told."""
 
     def kept(rel: str) -> bool:
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
@@ -1440,12 +1531,14 @@ def stop_check(
             and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}):
         return None
     seen = Seen.of(vault, interface, reach)
+    broken = [f for f in seen.broken if f.path != RULES_BASELINE or kept(f.path)]
     findings = [f for f in lint_seen(seen) if kept(f.path)]
     mtimes = {rel: mtime for rel, mtime in seen.scan.files.items() if kept(rel)}
     old_mtimes = (previous or {}).get("mtimes", {})
     changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
     before = [Finding(**f) for f in (previous or {}).get("findings", [])]
     old_keys = {key for f in before for key in f.keys}
+    before = [f for f in before if not f.ident.startswith(_OWN_FILE)]
     if not has_these_terms:
         before = [dataclasses.replace(f, message=seen.quoted(f.message)) for f in before]
         old_keys.update(key for f in before for key in f.keys)
@@ -1454,22 +1547,26 @@ def stop_check(
         known = {key for f in findings for key in f.keys}
         findings += [f for f in before if not f.keys <= known and f.path in mtimes
                      and (f.path in seen.scan.unread or f.rule in unjudged)]
+    waited = (previous or {}).get("waiting", {})
+    waiting = {rule: sorted(mtimes.keys() & {*waited.get(rule, ()), *changed}) for rule in seen.unjudged if previous is not None}
+    if previous is not None and (seen.scan.unread or seen.terms_read.is_held or seen.rules.is_held):
         mtimes.update(dict.fromkeys(changed, 0.0))
-    write_state(vault, findings, mtimes, state_name, stamp if seen.terms_read.is_whole else "")
-    if previous is None:
-        return None
+    write_state(vault, [*broken, *findings], mtimes, state_name, _HELD if seen.terms_read.is_held else stamp, waiting)
 
-    def in_changed(path: str) -> bool:
+    def is_asked(finding: Finding) -> bool:
+        path = finding.path
         if path.endswith("/"):
             return any(rel.startswith(path) for rel in changed)
-        return path in changed
+        return path in changed or path in waited.get(finding.rule, ())
 
-    new = [f for f in findings if in_changed(f.path) and not f.keys <= old_keys]
+    asked = [*broken, *(f for f in findings if previous is not None and is_asked(f))]
+    new = [f for f in asked if not f.keys <= old_keys and (f.rule, f.level) != ("L18", "info")]
     if not new:
         return None
     lines = [str(f) for f in new[:_MAX_STOP_LINES]]
     if len(new) > _MAX_STOP_LINES:
         lines.append(f"+{len(new) - _MAX_STOP_LINES} more")
+    lines += seen.rules.hint(new)
     noun = "finding" if len(new) == 1 else "findings"
     return f"Lint: {len(new)} new {noun} (erudition lint)\n" + "\n".join(lines)
 
@@ -1559,18 +1656,26 @@ def _run_whole(args: Namespace) -> int:
 def _accept_rules(vault: Path, seen: Seen) -> int:
     """Write the list of the rules that name no check now. It holds no file's
     name and no text, and is the same on every machine with the same files."""
-    files = seen.rules.files
-    if not files:
+    files, path = seen.rules.files, vault / RULES_BASELINE
+    unlisted = [folder for folder in seen.scan.unlisted
+                if any(path_under(folder, place) or path_under(place, folder) for place in seen.reach.rule_places)]
+    if not files and not unlisted:
         print("nothing to accept: the vault holds no skill and no CLAUDE.md template that its manifest names")
         return 0
-    if unread := [rel for rel in files if rel not in seen.scan.notes]:
-        print("\n".join([*(f"{rel}: couldn't be read" for rel in unread), "nothing is accepted"]))
-        return 1
-    accepted = sorted({rule.digest for rel in files for rule in _rules_without_a_check(seen.scan.notes[rel])})
-    path = vault / RULES_BASELINE
-    if not (seen.rules.is_whole and path.is_file() and seen.rules.accepted == {*accepted}):
+    why_not = [f"{folder}/: couldn't be listed" for folder in unlisted]
+    why_not += [f"{rel}: couldn't be read" for rel in files if rel not in seen.scan.notes]
+    why_not += [f"{RULES_BASELINE} is a folder: move it away first"] if path.is_dir() else []
+    accepted = sorted({rule.digest for rel in files if rel in seen.scan.notes for rule in _rules_without_a_check(seen.scan.notes[rel])})
+    is_the_same = seen.rules.is_whole and not seen.rules.is_missing and seen.rules.accepted == {*accepted}
+    if not (why_not or is_the_same):
         listed = {"about": _ABOUT_RULES, "version": _RULES_VERSION, "accepted": accepted}
-        write_atomic(vault, path, json.dumps(listed, indent=1) + "\n", newline="\n")
+        try:
+            write_atomic(vault, path, json.dumps(listed, indent=1) + "\n", newline="\n")
+        except OSError as exc:
+            why_not = [f"{RULES_BASELINE}: couldn't be written ({exc.strerror})"]
+    if why_not:
+        print("\n".join([*why_not, "nothing is accepted"]))
+        return 1
     print(f"accepted: {len(accepted)} rule line{'s' if len(accepted) != 1 else ''} without a check, listed in {RULES_BASELINE}")
     return 0
 
@@ -1580,15 +1685,17 @@ def _report(seen: Seen, wanted: Callable[[str], bool], summary: str | None = Non
     counts; the exit code. A note that couldn't be read may hold an error,
     and so may any note when a file of client terms couldn't, so the run
     ends as with one."""
-    unread = [rel for rel in seen.scan.unread if wanted(rel)]
-    if not seen.rules.is_whole and any(map(wanted, seen.rules.files)):
+    unread, asks_for_rules = [rel for rel in seen.scan.unread if wanted(rel)], any(map(wanted, seen.rules.files))
+    if seen.rules.is_held and asks_for_rules:
         unread.append(RULES_BASELINE)
-    findings = [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
-    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *([summary] if summary else []), *seen.terms_read.said):
+    findings = [finding for finding in seen.broken if finding.rule != "L18" or asks_for_rules]
+    findings += [finding for finding in lint_seen(seen) if wanted(finding.path.rstrip("/"))]
+    said = [*([summary] if summary else []), *seen.terms_read.said, *seen.rules.hint(findings)]
+    for line in (*(f"{rel}: couldn't be read" for rel in unread), *findings, *said):
         print(line)
     errors, warnings, infos = counts(findings)
     print(count_text(errors, warnings, infos))
-    return 1 if errors or unread or not seen.terms_read.is_whole else 0
+    return 1 if errors or unread or seen.terms_read.is_held else 0
 
 
 def _vault_relative(vault: Path, given: str) -> str:
