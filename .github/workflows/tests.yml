@@ -108,7 +108,11 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
+      # Tried for some four minutes (uv's 3 retries gave up after 52 s): on 2026-12-25 a Mac couldn't reach
+      # PyPI for that long, and the job was red before a test had run. The other jobs do the same.
       - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
       - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
         if: runner.os == 'Windows'
         shell: bash
@@ -223,6 +227,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
+        env:
+          UV_HTTP_RETRIES: "7"
       - name: What uv.lock installed
         run: uv pip list
       - name: pytest
@@ -247,6 +253,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
       - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
         if: runner.os == 'Windows'
         shell: bash
@@ -279,6 +287,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
       - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
         if: runner.os == 'Windows'
         shell: bash
@@ -302,6 +312,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
       - run: ruff check erudition tests
       - run: mypy erudition
 
