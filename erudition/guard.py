@@ -30,6 +30,7 @@ import math
 import os
 import posixpath
 import re
+import socket
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -39,6 +40,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from itertools import accumulate, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote
 
 from erudition import access, shellread
 from erudition.manifest import folded
@@ -540,10 +542,13 @@ def _from(start: str, path: str) -> str:
     place it. One that starts with a variable may be a full path already."""
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
-    # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x` and what follows `file:` open what the plain path does
-    path = re.sub(r"(?i)^//(?:localhost|127\.0\.0\.1)(?=/)", "", re.sub(r"^//[?.]/UNC(?=/)", "/", _slashed(path)))
-    path = re.sub(r"^(?://[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
+    # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x`, `///c/x` and what follows `file:` open what the plain path does
+    named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*" if sys.platform == "win32" else ""
+    path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{named})(?=/)", "", re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path)))
+    path = re.sub(r"^(?://+[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
+    path = re.sub(r"^/(?!/[^/]).*", lambda whole: posixpath.normpath(whole[0]), path, flags=re.DOTALL)
     if sys.platform == "win32":  # platform: `\x` is on the drive one stands on; Git Bash has its drives at /c and /proc/cygdrive/c
+        path = re.sub(r"^/proc(?=/cygdrive/)", "", path)
         path = re.sub(r"^/(?!/|(?:[A-Za-z]|cygdrive|proc)(?:/|$))", lambda _: f"{_slashed(PureWindowsPath(start).drive)}/", path)
     place = _place_quietly(Path(start), path)
     return place.as_posix() if place else LIVE
@@ -808,10 +813,12 @@ def _fits(pattern: str, name: str) -> bool:
 
 def _paths_in(word: str) -> list[str]:
     """Each path that `word` may hold, a brace list in it unknown: all of it,
-    what is glued to an option and, in a word without blanks, its parts."""
+    what is glued to an option and, in a word without blanks, its parts. A
+    URL of a file also as its percent signs read."""
     parts = [] if _SPACE.search(word) else [re.sub(r"[{}]", "", part) for part in _FRAGMENT.split(word)]
     glued = [word[2:], *_GLUED.findall(word)] if word[:1] == "-" else []
-    return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts]))
+    read = _FRAGMENT.split(unquote(word)) if "%" in word and "file:" in word.lower() else []
+    return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts, *read]))
 
 
 @dataclass(frozen=True)

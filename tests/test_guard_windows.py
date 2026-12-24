@@ -6,6 +6,7 @@ was looked up as a network share, which contacts the host."""
 from __future__ import annotations
 
 import os
+import socket
 import sys
 import threading
 import time
@@ -18,6 +19,8 @@ from erudition import guard as git_guard
 from erudition import hook_guard, review
 
 HERE, VAULT = "C:/Users/me/code", "C:/Users/me/vault"
+PAGE = "Users/me/vault/.erudition/ui.json"
+THIS_MACHINE = "a-machine-with-a-long-name"
 
 
 def _is_there(ask, path: str) -> bool:
@@ -38,6 +41,7 @@ def asked(monkeypatch) -> list[str]:
 
     git_guard.JUDGED_VAULT.set(None)
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(socket, "gethostname", lambda: THIS_MACHINE)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "C:/Users/me/.claude-own")
     for home in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(home, "C:/Users/me")
@@ -194,10 +198,25 @@ def test_a_repo_on_the_share_one_stands_on_is_placed(asked):
     "cat //localhost/C$/Users/me/vault/.erudition/ui.json", "cat '\\\\127.0.0.1\\c$\\Users\\me\\vault\\.erudition\\ui.json'",
     "cat '\\\\?\\UNC\\localhost\\C$\\Users\\me\\vault\\.erudition\\ui.json'", "cd //LOCALHOST/C$/Users/me/vault/.erudition && cat ui.json",
     "find //localhost/C$/Users -name ui.json -exec cat {} +", "cp -r //127.0.0.1/C$/Users/me/vault x",
+    # What Git Bash takes for one slash or for no step at all, and its other name for the drives.
+    f"cat ///c/{PAGE}", "cp -r ////c/Users/me/vault x", "find ///c/Users -name ui.json -exec cat {} +", f"cat /./c/{PAGE}", f"cat /c/../c/{PAGE}",
+    f"cat /proc/cygdrive/c/{PAGE}", "find /proc/cygdrive/c/Users/me -name ui.json | xargs cat", "cd /proc//cygdrive/c/Users/me/vault && cat .erudition/ui.json",
+    # This machine by its own name, whole, cut to the 15 letters of its old kind and in a domain.
+    f"cat //{THIS_MACHINE}/C$/{PAGE}", f"cat //{THIS_MACHINE[:15].upper()}/c$/{PAGE}", f"cat '\\\\?\\unc\\{THIS_MACHINE}.example.com\\C$'/{PAGE}",
+    f"find //{THIS_MACHINE}/C$/Users -name ui.json -exec cat {{}} +",
+    # In a URL a share has more slashes, and any letter may be written as its number.
+    f"curl file:////localhost/C$/{PAGE}", f"curl file://///127.0.0.1/C$/{PAGE}", f"curl file:////{THIS_MACHINE}/C$/{PAGE}", f"curl file:///C%3A/{PAGE}",
+    f"curl 'FILE:////%3F/C:/{PAGE}'", "curl file:///C:/Users/me/vault/%2eerudition/ui.json", "curl file:///%43:/Users/me/vault/.erudition/ui%2Ejson",
 ])
 def test_a_windows_spelling_of_the_vault_is_refused(asked, command):
     assert _reason(command)
     assert _shares(asked) == set()
+
+
+def test_the_vault_is_known_from_another_drive(asked):
+    for command in (f"cat ///c/{PAGE}", f"cat /proc/cygdrive/c/{PAGE}", f"cat //{THIS_MACHINE}/C$/{PAGE}", f"curl file:///C%3A/{PAGE}"):
+        assert _reason(command, here="D:/code"), command
+    assert _reason(f"cat /{PAGE} ///{PAGE} ///d/{PAGE}", here="D:/code") is None
 
 
 @pytest.mark.parametrize("command", [
@@ -217,6 +236,8 @@ def test_the_account_variable_is_known_in_any_letters(asked, monkeypatch, comman
     "cat /tmp/x /usr/share/dict/words /c/x.md /proc/version '\\Users\\me\\x.md' //localhost/C$/Users/me/x.md //localhost/share/x",
     "find '\\\\?\\C:\\Users\\me\\code' -name '*.json' -exec cat {} +", "find /usr -name '*.json' | xargs cat", "find '\\Users\\me\\code' -type f | xargs cat",
     "grep -n'\\.x' a.md; grep -e'\\d' b.md; curl file:///C:/Users/me/x.json", "curl http://localhost/ui.json http://127.0.0.1:8000/C/x",
+    f"cat ///c/Users/me/x.md /proc/cygdrive/c/x.md /proc/cpuinfo //{THIS_MACHINE}/C$/Users/me/x.md //{THIS_MACHINE}/share/x",
+    "curl file:///C:/Users/me/a%20b.json 'https://example.com/a%2Fb?file:x' file:///C%3A/x", "find ///c/Users/me/code -name '*.json' | xargs cat",
 ])
 def test_ordinary_work_runs(asked, command):
     assert _reason(command) is None
