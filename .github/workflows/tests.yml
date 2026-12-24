@@ -216,7 +216,8 @@ jobs:
   upgrade:
     # Three releases built from this repo, each upgraded to the next by the version in use
     # (tests/test_versions.py, marker `wheels`): every shell, a hook, the MCP server, the page's
-    # server. macOS on release PRs only, as in the test matrix.
+    # server. And the first of them as a uv tool install that moves into folders of its own, goes
+    # back and goes forward beside its running server. macOS on release PRs only, as in the test matrix.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

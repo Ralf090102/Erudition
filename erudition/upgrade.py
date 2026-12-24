@@ -63,10 +63,21 @@ other running processes are counted, and runs again after the install, whether
 that worked or not, for the account it ran for. On Windows the child starts
 it, told so by `--page-vault` and `--page-config`.
 
-All of that is for an install by `uv tool install`. One whose versions have
-folders of their own (`versions.py`) is upgraded by `_upgrade_beside`: the new
-version is installed and checked beside the one in use, and nothing has to be
-closed, on Windows either.
+All of that is the old way, for a version from before `versions.FIRST` and
+for an install from a source. Every other upgrade is `_Beside`'s: each version
+has a folder of its own (`versions.py`), the new one is installed and checked
+beside the one in use, and nothing has to be closed, on Windows either.
+
+The first of them moves the machine from its uv tool install, also when it
+runs through `uvx`, which has its own copy in uv's cache. uv's install stays
+whole and in use until `current` names the new version, and the launcher
+takes the place of uv's program last; where that can't be done, `current` is
+deleted again. What uv still holds is left to the person, with the command that
+deletes it: uv's own would delete the launcher as well.
+
+`--back` has `current` name the version that `state.json` says was in use
+before. The one it leaves is `held`: nobody is asked to install it again
+until the vault pins a newer one or `erudition upgrade` runs without `--back`.
 
 Never writes the pin, the manifest, the lock or an account's settings: a
 hook that is new in the version reaches those through `erudition bootstrap`.

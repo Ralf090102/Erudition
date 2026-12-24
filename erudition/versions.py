@@ -20,6 +20,12 @@ An upgrade changes `current` and nothing else that a session uses, so nothing
 has to be closed: a session keeps the folder it was started from until it
 ends. That is why a folder is deleted only once no process runs from it.
 
+The `erudition` on the PATH is the launcher, which `put_launcher` puts in the
+place of uv's program. On Windows a session that was started before that keeps
+uv's `erudition.exe` open. One that only runs lets it be renamed, to
+`.erudition.exe-<8 hex>.old` beside it, which the next upgrade deletes. Where it
+is read as well, uv's program stays and is bridged (`erudition.launcher`).
+
 `erudition upgrade` puts the steps together (`erudition/upgrade.py`).
 """
 
