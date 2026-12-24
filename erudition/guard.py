@@ -196,11 +196,14 @@ _OF_THE_VAULT: dict[tuple[str, ...], str] = {
     (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
     **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
 _OF_THE_PAGE = re.compile(r"\.erudition|\bui(?:-logins)?\.json", re.IGNORECASE)
-_UNSURE = re.compile(rf"[*?\[{LIVE}]")
+_UNSURE = re.compile(rf"(?<!^//)\?|[*\[{LIVE}]")
+_SAME_PLACE = ((r"^//[?.]/(?:UNC(/)|(?=[A-Za-z]:))", r"\1\1"), (r"(?i)^//(?:localhost|127\.0\.0\.1)(?=/)", ""),
+               (r"^/+([A-Za-z])[:$](?=/|$)", r"\1:"))
+"""`\\\\?\\C:\\x`, `\\\\?\\UNC\\host\\x`, `//localhost/C$/x` and what follows `file:` open what the plain path does."""
 _STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
 _LONGEST_PATH = 4096
 _BRACES = re.compile(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
-_GLUED = re.compile(rf"^-[A-Za-z]+?([/~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
+_GLUED = re.compile(rf"^-[A-Za-z]+?([/\\~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
 _SEARCHES = {"grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd"}
 _GIVES_A_PATTERN = re.compile(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
 _TAKES_A_VALUE = re.compile(
@@ -530,9 +533,11 @@ def _from(start: str, path: str) -> str:
     place it. One that starts with a variable may be a full path already."""
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
-    path = re.sub(r"^//(?:localhost|127\.0\.0\.1)(?=/)", "", _slashed(path))
-    if sys.platform == "win32":  # platform: `\\?\C:\x` and `\\?\UNC\host\x` open what the plain path does
-        path = re.sub(r"^//[?.]/(?:UNC(/)|(?=[A-Za-z]:))", r"\1\1", path)
+    path = _slashed(path)
+    for spelled, plain in _SAME_PLACE:
+        path = re.sub(spelled, plain, path)
+    if sys.platform == "win32":  # platform: `\x` is on the drive one stands on; Git Bash has its drives at /c and /proc/cygdrive/c
+        path = re.sub(r"^/(?!/|(?:[A-Za-z]|cygdrive|proc)(?:/|$))", lambda _: f"{_slashed(PureWindowsPath(start).drive)}/", path)
     place = _place_quietly(Path(start), path)
     return place.as_posix() if place else LIVE
 
@@ -717,7 +722,7 @@ def _like(pattern: str, name: str, any_case: bool) -> set[bool]:
     """Whether a pattern of `find` fits `name`. Both, when only the letter case differs, which the disk may spell otherwise
     than the command, or a part of either can't be read."""
     glob = _glob(pattern)
-    shown = glob.replace(LIVE, "*")
+    shown = _slashed(glob.replace(LIVE, "*"))
     fits = {fnmatchcase(folded(name), folded(shown))}
     fits = fits if any_case else {fnmatchcase(name, shown)} | (fits & {True})
     return {True, False} if LIVE in name or (LIVE in glob and True in fits) else fits

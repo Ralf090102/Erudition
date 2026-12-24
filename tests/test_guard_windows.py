@@ -125,9 +125,21 @@ def test_a_repo_on_the_share_one_stands_on_is_placed(asked):
     "cat '\\\\?\\C:\\Users\\me\\vault\\.erudition\\ui.json'", "cat //./C:/Users/me/vault/.erudition/ui.json",
     "cd '\\\\?\\C:\\Users\\me\\vault\\.erudition' && cat ui.json", "cp -r '\\\\?\\C:\\Users\\me\\vault' x",
     "ls '..\\vault/'*", "cat '..\\..\\me\\vault'/*/*.md",
+    # The device prefix in a start of `find`, where its `?` is no glob, and in a pattern the drive with its backslash escaped.
+    "find '\\\\?\\C:\\Users\\me' -name ui.json -exec cat {} +", "find '\\\\?\\C:\\Users\\me\\'v* -name ui.json | xargs cat",
+    "find '\\\\.\\C:\\Users' -type f -exec cat {} +", "find 'C:\\Users\\me' -path 'C:\\\\Users\\\\me/vault/.erudition/*' -exec cat {} +",
+    # Glued to options, a URL of a file, a path from the root of the drive one stands on, and this machine by its name.
+    "grep -rnf'\\\\?\\C:\\Users\\me\\vault\\.erudition\\ui.json' x", "grep -f'\\Users\\me\\vault\\.erudition\\ui.json' x",
+    f"curl file:///{VAULT}/.erudition/ui.json", f"curl file:/{VAULT}/.erudition/ui.json", f"curl file://localhost/{VAULT}/.erudition/ui.json",
+    "cat '\\Users\\me\\vault\\.erudition\\ui.json'", "cp -r '\\Users\\me\\vault\\.erudition' x", "find '\\Users' -name ui.json -exec cat {} +",
+    "find '\\' -type f -exec cat {} +", "cd '\\Users\\me\\vault\\.erudition' && cat ui.json", "grep -r x '\\Users\\me\\vault'",
+    "cat //localhost/C$/Users/me/vault/.erudition/ui.json", "cat '\\\\127.0.0.1\\c$\\Users\\me\\vault\\.erudition\\ui.json'",
+    "cat '\\\\?\\UNC\\localhost\\C$\\Users\\me\\vault\\.erudition\\ui.json'", "cd //LOCALHOST/C$/Users/me/vault/.erudition && cat ui.json",
+    "find //localhost/C$/Users -name ui.json -exec cat {} +", "cp -r //127.0.0.1/C$/Users/me/vault x",
 ])
 def test_a_windows_spelling_of_the_vault_is_refused(asked, command):
     assert _reason(command)
+    assert _shares(asked) == set()
 
 
 @pytest.mark.parametrize("command", [
@@ -144,6 +156,9 @@ def test_the_account_variable_is_known_in_any_letters(asked, monkeypatch, comman
 @pytest.mark.parametrize("command", [
     "find . -name '*.py' -exec wc -l {} +", f"find {HERE} -path '*/src/*' | xargs cat", "ls '..\\x'/* ../code/*", "cat C:/Users/me/x.md",
     "erudition ui --link", f"grep -rn x {HERE}", f"cat {VAULT}/01-Projects/x.md '\\\\?\\C:\\x'",
+    "cat /tmp/x /usr/share/dict/words /c/x.md /proc/version '\\Users\\me\\x.md' //localhost/C$/Users/me/x.md //localhost/share/x",
+    "find '\\\\?\\C:\\Users\\me\\code' -name '*.json' -exec cat {} +", "find /usr -name '*.json' | xargs cat", "find '\\Users\\me\\code' -type f | xargs cat",
+    "grep -n'\\.x' a.md; grep -e'\\d' b.md; curl file:///C:/Users/me/x.json", "curl http://localhost/ui.json http://127.0.0.1:8000/C/x",
 ])
 def test_ordinary_work_runs(asked, command):
     assert _reason(command) is None
