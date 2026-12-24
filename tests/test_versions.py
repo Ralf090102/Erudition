@@ -699,7 +699,7 @@ def test_a_run_that_was_killed_after_it_switched_is_finished_also_while_current_
 
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("case", on_this_system(NO_FILE))
-@pytest.mark.parametrize("asked", [[], ["--check"]], ids=["", "--check"])
+@pytest.mark.parametrize("asked", [[], ["--check"], ["--back"], ["--back", "--check"]], ids=" ".join)
 def test_a_current_that_cannot_be_read_stops_an_upgrade_and_stays(machine, capsys, case, asked):
     machine.install("0.9.0", "0.10.0", "0.10.5", OLD)
     machine.release(NEW)
@@ -760,7 +760,7 @@ def test_check_stops_at_a_state_that_would_stop_the_run(machine, capsys, case):
 
     code, out = machine.upgrade(capsys, "--check")
 
-    assert (code, out) == machine.upgrade(capsys)
+    assert (code, out) == machine.upgrade(capsys) == machine.upgrade(capsys, "--back") == machine.upgrade(capsys, "--back", "--check")
     assert (code, machine.names()) == (1, ["0.10.5", OLD]), out
 
 
@@ -2328,6 +2328,21 @@ def test_what_uvx_does_not_move_is_said_and_stays(unmoved, capsys, monkeypatch, 
     for asked in (["--check"], []):
         assert unmoved.upgrade(capsys, *asked, prefix=prefix) == (1, [f"❌ upgrade: {UVX_REFUSES[case][1]}"])
     assert _tree(unmoved.tool, unmoved.bin) == before and not (unmoved.home / "current").exists()
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("name, says", [("state.json", "the version to go back to"), ("current", "the version in use")])
+def test_a_move_stops_at_a_file_it_cannot_read_and_writes_nothing(unmoved, capsys, name, says):
+    unmoved.home.mkdir(parents=True)
+    if name == "current":
+        (unmoved.home / name).mkdir()
+    else:
+        (unmoved.home / name).write_bytes(b'{"result": "a word of tomorrow"}\n')
+    before = _tree(unmoved.home, unmoved.bin)
+    for asked in (["--check"], [], ["--back"]):
+        assert unmoved.upgrade(capsys, *asked) == (1, [f"❌ upgrade: {unmoved.home / name} can't be read, and it names {says}; delete it and try again"])
+    assert {path: data for path, data in _tree(unmoved.home, unmoved.bin).items() if not path.endswith(("upgrade.lock", "versions"))} == before
+    assert unmoved.says() == f"erudition {OLD}"
 
 
 def makes_a_folder_of_the_lock(machine: Machine) -> str:
