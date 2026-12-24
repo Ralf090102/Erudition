@@ -806,6 +806,7 @@ def test_without_the_live_hints_no_rule_is_lost_and_what_the_lock_denies_still_c
 @pytest.mark.parametrize("why", UNREAD)
 def test_a_repo_nobody_claims_is_personal_while_the_live_hints_cant_be_read(world, monkeypatch, why):
     """Whoever asks, not only the one who writes: the guard, the pages, doctor."""
+    world.write_manifest(MANIFEST + SIDE.replace("ThirdParty", "Elsewhere"))
     lock = load_lock(world.vault)
     third = _rules(world.code / "ThirdParty")
 
@@ -816,6 +817,26 @@ def test_a_repo_nobody_claims_is_personal_while_the_live_hints_cant_be_read(worl
     UNREAD[why](world, monkeypatch)
     assert zone("ThirdParty") == "personal" and set(third) <= set(denyrules.deny_rules(lock, "tundra", world.vault, HOST))
     assert (zone("Playground"), zone("JAT")) == ("professional/tundra", "personal")
+
+
+@pytest.mark.parametrize("why", [why for why in UNREAD if "interface" in why])
+def test_a_broken_note_interface_changes_no_rule_when_the_manifest_maps_no_repo(world, monkeypatch, capsys, why):
+    """The projects folder is only where a mapped repo's note is looked for."""
+    third, kestrel = (set(_rules(world.code / name)) for name in ("ThirdParty", "Kestrel"))
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+    _refresh(world)
+    assert not kestrel & set(_deny(world))
+    world.write_manifest(MANIFEST)
+    world.approve()
+    UNREAD[why](world, monkeypatch)
+    with pytest.raises(denyrules.HintsUnread):
+        denyrules.live_hints(world.vault)
+    lock = load_lock(world.vault)
+    assert denyrules.folder_zone(lock, world.code / "ThirdParty", world.code, world.vault) is None
+    capsys.readouterr()
+    _refresh(world)
+    assert kestrel <= set(_deny(world)) and not third & set(_deny(world)) and capsys.readouterr().err == ""
 
 
 def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):

@@ -22,6 +22,7 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
 9. (Added 2026-12-24.) The live hints, `[automation.projects]` and the projects folder, can only add a deny rule. When they can't be read, `denyrules.live_hints` raises `HintsUnread` (it holds what could be read), and nobody takes that for "no hints":
    - the rules: what the approved table alone denies is added, none is dropped, and the account is named as not updated;
    - `folder_zone` and `deny_rules`: a repo that no zone claims counts as personal;
+   - those two only when the missing part may name a repo: a broken note interface changes no rule while the manifest maps no repo;
    - `review.policy`: review is required of a non-personal account; the personal account is judged by the zones and the notes that can be found.
    A missing manifest counts as one that can't be read once another account is approved.
 10. (Added 2026-12-24.) The content scan and `access.personal_notes` go through no link and no junction below the folder they start in. A folder among the personal notes that can't be listed or entered is named "not scanned", as those of the zone are, on every Python.

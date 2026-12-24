@@ -188,11 +188,13 @@ Hints = tuple[Mapping[str, str], str]
 
 
 class HintsUnread(DenyRulesError):
-    """The live hints can't all be read; `known` is what can."""
+    """The live hints can't all be read; `known` is what can, and `hides_repos`
+    whether the rest may say of a repo that it is personal."""
 
-    def __init__(self, known: Hints, why: Exception) -> None:
+    def __init__(self, known: Hints, hides_repos: bool, why: Exception) -> None:
         super().__init__(f"can't read which repos the live manifest calls personal: {why}")
         self.known = known
+        self.hides_repos = hides_repos
 
 
 class _Live(NamedTuple):
@@ -230,18 +232,31 @@ def live_hints(vault: Path) -> Hints:
     projects folder. Raises HintsUnread when either can't be read: without
     them a personal repo may look like one nobody claims."""
     known: Hints = {}, access.DEFAULT_PROJECTS_NOTES
+    hides_repos = True
     try:
         manifest = live_manifest(vault)
         known = manifest.automation.projects, access.DEFAULT_PROJECTS_NOTES
+        hides_repos = bool(manifest.automation.projects)
         interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / DEFAULT_MANIFEST_PATH)
     except Exception as exc:  # noqa: BLE001
-        raise HintsUnread(known, exc) from exc
+        raise HintsUnread(known, hides_repos, exc) from exc
     return known[0], interface.folders.projects.strip("/") if interface else known[1]
+
+
+def _repo_hints(vault: Path) -> _Live:
+    """`live_hints` for judging repos. The projects folder is where a mapped
+    repo's note is looked for: with no repo mapped, none hangs on it."""
+    try:
+        return _Live(*live_hints(vault))
+    except HintsUnread as exc:
+        if exc.hides_repos:
+            raise
+        return _Live(*exc.known)
 
 
 def _hints_or_closed(vault: Path) -> _Live:
     try:
-        return _Live(*live_hints(vault))
+        return _repo_hints(vault)
     except HintsUnread as exc:
         return _Live(*exc.known, unclaimed=PERSONAL)
 
@@ -477,7 +492,7 @@ class _Found(NamedTuple):
     def on(cls, host: str | None, vault: Path, table: AccessTable) -> _Found:
         repos = survey(table.projects_root(host))
         try:
-            return cls(repos, _Live(*live_hints(vault)), None)
+            return cls(repos, _repo_hints(vault), None)
         except HintsUnread as exc:
             return cls(repos, _Live(*exc.known), exc)
 
