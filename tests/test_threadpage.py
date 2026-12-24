@@ -282,7 +282,7 @@ def test_an_account_is_told_what_a_summary_does_not_name_of_what_it_may_know_of(
     assert seen == asked(acme) == (3, sorted([(mine[1], "Shop-Site"), (mine[2], "~/.claude-acme"), ("01-Projects/Bakery/Oven.md", None)]))
     assert whole[0] == len(whole[1]) == len(mine) + len(others)
     assert {path for path, _ in whole[1]} == {*mine[:3], "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md",
-                                              *(path.replace("Shop-Site/../", "") for path in others if "Beds.md" not in path)}
+                                              *(os.path.normpath(path) for path in others if "Beds.md" not in path)}
 
 
 def test_a_link_beside_an_accounts_own_files_is_judged_by_where_it_leads(vault, acme, tmp_path):

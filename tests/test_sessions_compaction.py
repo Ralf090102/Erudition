@@ -67,12 +67,17 @@ def counts(record: sessions.Record, vault: Path) -> list[int | None]:
     return [event.get("unnamed") for event in told if event["kind"] == "compacted"]
 
 
+def slashed(path: str) -> str:
+    return path.replace("\\", "/") if os.name == "nt" else path
+
+
 def lists(record: sessions.Record, vault: Path) -> list[list[tuple]]:
     """Each compaction's list, an item as its path, its folder, its tokens,
-    how often it came and whether it came again."""
+    how often it came and whether it came again. On Windows a shell's path
+    has that system's slashes and a tool's those it was given: here `/`."""
     times = [event["at"] for event in record.events if event["kind"] == "compacted"]
-    return [[(one["path"], one.get("folder"), one["tokens"], one["times"], one["again"])
-             for one in sessions.unnamed(record, at, sessions.Files(vault, record.cwd), posixpath.dirname)] for at in times]
+    return [[(slashed(one["path"]), one.get("folder"), one["tokens"], one["times"], one["again"])
+             for one in sessions.unnamed(record, at, sessions.Files(vault, record.cwd), lambda path: posixpath.dirname(slashed(path)))] for at in times]
 
 
 def paths(told: list[tuple]) -> list[str]:
@@ -292,8 +297,8 @@ def test_a_name_counts_from_the_folder_its_call_ran_in(tmp_path):
     log.returns("Read", {"file_path": "Oven.md"}, "text", cwd="")
     home = Path.home()
     assert lists(read(log.data(), tmp_path), vault) == [[
-        (os.path.join(CODE, "deep", "notes", "near.md"), posixpath.dirname(os.path.join(CODE, "deep", "notes", "near.md")), 20, 1, False),
-        (str(home / "home.md"), posixpath.dirname(str(home / "home.md")), 10, 1, False), ("Oven.md", None, 5, 1, False)]]
+        (f"{CODE}/deep/notes/near.md", f"{CODE}/deep/notes", 20, 1, False),
+        ((home / "home.md").as_posix(), home.as_posix(), 10, 1, False), ("Oven.md", None, 5, 1, False)]]
 
 
 def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
@@ -404,10 +409,10 @@ def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
     for path in (f"{CODE}/docs/../a.md", "docs/../Beds.md", f"{tmp_path / 'near/to-deep'}/../a.md"):
         log.reads(path, 40)
     assert {path: again for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]} == {
-        f"{CODE}/a.md": True, "Beds.md": True, str(tmp_path / "near/a.md"): False, str(tmp_path / "far/a.md"): True}
+        f"{CODE}/a.md": True, "Beds.md": True, (tmp_path / "near/a.md").as_posix(): False, (tmp_path / "far/a.md").as_posix(): True}
     log.compacts()
     log.sums_up("Nothing is named.")
-    assert sorted(paths(lists(read(log.data(), tmp_path), vault)[1])) == sorted(map(str, (Path(f"{CODE}/a.md"), "Beds.md", tmp_path / "far/a.md")))
+    assert sorted(paths(lists(read(log.data(), tmp_path), vault)[1])) == sorted((f"{CODE}/a.md", "Beds.md", (tmp_path / "far/a.md").as_posix()))
 
 
 def test_the_largest_200_not_named_are_told(tmp_path):
