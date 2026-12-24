@@ -1979,12 +1979,11 @@ class _ClaudeLog:
 def subagents_record(transcript: Path) -> Record:
     """What a subagent's own transcript holds, whose records Claude Code
     marks as beside the session: of a subagent they are its own. Raises
-    OSError when it can't be read. A line that isn't whole yet is left out."""
+    OSError when it can't be read."""
     log = _ClaudeLog(transcript.stem, is_subagents=True)
     with transcript.open("rb") as handle:
         for line in handle:
-            if line.endswith(b"\n"):
-                log.feed(line)
+            log.feed(line)
     return log.snapshot()
 
 

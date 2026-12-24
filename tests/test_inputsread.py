@@ -1421,7 +1421,8 @@ def test_a_subagents_file_that_cant_be_opened_for_now_is_read_the_next_time(worl
 def test_an_account_is_told_of_its_own_subagents_and_of_no_hidden_note(world, comparison):
     """Its session's subagent read a note it may not see, which is neither
     declared to it nor counted; the personal account's subagents are none of
-    its own, also when a link of its own leads to them."""
+    its own, also when a link of its own leads to them: that folder isn't
+    even listed."""
     declare(world, "always: `specs/board.md`, [[Garden]], [[Oven]]")
     vault, repo = world / "my-vault", world / "code/Shop-Site"
     mine = Session(world, "code/Shop-Site").ends()
@@ -1431,6 +1432,7 @@ def test_an_account_is_told_of_its_own_subagents_and_of_no_hidden_note(world, co
     linked.with_suffix("").mkdir()
     ui_world.link(linked.with_suffix("") / "subagents", mine.with_suffix("") / "subagents")
     said: list = []
-    assert opened(lambda: said.append(answer(comparison, acme(world))), mine.with_suffix("")) == set()
+    looked_at = opened(lambda: said.append(answer(comparison, acme(world))), world)
+    assert not [path for _, path in looked_at if path.is_relative_to(mine.with_suffix("")) or path.is_relative_to(linked.with_suffix("") / "subagents")]
     assert [(target["said"], target["by_subagent"]) for one in said[0]["inputs"] for target in one["targets"]] == [("`specs/board.md`", 0), ("[[Oven]]", 1)]
     assert alone_of(answer(comparison)) == [1, 1, 2]

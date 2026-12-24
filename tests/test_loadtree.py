@@ -489,6 +489,7 @@ def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
     result went with it is gone, the one still running is in what is left."""
     log = shop(world)
     log.tool("Agent", {"description": "Gone", "prompt": "p"}, "r" * 40)
+    log.prompt("A turn that is gone too.")
     starts(log, "toolu_long", "Long")
     log.compaction(100_000, 5_000)
     log.prompt("Summary", isCompactSummary=True)

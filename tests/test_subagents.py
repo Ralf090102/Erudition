@@ -196,10 +196,16 @@ def test_nothing_is_opened_outside_the_accounts_folder(tmp_path, config_dir, tra
     assert found == ([("", ["/code/widget/a.py"])] if linked == "a meta file" else [])
 
 
-def test_a_link_inside_the_accounts_folder_is_followed(config_dir, transcript):
-    moved = config_dir / "moved"
-    put(moved / "x.jsonl", "a", one_read("/code/widget/a.py"), "toolu_1")
-    link(transcript.with_suffix(""), moved / "x")
+@pytest.mark.parametrize("linked", ["the session's folder", "the files"])
+def test_a_link_inside_the_accounts_folder_is_followed(config_dir, transcript, linked):
+    moved, folder = config_dir / "moved", transcript.with_suffix("")
+    path = put(moved / "x.jsonl", "a", one_read("/code/widget/a.py"), "toolu_1")
+    if linked == "the files":
+        (folder / "subagents").mkdir(parents=True)
+        for file in (path, path.with_suffix(".meta.json")):
+            link(folder / "subagents" / file.name, file)
+    else:
+        link(folder, moved / "x")
     assert told(transcript, config_dir) == [("toolu_1", ["/code/widget/a.py"])]
 
 
