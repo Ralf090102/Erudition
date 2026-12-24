@@ -485,8 +485,9 @@ def test_a_subagents_result_has_its_own_window(world):
 
 def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
     """Its result isn't there, so it holds nothing of the context: the turn
-    counts what it did. Two of its own came before the compaction: one whose
-    result went with it is gone, the one still running is in what is left."""
+    counts what it did. One that has written nothing yet stands there too. Two
+    came before the compaction: one whose result went with it is gone, the
+    one still running is in what is left."""
     log = shop(world)
     log.tool("Agent", {"description": "Gone", "prompt": "p"}, "r" * 40)
     log.prompt("A turn that is gone too.")
@@ -500,13 +501,14 @@ def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
     menu = str(world / "code/Shop-Site/menu.py")
     document = tree_with(world, log, gone=(shop_sub(world), "toolu_1"), long=(shop_sub(world), "toolu_long"),
                          a=(shop_sub(world, "code/Shop-Site/menu.py"), "toolu_a"))
+    not_yet, survey = {"name": "Agent", **text("Nothing written yet"), "own": []}, {"name": "Agent", **text("Survey"), "own": [own(5_000, menu)]}
     assert [(turn.get("text"), turn.get("running")) for turn in document["turns"]] == [
-        ("Two.", None), ("One.", [{**text("Do a"), "own": [own(5_000, menu)]}]), (None, [{**text("Do long"), "own": [own(5_000)]}])]
+        ("Two.", [not_yet]), ("One.", [survey]), (None, [{"name": "Agent", **text("Long"), "own": [own(5_000)]}])]
     assert [turn["count"] for turn in document["turns"]] == [1, 2, 1] and "others" not in document
     result = {"type": "tool_result", "tool_use_id": "toolu_long", "content": "r" * 40}
     log.add("user", message={"content": [result]})
     document = tree(world, log)
-    assert [turn.get("running") for turn in document["turns"]] == [None, [{**text("Do a"), "own": [own(5_000, menu)]}], None]
+    assert [turn.get("running") for turn in document["turns"]] == [[not_yet], [survey], None]
     assert document["turns"][-1]["items"][-1]["own"] == [own(5_000)]
 
 
@@ -522,12 +524,67 @@ def test_subagents_without_a_known_call_come_last(world):
     assert [row["name"] for row in document["turns"][0]["items"] if "own" in row] == ["Agent"]
 
 
+def test_subagents_from_before_the_last_compaction_are_counted(world, acme):
+    """Those whose result went with it, with the ones that they started:
+    not one still running, one whose call nobody knows, or one of after it.
+    An account's own are all it is told of."""
+    log = shop(world)
+    log.tool("Agent", {"description": "First", "prompt": "p"}, "r" * 40)
+    log.tool("Agent", {"description": "Without a file", "prompt": "p"}, "r" * 40)
+    assert "compacted_subagents" not in tree_with(world, log, first=(shop_sub(world), "toolu_1"))
+    log.compaction(100_000, 5_000)
+    log.tool("Agent", {"description": "Second", "prompt": "p"}, "r" * 40)
+    first = shop_sub(world)
+    starts(first, "toolu_deep", "Deeper")
+    known = {"first": (first, "toolu_1"), "deep": (shop_sub(world), "toolu_deep"), "second": (shop_sub(world), "toolu_3"), "lost": (shop_sub(world), None)}
+    assert tree_with(world, log, **known)["compacted_subagents"] == 2
+    starts(log, "toolu_long", "Long")
+    log.compaction(90_000, 5_000)
+    known["long"] = shop_sub(world), "toolu_long"
+    for view in (None, acme):
+        document = tree_with(world, log, view, **known)
+        assert document["compacted_subagents"] == 3 and len(document["others"]["items"]) == 1
+    elsewhere = world / "home/.claude/theirs"
+    log.save(world / "home/.claude-acme").with_suffix("").joinpath("subagents").rename(elsewhere)
+    ui_world.link(log.save(world / "home/.claude-acme").with_suffix("") / "subagents", elsewhere)
+    assert "compacted_subagents" not in (tree(world, log, acme) or {})
+
+
+def test_what_was_loaded_for_a_subagent_is_none_of_what_it_read(world, acme):
+    """It comes after that, what the viewer may not know of last. A file that
+    the subagent opened too, itself or by a command, is one that it read."""
+    def loads(theirs: Log, *names: str) -> Log:
+        attached(theirs, type="instructions", files=[{"path": str(world / name), "type": "Project", "content": "Be brief."} for name in names])
+        return theirs
+
+    (world / "code/Shop-Site/docs").mkdir()
+    hidden, memory, inner, menu = "home/.claude/CLAUDE.md", "code/Shop-Site/CLAUDE.md", "code/Shop-Site/docs/CLAUDE.md", "code/Shop-Site/menu.py"
+    log = shop(world)
+    for says in ("Read", "Only loaded"):
+        log.tool("Agent", {"description": says, "prompt": "p"}, "r" * 40)
+    read = loads(shop_sub(world, menu), hidden, memory, inner, "code/Shop-Site/AGENTS.md")
+    read.tool("Read", {"file_path": str(world / memory)}, "Be brief.")
+    read.tool("Bash", {"command": "cat AGENTS.md"}, "Be brief.")
+    known = {"read": (read, "toolu_1"), "only": (loads(shop_sub(world), hidden, memory), "toolu_2")}
+    at = {name: str(world / name) for name in (hidden, memory, inner, menu, "code/Shop-Site/AGENTS.md")}
+    read_them = at[menu], at[memory], at["code/Shop-Site/AGENTS.md"]
+    for view, first, second in ((None, [at[hidden], at[inner]], [at[hidden], at[memory]]), (acme, [at[inner], "a file"], [at[memory], "a file"])):
+        rows_of = [row["own"] for row in subagent_rows(tree_with(world, log, view, **known))]
+        assert rows_of == [[own(5_000, *read_them, loaded=first)], [own(5_000, loaded=second)]]
+
+
 def test_only_so_many_files_and_other_subagents_are_named(world, monkeypatch):
     log = shop(world)
     log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
     names = [f"code/Shop-Site/f{n:02}.py" for n in range(63)]
     document = tree_with(world, log, one=(shop_sub(world, *names), "toolu_1"))
     assert subagent_rows(document)[0]["own"] == [own(5_000, *(str(world / name) for name in names[:60]), more=3)]
+    theirs = shop_sub(world, *names[:2])
+    attached(theirs, type="instructions", files=[{"path": str(world / name), "content": "x"} for name in names[2:6]])
+    for kept, loaded, more in ((3, 1, 3), (2, 0, 4)):
+        monkeypatch.setattr(loadtree, "FILES_KEPT", kept)
+        said = subagent_rows(tree_with(world, log, one=(theirs, "toolu_1")))[0]["own"][0]
+        assert (said["read"], len(said["files"]), len(said.get("loaded", [])), said["more"]) == (2, 2, loaded, more)
     monkeypatch.setattr(loadtree, "ROWS_KEPT", 2)
     document = tree_with(world, log, a=(shop_sub(world), None), b=(shop_sub(world), None), c=(shop_sub(world), None))
     assert (len(document["others"]["items"]), document["others"]["more"]) == (2, 1)
@@ -559,7 +616,7 @@ def test_an_account_is_told_of_its_subagents_what_it_may_see(world, acme):
     menu = str(world / "code/Shop-Site/menu.py")
     assert subagent_rows(document) == [{"name": "Agent", "times": 1, "own": [
         own(5_000, menu, OVEN, "a file", "a file", "a file", "a vault note"), own(5_000, nested=True)]}]
-    assert document["turns"][0]["running"] == [{"own": [own(5_000)]}] and document["others"] == {"more": 0, "items": [{"own": [own(5_000)]}]}
+    assert document["turns"][0]["running"] == [{"name": "Agent", "own": [own(5_000)]}] and document["others"] == {"more": 0, "items": [{"own": [own(5_000)]}]}
     assert "secret" not in str(document) and "Garden" not in str(document)
 
 

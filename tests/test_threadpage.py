@@ -1201,3 +1201,24 @@ def test_before_its_program_has_said_what_fills_it_the_messages_are_named(vault,
     assert found["split"] is None and ("Read", "a vault note") in named(found["messages"]["items"])
     assert found["top"] and {item["group"] for item in found["top"]} <= {"Messages", "Vault notes"}
     assert "Garden" not in json.dumps(found)
+
+
+
+# --- a subagent at work (v21/14) ------------------------------------------------------------
+
+
+def test_a_thread_says_how_far_its_subagents_have_got_only_while_one_is_at_work(vault, acme, tmp_path):
+    """It is what "How it got here" is asked for again by: the session's own
+    transcript stays as it is until the subagent ends."""
+    log, home = page_world.bakery_session(vault, tmp_path / "code"), tmp_path / "home/.claude-acme"
+    path = page_world.subagent(log.save(home), "a", tmp_path / "code/Shop-Site", ["menu.py"], f"toolu_{log.calls}")
+    call = {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Survey the garden"}}
+    ends = {"type": "tool_result", "tool_use_id": "toolu_open", "content": "Done"}
+    told = []
+    for kind, block in (("", {}), ("assistant", call), ("user", ends)):
+        if kind:
+            log.add(kind, message={"model": page_world.MODEL, "content": [block], "usage": {"input_tokens": 50_000}})
+            log.save(home)
+        told.append([page(vault, "thread-bakery", view).get("subagents") for view in (None, acme)])
+    size = path.stat().st_size + path.with_suffix(".meta.json").stat().st_size
+    assert told == [[None, None], [{"files": 1, "bytes": size}] * 2, [None, None]]

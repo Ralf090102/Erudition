@@ -34,6 +34,7 @@ function turns(tree, whole) {
   return [h("ul", {class: "tree groups", "aria-label": "Turn by turn"}, tree.turns.map((turn, at) => turnRow(turn, keys[at], at === newest, whole))),
     tree.earlier ? muted(`${plural(tree.earlier, "earlier turn")} not listed`) : null,
     tree.others ? h("ul", {class: "tree groups others", "aria-label": "Other subagents"}, others(tree.others)) : null,
+    tree.compacted_subagents ? muted(`${plural(tree.compacted_subagents, "subagent")} from before the last compaction ${tree.compacted_subagents === 1 ? "isn't" : "aren't"} listed`) : null,
     h("p", {class: "small muted key"}, `${GUESS} is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window.`)];
 }
 /* What brings in the text that starts a turn. */
@@ -72,9 +73,9 @@ function started({kind, text, items}) {
    a window of its own does. The subagents still at work come last. One keeps
    its keys when it ends, and so what a person opened. */
 function level({items, running = []}, path, whole) {
-  const atWork = running.map(one => ({name: "Agent", ...one})), keys = unique([...items, ...atWork].map(item => `${path}/${labelOf(item)}`));
+  const keys = unique([...items, ...running].map(item => `${path}/${labelOf(item)}`));
   const all = items.map((item, at) => ({item, key: keys[at]})), small = all.filter(({item}) => item.tokens < whole * SMALL && !item.own);
-  const last = atWork.map((item, at) => subagentRow(item, keys[items.length + at], "still running"));
+  const last = running.map((item, at) => subagentRow(item, keys[items.length + at], "still running"));
   if (small.length < 2 || small.length === all.length) return [...all.map(itemRow), ...last];
   const key = `${path}/ rest`, open = S.open.has(key), held = total(small.map(({item}) => item));
   return [...all.filter(one => !small.includes(one)).map(itemRow),
@@ -91,18 +92,23 @@ function others({items, more}) {
     open ? [h("ul", {class: "tree"}, items.map((item, at) => subagentRow({name: item.target ?? "Subagent", own: item.own}, keys[at]))), more ? muted(`${more} more not listed`) : null] : null);
 }
 /* Each window of `own` with how full it got and how much it read, which
-   opens on the files: a subagent's own, then those it started. */
+   opens on the files: a subagent's own, then those it started. What Claude
+   Code loaded for it comes last there, and is no file that it read. */
 function windows(own, key) {
   return (own ?? []).map((one, at) => {
-    const it = `${key} window ${at}`, open = one.files.length > 0 && S.open.has(it);
-    const held = `${one.tokens ? `${tokens(one.tokens)} tokens at most` : "no answer yet"}, read ${one.read ? plural(one.read, "file") : "no file"}`;
+    const loaded = one.loaded ?? [], files = [...one.files, ...loaded];
+    const it = `${key} window ${at}`, open = files.length > 0 && S.open.has(it);
+    const read = one.read ? plural(one.read, "file") : loaded.length ? `no file, ${loaded.length + one.more} loaded by ${BY.program}` : "no file";
+    const held = `${one.tokens ? `${tokens(one.tokens)} tokens at most` : "no answer yet"}, read ${read}`;
     const whose = one.target ?? "a subagent of its own";
     const says = one.nested ? [h("span", {class: "name", title: whose}, `${whose}:`), h("span", {class: "says"}, held)] : h("span", {}, `its own window: ${held}`);
-    return [h("div", {class: "own small muted"}, one.files.length ? twisty(it, open, () => flip(it), says) : h("span", {class: "leaf"}, says)),
-      open ? h("div", {class: "own-files"}, fileRows(one.files, it), one.more ? muted(`${one.more} more not listed`) : null) : null];
+    return [h("div", {class: "own small muted"}, files.length ? twisty(it, open, () => flip(it), says) : h("span", {class: "leaf"}, says)),
+      open ? h("div", {class: "own-files"}, fileRows(files, it, one.files.length), one.more ? muted(`${one.more} more not listed`) : null) : null];
   });
 }
-const fileRows = (files, key) => h("ul", {class: "tree"}, files.map((file, at) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, place(file, file, `${key} ${at}`))))));
+/* Those from `opened` on Claude Code loaded by itself. */
+const fileRows = (files, key, opened = files.length) => h("ul", {class: "tree"}, files.map((file, at) => h("li", {},
+  h("div", {class: "line"}, h("span", {class: "leaf"}, place(file, file, `${key} ${at}`))), at < opened ? null : h("p", {class: "small muted why"}, BY.program))));
 /* An item as "What fills it" names it, a shell command by what it read. */
 function labelOf({files, ...item}) {
   if (!files) return named(item);

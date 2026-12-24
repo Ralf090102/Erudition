@@ -395,13 +395,15 @@ def declare_inputs(vault: Path) -> None:
 
 
 def subagent(transcript: Path, name: str, cwd: Path, reads: Iterable[Path | str] = (), call: str = "", tokens: int = 1000,
-             ran: Iterable[str] = (), **meta: str) -> Path:
+             ran: Iterable[str] = (), loaded: Iterable[Path] = (), **meta: str) -> Path:
     """The files of a subagent of the session `transcript`, which worked in
-    `cwd`, read these and `ran` these commands; its meta file names the
-    `call` that started it."""
+    `cwd`, read these and `ran` these commands, after Claude Code had
+    `loaded` some for it; its meta file names the `call` that started it."""
     log = Transcript(transcript.stem, cwd)
     log.base = {**log.base, "isSidechain": True, "agentId": name}
     log.prompt("Look into it")
+    if files := [{"path": str(path), "type": "Project", "content": "Be brief."} for path in loaded]:
+        log.add("attachment", attachment={"type": "instructions", "files": files})
     for path in reads:
         log.tool("Read", {"file_path": str(path)}, "text", tokens)
     for command in ran:

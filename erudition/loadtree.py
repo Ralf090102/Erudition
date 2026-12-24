@@ -32,7 +32,7 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
     theirs = _Subagents(session, place, shown)
     return {"turns": [{**_turn(turn, place, project, shown, theirs), **theirs.running_in(at)}
                       for at, turn in list(enumerate(turns))[: -TURNS_KEPT - 1 : -1]],
-            "earlier": max(len(turns) - TURNS_KEPT, 0), "compactions": session.record.compactions, **theirs.others()}
+            "earlier": max(len(turns) - TURNS_KEPT, 0), "compactions": session.record.compactions, **theirs.others(), **theirs.compacted()}
 
 
 class _Shown(threadpage.Shown):
@@ -117,8 +117,8 @@ def _pattern(path: str) -> re.Pattern[str]:
 
 class _Subagents:
     """The session's subagents, by the call each belongs to, as one viewer
-    may see them. A call of before the latest compaction has nothing in the
-    context any more, and its subagent no place in the tree."""
+    may see them. A result of before the latest compaction isn't in the
+    context any more: its subagent is only counted."""
 
     def __init__(self, session: KeptSession, place: sessions._Vault, shown: _Shown) -> None:
         self._calls, self._place, self._shown = session.record.subagents, place, shown
@@ -133,12 +133,12 @@ class _Subagents:
     def of(self, call: str) -> list[dict[str, Any]]:
         """The window of the subagent this call started, and those of the
         ones that it started itself."""
-        return [{**self._window(one), **({"nested": True, **self._text(one.description)} if one.is_nested else {})} for one in self._by_call[call]]
+        return [{**self._window(one), **({"nested": True, **self._text(one.description)} if one.is_nested else {})} for one in self._by_call.get(call, [])]
 
     def running_in(self, turn: int) -> dict[str, Any]:
-        """Those without a result yet, whose call the turn made."""
-        rows = [{**self._text(self._by_call[call][0].description), "own": self.of(call)}
-                for call, made_in in self._calls.items() if made_in == turn and call in self._by_call]
+        """Those without a result yet, whose call the turn made, also when
+        they wrote nothing yet."""
+        rows = [{"name": one.name, **self._text(one.says), "own": self.of(call)} for call, one in self._calls.items() if one.turn == turn]
         return {"running": rows} if rows else {}
 
     def others(self) -> dict[str, Any]:
@@ -147,16 +147,25 @@ class _Subagents:
         return {"others": {"items": [{**self._text(one.description or one.type), "own": [self._window(one)]} for one in lost[:ROWS_KEPT]],
                            "more": max(len(lost) - ROWS_KEPT, 0)}} if lost else {}
 
+    def compacted(self) -> dict[str, Any]:
+        """How many went with a compaction, those that they started too."""
+        count = sum(self._calls[one.call].is_compacted for one in self._found if one.call in self._calls)
+        return {"compacted_subagents": count} if count else {}
+
     def _text(self, said: str) -> dict[str, Any]:
         return self._shown.item({"target": said, "target_kind": "text"}) if said else {}
 
     def _window(self, one: Subagent) -> dict[str, Any]:
         """The most its context held and the files it read, in the order it
-        read them, `FILES_KEPT` at most. Those that the viewer isn't told of
-        come last, so that they take the place of none."""
-        files = list({self._place.relative(path) or path: self._file(one, path) for path in one.reads}.values())
-        files.sort(key=lambda path: path in (HIDDEN_NOTE, HIDDEN_FILE))
-        return {"tokens": one.tokens, "read": len(files), "files": files[:FILES_KEPT], "more": max(len(files) - FILES_KEPT, 0)}
+        read them, then those that were `loaded` for it, `FILES_KEPT` at most
+        together. Of each, those that the viewer isn't told of come last, so
+        that they take the place of none."""
+        opened = {self._place.relative(path) or path: self._file(one, path) for path in one.reads if path not in one.loaded}
+        loaded = {at: self._file(one, path) for path in one.reads if path in one.loaded and (at := self._place.relative(path) or path) not in opened}
+        files, others = (sorted(found.values(), key=lambda path: path in (HIDDEN_NOTE, HIDDEN_FILE)) for found in (opened, loaded))
+        listed = others[:max(FILES_KEPT - len(files), 0)]
+        return {"tokens": one.tokens, "read": len(files), "files": files[:FILES_KEPT], **({"loaded": listed} if listed else {}),
+                "more": max(len(files) + len(others) - FILES_KEPT, 0)}
 
     def _file(self, one: Subagent, path: str) -> str:
         """As `_file` tells one that the session's own shell read; it lies

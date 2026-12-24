@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, shellfiles, summarise, themes, threads,
+    programs, shellfiles, subagents, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
@@ -301,6 +301,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
+SUBAGENTS_LOOKED_AT = dt.timedelta(seconds=10)
 _AFTER = dt.timedelta(milliseconds=1)
 _SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
 
@@ -467,7 +468,18 @@ class Threads:
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view, sources), nothing),
             "story": part("story", lambda: self._story(bound, shown, view, sources), NO_STORY),
             "problems": problems,
+            **(self._at_work(bound, shown, sources) if bound and shown else {}),
         }
+
+    def _at_work(self, bound: Bound, record: sessions.Record, sources: Sources) -> dict[str, Any]:
+        """How far the subagents have got while the session waits for one:
+        its own transcript stands still then. Their folder is looked at here
+        and at no question of the page: the clock makes the document old."""
+        if not any(call.is_at_work for call in record.subagents.values()):
+            return {}
+        sources.changes_at(sources.now + SUBAGENTS_LOOKED_AT)
+        files, size = subagents.grown(bound.transcript, bound.config_dir)
+        return {"subagents": {"files": files, "bytes": size}}
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
                said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None,

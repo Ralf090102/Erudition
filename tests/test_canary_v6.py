@@ -1847,7 +1847,8 @@ def plant_subagents(world: World, transcript: Path, calls: dict[str, str], other
     """A subagent for each of `calls`, that worked in the personal repo, with
     a marker in its file's name, in every field of its meta file and in what
     it read, by a tool and by a command. Returns those that the personal
-    page names: what it says of one whose call isn't known is its type."""
+    page names: of one whose call isn't known it says the type, and of the
+    others what the call says."""
     told = []
     for name, call in calls.items():
         read = [world.vault / f"05-Self/PERSONAL-{name}note-7f3a.md", world.code / f"Personal-Repo/PERSONAL-{name}file-7f3a.md",
@@ -1858,7 +1859,7 @@ def plant_subagents(world: World, transcript: Path, calls: dict[str, str], other
             f"cat '{ran[0].as_posix()}' '{ran[1].as_posix()}'", f"cat PERSONAL-{name}here-7f3a.md"],
             agentType=f"PERSONAL-{name}type-7f3a", worktreePath=str(world.code / f"PERSONAL-{name}tree-7f3a"), **says)
         told += [*(path.stem for path in (*read, *ran)), f"PERSONAL-{name}here-7f3a", *([] if call else [f"PERSONAL-{name}type-7f3a"])]
-    return [*told, "PERSONAL-atworksays-7f3a"]
+    return told
 
 
 def sweep_load_tree(world: World, account: str, viewer: str) -> list[str]:
@@ -1927,7 +1928,7 @@ def test_an_account_is_told_of_its_subagents_without_a_word_or_a_place(world, ac
     [atwork], [lost] = [turn["running"] for turn in tree["turns"] if "running" in turn], tree["others"]["items"]
     for [own] in (done, atwork[0]["own"], lost["own"]):
         assert (own["tokens"], own["read"], sorted(own["files"]), own["more"]) == (1000, 6, ["a file"] * 4 + ["a vault note"] * 2, 0)
-    assert set(atwork[0]) == set(lost) == {"own"} and page_leaks(world, account) == []
+    assert set(atwork[0]) == {"name", "own"} and set(lost) == {"own"} and page_leaks(world, account) == []
 
 
 SUBAGENT_FILTERS = {
@@ -1945,7 +1946,8 @@ def test_the_subagents_of_a_load_tree_without_a_filter_are_caught(world, monkeyp
 
 
 def test_the_subagents_behind_a_link_to_another_accounts_are_nobodys(world, monkeypatch):
-    """The session's folder is its own, and what is linked there isn't."""
+    """The session's folder is its own, and what is linked there isn't: its
+    call is still running, and how far that one got isn't said."""
     sweep_load_tree(world, "tundra", "tundra")
     [folder] = world.config("tundra").glob(f"projects/*/{SESSION.format(n=7)}/subagents")
     theirs = world.home / ".claude/projects/theirs/subagents"
@@ -1957,10 +1959,15 @@ def test_the_subagents_behind_a_link_to_another_accounts_are_nobodys(world, monk
         server, ask = page_server(world, "tundra")
         try:
             ask("load t-load, linked", "/api/load-tree", {"thread": "t-load"})
+            ask("thread t-load, linked", "/api/thread", {"thread": "t-load"})
         finally:
             server.finish()
         tree = _answer(world, "load t-load, linked")["tree"]
-        return "others" in tree or any("running" in turn or any("own" in row for row in turn["items"]) for turn in tree["turns"])
+        [atwork] = [row for turn in tree["turns"] for row in turn.get("running", [])]
+        listed = "others" in tree or bool(atwork["own"]) or any("own" in row for turn in tree["turns"] for row in turn["items"])
+        grown = _answer(world, "thread t-load, linked")["subagents"]
+        assert (grown != {"files": 0, "bytes": 0}) is listed
+        return listed
 
     assert not tells_of_any()
     inside = access.inside

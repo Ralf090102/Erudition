@@ -1276,22 +1276,68 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
     assert statistics.median(questions) < a_pass / 9
 
 
+def looks_at_subagents(work: Callable[[], object], root: Path) -> int:
+    """How often `work` listed or opened anything of a session's subagents."""
+    opened(work, root)
+    return sum("subagents" in Path(path).parts for _, path in _SEEN)
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
-    """However many there are: only "How it got here" and the Inputs ask for
-    them, and neither is among what the page asks for every second."""
+    """However many there are, and however long the page is open: while none
+    is at work, only "How it got here" and the Inputs ask for them, and
+    neither is among what the page asks for every second."""
     bound = threadpage.lookup(vault, THREAD[account])
     assert bound is not None
     page_world.subagent(bound.transcript, "one", vault.parent / "code/Shop-Site", [vault / BAKERY])
     page = tab(account)
     server, view = page.server, page.server.view_of(account)
 
-    def looked_at(work: Callable[[], object]) -> bool:
-        return any("subagents" in path.parts for _, path in opened(work, vault.parent))
+    def asks(topic: str) -> int:
+        return looks_at_subagents(lambda: server.ask(topic, view, server.documents.look()), vault.parent)
 
-    for topic in page.topics():
-        assert not looked_at(lambda topic=topic: (server.ask(topic, view, server.documents.look()), server.ask(topic, view))), topic
-    assert looked_at(lambda: server.load_tree({"thread": THREAD[account]}, view))
+    assert [asks(topic) for topic in page.topics() for _ in range(2)] == [0] * 10
+    built = server.documents.built
+    clock.passes(minutes=5)
+    assert asks(f"thread:{THREAD[account]}") == 0 and server.documents.built == built
+    assert looks_at_subagents(lambda: server.load_tree({"thread": THREAD[account]}, view), vault.parent) > 0
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock, account):
+    """One look at its folder every ten seconds, and none at the questions
+    between. The tag moves when a file grew or came, not when none did."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    code, topic = vault.parent / "code/Shop-Site", f"thread:{THREAD[account]}"
+    call = {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Survey"}}
+    said = {"type": "assistant", "timestamp": "2026-03-10T07:59:00.000Z", "message": {
+        "id": "msg_open", "model": page_world.MODEL, "content": [call], "usage": {"input_tokens": 60_000}}}
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(said) + "\n")
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+    settled(page)
+    clock.passes(seconds=10)
+
+    def asked() -> tuple[int, str]:
+        tags: list[str] = []
+        return looks_at_subagents(lambda: tags.append(server.ask(topic, view, server.documents.look()).tag), vault.parent), tags[0]
+
+    looks, first = asked()
+    path = page_world.subagent(bound.transcript, "one", code, ["menu.py"], "toolu_open")
+    seen = [asked() for _ in range(3)]
+    clock.passes(seconds=10)
+    came, still = asked(), asked()
+    clock.passes(seconds=10)
+    same = asked()
+    with path.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("{}\n")
+    clock.passes(seconds=10)
+    grew = asked()
+    assert looks == 1 and seen == [(0, first)] * 3
+    assert came[0] == 1 and came[1] != first and still == (0, came[1])
+    assert same == (1, came[1]) and grew[0] == 1 and grew[1] not in (first, came[1])
 
 
 # --- the kept vault under its readers ------------------------------------------------------------
