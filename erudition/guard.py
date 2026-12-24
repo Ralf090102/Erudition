@@ -556,11 +556,6 @@ def unread(whole: shellread.Script) -> str | None:
     return _ENCODED if _ENCODED in codes else next(filter(None, map(_guarded_name, codes)), None)
 
 
-def _is_of_bash(script: shellread.Script) -> bool:
-    """`psread` gives a kind of its own. It isn't loaded for a Bash command."""
-    return type(script) is shellread.Script
-
-
 def _guarded_name(code: str) -> str | None:
     """What a rule is about that `code` names, its quoting taken out, else None."""
     code = re.sub(r"\\\r?\n", "", code)
@@ -940,7 +935,8 @@ def composed_calls(command: str, cwd: str | None, reader: ModuleType = shellread
 
 
 def _calls_of(script: shellread.Script, here: Path | None, stands: tuple[str, ...]) -> Iterator[Call]:
-    return _calls(script.pipelines, here, stands) if _is_of_bash(script) else _in_order(script, stands)
+    """Its commands, told by the kind of script who read it: `psread`, whose own kind that is, isn't loaded for Bash."""
+    return _calls(script.pipelines, here, stands) if type(script) is shellread.Script else _in_order(script, stands)
 
 
 def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = False,
@@ -957,10 +953,10 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
                 here = None if LIVE in stand else Path(stand)
                 yield Call("", args, here, False, raw, command, (stand,), at > 0, left, gives)
                 for inner in command.scripts:
-                    if _is_of_bash(inner):
+                    if type(inner) is shellread.Script:
                         yield from _calls(inner.pipelines, here, (stand,), is_left, gives)
             for inner in command.scripts:
-                if not _is_of_bash(inner):
+                if type(inner) is not shellread.Script:
                     places = yield from _in_order(inner, places, is_left, gives)
             if args[:1] == ["cd"]:
                 target = next((word for word in args[1:] if word[:1] != "-"), "~")
