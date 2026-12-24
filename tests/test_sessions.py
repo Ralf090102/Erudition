@@ -1547,3 +1547,18 @@ def test_a_skill_listed_bare_or_prefixed_counts_as_used_under_the_other_spelling
     split = sessions.Split(60_000, 400_000, [{"name": "Skills", "group": "setup", "tokens": 100, "items": [
         reported(name, 10, kind="claude.ai sync", key=name) for name in rows]}])
     assert [item["name"] for item in sessions.never_used(read(log.data(), tmp_path), split)] == unused
+
+
+
+def test_a_record_read_before_keeps_which_subagents_were_at_work(tmp_path):
+    """The reader reads on in the same log; what it gave out is as it was."""
+    log = Log()
+    log.answer(1_000, {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {"description": "Survey"}})
+    reader = sessions.PROVIDERS["claude"].open(log.save(tmp_path))
+    before = reader.read()
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "Done"}]})
+    log.answer(2_000, {"type": "tool_use", "id": "toolu_b", "name": "Agent", "input": {"description": "Look on"}})
+    log.save(tmp_path)
+    after = reader.read()
+    assert [[(one.says, one.turn is not None) for one in record.subagents.values()] for record in (before, after)] == [
+        [("Survey", True)], [("Survey", False), ("Look on", True)]]

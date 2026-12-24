@@ -232,6 +232,36 @@ def test_a_file_is_read_again_only_once_it_changed(config_dir, transcript):
     assert sorted(told(transcript, config_dir)) == [("toolu_1", ["/code/widget/c.py"]), ("toolu_9", [])]
 
 
+def test_only_so_many_files_are_kept(tmp_path, config_dir, monkeypatch):
+    """Of all sessions together, those asked for last."""
+    monkeypatch.setattr(subagents, "KEPT", 2)
+    first, second = (Log().save(config_dir, session) for session in (SESSION, f"{SESSION[:-1]}7"))
+    for path in (first, second):
+        for name in ("a", "b"):
+            put(path, name, one_read("/code/widget/a.py"))
+
+    def read_again(path: Path) -> int:
+        return len({one for how, one in opened(lambda: told(path, config_dir), tmp_path) if how == "read" and one.name.endswith(".jsonl")})
+
+    assert [read_again(path) for path in (first, first, second, second, first)] == [2, 0, 2, 0, 2]
+
+
+def test_how_far_the_files_have_got_is_told_without_opening_one(tmp_path, config_dir, transcript):
+    """Their number and size, those of the account's own alone."""
+    assert subagents.grown(transcript, config_dir) == (0, 0)
+    path = put(transcript, "a", one_read("/code/widget/a.py"), "toolu_1")
+    size = path.stat().st_size + path.with_suffix(".meta.json").stat().st_size
+    found: list = []
+    assert {how for how, _ in opened(lambda: found.append(subagents.grown(transcript, config_dir)), tmp_path)} == {"listed"}
+    with path.open("ab") as file:
+        file.write(b"{}\n")
+    put(transcript, "b", b"")
+    assert found == [(1, size)] and subagents.grown(transcript, config_dir) == (2, size + 3)
+    path.parent.rename(tmp_path / "theirs")
+    link(path.parent, tmp_path / "theirs")
+    assert subagents.grown(transcript, config_dir) == (0, 0)
+
+
 def test_subagents_that_say_they_started_each_other_have_no_call(config_dir, transcript):
     def starts(call: str) -> Log:
         log = sub()

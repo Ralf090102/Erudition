@@ -192,6 +192,21 @@ class Held:
     named_alone: bool = False
 
 
+class SubagentCall(NamedTuple):
+    """A call that started a subagent: its tool, the words it gave, and the
+    index of its turn in `Record.turns` until its result is there, then None.
+    `is_compacted`: that result went with a compaction."""
+
+    name: str
+    says: str
+    turn: int | None
+    is_compacted: bool = False
+
+    @property
+    def is_at_work(self) -> bool:
+        return self.turn is not None
+
+
 @dataclass
 class Record:
     """One session so far. Times are the provider's ISO strings. `tokens` is
@@ -226,10 +241,10 @@ class Record:
     spells out: `shown`, the files Claude Code attached or named by itself
     beside its instructions, and `ran`, the shell commands and searches.
     `named` are those of `reads` that a tool was given or the program
-    loaded; any other only a shell command named, and may be a guess. `most`
-    is the largest size the context ever had. `subagents` are the calls that
-    started one, by their id, each with the index of its turn in `turns`
-    while it has no result, then with None.
+    loaded; any other only a shell command named, and may be a guess.
+    `loaded` says how many of the times that a file came in it was the
+    program's doing. `most` is the largest size the context ever had.
+    `subagents` are the calls that started one, by their id.
     The event of a compaction whose summary has come has `held`, every file
     and note read since the one before or loaded by the program (`Held`).
     `step_start` is the size the latest compaction left (0 without one),
@@ -266,8 +281,9 @@ class Record:
     shown: set[str] = field(default_factory=set)
     ran: list[Ran] = field(default_factory=list)
     named: set[str] = field(default_factory=set)
+    loaded: dict[str, int] = field(default_factory=dict)
     most: int = 0
-    subagents: dict[str, int | None] = field(default_factory=dict)
+    subagents: dict[str, SubagentCall] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1475,6 +1491,7 @@ class _ClaudeLog:
             shown=set(self.record.shown),
             ran=list(self.record.ran),
             named=set(self.record.named),
+            loaded=dict(self.record.loaded),
             subagents=dict(self.record.subagents),
         )
 
@@ -1613,7 +1630,7 @@ class _ClaudeLog:
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
         if name in self._SUBAGENT_TOOLS and isinstance(call, str):
-            self.record.subagents[call] = cause["turn"]
+            self.record.subagents[call] = SubagentCall(name, _text(given.get("description")), cause["turn"])
         shell: ShellCall | None = None
         given = self._at_its_place(name, given, cwd)
         searched, alone = _text(given.get("path")) if name == "Grep" else "", _text(given.get(self._NO_PLACE))
@@ -1760,7 +1777,7 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
             if call in self.record.subagents:
-                self.record.subagents[call] = None
+                self.record.subagents[call] = self.record.subagents[call]._replace(turn=None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
         tool, given, cause, opened, named_by, compactions, searched, shell = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
@@ -1851,6 +1868,8 @@ class _ClaudeLog:
             listed = attachment.get("files") if kind == "instructions" else None
             paths = [_text(_dict(one).get("path")) for one in listed] if isinstance(listed, list) else []
             self._came(*paths)
+            for path in filter(shellfiles.names_a_file, paths):
+                self.record.loaded[path] = self.record.loaded.get(path, 0) + 1
             self.loaded.update(paths)
             self._item(name, as_kind, _chars(said), cause, body="\n".join(_leaves(said)))
 
@@ -1946,7 +1965,8 @@ class _ClaudeLog:
         self.record.note_chars.clear()
         self.record.steps, self.record.step_start, self.record.prompts = [], after, 0
         self.record.turns = []
-        self.record.subagents = {call: None if turn is None else 0 for call, turn in self.record.subagents.items()}
+        self.record.subagents = {call: one._replace(turn=0) if one.is_at_work else one._replace(is_compacted=True)
+                                 for call, one in self.record.subagents.items()}
         self._turn("compacted", "", self.record.updated)
         self.names = _Names()
         self.answer_id, self.reply, self.pending, self.body_of = None, None, [], None

@@ -43,7 +43,9 @@ class Subagent:
     of one that another subagent started, `is_nested`, it is that one's.
     `tokens` is the most its context held, 0 before its first answer. `reads`
     is as `sessions.Record`'s, and `by_shell` has the ways to each of those
-    files that only shell commands named. `folders` are those it was in."""
+    files that only shell commands named. `folders` are those it was in.
+    `loaded` are the files of `reads` that it opened never itself: Claude
+    Code put them into its context."""
 
     call: str
     is_nested: bool
@@ -57,6 +59,7 @@ class Subagent:
     reads: dict[str, int]
     by_shell: dict[str, tuple[Way, ...]]
     folders: tuple[str, ...]
+    loaded: frozenset[str] = frozenset()
 
 
 class Found(NamedTuple):
@@ -114,6 +117,13 @@ def look(transcript: Path, config_dir: Path) -> Found:
     return Found(_each_at_its_call(read), one_is_unread)
 
 
+def grown(transcript: Path, config_dir: Path) -> tuple[int, int]:
+    """How many subagents the session has, as `of`, and how many bytes their
+    files hold: another number once one came or wrote on. It opens none."""
+    found = [files for _, files in _newest(folder_of(transcript), config_dir)]
+    return len(found), sum(stamp.size for files in found for stamp in files if stamp)
+
+
 def folder_of(transcript: Path) -> Path:
     return transcript.with_suffix("") / "subagents"
 
@@ -149,7 +159,8 @@ def _read(path: Path, files: _Files) -> _Read:
     text = {key: value if isinstance(value := meta.get(key), str) else "" for key in ("toolUseId", "description", "agentType", "model")}
     return _Read(files, Subagent(
         text["toolUseId"], False, text["description"], text["agentType"], record.model or text["model"], record.most, record.started,
-        record.updated, record.compactions, record.reads, _by_shell(record), tuple(record.cwds)), frozenset(record.subagents))
+        record.updated, record.compactions, record.reads, _by_shell(record), tuple(record.cwds),
+        frozenset(path for path, times in record.loaded.items() if record.reads[path] == times)), frozenset(record.subagents))
 
 
 def _said(meta: Path) -> dict[str, object]:
