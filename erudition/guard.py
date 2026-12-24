@@ -225,7 +225,8 @@ _End = tuple["bool | None", bool, bool]
 _ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
 _OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
 _SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END\s*\{\s*print\s+NR;?\s*\}"
-                           r"|(?:[ef]?grep|rg) (?:-[^-\WABCDEMTdefgjmrt]*[cq]\w*|--(?:count|quiet|silent))", re.DOTALL)
+                           r"|[ef]?grep -[^-\WABCDdefmr]*[cq]\w*|rg -[^-\WABCDEMTdefgjmrt]*[cq]\w*"
+                           r"|(?:[ef]?grep|rg) --(?:count|quiet|silent)", re.DOTALL)
 _ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
 _ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}

@@ -204,6 +204,8 @@ def test_a_find_is_refused_when_it_hands_on_one_of_the_three(judged, listed, com
     'echo "$(find ~/.. -type f | wc -l) files"', "total=$(find ~/.. -type f | wc -l | tr -d ' ')", "c=$(find ~/.. -type f | grep -c json)",
     "n=$(find ~/.. -type f | sort | grep -vic json)", "n=$(find ~/.. | grep -e ui --count)", "find ~/.. -type f | wc -l | xargs echo",
     "x=$(find ~/.. -type f | head -c0)", "x=$(find ~/.. -type f | head -n 0)", "x=$(find ~/.. -type f | grep -q json)",
+    "n=$(find ~/.. -type f | grep -Ec 'js|md')", "n=$(find ~/.. -type f | grep -Eic js)", "n=$(find ~/.. -type f | grep -Evc js)", "n=$(find ~/.. -type f | grep -vEc js)",
+    "n=$(find ~/.. -type f | grep -iEc js)", "x=$(find ~/.. -type f | grep -Eq 'js|md')", "n=$(find ~/.. -type f | egrep -vc js)", "n=$(find ~/.. -type f | rg -ivc js)",
     "if [ -n \"$(find ~/.. -type f)\" ]; then echo x; fi", '[ -z "$(find ~/.. -name ui.json)" ] || echo x', "[[ -n $(find ~/.. -name ui.json) ]] && echo x",
     'while test -n "$(find ~/.. -name ui.json | head -1)"; do sleep 1; done', '[ "$(find ~/.. -type f | wc -l)" -gt 5 ] && echo x',
     'wc -l <<< "$(find ~/.. -type f)"', "wc -l < <(find ~/.. -type f)", "head -3 < <(find ~/.. -type f)", "{ find ~/.. -type f; echo x; } | wc -l | xargs echo",
@@ -230,6 +232,9 @@ def test_one_that_only_lists_runs(judged, command):
     "find ~/.. -name ui.json -ls | awk '{print $NF}' | xargs cat", "find ~/.. -name ui.json | awk '{while ((getline l < $0) > 0) print l}'",
     "find ~/.. -name ui.json | awk '{system(\"cat \" $0)}'", "find ~/.. -name ui.json -print0 | sort --files0-from=-", "find ~/.. -name ui.json -print0 | wc --files0-from=-",
     "find ~/.. | grep -e -c | xargs cat", "find ~/.. | grep -- -c | xargs cat", "find ~/.. | grep -A5 ui | xargs cat", "find ~/.. | head -n -0 | xargs cat",
+    # The `c` is what the letter before it takes: a pattern, a file of patterns, a number, what to print or how to read.
+    "find ~/.. | grep -ec | xargs cat", "find ~/.. | grep -Eec | xargs cat", "find ~/.. | grep -vfc | xargs cat", "find ~/.. | grep -mc ui | xargs cat",
+    "find ~/.. | rg -rc ui | xargs cat", "find ~/.. | rg -irc ui | xargs cat", "find ~/.. | rg -Ec ui | xargs cat", "find ~/.. | rg -tc ui | xargs cat",
     "(find ~/.. -name ui.json; ) | xargs cat", "(find ~/.. -name ui.json\n) | xargs cat", "((find ~/.. -name ui.json); echo x) | sort | xargs cat",
     "{ if true; then find ~/.. -name ui.json; fi; } | xargs cat", "while find ~/.. -name ui.json; do sleep 1; done | xargs cat",
     "case x in x) find ~/.. -name ui.json;; esac | xargs cat", "{ { find ~/.. -name ui.json; } | sort; } | xargs cat", "find ~/.. -name ui.json -mindepth 2 > >(xargs cat)",
