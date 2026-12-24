@@ -212,8 +212,18 @@ def test_no_version_pin_warns(healthy, capsys):
     assert code == 0
 
 
-WINDOWS_FIX = "close all Claude sessions, then run erudition upgrade in a plain terminal"
-POSIX_FIX = "run erudition upgrade"
+FIX = "run erudition upgrade"
+
+
+def went_back_to(tmp, version, held, monkeypatch):
+    """Have this process be `version`, on a machine that went back to it."""
+    home = tmp / "erudition"
+    for site in ("Lib/site-packages", "lib/python3.12/site-packages"):
+        (home / "versions" / version / site / f"erudition_mcp-{version}.dist-info").mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(home / "versions" / version))
+    monkeypatch.setattr(erudition, "__version__", version)
+    said = {"result": "back", "from": "0.23.0", "to": version, "check": None, "at": "2026-12-24T10:00:00+01:00", "previous": "0.23.0", "held": held}
+    (home / "state.json").write_text(json.dumps(said) + "\n", encoding="utf-8")
 
 
 def test_a_pin_above_the_installed_version_fails_with_the_upgrade_command(healthy, capsys):
@@ -223,17 +233,15 @@ def test_a_pin_above_the_installed_version_fails_with_the_upgrade_command(health
 
     assert code == 1
     line = _line(out, "version")
-    fix = WINDOWS_FIX if sys.platform == "win32" else POSIX_FIX
-    assert line.startswith("❌") and line.endswith(f"→ {fix}")
+    assert line.startswith("❌") and line.endswith(f"→ {FIX}")
 
 
-@pytest.mark.parametrize(("platform", "prefix", "fix"), [
-    ("linux", "uv/tools/erudition-mcp", POSIX_FIX), ("darwin", "uv/tools/erudition-mcp", POSIX_FIX),
-    ("win32", "uv/tools/erudition-mcp", WINDOWS_FIX), ("win32", "erudition/versions/0.22.0", POSIX_FIX)])
-def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, capsys, monkeypatch, platform, prefix, fix):
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("prefix", ["uv/tools/erudition-mcp", "erudition/versions/0.22.0"])
+def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, capsys, monkeypatch, platform, prefix):
     """A work account may have written the number: only `erudition upgrade`
-    asks who published it. Where each version has a folder of its own, no
-    session has to be closed for it."""
+    asks who published it. No session has to be closed for it, on Windows
+    either: a uv tool install moves into a folder of its own."""
     from erudition.pins import Pin
 
     monkeypatch.setattr(sys, "platform", platform)
@@ -244,7 +252,36 @@ def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, cap
 
     doctor.check_version(r, Pin("9.9.9", "file"))
 
-    assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
+    assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {FIX}")
+
+
+@pytest.mark.parametrize(("pin", "held", "is_held"), [
+    ("0.23.0", "0.23.0", True), ("0.22.5", "0.23.0", True), ("0.23.1", "0.23.0", False), ("0.23.0", None, False), ("0.23.0", "a word", False)])
+def test_a_version_that_was_gone_back_from_is_held_until_a_newer_one_is_pinned(tmp_path, capsys, monkeypatch, pin, held, is_held):
+    from erudition.pins import Pin
+
+    went_back_to(tmp_path, "0.22.0", held, monkeypatch)
+    r = doctor.Report(tmp_path, False)
+
+    doctor.check_version(r, Pin(pin, "file"))
+
+    said = "⚠️ version: 0.22.0 installed; 0.23.0 is held back on this machine" if is_held else (
+        f"❌ version: 0.22.0 installed, the vault expects {pin} → {FIX}")
+    assert capsys.readouterr().out == f"{said}\n"
+
+
+def test_a_uv_tool_install_holds_no_version_back(tmp_path, capsys, monkeypatch):
+    """Nothing that a session's environment names is asked."""
+    from erudition.pins import Pin
+
+    went_back_to(tmp_path, "0.22.0", "0.23.0", monkeypatch)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "uv" / "tools" / "erudition-mcp"))
+    monkeypatch.setenv("ERUDITION_HOME", str(tmp_path / "erudition"))
+    r = doctor.Report(tmp_path, False)
+
+    doctor.check_version(r, Pin("0.23.0", "file"))
+
+    assert "held" not in capsys.readouterr().out
 
 
 def test_missing_user_config_fails(healthy, capsys):

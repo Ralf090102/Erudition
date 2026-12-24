@@ -108,13 +108,25 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
         lines.extend(scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, _pin_now(config)
     if pinned and older(installed, pinned):
-        from erudition.doctor import upgrade_fix
+        from erudition.doctor import UPGRADE
+        from erudition.updates import this_install
+        from erudition.versions import held_back
 
-        lines.append(
-            hook_account.scope_status("version", installed=installed, pin=pinned)
-            if scoped
-            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix()}"
-        )
+        if held := held_back(pinned):
+            lines.append(
+                hook_account.scope_status("held_back", held=held, installed=installed)
+                if scoped
+                else f"↷ Erudition {held} is held back on this machine; {installed} is in use"
+            )
+        elif this_install().home is not None:
+            ready = hook_account.scope_status("ready", installed=installed, pin=pinned)
+            lines.append(ready if scoped else f"⚠️ {ready.rstrip('.')}, or {UPGRADE}.")
+        else:
+            lines.append(
+                hook_account.scope_status("version", installed=installed, pin=pinned)
+                if scoped
+                else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {UPGRADE}"
+            )
     key, section = manifest.current_host()
     if manifest.hosts and section is None:
         lines.append(

@@ -63,11 +63,15 @@ def _this_runs_temp(tmp_path_factory):
 def _no_real_home(tmp_path_factory, monkeypatch):
     """Every test starts with HOME in a temp folder: an approved lock names
     config folders like `~/.claude-work/.claude`, and `denyrules.regenerate`
-    rewrites the settings.json in each one that exists. A test that needs
-    its own home sets HOME again."""
+    rewrites the settings.json in each one that exists, and an upgrade writes
+    into the folder of this machine's versions, which Windows names by
+    LOCALAPPDATA. A test that needs its own home sets HOME again."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.delenv("ERUDITION_HOME", raising=False)
 
 
 THREAD_VARS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT")

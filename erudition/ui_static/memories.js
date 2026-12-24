@@ -5,7 +5,7 @@
 import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
-import {call} from "./server.js";
+import {call, read} from "./server.js";
 import {notify} from "./toasts.js";
 import {homeDoc, refresh} from "./rail.js";
 
@@ -13,11 +13,12 @@ const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null,
 /* What there is to tidy (v21/15): `given` is what the server said last,
    `whose` the threads it was last drawn for. */
 const T = {asked: 0, given: null, error: null, whose: null};
-const READING_MS = 2_000, ENOUGH_DAYS = 60, BUSY = 503;
+const TIDY = "/api/memory-tidy", READING_MS = 2_000, ENOUGH_DAYS = 60, BUSY = 503;
 
-/* Whether there is anything new. */
-async function ask() {
-  const turn = ++M.asked, said = await call("/api/memories", {});
+/* Whether there is anything new. After something was done it is asked with
+   `call`, since what is said of that comes after the answer. */
+async function ask(how = read) {
+  const turn = ++M.asked, said = await how("/api/memories", {});
   if (turn !== M.asked) return false;
   const text = JSON.stringify(said), isNew = text !== M.text;
   M.text = text;
@@ -32,7 +33,7 @@ export async function load() {
 /* Whether there is anything new to tidy, or to say of it. Asked again while
    the server looks through the sessions and the view is open; what was known
    of them before stands until then. */
-async function askTidy(asked = call("/api/memory-tidy", {})) {
+async function askTidy(asked = read(TIDY, {})) {
   const turn = ++T.asked, said = await asked, was = JSON.stringify([T.given, T.error]);
   if (turn !== T.asked) return false;
   T.error = said.error ?? null;
@@ -73,7 +74,7 @@ export const problem = () => M.error;
 async function act(path, body, {id, not, changed = "This changed meanwhile.", edit = null, at = ""}, done) {
   if (edit) sending(edit);
   const said = await call(`/api/memories/${path}`, body), isChanged = said.state === "changed";
-  await Promise.all([ask(), at ? askTidy() : null]);
+  await Promise.all([ask(call), at ? askTidy(call(TIDY, {})) : null]);
   if (!at) loadTidy();
   M.asking = null;
   if (said.state === "done") {
@@ -125,7 +126,7 @@ async function keep(ids, key) {
   const buttons = [...document.querySelectorAll(`[data-k^="${SAME}keep "], [data-k^="${UNOPENED}keep "]`)].map(button => button.dataset.k), at = buttons.indexOf(key);
   const said = await call("/api/memory-keep", {id: ids.length > 1 ? await groupId(ids) : ids[0], keep: true});
   if (said.error) {
-    await Promise.all([ask(), askTidy()]);
+    await Promise.all([ask(call), askTidy(call(TIDY, {}))]);
     answer(key, failure("Not kept", said.error));
   } else {
     M.told = null;

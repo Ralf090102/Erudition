@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
@@ -149,10 +149,12 @@ class Limits:
     doctor_recheck: float = 60
     doctor_look: float = 60
     doctor_timeout: float = 120
+    version_look: float = 60
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
     t3_quiet: float = 3600
+    t3_settles: float = 5
     t3_again: float = 2
     t3_hold: float = 0.8
     split_after: float = 0
@@ -351,9 +353,11 @@ class T3Watch:
 
     An ask starts a program for a second of processor time, so a thread that
     is quiet is left alone: T3 Code said that it is done, and its transcript
-    is as it was at that ask. Its next turn writes there. It is asked about
-    again after `t3_quiet` seconds. A word older than `t3_stale` seconds
-    counts as none, but for a thread that a round found quiet since.
+    is as it was at that ask. Its next turn writes there. An ask less than
+    `t3_settles` seconds after that write makes no thread quiet, as T3 Code
+    may not have heard of the turn yet. A quiet one is asked about again after
+    `t3_quiet` seconds. A word older than `t3_stale` seconds counts as none,
+    but for a thread that a round found quiet since.
 
     Beside that round a listed thread is asked about at once when its
     transcript shows what the kept word doesn't know of: a question opened or
@@ -467,7 +471,8 @@ class T3Watch:
                 if bound.thread in self.asking:
                     continue
                 self.asking.add(bound.thread)
-                self.rounds[bound.thread] = written, time.monotonic()
+                is_settled = written is not None and abs(time.time() - written.mtime / 1e9) >= self.limits.t3_settles
+                self.rounds[bound.thread] = written if is_settled else None, time.monotonic()
             waits.append(threading.Event())
             self.queue.put((bound.thread, waits[-1]))
         self._start_askers()
@@ -1005,6 +1010,7 @@ class Server(ThreadingHTTPServer):
         """Each account with the ids of the drafts it had and asked to end: a
         tab that closes asks once more, and that is no refusal."""
         self.doctor = Doctor(config, limits, doctor_command)
+        self.newest = updates.DailyLook(config.vault_path, limits.version_look)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
@@ -1127,6 +1133,7 @@ class Server(ThreadingHTTPServer):
         for topic in have:
             self._builder(topic, view)
         self.tally(questions=1)
+        self.newest.wanted()
         if view is None:
             self.doctor.look()
         look = self.documents.look(self.limits.look_every)
@@ -1548,6 +1555,22 @@ class Server(ThreadingHTTPServer):
         self.syncer.ask(push_access, at_once=True)
         return {"sync": self.syncer.document(view)}
 
+    def upgrade(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Installs the version `to` that a button named, in a process that
+        stops this server and starts the new one, and answers with this
+        machine's row as it is then."""
+        to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
+        pin = Vault.of(self.config).pin.version
+        try:
+            updates.begin(vault, pin, to, view is None, _personal_env(), lambda: view and self.view_of(view.account))
+        except updates.NotOffered as exc:
+            raise Refused(400, str(exc)) from None
+        except updates.PersonalOnly:
+            refusals.record(vault, account=view.account if view else access.PERSONAL, action="upgrade", path="", zone=None,
+                            rule=f"back to {to}", surface="ui")
+            raise Refused(403, "Only the personal account goes back to an older version.") from None
+        return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the
         look they give."""
@@ -1765,6 +1788,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact, "/api/capture": Server.capture,
+    "/api/upgrade": Server.upgrade,
     "/api/memory-tidy": Server.memories_to_tidy, "/api/memory-keep": Server.keep_memory,
 }
 """Every question about the vault: the body and the viewer, None for personal."""

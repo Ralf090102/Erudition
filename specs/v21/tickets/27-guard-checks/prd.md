@@ -12,6 +12,7 @@ git-guard stops a commit that holds a token of a known form, and stops refusing 
 3. A refusal says what to do instead: "write such text with a file tool", or the marker for a line that is no secret.
 4. **More ways to start Python** (added 2026-12-24, from 19's review). What is refused in `python -c` is refused as well when `py -3`, `pypy3` or `ipython` runs it, and in a script on standard input (`uv run -`, `python -`), also where the word "python" doesn't stand in the command.
 5. **A guard that can't load** (added 2026-12-24, from 09's second review; older). A damaged `guard.py` or `review.py` ends in "git-guard failed (allowing)" for a work account too, since `_run_pre_tool_use` lets every failure through. With an account named in the hook's command it refuses; the personal account's command runs as today.
+6. **A search from above the vault** (added 2026-12-24, on the user's word). What a work account is refused for the vault as a whole (28: `grep -r x <vault>`, `cp -r`, `rg` while standing in it) is refused for a folder that holds the vault too: `grep -r x ~`, `cd ~ && rg x`, `cp -r ~ /tmp/x`. The same programs and the same reader, only the folder is another. The refusal says to name the folder that is meant. It passes when what it reads leaves the vault out (`rg x ~/projects/app`, a list of other folders), and a listing (`ls ~`, `find ~ -name x`) passes as for the vault. The personal account's runs as today.
 
 ## Non-goals
 

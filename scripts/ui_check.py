@@ -22,6 +22,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -904,12 +905,15 @@ def all_the_while(page: Page, seconds: int, change: Callable[[int], object]) -> 
 
 @contextmanager
 def world(browser: Browser) -> Iterator[Callable[..., Site]]:
-    """Makes servers for one check, each on a fresh vault. At its end no page
-    may have logged an error or asked another host for anything."""
+    """Makes servers for one check, each on a fresh vault that goes with it.
+    At its end no page may have logged an error or asked another host for
+    anything."""
     sites: list[Site] = []
+    folders: list[Path] = []
 
     def site(change: Callable[[Path], None], base: ModuleType = ui_world, **context) -> Site:
-        vault = base.build(Path(tempfile.mkdtemp(prefix="ui-check-")), Env())
+        folders.append(Path(tempfile.mkdtemp(prefix="ui-check-")))
+        vault = base.build(folders[-1], Env())
         change(vault)
         sites.append(Site(browser, vault, **context))
         return sites[-1]
@@ -921,6 +925,8 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
     finally:
         for s in sites:
             s.close()
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 VIEWS = ("shell", "home", "thread", "project", "settings", "views")
@@ -951,6 +957,8 @@ def pictured(browser: Browser, path: Path) -> Iterator[None]:
 
 
 def main() -> int:
+    # What a shell starts in the background ignores Ctrl-C, and so do its children: two checks stop their server with it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "erudition-ui-shots")
     parser.add_argument("--only", default="", help="run the checks whose name holds this word (or one of these, comma-separated)")

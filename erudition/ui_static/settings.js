@@ -1,8 +1,9 @@
 /* Settings (D12, T11): the look and how the page behaves, kept for this
    account on this machine. Six tabs across the full width, the tab in the
    address (`#/settings/<tab>`), so a tab can be linked and Back works.
-   Appearance, Home and Context window change settings; Account and access,
-   Machines and About only show what the server gives.
+   Appearance, Home and Context window change settings; Account and access
+   and Machines only show what the server gives, and so does About but for
+   the look for new versions.
 
    A row is a name, one line about it and its control on the right. A
    control saves on change and says "Saved" by its row; a refused save puts
@@ -233,10 +234,13 @@ function machinesTab(doc) {
   });
 }
 const FONTS = [["Anton", "anton"], ["Montserrat", "montserrat"], ["DM Mono", "dm-mono"]];
+const LOOKS = "Asks PyPI, where Erudition is published, for the newest version once a day while this page is open. It sends nothing about you or your notes.";
 function aboutTab(doc) {
   const about = doc.about ?? {version: doc.erudition, vault_pin: null}, toFix = doc.rail?.counts?.health_to_fix;
   return [
     row("version", "Version", `Erudition ${about.version}.${about.vault_pin ? ` This vault pins ${about.vault_pin}.` : ""}`),
+    row("new_versions", "Look for new versions", `${LOOKS} Off for one account is off for all on this machine.`,
+      V.loaded && S.look ? choices("new_versions", [["daily", "Daily"], ["off", "Off"]]) : null, V.error ? h("small", {class: "bad"}, `Settings couldn't be loaded: ${reason(V.error)}.`) : null),
     row("health", "Health", Number.isInteger(toFix) ? h("a", {href: address("health"), "data-k": "about health"}, toFix ? `${toFix} to fix` : "Nothing to fix")
       : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
     row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,

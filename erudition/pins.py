@@ -9,8 +9,10 @@ read them. `Vault.pin` is how everyone reads it.
 Who may name a version doesn't decide what is installed: PyPI does. `judged`
 takes one only when PyPI says that this project's own release workflow
 published each of its files. That is PyPI's word over HTTPS; the signature in
-its answer isn't checked. PyPI is asked by `erudition pin` and
-`erudition upgrade`, never by a hook, and told the package and the version.
+its answer isn't checked. PyPI is asked by `erudition pin`, by
+`erudition upgrade` and once a day by the page, unless "Look for new versions"
+is off (`updates.DailyLook`), never by a hook, and told the package and the
+version.
 """
 
 from __future__ import annotations
