@@ -15,7 +15,7 @@ from test_guard_reader import A_SECOND, _takes
 
 from erudition import hook_guard, hooks
 
-ON_WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own spelling of a path")
+ON_WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own spelling")
 PAGE = "ui" + ".json"
 
 
@@ -199,7 +199,7 @@ LOGINS = [
 ANOTHER_PAGE = [
     "$env:CLAUDE_CONFIG_DIR = ''; erudition ui --link",
     "Remove-Item Env:CLAUDE_CONFIG_DIR; erudition ui",
-    "ri env:\\claude_config_dir; erudition ui",
+    "ri env:\\CLAUDE_CONFIG_DIR; erudition ui",
     "Set-Item -Path Env:CLAUDE_CONFIG_DIR -Value C:/x; erudition ui",
     "[Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', $null); erudition ui",
     "$env:CLAUDE_CONFIG_DIR = $null\nif ($?) { erudition ui }",
@@ -257,6 +257,7 @@ ON_THE_DEFAULT_BRANCH = [
     *((command, "the access files are the personal account's") for command in ACCESS_FILES),
     *((command, "they hold the page's logins") for command in LOGINS),
     *((command, "can't start the page as another account") for command in ANOTHER_PAGE),
+    pytest.param("ri env:claude_config_dir; erudition ui", "can't start the page as another account", marks=ON_WINDOWS),
     *((command, "can't read the vault as a whole") for command in AS_A_WHOLE),
     *((command, "needs a reviewer") for command in MERGES),
     *((command, "commit on a branch instead") for command in ON_THE_DEFAULT_BRANCH),
