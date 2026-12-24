@@ -21,6 +21,7 @@ import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import takewhile
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
@@ -41,7 +42,8 @@ TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
 _KEYWORDS = frozenset("{ ! if then elif else while until do time coproc function".split())
 CLOSES_A_GROUP = frozenset("} done fi esac".split())
-_OF_A_GROUP = CLOSES_A_GROUP | _KEYWORDS | {"for", "case", "select"}
+_OPENS_A_GROUP = frozenset("{ if while until for case select".split())
+_OF_A_GROUP = CLOSES_A_GROUP | _KEYWORDS | _OPENS_A_GROUP
 _STARTERS = _KEYWORDS | frozenset(
     "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
 _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
@@ -52,7 +54,8 @@ class Command:
     """One simple command: its words (redirect targets too), which of them,
     by position, an output redirect writes to, the text fed to it by heredocs
     and here-strings, and the pipelines its words run. `scripts` adds the words
-    redirects take, the parentheses around it and what it hands to a shell."""
+    redirects take, the parentheses around it, how many of them it opens and
+    closes, whether it writes to a `>(…)`, and what it hands to a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
@@ -60,11 +63,19 @@ class Command:
     inner: list[Pipeline] = field(default_factory=list)
     redirects: set[int] = field(default_factory=set)
     grouped: int = 0
+    opened: int = 0
+    closed: int = 0
+    feeds: bool = False
     scripts: list[Script] = field(default_factory=list)
 
     @property
     def args(self) -> list[str]:
         return [word for at, word in enumerate(self.words) if at not in self.redirects]
+
+    def groups(self) -> tuple[int, int]:
+        """How many groups end with it and how many begin, those of words (`{`, `do … done`) too."""
+        first = list(takewhile(_OF_A_GROUP.__contains__, self.args))
+        return self.closed + sum(map(CLOSES_A_GROUP.__contains__, first)), self.opened + sum(map(_OPENS_A_GROUP.__contains__, first))
 
 
 @dataclass
@@ -319,8 +330,10 @@ class _Reader:
                     done.append(Pipeline(joiner=here))
             elif self._peek(2) in ("<(", ">("):
                 self.at += 2
+                of_errors = current.words[-1:] == ["2"] and len(current.words) - 1 in current.redirects
+                current.feeds |= here == ">" and not of_errors
                 current.inner += self.commands(")")
-                word = (word or "") + LIVE
+                word = (word or "") + ("/dev/fd/63" if self.as_bash else LIVE)
             elif self._peek(3) == "<<<":
                 self.at += 3
                 current.texts.append(self._here_string(current))
@@ -336,6 +349,8 @@ class _Reader:
             elif here in "()":
                 self.at += 1
                 pattern = self.as_bash and cases > 0 and (current.words[-1:] or [done[-1].joiner]) in (["in"], [";;"])
+                current.opened += here == "(" and not pattern
+                current.closed += here == ")"
                 groups += (here == "(" and not pattern) - (here == ")")
                 if groups < 0:
                     raise _UnreadableError

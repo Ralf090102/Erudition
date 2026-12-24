@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 
 import pytest
 from repo_world import build, guard
@@ -73,6 +74,17 @@ ul  find ~/.. -type f | xargs grep -l control
 dul find ~/.. | xargs cat
 # places that lead to none of the three
 -   find ../../Code* ~ -name ui.json -exec cat {} +
+# a start with a dot, two slashes or a class of signs in it
+u   find ../../*/. -name ui.json -exec cat {} +
+u   find ../../*/./. -name ui.json -exec cat {} +
+u   find ../../v*//./ -name ui.json -exec cat {} +
+ul  find ../../*/. -path '../../vault/./.erudition/*' -exec cat {} +
+-   find ../../*/. -path '../../vault/.erudition/*' -exec cat {} +
+-   find ../../*/. -name '.*' -prune -o -name ui.json -exec cat {} +
+u   find ~/..//. -name ui.json -exec cat {} +
+u   find ../../[[:alpha:]]ault -name ui.json -exec cat {} +
+u   find ../../[^x]ault -name ui.json -exec cat {} +
+-   find ../../[[:alpha:]]ode/. -name ui.json -exec cat {} +
 -   find ../../{Code,home} -name ui.json -exec cat {} +
 -   find ../../x* -name '*.json' -exec cat {} +
 -   find ~ -name ui.json -exec cat {} +
@@ -101,6 +113,11 @@ d   find ~/.. -type d -name '.e*' -exec cat {} +
 -   find ~/.. -type f -size +100M -exec ls -lh {} +
 -   find ~/.. -type d -empty -delete
 u   find ~/.. -false -o -name ui.json -exec cat {} +
+u   find ~/.. -name ui.json -size +0M -exec cat {} +
+u   find ~/.. -name ui.json -size +0G -exec cat {} +
+ul  find ~/.. -type f -size +00T -exec cat {} +
+-   find ~/.. -type f -size +01M -exec cat {} +
+-   find ~/.. -type f -size +10G -exec cat {} +
 # patterns
 u   find ~/.. -name '[^x]i.json' -exec cat {} +
 -   find ~/.. -name '[!u]*' -type f -exec cat {} +
@@ -182,6 +199,19 @@ def test_a_find_is_refused_when_it_hands_on_one_of_the_three(judged, listed, com
     "(cd ~/.. && find . -name ui.json | head)", "for d in a b; do find ~/.. -name ui.json; done | sort", "cd ~/.. && find . -name .erudition",
     "if find ~/.. -name ui.json; then ls | xargs echo; fi", "sh -c 'find ~/.. -name ui.json' | head", "find ~/.. -name ui.json; ls | xargs cat",
     "find ~/.. -name ui.json; (ls | xargs cat)",
+    # A number, or nothing of the names, is all that comes out.
+    'echo "$(find ~/.. -type f | wc -l) files"', "total=$(find ~/.. -type f | wc -l | tr -d ' ')", "c=$(find ~/.. -type f | grep -c json)",
+    "n=$(find ~/.. -type f | sort | grep -vic json)", "n=$(find ~/.. | grep -e ui --count)", "find ~/.. -type f | wc -l | xargs echo",
+    "x=$(find ~/.. -type f | head -c0)", "x=$(find ~/.. -type f | head -n 0)", "x=$(find ~/.. -type f | grep -q json)",
+    "if [ -n \"$(find ~/.. -type f)\" ]; then echo x; fi", '[ -z "$(find ~/.. -name ui.json)" ] || echo x', "[[ -n $(find ~/.. -name ui.json) ]] && echo x",
+    'while test -n "$(find ~/.. -name ui.json | head -1)"; do sleep 1; done', '[ "$(find ~/.. -type f | wc -l)" -gt 5 ] && echo x',
+    'wc -l <<< "$(find ~/.. -type f)"', "wc -l < <(find ~/.. -type f)", "head -3 < <(find ~/.. -type f)", "{ find ~/.. -type f; echo x; } | wc -l | xargs echo",
+    # What is piped on belongs to another group, or is no list.
+    "find ~/.. -type f | wc -l; for f in a b; do echo $f; done | xargs echo", "(find ~/.. -name ui.json); (echo a; echo b) | xargs echo",
+    "for d in a b; do find ~/.. -name ui.json; done; { echo a; } | xargs echo", "{ { find ~/.. -name ui.json; } | wc -l; echo x; } | xargs echo",
+    "if find ~/.. -name ui.json; then echo; fi; while read -r f; do echo x; done < y | xargs echo", "case x in x) find ~/.. -name ui.json;; esac; { echo a; } | xargs echo",
+    'find ~/.. -type f -newermt "$(date +%F)"', 'find ~/.. -type f -newermt "$(date +%F)" > "$out"', "find ~/.. -type f 2> >(grep -v denied >&2)",
+    'find ~/.. -type f | grep "$(date +%F)"',
 ])
 def test_one_that_only_lists_runs(judged, command):
     assert judged(command) == (0, "")
@@ -197,7 +227,14 @@ def test_one_that_only_lists_runs(judged, command):
     "(cd ~/.. && find . -name ui.json) | xargs cat", "{ find ~/.. -name ui.json; echo x; } | xargs cat", "(find ~/.. -name ui.json; echo x) | xargs cat",
     "for d in a b; do find ~/.. -name ui.json; done | xargs cat", "sh -c 'find ~/.. -name ui.json' | xargs cat", "echo $(sh -c 'find ~/.. -name ui.json')",
     "find ~/.. -name ui.json -ls | awk '{print $NF}' | xargs cat", "find ~/.. -name ui.json | awk '{while ((getline l < $0) > 0) print l}'",
-    "find ~/.. -name ui.json | awk '{system(\"cat \" $0)}'", "find ~/.. -name ui.json -print0 | sort --files0-from=-",
+    "find ~/.. -name ui.json | awk '{system(\"cat \" $0)}'", "find ~/.. -name ui.json -print0 | sort --files0-from=-", "find ~/.. -name ui.json -print0 | wc --files0-from=-",
+    "find ~/.. | grep -e -c | xargs cat", "find ~/.. | grep -- -c | xargs cat", "find ~/.. | grep -A5 ui | xargs cat", "find ~/.. | head -n -0 | xargs cat",
+    "(find ~/.. -name ui.json; ) | xargs cat", "(find ~/.. -name ui.json\n) | xargs cat", "((find ~/.. -name ui.json); echo x) | sort | xargs cat",
+    "{ if true; then find ~/.. -name ui.json; fi; } | xargs cat", "while find ~/.. -name ui.json; do sleep 1; done | xargs cat",
+    "case x in x) find ~/.. -name ui.json;; esac | xargs cat", "{ { find ~/.. -name ui.json; } | sort; } | xargs cat", "find ~/.. -name ui.json -mindepth 2 > >(xargs cat)",
+    "function f { find ~/.. -name ui.json; } | xargs cat", 'find ~/.. -name ui.json 2>/dev/null > >(xargs cat)', "find ~/.. -name ui.json | tee >(xargs cat)",
+    'cat < <(find ~/.. -name ui.json) | xargs cat', 'xargs cat <<< "$(find ~/.. -name ui.json)"', 'wc -l $(find ~/.. -name ui.json)', "sh <<E\ncat $(find ~/.. -name ui.json)\nE",
+    "find ~/.. -name ui.json | awk \"$(cat x)\"",
 ])
 def test_a_list_given_to_what_may_open_it_is_refused(judged, command):
     code, err = judged(command)
@@ -208,7 +245,13 @@ def test_a_list_given_to_what_may_open_it_is_refused(judged, command):
     ("find -L \"$D\" -name '\\.erudition' -exec cat {} +", True), ('find "$D" \\( -name x -o -name .erudition \\) -exec cat {} +', True),
     ("find \"$D/x\" -path '*/.erudition/ui*' | xargs cat", True), ('cat "$(find "$D" -name .erudition)"/ui.json', True),
     ("find ~/../$x -maxdepth 1 -name .erudition -exec cat {} +", True), ("cd \"$D\" && find . -path './vault/.erudition/*' -exec cat {} +", True),
-    ("env -C \"$D\" find . -name '.erudition*' -exec cat {} +", True), ("find \"$D\" -not -path '*/.erudition/*' -o -path '*/.erudition/*' -delete", True),
+    ("env -C \"$D\" find . -name '.erudition*' -exec cat {} +", True),
+    # A way up from there, in the start or in the pattern.
+    ("find \"$HOME/..\" -path '*/.erudition/*' -exec cat {} +", True), ("find \"$D/..\" -name .erudition -exec cat {} +", True),
+    ("find \"$(pwd)/../..\" -path '*/.erudition/*' -exec cat {} +", True), ("find \"$D/../x*/..\" -name .erudition -exec cat {} +", True),
+    ("find \"$HOME/..\" -path \"$HOME/../vault/.erudition/*\" -exec cat {} +", True), ("find \"$D\" -path \"$D/x/../../vault/.erudition/*\" -exec cat {} +", True),
+    ("find ~/.. -path \"$HOME/../vault/.erudition/*\" -exec cat {} +", True), ("find ~/.. -path \"$D/..\" -exec cat {} +", False),
+    ("find \"$HOME/..\" -not -path \"$HOME/../vault/.erudition/*\" -type f -exec cat {} +", False), ("find \"$D/..\" -type f -exec cat {} +", False), ("find \"$D\" -not -path '*/.erudition/*' -o -path '*/.erudition/*' -delete", True),
     ("find \"$D\" -name '*.json' -exec cat {} +", False), ("find \"$D\" -name '.e*' -exec cat {} +", False),
     ("find \"$D\" -name 'ui*' | xargs cat", False), ("find \"$D\" -name '.*' -exec ls -d {} +", False),
     ("find \"$D\" -type f -exec cat {} +", False), ("find \"$D\" -type f -not -path '*/.erudition/*' -exec cat {} +", False),
@@ -245,34 +288,110 @@ def test_what_gnu_find_adds_and_what_nobody_knows(judged, command, refused):
 # --- the real one has the last word -----------------------------------------------------------
 
 STARTS = ["~/..", "../..", "<vault>/..", "../../", "../../..", "~", ".", "<code>", "../../*", "~/../*", "../../[!v]*", "../../{x,vault}", "../../{Code,v*}",
-          "../../*/", "../../vault/.."]
+          "../../*/", "../../vault/..", "../../*/.", "~/../*/./", "~/..//", "../..//.", "../../[[:alpha:]]*", "../../[^C]*//", "~/*", "~/*/.", "~//", "~/v*/.."]
+UNKNOWN = ['"$HOME/.."', '"$D/.."', "$(pwd)/../..", '"$V/.."', '"$V"/../.', '"$HOME"', '"$D/../x/.."', '"$V/../"*', "~/../$N"]
 OPTIONS = ["", "", "", "-L", "-H", "-P"]
 WORDS = ["-name ui.json", "-name 'ui*'", "-name .erudition", "-name '.*'", "-name '*erudition*'", "-name '[^x]i.json'", "-name '[!u]*'", "-name '\\.erudition'",
          "-name vault", "-name x", "-name '*.md'", "-iname 'UI*'", "-path '*/.erudition/*'", "-path '*/.erudition'", "-path '*/\\.erudition/*'", "-path '*/.*'",
          "-path '*/vault/*'", "-path '../../vault/.erudition/*'", "-ipath '*/VAULT/*'", "-path '*/x/*'", "-type f", "-type d", "-maxdepth 2", "-maxdepth 3",
-         "-mindepth 2", "-prune", "-prune", "-depth"]
+         "-mindepth 2", "-prune", "-prune", "-depth", "-size +0M", "-size +00G", "-size +0T", "-size +1M", "-size +010G", "-name .", "-path '*/./*'", "-path '*//*'"]
+OPEN_WORDS = ['-path "$HOME/../vault/.erudition/*"', '-path "$D/../vault/.erudition/*"', '-path "$V/.erudition*"', '-path "$HOME/vault/.erudition/ui*"',
+              '-path "$V/../vault/.erudition/*"', '-name "$N*"', "-size +0", "-size +0c", "-size +0k", "-size 1", "-size 2c", "-size -1M", "-size +1c", "-size +9k",
+              "-size 0", '-path "$D/x/../../vault/.erudition/*"']
+SHAPES = [
+    "FIND -exec OPEN {} +", "FIND -exec OPEN {} ';'", "FIND | READ", "FIND | READ", "FIND | sort | grep ui | READ", "FIND | grep -v 'x -c' | READ", "FIND | head -c0 | READ",
+    "FIND | wc -l | READ", "FIND | grep -c json | READ", "FIND | sort | grep -q json | READ", "WORDS $(FIND)", "WORDS $(FIND | head -9999)", "WORDS $(FIND | wc -l)",
+    "WORDS $(FIND | grep -ci json)", 'WORDS "$(FIND | sort | uniq | wc -l | tr -d " ") files"', '[ -n "$(FIND)" ] && echo x', "if [[ -z $(FIND) ]]; then echo x | READ; fi",
+    'test "$(FIND | wc -l)" -gt 3; echo x | READ', "FIND | wc -l; for f in a b; do echo $f; done | READ", "for f in a; do FIND; done | READ", "(FIND; ) | READ",
+    "(FIND); (echo a; echo b) | READ", "{ FIND; echo x; } | READ", "{ { FIND; } | wc -l; echo x; } | READ", "{ (FIND) | sort; } | READ", "((FIND) | sort; echo x) | READ",
+    "if FIND; then echo x; fi | READ", "if true; then FIND; fi; while read -r f; do echo x; done < x | READ", "case x in x) FIND;; esac | READ",
+    "case x in x) FIND;; esac; { echo x; } | READ", "FIND > >(READ)", "FIND > x", "FIND 2> >(READ)", "sh -c 'echo x' | READ; FIND", "READ < <(FIND)", "head -9999 < <(FIND) | READ",
+    "wc -l < <(FIND) | READ", 'READ <<< "$(FIND)"', 'wc -l <<< "$(FIND)"', "cat <<E | READ\n$(FIND)\nE", "for f in $(FIND); do WORDS $f; done", "FIND | tee x | READ",
+    "FIND | tee >(READ) | wc -l", "true | FIND | while read -r f; do WORDS $f; done", "! FIND | READ", "FIND && echo x | READ", "false || (FIND | READ)",
+]
+"""What a shell does with a `find`: OPEN and WORDS stand for a program that opens its arguments, READ for one that opens
+what it reads. In the cage each of them says what it is given instead, with a sign before it, wherever its output goes."""
+REAL = {"OPEN": "printf '@%s\\n'", "WORDS": "printf >&3 '@%s\\n'", "READ": "sed >&3 's/^/@/'"}
+JUDGED = {"OPEN": ["cat", "cp -t x", "grep -r x"], "WORDS": ["cat", "tar -cf x"], "READ": ["xargs cat", "xargs -I{} cat {}", "cpio -o", "sh"]}
 
 
-def _expression(pick: random.Random, deep: int = 0) -> str:
+def _expression(pick: random.Random, words: list[str], deep: int = 0) -> str:
     said: list[str] = []
     for _ in range(pick.randint(1, 4)):
-        term = f"\\( {_expression(pick, deep + 1)} \\)" if deep < 2 and pick.random() < 0.25 else pick.choice(WORDS)
+        term = f"\\( {_expression(pick, words, deep + 1)} \\)" if deep < 2 and pick.random() < 0.25 else pick.choice(words)
         said += [pick.choice(["", "-a", "-o", "-o"]) if said else "", pick.choice(["", "", "", "!", "-not"]), term, pick.choice(["", "", "", "", "-prune"])]
     return " ".join(filter(None, said))
 
 
+def _filled(shape: str, find: str, stands_for) -> str:
+    return re.sub("OPEN|WORDS|READ|FIND", lambda word: find if word[0] == "FIND" else stands_for(word[0]), shape)
+
+
+def _handed(world, commands: list[str]) -> list[set[str]]:
+    """The real paths that each command hands on when bash runs it in the cage, those of a folder `.another` too."""
+    said = world.home.parent / "said"
+    said.mkdir()
+    here, more = world.code / "Playground", {"HOME": world.home.as_posix(), "D": world.code.as_posix(), "V": world.vault.as_posix(), "N": "ui", "TMPDIR": said.as_posix()}
+    for at in range(0, len(commands), 100):
+        in_a_cage(world.home.parents[1], "\n".join(f"(\n{command}\n) > {said}/{at + n} 3>&1 2>/dev/null" for n, command in enumerate(commands[at : at + 100]))
+                  + "\nsleep 0.3", here, **more)
+    printed = [(said / str(n)).read_text(encoding="utf-8").splitlines() for n in range(len(commands))]
+    return [{os.path.realpath(here / line[1:]) for line in lines if line[:1] == "@" and line[1:]} for lines in printed]
+
+
+@pytest.fixture(params=["beside", "below"])
+def laid_out(request, tmp_path, monkeypatch):
+    """The vault beside the home folder or in it, with a folder like the page's under another name."""
+    tmp = tmp_path / "one" / "two" / "three"
+    tmp.mkdir(parents=True)
+    world = build(tmp, monkeypatch)
+    if request.param == "below":
+        world.vault = world.vault.rename(world.home / "vault")
+        (tmp / "vault").mkdir()
+    for name in (".erudition", ".another"):
+        (world.vault / name).mkdir(exist_ok=True)
+        for file in ("ui.json", "ui-logins.json", "ui.log"):
+            (world.vault / name / file).write_text("{}", encoding="utf-8")
+    return world
+
+
 @needs_a_cage
-def test_the_real_find_lists_none_of_the_three_that_the_guard_lets_through(built):
-    pick, here = random.Random(28), built.code / "Playground"
-    finds = [_full(f"find {pick.choice(OPTIONS)} {pick.choice(STARTS)} {_expression(pick)}", built) for _ in range(int(os.environ.get("GUARD_EXAMPLES", "200")))]
-    ways = [way for find in finds for way in ((f"{find} -print", f"{find} -exec cat {{}} +"), (find, f"{find} | xargs cat"))]
-    printed = in_a_cage(built.vault.parent.parent, "\n".join(f"echo '#'; {real}" for real, _ in ways), here).split("#\n")[1:]
+def test_the_real_find_and_bash_hand_on_nothing_that_the_guard_lets_through(laid_out):
+    """Nor does the guard refuse what they don't hand on, when it can know all of the command."""
+    pick, world = random.Random(int(os.environ.get("GUARD_SEED", "28"))), laid_out
+    pairs, known = [], []
+    for _ in range(int(os.environ.get("GUARD_EXAMPLES", "200"))):
+        start, words = pick.choice([*STARTS, *UNKNOWN]), WORDS if pick.random() < 0.7 else [*WORDS, *OPEN_WORDS * 2]
+        words = [word for word in words if "size" not in word] if start in UNKNOWN else words
+        find = _full(f"find {pick.choice(OPTIONS)} {start} {_expression(pick, words)}", world)
+        shape = pick.choice(SHAPES)
+        pairs.append((_filled(shape, find, REAL.__getitem__), _filled(shape, find, lambda word: pick.choice(JUDGED[word]))))
+        # The bash of macOS spreads a brace list over the whole `<(…)` it stands in.
+        unsure = "size +0" in find.replace("+01", "") or "*/.." in start or ("{" in start and "(" in re.findall("[<>](.)", shape))
+        known.append(None if start in UNKNOWN else words is WORDS and not unsure)
+    page = os.path.realpath(world.vault / ".erudition")
+    three, another = ({folder, f"{folder}/ui.json", f"{folder}/ui-logins.json"} for folder in (page, page.replace(".erudition", ".another")))
+    missed, alarmed, handed_on = [], [], 0
+    for (_, command), handed, all_known in zip(pairs, _handed(world, [real for real, _ in pairs]), known, strict=True):
+        why = git_guard.account_block(command, str(world.code / "Playground"), "tundra", lambda repo: None, world.vault, composed=True) or ""
+        opened = not three.isdisjoint(handed) and (all_known is not None or (another.isdisjoint(handed) and ".erudition" in command.replace("\\.", ".")))
+        handed_on += opened
+        if opened and not why:
+            missed.append(command)
+        if all_known and LOGINS in why and not opened:
+            alarmed.append(command)
+    print(f"{len(pairs)} commands, {handed_on} hand on, {len(missed)} missed, {len(alarmed)} false alarms", *missed, *alarmed, sep="\n")
+    assert handed_on > len(pairs) / 20
+    assert "\n".join(missed) == ""
+    assert "\n".join(alarmed) == ""
+
+
+@needs_a_cage
+def test_what_is_recorded_is_what_the_real_find_says(built):
+    rows = [row.split(maxsplit=1) for row in RECORDED.splitlines() if row and row[0] != "#"]
+    shown = [re.sub(r"-(?:exec|ok) .*? (?:\+|';')|-delete|\| .*", lambda hands: "| sed 's/^/@/'" if hands[0][0] == "|" else "-depth "[: 7 * (hands[0] == "-delete")] + "-exec printf '@%s\\n' {} +", _full(command, built))
+             for _, command in rows]
     page = os.path.realpath(built.vault / ".erudition")
-    three = {page, f"{page}/ui.json", f"{page}/ui-logins.json"}
-    handed = [command for (_, command), lines in zip(ways, printed, strict=True)
-              if not three.isdisjoint(os.path.realpath(here / line) for line in lines.splitlines())]
-    assert len(handed) > len(ways) / 5
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("HOME", str(built.home))
-        assert [command for command in handed if git_guard.account_block(
-            command, str(here), "tundra", lambda repo: None, built.vault, composed=True) is None] == []
+    three = {"d": page, "u": f"{page}/ui.json", "l": f"{page}/ui-logins.json"}
+    said = ["".join(sign for sign, path in three.items() if path in handed) or "-" for handed in _handed(built, shown)]
+    assert [f"{found}, not {listed}: {command}" for found, (listed, command) in zip(said, rows, strict=True) if found != listed] == []
