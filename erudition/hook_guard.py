@@ -182,6 +182,7 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
     def can_write(repo: Path) -> str | None:
         from erudition import denyrules
 
+        wait_for_its_share(repo)
         root = _projects_root(vault, table, host)
         if root is None:
             return (

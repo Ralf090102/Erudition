@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -606,6 +607,39 @@ def test_no_program_a_rule_waits_for_outlives_the_judgement(world, capsys, monke
         os.kill(pid, signal.SIGTERM)
     _stop_what_is_left()
     assert (code, err) == (2, f"BLOCKED: {TOO_SLOW}.\n") and left == []
+
+
+@pytest.fixture
+def dead_share(monkeypatch):
+    """`//dead/share`, and what the disk is asked about it. The guard takes any system for Windows, and nothing real is
+    asked: whether the share is there gets no answer in time, and the rest would be a wait each."""
+    asked, over = [], threading.Event()
+
+    def stand_in(owner, name: str, answer) -> None:
+        real = getattr(owner, name)
+
+        def ask(path, *more, **options):
+            if not (spelled := str(path).replace("\\", "/")).startswith("//dead/share"):
+                return real(path, *more, **options)
+            asked.append((name, spelled.rstrip("/")))
+            return answer(path)
+
+        monkeypatch.setattr(owner, name, ask)
+
+    monkeypatch.setattr(git_guard, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(hook_guard, "ANSWERS", 0.1)
+    stand_in(os.path, "lexists", lambda path: over.wait(20))
+    stand_in(os.path, "realpath", str)
+    for owner, name in ((os.path, "isdir"), (os.path, "isfile"), (os.path, "exists"), (Path, "is_dir"), (Path, "is_file")):
+        stand_in(owner, name, lambda path: False)
+    yield asked
+    over.set()
+
+
+@pytest.mark.parametrize("command", ["git -C //dead/share/r push", "cd //dead/share/r && git commit -m x"])
+def test_a_work_accounts_repo_on_a_dead_share_is_refused_after_one_question(world, capsys, dead_share, command):
+    assert _judged(world, capsys, command) == (2, f"BLOCKED: {TOO_SLOW}.\n")
+    assert dead_share == [("lexists", "//dead/share")]
 
 
 def _still_there(started: Path) -> list[int]:
