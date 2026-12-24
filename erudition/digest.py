@@ -418,11 +418,10 @@ def _print_stats(days: int, args: list[str]) -> int:
     """`erudition digest --stats`: needs only the vault, not automation or
     the note interface. The records name personal projects, so only the
     personal account reads them."""
-    from erudition import verdicts
-    from erudition.cli import account_refusal
+    from erudition import cli, verdicts
     from erudition.config import EruditionConfigError
 
-    refusal = account_refusal("erudition digest --stats", args)
+    refusal = cli.account_refusal("erudition digest --stats", args)
     if refusal:
         print(refusal)
         return 1
@@ -430,6 +429,9 @@ def _print_stats(days: int, args: list[str]) -> int:
         vault = from_working_folder().vault_path
     except EruditionConfigError as exc:
         print(f"⚠️ digest: {exc}")
+        return 1
+    if why := cli.why_not_opened(vault):
+        print(f"Refused: {why}.")
         return 1
     print(verdicts.stats(vault, days))
     return 0

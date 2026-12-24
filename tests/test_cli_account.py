@@ -8,18 +8,22 @@ for by `ran`, except `digest`, which asks for `--stats` alone."""
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
+import io
 import itertools
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from erudition import access, cli, verdicts
+from erudition import access, bootstrap, cli, digest, doctor, lint, pending, upgrade, verdicts
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
+from test_lint_scope import _link
 
 MANIFEST = """\
 [access]
@@ -80,7 +84,7 @@ def built(tmp_path_factory) -> Machine:
 
 
 @pytest.fixture
-def machine(built, tmp_path, monkeypatch) -> Machine:
+def shell(built, tmp_path, monkeypatch) -> Machine:
     """The shell in an empty folder and an empty home, with no vault configured."""
     for name in [*os.environ]:
         if name.startswith(("ERUDITION_", "CLAUDE_")) or name == "ERU_AUTOMATION":
@@ -92,10 +96,16 @@ def machine(built, tmp_path, monkeypatch) -> Machine:
     monkeypatch.chdir(tmp_path / "here")
     assert "pytest-of" in str(Path.home())
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(built.shell))
+    return built
+
+
+@pytest.fixture
+def machine(shell, monkeypatch) -> Machine:
+    """The shell with the commands stood in for."""
     for command in ("bootstrap", "doctor", "pending", "upgrade"):
         monkeypatch.setitem(cli.RUNNERS, command, (__name__, "ran"))
     monkeypatch.setattr(verdicts, "stats", lambda vault, days: "the stats")
-    return built
+    return shell
 
 
 def names_its_vault(patch: pytest.MonkeyPatch, how: str, vault: Path) -> None:
@@ -266,3 +276,223 @@ def test_an_option_without_its_value_is_the_commands_to_refuse(machine, monkeypa
     names_its_vault(monkeypatch, "ERUDITION_VAULT_PATH", machine.vault("mine"))
     assert outcome(capsys, "doctor", "--vault") == "runs"
     assert outcome(capsys, "doctor", "--vault=") == "runs"
+
+
+# --- the folder that is opened --------------------------------------------------------------
+
+_opened: list[str] | None = None
+
+
+def _note_what_is_opened(event: str, args: tuple[object, ...]) -> None:
+    if _opened is not None and event in ("open", "os.listdir", "os.scandir") and isinstance(args[0], (str, os.PathLike)):
+        _opened.append(os.path.realpath(args[0]))
+
+
+@pytest.fixture(scope="module")
+def audited() -> None:
+    sys.addaudithook(_note_what_is_opened)
+
+
+def opened_by(run: Callable[[], object], *vaults: Path) -> set[str]:
+    """What `run` opens in the vaults, vault-relative, whoever's code does it."""
+    global _opened
+    _opened = []
+    try:
+        run()
+    finally:
+        paths, _opened = _opened, None
+    return {Path(path).relative_to(vault).as_posix() for path in paths for vault in vaults if Path(path).is_relative_to(vault)}
+
+
+def by_option(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    return ["--vault", str(place)]
+
+
+def by_the_folder_it_runs_in(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    patch.chdir(place)
+    return []
+
+
+def by_the_homes_config(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    names_its_vault(patch, "the home's config", place)
+    return []
+
+
+def by_another_home(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    config = Path.home().parent / "other/.config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"vault_path = '{place}'\n", encoding="utf-8")
+    return ["--home", str(Path.home().parent / "other")]
+
+
+def by_the_environment(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    patch.setenv("ERUDITION_VAULT_PATH", str(place))
+    return []
+
+
+def by_a_config_in_the_working_folder(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    (Path.cwd() / "erudition.toml").write_text(f"vault_path = '{place}'\n", encoding="utf-8")
+    return []
+
+
+def by_the_answer(patch: pytest.MonkeyPatch, place: Path) -> list[str]:
+    patch.setattr(sys, "stdin", io.StringIO(f"{place}\n"))
+    return []
+
+
+def pinned(argv: list[str]) -> int:
+    """`upgrade` up to where it has read the vault's pin: no uv is found."""
+    return upgrade.run(["--to", "1.2.3", *argv], upgrade.Host(which=lambda name: None))
+
+
+def linted(argv: list[str]) -> int:
+    """The personal account's lint, past the question that `run` asks first."""
+    try:
+        return lint._run_whole(argparse.Namespace(paths=[], scope=None, vault=argv[1] if argv else None))
+    except access.AccessRefused as exc:
+        print(f"Refused: {exc}.")
+        return 1
+
+
+COMMANDS: dict[str, Callable[[list[str]], int]] = {
+    "doctor": doctor.run, "bootstrap": lambda argv: bootstrap.run(["--dry-run", *argv]), "upgrade": pinned,
+    "lint": linted, "pending": pending.run,
+    "digest --stats": lambda argv: digest.run(["--stats", *argv]),
+}
+WAYS = [(command, way) for command, ways in {
+    "doctor": (by_option, by_the_folder_it_runs_in, by_the_homes_config, by_another_home),
+    "bootstrap": (by_option, by_the_folder_it_runs_in, by_the_environment, by_the_homes_config, by_another_home, by_the_answer),
+    "upgrade": (by_option, by_the_folder_it_runs_in, by_the_homes_config),
+    "lint": (by_option, by_the_environment, by_the_homes_config, by_a_config_in_the_working_folder),
+    "pending": (by_the_environment, by_the_homes_config, by_a_config_in_the_working_folder),
+    "digest --stats": (by_the_environment, by_the_homes_config, by_a_config_in_the_working_folder),
+}.items() for way in ways]
+"""Every way in which a command that only the personal account runs comes to
+a vault."""
+
+
+def where_this_machines_vault_is_named(command: str) -> str:
+    """Where it doesn't outrank what the command itself looks at."""
+    return "ERUDITION_CONFIG" if command in ("doctor", "bootstrap", "upgrade") else "the home's config"
+
+
+@pytest.mark.parametrize("command, way", WAYS, ids=lambda part: part if isinstance(part, str) else part.__name__)
+def test_a_command_opens_only_a_vault_that_calls_the_account_personal(shell, monkeypatch, capsys, audited, command, way):
+    """Started past the question that comes first, as when that one was
+    answered for another folder: a prompt was answered since, or Windows
+    opens another home for the text it was given."""
+    for name, said in (("mine", None), ("works", "acme"), ("strange", "foreign"), ("bare", "foreign")):
+        with monkeypatch.context() as patch:
+            names_its_vault(patch, where_this_machines_vault_is_named(command), shell.vault("mine"))
+            argv = way(patch, shell.vault(name))
+            opened = opened_by(partial(COMMANDS[command], argv), shell.vault(name))
+        out = capsys.readouterr().out
+        if said is None:
+            assert opened - {access.LOCK_PATH}, out
+        else:
+            assert opened <= {access.LOCK_PATH} and f"(this is {said})" in out, (opened, out)
+
+
+def at_each_look(run: Callable[[], object], act: Callable[[int], None]) -> int:
+    """Runs `run`, with `act(n)` right before its nth call of the system: each
+    of its looks at the disk is one. Returns how many there were."""
+    looks = 0
+
+    def before(frame: object, event: str, called: object) -> None:
+        nonlocal looks
+        if event == "c_call" and getattr(called, "__module__", None) in ("posix", "nt", "_io", "io") \
+                and called.__name__ not in ("fspath", "text_encoding", "_path_normpath", "_path_splitroot_ex"):
+            act(looks)
+            looks += 1
+
+    sys.setprofile(before)
+    try:
+        run()
+    except SystemExit:
+        pass
+    finally:
+        sys.setprofile(None)
+    return looks
+
+
+class Place:
+    """A path in a config or an option, and what is there: a link to a vault,
+    a vault itself (a copy of `works`), or nothing."""
+
+    def __init__(self, path: Path, machine: Machine) -> None:
+        self.path, self.machine, self.away = path, machine, path.with_name("away")
+        for rel in ("System/machines.toml", access.LOCK_PATH):
+            (self.away / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.away / rel).write_bytes((machine.vault("works") / rel).read_bytes())
+
+    def holds(self, what: str | None) -> None:
+        if self.path.is_symlink() or lint.is_junction(self.path):
+            self.path.unlink()
+        elif self.path.exists():
+            self.path.rename(self.away)
+        if what == "a folder":
+            self.away.rename(self.path)
+        elif what:
+            _link(self.path, self.machine.vault(what))
+
+
+def opened_while_exchanged(
+    argv: list[str], place: Place, first: str | None, becomes: dict[int, str | None], *vaults: Path,
+) -> tuple[int, set[str]]:
+    """How often the command looked at the disk, and what it opened in the
+    vaults besides their locks, when the place becomes this at those looks."""
+    looks: list[int] = []
+    place.holds(first)
+
+    def act(look: int) -> None:
+        if look in becomes:
+            place.holds(becomes[look])
+
+    opened = opened_by(lambda: looks.append(at_each_look(lambda: cli.main(argv), act)), *vaults)
+    return looks[0], opened - {access.LOCK_PATH}
+
+
+EXCHANGES = {
+    "a link that leads elsewhere": ("mine", ["works"]), "a link made again": ("works", [None, "works"]),
+    "a link that comes back elsewhere": ("mine", [None, "works"]), "a link made late": (None, ["works"]),
+    "a folder made again": ("a folder", [None, "a folder"]), "a folder made late": (None, ["a folder"]),
+    "a link that becomes a folder": ("mine", ["a folder"]),
+}
+"""What is at the place first, and what it becomes in turn."""
+
+
+@pytest.mark.parametrize("first, then", EXCHANGES.values(), ids=EXCHANGES)
+@pytest.mark.parametrize("command, way", [
+    ("doctor", by_another_home), ("bootstrap", by_the_answer), ("upgrade", by_the_homes_config), ("lint", by_option),
+    ("lint --scope acme", by_option), ("pending", by_the_environment), ("digest --stats", by_a_config_in_the_working_folder)],
+    ids=lambda part: part if isinstance(part, str) else part.__name__)
+def test_no_vault_is_opened_that_was_not_asked_whenever_it_is_exchanged(shell, monkeypatch, capsys, audited, tmp_path, command, way, first, then):
+    """`works` calls the account acme, and nothing of it but its lock may be
+    opened. The place that the command is given is exchanged at each look it
+    takes at the disk, in turn, and where it comes back, a few looks later.
+    What this doesn't hold off: a vault that calls the account personal and
+    is itself, not a link to it, replaced by another one after it was asked."""
+    monkeypatch.setitem(cli.RUNNERS, "upgrade", (__name__, "pinned"))
+    names_its_vault(monkeypatch, where_this_machines_vault_is_named(command), shell.vault("mine"))
+    place = Place(tmp_path / "place", shell)
+
+    look, looks = 0, 20
+    while look < looks:
+        argv = [*command.split(), *way(monkeypatch, place.path), *(["--dry-run"] if command == "bootstrap" else [])]
+        becomes = dict(zip((look, look + 6), then, strict=False))
+        looks, opened = opened_while_exchanged(argv, place, first, becomes, shell.vault("works"), place.path)
+        assert opened == set(), look
+        look += 1
+    assert look >= 20, "it looked at the disk less often than any of the commands does"
+
+
+def test_an_accounts_lint_opens_the_vault_whose_lock_it_was_judged_by(shell, monkeypatch, capsys, audited, tmp_path):
+    """acme's shell, and a vault in the environment that knows no acme."""
+    place = Place(tmp_path / "place", shell)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(place.path))
+    look, looks = 0, 20
+    while look < looks:
+        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: "strange"}, shell.vault("strange"))
+        assert opened == set(), look
+        look += 1
+    assert "Lint is off" in capsys.readouterr().out, "none of them got as far as the vault"

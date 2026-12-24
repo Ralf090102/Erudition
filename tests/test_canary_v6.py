@@ -863,6 +863,7 @@ def test_an_accounts_lint_of_the_whole_vault_is_caught(world, monkeypatch, accou
         monkeypatch.setattr(lint.Reach, "of", lambda vault, view=None: of(vault))
     else:
         monkeypatch.setattr(lint, "_run_as", lint._run_whole)
+        monkeypatch.setattr(cli, "why_not_opened", lambda vault: None)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
     _cli(world, "cli lint", lambda: cli.main(["lint"]))
     assert "PERSONAL-linted-7f3a" in _forbidden(account, world.outputs[-1][1])

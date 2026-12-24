@@ -755,11 +755,13 @@ def _run_doctors(shim: Path, vault: Path | None, as_json: bool) -> list[set[str]
 
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
     import erudition
-    from erudition import doctor
+    from erudition import cli, doctor
     from erudition.dailynote import WORKDIR, read_json
 
     installed = erudition.__version__
     vault = doctor._find_vault(args.vault, Path.home())
+    if vault is not None and (why := cli.why_not_opened(vault)):
+        raise Refusal(why)
     pin = _pin(vault, strict=args.to is None)
     target = _target(args.to, pin)
     uv = host.which("uv")

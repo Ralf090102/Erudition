@@ -83,6 +83,26 @@ def _account_in(vault: Path | None) -> Account:
     return access.current_account(vault or Path("."), lock=lock)
 
 
+def why_not_opened(vault: Path) -> str | None:
+    """Why a command of the personal account may not open `vault`, the folder
+    it has settled on, else None. Each asks right before it reads there: what
+    was asked at its start is what the options and configs named then, and
+    since then a prompt was answered, or a link leads elsewhere. A folder
+    that isn't there can't be asked, nor can a path that has become a link."""
+    from erudition import access
+
+    if access.env_config_dir() is None:
+        return None
+    account = account_here([vault])
+    try:
+        is_there = vault.is_dir() and vault.resolve(strict=True) == vault
+    except (OSError, RuntimeError, ValueError):
+        is_there = False
+    if not is_there:
+        return f"{vault} is not a folder"
+    return None if account.kind == "personal" else f"only the personal account can open this vault (this is {account.id})"
+
+
 def named_vault(given: str | None) -> list[Path]:
     """The folder `--vault` names, as a list, empty without one. With a `~`
     it is two where both are there: `lint` takes that for the home folder,

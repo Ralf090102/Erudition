@@ -993,6 +993,13 @@ def _folder(given: str) -> Path:
     return vault
 
 
+def _ask(vault: Path) -> None:
+    from erudition import access, cli
+
+    if why := cli.why_not_opened(vault):
+        raise access.AccessRefused(why)
+
+
 def _run_whole(args: Namespace) -> int:
     """The personal account's run."""
     from erudition.config import from_working_folder
@@ -1004,6 +1011,7 @@ def _run_whole(args: Namespace) -> int:
         else:
             config = from_working_folder()
             vault, manifest_path = config.vault_path, config.manifest_path
+        _ask(vault)
         declared = Vault(vault, manifest_path or DEFAULT_MANIFEST_PATH)
         interface = declared.interface
     except (ManifestError, InterfaceError) as exc:
@@ -1058,6 +1066,7 @@ def _run_as(args: Namespace) -> int:
     vault: Path | None
     if is_personal:
         vault = _folder(args.vault) if given else from_machine().vault_path
+        _ask(vault)
         lock = access.load_lock(vault)
     else:
         own, lock, vault = _on_this_machine(given)
@@ -1069,7 +1078,7 @@ def _run_as(args: Namespace) -> int:
     if given and not is_personal and not access.same_folder(given, vault):
         raise access.AccessRefused(f"{name} can lint this machine's vault only")
     try:
-        declared = Vault(vault) if given and is_personal else Vault.of(from_machine(vault))
+        declared = Vault(vault, DEFAULT_MANIFEST_PATH if given and is_personal else from_machine(vault).manifest_path)
         return _lint_as(access.AccountView(name, lock, declared.path), declared, args.paths)
     except Exception as exc:  # noqa: BLE001
         from erudition.hook_account import scoped_error
