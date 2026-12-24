@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import ui_world
 from test_sessions import CLAUDE, SESSION, Log, attached, call, png, read, result, said
 
 from erudition import sessions
@@ -62,7 +63,7 @@ class Session(Log):
 
 def counts(record: sessions.Record, vault: Path) -> list[int | None]:
     """What each compaction's event says; None when it says nothing."""
-    told = sessions.with_unnamed(story(record, vault, outside=posixpath.dirname), record, vault, outside=posixpath.dirname)
+    told = sessions.with_unnamed(story(record, vault, outside=posixpath.dirname), record, sessions.Files(vault, record.cwd))
     return [event.get("unnamed") for event in told if event["kind"] == "compacted"]
 
 
@@ -71,7 +72,7 @@ def lists(record: sessions.Record, vault: Path) -> list[list[tuple]]:
     how often it came and whether it came again."""
     times = [event["at"] for event in record.events if event["kind"] == "compacted"]
     return [[(one["path"], one.get("folder"), one["tokens"], one["times"], one["again"])
-             for one in sessions.unnamed(record, vault, at, outside=posixpath.dirname)] for at in times]
+             for one in sessions.unnamed(record, at, sessions.Files(vault, record.cwd), posixpath.dirname)] for at in times]
 
 
 def two_compactions(vault: Path) -> Session:
@@ -93,6 +94,8 @@ def two_compactions(vault: Path) -> Session:
     log.sums_up("The state is good. See memory/STYLE.md, [[Bread|the loaf]], `soup`, the order-form note and v21.\n"
                 "Pancake.md, cake.md.bak and cake-tin.md are other files. In specs/v2/plan.md the plan stands.")
     log.reads(f"{CODE}/menu.py", 40)
+    log.returns("Grep", {"pattern": "x", "path": f"{CODE}/specs/v1/plan.md"}, "3:x")
+    log.runs(f"grep -n x {CODE}/specs/v1/plan.md", "3:x")
     log.reads("Ideas/Plan.md", 6_000)
     log.reads("Ideas/Cake.md", 1_000)
     log.compacts()
@@ -192,14 +195,14 @@ def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
     """The limit is far above the few hundredths of a second it takes, and far
     below what trying every spelling would."""
     log = Session()
-    for n in range(sessions.HELD_KEPT):
+    for n in range(200):
         log.reads(f"{CODE}/{n}/plan{n}.md", 40)
     log.compacts()
     log.sums_up(hostile + " and plan7.md")
     began = time.process_time()
     record = read(log.data(), tmp_path)
     assert time.process_time() - began < 3
-    assert counts(record, tmp_path / "my-notes") == [sessions.HELD_KEPT - 1]
+    assert counts(record, tmp_path / "my-notes") == [199]
 
 
 @pytest.mark.parametrize("said, unnamed", [
@@ -225,6 +228,27 @@ def test_one_file_in_two_checkouts_is_named_by_its_name(tmp_path, said, unnamed)
     log.compacts()
     log.sums_up(said if "index" in said else f"{said}, shop/index.py, oven/index.py")
     assert [path for path, *_ in lists(read(log.data(), tmp_path), tmp_path / "my-notes")[0]] == unnamed
+
+
+HOMES, READMES = ("Home.md", "Projects/Home.md"), (f"{CODE}/README.md", f"{CODE}/docs/README.md")
+
+
+@pytest.mark.parametrize("read_before, said, unnamed", [
+    (HOMES, "Home.md and Projects/Home.md", []), (HOMES, "[[Home]] and [[Projects/Home]]", []), (HOMES, "./Home.md", ["Projects/Home.md"]),
+    (HOMES, "Home.md", ["Projects/Home.md"]), (HOMES, "Projects/Home.md", ["Home.md"]), (HOMES, "../Home.md", list(HOMES)), (HOMES, "Old/Home.md", list(HOMES)),
+    (READMES, "README.md and docs/README.md", []), (READMES, "the README", [READMES[1]]), (READMES, "docs/README.md", [READMES[0]]),
+    (READMES, "| docs | README.md |", [READMES[1]]),
+    ((f"{CODE}/v1/plan.md", f"{CODE}/v2/plan.md"), "plan.md", [f"{CODE}/v1/plan.md", f"{CODE}/v2/plan.md"]),
+], ids=str)
+def test_a_file_at_the_top_is_named_by_its_name_alone(tmp_path, read_before, said, unnamed):
+    """At the vault's top, or right in the folder the session started in, no
+    folder can stand before it: the name without one means that file."""
+    vault, log = tmp_path / "my-notes", Session()
+    for path in read_before:
+        log.reads(path, 40)
+    log.compacts()
+    log.sums_up(said)
+    assert sorted(path for path, *_ in lists(read(log.data(), tmp_path), vault)[0]) == sorted(unnamed)
 
 
 def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
@@ -287,20 +311,77 @@ def test_a_note_is_one_file_by_whatever_path_it_came(tmp_path):
             ("Beds.md", None, 20, 2, False), ("Oven.md", None, 10, 1, False)]
 
 
-def test_the_largest_200_of_a_compaction_are_kept(tmp_path):
-    """And among them those that stayed, however small, so that the same note
-    by another path isn't taken for gone."""
+@pytest.mark.parametrize("said, kept, unnamed", [
+    ("Beds.md", "", []), ("garden.md", "", []), ("Nothing is named.", "way", []), ("Nothing is named.", "note", []), ("Nothing is named.", "", ["garden.md"])])
+@pytest.mark.parametrize("where", ["my-notes", "code"])
+def test_a_note_and_a_link_to_it_are_one_file(tmp_path, where, said, kept, unnamed):
+    """What names or keeps the one names or keeps the other."""
+    vault, folder, log = tmp_path / "my-notes", tmp_path / where, Session()
+    ui_world.write(folder, "Notes/Beds.md", "# Beds\n")
+    ui_world.link(folder / "garden.md", folder / "Notes/Beds.md")
+    spelled = {rel: rel if where == "my-notes" else str(folder / rel) for rel in ("garden.md", "Notes/Beds.md")}
+    log.reads(spelled["garden.md"], 40, uuid="way")
+    log.reads(spelled["Notes/Beds.md"], 400, uuid="note")
+    log.compacts(*filter(None, [kept]))
+    log.sums_up(said)
+    log.reads(spelled["Notes/Beds.md"], 40)
+    assert [(path, tokens, times, again) for path, _, tokens, times, again in lists(read(log.data(), tmp_path), vault)[0]] == [
+        (spelled[rel], 110, 2, True) for rel in unnamed]
+
+
+def test_what_the_program_loads_isnt_gone_by_whatever_path_it_was_read(tmp_path):
+    """And shares its name with no other file."""
+    vault, log = tmp_path / "my-notes", Session()
+    log.reads("CLAUDE.md", 400)
+    log.reads("Notes/CLAUDE.md", 400)
+    attached(log, type="instructions", files=[{"path": str(vault / "CLAUDE.md"), "type": "Project", "content": "Be brief."}])
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    log.reads("Notes/CLAUDE.md", 400)
+    log.compacts()
+    log.sums_up("See CLAUDE.md.")
+    assert [[path for path, *_ in one] for one in lists(read(log.data(), tmp_path), vault)] == [["Notes/CLAUDE.md"], []]
+
+
+def test_a_way_with_dots_in_it_leads_to_the_same_file(tmp_path):
+    vault, log = tmp_path / "my-notes", Session()
+    for path in (f"{CODE}/a.md", "Beds.md"):
+        log.reads(path, 40)
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    for path in (f"{CODE}/docs/../a.md", "docs/../Beds.md"):
+        log.reads(path, 40)
+    assert [(path, again) for path, *_, again in lists(read(log.data(), tmp_path), vault)[0]] == [(f"{CODE}/a.md", True), ("Beds.md", True)]
+
+
+def test_the_largest_200_not_named_are_told(tmp_path):
+    """Of what is gone and not named, so that nothing larger that stayed or is
+    named takes a place."""
     log, vault = Session(), tmp_path / "my-notes"
-    log.reads(str(vault / "Kept.md"), 1, uuid="kept")
-    log.reads("Kept.md", 9_000)
+    log.reads("Kept.md", 9_000, uuid="kept")
+    log.reads("Named.md", 9_000)
     for n in range(300):
         log.reads(f"Notes/Note {n}.md", 4 * (n + 1))
     log.compacts("kept")
+    log.sums_up("Only Named.md.")
+    record = read(log.data(), tmp_path)
+    assert [path for path, *_ in lists(record, vault)[0]] == [f"Notes/Note {n}.md" for n in range(299, 99, -1)]
+    assert counts(record, vault) == [200]
+
+
+@pytest.mark.parametrize("hidden", [0, 190, 200, 2_000])
+def test_a_file_the_viewer_may_not_know_of_takes_no_place(tmp_path, hidden):
+    log, vault = Session(), tmp_path / "my-notes"
+    for n in range(20):
+        log.reads(f"{CODE}/own{n}.py", 40)
+    for n in range(hidden):
+        log.reads(f"{CODE}-secret/{n}.py", 400)
+    log.compacts()
     log.sums_up("Nothing is named.")
     record = read(log.data(), tmp_path)
-    assert [path for path, *_ in lists(record, vault)[0]] == [f"Notes/Note {n}.md" for n in range(299, 101, -1)]
-    assert counts(record, vault) == [198]
-    assert [len(event["held"]) for event in record.events if event["kind"] == "compacted"] == [200]
+    [at] = [event["at"] for event in record.events if event["kind"] == "compacted"]
+    told = sessions.unnamed(record, at, sessions.Files(vault, record.cwd, knows=lambda path: "secret" not in path), posixpath.dirname)
+    assert sorted(one["path"] for one in told) == sorted(f"{CODE}/own{n}.py" for n in range(20))
 
 
 def test_only_a_boundary_is_a_compaction(tmp_path):
@@ -313,7 +394,7 @@ def test_only_a_boundary_is_a_compaction(tmp_path):
     attached(log, type="hook_success", hookName="SessionStart:clear", stdout="")
     log.sums_up("Nothing is named.")
     record = read(log.data(), tmp_path)
-    assert counts(record, vault) == [] and sessions.unnamed(record, vault, record.updated) == []
+    assert counts(record, vault) == [] and sessions.unnamed(record, record.updated, sessions.Files(vault), posixpath.dirname) == []
 
 
 def test_a_compaction_that_never_gets_its_summary_says_nothing_of_the_next_one(tmp_path):

@@ -15,7 +15,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, changes, refusals, sessions, threadpage
+from erudition import access, changes, filesight, projectnote, refusals, sessions, threadpage
 from erudition.access import AccountView
 from page_world import BAKERY, GARDEN
 
@@ -277,7 +277,27 @@ def test_an_account_is_told_what_a_summary_does_not_name_of_what_it_may_know_of(
     session()
     assert seen == asked(acme) == (3, sorted([(mine[1], "Shop-Site"), (mine[2], "~/.claude-acme"), ("01-Projects/Bakery/Oven.md", None)]))
     assert whole[0] == len(whole[1]) == len(mine) + len(others)
-    assert {path for path, _ in whole[1]} == {*mine[:3], "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", *(path for path in others if "Beds.md" not in path)}
+    assert {path for path, _ in whole[1]} == {*mine[:3], "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md",
+                                              *(path.replace("Shop-Site/../", "") for path in others if "Beds.md" not in path)}
+
+
+def test_a_link_beside_an_accounts_own_files_is_judged_by_where_it_leads(vault, acme, tmp_path):
+    """One file answers for its folder only where both lead to the same one.
+    A hidden link to its own file doesn't tell that it was read again."""
+    code = tmp_path / "code"
+    for name in ("Shop-Site/menu.py", "Garden/spade.py"):
+        ui_world.write(code, name, "x")
+    ui_world.link(code / "Shop-Site/far.py", code / "Garden/spade.py")
+    ui_world.link(code / "Garden/near.py", code / "Shop-Site/menu.py")
+    log = page_world.Transcript(BAKERY, code / "Shop-Site")
+    for n, name in enumerate(("menu.py", "far.py")):
+        ran(log, n, str(code / "Shop-Site" / name), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    ran(log, 9, str(code / "Garden/near.py"), name="Read", key="file_path")
+    log.save(tmp_path / "home/.claude-acme")
+    told, whole = (threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"] for view in (acme, None))
+    assert [(one["path"], one["again"]) for one in told] == [(str(code / "Shop-Site/menu.py"), False)]
+    assert sorted((one["path"], one["again"]) for one in whole) == [(str(code / "Shop-Site/far.py"), False), (str(code / "Shop-Site/menu.py"), True)]
 
 
 def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
@@ -381,6 +401,50 @@ def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, ac
     assert told() == ["README.md"]
     ui_world.write(tmp_path, "home/.gitconfig", '[url "https://github.com/me/"]\n\tinsteadOf = https://github.com/acme/\n')
     assert told() == []
+
+
+@pytest.mark.parametrize("steps", [False, True])
+def test_a_kept_count_follows_what_the_account_may_know_of(vault, acme, tmp_path, monkeypatch, steps):
+    """Also when the session goes on meanwhile, and its page is built again
+    from what was found out before: without a change no file is judged twice."""
+    repo = tmp_path / "code/Shop-Site"
+    (repo / "specs").mkdir(exist_ok=True)
+    ui_world.link(repo / "docs", repo / "specs")
+    log = page_world.Transcript(BAKERY, tmp_path)
+    for n, name in enumerate(("docs/beds.py", "docs/roses.py", "menu.py")):
+        ran(log, n, str(repo / name), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    long_ago = ui_world.NOW.timestamp()
+    for path in (log.save(tmp_path / "home/.claude-acme"), repo, repo / "specs"):
+        os.utime(path, (long_ago, long_ago))
+    documents, threads, judged = changes.Documents(vault), threadpage.Threads(ui_world.config()), []
+    may_see, repo_of = filesight.FileSight.may_see, projectnote.repo_of
+    monkeypatch.setattr(filesight.FileSight, "may_see", lambda self, path: judged.append(path) or may_see(self, path))
+
+    def told() -> int | None:
+        def build(sources: changes.Sources) -> dict:
+            return threads.document("thread-bakery", dataclasses.replace(acme, scan=sources.scan), ui_world.NOW, sources=sources)
+
+        if steps:
+            ran(log, 10 + len(log.lines), "make")
+            log.save(tmp_path / "home/.claude-acme")
+        return unnamed_count(documents.ask("acme", "thread:thread-bakery", acme.table, build, documents.look()).content["story"])
+
+    def fails(*args: object) -> tuple:
+        raise FileNotFoundError
+
+    if steps:
+        monkeypatch.setattr(projectnote, "repo_of", fails)
+        assert told() == 0
+        monkeypatch.setattr(projectnote, "repo_of", repo_of)
+    assert told() == 3
+    del judged[:]
+    assert told() == 3 and judged == [] and documents.built == (3 if steps else 1)
+    (repo / "docs").rmdir() if os.name == "nt" else (repo / "docs").unlink()
+    ui_world.link(repo / "docs", tmp_path / "code/Garden")
+    assert told() == 1
+    ui_world.write(tmp_path, "home/.gitconfig", '[url "https://github.com/me/"]\n\tinsteadOf = https://github.com/acme/\n')
+    assert told() == 0
 
 
 def test_the_story_goes_by_time_and_leaves_out_what_has_none(vault, tmp_path):

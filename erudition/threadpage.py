@@ -30,7 +30,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
@@ -824,9 +824,9 @@ class Threads:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
         outside = self._outside(bound, record, view, sources)
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside)
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside.folder)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
-        return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, self.vault, view, outside), "more": len(told) > STORY_LIMIT,
+        return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, outside.files), "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
                 "routine": len(routine)}
 
@@ -849,7 +849,8 @@ class Threads:
         record = self._record(bound)
         if bound is None or record is None:
             return {"items": [], "more": 0}
-        found = sessions.unnamed(record, self.vault, at, view, self._outside(bound, record, view, Sources()))
+        outside = self._outside(bound, record, view, Sources())
+        found = sessions.unnamed(record, at, outside.files, outside.folder)
         return {"items": [one if "folder" in one or sessions._is_md(one["path"])
                           else {**one, "folder": filesight._short(posixpath.dirname(one["path"]) or self.vault.name)} for one in found[:UNNAMED_LIMIT]],
                 "more": max(0, len(found) - UNNAMED_LIMIT)}
@@ -861,20 +862,18 @@ class Threads:
 
         return Shown(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, sources) if view else None)
 
-    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> Callable[[str], str | None]:
-        """The folder a file outside the vault is named with, None for one
-        the viewer may not know of and for a note of the vault that only a
-        link or another spelling leads to."""
+    def _outside(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources) -> _Outside:
+        """The one of the document's last build, while the vault and all it
+        asked for are as they were."""
         from erudition import filesight
 
-        sight = filesight.of(self.config, record, view, bound.config_dir, sources)
-        shown = Shown(self.vault, view, sight)
-
-        @functools.cache
-        def folder(path: str) -> str | None:
-            return sight.folder(path) if shown._relative(path) is None and sight.may_see(path) else None
-
-        return folder
+        on = sources.scan.version if sources.scan else None, bound.config_dir, record.cwd, tuple(record.cwds)
+        kept: list[_Outside] = sources.parts.once(("outside", bound.transcript), on, list)
+        if not kept or not kept[0].asked.holds(sources):
+            asked = _Asked()
+            asked.holds(sources)
+            kept[:] = [_Outside(self.vault, view, filesight.of(self.config, record, view, bound.config_dir, asked), record.cwd, asked)]
+        return kept[0]
 
     def _projects_root(self, sources: Sources | None = None) -> str:
         interface = (sources.scan.setup.declared if sources and sources.scan else Vault.of(self.config)).interface
@@ -996,6 +995,65 @@ class Shown:
                 if [folded(part) for part in parts[: len(root)]] == root:
                     return access.normalise("/".join(parts[len(root):])) or ""
         return None
+
+
+class _Asked(Sources):
+    """The sources of a part that is kept over the builds of a document. It
+    asks those of the latest build, and remembers what it asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._answers: dict[Hashable, tuple[Callable[[], object], object]] = {}
+        self._failed = False
+
+    def holds(self, sources: Sources) -> bool:
+        """Asks `sources` from now on, first of all what was asked before,
+        so that it is named there too: whether every answer is the same."""
+        vars(self).update(vars(sources), _latest=sources)
+        return not self._failed and all(ask() == found for ask, found in self._answers.values())
+
+    def value(self, name: Hashable, see: Callable[[], T]) -> T:
+        found = super().value(name, see)
+        self._answers[name] = functools.partial(super().value, name, see), found
+        return found
+
+    def stamp(self, path: Path) -> Stamp | None:
+        found = super().stamp(path)
+        self._answers["stamp", path] = functools.partial(super().stamp, path), found
+        return found
+
+    def part_failed(self, why: BaseException) -> None:
+        self._failed = True
+        self._latest.part_failed(why)
+
+
+class _Outside:
+    """The files outside the vault that a session read, which started in
+    `cwd`, as `view` may know of them. All that `sight` finds is `asked`."""
+
+    def __init__(self, vault: Path, view: AccountView | None, sight: FileSight, cwd: str, asked: _Asked) -> None:
+        self.asked, self._sight, self._shown = asked, sight, Shown(vault, view, sight)
+        self._told: dict[tuple[str, str], bool] = {}
+        self.folder = functools.cache(self._folder)
+        self.files = sessions.Files(vault, cwd, view, self._knows, sight.real)
+
+    def _folder(self, path: str) -> str | None:
+        """The folder a file is named with, None for one the viewer may not
+        know of and for a note of the vault that only a link or another
+        spelling leads to."""
+        return self._sight.folder(path) if self._may_be_told(path) else None
+
+    def _may_be_told(self, path: str) -> bool:
+        return self._shown._relative(path) is None and self._sight.may_see(path)
+
+    def _knows(self, path: str) -> bool:
+        """`_may_be_told` turns on the folder a file lies in and the one it
+        really lies in, so one file answers for all that share both: a count
+        asks for thousands."""
+        lies = os.path.dirname(path), os.path.dirname(self._sight.real(path) or "")
+        if lies not in self._told:
+            self._told[lies] = self._may_be_told(path)
+        return self._told[lies]
 
 
 def _unprefixed(path: str) -> str:

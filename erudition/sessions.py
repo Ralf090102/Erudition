@@ -65,7 +65,7 @@ NAMES_KEPT = 20_000
 NAME_LIMIT = 400
 PROMPT_HOOK = "UserPromptSubmit"
 CWDS_KEPT = 50
-HELD_KEPT = 200
+UNNAMED_KEPT = 200
 
 Event = dict[str, Any]
 Step = dict[str, Any]
@@ -161,17 +161,28 @@ class Came(NamedTuple):
 
 @dataclass(frozen=True)
 class Held:
-    """A file or note that was read and in the context when a compaction
-    summed that up, by its path as given. It `stays` when it is in the
-    context afterwards too: the message with it was kept, or the program
-    loads it by itself. `named` and `named_in_folder` are what the summary
-    says of it (`_Summary`): its name, and that with the folder before it."""
+    """A file or note that was in the context when a compaction summed that
+    up, by its path as given, with its `folder` and `name` as names are
+    compared. It `stays` when it is in the context afterwards too: the
+    message with it was kept, or the program loads it by itself; one that
+    only the program loaded came no time. The rest is what the summary says of
+    it (`_Summary`): whether it is `named`, with the folder before it, and
+    with none."""
 
     path: str
-    came: tuple[Came, ...]
+    came: tuple[Came, ...] = ()
     stays: bool = False
+    folder: str = ""
+    name: str = ""
     named: bool = False
     named_in_folder: bool = False
+    named_alone: bool = False
+
+    @cached_property
+    def surely(self) -> tuple[int, ...]:
+        """The characters of each time it was surely read, whatever a shell
+        command says of itself."""
+        return tuple(time.chars for time in self.came if time.shell is None or self.path in time.shell.brought)
 
 
 @dataclass
@@ -205,8 +216,8 @@ class Record:
     `words`, those of the prompts, a person's and relayed ones, as
     `inputs.prompt_words` gives them; and `cwds`, the folders the
     records name, the first `CWDS_KEPT`.
-    The event of a compaction whose summary has come has `held`, the
-    `HELD_KEPT` largest files and notes read before it (`Held`).
+    The event of a compaction whose summary has come has `held`, every file
+    and note read since the one before or loaded by the program (`Held`).
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
     `servers_used` and `skills_used` what the session ever used. `asking`
@@ -501,84 +512,140 @@ def story(
     return told
 
 
-def with_unnamed(
-    events: list[Event], record: Record, vault: Path, view: AccountView | None = None, outside: Callable[[str], str | None] | None = None,
-) -> list[Event]:
+def with_unnamed(events: list[Event], record: Record, files: Files) -> list[Event]:
     """Those `events` of the record's `story`, where a compaction whose
     summary has come has `unnamed`: how many files and notes the summary
     doesn't name. It is apart from `story`, which tells of every compaction:
     a page counts for the few it shows."""
-    place = _Vault(vault)
     held = {event["at"]: event["held"] for event in reversed(record.events) if "held" in event}
-    return [{**event, "unnamed": len(_not_named(held[event["at"]], place, view, outside))}
+    return [{**event, "unnamed": files.unnamed(held[event["at"]])}
             if event["kind"] == "compacted" and event["at"] in held else event for event in events]
 
 
-def unnamed(
-    record: Record, vault: Path, at: str, view: AccountView | None = None, outside: Callable[[str], str | None] | None = None,
-) -> list[dict[str, Any]]:
+def unnamed(record: Record, at: str, files: Files, outside: Callable[[str], str | None]) -> list[dict[str, Any]]:
     """The files and notes that were in the context at the compaction of the
     moment `at` and that its summary doesn't name, the largest first: each
     `{"path", "tokens", "times", "again"}`, with `again` when it was read once
     more since, and the `folder` that `outside` gives for one outside the
-    vault. What the viewer may not know of is absent, as in `story`, and so is
-    a file that nobody can tell the place of. None is listed before the
-    summary has come."""
-    place = _Vault(vault)
+    vault. None is listed before the summary has come."""
     here = next((n for n, event in enumerate(record.events) if "held" in event and event["at"] == at), None)
     if here is None:
         return []
-    since = {_same_file(path, place) for event in record.events[here + 1:] for path in _brought_by(event)}
-    return [{"path": one.path, **({} if one.folder is None else {"folder": one.folder}), "tokens": max(1, round(one.chars / CHARS_A_TOKEN)),
-             "times": one.times, "again": key in since}
-            for key, one in _not_named(record.events[here]["held"], place, view, outside)]
+    since = {file.key for event in record.events[here + 1:] for path in _brought_by(event) if (file := files.which(path))}
+    return [{"path": file.path, **({} if file.in_vault else {"folder": outside(file.path)}), "tokens": max(1, round(sum(came) / CHARS_A_TOKEN)),
+             "times": len(came), "again": file.key in since} for file, came in _not_named(record.events[here]["held"], files)]
 
 
-@dataclass
-class _File:
-    """A file or note of a compaction as the viewer is told of it, however
-    often and by however many spellings it came."""
+class File(NamedTuple):
+    """Which file a path of a session is. Every way to it gives one `key`.
+    `path` is what the viewer is told, a note's vault path. No folder can be
+    said before the name of one at the top: of the vault, or of the folder
+    the session started in."""
 
+    key: str
     path: str
-    folder: str | None
-    chars: int = 0
-    times: int = 0
-    stays: bool = False
-    named: bool = False
-    named_in_folder: bool = False
+    in_vault: bool
+    at_top: bool
 
 
-def _not_named(
-    held: tuple[Held, ...], place: _Vault, view: AccountView | None, outside: Callable[[str], str | None] | None,
-) -> list[tuple[str, _File]]:
-    """Those of `held` that are gone and that the summary doesn't name, by
-    `_same_file`, the largest first. Where two of the files the viewer may
-    know of share a name and lie in folders of different names, the name
-    alone says neither. One with a name of its own that stays or is named is
-    on no list, whatever a shell command says of it: that is asked for the
-    others only."""
-    alike = collections.Counter(_name_of(one.path) for one in held)
-    files: dict[str, _File] = {}
-    for one in held:
-        if (one.stays or one.named) and alike[_name_of(one.path)] == 1:
-            continue
-        came = [time.chars for time in one.came if time.shell is None or one.path in time.shell.brought]
-        if not came:
-            continue
-        path = place.relative(one.path)
-        folder = outside(one.path) if path is None and outside and _is_placed(one.path) else None
-        if path == "" or (folder is None if path is None else view is not None and not view.may(path, "read")):
-            continue
-        file = files.setdefault(_same_file(one.path, place), _File(path or one.path, folder))
-        file.chars += sum(came)
-        file.times += len(came)
-        file.stays |= one.stays
-        file.named |= one.named
-        file.named_in_folder |= one.named_in_folder
-    folders = collections.Counter(name for _, name in {_folder_and_name(file.path) for file in files.values()})
-    gone = [(key, file) for key, file in files.items()
-            if not file.stays and not (file.named if folders[_name_of(file.path)] == 1 else file.named_in_folder)]
-    return sorted(gone, key=lambda entry: (-entry[1].chars, entry[1].path))
+class Files:
+    """Which files a session's paths are, for one viewer; each path is asked
+    once, and so is how many a compaction's summary doesn't name. `leads`
+    gives where a whole path really leads, and `knows` whether the viewer may
+    know of one outside the vault."""
+
+    def __init__(self, vault: Path, cwd: str = "", view: AccountView | None = None, knows: Callable[[str], bool] = lambda path: True,
+                 leads: Callable[[str], str | None] | None = None) -> None:
+        self._vault, self._view, self._knows, self._leads = _Vault(vault), view, knows, leads or followed
+        self._found: dict[str, File | None] = {}
+        self._below: dict[tuple[str, str], list[str] | None] = {}
+        self._counted: dict[int, tuple[tuple[Held, ...], int]] = {}
+        self._cwd = _folder_of(self._key(os.path.join(cwd, "x"))) if _is_placed(cwd) else None
+
+    def which(self, path: str) -> File | None:
+        """None for one that the viewer may not know of, or that nobody can
+        tell the place of."""
+        if path not in self._found:
+            self._found[path] = self._find(path)
+        return self._found[path]
+
+    def unnamed(self, held: tuple[Held, ...]) -> int:
+        """How many of a compaction's files `_not_named` gives."""
+        if id(held) not in self._counted:
+            self._counted[id(held)] = held, len(_not_named(held, self))
+        return self._counted[id(held)][1]
+
+    def _find(self, path: str) -> File | None:
+        if not os.path.isabs(path):
+            return self._note(access.normalise(path))
+        if not _is_placed(path):
+            return None
+        way = _without_ups(path)
+        real = self._leads(way) or way
+        rel = self._relative(way, self._vault.vault) or self._relative(real, self._vault.real)
+        if rel is not None:
+            return self._note(rel)
+        key = _as_key(real)
+        return File(key, way, False, _folder_of(key) == self._cwd) if self._knows(way) else None
+
+    def _note(self, rel: str | None) -> File | None:
+        if not rel or self._view is not None and not self._view.may(rel, "read"):
+            return None
+        key = self._key(os.path.join(self._vault.real, rel))
+        return File(key, rel, True, "/" not in rel or _folder_of(key) == self._cwd)
+
+    def _key(self, path: str) -> str:
+        return _as_key(self._leads(path) or path)
+
+    def _relative(self, path: str, vault: str) -> str | None:
+        """As `_Vault.relative`; whether a folder is in the vault is asked
+        once for all files in it."""
+        folder, name = os.path.split(path)
+        if (folder, vault) not in self._below:
+            self._below[folder, vault] = _inside(folder, vault)
+        below = self._below[folder, vault]
+        return None if below is None else access.normalise("/".join((*below, name)))
+
+
+def _without_ups(path: str) -> str:
+    """The whole path without `..` in it: a link is followed before the `..`
+    behind it."""
+    if ".." not in re.split(r"[\\/]", path):
+        return path
+    plain = os.path.normpath(path)
+    return plain if leads_to(path, plain) else followed(path)
+
+
+def _as_key(path: str) -> str:
+    return same_path_key(path.replace("\\", "/"))
+
+
+def _folder_of(key: str) -> str:
+    return key.rpartition("/")[0]
+
+
+def _not_named(held: tuple[Held, ...], files: Files) -> list[tuple[File, list[int]]]:
+    """Those of `held` that are gone and that the summary doesn't name, each
+    with the characters of every time it came: the `UNNAMED_KEPT` largest, the
+    largest first. A file that stays or is named by one of its ways is on no
+    list. Where two files share a name and lie in folders of different names,
+    the name alone means the one at the top, if one is. A file the viewer may
+    not know of is out before anything is compared or cut, so that nothing
+    missing tells of it."""
+    told = [(one, file) for one in held if (file := files.which(one.path))]
+    alike = collections.Counter(one.name for one, _ in told if one.came)
+    lies_in: dict[tuple[str, str], str] = {}
+    for one, file in told:
+        if alike[one.name] > 1 and one.surely:
+            lies_in.setdefault((one.name, file.key), one.folder)
+    shared = collections.Counter(name for name, _ in {(name, folder) for (name, _), folder in lies_in.items()})
+    settled = {file.key for one, file in told if one.stays or (
+        one.named if shared[one.name] <= 1 else one.named_in_folder or file.at_top and one.named_alone)}
+    gone: dict[str, tuple[File, list[int]]] = {}
+    for one, file in told:
+        if file.key not in settled and one.surely:
+            gone.setdefault(file.key, (file, []))[1].extend(one.surely)
+    return sorted(gone.values(), key=lambda entry: (-sum(entry[1]), entry[0].path))[:UNNAMED_KEPT]
 
 
 def _brought_by(event: Event) -> Iterable[str]:
@@ -586,20 +653,6 @@ def _brought_by(event: Event) -> Iterable[str]:
     if event["kind"] == "read" and "searched" not in event:
         return (event["path"],)
     return event["shell"].brought if "shell" in event else ()
-
-
-def _same_file(path: str, place: _Vault) -> str:
-    """One text for all spellings of a path."""
-    return same_path_key((place.relative(path) or path).replace("\\", "/"))
-
-
-def _folder_and_name(path: str) -> tuple[str, str]:
-    folder, name = ("", *re.split(r"[\\/]", path))[-2:]
-    return folded(folder), folded(name)
-
-
-def _name_of(path: str) -> str:
-    return _folder_and_name(path)[1]
 
 
 _PLACED = re.compile(r"[A-Za-z]:[\\/](?![\\/])[^\0:]*[^\s\0:]" if os.name == "nt" else r"/(?!/)[^\0]*[^\s\0]")
@@ -631,39 +684,42 @@ class _Summary:
         self.words = set(self._WORD.findall(self.text))
 
     def of(self, path: str, came: list[Came], stays: bool) -> Held:
-        parts = unicodedata.normalize("NFD", path).replace("\\", "/").split("/")
-        named = self._names(parts[-1])
-        return Held(path, tuple(came), stays, named, named and len(parts) > 1 and self._names("/".join(parts[-2:])))
+        folder, name = ("", *unicodedata.normalize("NFD", path).replace("\\", "/").split("/"))[-2:]
+        named = self._names(name)
+        return Held(path, tuple(came), stays, folded(folder), folded(name), named, named and folder != "" and self._names(f"{folder}/{name}"),
+                    named and self._names(name, alone=True))
 
-    def _names(self, written: str) -> bool:
+    def _names(self, written: str, alone: bool = False) -> bool:
         name = folded(written)
         note = name.removesuffix(".md")
         if not self.words.issuperset(self._WORD.findall(note)):
             return False
-        if self._stands(name, self.text, "_"):
+        if self._stands(name, self.text, "_", alone):
             return True
         if note == name:
             return False
         if re.search(r"[-\d]", note.rpartition("/")[2]):
-            return self._stands(note, self.text, "_-")
+            return self._stands(note, self.text, "_-", alone)
         bare = written[:-len(".md")]
         own = bare.rpartition("/")[2]
-        return self._stands(note, self.marked, "_-") or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "_-")
+        return self._stands(note, self.marked, "_-", alone) or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "_-", alone)
 
     @staticmethod
-    def _stands(name: str, text: str, joined_by: str) -> bool:
+    def _stands(name: str, text: str, joined_by: str, alone: bool) -> bool:
         """Whether `name` is in `text` and no part of a longer one, which
-        may go on behind it with a character of `joined_by`."""
+        may go on behind it with a character of `joined_by`; `alone`: with no
+        folder before it."""
         at = text.find(name)
         while at >= 0:
             before, after = text[at - 1:at], text[at + len(name):at + len(name) + 2]
-            if not (_in_a_name(before) or before and before in "_-.") and not (
+            if not (_in_a_name(before) or before and before in "_-." or alone and _IN_A_FOLDER.search(text[max(0, at - 3):at])) and not (
                     _in_a_name(after[:1]) or after[:1] and after[:1] in joined_by or after[:1] == "." and _in_a_name(after[1:])):
                 return True
             at = text.find(name, at + 1)
         return False
 
 
+_IN_A_FOLDER = re.compile(r"(?<!^\.)(?<![^\w./]\.)/$")
 SPELLINGS, SPELLED_CHARS = 100, 100_000
 
 
@@ -1795,24 +1851,25 @@ class _ClaudeLog:
     def _summing_up(self, preserved: dict[str, Any]) -> None:
         """What was read is known at the boundary, what is said of it only
         once the summary's record is there. What stayed in a kept message is
-        still in the context at the next compaction."""
+        still in the context at the next compaction. Nothing is cut here: who
+        looks may not know of the largest, and `Record.reads` holds each path
+        already."""
         ids = [one for key in ("uuids", "allUuids") if isinstance(preserved.get(key), list) for one in preserved[key]]
         kept = {one for one in ids if isinstance(one, str) and one}
         came: dict[str, list[Came]] = {}
         for one in self.brought:
             came.setdefault(one.path, []).append(one.came)
         self.brought = [one for one in self.brought if one.record in kept]
-        stays = {one.path for one in self.brought}
-        largest = sorted(came, key=lambda path: (path not in stays, -sum(time.chars for time in came[path])))[:HELD_KEPT]
-        self.summed_up = len(self.record.events) - 1, {path: came[path] for path in largest}, stays
+        self.summed_up = len(self.record.events) - 1, came, {one.path for one in self.brought}
 
     def _summed_up_as(self, text: str) -> None:
         if self.summed_up is None:
             return
-        (at, largest, stays), self.summed_up = self.summed_up, None
+        (at, came, stays), self.summed_up = self.summed_up, None
         summary = _Summary(text)
-        self.record.events[at] = {**self.record.events[at], "held": tuple(
-            summary.of(path, came, path in stays or path in self.loaded) for path, came in largest.items())}
+        self.record.events[at] = {**self.record.events[at], "held": (
+            *(summary.of(path, times, path in stays) for path, times in came.items()),
+            *(Held(path, stays=True) for path in sorted(self.loaded)))}
 
 
 class ClaudeReader:
