@@ -957,6 +957,8 @@ def pictured(browser: Browser, path: Path) -> Iterator[None]:
 
 
 def main() -> int:
+    # What a shell starts in the background ignores Ctrl-C, and so do its children: two checks stop their server with it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "erudition-ui-shots")
     parser.add_argument("--only", default="", help="run the checks whose name holds this word (or one of these, comma-separated)")
