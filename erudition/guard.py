@@ -96,6 +96,15 @@ def asked(question: Callable, *about):
     return answers[question, *about]
 
 
+def _on_disk(question: Callable, path: str):
+    """What the disk says of `path`; of one on a share that doesn't answer, that it is no link and nothing is there."""
+    from erudition import hook_guard
+
+    if path[:2] != "//" or hook_guard.its_share_answers(path):
+        return asked(question, path)
+    return path if question is os.path.realpath else False
+
+
 def check(hook_input: dict, composed: bool = False) -> tuple[int, str]:
     """(exit code, stderr message) for one PreToolUse call."""
     tool_input = hook_input.get("tool_input")
@@ -594,7 +603,7 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
     if not (name in ("rg", "ag", "ack", "fd") and not piped
             or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest or [""])):
         return None
-    if any(asked(os.path.lexists, _from(start, word)) for word in _looks_in(name, rest) for start in starts):
+    if any(_on_disk(os.path.lexists, _from(start, word)) for word in _looks_in(name, rest) for start in starts):
         return None
     return next((what for start in starts if (what := _names(start, vault))), None)
 
@@ -675,7 +684,7 @@ def _on_the_way(start: str, stands: list[str], page: list[str]) -> Iterator[tupl
         if LIVE in place + spelled:
             yield from (("" if LIVE in spelled else spelled, at, False) for at in range(1, len(page) + 1))
             continue
-        above = folded(_slashed(asked(os.path.realpath, place))).rstrip("/").split("/")
+        above = folded(_slashed(_on_disk(os.path.realpath, place))).rstrip("/").split("/")
         at = len(above) + len(below)
         if at <= len(page) and above == names[: len(above)] and all(map(_fits, below, names[len(above) :])):
             found = iter(page[len(above) : at])
@@ -784,7 +793,7 @@ def _names(path: str, vault: Path | None) -> str | None:
     for i in range(anywhere + 1, len(parts)):
         if parts[i][:2] in (".e", "sy") and (found := _the_vaults(parts[i:])):
             return found
-    parts = [*_parts(asked(os.path.realpath, path[:cut])), *parts] if cut else parts
+    parts = [*_parts(_on_disk(os.path.realpath, path[:cut])), *parts] if cut else parts
     if not root or len(parts) < len(root) or not all(map(_fits, parts, root)):
         return None
     spelled, below = all(part.strip(f"*?{LIVE}") for part in parts[: len(root)]), parts[len(root) :]
@@ -907,7 +916,7 @@ def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...]
                 here = _place_quietly(here, target.replace(LIVE, "$"), stood_on=True) if plain and here and target != "-" else None
                 moved, there = True, LIVE if target == "-" or args[cd] == "popd" else target
                 places = {stand: _from(stand, there) for stand in stands}
-                stay = (at for at, to in places.items() if not (done and (LIVE in to or asked(os.path.isdir, to))))
+                stay = (at for at, to in places.items() if not (done and (LIVE in to or _on_disk(os.path.isdir, to))))
                 stands = tuple(dict.fromkeys((*stay, *places.values())))
             yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives)
             yield from _calls(command.inner, *before, left, _takes_on(command, gives, any(LIVE in word for word in command.words)))

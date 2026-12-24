@@ -113,11 +113,16 @@ def _end_what_it_waits_for(working: threading.Thread) -> None:
 
 def wait_for_its_share(folder: Path) -> None:
     """Returns once the network share that `folder` is on has answered, if it is on one, and raises when it doesn't in
-    time. A judgement asks each share once."""
+    time."""
+    if not its_share_answers(folder):
+        raise TooMuchError(TOO_SLOW)
+
+
+def its_share_answers(folder: Path | str) -> bool:
+    """False when `folder` is on a network share that says nothing in time. A judgement asks each share once."""
     from erudition import guard
 
-    if guard._elsewhere(f"{folder}") and not guard.asked(_answers, PureWindowsPath(f"{folder}").drive):
-        raise TooMuchError(TOO_SLOW)
+    return not guard._elsewhere(f"{folder}") or guard.asked(_answers, PureWindowsPath(f"{folder}").drive)
 
 
 def _answers(share: str) -> bool:

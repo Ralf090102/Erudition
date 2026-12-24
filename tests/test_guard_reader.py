@@ -642,6 +642,24 @@ def test_a_work_accounts_repo_on_a_dead_share_is_refused_after_one_question(worl
     assert dead_share == [("lexists", "//dead/share")]
 
 
+@pytest.mark.parametrize("who", ["work", "personal"])
+@pytest.mark.parametrize("command", ["ls -la", "git status && npm test", "cat x.md docs/*.md | head", "cd sub && rg x", "find . -name '*.py' | xargs cat"])
+def test_a_session_on_a_dead_share_works_on(world, capsys, dead_share, command, who):
+    """Nobody can open anything there, so a link that leads from it to the vault isn't looked for."""
+    transcript = world.work_transcript if who == "work" else world.personal_transcript
+    assert _judged(world, capsys, command, transcript, "//dead/share/r") == (0, "")
+    assert set(dead_share) <= {("lexists", "//dead/share")} and len(dead_share) < 2
+
+
+@pytest.mark.parametrize(("command", "says"), [
+    ("git commit -m x", TOO_SLOW), ("git push", TOO_SLOW), ("gh pr merge 5", TOO_SLOW), ("cd sub && git push", TOO_SLOW),
+    ("cat <vault>/.erudition/ui.json", "hold the page's logins"), ("git -C <own> commit -m x", "can't commit to JAT"),
+])
+def test_what_a_dead_share_does_not_change(world, capsys, dead_share, command, says):
+    code, err = _judged(world, capsys, command, cwd="//dead/share/r")
+    assert code == 2 and says in err, err
+
+
 def _still_there(started: Path) -> list[int]:
     """The programs of a file that run on, seconds after they were ended: the system takes a moment for it."""
     left = [int(pid) for pid in started.read_text(encoding="utf-8").split()]
