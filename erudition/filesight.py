@@ -87,7 +87,9 @@ class _Folder:
         if self._listed is None or self._listed[0] != stamp:
             self._listed = stamp, self._links() if stamp else ()
         links = self._listed[1]
-        return stamp, stamp.place if stamp else followed(self.path), None if links is None else tuple(
+        # platform: Windows gives a folder a short name too (`A-LONG~1`), which its stamp's place keeps.
+        place = stamp.place if stamp and "~" not in os.path.basename(self.path) else followed(self.path)
+        return stamp, place, None if links is None else tuple(
             (folded(name), followed(os.path.join(self.path, name))) for name in links)
 
     def _links(self) -> tuple[str, ...] | None:

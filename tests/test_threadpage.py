@@ -21,6 +21,7 @@ import ui_world
 from erudition import access, changes, filesight, projectnote, refusals, sessions, threadpage
 from erudition.access import AccountView
 from page_world import BAKERY, GARDEN
+from test_filesight import short_name
 
 NOW = dt.datetime.now().astimezone()
 TODAY = dt.date(2026, 3, 10)
@@ -520,6 +521,30 @@ def test_a_link_above_all_that_an_account_has_hides_nothing(vault, acme, tmp_pat
     log.save(config_dir)
     items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)["items"]
     assert [one["path"] for one in items] == [str(shop / "menu.py")], "a session that isn't in the repo"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows gives a folder a second name, `A-LONG~1`")
+@pytest.mark.parametrize("is_short", [False, True])
+def test_a_file_is_one_by_the_short_name_of_its_folder_too(vault, acme, tmp_path, is_short):
+    """The folder for temporary files, where agents make worktrees, is often
+    written with it. The one at the top is known by either."""
+    tree = tmp_path / "temporary-files-of-a-user/worktree-of-the-shop"
+    shop_worktree(tmp_path / "code", tree)
+    short = tmp_path / short_name(tree.parent) / short_name(tree)
+    for name in ("plan.md", "specs/plan.md"):
+        ui_world.write(tree, name, "x")
+
+    def told(summary: str, view: AccountView | None) -> list[tuple]:
+        log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+        for n, path in enumerate((tree / "plan.md", short / "plan.md", tree / "specs/plan.md", short / "specs/plan.md")):
+            ran(log, n, str(path), folder=str(short if is_short else tree), name="Read", key="file_path")
+        compacts(log, summary)
+        log.save(tmp_path / "home/.claude-acme")
+        return [(one["path"], one["times"]) for one in threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]]
+
+    for view in (None, acme):
+        assert told("Nothing is named.", view) == [(str(tree / "plan.md"), 2), (str(tree / "specs/plan.md"), 2)]
+        assert told("See plan.md.", view) == [(str(tree / "specs/plan.md"), 2)]
 
 
 def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
