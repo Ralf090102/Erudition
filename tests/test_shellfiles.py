@@ -5,19 +5,119 @@ what a program really opens."""
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
+import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 import pace
-from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, Reading, names_a_file, read_by, reading
+from erudition.shellfiles import (
+    LONGEST_COMMAND, MOST_FILES, Read, Reading, is_whole, names_a_file, opened_by, place, reach, read_by, reading, system_of,
+)
 
 HERE = "/code/widget"
+WINDOWS = "C:\\code"
 
 
 def at(*names: str) -> list[str]:
     return [name if name.startswith("/") else f"{HERE}/{name}" for name in names]
+
+
+@pytest.fixture(autouse=True)
+def home(request, monkeypatch) -> str:
+    """The home folder of the system that a test's session ran on: a POSIX
+    one, unless the test asks for `windows_home`."""
+    is_windows = "windows_home" in request.fixturenames
+    folder = PureWindowsPath("C:/Users/me") if is_windows else PurePosixPath("/home/me")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: folder))
+    return str(folder)
+
+
+@pytest.fixture
+def windows_home() -> None:
+    """Asked for by a test whose session ran on Windows."""
+
+
+NOWHERE = [
+    "", " x.md", "x.md ", "\tx.md", "x.md\n", "a\nb.md", "a\x00b.md", "/code/widget/a\x00b.md", "/code/widget/x.md ", " /code/widget/x.md",
+    "~me/x.md", "~x.md", "~+/x.md", "~/ x.md", "$HOME/x.md", "%USERPROFILE%/x.md",
+    "\\Users\\x.md", "\\x.md", "\\\\server\\share\\x.md", "//server/share/x.md", "//x.md", "\\\\?\\C:\\code\\x.md", "//?/C:/code/x.md", "\\\\.\\C:\\x.md",
+    "C:x.md", "C:", "Temp:\\x.md", "HKCU:\\x.md", "file:///code/x.md", "x.md:stream", "docs/x.md::$DATA", "FileSystem::C:\\code\\x.md",
+    "Microsoft.PowerShell.Core\\FileSystem::C:\\code\\x.md", "Microsoft.PowerShell.Core\\FileSystem::/code/x.md",
+]
+"""Forms that say on no system where a file is: a leading or trailing space,
+a control character, another's home, a variable, the root of a drive nobody named,
+another machine, a device, a drive without its folder, a provider, a stream."""
+
+
+@pytest.mark.parametrize("system, folder", [(posixpath, HERE), (ntpath, WINDOWS)])
+@pytest.mark.parametrize("name", NOWHERE)
+def test_a_name_of_a_form_nobody_knows_has_no_place(system, folder, name):
+    assert (place(name, folder, system), reach(name, folder, system)) == (None, None)
+
+
+@pytest.mark.parametrize("name, found", [
+    ("x.md", "/code/widget/x.md"), ("./docs//x.md", "/code/widget/docs/x.md"), ("../x.md", "/code/x.md"), ("a b/x y.md", "/code/widget/a b/x y.md"),
+    ("LINKTO~1.MD", "/code/widget/LINKTO~1.MD"), ("📥 Inbox/x.md", "/code/widget/📥 Inbox/x.md"), ("a$b.md", "/code/widget/a$b.md"),
+    ("/etc/x.md", "/etc/x.md"), ("/etc//./y/../x.md", "/etc/x.md"), ("/", "/"), ("/c/code/x.md", "/c/code/x.md"),
+    ("~", "/home/me"), ("~/", "/home/me"), ("~/x.md", "/home/me/x.md"), ("~//etc/x.md", "/home/me/etc/x.md"), ("~/../you/x.md", "/home/you/x.md"),
+    ("C:/code/x.md", None), ("C:\\code\\x.md", None), ("a\\b.md", None), ("..\\x.md", None), ("~\\x.md", None),
+])
+def test_where_a_name_lies_on_a_posix_system(name, found):
+    assert place(name, HERE, posixpath) == found
+
+
+@pytest.mark.parametrize("name, found", [
+    ("x.md", "C:\\code\\x.md"), (".\\docs\\x.md", "C:\\code\\docs\\x.md"), ("docs/x.md", "C:\\code\\docs\\x.md"), ("..\\x.md", "C:\\x.md"),
+    ("LINKTO~1.MD", "C:\\code\\LINKTO~1.MD"), ("C:\\a\\x.md", "C:\\a\\x.md"), ("d:/a/x.md", "d:\\a\\x.md"), ("C:/", "C:\\"),
+    ("/c/a/x.md", "C:\\a\\x.md"), ("/c", "C:\\"), ("/d/", "D:\\"), ("~", "C:\\Users\\me"), ("~/x.md", "C:\\Users\\me\\x.md"), ("~\\x.md", "C:\\Users\\me\\x.md"),
+    ("~//etc/x.md", "C:\\Users\\me\\etc\\x.md"),
+    ("/", None), ("/Users/me/x.md", None), ("/tmp/x.md", None), ("/cc/x.md", None), ("/c//server/x.md", "C:\\server\\x.md"),
+    ("x.md.", None), ("docs.\\x.md", None), ("docs \\x.md", None), ("...\\x.md", None),
+    ("C:\\a\\x.md:s", None), ("C:\\a\\x.md::$DATA", None), ("C:\\a.\\x.md", None), ("C:\\a\\x.md ", None),
+])
+def test_where_a_name_lies_on_windows(windows_home, name, found):
+    assert place(name, WINDOWS, ntpath) == found
+
+
+@pytest.mark.parametrize("system, folder, name, found", [
+    (posixpath, None, "x.md", None), (posixpath, "", "x.md", None), (posixpath, "docs", "x.md", None), (posixpath, "//server/share", "x.md", None),
+    (posixpath, WINDOWS, "x.md", None), (posixpath, None, "/a/x.md", "/a/x.md"), (posixpath, "/", "c/Users/x.md", "/c/Users/x.md"), (posixpath, "/", "../x.md", "/x.md"),
+    (ntpath, None, "x.md", None), (ntpath, "\\\\server\\share", "x.md", None), (ntpath, "/", "c/Users/x.md", None), (ntpath, HERE, "x.md", None),
+    (ntpath, "C:", "x.md", None), (ntpath, None, "C:/a/x.md", "C:\\a\\x.md"), (ntpath, "C:\\", "Users/x.md", "C:\\Users\\x.md"), (ntpath, "C:\\", "..\\x.md", "C:\\x.md"),
+])
+def test_a_relative_name_counts_from_a_folder_that_has_a_place_itself(system, folder, name, found):
+    assert place(name, folder, system) == found
+
+
+def test_the_way_to_a_file_keeps_its_steps_back():
+    """A link on the way can turn them, and only the disk knows of links."""
+    assert reach("link/../x.md", HERE, posixpath) == f"{HERE}/link/../x.md"
+    assert reach("link\\..\\x.md", WINDOWS, ntpath) == "C:\\code\\link\\..\\x.md"
+    assert reach("/a//b/../x.md", HERE, posixpath) == "/a//b/../x.md"
+
+
+@settings(max_examples=300, deadline=None)
+@example("/", "c/x.md")
+@example("//", "x.md")
+@example("", "/ /")
+@example("/", "c /")
+@given(st.text("/\\:~. cx$?\x00", max_size=9), st.text("/\\:~. cx$?\x00", max_size=9))
+def test_no_place_names_another_machine_or_needs_the_folder_of_the_moment(folder, name):
+    for system in (posixpath, ntpath):
+        for found in (place(name, folder, system), reach(name, folder, system)):
+            assert found is None or is_whole(found, system) and found[:2] not in ("//", "\\\\") and system.isabs(found)
+
+
+@pytest.mark.parametrize("cwd, system", [
+    ("/code/widget", posixpath), ("//server/share", posixpath), ("C:\\code", ntpath), ("c:/code", ntpath), ("\\\\server\\share", ntpath)])
+def test_a_sessions_folder_tells_the_system_it_ran_on(cwd, system):
+    assert system_of(cwd) is system
 
 
 @pytest.mark.parametrize("command, files", [
@@ -149,9 +249,14 @@ def test_cd_moves_the_folder_of_what_follows_it(command, files):
     assert read_by(command, HERE) == files
 
 
+def named(reads: list[Read]) -> list[str]:
+    """Each file by its path, or in `<>` by the name the command gave when that has no place; "?" before one that was only searched."""
+    return [("?" if one.searched else "") + (one.path or f"<{one.given}>") for one in reads]
+
+
 def told(command: str, result: str = "", here: str = HERE, powershell: bool = False) -> list[str]:
-    """What the Story tells: "?" before a file that was only searched."""
-    return [("?" if one.searched else "") + one.path for one in reading(command, here, powershell).told(result)]
+    """What the Story tells."""
+    return named(reading(command, here, powershell).told(result))
 
 
 def where(*names: str) -> list[str]:
@@ -188,7 +293,7 @@ def test_a_move_counts_as_far_as_it_reaches(command, files):
 
 
 @pytest.mark.parametrize("command", [
-    "cd -P docs/..; {}", "cd a b; {}", "cd +1; {}", "cd ~me; {}", "cd *; {}", "cd {{a,b}}; {}", "pushd; {}", "pushd +1; {}", "pushd -n docs; {}",
+    "cd -P docs/..; {}", "cd a b; {}", "cd +1; {}", "cd *; {}", "cd {{a,b}}; {}", "pushd; {}", "pushd +1; {}", "pushd -n docs; {}",
     "popd; {}", "popd +1; {}", "pushd docs; popd; popd; {}", "cd -; {}",
     "CDPATH=../x; cd docs; {}", "export CDPATH=../x && cd docs && {}", "HOME=../x; cd; {}", "set -P; cd docs/..; {}",
     "z docs; {}", "chdir2 docs; {}", "../other; {}", "..; {}", "$GO docs; {}", "eval 'cd docs'; {}", "source ./go.sh; {}", ". go.sh && {}",
@@ -229,7 +334,20 @@ def test_each_result_is_asked_for_itself():
     assert [[one.path for one in read.told(result)] for result in ("text", GONE, GONE.replace("gone", "a"), "text")] == [
         at("gone.md", "a.md"), at("a.md"), at("gone.md"), at("gone.md", "a.md")]
     moved, path = reading("cd gone.md; cat a.md", HERE), at("gone.md/a.md")
-    assert [list(moved.misplaced(path, result)) for result in ("text", GONE, "text")] == [[], path, []]
+    assert [list(moved.placed(result)) for result in ("text", GONE, "text")] == [path, [], path]
+
+
+@pytest.mark.parametrize("command, powershell", [("exit; cat a.md", False), ("alias cat=less; cat a.md", False), ("exit; gc a.md", True), ("sal gc more; gc a.md", True)])
+def test_what_surely_was_not_read_surely_lies_nowhere(command, powershell):
+    """The Story asks the one and "How it got here" the other: neither names a file that the other leaves out for the way there."""
+    assert (told(command, "text", powershell=powershell), reading(command, HERE, powershell).placed("text")) == ([], {})
+
+
+@pytest.mark.parametrize("path", ["/code/widget/a.md", "~/a.md", "C:/code/a.md", "/c/code/a.md"])
+@pytest.mark.parametrize("here", [HERE, WINDOWS])
+def test_git_counts_a_path_from_no_root_and_no_home(here, path):
+    command = f"git show 'HEAD:{path}'"
+    assert (read_by(command, here), told(command, "text", here)) == ([], [])
 
 
 @pytest.mark.parametrize("command, result, files", [
@@ -313,7 +431,7 @@ def test_each_result_is_asked_for_itself():
 def test_only_what_was_surely_read_is_told(command, result, files):
     """`result` is what came back of a command that ended well. A wrong row
     is worse than a missing one."""
-    assert told(command, result.replace("{home}", str(Path.home()))) == where(*files)
+    assert told(command, result.replace("{home}", "/home/me")) == where(*files)
 
 
 @pytest.mark.parametrize("command, result, files", [
@@ -334,16 +452,46 @@ def test_only_what_was_surely_read_is_told(command, result, files):
     ("iex 'cd docs'; gc a.md", "", []),
     (". .\\go.ps1; gc a.md", "", []),
     ("jump docs; gc a.md", "", []),
-    ("cd HKCU:\\x; gc a.md", "", []),
+    ("cd HKCU:\\x; gc a.md", "", ["<a.md>"]),
+    # From the root of a drive nobody named, or through a provider: which file it is, only the shell knew.
+    ("gc \\Users\\x.md; gc /Users/y.md", "text", ["<\\Users\\x.md>", "</Users/y.md>"]),
+    ("gc \\Users\\gone.md, a.md", "Get-Content: Cannot find path 'C:\\Users\\gone.md' because it does not exist.\ntext", ["a.md"]),
+    ("cd \\Users; gc x.md", "text", ["<x.md>"]),
+    ("Set-Location /; gc Users/x.md; gc C:\\code\\a.md", "text", ["<Users/x.md>", "a.md"]),
+    ("Push-Location \\gone; gc x.md; Pop-Location; gc a.md", "Push-Location: Cannot find path 'C:\\gone' because it does not exist.", []),
+    ("Push-Location \\Users; gc x.md; Pop-Location; gc a.md", "text", ["<x.md>", "a.md"]),
+    ("gc Microsoft.PowerShell.Core\\FileSystem::C:\\code\\x.md", "text", ["<Microsoft.PowerShell.Core\\FileSystem::C:\\code\\x.md>"]),
+    ("gc FileSystem::C:\\code\\gone.md; ls", "Get-Content: Cannot find path 'C:\\code\\gone.md' because it does not exist.", []),
     ("popd; gc a.md", "", []),
     ("Get-ChildItem docs; $x = 1; gc a.md | Select-String y | Out-Host; gc b.md", "text", ["a.md", "b.md"]),
 ])
 def test_a_powershell_command_tells_what_it_surely_read(command, result, files):
-    assert told(command, result, "C:\\code", powershell=True) == [f"C:\\code\\{name}" for name in files]
+    assert told(command, result, WINDOWS, powershell=True) == [name if name[0] == "<" else f"C:\\code\\{name}" for name in files]
+
+
+@pytest.mark.parametrize("command, result, files", [
+    ("cat ~/a.md; cat b.md", "text", ["C:\\Users\\me\\a.md", "C:\\code\\b.md"]),
+    ("cat ~/gone.md; ls", "cat: /c/Users/me/gone.md: No such file or directory", []),
+    ("cat ~/gone.md; ls", "cat: C:/Users/me/gone.md: No such file or directory", []),
+    ("cat ~/gone.md; ls", "cat: 'C:\\Users\\me\\gone.md': No such file or directory", []),
+    ("cat ~/a.md; ls", "cat: /c/Users/me/gone.md: No such file or directory", ["C:\\Users\\me\\a.md"]),
+    ("cd ~/gone; cat a.md; ls", "bash: line 1: cd: /c/Users/me/gone: No such file or directory\ntext", []),
+    ("cd ~/gone && cat /c/code/b.md; cat C:/code/a.md", "bash: cd: /c/Users/me/gone: No such file or directory", ["C:\\code\\a.md"]),
+    ("rg x /d/gone.md; ls", "rg: D:/gone.md: The system cannot find the file specified. (os error 2)", []),
+    ("cat '\\Users\\x.md'; cat //server/share/y.md; ls", "text", ["<\\Users\\x.md>", "<//server/share/y.md>"]),
+    ("cat '\\Users\\gone.md'; ls", "cat: '\\Users\\gone.md': No such file or directory", []),
+    ("cd / && cat c/Users/x.md; cat /c/code/a.md", "text", ["<c/Users/x.md>", "C:\\code\\a.md"]),
+    ("cd '\\Users' && cat x.md; cd docs; cat y.md", "text", ["<x.md>", "<y.md>"]),
+    ("cd '\\gone'; cat x.md", "bash: cd: \\gone: No such file or directory", []),
+])
+def test_a_bash_command_on_windows_tells_what_it_surely_read(windows_home, command, result, files):
+    """Git Bash calls `C:\\Users` `/c/Users`, and hands it as `C:/Users` to a
+    program that isn't its own: an error can say either."""
+    assert told(command, result, WINDOWS) == files
 
 
 def test_a_tilde_and_a_bare_cd_are_the_home_folder():
-    assert read_by("cat ~/b.md; cat ~other/c.md; cd; cat a.md", HERE) == [str(Path.home() / "b.md"), str(Path.home() / "a.md")]
+    assert read_by("cat ~/b.md; cat ~other/c.md; cd; cat a.md", HERE) == ["/home/me/b.md", "/home/me/a.md"]
 
 
 @pytest.mark.parametrize("command", ["cat 'a.md", "cat a.md $(echo", "cat a.md <<EOF\nno end", "", "   "])
@@ -352,7 +500,8 @@ def test_a_command_that_cannot_be_read_reads_nothing(command):
 
 
 def test_without_a_folder_only_a_whole_path_is_told():
-    assert read_by("cat a.md /abs/b.md", "") == ["/abs/b.md"]
+    whole = r"C:\abs\b.md" if sys.platform == "win32" else "/abs/b.md"
+    assert read_by(f"cat a.md '{whole}'", "") == [whole]
     assert read_by("git show HEAD:a.md; cd /abs && cd specs; git show HEAD:specs/b.md", "") == []
 
 
@@ -364,11 +513,37 @@ def test_at_most_so_many_files_are_told():
 @pytest.mark.parametrize("command, files", [
     ("cat /c/code/x.md", ["C:\\code\\x.md"]),
     ("cat 'D:\\notes\\x.md' C:/code/y.md specs/z.md", ["D:\\notes\\x.md", "C:\\code\\y.md", "C:\\code\\specs\\z.md"]),
-    ("cd /d/other && cat x.md; cat /tmp/y.md", ["D:\\other\\x.md", "/tmp/y.md"]),
+    ("cd /d/other && cat x.md; cat /tmp/y.md", ["D:\\other\\x.md"]),
     ("cd $X && cat /c/code/x.md C:x.md", ["C:\\code\\x.md"]),
 ])
 def test_a_bash_command_in_a_windows_folder(command, files):
     assert read_by(command, "C:\\code") == files
+
+
+@pytest.mark.parametrize("command, here, files", [
+    ("cat ' x.md' //x/y.md ~me/z.md 'C:\\a\\b.md' a.md", HERE, ["< x.md>", "<//x/y.md>", "<~me/z.md>", "<C:\\a\\b.md>", f"{HERE}/a.md"]),
+    ("cd / && cat code/x.md", HERE, ["/code/x.md"]),
+    ("cd / && cat c/Users/x.md", WINDOWS, ["<c/Users/x.md>"]),
+    ("cd '\\Users'; cat x.md; cat '\\Users\\y.md' /tmp/z.md", WINDOWS, ["<x.md>", "<\\Users\\y.md>", "</tmp/z.md>"]),
+    ("cd ~me; cat x.md", HERE, ["<x.md>"]), ("cat x.md", "//server/share", ["<x.md>"]), ("cat x.md", "\\\\server\\share", ["<x.md>"]),
+    ("cd $X && cat x.md; cd -; cat y.md", HERE, []), ("cat x.md", "", []),
+])
+def test_a_file_without_a_place_keeps_the_name_the_command_gave(command, here, files):
+    """But for one named from a folder that the command doesn't spell out."""
+    assert named(opened_by(command, here)) == files
+    assert read_by(command, here) == [name for name in files if name[0] != "<"]
+
+
+@pytest.mark.parametrize("command, top", [
+    ("git show HEAD:a.md", (HERE, HERE)), ("cd docs && git show HEAD:a.md", (f"{HERE}/docs", HERE)),
+    ("git -C docs show HEAD:a.md", (f"{HERE}/docs", f"{HERE}/docs")), ("cd ../other; git show HEAD:docs/a.md", ("/code/other", "/code/other")),
+    ("git show HEAD:./a.md", None), ("cd docs && git show HEAD:../a.md", None), ("git show HEAD:a.md; cat a.md", None), ("cat a.md", None),
+])
+def test_a_path_from_the_repos_top_says_what_it_takes_for_the_top(command, top):
+    """And the folder git ran in: that the one is the other's top, only the disk says."""
+    assert [one.top for one in reading(command, HERE).told()] == [top]
+    if ";" not in command:
+        assert [one.top for one in opened_by(command, HERE)] == [top]
 
 
 def test_a_drives_folder_means_nothing_elsewhere():
@@ -457,7 +632,7 @@ def test_a_large_result_is_hardly_looked_at(powershell):
 
     assert len(PRINTED) > 1_000_000
     assert pace.passes(lambda: read().told(PRINTED)) < 0.3
-    assert pace.passes(lambda: read().misplaced(at("specs/a.md"), PRINTED)) < 0.3
+    assert pace.passes(lambda: read().placed(PRINTED)) < 0.3
 
 
 @pytest.mark.parametrize("powershell", [False, True])

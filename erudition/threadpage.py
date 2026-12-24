@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, summarise, themes, threads,
+    programs, shellfiles, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
@@ -825,7 +825,11 @@ class Threads:
             return NO_STORY
         sources.folder(self.vault / contextsettings.CHANGES / bound.account)
         outside = self._outside(bound, record, view, sources)
-        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside.folder)
+
+        def leads(*way: Any) -> bool:
+            return sources.value(("leads to", *way), functools.partial(sessions.leads_to, *way))
+
+        found = sessions.story(record, self.vault, view, self._projects_root(sources), outside.folder, outside.is_top, leads)
         told, commands, routine = _by_time([*found, *setting_events(self.vault, bound)])
         return {"events": sessions.with_unnamed(told[:STORY_LIMIT], record, outside.files), "more": len(told) > STORY_LIMIT,
                 "commands": commands[:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT),
@@ -989,8 +993,10 @@ class Shown:
         slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
-        real = self.sight.real(slashed) if self.sight else None
-        for spelling in (slashed, Path(real or sessions.followed(slashed)).as_posix()):
+        spellings = [slashed]
+        if shellfiles.is_whole(slashed):
+            spellings.append(Path(self.sight and self.sight.real(slashed) or sessions.followed(slashed)).as_posix())
+        for spelling in spellings:
             parts = _parts(spelling)
             for root in self.roots:
                 if [folded(part) for part in parts[: len(root)]] == root:
@@ -1043,7 +1049,8 @@ class _Outside:
         self.asked, self._view, self._sight, self._shown = asked, view, sight, Shown(vault, view, sight)
         self._told: dict[tuple[str, str], bool] = {}
         self.folder, self._way_to = functools.cache(self._folder), functools.cache(self._find_way_to)
-        self.files = sessions.Files(vault, cwd, self._knows, self._way_of)
+        self.is_top = sight.is_top
+        self.files = sessions.Files(vault, cwd, self._knows, self._way_of, self.is_top)
 
     def _folder(self, path: str) -> str | None:
         """The folder a file is named with, None for one the viewer may not
@@ -1075,12 +1082,15 @@ class _Outside:
 
     def _way_of(self, path: str) -> sessions.Way:
         """`sessions.way_of`, without the links that lead to all an account
-        has: they lie above it."""
+        has: they lie above it. To an account no way can be told that steps
+        back from a folder which is gone: that can have been a link."""
         first, *parts = _DOTS.split(path)
         if not os.path.isabs(first):
             return self._walked(path)
         end, links = self._followed(first)
         for part in parts:
+            if self._view is not None and not self._sight._look(end)[0]:
+                return sessions.Way("", ())
             end = os.path.dirname(end)
             if part:
                 end, more = self._followed(os.path.join(end, part[1:]))

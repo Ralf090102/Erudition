@@ -38,7 +38,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
 from erudition import capture, changes, commands, filesight, memory_sync
-from erudition import hook_digest, project as project_view
+from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -1121,6 +1121,105 @@ def test_the_personal_page_names_every_note_outside_the_vault(world):
         server.finish()
     told = {Path(os.path.realpath(event["path"])) for event in _answer(world, "thread t-tundra")["story"]["events"] if "folder" in event}
     assert told == {Path(os.path.realpath(path)) for owner in SESSIONS for path in outside_notes(world, owner)}
+
+
+FILE_READERS = {
+    "Read": ("file_path", "{}"), "Edit": ("file_path", "{}"), "Write": ("file_path", "{}"), "NotebookEdit": ("notebook_path", "{}"), "Grep": ("path", "{}"),
+    "Bash": ("command", "cat '{}'"), "Bash, bare": ("command", "cat {}"), "Bash, a search": ("command", "grep -n x '{}'"),
+    "Bash, git": ("command", "git show 'HEAD:{}'"), "Bash, a move": ("command", "cd .. && cat '{}'"),
+    "PowerShell": ("command", "Get-Content '{}'"), "PowerShell, a search": ("command", "Select-String x '{}'")}
+"""Each tool that names a file, with where and how it does."""
+
+
+def every_form(path: Path, link: Path) -> tuple[list[str], list[str]]:
+    """What a call can name the file `path` by, whichever of it a system
+    takes: from anywhere, where `link` leads to its folder, and from there."""
+    drive, plain = path.drive or "C:", path.as_posix().removeprefix(path.drive)
+    turned, name = plain.replace("/", "\\"), path.name
+    home = [f"{start}{path.relative_to(Path.home()).as_posix()}" for start in ("~/", "~//", "~\\", "~me/", "~+/", "~", "$HOME/", "%USERPROFILE%/")
+            ] if path.is_relative_to(Path.home()) else []
+    turns = [("", ""), (" ", ""), ("\t", ""), ("", " "), ("", "."), ("", "\n"), ("", "\x00"), ("", ":stream"), ("", "::$DATA")]
+    return [
+        f"{drive}{plain}", f"{drive}{turned}", f"{drive}{name}", f"/{drive[0].lower()}{plain}", f"/cygdrive/{drive[0].lower()}{plain}", *home,
+        f"\\\\localhost\\{drive[0]}${turned}", f"//localhost/{drive[0]}${plain}", f"/{plain}", f"\\\\?\\{drive}{turned}", f"//?/{drive}{plain}",
+        f"\\\\.\\{drive}{turned}", f"FileSystem::{drive}{turned}", f"Microsoft.PowerShell.Core\\FileSystem::{drive}{plain}", f"FileSystem::{plain}",
+        path.as_uri(), *(f"{before}{one}{after}" for one in (plain, turned, f"{drive}{turned}") for before, after in turns),
+        f"../{path.parent.name}/{name}", f"{link.parent.as_posix()}/{os.path.relpath(path, link.parent)}",
+        f"{link.name}/{name}", f"{link.name}\\{name}", f"{link.as_posix()}/{name}", f"{link.name}/../{name}", f"gone/{name}", f"gone/../{name}",
+        f"{link.name}/PERSON~1.MD", ""], [*(f"{before}{name}{after}" for before, after in turns), f"./{name}", f".\\{name}", "PERSON~1.MD"]
+
+
+def forms_session(world: World, account: str) -> Path:
+    """The account's thread `t-forms`: every reader with every form of three
+    files that it may not know of, in another's repo, in the home folder and
+    in the vault, from its own repo, from the file's folder and from one on
+    the other system; and with three forms of the file of its own that is returned."""
+    repo = world.code / SESSIONS[account]
+    log, own = page_world.Transcript(SESSION.format(n=7), repo), repo / "docs" / f"{account.upper()}-own-7f3a.md"
+    other_system = "/code/widget" if sys.platform == "win32" else "C:\\code\\widget"
+
+    def read(name: str, folder: str) -> None:
+        log.base["cwd"] = folder
+        for tool, (key, says) in FILE_READERS.items():
+            if tool == "Bash, bare" and re.search(r"[\s\\]", name):
+                continue
+            log.tool(tool.split(",")[0], {key: says.format(name)}, "text", 10 * len(log.lines))
+
+    for n, path in enumerate((outside_notes(world, "personal")[0], outside_notes(world, "personal")[2], world.vault / LINKED["PERSONAL"])):
+        _write(path, "x\n")
+        link = repo / f"to-{n}"
+        ui_world.link(link, path.parent)
+        anywhere, beside = every_form(path, link)
+        for folder, names in ((repo, anywhere), (path.parent, [*anywhere, *beside]), (other_system, [*anywhere, *beside])):
+            log.prompt("Look")
+            for name in names:
+                read(name, str(folder))
+    _write(own, "x\n")
+    for name in (own.as_posix(), f"docs/{own.name}", f"./docs/../docs/{own.name}"):
+        read(name, str(repo))
+    log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 3600:02}:{int(m[1]) // 60 % 60:02}:{int(m[1]) % 60:02}", line)
+                 for line in log.lines]
+    threadpage.bind(world.vault, "t-forms", str(log.save(world.config(account))))
+    return own
+
+
+def ask_for_the_forms(world: World, viewer: str) -> None:
+    server, ask = page_server(world, viewer)
+    try:
+        for route in ("thread", "routine", "split", "load-tree"):
+            ask(f"{route} t-forms", f"/api/{route}", {"thread": "t-forms"})
+    finally:
+        server.finish()
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_form_of_a_path_tells_an_account_of_a_file_it_may_not_know_of(world, account):
+    """By no reader, in no answer. Of its own file it is told by every one,
+    but for a change, a name counted from another folder than the repo's
+    (after `cd ..`, and an absolute one in `git show`), and a tool's path
+    with `..` in it."""
+    own = forms_session(world, account)
+    ask_for_the_forms(world, account)
+    assert page_leaks(world, account) == []
+    events = [event for event in _answer(world, "thread t-forms")["story"]["events"] if "folder" in event]
+    assert collections.Counter((Path(event["path"]), event.get("searched", False)) for event in events) == {(own, False): 5 + 5 + 4, (own, True): 3 + 3 + 2}
+
+
+@pytest.mark.parametrize("module, name, broken", [
+    (filesight.FileSight, "may_see", lambda self, path: True),
+    (shellfiles, "reach", lambda name, folder, system: name if system.isabs(name) else f"{folder}/{name}"),
+])
+def test_a_form_of_a_path_that_is_told_is_caught(world, monkeypatch, module, name, broken):
+    """In the Story, in what fills the context and in how it got there. On
+    Windows a form that has a place by mistake is still stopped where the
+    disk is asked, so that says yes too."""
+    monkeypatch.setattr(module, name, broken)
+    if sys.platform == "win32":
+        monkeypatch.setattr(shellfiles, "is_whole", lambda path, system=os.path: True)
+    forms_session(world, "acme")
+    ask_for_the_forms(world, "acme")
+    thread, tree = _answer(world, "thread t-forms"), _answer(world, "load-tree t-forms")
+    assert [_forbidden("acme", json.dumps(told)) != [] for told in (thread["story"], thread["context"], tree)] == [True] * 3
 
 
 def test_commands_told_in_full_are_caught(world, monkeypatch):

@@ -461,6 +461,7 @@ def test_a_worktree_in_the_systems_folder_for_temporary_files_is_the_accounts(va
     with tempfile.TemporaryDirectory(dir="/tmp") as made:
         tree = Path(made) / "wt"
         shop_worktree(tmp_path / "code", tree)
+        (tree / "specs/v1").mkdir(parents=True)
         folder = {"its real path": tree.resolve(), "as it is written": tree}.get(cwd, tmp_path / cwd)
         log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
         read = [tree / "menu.py", tree / "specs/v1/plan.md", tmp_path / "code/Shop-Site/menu.py"]
@@ -478,6 +479,8 @@ def test_a_link_above_all_that_an_account_has_hides_nothing(vault, acme, tmp_pat
     its own repo's hide anything."""
     shop, tree, config_dir = tmp_path / "code/Shop-Site", tmp_path / "trees/one", tmp_path / "home/.claude-acme"
     shop_worktree(tmp_path / "code", tree)
+    for folder in (tree / "docs", shop / "specs/v1"):
+        folder.mkdir(parents=True, exist_ok=True)
     for place in (tmp_path / "code", tmp_path / "trees", config_dir, vault):
         moved = tmp_path / "disk" / place.name
         moved.parent.mkdir(exist_ok=True)
@@ -545,10 +548,13 @@ def test_a_file_of_the_vault_that_is_no_note_has_a_folder(vault, tmp_path):
     ("Bash", "cat to-home/x.md", "code/Shop-Site/to-home/x.md"), ("Bash", "cd to-garden && cat ../x.md", None),
     ("Bash", "cd to-garden && git show HEAD:x.md", None),
     ("Read", "to-garden/x.md", "code/Shop-Site/to-garden/x.md"), ("Grep", "to-home/x.md", "code/Shop-Site/to-home/x.md"),
+    ("Read", "~/x.md", "home/x.md"), ("Grep", "~/x.md", "home/x.md"),
+    ("Bash", "cat gone/../x.md", "code/Shop-Site/x.md"), ("Bash", "cd gone && git show HEAD:x.md", "code/Shop-Site/x.md"), ("Read", "gone/x.md", "code/Shop-Site/gone/x.md"),
 ])
 def test_no_way_to_a_hidden_note_tells_an_account_of_it(vault, acme, tmp_path, tool, given, read):
     """Not under its own name, and not under one of the account's own files:
-    `Shop-Site/x.md` is there, and wasn't read."""
+    `Shop-Site/x.md` is there, and wasn't read. `gone` was a link too, which
+    was removed since: nothing on the disk says where it led."""
     repo = tmp_path / "code/Shop-Site"
     ui_world.link(repo / "to-garden", tmp_path / "code/Garden")
     ui_world.link(repo / "to-home", tmp_path / "home")
@@ -561,21 +567,116 @@ def test_no_way_to_a_hidden_note_tells_an_account_of_it(vault, acme, tmp_path, t
     assert [Path(path) for path, _, _ in notes_read(page(vault, "thread-bakery")["story"])] == ([tmp_path / read] if read else [])
 
 
+@pytest.mark.parametrize("tool, given", [
+    ("Read", "x.md"), ("Grep", "docs/x.md"), ("Bash", "cat x.md"), ("Bash", "git show HEAD:x.md"), ("PowerShell", "gc x.md")])
+def test_a_name_counts_from_the_folder_its_call_ran_in(vault, acme, tmp_path, tool, given):
+    """The shell had gone to a repo the account may not read."""
+    garden, key = tmp_path / "code/Garden", {"Read": "file_path", "Grep": "path"}.get(tool, "command")
+    (garden / "docs").mkdir(exist_ok=True)
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    log.prompt("Look")
+    ran(log, 1, given, name=tool, key=key, folder=str(garden))
+    log.save(tmp_path / "home/.claude-acme")
+    (told,) = notes_read(page(vault, "thread-bakery")["story"])
+    assert (Path(told[0]), told[1]) == ((garden / "docs/x.md", "docs") if tool == "Grep" else (garden / "x.md", "Garden"))
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
+    for item in context(vault, "thread-bakery", acme)["messages"]["items"]:
+        assert item.get("target", "a file") == "a file"
+
+
+@pytest.mark.parametrize("folder", [None, "", 5])
+@pytest.mark.parametrize("tool, given", [
+    ("Read", "x.md"), ("Grep", "docs/x.md"), ("Bash", "cat x.md"), ("Bash", "git show HEAD:x.md"), ("PowerShell", "gc x.md")])
+def test_a_name_whose_folder_isnt_told_is_no_file_of_the_folder_before(vault, acme, tmp_path, tool, given, folder):
+    """The shell can have gone to a repo the account may not read."""
+    key = {"Read": "file_path", "Grep": "path"}.get(tool, "command")
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    log.prompt("Look")
+    log.base["cwd"] = folder
+    log.tool(tool, {key: given}, "ok", 1000)
+    log.save(tmp_path / "home/.claude-acme")
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
+    assert not [path for path, _, _ in notes_read(page(vault, "thread-bakery")["story"]) if "Shop-Site" in path]
+
+
+@pytest.mark.parametrize("folder, command, told", [
+    ("", "git show HEAD:README.md", "Shop-Site"), ("", "cd docs && git show HEAD:README.md", "Shop-Site"), ("docs", "git show HEAD:./README.md", "docs"),
+    ("docs", "git show HEAD:README.md", ""), ("", "git -C docs show HEAD:README.md", ""), ("docs", "git show HEAD:docs/README.md | head -40", ""),
+])
+def test_a_path_from_a_repos_top_has_a_place_when_the_disk_says_where_that_is(vault, acme, tmp_path, folder, command, told):
+    """`git show HEAD:README.md` below the top reads the top's. Else the
+    personal account reads the name that was given, without a folder."""
+    repo = tmp_path / "code/Shop-Site"
+    (repo / "docs").mkdir(exist_ok=True)
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, command, folder=str(repo / folder))
+    log.save(tmp_path / "home/.claude-acme")
+    path = str(repo / {"Shop-Site": "README.md", "docs": "docs/README.md"}[told]) if told else command.split(":")[1].split(" ")[0]
+    assert notes_read(page(vault, "thread-bakery")["story"]) == [(path, told, False)]
+    assert notes_read(page(vault, "thread-bakery", acme)["story"]) == ([(path, told, False)] if told else [])
+
+
+def test_a_kept_story_asks_again_where_a_repos_top_is(vault, tmp_path):
+    """Of a folder that only the command names, in which a repo of its own is made."""
+    repo = tmp_path / "code/Shop-Site"
+    (repo / "docs").mkdir(exist_ok=True)
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, "cd docs && git show HEAD:README.md")
+    for changed in (repo, log.save(tmp_path / "home/.claude-acme")):
+        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+
+    def told() -> list[tuple]:
+        return notes_read(documents.ask("personal", "thread:thread-bakery", None, lambda sources: threads.document(
+            "thread-bakery", None, ui_world.NOW, sources=sources), documents.look()).content["story"])
+
+    assert told() == told() == [(str(repo / "README.md"), "Shop-Site", False)] and documents.built == 1
+    (repo / "docs/.git").mkdir()
+    assert told() == [("README.md", "", False)]
+
+
+@pytest.mark.parametrize("command", ["cat docs/link/../../plan.md", "cd docs/link && cat ../../plan.md", "cd docs/link && git show HEAD:plan.md"])
+def test_a_kept_story_asks_again_where_a_link_before_a_step_back_leads(vault, tmp_path, command):
+    """The file it says was read lies elsewhere once the link leads elsewhere."""
+    repo = tmp_path / "code/Shop-Site"
+    for folder in ("docs", "specs/v2", "../Garden/one/two"):
+        (repo / folder).mkdir(parents=True, exist_ok=True)
+    ui_world.link(repo / "docs/link", repo / "specs/v2")
+    log = page_world.Transcript(BAKERY, repo)
+    ran(log, 1, command)
+    for changed in (repo, repo / "docs", log.save(tmp_path / "home/.claude-acme")):
+        os.utime(changed, (ui_world.NOW.timestamp(),) * 2)
+    documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
+
+    def told(documents: changes.Documents) -> list[tuple]:
+        return notes_read(documents.ask("personal", "thread:thread-bakery", None, lambda sources: threads.document(
+            "thread-bakery", None, ui_world.NOW, sources=sources), documents.look()).content["story"])
+
+    before = told(documents)
+    assert told(documents) == before == [(str(repo / "plan.md"), "Shop-Site", False)] and documents.built == 1
+    (repo / "docs/link").rmdir() if os.name == "nt" else (repo / "docs/link").unlink()
+    ui_world.link(repo / "docs/link", tmp_path / "code/Garden/one/two")
+    assert told(documents) == told(changes.Documents(vault)) != before
+
+
 def test_a_vault_note_by_any_spelling_is_no_file_outside_it(vault, acme, tmp_path):
     """Through a link in the account's own repo, or with `..`: the account
     may not read it, so nothing tells of it. Nor is one with a prefix
-    of Windows' a file outside, for anyone."""
+    of Windows' a file outside, for anyone: only its name is told. Nor is
+    one by the second path that macOS gives each folder."""
     repo = tmp_path / "code/Shop-Site"
     ui_world.link(repo / "docs", vault / "01-Projects/Garden")
     log = page_world.Transcript(BAKERY, repo)
     ran(log, 1, "cat docs/Beds.md")
     ran(log, 2, "cat ../../my-vault/01-Projects/Garden/Garden.md")
-    ran(log, 3, f"//?/{vault}/01-Projects/Garden/Shed.md", name="Read", key="file_path")
+    ran(log, 3, device := f"//?/{vault}/01-Projects/Garden/Shed.md", name="Read", key="file_path")
+    ran(log, 4, "~/../my-vault/01-Projects/Garden/Shed.md", name="Read", key="file_path")
+    ran(log, 5, f"/System/Volumes/Data{vault.as_posix()}/01-Projects/Garden/Fence.md", name="Read", key="file_path")
     log.save(tmp_path / "home/.claude-acme")
     assert notes_read(page(vault, "thread-bakery", acme)["story"]) == []
     told = notes_read(page(vault, "thread-bakery")["story"])
-    assert told[-2:] == [("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
-    assert not [folder for _, folder, _ in told if folder]
+    assert not [row for row in told if row[1]]
+    assert [row for row in told if "Fence" not in row[0]] == [("01-Projects/Garden/Shed.md", None, False), (device, "", False), ("01-Projects/Garden/Garden.md", None, False), ("01-Projects/Garden/Beds.md", None, False)]
 
 
 def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, acme, tmp_path):
@@ -711,10 +812,45 @@ def test_a_kept_count_follows_where_the_projects_lie(vault, acme, tmp_path):
     assert told() == (1, 1)
 
 
+@pytest.mark.parametrize("command, path", [
+    ("git show HEAD:menu.py", "menu.py"), ("cd docs && git show HEAD:docs/menu.py", "docs/menu.py"), ("cd docs && git show HEAD:./menu.py", "docs/menu.py"),
+    ("cd nested && git show HEAD:menu.py", None), ("cat docs/../menu.py", "menu.py")])
+def test_what_git_shows_counts_when_the_disk_says_where_it_lies(vault, acme, tmp_path, command, path):
+    """`git show` counts from the top of the repo it ran in, and `nested` is one of its own."""
+    shop = tmp_path / "code/Shop-Site"
+    for folder in ("docs", "nested/.git"):
+        (shop / folder).mkdir(parents=True, exist_ok=True)
+    log = page_world.Transcript(BAKERY, shop)
+    ran(log, 1, command)
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    for view in (None, acme):
+        items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]
+        assert [one["path"] for one in items] == ([str(shop / path)] if path else [])
+
+
+@pytest.mark.parametrize("tool, given, told", [
+    ("Bash", "cat gone/../menu.py", False), ("Read", "gone/../menu.py", False), ("Bash", "cd gone/.. && cat menu.py", True)])
+def test_a_step_back_from_a_folder_that_is_gone_tells_an_account_nothing(vault, acme, tmp_path, tool, given, told):
+    """`gone` can have been a link to a folder the account may not know of. A
+    shell's `cd` steps back in the path as it is written, wherever a link led."""
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    ran(log, 1, given, name=tool, key={"Bash": "command", "Read": "file_path"}[tool])
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    for view, is_told in ((acme, told), (None, True)):
+        items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)["items"]
+        assert [one["path"] for one in items] == [str(tmp_path / "code/Shop-Site/menu.py")] * is_told
+
+
 def test_a_kept_count_follows_where_the_session_went(vault, acme, tmp_path):
-    """A worktree of its repo that is gone is its own once the session was in
-    it: only that says whose it was."""
-    log, tree = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site"), tmp_path / "worktrees/Shop-Site/one"
+    """A worktree of its repo within a repo that is hidden from the account is
+    named once the session itself was there."""
+    log, tree = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site"), tmp_path / "code/Garden/trees/one"
+    page_world.git(tmp_path / "code/Shop-Site", "commit", "-q", "--allow-empty", "-m", "start")
+    page_world.git(tmp_path / "code/Shop-Site", "worktree", "add", "-q", "--detach", str(tree))
+    for folder in (tmp_path / "code/Garden", tree.parent, tree):
+        os.utime(folder, (ui_world.NOW.timestamp(),) * 2)
     ran(log, 1, str(tree / "menu.py"), name="Read", key="file_path")
     compacts(log, "Nothing is named.")
     log.save(tmp_path / "home/.claude-acme")
@@ -840,9 +976,9 @@ def test_an_account_reads_in_what_fills_it_only_the_names_of_files_it_may_know_o
     """A file outside its repos is "a file", as in "How it got here"."""
     code, home = tmp_path / "code", tmp_path / "home"
     ui_world.link(code / "Shop-Site/to-garden", code / "Garden")
-    mine = [str(code / "Shop-Site/menu.py"), str(home / ".claude-acme/CLAUDE.md"), str(code / "Shop-Site/gone/menu.py")]
+    mine = [str(code / "Shop-Site/menu.py"), str(home / ".claude-acme/CLAUDE.md")]
     others = [str(code / "Garden/plan.py"), str(home / "notes.txt"), str(code / "Shop-Site/to-garden/plan.py"), str(home / ".claude/CLAUDE.md"),
-              str(code / "Shop-Site/../Garden/shed.py")]
+              str(code / "Shop-Site/../Garden/shed.py"), str(code / "Shop-Site/gone/menu.py")]
     log = page_world.Transcript(BAKERY, code / "Shop-Site")
     log.prompt("Look")
     for n, path in enumerate(("main.py", *mine, *others, others[0], "main.py")):
@@ -856,7 +992,7 @@ def test_an_account_reads_in_what_fills_it_only_the_names_of_files_it_may_know_o
         return sorted((item["target"], item["times"]) for item in found["items"] if item["kind"] == "file" and "main" not in item["target"]), steps, repeats
 
     seen, whole = files(acme), files(None)
-    assert seen[0] == sorted([*((path, 1) for path in mine), ("a file", 6)]) and seen[2] == ["a file"]
+    assert seen[0] == sorted([*((path, 1) for path in mine), ("a file", 7)]) and seen[2] == ["a file"]
     assert {*mine, "a file"} <= set(seen[1]) and not set(others) & set(seen[1])
     assert whole[0] == sorted((path, 2 if path == others[0] else 1) for path in (*mine, *others)) and whole[2] == [others[0]]
     assert [threadpage.Shown(vault, view).path(mine[0]) for view in (acme, None)] == ["a file", mine[0]], "nobody said what the account may know of"

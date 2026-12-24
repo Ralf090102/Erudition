@@ -78,8 +78,10 @@ function routineEnd(count, {open, loading, said, error, swap, again}, whole) {
 /* One note can stand in several events: the event is in its link's key, so
    the focus goes back to the one it left. */
 const link = (path, {kind, at}) => h("a", {href: address("note", path), "data-k": `story ${kind} ${at} ${path}`}, own(stem(path)));
-/* A file outside the vault, which has a folder, isn't the page's to open. */
-const file = ({path, folder}, run) => folder === undefined ? link(path, run) : [own(path.split(/[\\/]/).at(-1)), h("span", {class: "muted"}, " \u00b7 ", own(folder))];
+/* A file outside the vault, which has a folder, isn't the page's to open. The
+   folder is "" for one whose place nobody knows: it is only a name. */
+const file = ({path, folder}, run) => folder === undefined ? link(path, run)
+  : [own(path.split(/[\\/]/).at(-1)), folder ? h("span", {class: "muted"}, " \u00b7 ", own(folder)) : null];
 function reads({kind, notes, first: at}) {
   const all = [...notes.values()], searched = all.filter(one => one.searched).length, read = all.length - searched;
   if (all.length === 1) return h("p", {}, searched ? "Searched " : "Read ", file(all[0], {kind, at}));

@@ -3,9 +3,10 @@ calls the folder one lies in.
 
 The Story names the notes a session read there, and "How it got here" each
 file. An account may know of one only by where it lies, as its path is written
-and with the links on it followed; the personal account may know of each. A
-path in the vault is the caller's to judge, however it is spelled: it is a
-note's.
+and with the links on it followed: of none that the disk can't be asked for,
+since its path isn't whole here or its folder is gone. The personal account
+may know of each. A path in the vault is the caller's to judge, however it is
+spelled: it is a note's.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple, TypeVar
 
-from erudition import changes, projectnote, roadmap, sessionrepo
+from erudition import changes, projectnote, roadmap, sessionrepo, shellfiles
 from erudition.access import AccountView
 from erudition.changes import Sources
 from erudition.config import EruditionConfig
@@ -50,16 +51,18 @@ _NO_REPO = _Repo("", ())
 def of(config: EruditionConfig, record: Record, view: AccountView | None, config_dir: Path,
        sources: Sources | None = None) -> FileSight:
     """What `view` sees of the files of the session `record`, which ran with
-    `config_dir`. All it looks at is named on `sources`."""
+    `config_dir`. All it looks at is named on `sources`. A folder that isn't
+    whole here, as one on another machine, isn't asked about: the page would
+    wait for that machine."""
     sources = sources or Sources()
     declared = sources.scan.setup.declared if sources.scan else Vault.of(config)
-    folders = tuple(dict.fromkeys((record.cwd, *record.cwds)))
+    folders = tuple(filter(shellfiles.is_whole, dict.fromkeys((record.cwd, *record.cwds))))
     on = _version(sources), tuple((sources.value(("is there", folder), partial(os.path.isdir, folder)), _above(folder, sources))
                                   for folder in folders)
 
     def own() -> _Repo:
-        found = sessionrepo.of(config, record.cwd, view)
-        return _Repo(found.repo, sessionrepo.roots(config, found.repo, record.cwds)) if found else _NO_REPO
+        found = sessionrepo.of(config, record.cwd, view) if record.cwd in folders else None
+        return _Repo(found.repo, sessionrepo.roots(config, found.repo, folders)) if found else _NO_REPO
 
     try:
         repo = sources.parts.once(("own repo", folders), on, own)
@@ -106,35 +109,72 @@ class FileSight:
         self.declared, self.view, self.config_dir = declared, view, config_dir
         self.own, self.sources = _Repo(repo, roots), sources or Sources()
         self._repos: dict[str, _Repo] = {}
-        self._places: dict[str, tuple[str, dict[str, str] | None]] = {}
+        self._places: dict[str, tuple[bool, str, dict[str, str] | None]] = {}
         self._open: dict[str, bool] = {}
+        self._hidden: dict[str, bool] = {}
 
     def may_see(self, path: str) -> bool:
         if self.view is None:
             return True
         if ".." in re.split(r"[\\/]", path):
             return False
-        real = self.real(path)
-        return real is not None and self._is_open(os.path.dirname(path), self.view) and self._is_open(os.path.dirname(real), self.view)
+        folder, real = os.path.dirname(path), self.real(path)
+        return (real is not None and self._look(folder)[0] and self._is_open(folder, self.view)
+                and self._is_open(os.path.dirname(real), self.view) and self._names_nothing_hidden(folder, self.view))
+
+    def _names_nothing_hidden(self, folder: str, view: AccountView) -> bool:
+        """Whether no folder on the way, wherever it leads, lies in a repo
+        that is hidden from the account."""
+        while not self._is_hidden(folder, view):
+            above = os.path.dirname(folder)
+            if above == folder:
+                return True
+            folder = above
+        return False
+
+    def _is_hidden(self, folder: str, view: AccountView) -> bool:
+        """The folders above the session's own files aren't: it runs there."""
+        if folder not in self._hidden:
+            real = self._leads_to(folder)
+            self._hidden[folder] = (
+                self._repo_of(self._from_the_projects_root(real)) is not _NO_REPO and not self._is_open(real, view)
+                and not any(_inside(root, folder) is not None for root in self._own_roots()))
+        return self._hidden[folder]
 
     def real(self, path: str) -> str | None:
-        """Where a file really lies, None when its folder can't be listed."""
+        """Where a file really lies, None when its folder can't be listed and
+        for a path that isn't whole."""
+        if not shellfiles.is_whole(path):
+            return None
         folder, name = os.path.split(path)
-        if not os.path.isabs(path):
-            return path
+        _, place, targets = self._look(folder)
+        if targets is None:
+            return None
+        # platform: Windows also opens a file by its short name (`HIDDEN~1.MD`), which no list of the folder holds.
+        return targets.get(folded(name)) or (followed(path) if "~" in name else os.path.join(place, name))
+
+    def _look(self, folder: str) -> tuple[bool, str, dict[str, str] | None]:
+        """Whether the folder is there, where it leads, and its links."""
         if folder not in self._places:
             seen = self.sources.parts.once(("folder", folder), None, lambda: _Folder(folder)).seen
-            _, place, links = self.sources.value(("links in", folder), seen)
-            self._places[folder] = place, None if links is None else dict(links)
-        place, targets = self._places[folder]
-        return None if targets is None else targets.get(folded(name)) or os.path.join(place, name)
+            stamp, place, links = self.sources.value(("links in", folder), seen)
+            self._places[folder] = stamp is not None, place, None if links is None else dict(links)
+        return self._places[folder]
+
+    def is_top(self, folder: str, top: str) -> bool:
+        """Whether git, run in `folder`, takes `top` for its repo's top: the
+        nearest `.git` above it lies there."""
+        return shellfiles.is_whole(folder) and _above(folder, self.sources)[0] == top
 
     def _is_open(self, folder: str, view: AccountView) -> bool:
         """Whether the account may know of the files right in this folder."""
         if folder not in self._open:
-            own = [spelling for root in (*self.own.roots, self.config_dir) for spelling in (root, self._leads_to(root))]
-            self._open[folder] = any(_inside(folder, root) is not None for root in own) or self._is_in_a_repo_of(folder, view)
+            self._open[folder] = any(_inside(folder, root) is not None for root in self._own_roots()) or self._is_in_a_repo_of(folder, view)
         return self._open[folder]
+
+    def _own_roots(self) -> list[str]:
+        """Both as they are written and where they lead."""
+        return [spelling for root in (*self.own.roots, self.config_dir) for spelling in (root, self._leads_to(root))]
 
     def _is_in_a_repo_of(self, folder: str, view: AccountView) -> bool:
         repo = self._repo_of(self._from_the_projects_root(folder))

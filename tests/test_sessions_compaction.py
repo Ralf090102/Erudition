@@ -43,11 +43,11 @@ class Session(Log):
     def runs(self, command: str, text: str, uuid: str = "", error: bool = False, **more) -> None:
         self.returns("Bash", {"command": command, **more}, text, uuid, error)
 
-    def returns(self, tool: str, given: dict, text: str, uuid: str = "", error: bool = False) -> None:
+    def returns(self, tool: str, given: dict, text: str, uuid: str = "", error: bool = False, **fields) -> None:
         self.calls += 1
-        said(self, f"a{self.calls}", 9_000 + self.calls, call(f"t{self.calls}", tool, **given))
+        said(self, f"a{self.calls}", 9_000 + self.calls, call(f"t{self.calls}", tool, **given), **fields)
         content = json.dumps({"result": text}) if tool.startswith("mcp__") else text
-        result(self, f"t{self.calls}", content, error, uuid=uuid or f"r{self.calls}")
+        result(self, f"t{self.calls}", content, error, uuid=uuid or f"r{self.calls}", **fields)
 
     def compacts(self, *kept: str) -> None:
         meta = {"trigger": "auto", "preTokens": 150_000, "postTokens": 9_000}
@@ -281,6 +281,21 @@ def test_a_session_that_starts_in_the_vault_has_its_folders_top_there(tmp_path):
     assert paths(lists(read(log.data(), tmp_path), Path(CODE).parent)[0]) == ["widget/docs/README.md"]
 
 
+def test_a_name_counts_from_the_folder_its_call_ran_in(tmp_path):
+    """Not from the one the session began in; and a name without a place is no note of the vault's."""
+    log, vault = Session(), tmp_path / "my-notes"
+    log.returns("Read", {"file_path": "notes/near.md"}, "x" * 80, cwd=f"{CODE}/deep")
+    log.returns("Read", {"file_path": "~/home.md"}, "x" * 40)
+    log.returns(READ_NOTE, {"path": "Oven.md"}, "x" * 20)
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    log.returns("Read", {"file_path": "Oven.md"}, "text", cwd="")
+    home = Path.home()
+    assert lists(read(log.data(), tmp_path), vault) == [[
+        (os.path.join(CODE, "deep", "notes", "near.md"), posixpath.dirname(os.path.join(CODE, "deep", "notes", "near.md")), 20, 1, False),
+        (str(home / "home.md"), posixpath.dirname(str(home / "home.md")), 10, 1, False), ("Oven.md", None, 5, 1, False)]]
+
+
 def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
     """Each of these names a file that no text came from, or one that nobody
     can tell the place of."""
@@ -288,12 +303,13 @@ def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
     log.returns("Read", {"file_path": f"{CODE}/gone.py"}, "<tool_use_error>File does not exist.</tool_use_error>", error=True)
     log.returns("Read", {"file_path": f"{CODE}/refused.py"}, "Refused by a hook", error=True)
     log.returns("Read", {"file_path": f"{CODE}/empty.py"}, "")
-    for place in ("notes/near.md", "./near.md", "~/home.md", "~", "", "//server/share/far.md", f"{CODE}/late.md "):
+    for place in ("", "//server/share/far.md", f"{CODE}/late.md "):
         log.returns("Read", {"file_path": place}, "text")
     for place in (("/code/no-drive.md", "\\code\\no-drive.md", "C:near.md", f"{CODE}/x.md:stream", "\\\\?\\C:\\x.md") if os.name == "nt" else ("C:/code/x.md", "C:\\x.md")):
         log.returns("Read", {"file_path": place}, "text")
     log.returns(READ_NOTE, {"path": "Gone.md"}, "Note not found: Gone.md")
     log.returns(READ_NOTE, {"path": "../Outside.md"}, "text")
+    log.returns(READ_NOTE, {"path": "//server/share/Far.md"}, "text")
     log.returns("mcp__my-notes__write_note", {"path": "Made.md", "content": "# Made"}, "Written: Made.md")
     log.returns("Edit", {"file_path": f"{CODE}/changed.py", "old_string": "a", "new_string": "b"}, "Done")
     log.returns("Grep", {"pattern": "x", "path": f"{CODE}/searched.md"}, "3:x")

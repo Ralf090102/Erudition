@@ -52,3 +52,30 @@ What only the Story asks (is the command routine, which files did it surely read
 | The built 50 MB with 5,036 calls: first Story | 0.037 s | 0.135 s | 0.72 s |
 
 A second Story of the same thread asks only what came in since. To answer later, the server keeps the text of the commands and the results of those that name a file: 12 MB of those 248 MB, at most 3.5 MB for one session.
+
+## The third round (2026-12-24)
+
+Before is the branch as the round found it (fe7e64a), now is the branch with its fixes.
+
+### The same sessions, row by row
+
+What the personal account is told of the 57 sessions, up to 07:00 UTC on 2026-12-24, by the old and the new code. No link was followed and no folder looked at. What the disk would say of `git show` (is the folder it ran in the repo's top?) was tried both ways.
+
+| | Rows | Different, if it is the top | Different, if it isn't |
+|---|---|---|---|
+| Story | 5,282 | 0 | 20 |
+| What fills it | 2,087 | 0 | 0 |
+| How it got here | 5,156 | 0 | 16 |
+
+All 20 are a `git show <revision>:<file>` in the folder the session began in, and that folder is the repo's top: nothing differs on the page. In a folder below the top the file is now told by its name alone. Every other name in these sessions was absolute, or relative to the folder its call ran in.
+
+Eval 5 up to 2026-12-23 14:28 UTC is what it was: 11.7 `.md` reads a session, 4.5 of them only searched, 38.6 commands shown.
+
+### What reading costs
+
+In instructions, which don't depend on what else the machine does (macOS counts them), starting Python taken off. The mean of two runs, which differed by at most 0.5%; the old code read the 17 MB once.
+
+| | Before the ticket | Before the round | Now |
+|---|---|---|---|
+| 50 MB, 1,100 calls | 9,106 million | 9,039 million | 9,051 million |
+| 17 MB, 20,000 commands | 18,277 million | 15,122 million | 15,614 million |
