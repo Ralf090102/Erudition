@@ -41,3 +41,29 @@ In Limits, the line "How it got here starts at the last compaction … isn't lis
 **CLAUDE.md:**
 
 > - `subagents.py` reads a session's subagents, only when asked; no once-a-second question looks into their folder, so it is never named on `changes.Sources`. A call `is_open` until the subagent's end is known: its result, or, for one in the background or one that a message resumed, the report whose `task-id` is its `agentId`. While a call is open, `threadpage._at_work` puts how far the subagents got into the thread's document, which the clock makes old every ten seconds (every five minutes once all stood still for `subagents.STILL_FOR`), and `thread.js` asks for the tree again when that changed.
+
+## 21 rule-checks
+
+**README, the note interface's example:** `paths = ["Inbox/", "Templates/"]    # never linted` becomes `# exempt from the rules for note types`.
+
+**README, `erudition lint`:**
+
+> **L17** (error) finds a client's name in a note, in its text or its file name, exempt folders too. The names are the lines of `erudition-client-terms.txt` in an account's config folder on this machine (UTF-8, up to 1 MB, a file of its own and not a link), so the list itself never enters the vault. They match as whole words, letter case aside; a common word as a term flags ordinary prose. An account's run uses its own list, and yours those of every account here. The finding names the line and not the term.
+>
+> **L18** (warn) finds a rule in the vault's skills and CLAUDE.md templates (a line with must, never, always, "do not" or "don't") that names no check. Say `enforced: <what>` or `prose only` in the same paragraph or list item. `erudition lint --accept-rules` accepts the rules that are there now, once, from your own account; a line that changes later counts as new.
+
+**README, the Stop hook:**
+
+> It also says once when the list of client terms or of accepted rules can't be used.
+
+## 19 access-plan
+
+**README, accounts:**
+
+> A work account's settings name the full path that a personal repo's link leads to, not only the names of repo folders.
+
+> `access approve` lists all that a removed zone or account held, and right before the question each repo that opens because no zone claims it any more.
+
+**README, when a client leaves:** first step: delete that client's clones. A repo that no zone claims is open to every account.
+
+**README, the example of `zone add`:** its output also has the lines `+ notes …` and `+ repos …`.

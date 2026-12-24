@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 
+import own_temp
 import pytest
 
 from erudition import access, bootstrap, cli, digest, doctor, hooks, lint, pending, upgrade, verdicts
@@ -79,7 +80,7 @@ def approved(vault: Path, personal: Path | None, acme: Path) -> None:
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Machine:
     machine = Machine(tmp_path_factory.mktemp("accounts").resolve())
-    assert "pytest-of" in str(machine.root)
+    assert own_temp.holds(machine.root)
     other = machine.root / "claude-other"
     machine.shell.mkdir()
     for name, personal, acme in (("mine", machine.shell, other), ("works", None, machine.shell), ("strange", None, other),
@@ -101,7 +102,7 @@ def shell(built, tmp_path, monkeypatch) -> Machine:
     (tmp_path / "home").mkdir()
     (tmp_path / "here").mkdir()
     monkeypatch.chdir(tmp_path / "here")
-    assert "pytest-of" in str(Path.home())
+    assert own_temp.holds(Path.home())
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(built.shell))
     return built
 
@@ -268,7 +269,9 @@ def test_another_homes_vault_is_asked(machine, monkeypatch, capsys, tmp_path, co
     config = tmp_path / "other/.config/erudition/erudition.toml"
     config.parent.mkdir(parents=True)
     config.write_text(f"vault_path = '{machine.vault('works')}'\n", encoding="utf-8")
-    for options in (["--home", str(tmp_path / "other")], [f"--home={tmp_path / 'other'}"]):
+    spelled = f"{tmp_path / 'other'} " if sys.platform == "win32" else f"{tmp_path}/gone/../other"
+    assert Path(spelled).resolve() == tmp_path / "other"
+    for options in (["--home", str(tmp_path / "other")], [f"--home={tmp_path / 'other'}"], ["--home", spelled]):
         assert outcome(capsys, command, *options) == "acme"
 
 
@@ -561,7 +564,8 @@ def test_an_accounts_lint_opens_the_vault_whose_lock_it_was_judged_by(shell, mon
 
 def test_a_link_that_was_away_when_its_path_was_resolved_is_still_a_link(shell, monkeypatch, capsys, audited, tmp_path):
     """The path then stands for itself, and what it leads to can change
-    between the look at the lock and the notes."""
+    between the look at the lock and the notes. Windows looks more than once
+    before it takes a link for gone, so the link stays away for some looks."""
     place, by_the_link, load_lock = Place(tmp_path / "place", shell), [], access.load_lock
 
     def loaded(vault: Path) -> access.AccessTable | access.LockProblem:
@@ -575,7 +579,7 @@ def test_a_link_that_was_away_when_its_path_was_resolved_is_still_a_link(shell, 
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(place.path))
     look, looks = 0, 20
     while look < looks:
-        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: None, look + 1: "works"}, shell.vault("strange"))
+        looks, opened = opened_while_exchanged(["lint"], place, "works", {look: None, look + 6: "works"}, shell.vault("strange"))
         assert opened == set(), look
         look += 1
     assert by_the_link, "no path was resolved while the link was away"
