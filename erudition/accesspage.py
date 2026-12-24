@@ -279,8 +279,11 @@ class _Offers:
     def _file(self, offer: suggest.PersonalOffer) -> dict[str, Any]:
         by = [f"{account.id} ({_named(','.join(grant.allow))})" for account in self.plan.table.accounts.values()
               for grant in account.grants if grant.zone == offer.source_zone]
+        let_in = [reader for other in self.taken.values() if isinstance(other, suggest.ZoneOffer) and other.zone == offer.source_zone
+                  for reader in other.readers]
+        with_them = f", and {' and '.join(let_in)} (read) if you let {'it' if len(let_in) == 1 else 'them'} read {offer.source_zone}" if let_in else ""
         return {"says": f"Add {access.shown(offer.target)} to {offer.source_zone}", "holds": None,
-                "gains": [_list(f"Everyone with access to {offer.source_zone} then has it to this file too: {', '.join(by)}", ())],
+                "gains": [_list(f"Everyone with access to {offer.source_zone} then has it to this file too: {', '.join(by)}{with_them}", ())],
                 "found": _found(self.plan.hits_in(offer))}
 
 

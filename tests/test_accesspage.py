@@ -136,6 +136,21 @@ def test_a_grant_says_what_it_opens_and_what_could_join(desk):
     assert says(file["gains"]) == [("Everyone with access to shared/alpha then has it to this file too: acme (read)", [], 0)]
 
 
+def test_a_file_offered_to_a_zone_names_whom_another_offer_lets_into_it(desk, world):
+    """acme gets alpha and zed beta. A note of alpha links into beta, and one of beta links a file of nobody's."""
+    world.write("Shared/Alpha/Alpha.md", "# Alpha\n\n[[One]]\n")
+    world.write("Shared/Beta/One.md", "# One\n\n[[Linked]]\n")
+    plan = desk.plan("tab", {"grants": [READS, {"account": "zed", "zone": "shared/beta", "allow": ["read"]}]})
+    zone, file = plan["offers"]
+    assert zone["says"] == "Let acme read all of shared/beta" and file["says"] == "Add Notes/Linked.md to shared/beta"
+    assert says(file["gains"]) == [(
+        "Everyone with access to shared/beta then has it to this file too: zed (read), and acme (read) if you let it read shared/beta", [], 0)]
+    apply(desk, plan, 0, 1)
+    lock = access.load_lock(world.vault)
+    assert isinstance(lock, access.AccessTable)
+    assert all(access.decide(lock, account, "Notes/Linked.md", "read", world.vault).allowed for account in ("acme", "zed"))
+
+
 def test_a_plan_takes_several_rows_and_says_what_closes(desk):
     plan = desk.plan("tab", {"grants": [{"account": "acme", "zone": "professional/acme", "allow": ["read"]},
                                         {"account": "zed", "zone": "shared/garden", "allow": ["read", "write"]}]})
