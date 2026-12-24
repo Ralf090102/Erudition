@@ -253,6 +253,13 @@ TOLD = [
     Told("git checkout -", routine=True, named="git checkout"),
     Told("git checkout -b x origin/main", routine=True, named="git checkout"),
     Told("git checkout -b x --force", named="git checkout"),
+    Told("git checkout -m main", named="git checkout"),
+    Told("git checkout -qm main", named="git checkout"),
+    Told("git checkout --merge main", named="git checkout"),
+    Told("git checkout --orphan fresh", named="git checkout"),
+    Told("git switch -m main", named="git switch"),
+    Told("git switch --merge main", named="git switch"),
+    Told("git switch --orphan fresh", named="git switch"),
     Told("git checkout -b x origin/main a", named="git checkout"),
     # git's other ways to lose work or run what isn't shown.
     Told("git pull && git pull --ff-only origin main", routine=True, named="git pull"),
