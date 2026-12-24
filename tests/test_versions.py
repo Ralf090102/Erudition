@@ -27,6 +27,7 @@ import time
 import urllib.request
 import zipfile
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import anyio
@@ -2022,26 +2023,30 @@ class BeforeTheMove(Machine):
     real uv from an index, with each of its files a hard link into uv's
     cache, as it is on Windows and Linux."""
 
-    def __init__(self, world: dict, shelf: Path) -> None:
+    index = ("--no-index",)
+
+    def __init__(self, world: dict, shelf: Path, *names: str) -> None:
+        """`names`: releases that are there already, the first of them installed."""
         super().__init__(world, shelf)
         shutil.rmtree(self.home)
         self.tool, self.cache = world["folder"], Path(os.environ["UV_CACHE_DIR"])
-        for version in (OLD, NEW):
+        for version in () if names else (OLD, NEW):
             self.release(version)
-        self.uv_installs(OLD)
+        self.names_there = names or (OLD, NEW)
+        self.uv_installs(self.names_there[0])
 
-    def index(self) -> Path:
-        """A folder with OLD and NEW as they were released first."""
+    def offered(self) -> list[str]:
+        """How uv is told where the releases are, as they were made first."""
         shelf = self.world["tmp"] / "an index"
         shelf.mkdir(exist_ok=True)
-        for name in (f"erudition_mcp-{version}-py3-none-any.whl" for version in (OLD, NEW)):
+        for name in (f"erudition_mcp-{version}-py3-none-any.whl" for version in self.names_there):
             if not (shelf / name).exists():
                 (shelf / name).write_bytes(self.world["pypi"].answers[f"/packages/{name}"])
-        return shelf
+        return ["--no-config", *self.index, "--find-links", str(shelf)]
 
     def uv_installs(self, version: str, *more: str) -> None:
         """`uv tool install`, as a person does it by hand."""
-        self.uv("tool", "install", "--no-config", "--link-mode", "hardlink", "--no-index", "--find-links", str(self.index()), *more, f"erudition-mcp=={version}")
+        self.uv("tool", "install", "--link-mode", "hardlink", *self.offered(), *more, f"erudition-mcp=={version}")
 
     def uv(self, *args: str) -> str:
         for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"):
@@ -2270,8 +2275,7 @@ def test_a_move_says_when_the_path_finds_another_program_first(unmoved, capsys, 
 
 def uvx_prefix(machine: BeforeTheMove, version: str) -> Path:
     """Where the real `uvx` runs this version from."""
-    said = machine.uv("tool", "run", "--no-config", "--no-index", "--find-links", str(machine.index()), "--from", f"erudition-mcp=={version}",
-                      "python", "-c", "import sys; print(sys.prefix)")
+    said = machine.uv("tool", "run", *machine.offered(), "--from", f"erudition-mcp=={version}", "python", "-c", "import sys; print(sys.prefix)")
     return Path(said.strip())
 
 
@@ -2394,8 +2398,7 @@ def bridged(tree: dict[str, bytes | None], machine: BeforeTheMove) -> dict[str, 
 def test_while_a_session_holds_uvs_program_new_starts_get_the_version_through_the_bridge(unmoved, capsys, link):
     """The Windows rules are stand-ins here (`as_on_windows`); the real ones
     are in the tests below that need Windows."""
-    unmoved.uv("tool", "install", "--force", "--reinstall", "--no-config", "--link-mode", link, "--no-index", "--find-links", str(unmoved.index()),
-               f"erudition-mcp=={OLD}")
+    unmoved.uv("tool", "install", "--force", "--reinstall", "--link-mode", link, *unmoved.offered(), f"erudition-mcp=={OLD}")
     cli = (unmoved.package() / "cli.py").read_bytes()
     before, cached, program = bridged(_tree(unmoved.tool), unmoved), _tree(unmoved.cache / "archive-v0"), os.readlink(unmoved.program)
     kept = {path: data for path, data in cached.items() if data == cli}
@@ -2802,11 +2805,11 @@ def built(tmp_path_factory) -> dict[str, bytes]:
 
 
 @pytest.fixture
-def released(real, shelf, built, monkeypatch):  # noqa: F811
-    """A machine with the first of them; all are on the stand-in for PyPI,
-    and what they depend on comes from the real one. The programs on the
+def among_releases(real, shelf, built, monkeypatch) -> dict:  # noqa: F811
+    """The world of a machine with some of them; all are on the stand-in for
+    PyPI, and what they depend on comes from the real one. The programs on the
     PATH are git, uv and the system's: the doctors find no `claude`."""
-    machine, folder = Machine(real, shelf), real["tmp"] / "programs"
+    folder = real["tmp"] / "programs"
     only_own_processes(monkeypatch, real["tmp"])
     folder.mkdir()
     shutil.copy(REAL_UV, folder)
@@ -2815,28 +2818,43 @@ def released(real, shelf, built, monkeypatch):  # noqa: F811
     if shutil.which("claude", path=str(git)):
         (folder / "git").symlink_to(git / "git")
         git = folder
-    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (machine.bin, folder, git, *system))))
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (real["bin"], folder, git, *system))))
     monkeypatch.setenv("UV_CACHE_DIR", str(shelf / "uv-cache"))
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     monkeypatch.setattr(upgrade, "PYPI_INDEX", "https://pypi.org/simple")
     assert shutil.which("claude") is None and Path(shutil.which("uv") or "").parent == folder
     for version, wheel in built.items():
         release_of(real["pypi"], version, wheel)
+    keeps_a_port_of_its_own(real["vault"])
+    yield real
+    upgrade.stop_page(real["vault"])
+
+
+@pytest.fixture
+def released(among_releases, shelf) -> Machine:
+    """A machine with the first of them in a folder of its own."""
+    machine = Machine(among_releases, shelf)
     with pytest.MonkeyPatch.context() as unchecked:
         unchecked.setattr(versions, "check", lambda *args: [])
         machine.versions.take(pins.judged(FIRST), REAL_UV, [], None, ())
     machine.versions.switch(FIRST)
     machine.versions.put_launcher(machine.program)
-    keeps_a_port_of_its_own(real["vault"])
-    yield machine
-    upgrade.stop_page(real["vault"])
+    return machine
 
 
-def upgraded(machine: Machine, version: str) -> list[str]:
-    """`erudition upgrade --to <version>` by the version in use, in a process of its own."""
-    python = versions.command(machine.versions.folder(machine.versions.current()))[0]
-    asked = ["--to", version, "--vault", str(machine.world["vault"])]
-    done = subprocess.run([python, "-P", "-c", BY_THE_VERSION_IN_USE, machine.world["pypi"].url, str(machine.world["tmp"]), *asked],
+@pytest.fixture
+def released_by_uv(among_releases, shelf, monkeypatch) -> BeforeTheMove:
+    """A machine with a uv tool install of the first of them."""
+    monkeypatch.setattr(BeforeTheMove, "index", ("--default-index", "https://pypi.org/simple"))
+    return BeforeTheMove(among_releases, shelf, *RELEASES)
+
+
+def upgraded(machine: Machine, version: str, *asked: str, by: list[str] | None = None) -> list[str]:
+    """`erudition upgrade --to <version>`, or with `asked`, by the version in
+    use, in a process of its own; `by`: by what this command starts."""
+    asked = asked or ("--to", version)
+    by = by or [versions.command(machine.host().prefix)[0], "-P"]
+    done = subprocess.run([*by, "-c", BY_THE_VERSION_IN_USE, machine.world["pypi"].url, str(machine.world["tmp"]), *asked, "--vault", str(machine.world["vault"])],
                           capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=machine.world["tmp"])
     assert done.returncode == 0, done.stdout + done.stderr
     assert machine.versions.current() == version
@@ -2871,6 +2889,10 @@ def everything_works(machine: Machine, version: str) -> None:
                               env=os.environ | {"ERUDITION_VAULT_PATH": str(machine.world["vault"])})
         assert done.returncode == code and b"Traceback" not in done.stderr, (args, done)
     anyio.run(a_session, machine, asks)
+
+
+def pins_now(machine: Machine) -> str:
+    return upgrade._pin(machine.world["vault"], strict=True).version or "nothing"
 
 
 def page_says(machine: Machine) -> tuple[str, int]:
@@ -2938,6 +2960,93 @@ class TestReleases:
 
         assert page_says(released) == (SECOND, port)
         assert released.versions.is_in_use(SECOND) and not released.versions.is_in_use(FIRST)
+
+    @pytest.mark.parametrize("way", ["erudition upgrade", "uvx"])
+    @pytest.mark.parametrize("to, then", [(FIRST, SECOND), (SECOND, THIRD)], ids=["the same version", "a newer one"])
+    def test_a_uv_tool_install_moves_and_goes_back_and_forward_beside_its_server(self, released_by_uv, way, to, then):
+        """The server is one of uv's version all the while. On Windows it
+        holds uv's program, and each new start goes through the bridge until
+        the first upgrade after it has ended."""
+        machine = released_by_uv
+        everything_works(machine, FIRST)
+        by = [REAL_UV, "tool", "run", *machine.offered(), "--from", f"erudition-mcp=={THIRD}", "python"] if way == "uvx" else None
+
+        def steps() -> None:
+            last = bridge_line(machine, "{}") if WINDOWS else machine.holds()
+            out = upgraded(machine, to, by=by)
+            assert out == [f"↷ upgrade: installing {to} in a folder of its own, beside uv's {FIRST}",
+                           f"✅ upgrade: {to} installed; a session that is open keeps uv's {FIRST} until it ends", upgrade.NEXT, last.replace("{}", to)]
+            everything_works(machine, to)
+            upgraded(machine, then)
+            everything_works(machine, then)
+            for back, left in ((to, then), (then, to)):
+                assert upgraded(machine, back, "--back") == [*went(back, left), last.replace("{}", back)]
+                everything_works(machine, back)
+
+        async def beside(session: ClientSession) -> None:
+            await asks(session)
+            await anyio.to_thread.run_sync(steps)
+            await asks(session)
+
+        anyio.run(a_session, machine, beside)
+        assert upgraded(machine, then) == [f"✅ upgrade: {then} installed (pypi), as asked (the vault pins {pins_now(machine)})", machine.holds()]
+        assert launcher.leads_to(machine.program.read_bytes(), machine.home)
+        everything_works(machine, then)
+
+    def test_no_start_fails_during_the_move(self, released_by_uv, capsys):
+        """200 at least, from before the move until after it. On Windows a
+        program that runs makes room for the launcher by two renames; a start
+        in the moment between them finds none, is counted and tried again."""
+        machine, over, missed = released_by_uv, threading.Event(), []
+
+        def start(_: int) -> str:
+            try:
+                return machine.says()
+            except FileNotFoundError:
+                missed.append(1)
+                assert WINDOWS
+                return machine.says()
+
+        def starts() -> list[str]:
+            said: list[str] = []
+            while not over.is_set() or len(said) < 200:
+                said.append(start(0))
+            return said
+
+        with ThreadPoolExecutor(3) as pool:
+            running = [pool.submit(starts) for _ in range(2)]
+            try:
+                upgraded(machine, SECOND)
+            finally:
+                over.set()
+            said = [each.result(timeout=300) for each in running]
+        with capsys.disabled():
+            print(f"\n{sum(map(len, said))} starts during the move, {len(missed)} found no program")
+        assert all(set(each) <= {f"erudition {FIRST}", f"erudition {SECOND}"} and each[0] != each[-1] == f"erudition {SECOND}" for each in said)
+        assert len(missed) <= 2
+
+    def test_doctor_and_the_next_upgrade_see_that_uv_put_its_program_back(self, released_by_uv):
+        machine = released_by_uv
+
+        def doctor_finds(check: str) -> list[tuple[str, str]]:
+            by = versions.command(machine.versions.folder(machine.versions.current()))
+            done = subprocess.run([*by, "doctor", "--json", "--vault", str(machine.world["vault"])], capture_output=True, text=True, encoding="utf-8", timeout=120)
+            return [(one["status"], one["detail"]) for one in json.loads(done.stdout)["checks"] if one["id"] == check]
+
+        upgraded(machine, SECOND)
+        assert doctor_finds("launcher") == []
+        machine.uv_installs(THIRD, "--force")
+        assert machine.says() == f"erudition {THIRD}"
+        [(status, said)] = doctor_finds("launcher")
+        assert status == "warn" and said.endswith("erudition upgrade puts the launcher back")
+
+        out = upgraded(machine, THIRD)
+        assert out[0] == f"↷ upgrade: {machine.program} was another program; it runs {SECOND} again" and out[-1] == machine.holds()
+        everything_works(machine, THIRD)
+        assert doctor_finds("launcher") == []
+        _set_pin(machine.world, THIRD)
+        upgraded(machine, SECOND, "--back")
+        assert doctor_finds("version") == [("warn", f"{SECOND} installed; {THIRD} is held back on this machine")]
 
     def test_what_the_launcher_adds_to_a_start(self, released, capsys):
         """The median of 30. A machine of CI's is held to nothing."""
