@@ -375,8 +375,8 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
     account's `reach` what it may not read is neither opened nor in the scan.
     Notes that another program holds are waited for all together, for
     `_HELD_WITHIN` seconds. A note's time is looked at right before it is
-    read: with an older one, a Stop would take what was written since for
-    something it had told of already."""
+    read and again after: one that was written meanwhile has the time 0.0,
+    so that this Stop and the next take it for changed."""
     files: dict[str, float] = {}
     notes: dict[str, Note] = {}
     left: dict[str, Path] = {}
@@ -394,8 +394,11 @@ def scan_vault(vault: Path, reach: Reach | None = None) -> VaultScan:
         for rel, path in [*left.items()]:
             try:
                 found = path.stat()
-                files[rel] = found.st_mtime
-                notes[rel] = parse_note(rel, path.read_text(encoding="utf-8", errors="replace"), found.st_size)
+                text = path.read_text(encoding="utf-8", errors="replace")
+                after = path.stat()
+                is_same = (found.st_mtime_ns, found.st_size) == (after.st_mtime_ns, after.st_size)
+                files[rel] = found.st_mtime if is_same else 0.0
+                notes[rel] = parse_note(rel, text, found.st_size)
             except PermissionError:
                 continue
             except (FileNotFoundError, NotADirectoryError):

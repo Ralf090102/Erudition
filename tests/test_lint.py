@@ -1083,6 +1083,33 @@ def test_what_is_written_into_a_note_while_a_stop_waits_for_it_is_told(vault, mo
     assert stop_check(vault, _interface(vault)) is None
 
 
+@pytest.mark.parametrize("when", ["before it is read", "after it is read"])
+def test_what_is_written_while_a_note_is_read_is_told_once(vault, monkeypatch, when):
+    """Between the look at its time and the one after the read."""
+    stop_check(vault, _interface(vault))
+    os.utime(_write(vault, "02-Areas/other.md", "x\n"), (2_000_000_000, 2_000_000_000))
+    note, read, is_written = vault / "01-Projects/Alpha/Alpha.md", Path.read_text, []
+
+    def write() -> None:
+        if not is_written:
+            is_written.append(True)
+            os.utime(_write(vault, "01-Projects/Alpha/Alpha.md", _project(status="nope")), (2_000_000_000, 2_000_000_000))
+
+    def written(path, *args, **kwargs):
+        if path == note and when == "before it is read":
+            write()
+        text = read(path, *args, **kwargs)
+        if path == note:
+            write()
+        return text
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", written)
+        said = [stop_check(vault, _interface(vault))]
+    said += [stop_check(vault, _interface(vault)) for _ in range(2)]
+    assert sum("Alpha.md: L1 status is 'nope'" in str(message) for message in said) == 1 and said[-1] is None
+
+
 def test_a_note_that_cant_be_read_for_another_reason_is_told_of_too(vault, capsys, monkeypatch):
     hold(monkeypatch, "Alpha.md", error=TimeoutError)
     assert _command(vault, capsys) == (1, ["01-Projects/Alpha/Alpha.md: couldn't be read", "0 errors, 0 warnings"])
@@ -1115,9 +1142,18 @@ def test_many_held_notes_share_one_wait_and_none_keeps_another_from_its_own(vaul
     assert {scan.files[rel] for rel in scan.unread} == {0.0}
 
 
-def test_a_note_that_went_while_it_was_read_is_not_there(vault, monkeypatch):
+@pytest.mark.parametrize("is_read", [False, True])
+def test_a_note_that_went_while_it_was_read_is_not_there(vault, monkeypatch, is_read):
+    read = Path.read_text
     _write(vault, "02-Areas/gone.md", "x\n")
-    hold(monkeypatch, "gone.md", error=FileNotFoundError)
+
+    def gone(path, *args, **kwargs):
+        text = read(path, *args, **kwargs) if is_read else ""
+        if path.name == "gone.md":
+            path.unlink()
+        return text if is_read else read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", gone)
     scan = lint.scan_vault(vault)
     assert scan.unread == () and "02-Areas/gone.md" not in {*scan.files, *scan.notes}
 
