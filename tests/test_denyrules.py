@@ -917,13 +917,27 @@ needs_modes = pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reaso
 LISTED_ONLY, SHUT = 0o600, 0
 
 
+def _link(at: Path, to: Path) -> None:
+    """A link from one folder to another: a junction on Windows, where a
+    symbolic one needs a right of its own."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(at))
+    else:
+        at.symlink_to(to, target_is_directory=True)
+
+
+def _moved(folder: Path, to: Path) -> Path:
+    """`folder` lies at `to`, and a link leads there."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    folder.rename(to)
+    _link(folder, to)
+    return to
+
+
 def _kestrel_in_a_store(world) -> Path:
-    """`Kestrel` lies in a folder of its own, and a link leads to it."""
-    store = world.home / "store"
-    store.mkdir()
-    (world.code / "Kestrel").rename(store / "Kestrel")
-    (world.code / "Kestrel").symlink_to(store / "Kestrel", target_is_directory=True)
-    return store
+    return _moved(world.code / "Kestrel", world.home / "store/Kestrel").parent
 
 
 CLOSED = {
@@ -969,7 +983,7 @@ def test_a_link_into_a_shut_folder_keeps_no_other_rule_back(world):
     kestrel, shut = set(_rules(world.code / "Kestrel")), world.home / "shut"
     assert not kestrel & set(_deny(world))
     shut.mkdir()
-    (world.code / "Odd").symlink_to(shut / "inside", target_is_directory=True)
+    _link(world.code / "Odd", shut / "inside")
     world.write_manifest(MANIFEST)
     world.approve()
     shut.chmod(0)
@@ -986,6 +1000,120 @@ def test_a_loop_of_links_is_no_folder(world, capsys):
     (world.code / "Loop").symlink_to(world.code / "Loop", target_is_directory=True)
     capsys.readouterr()
     assert _refresh(world) == [] and _deny(world) == before and capsys.readouterr().err == ""
+
+
+def _closed(world, *places: Path) -> list[bool]:
+    """Whether a rule for `Read` covers each of `places`, by the text of both."""
+    tops = [rule.removeprefix("Read(").removesuffix("**)") for rule in _deny(world)
+            if rule.startswith("Read(") and rule.endswith("/**)")]
+    return [any(f"{vault_rule(place)}/".startswith(top) for top in tops) for place in places]
+
+
+@pytest.mark.parametrize("linked", ["the repo", "the projects folder", "both"])
+def test_a_repo_is_denied_where_links_lead_to_it_too(world, linked):
+    written, playground, kestrel = world.code, world.code / "Playground", world.code / "Kestrel"
+    if linked != "the projects folder":
+        kestrel = _moved(kestrel, world.home / "store/Kestrel")
+    if linked != "the repo":
+        root = _moved(world.code, world.home / "disk/Code")
+        playground = root / "Playground"
+        kestrel = root / "Kestrel" if linked == "the projects folder" else kestrel
+    _refresh(world)
+    assert _closed(world, written / "Kestrel", kestrel, written / "Playground", playground) == [True, True, False, False]
+    assert _refresh(world) == []
+
+
+def test_a_link_that_is_turned_elsewhere_closes_the_new_place(world):
+    """The same repo by name and origin, so nothing else tells the two apart."""
+    first = _kestrel_in_a_store(world) / "Kestrel"
+    _refresh(world)
+    second = clone(world.home / "other", "Kestrel", REPOS["Kestrel"])
+    (world.code / "Kestrel").unlink()
+    _link(world.code / "Kestrel", second)
+    _refresh(world)
+    assert _closed(world, first, second) == [False, True]
+
+
+def test_the_conversations_are_denied_where_a_linked_config_folder_leads(world):
+    (world.home / ".claude").mkdir()
+    real = _moved(world.home / ".claude", world.home / "dotfiles/claude")
+    _refresh(world)
+    assert set(_both(world.home / ".claude", *CONVERSATIONS) + _both(real, *CONVERSATIONS)) <= set(_deny(world))
+    assert not any(rule.startswith(f"Read({vault_rule(real)}/skills") for rule in _deny(world))
+
+
+def test_a_repo_granted_by_its_name_is_open_where_its_link_leads(world):
+    """Its origin is a personal one: the zone's word goes before that."""
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    _refresh(world)
+    assert _closed(world, world.code / "Kestrel", real) == [True, True]
+    _give_kestrel(world)
+    _refresh(world)
+    assert _closed(world, world.code / "Kestrel", real) == [False, False]
+
+
+def _own_plugin(world) -> Path:
+    return clone(world.work_config / "plugins", "tool", None)
+
+
+def _as_a_repo(folder: Path) -> Path:
+    git(folder, "init", "-q")
+    return folder
+
+
+STEERED = {
+    "its config folder": lambda world: world.work_config,
+    "a repo in its config folder": _own_plugin,
+    "a repo it is granted": lambda world: world.code / "Kestrel",
+    "where that repo's link leads": lambda world: _kestrel_in_a_store(world) / "Kestrel",
+    "a checkout of that repo": lambda world: _t3_worktree(world, world.code / "Kestrel", "one"),
+    "a repo that holds its config folder": lambda world: _as_a_repo(world.work_config.parent),
+    "a repo that holds the projects folder": lambda world: _as_a_repo(
+        _moved(world.code, world.home.parent / "disk/Code").parent),
+    "the projects folder": lambda world: world.code,
+    "the whole disk": lambda world: Path(world.home.anchor),
+    "a folder that is no repo": lambda world: world.home / "Downloads",
+}
+
+
+@pytest.mark.parametrize("target", STEERED)
+def test_a_link_that_any_account_can_make_closes_nothing_of_an_accounts_own(world, target):
+    """The link counts as a personal repo: it has no origin, or a personal one."""
+    _give_kestrel(world)
+    (world.home / "Downloads").mkdir()
+    to = STEERED[target](world)
+    _refresh(world)
+    before = set(_deny(world))
+    _link(world.code / "Zzz", to)
+    _refresh(world)
+    own = (world.work_config, world.code / "Kestrel", world.code / "Playground", world.home / "Downloads", to)
+    assert before <= set(_deny(world)) and _closed(world, world.code / "Zzz", *own) == [True] + [False] * len(own)
+
+
+def test_a_link_to_a_home_folder_that_is_a_repo_closes_none_of_it(world):
+    """Also for an account whose config folder is elsewhere."""
+    elsewhere = world.home.parent / "claude-work"
+    elsewhere.mkdir()
+    world.write_manifest(MANIFEST.replace("~/.claude-work/.claude", elsewhere.as_posix()))
+    world.approve()
+    _link(world.code / "Zzz", _as_a_repo(world.home))
+    _refresh(world)
+    deny = json.loads((elsewhere / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    assert _rules(world.code / "Zzz")[0] in deny and _rules(world.home)[0] not in deny
+
+
+def test_a_link_that_any_account_can_make_drops_no_rule(world):
+    """Under a name that a zone claims and nobody has cloned here, it leads
+    to a personal repo that is a link itself."""
+    real = _kestrel_in_a_store(world) / "Kestrel"
+    world.write_manifest(with_grant("shared/tool", '"read", "write"',
+                                    extra='\n[zones."shared/tool"]\nnotes = ["Memory"]\nrepos = ["Tool"]\n'))
+    world.approve()
+    _refresh(world)
+    before = set(_deny(world))
+    _link(world.code / "Tool", real)
+    _refresh(world)
+    assert before <= set(_deny(world)) and _closed(world, real, world.code / "Kestrel") == [True, True]
 
 
 @pytest.mark.parametrize("held", ["manifest", "interface"])

@@ -13,6 +13,9 @@ tool. Outside the vault and the repos it is denied every other account's
 saved conversations, T3 Code's database, logs, backups and page captures,
 T3 Code's worktrees of repos it can't read, and the personal account's copy
 of the vault's memories (v14/05); its own config folder never gets a rule.
+A repo or a config folder that is reached by a link, a junction or a short
+name of Windows' is denied where that leads as well as it is written
+(v21/19); see `_Worktrees.where` for a link that any account can make.
 Claude Code applies a changed deny list to a session that is already
 running (v6/06 spike).
 
@@ -64,9 +67,10 @@ _Read = TypeVar("_Read")
 # platform: Windows refuses to open a file in the moment another program replaces it.
 HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
-RULES_VERSION = 3
+RULES_VERSION = 4
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
-3: other accounts' conversations and T3 Code's records (0.14.0)."""
+3: other accounts' conversations and T3 Code's records (0.14.0). 4: repos and
+config folders also where links lead to them (0.22.0)."""
 
 CONVERSATIONS = ("projects/**", "history.jsonl", "file-history/**", "plans/**", "tasks/**", "todos/**",
                  "paste-cache/**", "image-cache/**", "debug/**")
@@ -231,6 +235,20 @@ def _kind(path: Path) -> int | None:
         return None
 
 
+def _real(path: Path) -> Path:
+    """Where links, junctions and short names on the way to `path` lead;
+    `path` itself when only the letters' case differs."""
+    real = Path(os.path.realpath(path))
+    return path if same_path_key(str(real)) == same_path_key(str(path)) else real
+
+
+def _linked_repo(folder: Path) -> Path | None:
+    """The repo that `folder`, right in `projects_root`, is a link to; None
+    when it is no link, or one to a folder that is no repo."""
+    real = _real(folder)
+    return None if real in (folder, _real(folder.parent) / folder.name) or _kind(real / ".git") == _NOWHERE else real
+
+
 def repo_folders(root: Path | None) -> list[Path]:
     """The folders in `root`; none when it isn't there. Raises when `root`
     can't be asked about: it may hold repos. So may an entry, which counts as
@@ -387,23 +405,29 @@ def _conversation_rules(table: AccessTable, account_id: str, host: str | None) -
         folder = access.account_config_dir(table, other, host)
         if other == account_id or folder is None or (own is not None and access.same_folder(own, folder)):
             continue
-        for entry in CONVERSATIONS:
-            rules += path_rules(folder, entry)
+        real = _real(folder)
+        for place in (folder,) if own is not None and access.inside(real, own) else (folder, real):
+            for entry in CONVERSATIONS:
+                rules += path_rules(place, entry)
     return rules
 
 
 @dataclass
 class _Worktrees:
-    """Judges T3 Code's checkouts, `worktrees/<repo>/<branch>`, by the repo
-    each belongs to."""
+    """Judges repos for one account: those in `projects_root`, and T3 Code's
+    checkouts, `worktrees/<repo>/<branch>`, by the repo each belongs to."""
 
     table: AccessTable
     account_id: str
     vault: Path
-    root: Path | None
+    host: str | None
     repos: Survey
     live: _Live
+    root: Path | None = field(init=False)
     _known: dict[Path, tuple[str, ...]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.root = self.table.projects_root(self.host)
 
     def rules(self, t3_home: Path) -> list[str]:
         """One rule for a repo's folder when all its checkouts are judged
@@ -434,13 +458,43 @@ class _Worktrees:
     def _zone(self, checkout: Path, repo: Path) -> str | None:
         """Like the top folder under `projects_root` that holds the repo; else
         by origin alone, since a folder's name is a claim only in there."""
-        root = self.root
-        if root is not None:
-            top = access._top_folder(in_projects_root(checkout, root)[0], root)
-            for folder, origin in self.repos:
-                if top == folder.name:
-                    return _survey_zone(self.table, folder, origin, root, self.vault, self.live)
+        if top := self._top(checkout):
+            return self.zone(*top)
         return access.repo_zone(self.table, repo / ".git", origin_of(repo), repo)
+
+    def _top(self, checkout: Path) -> tuple[Path, str | None] | None:
+        if self.root is None:
+            return None
+        top = access._top_folder(in_projects_root(checkout, self.root)[0], self.root)
+        return next((repo for repo in self.repos if repo[0].name == top), None)
+
+    def zone(self, folder: Path, origin: str | None) -> str | None:
+        """Of a folder right in `projects_root`."""
+        assert self.root is not None
+        return _survey_zone(self.table, folder, origin, self.root, self.vault, self.live)
+
+    def where(self, folder: Path, origin: str | None, tools: tuple[str, ...]) -> list[str]:
+        """The rules on a folder in `projects_root` that `tools` are denied
+        on, as it is written and where it really is. When it is a link to a
+        repo, any account can have made it, so that repo is denied only as
+        far as it is by itself: a zone that claims it, by the name or origin
+        it has there or as part of another repo, goes before the link. And
+        never when it holds the projects folder, the home folder or the
+        account's config folder, or is in the last."""
+        assert self.root is not None
+        rules = [*path_rules(folder), *path_rules(_real(self.root) / folder.name)]
+        found = [rule for rule in rules if rule.startswith(tools)]
+        real = _linked_repo(folder)
+        own = access.account_config_dir(self.table, self.account_id, self.host)
+        if real is None or not tools or (own is not None and access.inside(real, own)) or any(
+                access.inside(place, real) for place in (self.root, Path.home(), own) if place is not None):
+            return found
+        if top := self._top(real):
+            by_itself = _denied_tools(self.table, self.account_id, self.zone(*top))
+        else:
+            zone = access.repo_zone(self.table, real / real.name, origin, real)
+            by_itself = _denied_tools(self.table, self.account_id, zone or PERSONAL)
+        return found + [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
 
 
 def _survey_zone(table: AccessTable, folder: Path, origin: str | None, root: Path, vault: Path,
@@ -468,7 +522,7 @@ def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | 
     account's copy of the vault's memories. Written whether or not the
     folders exist yet."""
     rules = _conversation_rules(table, account_id, host)
-    worktrees = _Worktrees(table, account_id, vault, table.projects_root(host), repos, live)
+    worktrees = _Worktrees(table, account_id, vault, host, repos, live)
     for home in (_default_t3_home(), *map(Path, seen.t3_homes)):
         for entry in T3_RECORDS:
             rules += path_rules(home, entry)
@@ -493,25 +547,22 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
 
 def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey, seen: Seen,
             live: _Live) -> list[str]:
-    root = table.projects_root(host)
-    rules = path_rules(vault)
-    if root is not None:
-        for folder, origin in repos:
-            tools = _denied_tools(table, account_id, _survey_zone(table, folder, origin, root, vault, live))
-            rules += [rule for rule in path_rules(folder) if rule.startswith(tools)]
+    rules, judge = path_rules(vault), _Worktrees(table, account_id, vault, host, repos, live)
+    for folder, origin in repos:
+        rules += judge.where(folder, origin, _denied_tools(table, account_id, judge.zone(folder, origin)))
     rules += outside_rules(table, account_id, vault, host, repos, seen, live)
     return list(dict.fromkeys(rules))
 
 
 def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside: list[str]) -> str:
-    """sha256 of the lock, every (folder, origin) pair, the live hints, the
+    """sha256 of the lock, every folder with its origin and where it leads, the live hints, the
     `outside_rules`, the rules version and the vault's path (the record moves with the vault, and
     a moved vault needs its new path denied)."""
     pairs = []
     for folder, url in repos:
         remote = access.normalise_remote(url)
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
-        pairs.append((same_path_key(folder.name), origin))
+        pairs.append((same_path_key(folder.name), origin, str(_real(folder.parent)), str(_linked_repo(folder))))
     hints = sorted((same_path_key(k), v) for k, v in live.projects.items())
     body = [lock_sha, sorted(pairs), hints, live.notes, RULES_VERSION]
     return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
