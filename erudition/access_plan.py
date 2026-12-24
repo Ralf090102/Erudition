@@ -34,7 +34,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -42,7 +42,7 @@ from erudition import access, bootstrap, dailynote, denyrules, lint, logline, su
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError
-from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
 from erudition.vault import Vault
 
 NAMED = 200
@@ -904,10 +904,14 @@ def _followed_through(plan: Plan, after: Digests) -> Outcome:
     failed: list[str] = []
     stopped: list[str] = []
     try:
-        changes, skipped = _bring_rules_in_line(vault, table)
+        (changes, skipped), approved = _bring_rules_in_line(vault, table)
         failed += [f"Deny rules: {account} not updated: {why}" for account, why in skipped.items()]
-        claude_mds, not_rendered = _refresh_claude_mds(vault, table)
-        failed += not_rendered
+        if approved is None:
+            failed.append(f"{access.LOCK_PATH} {'was written and ' if plan.lines else ''}can't be read back; "
+                          "the CLAUDE.md files that follow from it weren't refreshed.")
+        else:
+            claude_mds, not_rendered = _refresh_claude_mds(vault, approved, skipped)
+            failed += not_rendered
     except Exception as exc:  # noqa: BLE001
         stopped = [f"The deny rules and CLAUDE.md files weren't all updated: {type(exc).__name__}: {exc}"]
     rules = [f"Deny rules: {len(changes)} change(s)."] if changes else []
@@ -916,45 +920,70 @@ def _followed_through(plan: Plan, after: Digests) -> Outcome:
                  "Other machines pick it up on their next git pull."]
     else:
         lines = [" ".join(["The live access table is already approved; nothing changed.", *rules]), *claude_mds]
-    if plan.lines and after.lock is None:
-        failed.append(f"{access.LOCK_PATH} was written and can't be read back; "
-                      "the CLAUDE.md files that follow from it weren't refreshed.")
     return Outcome(tuple(lines), after, (*failed, *stopped))
 
 
-def _bring_rules_in_line(vault: Path, table: AccessTable) -> denyrules.Rewritten:
-    """`denyrules.regenerate` for `table`, just approved. When another
-    approval lands meanwhile, its rules may be overwritten here with older
-    ones: they are written again, until the last approved table's stand."""
+def _bring_rules_in_line(vault: Path, table: AccessTable) -> tuple[denyrules.Rewritten, AccessTable | None]:
+    """`denyrules.regenerate` for `table`, just approved, and the table that
+    is approved now. When another approval lands meanwhile, its rules may be
+    overwritten here with older ones: they are written again, until the last
+    approved table's stand. None when the lock can't be read: whether one
+    landed isn't known then."""
     sha = denyrules.lock_sha(table)
     changes, skipped = denyrules.regenerate(vault, table, sha, host_key())
-    while isinstance(approved := access.load_lock(vault), AccessTable) and (newer := denyrules.lock_sha(approved)) != sha:
+    while (approved := _approved_now(vault)) is not None and (newer := denyrules.lock_sha(approved)) != sha:
         sha = newer
         skipped = denyrules.regenerate(vault, approved, sha, host_key()).skipped
-    return denyrules.Rewritten(changes, skipped)
+    return denyrules.Rewritten(changes, skipped), approved
 
 
-def _refresh_claude_mds(vault: Path, table: AccessTable) -> tuple[list[str], list[str]]:
-    """Re-render the CLAUDE.md of each non-personal account in `table` whose
-    config folder is on this host, from the lock just approved. One line per
-    file written, template missing or write failed, nothing for an unchanged
+def _approved_now(vault: Path) -> AccessTable | None:
+    try:
+        lock = _lock(vault)[1]
+    except Unreadable:
+        return None
+    return lock if isinstance(lock, AccessTable) else None
+
+
+def _refresh_claude_mds(vault: Path, table: AccessTable, named: Collection[str]) -> tuple[list[str], list[str]]:
+    """Re-render the CLAUDE.md of each non-personal account in `table`, the
+    approved one, whose config folder is on this host. One line per file
+    written, template missing or write failed, nothing for an unchanged
     account; and those of the lines that tell of a failure. A config folder
-    that can't be reached is named with its deny rules."""
-    manifest = denyrules.live_manifest(vault)
+    that can't be reached is told of unless its account is `named` already."""
+    manifest = denyrules.live_manifest(vault, table)
     said: list[str] = []
     failed: list[str] = []
     for account_id in sorted(set(table.accounts) - {PERSONAL}):
+        problem = ""
         try:
-            if denyrules.config_folder(table, account_id, host_key()) is None or bootstrap.scope_claude_md_path(vault, account_id) is None:
+            folder = denyrules.config_folder(table, account_id, host_key())
+            if folder is None or not table.accounts[account_id].claude_md:
                 continue
-            if bootstrap.refresh_scope_claude_md(vault, manifest, account_id):
-                said.append(f"CLAUDE.md: re-rendered for {account_id}")
-            elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
-                failed.append(f"CLAUDE.md: {account_id} has no template at {rel}")
-                said.append(failed[-1])
-        except denyrules.DenyRulesError:
-            continue
+            step = functools.partial(_refresh_claude_md, vault, manifest, account_id, folder / "CLAUDE.md")
+            line, problem = denyrules.when_free(step, vault / access.LOCK_PATH)
+            said += filter(None, [line])
+        except denyrules.DenyRulesError as exc:
+            problem = "" if account_id in named else f"CLAUDE.md: {account_id} not re-rendered: {exc}"
         except (OSError, UnicodeError) as exc:
-            failed.append(f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}")
-            said.append(failed[-1])
+            problem = f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}"
+        if problem:
+            failed.append(problem)
+            said.append(problem)
     return said, failed
+
+
+def _refresh_claude_md(vault: Path, manifest: Manifest, account_id: str, path: Path) -> tuple[str, str]:
+    """What was done to the account's CLAUDE.md at `path`, and what couldn't
+    be; both empty when it is up to date. `bootstrap` reads the lock anew in
+    each step and has the same answer for "nothing to do" and "can't be read".
+    So up to date is only a file that equals its render, and anything else
+    raises PermissionError."""
+    if bootstrap.refresh_scope_claude_md(vault, manifest, account_id):
+        return f"CLAUDE.md: re-rendered for {account_id}", ""
+    if rel := bootstrap.missing_scope_template(vault, manifest, account_id):
+        return "", f"CLAUDE.md: {account_id} has no template at {rel}"
+    rendered = bootstrap.render_scope_claude_md(vault, manifest, account_id)
+    if rendered is None or bootstrap._read(path) != rendered:
+        raise PermissionError(f"it or {access.LOCK_PATH} changed or couldn't be read meanwhile")
+    return "", ""
