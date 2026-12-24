@@ -64,6 +64,7 @@ def test_approve_prints_one_line_per_change(approved):
     assert sorted(lines) == sorted([
         "~ grant tundra shared/kestrel read,write,log -> read,log",
         "+ zone professional/smoke",
+        "+ notes professional/smoke 01-Projects/Smoke",
         "~ remotes professional/tundra none -> github.com/acme",
     ])
     assert (approved.vault / access.LOCK_PATH).read_bytes() == lock
@@ -514,6 +515,7 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
         "- zone shared/kestrel",
         "+ account acme",
         "+ grant acme shared/reference read",
+        "+ config_dir acme ~/.claude-acme/.claude",
         "- grant tundra shared/kestrel read,write,log",
         "~ deny tundra none -> 01-Projects/Tundra/Private",
     ]

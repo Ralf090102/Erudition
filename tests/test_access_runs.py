@@ -25,6 +25,10 @@ fifth round), and the record of the rules once more after it.
 `approve-settings-not-json` has a line on stderr since: the account whose rules
 can't be written is named before the lock is.
 
+Eight were recorded for what they show (v21/19, the security review): the six
+`approve-first-…`, `approve-lock-in-conflict` and `approve-lock-edited-by-hand` list all that the table opens below the line that
+says there is no approved one to compare it with. Nothing else in them differs.
+
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
 """

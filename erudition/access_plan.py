@@ -383,7 +383,8 @@ def _shown(value: object) -> str:
 
 def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
     """One `+`, `-` or `~` line per change from `old` to `new`, as
-    `access.shown` has it."""
+    `access.shown` has it. A new zone or account has one for each thing it
+    says of itself: its name alone doesn't tell what it opens."""
     a, b = json.loads(access.canonical(old)), json.loads(access.canonical(new))
     out: list[str] = []
     for host in sorted(set(a["projects_roots"]) | set(b["projects_roots"])):
@@ -408,26 +409,34 @@ def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
                     out.append(f"- grant {ident} {zone_id} {_shown(had)}")
                 elif had != has:
                     out.append(f"~ grant {ident} {zone_id} {_shown(had)} -> {_shown(has)}")
-            if was is not None:
+            if was is None:
+                out += [f"+ {key} {ident} {_shown(now[key])}" for key in sorted(now)
+                        if key not in ("grants", "kind", "name") and now[key] and now[key] != now.get("name")]
+            else:
                 out += [f"~ {key} {ident} {_shown(was.get(key))} -> {_shown(now[key])}"
                         for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
     return [access.shown(line) for line in out]
 
 
 def _since(lock: AccessTable | access.LockProblem, table: AccessTable) -> tuple[str, ...]:
-    """What approving `table` over `lock` changes, as `access approve` prints it."""
+    """What approving `table` over `lock` changes, as `access approve` prints
+    it. Without a lock that can be read that is all the table holds, below the
+    line that says so."""
     if isinstance(lock, AccessTable):
         return tuple(diff_lines(lock, table))
-    return ("first approval" if lock.kind == "missing" else f"first approval (access.lock {lock.kind})",)
+    why = "first approval" if lock.kind == "missing" else f"first approval (access.lock {lock.kind})"
+    return (why, *diff_lines(AccessTable(), table))
 
 
 @dataclasses.dataclass(frozen=True, repr=False)
 class Reach:
     """Notes that become or stop being reachable: how many, and the first
-    `NAMED` of them by path."""
+    `NAMED` of them by path. And repos, all by name: `read` stands for Claude
+    Code's file tools opening them, `write` for their editing them."""
 
     count: int
     paths: tuple[str, ...]
+    repos: tuple[str, ...] = ()
 
 
 Moves = Mapping[str, Mapping[str, Reach]]
@@ -669,8 +678,9 @@ class Plan:
 
     @property
     def gains(self) -> Moves:
-        """The notes each account can newly reach once the plan is approved.
-        The personal account reaches every note and is never in it."""
+        """The notes and repos each account can newly reach once the plan is
+        approved. The personal account reaches them all and is never in it. A
+        repo that nobody claims is open to every account, before and after."""
         return self._moved[0]
 
     @property
@@ -731,15 +741,37 @@ class Plan:
     def _moved(self) -> tuple[Moves, Moves]:
         gains: dict[str, dict[str, Reach]] = {}
         losses: dict[str, dict[str, Reach]] = {}
+        old = self._approved or AccessTable()
         notes = _every_note(self.vault) if self._judged_anew else []
-        for account in self._judged_anew:
+        before, after = self._repos if self.lines else ({}, {})
+        for account in sorted({*old.accounts, *self.table.accounts} - {PERSONAL}):
             for action in ACTIONS:
-                moved = [(note, *self._before_and_after(account, note, action)) for note in notes]
-                for found, these in ((gains, [note for note, had, has in moved if has and not had]),
-                                     (losses, [note for note, had, has in moved if had and not has])):
-                    if these:
-                        found.setdefault(account, {})[action] = Reach(len(these), tuple(these[:NAMED]))
+                moved = [(note, *self._before_and_after(account, note, action))
+                         for note in notes if account in self._judged_anew]
+                turned = [(repo, *self._opened(account, before.get(repo, PERSONAL), after.get(repo, PERSONAL), action))
+                          for repo in sorted({*before, *after}) if action != "log"]
+                for found, side in ((gains, (False, True)), (losses, (True, False))):
+                    these, repos = ([name for name, had, has in names if (had, has) == side] for names in (moved, turned))
+                    if these or repos:
+                        found.setdefault(account, {})[action] = Reach(len(these), tuple(these[:NAMED]), tuple(repos))
         return gains, losses
+
+    @functools.cached_property
+    def _repos(self) -> tuple[Mapping[str, str | None], Mapping[str, str | None]]:
+        """By name the zone of each repo, as the approved table has it and as
+        the plan would: of this machine's as the deny rules judge them, and of
+        those that only a zone names."""
+        found = _surveyed(self.table) or []
+        before, after = (_repo_zones(table, self.vault, found) for table in (self._approved or AccessTable(), self.table))
+        return before, after
+
+    def _opened(self, account: str, was: str | None, now: str | None, action: access.Action) -> tuple[bool, bool]:
+        """Whether the deny rules leave a repo open to `account`, before and
+        after. One that is new gains what a zone opens to it, and one that
+        goes loses that: what nobody claims stands open to both."""
+        old = self._approved or AccessTable()
+        return (_opens(old.accounts[account], was, action) if account in old.accounts else now is None,
+                _opens(self.table.accounts[account], now, action) if account in self.table.accounts else was is None)
 
     def _before_and_after(self, account: str, rel: str, action: access.Action) -> tuple[bool, bool]:
         old = self._approved or AccessTable()
@@ -754,6 +786,18 @@ class Plan:
         old = self._approved or AccessTable()
         had = {reader for was in old.zones.values() if name in was.repos for reader in suggest.readers(old, was.id)}
         return bool(set(suggest.readers(self.table, zone.id)) - had)
+
+
+def _repo_zones(table: AccessTable, vault: Path, repos: denyrules.Survey) -> dict[str, str | None]:
+    here = denyrules.repo_zones(table, vault, repos)
+    known = {same_path_key(name) for name in here}
+    return here | {name: zone.id for zone in table.zones.values() for name in zone.repos if same_path_key(name) not in known}
+
+
+def _opens(account: access.AccountSpec, zone: str | None, action: access.Action) -> bool:
+    if zone is None or zone == PERSONAL:
+        return zone is None
+    return account.allows(zone, "read") and account.allows(zone, action)
 
 
 def _planned(kind: Kind, vault: Path, read: ManifestText, text: str, table: AccessTable, *, rewrites: bool = False,

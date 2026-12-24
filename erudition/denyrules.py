@@ -355,6 +355,13 @@ def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> st
     return _survey_zone(table, folder, origin_of(folder), root, vault, _hints_or_closed(vault, table))
 
 
+def repo_zones(table: AccessTable, vault: Path, repos: Survey) -> dict[str, str | None]:
+    """By name the zone that the deny rules judge each repo of this machine by."""
+    live = _with_noteless(table, vault, repos, _hints_or_closed(vault, table))
+    return {folder.name: PERSONAL if folder.name in live.noteless else _survey_zone(
+        table, folder, origin, folder.parent, vault, live) for folder, origin in repos}
+
+
 def noteless(table: AccessTable, vault: Path, repos: Survey, live: _Live) -> dict[Path, str]:
     """The repos that nothing but `[automation.projects]` names, each with
     the project it is mapped to, where that project's note can't be found.

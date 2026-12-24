@@ -114,10 +114,75 @@ def test_a_revokes_plan_says_what_is_lost(world):
 def test_a_first_approvals_plan_counts_all_an_account_gets(tmp_path, monkeypatch):
     world = build(tmp_path, monkeypatch)
     plan = access_plan.plan_approve(world.vault)
-    assert plan.lines == plan.waiting == ("first approval",) and plan.before.lock is None
+    assert plan.lines == plan.waiting == ("first approval", *ALL_OF_IT) and plan.before.lock is None
     assert {account: sorted(gained) for account, gained in plan.gains.items()} == {
         "acme": ["log", "read", "write"], "zed": ["log", "read", "write"]}
     assert plan.gains["zed"]["read"].paths == ("01-Projects/Zed/Zed.md",)
+
+
+ALL_OF_IT = (
+    "~ projects_root testbox none -> ~/Code",
+    "+ zone professional/acme", "+ notes professional/acme 01-Projects/Acme",
+    "+ remotes professional/acme github.com/acme-corp",
+    "+ zone professional/zed", "+ notes professional/zed 01-Projects/Zed",
+    "+ zone shared/alpha", "+ notes shared/alpha Shared/Alpha",
+    "+ zone shared/beta", "+ notes shared/beta Shared/Beta",
+    "+ zone shared/garden", "+ notes shared/garden 01-Projects/Garden", "+ repos shared/garden Garden",
+    "+ account acme", "+ grant acme professional/acme read,write,log",
+    "+ claude_md acme System/Claude/CLAUDE.scope.md", "+ config_dir acme ~/.claude-acme/.claude",
+    "~ github personal none -> someone",
+    "+ account zed", "+ grant zed professional/zed read,write,log", "+ config_dir zed ~/.claude-zed/.claude",
+)
+
+
+def _a_repo_of(world: World, name: str, origin: str) -> None:
+    repo = world.home / "Code" / name
+    for words in (["init", "-q", str(repo)], ["-C", str(repo), "remote", "add", "origin", origin]):
+        subprocess.run(["git", *words], check=True, capture_output=True)
+
+
+def test_a_new_zone_and_a_new_account_are_shown_with_all_they_open(world):
+    """The yes is given to what is opened, and a zone's name says none of it."""
+    _a_repo_of(world, "Shed", "https://github.com/yard/shed.git")
+    world.swap("[accounts.zed]", '[accounts.yew]\nconfig_dir = "~/.claude-yew"\ndeny = ["02-Areas/Rowing/x.md"]\n'
+               'grants = [{ zone = "shared/yard", allow = ["read"] }]\n\n[accounts.zed]')
+    world.swap('[zones."shared/alpha"]', '[zones."shared/yard"]\nnotes = ["Notes", "02-Areas"]\nrepos = ["Private"]\n'
+               'remotes = ["github.com/yard"]\n\n[zones."shared/alpha"]')
+    plan = access_plan.plan_approve(world.vault)
+    assert plan.lines == (
+        "+ zone shared/yard", "+ notes shared/yard 02-Areas,Notes", "+ remotes shared/yard github.com/yard",
+        "+ repos shared/yard Private",
+        "+ account yew", "+ grant yew shared/yard read", "+ config_dir yew ~/.claude-yew", "+ deny yew 02-Areas/Rowing/x.md")
+    assert plan.gains == {"yew": {"read": Reach(3, ("02-Areas/Rowing/Rowing.md", "Notes/Linked.md", "Notes/Second.md"),
+                                                ("Private", "Shed"))}}
+    assert plan.losses == {account: {action: Reach(0, (), ("Shed",)) for action in ("read", "write")} for account in ("acme", "zed")}
+
+
+def test_the_repos_a_grant_opens_and_a_revoke_closes_are_in_the_plan(world):
+    """By the repo's name and by the origin it has on this machine; one that
+    is on another machine only, by what its zone says."""
+    _a_repo_of(world, "Shed", "https://github.com/yard/shed.git")
+    world.swap('repos = ["Garden"]\n', 'repos = ["Garden", "Elsewhere"]\nremotes = ["github.com/yard"]\n')
+    world.approve()
+    repos = ("Elsewhere", "Garden", "Shed")
+    note = ("01-Projects/Garden/Garden.md",)
+    unread = access_plan.plan_grant(world.vault, "acme", "shared/garden", ["write"])
+    assert unread.gains == {"acme": {"write": Reach(1, note)}}
+    granted = access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "log"])
+    assert granted.gains == {"acme": {"read": Reach(1, note, repos), "log": Reach(1, note)}} and granted.losses == {}
+    access_plan.apply(granted, approve=True)
+    revoked = access_plan.plan_revoke(world.vault, "acme", "shared/garden")
+    assert revoked.losses == granted.gains and revoked.gains == {}
+
+
+def test_a_repo_that_becomes_the_persons_own_is_lost_to_every_account(world):
+    """By the login it is known by, though no zone and no grant changes."""
+    _a_repo_of(world, "Shed", "https://github.com/me-too/shed.git")
+    world.swap('github = ["someone"]', 'github = ["someone", "me-too"]')
+    plan = access_plan.plan_approve(world.vault)
+    assert plan.lines == ("~ github personal someone -> me-too,someone",) and plan.gains == {}
+    assert plan.losses == {account: {action: Reach(0, (), ("Shed",)) for action in ("read", "write")} for account in ("acme", "zed")}
+
 
 
 def test_no_word_of_a_plan_holds_a_sign_that_moves_or_hides_it(world):
@@ -634,11 +699,11 @@ def test_a_file_that_cant_be_read_at_the_apply_refuses_the_plan(world, rel, what
 
 
 @pytest.mark.parametrize("data", [b"<<<<<<< ours\n", b"\xff\xfe not text", b"not a lock"], ids=["in conflict", "not UTF-8", "not TOML"])
-def test_a_broken_lock_is_known_by_its_bytes(world, data):
+def test_a_broken_lock_is_known_by_its_bytes_and_all_the_table_opens_is_shown(world, data):
     world.lock.write_bytes(data)
     plan = access_plan.plan_approve(world.vault)
     assert plan.before.lock == hashlib.sha256(data).hexdigest()
-    assert plan.lines == ("first approval (access.lock unreadable)",)
+    assert plan.lines == ("first approval (access.lock unreadable)", *ALL_OF_IT)
     world.lock.write_bytes(data + b"\n")
     with pytest.raises(Changed):
         _both(plan)
