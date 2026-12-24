@@ -99,11 +99,26 @@ def is_whole(home: str, version: str) -> bool:
 
 
 def newest(home: str) -> str | None:
+    """The newest whole version. One that this machine went back from is the
+    last to be taken: it was left on purpose."""
     try:
         names = os.listdir(os.path.join(home, "versions"))
     except OSError:
         return None
-    return max((name for name in names if rank(name) and is_whole(home, name)), key=rank, default=None)
+    there = [name for name in names if rank(name) and is_whole(home, name)]
+    left = held(home) if len(there) > 1 else None
+    return max((name for name in there if name != left), key=rank, default=None)
+
+
+def held(home: str) -> str | None:
+    """The version that `state.json` holds back."""
+    import json
+
+    try:
+        version = json.loads(read(os.path.join(home, "state.json")) or b"")["held"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return version if isinstance(version, str) and rank(version) else None
 
 
 def choose(home: str) -> str | None:

@@ -31,7 +31,7 @@ import pytest
 
 from erudition import launcher
 from erudition.upgrade import Refusal
-from erudition.versions import Versions
+from erudition.versions import State, Versions
 
 WINDOWS = sys.platform == "win32"
 posix_only = pytest.mark.skipif(WINDOWS, reason="the launcher of macOS and Linux")
@@ -363,6 +363,46 @@ def test_on_windows_a_start_waits_for_a_current_that_is_being_replaced(tmp_path,
 
     monkeypatch.setattr(windows, "time", SimpleNamespace(sleep=rest))
     assert (windows.choose(str(tmp_path)), capsys.readouterr().err) == ("0.22.0", "")
+
+
+GONE_BACK = State("back", "0.23.0", "0.22.0", previous="0.23.0", held="0.23.0", at="2026-12-24T10:00:00+01:00").text().encode()
+NOT_HELD: dict[str, bytes | None] = {
+    "no state": None, "nothing held": GONE_BACK.replace(b'"held": "0.23.0"', b'"held": null'), "cut short": GONE_BACK[:-5], "empty": b"",
+    "another version": GONE_BACK.replace(b'"held": "0.23.0"', b'"held": "0.30.0"'), "a path": GONE_BACK.replace(b'"held": "0.23.0"', b'"held": "../0.23.0"'),
+    "a list": b"[]\n", "a number": b'{"held": 23}\n', "not utf-8": b"\xff\xfe\n"}
+
+
+@pytest.mark.parametrize("args", [("read", "0"), ("hook", "git-guard", "--scope", "acme")], ids=["", "the guard"])
+def test_with_a_current_that_cannot_be_used_the_version_that_was_gone_back_from_stays_unused(tmp_path, form, args):
+    """It is the newest one, and the person had left it."""
+    machine = Machine(tmp_path, form, "0.21.0", "0.23.0", "0.22.0")
+    (machine.home / "state.json").write_bytes(GONE_BACK)
+    current = machine.home / "current"
+    for spoil in (current.unlink, lambda: current.write_bytes(b""), lambda: current.write_bytes(b"0.24.0\n"), lambda: nothing_at(current).mkdir()):
+        spoil()
+        done = machine.run(*args)
+        assert (done.returncode, told(done)["version"]) == (0, "0.22.0"), done
+        assert done.stderr.splitlines()[0].endswith(b"; running 0.22.0")
+
+
+@pytest.mark.parametrize("case", [*NOT_HELD, "a folder"])
+def test_a_state_that_holds_no_version_back_keeps_none_from_running(tmp_path, form, case):
+    machine = Machine(tmp_path, form, "0.23.0", "0.22.0")
+    (machine.home / "current").unlink()
+    if case == "a folder":
+        (machine.home / "state.json").mkdir()
+    elif (data := NOT_HELD[case]) is not None:
+        (machine.home / "state.json").write_bytes(data)
+    done = machine.run("read", "0")
+    assert (done.returncode, told(done)["version"], len(done.stderr.splitlines())) == (0, "0.23.0", 2), done
+
+
+def test_the_version_that_was_gone_back_from_runs_when_there_is_no_other(tmp_path, form):
+    """Else nothing would, and the guard would refuse each command."""
+    machine = Machine(tmp_path, form, "0.23.0")
+    (machine.home / "state.json").write_bytes(GONE_BACK)
+    (machine.home / "current").write_bytes(b"0.22.0\n")
+    assert told(machine.run("read", "0"))["version"] == "0.23.0"
 
 
 @posix_only

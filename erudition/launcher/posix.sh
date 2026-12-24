@@ -57,13 +57,19 @@ if [ -f "$e_home/current" ] && { { IFS= read -r e_version && ! IFS= read -r e_mo
 fi
 
 trap '' PIPE
+e_state='' e_held='' e_left=''
+if [ -f "$e_home/state.json" ]; then { IFS= read -r e_state <"$e_home/state.json"; } 2>/dev/null; fi
+case $e_state in *'"held": "'*'"}') e_held=${e_state##*'"held": "'} e_held=${e_held%'"}'} ;; esac
 e_newest=''
 for e_folder in "$e_home"/versions/*; do
   e_version=${e_folder##*/}
   if is_version "$e_version" && is_whole "$e_version"; then
-    if [ -z "$e_newest" ] || is_newer "$e_version" "$e_newest"; then e_newest=$e_version; fi
+    if [ "$e_version" = "$e_held" ]; then
+      e_left=$e_version
+    elif [ -z "$e_newest" ] || is_newer "$e_version" "$e_newest"; then e_newest=$e_version; fi
   fi
 done
+e_newest=${e_newest:-$e_left}
 if [ -n "$e_newest" ]; then
   echo "erudition: $e_home/current names no installed version; running $e_newest" >&2
   become "$e_newest" "$@"
