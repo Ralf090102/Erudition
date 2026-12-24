@@ -1261,8 +1261,9 @@ def test_the_account_that_asks_last_is_read_for_first(world, tidying, provider, 
     assert provider.begun.wait(60)
     assert tidying.document(acme(world))["state"] == "reading"
     provider.may_read.set()
-    assert unopened(world, tidying) == {"one", "own"}
+    assert unopened(world, tidying, acme(world)) == {"own"}
     assert provider.opened[:2] == [theirs[0], own]
+    assert unopened(world, tidying) == {"one", "own"}
 
 
 # --- what a person keeps (eval 4) --------------------------------------------------------------
