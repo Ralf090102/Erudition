@@ -675,7 +675,11 @@ def _configured_vault() -> Path:
     """The one a command is about that names none. A session can write an
     `erudition.toml` into its repo: that one's vault counts only where the
     machine has no other."""
-    here, machines = config.from_working_folder().vault_path, config.configured_vault_path()
+    here = config.from_working_folder().vault_path
+    try:
+        machines = config.configured_vault_path()
+    except (config.EruditionConfigError, ValueError) as exc:
+        raise AccessCliError(f"This machine's own vault can't be told ({exc}); say which one you mean with --vault.") from exc
     if machines is not None and not access.same_folder(here, machines):
         raise AccessCliError(f"The erudition.toml in this folder names another vault ({here}) than this machine's "
                              f"({machines}); say which one you mean with --vault.")
