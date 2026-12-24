@@ -276,12 +276,13 @@ def test_a_linked_project_folder_still_lends_the_names_of_its_notes(world):
 
 @needs_modes
 def test_a_folder_closed_in_the_areas_is_named_with_an_offered_file_too(world):
-    """The offered file is searched for the names in there; the zone's own
-    folders say nothing about it."""
-    world.write("Shared/Alpha/Sub/x.md", "x\n")
-    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
-    offer = plan.offers.personal_offers[0]
-    with shut(world.vault / "02-Areas/Rowing"), shut(world.vault / "Shared/Alpha/Sub"):
+    """The offered file is searched for the names in there. The names in the
+    zone's own folders are never searched for, wherever the zone lies."""
+    world.write("01-Projects/Garden/Garden.md", "# Garden\n\n[[Linked]]\n")
+    world.write("01-Projects/Garden/Sub/x.md", "x\n")
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read"])
+    [offer] = plan.offers.personal_offers
+    with shut(world.vault / "02-Areas/Rowing"), shut(world.vault / "01-Projects/Garden/Sub"):
         assert plan.hits_in(offer).unread == ["02-Areas/Rowing: not scanned: can't be read (PermissionError)"]
 
 
