@@ -1026,6 +1026,16 @@ def test_a_term_in_an_exempt_folder_is_told_to_both_accounts(new_world, monkeypa
         assert code == 1 and l17(out) == [said] and "\n1 error, " in out and kept is not None and kept["errors"] == 1
 
 
+def test_the_number_of_a_note_counts_none_that_the_account_cant_see(new_world, monkeypatch, capsys):
+    """It would tell that there is another client's folder."""
+    files: dict[str, str | bytes] = {f"01-Projects/Acme/{term}/plan.md": f"{term}\n" for term in (CLIENT, OTHERS_CLIENT)}
+    worlds = [new_world(denied, files, MANIFEST.replace("Acme/Secret", f"Acme/{denied}"), home={f".claude-acme/{TERMS_FILE}": f"{CLIENT}\n{OTHERS_CLIENT}\n"})
+              for denied in (OTHERS_CLIENT, "Secret")]
+    for world, said in zip(worlds, ([""], [" (1)", " (2)"]), strict=True):
+        _at(world, monkeypatch)
+        assert l17(command(capsys)[1]) == [f"error 01-Projects/Acme/***/plan.md{number}: L17 line 1 holds a client term" for number in said]
+
+
 NONE_HERE = "client terms: none on this machine"
 BROKEN = f"error {TERMS_FILE}: L17 isn't UTF-8 text, so it isn't used: save it as UTF-8 text of at most 1 MB, in a file of its own"
 ONLY_SHARED = MANIFEST.replace('  {{ zone = "professional/acme", allow = ["read", "write", "log"] }},\n', "")

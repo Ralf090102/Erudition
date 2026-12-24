@@ -1283,6 +1283,46 @@ def test_l17_leaves_a_term_inside_a_word_alone(vault, capsys, line):
     assert _l17(vault, capsys, line.format(term=TERM, half=TERM[:4], rest=TERM[4:]) + "\n") == []
 
 
+FIRST, SECOND = _made_up(), _made_up()
+"""The words of a client's name that is written with a blank between them."""
+
+
+@pytest.mark.parametrize("line, is_found", [
+    ("{a} {b}", True), ("{a}_{b}", True), ("{a}-{b}", True), ("{a} - {b}", True), ("{a}__{b}", True), ("x_{a}-{b}_api", True), ("{a}\n{b}", True),
+    ("{a}{b}", False), ("{a}.{b}", False), ("{a}/{b}", False), ("x{a}_{b}", False), ("{a}_{b}x", False), ("{a}\n- {b}", False), ("{a}_c_{b}", False)])
+def test_l17_takes_a_dash_and_a_low_line_for_the_blank_between_two_words(vault, capsys, line, is_found):
+    """Names of files are often written so. An item of a list is no next word."""
+    text = line.format(a=FIRST, b=SECOND.upper())
+    assert _l17(vault, capsys, f"{text}\n", f"{FIRST} {SECOND}\n") == (ONE_LINE if is_found else [])
+    if "/" not in line and "\n" not in line:
+        _write(vault, "02-Areas/note.md", "x\n")
+        _write(vault, f"02-Areas/{text} call.md", "x\n")
+        told = [line for line in _command(vault, capsys)[1] if ": L17 " in line]
+        shown = line.replace("{a}", "***").replace("{b}", "").split("***")
+        assert len(told) == is_found and (not told or told[0].startswith(f"error 02-Areas/{shown[0]}***"))
+        assert FIRST not in str(told) and SECOND not in str(told).lower()
+
+
+@pytest.mark.parametrize("term, folder, is_found", [
+    ("{a} {b}", "{A}-{B}", False), ("{a} {b}", "{A}_{B}", False), ("{a} {b}", "{A} {B}", False), ("{a}-{b}", "{A}-{B}", False),
+    ("{a}-{b}", "{A} {B}", True), ("{a}", "{A}-{B}", True)])
+def test_l17_leaves_a_projects_name_alone_as_it_would_find_it(vault, capsys, term, folder, is_found):
+    """Else every link to the project were an error."""
+    term, folder = (text.format(a=FIRST, b=SECOND, A=FIRST.capitalize(), B=SECOND.capitalize()) for text in (term, folder))
+    _write(vault, f"01-Projects/{folder}/plan.md", "x\n")
+    assert _l17(vault, capsys, f"{term} and [[{folder}]]\n", f"{term}\n") == (ONE_LINE if is_found else [])
+
+
+@pytest.mark.parametrize("term", ["{a} {b}", "{a} - {b}", "{a} - _ - {b}"])
+@pytest.mark.parametrize("piece", ["-", " ", "_ ", " -", "{a} "])
+def test_a_long_row_of_dashes_after_a_terms_first_word_takes_no_time(term, piece):
+    terms = lint.ClientTerms([term.format(a=FIRST, b=SECOND)])
+    text = f"{SECOND}\n{FIRST} " + piece.format(a=FIRST) * (100_000 // len(piece))
+    begun = time.process_time()
+    assert terms.lines(text) == ({}, False) and terms.masked(text) == text
+    assert time.process_time() - begun < 5
+
+
 def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
     _terms(f"{TERM}\n")
     _write(vault, "02-Areas/note.md", f"---\nclient: {TERM}\n---\n\nfree\n{TERM} and {TERM}\n")
@@ -1325,6 +1365,26 @@ def test_l17_reads_a_notes_name_and_shows_it_without_the_term(vault, capsys, nam
         code, lines = _command(vault, capsys, *paths)
         assert [line for line in lines if ": L17 " in line] == told and code == bool(told)
     assert [line for line in _command(vault, capsys, "Daily")[1] if ": L17 " in line] == []
+
+
+def test_notes_that_read_alike_without_the_term_are_numbered(vault, capsys, monkeypatch):
+    """In the order of their paths, whatever is found in them, so that each
+    keeps its number as long as the notes are the same."""
+    words = sorted(_made_up() for _ in range(3))
+    _terms("\n".join(words))
+    assert _stop_told(vault) == []
+    calls = [_write(vault, f"00-Inbox/{word} call.md", "x\n") for word in words]
+    _write(vault, f"00-Inbox/{words[0]} review.md", "x\n")
+    said = [f"error 00-Inbox/*** {name}: L17 its name holds a client term" for name in ("call.md (1)", "review.md", "call.md (2)", "call.md (3)")]
+    assert _stop_told(vault) == said and [line for line in _command(vault, capsys)[1] if ": L17 " in line] == said
+    os.utime(_write(vault, f"00-Inbox/{words[1]} call.md", f"{words[1]}\n"), (2_000_000_000, 2_000_000_000))
+    with monkeypatch.context() as patch:
+        hold(patch, calls[0].name)
+        assert _stop_told(vault) == ["error 00-Inbox/*** call.md (2): L17 its name and line 1 hold a client term"], "one that is held is there"
+    for word, text in zip(words, (f"{words[0]}\n", "free\n", f"{words[0]}\n"), strict=True):
+        _write(vault, f"02-Areas/{word}/plan.md", text)
+    told = [line for line in _command(vault, capsys, "02-Areas")[1] if ": L17 " in line]
+    assert told == [f"error 02-Areas/***/plan.md ({n}): L17 line 1 holds a client term" for n in (1, 3)], "so is one that is clean"
 
 
 def test_l17_leaves_the_name_of_a_project_folder_alone(vault, capsys):
@@ -1663,14 +1723,25 @@ def _by_hand(text, term):
     def is_letter(char):
         return char.isalnum() or unicodedata.category(char).startswith("M")
 
-    text, places = folded(text), []
+    def after_the_gap(at, before, part):
+        """Where the next word starts: after blanks, or after dashes, low lines
+        and blanks on one line, unless a word has such a sign there itself."""
+        blank = at + len(text[at:]) - len(text[at:].lstrip())
+        if blank > at and text.startswith(part, blank):
+            return blank
+        end = at
+        while end < len(text) and text[end] != "\n" and (text[end].isspace() or text[end] in "-_"):
+            end += 1
+        return end if end > at and before[-1] not in "-_" and part[0] not in "-_" and text.startswith(part, end) else None
+
+    text, places, parts = folded(text), [], folded(term).split()
     for start in range(len(text)):
         at = start
-        for part in folded(term).split():
-            blank = len(text[at:]) - len(text[at:].lstrip())
-            if (at > start) != (blank > 0) or not text.startswith(part, at + blank):
+        for n, part in enumerate(parts):
+            begins = after_the_gap(at, parts[n - 1], part) if n else at if text.startswith(part, at) else None
+            if begins is None:
                 break
-            at += blank + len(part)
+            at = begins + len(part)
         else:
             if not (start and is_letter(text[start - 1]) and is_letter(text[start]) or at < len(text) and is_letter(text[at - 1]) and is_letter(text[at])):
                 places.append(start)
@@ -1686,6 +1757,9 @@ def test_the_search_finds_what_a_reader_finds(seed):
         text = "".join(rng.choices(LETTERS, k=rng.randint(0, 14)))
         if rng.random() < 0.6:
             text = f"{text[:5]}{rng.choice([term, term.upper(), term.swapcase()])}{text[5:]}"
+        if rng.random() < 0.5:
+            between = rng.choice(["b c", "b k7", "7 b"])
+            term, text = between, f"{text[:5]}{between.replace(' ', rng.choice(['_', '-', ' - ', '_-', chr(10), chr(10) + '- ', '- ' + chr(10), '.']))}{text[5:]}"
         others = [f"{n}q" for n in range(rng.choice([0, 10, 40]))]
         whole, places = _by_hand(text, term) if any(char.isalnum() for char in folded(term)) and term.strip() else ("", [])
         terms = lint.ClientTerms(["\n".join([" ".join(term.split()), *others])])
@@ -1755,7 +1829,8 @@ def test_l18_tells_of_a_rule_that_names_no_check(rules, capsys, line, word):
     "Never push.\nIt breaks.\nProse only.", "Never push (prose\nonly).", "- never push\n  enforced: git-guard", "> never push\n> prose only",
     "never push\n`enforced: git-guard`\nand always ask", "- never push\n\n  enforced: git-guard", "- never push\n\n\n\tprose only",
     "1. free\n2. never push\n   at all\n\n   free\n\n   enforced: git-guard\n3. free", "> - never push\n>\n>   prose only",
-    "- a\n  - never push\n\n    enforced: git-guard"])
+    "- a\n  - never push\n\n    enforced: git-guard", "- never push\n\n  > prose only", ">  - never push\n>\n>    prose only", ">> - never push\n>>\n> >   prose only",
+    "> - never push\n>\n>   > prose only"])
 def test_l18_leaves_a_rule_with_its_check_alone(rules, capsys, text):
     _write(rules, SKILL, text + "\n")
     assert _l18(rules, capsys) == []
@@ -1766,7 +1841,9 @@ def test_l18_leaves_a_rule_with_its_check_alone(rules, capsys, text):
     ("| must a | enforced: x |\n| never b | |", [2]), ("## Never a\nprose only", [1]), ("must a\n---\nprose only", [1]),
     ("must a\n```\nenforced: x\n```", [1]), ("must a\n```\nx\n```\nprose only", [1]), ("- must a\n  ```\n  x\n  ```\n\n  prose only", [1]), ("must a (enforced: )", [1]), ("must a (enforced: <what>)", [1]),
     ("- must a\n\nenforced: x", [1]), ("- must a\n\n- enforced: x", [1]), ("- must a\n\n  - enforced: x", [1]), ("- free\n\n  must a\n\n  must b\n\nprose only", [3, 5]),
-    ("- a\n  - must b\n\n  enforced: x", [2]), ("must a\n\n  enforced: x", [1]), ("- must a\n\n## b\n\n  enforced: x", [1]),
+    ("- a\n  - must b\n\n  enforced: x", [2]), ("must a\n\n  enforced: x", [1]), ("- must a\n\n## b\n\n  enforced: x", [1]), ("- must a\n\n> prose only", [1]), ("- must a\n\n>   prose only", [1]),
+    ("> - must a\n>\n> prose only", [1]), ("> - must a\n\n   prose only", [1]), ("  - must a\n\n  >  prose only", [1]), (">  - must a\n>\n>  prose only", [1]),
+    (">> - must a\n>>\n>    prose only", [1]), ("> - must a\n>\n> >  prose only", [1]),
     ("must a, unenforced: x", [1]), ("must a in prose-only", [1]), ("must a\nfree\nnever b", [1, 3]),
     ("---\nname: plan\ndescription: Always plan.\n---\nmust a", [3, 5])])
 def test_l18_reads_a_check_in_the_rules_own_paragraph_or_item(rules, capsys, text, lines):

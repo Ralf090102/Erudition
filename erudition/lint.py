@@ -92,6 +92,9 @@ _MOST_TERM_LINES = 5
 _FEW_WORDS = 24
 _SHORTEST_ANCHOR = 3
 _HEAD = 1000
+_BLANKS = r"\s++"
+_BLANKS_OR_DASHES = r"(?:(?:[^\S\n]|[-_])++|\s++)"
+_BETWEEN_WORDS_RE = re.compile(r"[\s_-]+")
 _ASCII = bytes(range(128))
 
 RULES_BASELINE = "System/rules-baseline.json"
@@ -661,8 +664,9 @@ def _terms_text(path: Path, within: float) -> str:
 class ClientTerms:
     """The words L17 looks for: each line of `texts` that has a letter or a
     digit, but for the names `but`. They are compared as `folded` has them,
-    and any white space is as good as any other. A word ends where no letter,
-    digit or mark follows. Nothing an instance gives out holds a term.
+    and any white space is as good as any other, and between two words as good
+    as dashes and low lines on one line. A word ends where no letter, digit or
+    mark follows. Nothing an instance gives out holds a term.
 
     A note is read in two steps, since most hold no term: `_candidates` looks
     for one word of each term, and only a term whose word is there is looked
@@ -670,7 +674,13 @@ class ClientTerms:
 
     def __init__(self, texts: Iterable[str] = (), but: Iterable[str] = ()) -> None:
         lines = (" ".join(line.split()) for text in texts for line in folded(text).splitlines())
-        terms = {line for line in lines if _RUN_RE.search(line)} - {folded(name) for name in but}
+        names: dict[str, list[str]] = {}
+        for name in map(folded, but):
+            names.setdefault(_BETWEEN_WORDS_RE.sub(" ", name), []).append(name)
+        terms = {line for line in lines if _RUN_RE.search(line)}
+        for term in [term for term in terms if names and _BETWEEN_WORDS_RE.sub(" ", term) in names]:
+            if any(map(_pattern(term).fullmatch, names[_BETWEEN_WORDS_RE.sub(" ", term)])):
+                terms.remove(term)
         runs = {term: _ASCII_RUN_RE.findall(term) for term in terms}
         common = Counter(run for found in runs.values() for run in found)
         self._by_word: dict[bytes, list[str]] = {}
@@ -709,8 +719,7 @@ class ClientTerms:
         """Where the term stands as a whole word in a `folded` text."""
         pattern = self._patterns.get(term)
         if pattern is None:
-            ended = "(?![a-z0-9])" if term[-1].isascii() and term[-1].isalnum() else ""
-            pattern = self._patterns[term] = re.compile(r"\s+".join(map(re.escape, term.split())) + ended)
+            pattern = self._patterns[term] = _pattern(term)
         found = pattern.search(whole)
         while found:
             start, end = found.span()
@@ -803,6 +812,17 @@ def _anchor(term: str, runs: list[str], common: Counter[str]) -> str:
     letters that has no such run, or only short ones, which many names share."""
     shortest = 1 if term.isascii() else _SHORTEST_ANCHOR
     return min((run for run in runs if len(run) >= shortest), key=lambda run: (common[run], -len(run), run), default="")
+
+
+def _pattern(term: str) -> re.Pattern[str]:
+    """How a term can be written. No sign that a gap can take stands at its
+    ends, so a long row of dashes is gone through once."""
+    first, *rest = term.split()
+    said, before = re.escape(first), first
+    for word in rest:
+        has_a_sign = before[-1] in "-_" or word[0] in "-_"
+        said, before = f"{said}{_BLANKS if has_a_sign else _BLANKS_OR_DASHES}{re.escape(word)}", word
+    return re.compile(f"{said}(?![a-z0-9])" if term[-1].isascii() and term[-1].isalnum() else said)
 
 
 def _is_mark(char: str) -> bool:
@@ -978,6 +998,20 @@ class Seen:
         the archive. Those that are exempt from the note types' rules are
         among them."""
         return [rel for rel in self.scan.notes if _is_authored(rel, self.interface)]
+
+    @cached_property
+    def masked_paths(self) -> dict[str, str]:
+        """How a message names each of these notes, `***` for a term. Those
+        that read alike then are numbered in the order of their paths,
+        whatever was found in them and also while one is held: a number is
+        the same as long as the notes are."""
+        masked = {rel: self.quoted(rel) for rel in sorted(self.scan.files) if rel.endswith(".md") and _is_authored(rel, self.interface)}
+        alike, numbers = Counter(masked.values()), Counter[str]()
+        for rel, shown in masked.items():
+            if alike[shown] > 1:
+                numbers[shown] += 1
+                masked[rel] = f"{shown} ({numbers[shown]})"
+        return masked
 
     @cached_property
     def types(self) -> dict[str, tuple[str | None, str | None]]:
@@ -1334,7 +1368,8 @@ def _client_terms(seen: Seen) -> Iterator[Finding]:
         if lines or in_name:
             ident = "\n".join([*(["its name"] if in_name else []), *(_digest(line) for line in lines.values())])
             said = _places_said(in_name, [*map(str, lines)], has_more)
-            yield Finding("error", rel, "L17", f"{said} a client term", ident, seen.quoted(rel))
+            shown = seen.quoted(rel)
+            yield Finding("error", rel, "L17", f"{said} a client term", ident, shown if shown == rel else seen.masked_paths[rel])
 
 
 def _digest(line: str) -> str:
@@ -1364,24 +1399,27 @@ def _paragraphs(note: Note) -> Iterator[list[tuple[int, str, str]]]:
     """The note's prose in parts, as (line index, line, line with its inline
     code), without the marks of a quote: a paragraph or an item of a list
     each, and a heading, a row of a table and a ruler by itself. What stands
-    further in than an item's mark is the item's, after an empty line too. A
+    further in than an item's mark is the item's, after an empty line too: in
+    the same quote, and a quote of its own when that stands further in. A
     fence ends a part."""
     part: list[tuple[int, str, str]] = []
-    lines, is_alone, is_cut, last, item = note.lines, False, False, -1, -1
+    lines, is_alone, is_cut, last = note.lines, False, False, -1
+    item: list[int] = []
     for index, line in note.prose:
         said, written = line.lstrip("> \t"), lines[index].lstrip("> \t")
         is_cut, last = is_cut or index > last + 1, index
         if not written.strip():
             continue
-        margin = len(line[: len(line) - len(said)].rpartition(">")[2].expandtabs(4))
+        margins = [len(margin.expandtabs(4)) for margin in line[: len(line) - len(said)].split(">")]
         was_alone, is_alone = is_alone, bool(said.startswith("|") or _HEADING_LINE_RE.match(said) or _RULER_RE.fullmatch(said))
         is_item = _LIST_ITEM_RE.match(said) is not None
         is_after_a_gap = bool(part) and index > part[-1][0] + 1
-        if part and (was_alone or is_alone or is_item or is_cut or is_after_a_gap and not 0 <= item < margin):
+        is_the_items = 0 < len(item) <= len(margins) and margins[len(item) - 1] > item[-1]
+        if part and (was_alone or is_alone or is_item or is_cut or is_after_a_gap and not is_the_items):
             yield part
             part = []
         if not part:
-            item = margin if is_item else -1
+            item = margins if is_item else []
         is_cut = False
         part.append((index, said, written))
     if part:
