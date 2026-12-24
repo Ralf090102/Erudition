@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 import ui_world
 from repo_world import HOST, MANIFEST, REPOS, build, clone, git, with_grant
-from test_access_runs import really_held, refused
+from test_access_runs import clock, really_held, refused
 
-from erudition import access, dailynote, denyrules, doctor, hook_account, hooks
+from erudition import access, dailynote, denyrules, doctor, hook_account, hooks, vault
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -837,6 +837,104 @@ def test_a_broken_note_interface_changes_no_rule_when_the_manifest_maps_no_repo(
     capsys.readouterr()
     _refresh(world)
     assert kestrel <= set(_deny(world)) and not third & set(_deny(world)) and capsys.readouterr().err == ""
+
+
+def _half_merged(path: Path) -> None:
+    path.write_text("<<<<<<< ours\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+LOCK_THEN = {
+    "there": lambda _patch, _path: None,
+    "gone": lambda _patch, path: path.unlink(),
+    "held": lambda patch, path: refused(patch, path, 1000),
+    "half merged": lambda _patch, path: _half_merged(path),
+}
+
+
+@pytest.mark.parametrize("lock_is", LOCK_THEN)
+@pytest.mark.parametrize("manifest_is", ["gone", "empty"])
+def test_a_manifest_that_vanishes_once_the_lock_was_read_loses_no_rule(hinted, monkeypatch, capsys, manifest_is, lock_is):
+    """A checkout in the vault takes files away and creates them empty. The
+    caller holds the approved table: what the lock's file says now can't
+    turn that into a vault without accounts."""
+    before, table, survey = _deny(hinted), load_lock(hinted.vault), denyrules.survey
+    files = {path: path.read_bytes() for path in (hinted.manifest, hinted.vault / access.LOCK_PATH)}
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        def meanwhile(root):
+            if hinted.manifest.exists() and hinted.manifest.stat().st_size:
+                hinted.manifest.unlink() if manifest_is == "gone" else hinted.manifest.write_bytes(b"")
+                LOCK_THEN[lock_is](patch, hinted.vault / access.LOCK_PATH)
+            return survey(root)
+
+        patch.setattr(denyrules, "survey", meanwhile)
+        assert _refresh(hinted) == [] and _deny(hinted) == before
+        assert capsys.readouterr().err.startswith(
+            "erudition: deny rules for tundra not updated: can't read which repos the live manifest calls personal: ")
+        assert denyrules.folder_zone(table, hinted.code / "ThirdParty", hinted.code, hinted.vault) == "personal"
+        assert set(_rules(hinted.code / "ThirdParty")) <= set(denyrules.deny_rules(table, "tundra", hinted.vault, HOST))
+    for path, data in files.items():
+        path.write_bytes(data)
+    assert _refresh(hinted) == [] and _deny(hinted) == before and capsys.readouterr().err == ""
+
+
+def test_a_manifest_that_is_gone_for_the_read_alone_loses_no_rule(hinted, monkeypatch, capsys):
+    """There when it is looked at, before and after."""
+    load, before = vault.load_manifest, _deny(hinted)
+
+    def gone(*args):
+        data = hinted.manifest.read_bytes()
+        hinted.manifest.unlink()
+        try:
+            return load(*args)
+        finally:
+            hinted.manifest.write_bytes(data)
+
+    capsys.readouterr()
+    monkeypatch.setattr(vault, "load_manifest", gone)
+    assert _refresh(hinted) == [] and _deny(hinted) == before
+    assert "deny rules for tundra not updated" in capsys.readouterr().err
+
+
+def test_a_projects_folder_that_cant_be_reached_loses_no_rule(world, monkeypatch, capsys):
+    """Since Python 3.14 `is_dir` says no of a folder it can't ask about."""
+    _refresh(world)
+    before, look = _deny(world), Path.stat
+    capsys.readouterr()
+
+    def closed(self, **kwargs):
+        if self == world.code:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return look(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", closed)
+    monkeypatch.setattr(Path, "is_dir", lambda self, **_kwargs: self != world.code and os.path.isdir(self))
+    assert _refresh(world) == [] and _deny(world) == before
+    assert capsys.readouterr().err.startswith(f"erudition: deny rules for tundra not updated: can't read {world.code}: [Errno 13]")
+
+
+@pytest.mark.parametrize("held", ["manifest", "interface"])
+def test_a_file_that_stays_held_is_waited_for_once(hinted, monkeypatch, held):
+    """The guard judges each push of a command by itself, and an answer that
+    comes too late is none. Later it is waited for again."""
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now, lock = clock(monkeypatch), load_lock(hinted.vault)
+    path = hinted.manifest if held == "manifest" else _interface(hinted)
+
+    def judged(times: int) -> float:
+        begun = now[0]
+        assert {denyrules.folder_zone(lock, hinted.code / "ThirdParty", hinted.code, hinted.vault)
+                for _ in range(times)} == {"personal"}
+        return now[0] - begun
+
+    with monkeypatch.context() as patch:
+        refused(patch, path, 100_000)
+        assert 5 <= judged(6) < 5.1
+        now[0] += 60
+        assert 5 <= judged(6) < 5.1
+    left = refused(monkeypatch, path, 2)
+    now[0] += 60
+    assert judged(1) < 0.1 and left == []
 
 
 def test_a_vault_that_never_had_a_manifest_has_no_hints(tmp_path):

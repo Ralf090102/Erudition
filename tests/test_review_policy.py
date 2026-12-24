@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from repo_world import build, git, guard, with_grant
-from test_access_runs import refused
+from test_access_runs import clock, refused
 
 from erudition import bootstrap, denyrules, doctor, hook_account, hooks, review
 
@@ -255,11 +255,26 @@ def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_accoun
 def _unreadable(world, monkeypatch, why: str) -> None:
     if why == "held":
         refused(monkeypatch, world.manifest, 1000)
-    else:
+    elif why == "not toml":
         world.manifest.write_text("[not toml", encoding="utf-8")
+    else:
+        account_of, files = hook_account.account_of, {f: f.read_bytes() for f in (world.manifest, world.vault / "System/access.lock")}
+
+        def then_gone(*args, **kwargs):
+            for path, data in files.items():
+                path.write_bytes(data)
+            read = account_of(*args, **kwargs)
+            for path in files:
+                path.unlink()
+            return read
+
+        monkeypatch.setattr(hook_account, "account_of", then_gone)
 
 
-@pytest.mark.parametrize("why", ["held", "not toml"])
+UNREADABLE = ["held", "not toml", "gone with the lock once that was read"]
+
+
+@pytest.mark.parametrize("why", UNREADABLE)
 def test_a_manifest_that_cant_be_read_means_review_required_for_a_work_account(world, capsys, monkeypatch, why):
     """A note may say so that only its `[automation.projects]` leads to."""
     _unreadable(world, monkeypatch, why)
@@ -268,7 +283,7 @@ def test_a_manifest_that_cant_be_read_means_review_required_for_a_work_account(w
         assert code == 2 and f"{name} needs a reviewer" in err
 
 
-@pytest.mark.parametrize("why", ["held", "not toml"])
+@pytest.mark.parametrize("why", UNREADABLE)
 def test_a_manifest_that_cant_be_read_leaves_the_personal_account_the_zones_and_the_notes(world, capsys, monkeypatch, why):
     _note(world, "Kestrel", "repo: Kestrel\nreview: required\n")
     _unreadable(world, monkeypatch, why)
@@ -296,6 +311,18 @@ def test_a_manifest_held_for_a_moment_gives_the_ordinary_answer(world, capsys, m
             left = refused(patch, world.manifest, 2)
             assert guard(capsys, "gh pr merge 5", world.code / name, _as(world, who))[0] == expected
             assert left == []
+
+
+@pytest.mark.parametrize(("who", "name", "command"), [
+    ("tundra", "Playground", "git push origin feature"), ("personal", "Kestrel", "gh pr merge 5")])
+def test_a_command_of_many_parts_waits_once_for_a_manifest_that_stays_held(world, capsys, monkeypatch, who, name, command):
+    """Claude Code gives a hook a minute, and runs the command after that."""
+    _commit(world.code / name, "feature")
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now = clock(monkeypatch)
+    refused(monkeypatch, world.manifest, 100_000)
+    assert guard(capsys, " && ".join([command] * 12), world.code / name, _as(world, who))[0] == 0
+    assert 1005 <= now[0] < 1006
 
 
 def test_without_a_lock_the_work_account_counts_review_as_required(world, capsys, monkeypatch):

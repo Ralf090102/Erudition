@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import tomllib
+import types
 from collections.abc import Callable
 from pathlib import Path
 
@@ -178,6 +179,15 @@ def refused(monkeypatch, path: Path, times: int) -> list[int]:
     for name in ("read_bytes", "read_text"):
         monkeypatch.setattr(Path, name, refusing(getattr(Path, name)))
     return left
+
+
+def clock(monkeypatch) -> list[float]:
+    """The time as `denyrules` and `dailynote` see it; only their sleep moves it."""
+    now = [1000.0]
+    fake = types.SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(dailynote, "time", fake)
+    monkeypatch.setattr(denyrules, "time", fake)
+    return now
 
 
 @contextlib.contextmanager

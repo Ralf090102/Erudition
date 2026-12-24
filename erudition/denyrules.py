@@ -37,11 +37,14 @@ at all: the repo of any rule may be a personal one that only it names.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import math
 import os
 import stat
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,9 +97,19 @@ class DenyRulesError(RuntimeError):
     JSON object), or something the rules depend on that can't be read."""
 
 
+_given_up: dict[Path, float] = {}
+
+
 def when_free(read: Callable[[], _Read], path: Path) -> _Read:
-    """`read()` of `path`, again for a moment while another program holds it."""
-    return dailynote._retrying(read, path, HELD_SECONDS)
+    """`read()` of `path`, again for a moment while another program holds it.
+    Right after a wait in vain it is tried once: the guard asks anew for each
+    push of a command, and has to answer in time."""
+    waited = time.monotonic() - _given_up.get(path, -math.inf) <= HELD_SECONDS
+    try:
+        return dailynote._retrying(read, path, 0 if waited else HELD_SECONDS)
+    except PermissionError:
+        _given_up[path] = time.monotonic()
+        raise
 
 
 def record_path(vault: Path, account_id: str) -> Path:
@@ -178,8 +191,15 @@ def origin_of(folder: Path) -> str | None:
 
 
 def repo_folders(root: Path | None) -> list[Path]:
-    if root is None or not root.is_dir():
+    """The folders in `root`; none when it isn't there. Raises for one that
+    can't be asked about: it may hold repos."""
+    try:
+        if root is None or not stat.S_ISDIR(root.stat().st_mode):
+            return []
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         return []
+    except OSError as exc:
+        raise DenyRulesError(f"can't read {root}: {exc}") from exc
     return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
@@ -210,53 +230,61 @@ def survey(root: Path | None) -> Survey:
     return [(folder, origin_of(folder)) for folder in repo_folders(root)]
 
 
-def live_manifest(vault: Path) -> Manifest:
+def live_manifest(vault: Path, table: AccessTable | None = None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
-    it is missing though accounts were approved from it."""
+    it is missing or empty though accounts were approved from it. A caller
+    that holds the approved `table` passes it: read again, the lock may be gone
+    as well. Without one, a lock that can't be read may name accounts."""
     path = vault / DEFAULT_MANIFEST_PATH
 
     def read() -> Manifest:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             path.stat()
-        except FileNotFoundError:
-            approved = access.load_lock(vault)
-            if isinstance(approved, AccessTable) and set(approved.accounts) - {PERSONAL}:
-                raise
-        return Vault(vault).manifest
+        manifest = Vault(vault).manifest
+        if manifest == Manifest() and not manifest.access_source and _has_accounts(table or access.load_lock(vault)):
+            raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} is missing or empty")
+        return manifest
 
     return when_free(read, path)
 
 
-def live_hints(vault: Path) -> Hints:
+def _has_accounts(approved: AccessTable | access.LockProblem) -> bool:
+    if isinstance(approved, access.LockProblem):
+        return approved.kind != "missing"
+    return bool(set(approved.accounts) - {PERSONAL})
+
+
+def live_hints(vault: Path, table: AccessTable | None = None) -> Hints:
     """The live manifest's `[automation.projects]` and the note interface's
     projects folder. Raises HintsUnread when either can't be read: without
-    them a personal repo may look like one nobody claims."""
+    them a personal repo may look like one nobody claims. `table` as in
+    `live_manifest`."""
     known: Hints = {}, access.DEFAULT_PROJECTS_NOTES
     hides_repos = True
     try:
-        manifest = live_manifest(vault)
+        manifest = live_manifest(vault, table)
         known = manifest.automation.projects, access.DEFAULT_PROJECTS_NOTES
         hides_repos = bool(manifest.automation.projects)
-        interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / DEFAULT_MANIFEST_PATH)
+        interface = when_free(lambda: Vault.with_manifest(vault, manifest).interface, vault / (manifest.notes_interface or ""))
     except Exception as exc:  # noqa: BLE001
         raise HintsUnread(known, hides_repos, exc) from exc
     return known[0], interface.folders.projects.strip("/") if interface else known[1]
 
 
-def _repo_hints(vault: Path) -> _Live:
+def _repo_hints(vault: Path, table: AccessTable) -> _Live:
     """`live_hints` for judging repos. The projects folder is where a mapped
     repo's note is looked for: with no repo mapped, none hangs on it."""
     try:
-        return _Live(*live_hints(vault))
+        return _Live(*live_hints(vault, table))
     except HintsUnread as exc:
         if exc.hides_repos:
             raise
         return _Live(*exc.known)
 
 
-def _hints_or_closed(vault: Path) -> _Live:
+def _hints_or_closed(vault: Path, table: AccessTable) -> _Live:
     try:
-        return _repo_hints(vault)
+        return _repo_hints(vault, table)
     except HintsUnread as exc:
         return _Live(*exc.known, unclaimed=PERSONAL)
 
@@ -265,7 +293,7 @@ def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> st
     """`access.repo_zone` of the repo at `folder` under `root`, judged with
     its origin and the vault's live hints. While those can't be read, a repo
     that no zone claims is personal: they may be what says so."""
-    return _survey_zone(table, folder, origin_of(folder), root, vault, _hints_or_closed(vault))
+    return _survey_zone(table, folder, origin_of(folder), root, vault, _hints_or_closed(vault, table))
 
 
 def path_rules(path: Path | str, inside: str = "**") -> list[str]:
@@ -424,7 +452,7 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
     `outside_rules`. Unclaimed folders and writable zones get no rule; while
     the live hints can't be read, an unclaimed folder counts as personal."""
     return _wanted(table, account_id, vault, host, survey(table.projects_root(host)), Seen().with_this_process(vault),
-                   _hints_or_closed(vault))
+                   _hints_or_closed(vault, table))
 
 
 def _wanted(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey, seen: Seen,
@@ -492,7 +520,7 @@ class _Found(NamedTuple):
     def on(cls, host: str | None, vault: Path, table: AccessTable) -> _Found:
         repos = survey(table.projects_root(host))
         try:
-            return cls(repos, _repo_hints(vault), None)
+            return cls(repos, _repo_hints(vault, table), None)
         except HintsUnread as exc:
             return cls(repos, _Live(*exc.known), exc)
 

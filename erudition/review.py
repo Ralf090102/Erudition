@@ -415,7 +415,7 @@ def policy(vault: Path | None, table: AccessTable | None, root: Path | None, tar
     if vault is None:
         return REQUIRED if strict else NONE
     try:
-        hints, notes_root = denyrules.live_hints(vault)
+        hints, notes_root = denyrules.live_hints(vault, table)
     except denyrules.HintsUnread as exc:
         if strict:
             return REQUIRED
