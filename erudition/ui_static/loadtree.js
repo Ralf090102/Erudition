@@ -75,16 +75,18 @@ function started({kind, text, items}) {
 function level({items, running = []}, path, whole) {
   const keys = unique([...items, ...running].map(item => `${path}/${labelOf(item)}`));
   const all = items.map((item, at) => ({item, key: keys[at]})), small = all.filter(({item}) => item.tokens < whole * SMALL && !item.own);
-  const last = running.map((item, at) => subagentRow(item, keys[items.length + at], "still running"));
+  const last = running.map((item, at) => subagentRow(item, keys[items.length + at]));
   if (small.length < 2 || small.length === all.length) return [...all.map(itemRow), ...last];
   const key = `${path}/ rest`, open = S.open.has(key), held = total(small.map(({item}) => item));
   return [...all.filter(one => !small.includes(one)).map(itemRow),
     h("li", {class: "rest"}, h("div", {class: "line", "data-tokens": held}, twisty(key, open, () => flip(key), h("span", {class: "name"}, `The rest (${small.length})`)), size(held)),
       open ? h("ul", {class: "tree"}, small.map(itemRow)) : null), ...last];
 }
+/* How a subagent stands whose end nobody told of. */
+const STANDS = {running: "still running", unknown: "no end known"};
 /* One that brought nothing into the context, so without a size. */
-const subagentRow = (item, key, says) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, nameOf(labelOf(item)))),
-  says ? h("p", {class: "small muted why"}, says) : null, windows(item.own, key));
+const subagentRow = (item, key) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, nameOf(labelOf(item)))),
+  item.state ? h("p", {class: "small muted why"}, STANDS[item.state]) : null, windows(item.own, key));
 /* Those whose call nobody knows. */
 function others({items, more}) {
   const key = "how others", open = S.open.has(key), keys = unique(items.map(item => `${key}/${item.target ?? ""}`));
@@ -130,13 +132,13 @@ function itemRow({item, key}) {
 
 const BY = {program: "Claude Code", person: "you", relay: "another thread", task: "a background task", model: "the model"};
 const hook = event => event ? `hook: ${event}` : "a hook";
-/* Under an item: what brought it in, what likely led there, and whether the
-   project declares it. */
+/* Under an item: what brought it in, what likely led there, whether the
+   project declares it, and how a subagent in the background stands. */
 function why(item, key) {
   const from = item.named_by;
   return [item.by === "hook" ? hook(item.event) : BY[item.by], item.skill ? `, following ${item.skill}` : null,
     from ? [BETWEEN, from.hint ? "hinted by Erudition" : [`${GUESS} likely from `, source(from, `${key} from`)]] : null,
-    item.input ? `${BETWEEN}declared: ${item.input}` : null];
+    item.input ? `${BETWEEN}declared: ${item.input}` : null, item.state ? `${BETWEEN}${STANDS[item.state]}` : null];
 }
 function source({name, kind, target, target_kind: as, event}, key) {
   if (kind === "hook") return hook(event);

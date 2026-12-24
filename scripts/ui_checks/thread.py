@@ -2091,12 +2091,16 @@ LONG_CALL = "Read every order of the last nine years and say which cakes were as
 
 def delegating(vault: Path) -> page_world.Transcript:
     """A session with a subagent of each kind in its last two turns, their
-    results far smaller than the file it read beside them."""
+    results far smaller than the file it read beside them. One is in the
+    background, and one stands still since long."""
     log = led(vault)
     log.prompt("Look into the rest")
     log.tool("Read", {"file_path": "every-order.txt"}, "x" * 40_000, 53_900)
     for says in ("Survey the forms", LONG_CALL, "Read every photo"):
         log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 64_000)
+    page_world.launched(log, "toolu_oven", "h", "Look at the oven", tokens=64_100)
+    log.add("assistant", timestamp="2026-03-10T07:05:00.000Z", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_200}, "content": [
+        {"type": "tool_use", "id": "toolu_gone", "name": "Agent", "input": {"description": "Count the trays", "prompt": "p"}}]})
     log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_300}, "content": [
         {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Taste them all", "prompt": "p"}}]})
     return log
@@ -2120,13 +2124,21 @@ def subagents_world(vault: Path) -> None:
         file.write(starts.lines[0] + "\n")
     page_world.subagent(transcript, "e", code, [code / "cakes.py"], "toolu_deep", 21_000, description=f"Deeper: {LONG_CALL}")
     page_world.subagent(transcript, "f", code, [code / "old.py"], "toolu_nobody", 7_000, description="Asked by nobody")
-    page_world.subagent(transcript, "g", code, [], "", 3_000, loaded=loaded)
+    page_world.subagent(transcript, "g", code, [], "", 3_000, loaded=[*loaded, *(code / f"rules/{n:02}.md" for n in range(61))])
+    page_world.subagent(transcript, "h", code, [code / "oven.py"], "toolu_oven", 31_000)
+    stands = page_world.subagent(transcript, "i", code, [code / "trays.py"], "toolu_gone", 11_000)
+    os.utime(stands, (ui_world.NOW.timestamp() - 40 * 60,) * 2)
 
 
 def windows_of(page: Page, name: str) -> list[str]:
     """What stands under a subagent's row of its own window and those of the
     subagents that it started."""
     return [squeeze(text) for text in inner_texts(subagent_row(page, name).locator(":scope > .own"))]
+
+
+def under(page: Page, name: str) -> str:
+    """The line under a subagent's row: what brought it, and how it stands."""
+    return squeeze(subagent_row(page, name).locator(":scope > .why").inner_text())
 
 
 def subagent_row(page: Page, name: str) -> Locator:
@@ -2152,8 +2164,8 @@ def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
     subagent_row(page, "Read every photo").locator(":scope > .own .twisty").click()
     many = subagent_row(page, "Read every photo").locator(":scope > .own-files")
     assert many.locator("li").count() == 60 and many.get_by_text("3 more not listed", exact=True).count() == 1
-    running = subagent_row(page, "Taste them all")
-    assert squeeze(running.locator(":scope > .why").inner_text()) == "still running"
+    assert under(page, "Taste them all") == "still running" and under(page, "Look at the oven") == "the model \u00b7 still running"
+    assert under(page, "Count the trays") == "no end known" and under(page, "Survey the forms") == "the model"
     assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
     assert page.locator(".how .turn").first.locator(":scope > .tree > li").last.locator(".name").first.inner_text() == "Agent \u00b7 Taste them all"
     assert page.locator(".how > *").last.get_attribute("class") == "small muted key"
@@ -2161,7 +2173,7 @@ def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
     assert squeeze(others.inner_text()) == "Other subagents 2", others.inner_text()
     others.locator(".twisty").first.click()
     alone = [squeeze(text) for text in inner_texts(others.locator(".tree > li"))]
-    assert alone == ["general-purpose its own window: 3k tokens at most, read no file, 2 loaded by Claude Code",
+    assert alone == ["general-purpose its own window: 3k tokens at most, read no file, 63 loaded by Claude Code",
                      "Asked by nobody its own window: 7k tokens at most, read 1 file"], alone
     before = page.locator(".how .turn").nth(1).locator(":scope > .line .twisty")
     assert before.get_attribute("aria-expanded") == "false", "the turn before the newest stands open"
@@ -2205,6 +2217,63 @@ def check_a_subagent_at_work_goes_on_in_an_open_view(site: Callable[..., Site]) 
     assert windows_of(page, "Taste them all") == ["its own window: 120k tokens at most, read 40 files"] and page.locator(".how .why", has_text="still running").count() == 0
 
 
+def check_a_subagent_in_the_background_goes_on_in_an_open_view(site: Callable[..., Site]) -> None:
+    """Its call was answered at once and the session stands idle: its numbers
+    follow all the same, until its end is reported."""
+    log: list[page_world.Transcript] = []
+
+    def works(vault: Path, files: int, tokens: int) -> None:
+        code = vault.parent / "code/Shop-Site"
+        page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", "a", code, [code / f"cake-{n}.txt" for n in range(files)], "toolu_a", tokens)
+
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log.append(led(vault))
+        log[0].prompt("Look into the rest")
+        page_world.launched(log[0], "toolu_a", "a", "Taste them all", tokens=54_000)
+        log[0].add("assistant", message={"model": page_world.MODEL, "content": [{"type": "text", "text": "It is on its way."}], "usage": {"input_tokens": 54_300}})
+        save(vault, log[0])
+        works(vault, 1, 9_000)
+
+    s, page = how_open(site, world=world)
+    assert under(page, "Taste them all") == "the model \u00b7 still running"
+    assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
+    works(s.vault, 60, 150_000)
+    page.locator(".how .own", has_text="150k tokens at most, read 60 files").wait_for(timeout=18_000)
+    assert under(page, "Taste them all") == "the model \u00b7 still running"
+    page_world.ends(log[0], "a", "toolu_a")
+    save(s.vault, log[0])
+    page.locator(".how .why", has_text="still running").wait_for(state="detached", timeout=15_000)
+    turn = page.locator(".how .turn").nth(1)
+    if turn.locator(":scope > .line .twisty").get_attribute("aria-expanded") == "false":
+        turn.locator(":scope > .line .twisty").click()
+    assert under(page, "Taste them all") == "the model" and windows_of(page, "Taste them all") == ["its own window: 150k tokens at most, read 60 files"]
+
+
+def check_one_of_two_subagents_ends_while_the_other_stands_still(site: Callable[..., Site]) -> None:
+    """The session writes the one's result and waits on for the other: its
+    context has the same size, and no file of a subagent grew."""
+    log: list[page_world.Transcript] = []
+
+    def world(vault: Path) -> None:
+        led_world(vault)
+        log.append(led(vault))
+        log[0].prompt("Look into the rest")
+        log[0].add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 54_300}, "content": [
+            {"type": "tool_use", "id": f"toolu_{name}", "name": "Agent", "input": {"description": says, "prompt": "p"}}
+            for name, says in (("a", "Taste them all"), ("b", "Count them all"))]})
+        save(vault, log[0])
+        for name in ("a", "b"):
+            page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", name, vault.parent / "code/Shop-Site", [], f"toolu_{name}", 9_000)
+
+    s, page = how_open(site, world=world)
+    assert under(page, "Taste them all") == under(page, "Count them all") == "still running"
+    log[0].add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "x" * 4_000}]}, toolUseResult={"agentId": "a"})
+    save(s.vault, log[0])
+    page.locator(".how .why", has_text="still running").nth(1).wait_for(state="detached", timeout=15_000)
+    assert under(page, "Count them all") == "still running"
+
+
 def check_subagents_from_before_the_last_compaction_are_one_line(site: Callable[..., Site], shots: Path) -> None:
     def world(vault: Path, count: int) -> None:
         led_world(vault)
@@ -2241,7 +2310,7 @@ def check_a_subagent_that_ends_keeps_what_a_person_opened(site: Callable[..., Si
     log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_open", "content": "x" * 4_000}]})
     log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 70_000}})
     save(s.vault, log)
-    page.locator(".how .why", has_text="still running").wait_for(state="detached", timeout=15_000)
+    subagent_row(page, "Taste them all").locator(":scope > .why", has_text="still running").wait_for(state="detached", timeout=15_000)
     row = subagent_row(page, "Taste them all")
     assert squeeze(row.locator(":scope > .why").inner_text()) == "the model" and row.locator(":scope > .own-files li").count() == 1
     assert focused(page) == key and key, (key, focused(page))
@@ -2308,7 +2377,7 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
             cut = page.evaluate("""() => { const right = document.querySelector('.how').getBoundingClientRect().right + 1;
                 return [...document.querySelectorAll('.how .own span:not(.chevron, .leaf, .name)')]
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
-            assert cut == [] and page.locator(".how .own").count() == 7, (width, cut)
+            assert cut == [] and page.locator(".how .own").count() == 9, (width, cut)
             page.screenshot(path=shots / f"subagents-{scheme}-{width}.png", full_page=True)
         s.close()
 

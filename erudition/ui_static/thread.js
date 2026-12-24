@@ -96,12 +96,12 @@ async function askSplit(thread, t) {
 
 /* How the context came to hold it: asked only while that shows, once for
    each change of the thread (its size, a compaction, the agent starting or
-   ending, how far its subagents got while it waits for one) and at most
+   ending, how far its subagents got while one has no end) and at most
    every `TREE_MS`; `again` is a person's second try. */
 async function askTree(thread, t, again = false) {
   const context = t.doc?.context, tree = t.tree;
   if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
-  const {files, bytes} = t.doc.subagents ?? {}, at = `${context.tokens} ${context.compactions} ${t.doc.thread_state} ${files} ${bytes}`;
+  const at = [context.tokens, context.compactions, t.doc.thread_state, ...Object.values(t.doc.subagents ?? {})].join(" ");
   if (tree.at === at && !again) return;
   const early = again ? 0 : (tree.askedAt ?? 0) + TREE_MS - Date.now();
   if (early > 0) {
