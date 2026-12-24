@@ -1643,7 +1643,7 @@ class _ClaudeLog:
         name = _text(given.get(key))
         if not name:
             return given
-        # platform: Windows drops the name before a `..` without a look where a link of that name leads; only Git Bash follows it first.
+        # platform: Windows drops the name before a `..` without a look where a link of that name leads. Git Bash follows it first, but for a whole Windows path or one with `\`.
         find = shellfiles.place if ".." in name and shellfiles.system_of(cwd) is ntpath else shellfiles.reach
         path = find(name, cwd, shellfiles.system_of(cwd))
         return {**given, key: path} if path else {**given, key: "", self._NO_PLACE: name}

@@ -190,7 +190,7 @@ THE_PAGES_FILES = [
     "cat <vault>/.erudition/u?.json",
     "cat <vault>/.erudition/[^x]i.json",
     "cat ../../[[:alpha:]]ault/.erudition/ui.json", "cp -r ../../[[:alpha:]]ault/.erudition x",
-    "curl file://<vault>/.erudition/ui.json", "curl file://localhost<vault>/.erudition/ui.json",
+    "curl file://<vault>/.erudition/ui.json", f"curl file://localhost{'/' if os.name == 'nt' else ''}<vault>/.erudition/ui.json",
     "cat ../../v*/.erudition/ui-*",
     "cat ../../v*/.er*/ui*",
     "cat <vault>/.erudition/{ui,x}.json",

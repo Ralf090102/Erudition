@@ -95,13 +95,30 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - A new check in `doctor` that only the new version's `bootstrap` can mend is a warning at first: an upgrade stops when the new version's doctor fails something the old one's didn't.
 - `pytest -m wheels tests/test_versions.py` upgrades between three releases built from the repo. It needs the network, and the CI job `upgrade` runs it.
 
-## 28 guard-reader (goes with the release it is in)
+## 28 guard-reader
+
+**README**, work accounts, after the access files
+
+- It reads a command as the shell does, including code handed to `bash -c`, `eval`, a heredoc or `tmux`, three levels deep. Code it can't read there (a variable, a substitution, a quote that doesn't close) is refused when it names something a rule is about: write it without nesting, or as separate commands.
+- It also refuses `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, a command that opens the vault's `ui.json` or `ui-logins.json` or its `.erudition` folder as a whole, a `find` that hands one of these to another program, and a command that reads the vault as a whole (`grep -r x <vault>`, `cp -r`, `rg` while standing in it). `cd`, `git -C` and erudition's own commands may name the vault.
+- A command that takes more than about a second to judge is refused, and one whose git doesn't answer within about three seconds: "run it again".
+
+**README**, git-guard's list of destructive commands
+
+- It judges the raw text and the command as the shell composes it, so quotes, a line break or `bash -c '…'` don't hide one. For the personal account, a command that takes too long to judge runs, with a line on stderr.
 
 **README**, what the guard doesn't see
 
-- A folder named through a variable isn't known: `cp -r "$HOME/vault" x` and `find "$HOME/.." -name ui.json -exec cat {} +` get through. Such a `find` is refused only when a pattern spells `.erudition`.
-- On Windows, this machine by another loopback address (`//127.1/C$/…`, `//[::1]/C$/…`) or by a named share gets through. (Its own name and `/proc/cygdrive/c/…` are closed in the sixth round; look at its report before writing this.)
+- A script that a command writes and then runs, a copied program, a path or a command put together from pieces (`$cmd`, `$P/ui.json`), `xargs erudition` with its words from a pipe, and another language's own environment.
+- A folder named through a variable: `cp -r "$HOME/vault" x` and `find "$HOME/.." -name ui.json -exec cat {} +` get through. Such a `find` is refused only when a pattern spells `.erudition`.
+- A search from a folder above the vault (`grep -r x ~`). (Leave this out if 27 closes it.)
+- On Windows this machine by another loopback address (`//127.1/C$/…`, `//[::1]/C$/…`) or by a named share, a path through `/proc/self/…`, and PowerShell's commands as a whole, until 30.
 - What a `grep` between a `find` and the program that opens its list leaves out isn't worked out: such a command is refused.
+
+**CLAUDE.md**
+
+- `shellread.scripts` is the one reader of shell commands: a guard rule takes its commands from `guard.walk` or `shellread.commands` and never parses one itself. The checks on the raw text stay, so a new reading only adds refusals.
+- A question to git or to a disk inside a judgement goes through the guard's own clock, which ends the git it waited for.
 
 ## 15 memory-hygiene, its last round (replaces the second bullet's end above)
 

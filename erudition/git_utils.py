@@ -331,7 +331,9 @@ def _nothing_staged(vault_path: Path) -> bool:
 
 
 _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
-_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
+# platform: every git in a repo writes its message to one file and reads it again; another that begins meanwhile empties it.
+_MESSAGE_LOST = "empty commit message"
+_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
 
 
 def commit_all(vault_path: Path) -> tuple[bool, str | None]:
@@ -368,9 +370,9 @@ def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None
     With nothing staged it still pushes when HEAD is ahead of its upstream:
     another git process (obsidian-git) committed the turn's changes, or an
     earlier push failed. A failed commit is retried only while it lost a race
-    with another git process (that one committed the index, or still holds a
-    lock); any other failure (a hook's rejection, signing, identity) would
-    fail the same way again. A commit that answered "nothing to commit" on
+    with another git process (that one committed the index, still holds a
+    lock, or emptied the file with the message); any other failure (a hook's
+    rejection, signing, identity) would fail the same way again. A commit that answered "nothing to commit" on
     every attempt is no failure: the changes are in the other process's
     commits. Only stdout counts there: git prints that status on stdout,
     while hooks, locks and other errors go to stderr.

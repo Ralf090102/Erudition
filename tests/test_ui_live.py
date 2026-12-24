@@ -124,7 +124,9 @@ def test_a_thread_that_only_writes_on_is_left_to_the_round(vault, listened, writ
 
 def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(vault, listened):  # noqa: F811
     """Its word can lag behind the transcript. One that never agrees is left
-    to the round after three tries, until the transcript shows something else."""
+    to the round after three tries, until the transcript shows something else.
+    The tries are 0.3 s apart by the server's clock; when each is heard here
+    differs by a step of Windows' clock and more."""
     page = listened()
     append(vault, "thread-garden", ASKED)
     until = time.monotonic() + 2
@@ -132,7 +134,7 @@ def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(v
         page.tags("home")
         time.sleep(0.02)
     asked = page.asked_about()
-    assert len(asked) == 3 and min(later - earlier for earlier, later in zip(asked, asked[1:], strict=False)) >= 0.3
+    assert len(asked) == 3 and min(later - earlier for earlier, later in zip(asked, asked[1:], strict=False)) >= 0.2
     append(vault, "thread-garden", ANSWERED, spoken("Done.", "end_turn"))
     page.says("completed")
     assert page.shown() == "idle" and len(page.asked_about()) == 4
@@ -179,18 +181,19 @@ def test_an_accounts_question_never_waits_for_a_thread_it_may_not_see(vault, lis
 @pytest.fixture
 def runs(vault, tmp_path) -> Callable[[Tab, bool], Callable[[], int]]:  # noqa: F811
     """Gives a tab a doctor that notes each run and, when it `answers`, leaves
-    a result; then says how often it ran."""
+    a result before it ends; then says how often it ran."""
     noted = tmp_path / "doctor-runs"
 
     def counted(page: Tab, answers: bool) -> Callable[[], int]:
-        real = page.server.doctor._run_all
+        real = page.server.doctor._run
 
-        def run() -> None:
-            real()
-            if answers:
+        def run(account: str | None = None) -> str | None:
+            problem = real(account)
+            if answers and account is None:
                 ui_world.doctor_result(vault, [], hours_ago=(ui_world.NOW - doctor.dt.datetime.now(doctor.dt.timezone.utc)).total_seconds() / 3600)
+            return problem
 
-        page.server.doctor._run_all = run  # type: ignore[method-assign]
+        page.server.doctor._run = run  # type: ignore[method-assign]
         page.server.doctor.command = (sys.executable, "-c", f"open({str(noted)!r}, 'a').write('x'); print('{{}}')")
 
         def ran() -> int:

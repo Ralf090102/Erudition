@@ -799,6 +799,7 @@ def test_a_kept_count_follows_what_the_account_may_know_of(vault, acme, tmp_path
     long_ago = ui_world.NOW.timestamp()
     for path in (log.save(tmp_path / "home/.claude-acme"), repo, repo / "specs"):
         os.utime(path, (long_ago, long_ago))
+    ui_world.let_the_clock_tick()
     documents, threads, judged = changes.Documents(vault), threadpage.Threads(ui_world.config()), []
     may_see, repo_of = filesight.FileSight.may_see, projectnote.repo_of
     monkeypatch.setattr(filesight.FileSight, "may_see", lambda self, path: judged.append(path) or may_see(self, path))
@@ -949,8 +950,9 @@ def test_a_step_back_takes_a_folder_and_not_the_dot_or_slash_before_it(vault, ac
 def test_a_step_back_leads_where_the_tool_itself_goes(vault, acme, tmp_path, tool, given, path):
     """Tried on Windows on 2026-12-24: Node's `readFileSync` and PowerShell's
     `gc` drop the name before a `..`, wherever a link of that name leads. Git
-    Bash's `cat` follows the link first, as every program does elsewhere: that
-    a shell read then lies elsewhere than its path says, and isn't told."""
+    Bash's `cat` follows the link first, as every program does elsewhere, but
+    drops the name in a whole Windows path, as here, and in one with `\\`.
+    Erudition doesn't tell the two apart and tells neither."""
     code = tmp_path / "code"
     for name in ("menu.md", "docs/menu.md", "deep/menu.md", "deep/v2/menu.md", "Garden/docs/plan.md", "../Garden/docs/plan.md"):
         ui_world.write(code / "Shop-Site", name, "x")
