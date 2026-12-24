@@ -54,9 +54,11 @@ _STRIP = re.compile(r"[\"'`()$]")
 
 class Answers(dict):
     """What git and the disk said while one command is judged, and the seconds
-    waited for it, at most 0.02 each: a busy machine starts git late."""
+    waited for it, at most 0.02 each: a busy machine starts git late.
+    Once it is `over`, a question ends the thread that still works on it."""
 
     waited = 0.0
+    over = False
 
 
 _ANSWERS: ContextVar[Answers | None] = ContextVar("answers", default=None)
@@ -77,6 +79,8 @@ def asked(question: Callable, *about):
     """`question(*about)`, which may wait: asked once in a judgement."""
     answers = _ANSWERS.get()
     answers = Answers() if answers is None else answers
+    if answers.over:
+        raise SystemExit
     if (question, *about) not in answers:
         begun = time.monotonic()
         try:
@@ -197,9 +201,6 @@ _OF_THE_VAULT: dict[tuple[str, ...], str] = {
     **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
 _OF_THE_PAGE = re.compile(r"\.erudition|\bui(?:-logins)?\.json", re.IGNORECASE)
 _UNSURE = re.compile(rf"(?<!^//)\?|[*\[{LIVE}]")
-_SAME_PLACE = ((r"^//[?.]/(?:UNC(/)|(?=[A-Za-z]:))", r"\1\1"), (r"(?i)^//(?:localhost|127\.0\.0\.1)(?=/)", ""),
-               (r"^/+([A-Za-z])[:$](?=/|$)", r"\1:"))
-"""`\\\\?\\C:\\x`, `\\\\?\\UNC\\host\\x`, `//localhost/C$/x` and what follows `file:` open what the plain path does."""
 _STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
 _LONGEST_PATH = 4096
 _BRACES = re.compile(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
@@ -226,7 +227,6 @@ _ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl r
 _OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
 _SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END\s*\{\s*print\s+NR;?\s*\}"
                            r"|(?:[ef]?grep|rg) (?:-[^-\WABCDEMTdefgjmrt]*[cq]\w*|--(?:count|quiet|silent))", re.DOTALL)
-_TESTS = ("[", "[[", "test")
 _ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
 _ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
@@ -288,7 +288,7 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None
         pure = PureWindowsPath(native)
         if pure.is_absolute():
-            return None if _climbs_above_drive(pure) or _elsewhere(native, base) else Path(os.path.normpath(native))
+            return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
     path = asked(Path.expanduser, Path(target))
@@ -335,11 +335,13 @@ def _slashed(path: str) -> str:
     return path.replace("\\", "/") if sys.platform == "win32" else path
 
 
-def _place_quietly(base: Path | None, path: str) -> Path | None:
+def _place_quietly(base: Path | None, path: str, stood_on: bool = False) -> Path | None:
+    """`_place`, None also for a share `_elsewhere` that the command only names: git contacts one that it stands on."""
     try:
-        return _place(base, path)
+        place = _place(base, path)
     except RuntimeError:
         return None
+    return place if stood_on or place is None or not _elsewhere(f"{place}", base) else None
 
 
 def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
@@ -533,9 +535,9 @@ def _from(start: str, path: str) -> str:
     place it. One that starts with a variable may be a full path already."""
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
-    path = _slashed(path)
-    for spelled, plain in _SAME_PLACE:
-        path = re.sub(spelled, plain, path)
+    # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x` and what follows `file:` open what the plain path does
+    path = re.sub(r"(?i)^//(?:localhost|127\.0\.0\.1)(?=/)", "", re.sub(r"^//[?.]/UNC(?=/)", "/", _slashed(path)))
+    path = re.sub(r"^(?://[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
     if sys.platform == "win32":  # platform: `\x` is on the drive one stands on; Git Bash has its drives at /c and /proc/cygdrive/c
         path = re.sub(r"^/(?!/|(?:[A-Za-z]|cygdrive|proc)(?:/|$))", lambda _: f"{_slashed(PureWindowsPath(start).drive)}/", path)
     place = _place_quietly(Path(start), path)
@@ -890,15 +892,13 @@ def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...]
                 done = not (cd or command.grouped or pipeline.commands[1:] or pipeline.joiner in ("||", ")"))
                 plain = done and args[0] in ("cd", "pushd") and args[1:] in ([], [target]) and not (
                     _GLOB.search(target) or target[:1] == "{")
-                here = _place_quietly(here, target.replace(LIVE, "$")) if plain and here and target != "-" else None
+                here = _place_quietly(here, target.replace(LIVE, "$"), stood_on=True) if plain and here and target != "-" else None
                 moved, there = True, LIVE if target == "-" or args[cd] == "popd" else target
                 places = {stand: _from(stand, there) for stand in stands}
                 stay = (at for at, to in places.items() if not (done and (LIVE in to or asked(os.path.isdir, to))))
                 stands = tuple(dict.fromkeys((*stay, *places.values())))
             yield Call("", args, own, False, raw, command, before[1], at > 0, left, gives)
-            in_words = any(LIVE in word for word in command.words)
-            tests = _program("".join(args[(first := shellread.program_at(args)) : first + 1])) in _TESTS
-            yield from _calls(command.inner, *before, left, not tests and (in_words or _takes_on(command, gives)))
+            yield from _calls(command.inner, *before, left, _takes_on(command, gives, any(LIVE in word for word in command.words)))
             for script in command.scripts:
                 yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args), gives)
 
@@ -918,17 +918,17 @@ def _given_on(pipelines: list[Pipeline], given: bool) -> list[list[bool]]:
     return told[::-1]
 
 
-def _takes_on(command: shellread.Command, gives: bool) -> bool:
-    """Whether a list that `command` reads comes to a program that may open what it names: itself, or one that is given
-    what it prints, when the names are in that."""
+def _takes_on(command: shellread.Command, gives: bool, in_words: bool = False) -> bool:
+    """Whether a list that `command` reads, or has `in_words`, comes to a program that may open what it names: itself, or
+    one that it `gives` what it prints, when the names are in that."""
     at = shellread.program_at(command.args)
     name, rest = _program("".join(command.args[at : at + 1])), command.args[at + 1 :]
-    if name not in _ONLY_SHOWS or command.groups()[1] or any(map(_OPENS_WHAT_IT_READS.search, command.args)) or (
-            command.inner and name in ("awk", "sed")):
-        return True
+    opens = in_words or name not in _ONLY_SHOWS or command.groups()[1] or any(map(_OPENS_WHAT_IT_READS.search, command.args)) or (
+        command.inner and name in ("awk", "sed"))
     options = [word for before, word in zip(["", *rest], takewhile("--".__ne__, rest), strict=False)
                if not _TAKES_A_VALUE.fullmatch(f"{name} {before}")]
-    return gives and not any(_SAYS_NO_NAME.fullmatch(f"{name} {said}") for said in ("".join(rest), *options))
+    return name not in ("[", "[[", "test") and bool(opens or (gives and not any(
+        _SAYS_NO_NAME.fullmatch(f"{name} {said}") for said in ("".join(rest), *options))))
 
 
 @dataclass(frozen=True)

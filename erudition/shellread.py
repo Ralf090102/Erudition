@@ -330,8 +330,7 @@ class _Reader:
                     done.append(Pipeline(joiner=here))
             elif self._peek(2) in ("<(", ">("):
                 self.at += 2
-                of_errors = current.words[-1:] == ["2"] and len(current.words) - 1 in current.redirects
-                current.feeds |= here == ">" and not of_errors
+                current.feeds |= here == ">" and not (current.words[-1:] == ["2"] and len(current.words) - 1 in current.redirects)
                 current.inner += self.commands(")")
                 word = (word or "") + ("/dev/fd/63" if self.as_bash else LIVE)
             elif self._peek(3) == "<<<":

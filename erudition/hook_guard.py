@@ -11,13 +11,16 @@ account's judgement, and for the second reading of the personal account's."""
 
 from __future__ import annotations
 
+import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
 from contextvars import copy_context
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
@@ -32,6 +35,10 @@ SECONDS = 0.6
 """Of processor time and of waiting for answers, so a busy machine refuses nothing."""
 LONGEST = 3.0
 """By the clock, for a question that never ends."""
+ANSWERS = 2.0
+"""For the machine that a network share is on to say anything, which Windows may wait a minute for."""
+TOO_MUCH = "this command is too much to judge at once: split it into separate commands"
+TOO_SLOW = "this command isn't judged, as git or the disk took too long to answer: run it again"
 
 ANY_FAILURE = (Exception, SystemExit)
 """How a rule may fail: one that ends the program has judged nothing either."""
@@ -46,7 +53,8 @@ class TooMuchError(Exception):
 def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
     """What `judge` answers, or TooMuchError when its time is over. It works
     in a thread of its own, which is left behind then and ends with the
-    process: no rule has to look at the time, whatever it is doing."""
+    process: no rule has to look at the time, whatever it is doing. A git that
+    it waits for would outlive the process, so that is ended."""
     said: queue.SimpleQueue[Verdict | BaseException] = queue.SimpleQueue()
 
     def work() -> None:
@@ -59,7 +67,8 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
         return time.process_time() + answers.waited
 
     ends, latest = spent() + SECONDS, time.monotonic() + LONGEST
-    threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True).start()
+    working = threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True)
+    working.start()
     while spent() < ends and time.monotonic() < latest:
         try:
             verdict = said.get(timeout=0.02)
@@ -68,8 +77,43 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
         if isinstance(verdict, BaseException):
             raise verdict
         return verdict
-    raise TooMuchError("this command is too much to judge at once: split it into separate commands" if spent() >= ends else
-                       "this command isn't judged, as git or the disk took too long to answer: run it again")
+    why = TOO_MUCH if spent() >= ends else TOO_SLOW
+    answers.over = True
+    _end_what_it_waits_for(working)
+    raise TooMuchError(why)
+
+
+def _end_what_it_waits_for(working: threading.Thread) -> None:
+    """Ends the program that a thread runs with `subprocess.run`, whichever module called it, and one that comes right
+    after it. Half a second is enough for all but a program the system itself can't end."""
+    latest = time.monotonic() + 0.5
+    while working.is_alive() and time.monotonic() < latest:
+        frame = sys._current_frames().get(working.ident or 0)
+        while frame and frame.f_code is not subprocess.run.__code__:
+            frame = frame.f_back
+        if frame is None:
+            return
+        if process := frame.f_locals.get("process"):
+            from erudition import summarise
+
+            summarise._kill_tree(process)
+        working.join(0.02)
+
+
+def wait_for_its_share(folder: Path) -> None:
+    """Returns once the network share that `folder` is on has answered, if it is on one, and raises when it doesn't in
+    time. A judgement asks each share once."""
+    from erudition import guard
+
+    if guard._elsewhere(f"{folder}") and not guard.asked(_answers, PureWindowsPath(folder).drive):
+        raise TooMuchError(TOO_SLOW)
+
+
+def _answers(share: str) -> bool:
+    asking = threading.Thread(target=lambda: os.path.lexists(share), daemon=True)
+    asking.start()
+    asking.join(ANSWERS)
+    return not asking.is_alive()
 
 
 def git_guard(hook_input: dict) -> Verdict:

@@ -7,14 +7,22 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+import time
+from functools import partial
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
 from erudition import guard as git_guard
-from erudition import review
+from erudition import hook_guard, review
 
 HERE, VAULT = "C:/Users/me/code", "C:/Users/me/vault"
+
+
+def _is_there(ask, path: str) -> bool:
+    """The disk's own answer; none on Windows, which would ask the host."""
+    return os.name != "nt" and ask(path.replace("\\", "/"))
 
 
 @pytest.fixture
@@ -35,7 +43,7 @@ def asked(monkeypatch) -> list[str]:
         monkeypatch.setenv(home, "C:/Users/me")
     answers("realpath", lambda path: path.replace("Z:", "\\\\nas\\home"))
     for name in ("lexists", "exists", "isdir", "isfile"):
-        answers(name, lambda path: False)
+        answers(name, partial(_is_there, getattr(os.path, name)))
     answers("samefile", lambda path: "claude-own" in path)
     return paths
 
@@ -66,26 +74,84 @@ def _shares(paths: list[str]) -> set[str]:
     "find //example.com/share -name '*.json' -exec cat {} +",
     "git commit -m 'machines.toml, see https://example.com/o/r'",
 ])
-def test_a_host_that_is_not_the_vaults_is_not_asked(asked, command):
+def test_a_host_that_is_only_named_is_not_asked(asked, monkeypatch, command):
+    monkeypatch.setattr(review.Checkout, "find", lambda folder: asked.append(folder.as_posix()))
     assert _reason(command) is None
+    for strict in (False, True):
+        assert _policy_reason(command, strict) is None
     assert _shares(asked) == set()
 
 
+def _policy_reason(command: str, strict: bool, here: str = HERE) -> str | None:
+    """What the review policy says when every repo needs a reviewer."""
+    with git_guard.judging():
+        said = [review.command_block(command, here, Path(VAULT), lambda target: review.REQUIRED, strict, composed) for composed in (False, True)]
+    return next(filter(None, said), None)
+
+
+@pytest.fixture
+def repo_on_a_share(tmp_path) -> str:
+    """A repo on its branch `main`, by a path that Windows reads as one on a network share and any other system as one of
+    its own: `//private/var/x` is `/private/var/x`."""
+    if os.name == "nt":
+        pytest.skip("two slashes lead to another machine here")
+    git_dir = tmp_path / "repo" / ".git"
+    (git_dir / "refs" / "heads").mkdir(parents=True)
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git_dir / "refs" / "heads" / "main").write_text("0" * 40, encoding="utf-8")
+    return f"/{tmp_path.as_posix()}/repo"
+
+
+ON_IT = {
+    "cd {} && gh pr merge 5": "needs a reviewer", "git -C {} push origin main": "needs a reviewer",
+    "git -C {} commit -m x": "main is the default branch of repo",
+    "cd {} && git commit -m 'see https://example.com/o/r'": "main is the default branch of repo",
+    "cd {} && gh api -X PUT repos/{{owner}}/{{repo}}/pulls/5/merge": "needs a reviewer",
+    "gh pr merge 5": "needs a reviewer", "git push": "needs a reviewer",
+}
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["personal", "work"])
+@pytest.mark.parametrize("command", ON_IT)
+def test_the_review_policy_holds_on_a_share_the_command_stands_on(repo_on_a_share, asked, monkeypatch, command, strict):
+    """As 0.20.0 answered, for both accounts; the share is asked once whether it answers. The stand-in for git knows no
+    remotes and no settings: the repo's files are read."""
+    monkeypatch.setattr(review, "_git", lambda *args: None)
+    said = _policy_reason(command.format(repo_on_a_share), strict, HERE if "{}" in command else repo_on_a_share)
+    assert ON_IT[command] in (said or "")
+    share = PureWindowsPath(repo_on_a_share).drive
+    assert asked.count(share) == 1 and _shares(asked) == {share.lower()}
+
+
+@pytest.mark.parametrize("command", ["git -C //example.com/share/r push", "cd //example.com/share/r && git commit -m x"])
+def test_a_work_accounts_repo_on_a_share_is_placed(asked, command):
+    repos: list[str] = []
+    assert _reason(command, repos=repos) is None
+    assert set(repos) == {"//example.com/share/r"} and _shares(asked) == set()
+
+
+def test_a_share_that_does_not_answer_ends_the_question(asked, monkeypatch):
+    """The wait stands for the minute that Windows gives such a host, for each question."""
+    over = threading.Event()
+    for name in ("lexists", "exists", "isdir", "isfile"):
+        monkeypatch.setattr(os.path, name, lambda path: over.wait(60))
+    monkeypatch.setattr(hook_guard, "ANSWERS", 0.05)
+    begun = time.monotonic()
+    try:
+        for strict in (False, True):
+            with pytest.raises(hook_guard.TooMuchError, match="took too long to answer: run it again"):
+                _policy_reason("cd //example.com/share/r && gh pr merge 5", strict)
+    finally:
+        over.set()
+    assert time.monotonic() - begun < 20
+
+
 @pytest.mark.parametrize(("command", "says"), [
-    ("git -C //example.com/share/r push", "can't tell which repo"),
-    ("cd //example.com/share/r && git commit -m x", "can't tell which repo"),
     ("cat //example.com/share/access.lock", "the access files are the personal account's"),
     ("CLAUDE_CONFIG_DIR=//example.com/share/x erudition ui", "can't start the page as another account"),
 ])
 def test_what_a_rule_needs_to_know_of_it_is_not_known(asked, command, says):
     assert says in (_reason(command) or "")
-    assert _shares(asked) == set()
-
-
-def test_the_review_policy_does_not_ask_it_either(asked):
-    for composed in (False, True):
-        assert review.command_block("git -C //example.com/share/r push; cd //example.com/share && git commit -m x", HERE, Path(VAULT),
-                                    lambda target: review.REQUIRED, False, composed) is None
     assert _shares(asked) == set()
 
 
@@ -98,13 +164,6 @@ def test_the_vaults_own_share_is_judged(asked, vault, command):
     assert _reason(command, vault)
     assert _reason("cat //nas/home/x; git clone https://example.com/o/r.git", vault) is None
     assert _shares(asked) <= {"\\\\nas\\home"}
-
-
-def test_the_review_policy_asks_the_vaults_own(asked, monkeypatch):
-    repos: list[str] = []
-    monkeypatch.setattr(review.Checkout, "find", lambda repo: repos.append(repo.as_posix()))
-    review.command_block("git -C //nas/home/r push; git -C //example.com/share/r push", HERE, Path("Z:/vault"), lambda target: review.REQUIRED, False)
-    assert repos == ["//nas/home/r"]
 
 
 def test_a_repo_on_the_share_one_stands_on_is_placed(asked):

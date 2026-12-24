@@ -6,7 +6,11 @@ account's own repo; none is run."""
 from __future__ import annotations
 
 import ctypes
+import itertools
+import os
 import re
+import signal
+import sys
 import threading
 import time
 
@@ -389,9 +393,16 @@ LONG = {
 }
 
 
+def _what_is_left() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name == "git-guard"]
+
+
 def _stop_what_is_left() -> None:
-    """Ends the thread of a judgement that the hook gave up on, which in the hook's own process ends with it."""
-    for thread in [thread for thread in threading.enumerate() if thread.name == "git-guard"]:
+    """Ends the thread of a judgement that the hook gave up on, which in the hook's own process ends with it. One that asks
+    has ended by itself after a second, so that what is interrupted only reckons. Python 3.11 gives a thread that is just
+    starting its parent's id: it would get the exception, and its parent wait for it for good."""
+    for thread in _what_is_left():
+        thread.join(1)
         while thread.is_alive():
             ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident or 0), ctypes.py_object(SystemExit))
             thread.join(5)
@@ -480,6 +491,58 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
         assert (code, err) == (2, f"BLOCKED: {why}.\n")
     else:
         assert code == 0 and why in err and len(err.splitlines()) == 1, err
+
+
+def test_a_judgement_given_up_on_ends_at_its_next_question(world, capsys, monkeypatch):
+    """The question starts a thread, as each one to git does on Windows for what it prints."""
+    in_any_case = time.monotonic() + 60
+
+    def asks_on(command: str) -> list:
+        for n in itertools.count():
+            if time.monotonic() > in_any_case:
+                return []
+            git_guard.asked(_in_a_thread, n)
+
+    monkeypatch.setattr(hook_guard, "LONGEST", 0.2)
+    monkeypatch.setattr(shellread, "scripts", asks_on)
+    assert _judged(world, capsys, "ls")[0] == 2
+    for thread in _what_is_left():
+        thread.join(20)
+    assert _what_is_left() == []
+
+
+def _in_a_thread(n: int) -> None:
+    reader = threading.Thread(target=int, daemon=True)
+    reader.start()
+    reader.join()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for git is a script")
+@pytest.mark.parametrize("who", ["work", "personal"])
+def test_a_git_that_hangs_does_not_outlive_the_judgement(world, capsys, monkeypatch, tmp_path, who):
+    """Whichever module started it. The stand-in writes down each process it is, and never ends."""
+    started = tmp_path / "started"
+    (tmp_path / "git").write_text(f"#!/bin/sh\necho $$ >> '{started}'\nexec sleep 300\n", encoding="utf-8")
+    (tmp_path / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(hook_guard, "SECONDS", 1_000.0)
+    monkeypatch.setattr(hook_guard, "LONGEST", 1.5)
+    # Only the composed words show the merge, so that the personal account's is judged against the clock too.
+    code, err = _judged(world, capsys, "gh 'p'r 'mer'ge 5", world.work_transcript if who == "work" else world.personal_transcript)
+    left = [int(pid) for pid in started.read_text(encoding="utf-8").split() if _is_there(int(pid))]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    _stop_what_is_left()
+    assert TOO_SLOW in err and code == (2 if who == "work" else 0), err
+    assert left == [] and started.read_text(encoding="utf-8")
+
+
+def _is_there(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 @pytest.mark.parametrize("ends", [SystemExit(0), SystemExit("no"), RecursionError(), MemoryError(), UnicodeError("x")], ids=repr)

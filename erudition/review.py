@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from erudition import access, guard, shellread
+from erudition import access, guard, hook_guard, shellread
 from erudition.access import AccessTable
 from erudition.git_utils import git_output, in_projects_root
 from erudition.manifest import same_path_key
@@ -93,6 +93,7 @@ class Checkout:
     @classmethod
     def find(cls, folder: Path) -> Checkout | None:
         """The work tree holding `folder`, or None."""
+        hook_guard.wait_for_its_share(folder)
         start = Path(os.path.abspath(folder))
         for here in (start, *start.parents):
             dot = here / ".git"
