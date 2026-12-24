@@ -608,14 +608,15 @@ class _Worktrees:
         return found
 
     def _at_both_places(self, folder: Path, tools: tuple[str, ...]) -> list[str]:
-        places = (folder, *self.leads_elsewhere(folder)) if tools else ()
+        places = (folder, *self.leads_elsewhere(folder, tools)) if tools else ()
         return [rule for place in places for rule in path_rules(place) if rule.startswith(tools)]
 
-    def leads_elsewhere(self, folder: Path) -> list[Path]:
-        """Where links lead from a folder of a program's that is denied, to be
-        denied too; nowhere when that would close an account's own."""
+    def leads_elsewhere(self, folder: Path, tools: tuple[str, ...] = ("Read", "Edit")) -> list[Path]:
+        """Where links lead from a folder of a program's that `tools` are
+        denied, to be denied them too; nowhere when that would close an
+        account's own."""
         real = _real(folder)
-        return [] if real == folder or self.keeps_open(real) or self._granted(real) else [real]
+        return [] if real == folder or self.keeps_open(real, tools) or self._granted(real, tools) else [real]
 
     def _denied(self, checkout: Path) -> tuple[str, ...]:
         try:
@@ -665,9 +666,10 @@ class _Worktrees:
         found: list[str] = []
         for (folder, origin), real in self._links.items():
             tools = _denied_tools(self.table, self.account_id, self.zone(folder, origin))
-            if tools and not self.keeps_open(real):
-                by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL)
-                found += [rule for rule in path_rules(real) if rule.startswith(tools) and rule.startswith(by_itself)]
+            by_itself = _denied_tools(self.table, self.account_id, self._zone_there(real, origin) or PERSONAL) if tools else ()
+            tools = tuple(tool for tool in tools if tool in by_itself)
+            if tools and not self.keeps_open(real, tools):
+                found += [rule for rule in path_rules(real) if rule.startswith(tools)]
         return found
 
     @functools.cached_property
@@ -680,18 +682,21 @@ class _Worktrees:
             return self.zone(*top)
         return access.repo_zone(self.table, place / place.name, origin, place)
 
-    def _granted(self, place: Path) -> bool:
-        """Whether the account may read the repo at `place`, by what is there."""
+    def _granted(self, place: Path, tools: tuple[str, ...]) -> bool:
+        """Whether denying `tools` would take a right from the account that it
+        has on the repo at `place`, by what is there."""
         zone = self._zone_there(place, origin_of(place))
-        return zone not in (None, PERSONAL) and self.table.accounts[self.account_id].allows(zone, "read")
+        return zone not in (None, PERSONAL) and self.table.accounts[self.account_id].allows(
+            zone, "read" if "Read" in tools else "write")
 
-    def keeps_open(self, real: Path) -> bool:
-        """Whether a link to the repo at `real` closes nothing there: it holds
-        the projects folder, the home folder or an account's config folder,
-        or is in the account's own; it is T3 Code's home or in it; or it holds
-        a repo that the account is granted. No link and no variable that an
-        account can make counts: T3 Code's home only where it is without one,
-        a repo only by what is at its own place, and not one around `real`.
+    def keeps_open(self, real: Path, tools: tuple[str, ...]) -> bool:
+        """Whether a link to the repo at `real` denies no `tools` there: it
+        holds the projects folder, the home folder or an account's config
+        folder, or is in the account's own; it is T3 Code's home or in it; or
+        it holds a repo where that would take a granted right. No link and no
+        variable that an account can make counts: T3 Code's home only where it
+        is without one, a repo only by what is at its own place, and not one
+        around `real`.
         A clone of a granted repo in it does count, also one that the account
         made: a deny rule has no exception, so the person's own would close."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
@@ -704,7 +709,7 @@ class _Worktrees:
         places = {*self._links.values(), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
             places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
-        return any(self._granted(place) for place in places if place != real and _holds(real, place))
+        return any(self._granted(place, tools) for place in places if place != real and _holds(real, place))
 
     @functools.cached_property
     def _t3_checkouts(self) -> set[Path]:
