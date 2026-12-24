@@ -2998,9 +2998,13 @@ def everything_works(machine: Machine, version: str) -> None:
             done = subprocess.run([found, *options, "erudition --version"], capture_output=True, text=True, encoding="utf-8", timeout=60)
             assert (done.returncode, done.stdout.strip()) == (0, f"erudition {version}"), (shell, done)
     hook = json.dumps({"hook_event_name": "Stop", "session_id": "s", "padding": "x" * 200 * 1024}).encode()
-    for args, sent, code in ((["hook", "stop"], hook, 0), (["doctor", "--vault", str(machine.world["tmp"] / "no vault")], b"", 1), (["quokka"], b"", 2)):
+    harmless, unreadable = (json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": given, "cwd": str(machine.world["tmp"])}).encode()
+                            for given in ({"command": "git status"}, {}))
+    guard, work = ["hook", "git-guard", "--scope", "acme"], {"CLAUDE_CONFIG_DIR": str(machine.world["home"] / ".claude-work" / ".claude")}
+    for args, sent, code, account in ((["hook", "stop"], hook, 0, {}), (guard, harmless, 0, work), (guard, unreadable, 2, work),
+                                      (["doctor", "--vault", str(machine.world["tmp"] / "no vault")], b"", 1, {}), (["quokka"], b"", 2, {})):
         done = subprocess.run([str(machine.program), *args], input=sent, capture_output=True, timeout=120, cwd=machine.world["tmp"],
-                              env=os.environ | {"ERUDITION_VAULT_PATH": str(machine.world["vault"])})
+                              env=os.environ | {"ERUDITION_VAULT_PATH": str(machine.world["vault"])} | account)
         assert done.returncode == code and b"Traceback" not in done.stderr, (args, done)
     anyio.run(a_session, machine, asks)
 
