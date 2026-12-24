@@ -12,7 +12,7 @@ Settings' Access tab lets the owner approve, grant and revoke (D16). **Not merge
    - The server keeps the plan, 10 minutes, for the login that asked; the page never sends a manifest's text. One apply uses it up.
    - Grant or revoke and its approval are one Apply. Waiting changes made elsewhere are in the same plan and listed first, under their own heading, so that none is approved unseen; with some waiting, "See what changes" says so before anything is ticked.
    - Changed meanwhile: "Access changed since you looked. Look again." and nothing is written.
-5. After Apply: the outcome's lines, what failed after the lock included; the sync pushes the access files as "Approve" in "Waiting on you" does today, which now leads to this tab.
+5. After Apply: the outcome's lines, and above them each line of `Outcome.failed` in the bad colour (what the approval stands without, such as an account's deny rules); the sync pushes the access files as "Approve" in "Waiting on you" does today, which now leads to this tab.
 6. Revoking has the same steps as granting. A revoked account's tabs are out at their next request, as today.
 7. Nothing is ticked, planned or applied by a link or an address; no key does it but Enter on the button.
 
