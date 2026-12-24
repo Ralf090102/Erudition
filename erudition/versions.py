@@ -1023,6 +1023,10 @@ def _ask(argv: Sequence[str], seconds: float, folder: Path) -> _Said:
 def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
     """Why the MCP server doesn't answer `initialize` and list its tools, else
     None. Without a vault it gets an empty one: it doesn't start without."""
+    if WINDOWS:
+        # platform: uv's program is a zip file at its end and stands on the `sys.path` of what it starts. What `mcp` imports
+        # platform: keeps each zip file there open, and Windows then neither replaces nor renames the program (error 32).
+        sys.path[:] = [entry for entry in sys.path if not entry.lower().endswith(".exe")]
     import anyio
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client

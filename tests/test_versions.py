@@ -2477,6 +2477,23 @@ def test_a_bridge_that_fails_leaves_uvs_install_as_it_was(unmoved, session, writ
     assert ran(unmoved, None, session="none")[0] == 0 and unmoved.says() == f"erudition {NEW}"
 
 
+def test_no_text_names_the_command_that_deletes_the_launcher():
+    """uv deletes the `erudition` on the PATH with its install, whatever is there by then."""
+    package = Path(erudition.__file__).parent
+    texts = [path for path in package.rglob("*") if path.suffix in (".py", ".sh", ".js", ".html", ".md")]
+    assert len(texts) > 50 and [str(path) for path in texts if "tool uninstall" in " ".join(path.read_text(encoding="utf-8").split())] == []
+
+
+def test_an_upgrade_on_windows_does_not_have_uvs_program_open_as_a_zip_itself(tmp_path, monkeypatch):
+    """There that program stands on `sys.path`, and what `mcp` imports keeps
+    each zip file open that it finds: it could then not be renamed."""
+    program = str(tmp_path / "uv-bin" / "Erudition.EXE")
+    monkeypatch.setattr(sys, "path", [program, *sys.path])
+    monkeypatch.setattr(versions, "WINDOWS", True)
+    assert versions._ask_server([sys.executable, "-c", "pass"], None, 20, tmp_path)
+    assert program not in sys.path and sys.path
+
+
 def doctor_says(machine: Machine, monkeypatch, *before: Path) -> list[str]:
     """What doctor says of the `erudition` on the PATH, which begins with the
     folders `before`. It runs from the version in use, as through the launcher."""
@@ -2764,12 +2781,52 @@ def test_an_install_that_is_reached_another_way_with_a_session_running(machine, 
     assert machine.says() == f"erudition {NEW}"
 
 
+@windows_only
+@pytest.mark.timeout(300)
+def test_uvs_program_that_runs_makes_room_for_the_launcher(unmoved, capsys):
+    """Windows replaces no program that runs, and still renames it. The next
+    upgrade after the session has ended deletes it."""
+    with started(unmoved) as session:
+        code, out = unmoved.upgrade(capsys)
+        assert (code, out[-1]) == (0, unmoved.holds()) and unmoved.says() == f"erudition {NEW}"
+        [away] = unmoved.bin.glob(".erudition.exe-????????.old")
+        assert unmoved.upgrade(capsys)[0] == 0 and away.exists() and session.poll() is None
+        session.stdin.close()
+        assert session.wait(30) == 0
+    until = time.monotonic() + 20
+    while away.exists() and time.monotonic() < until:
+        assert unmoved.upgrade(capsys)[0] == 0
+    assert os.listdir(unmoved.bin) == [unmoved.program.name] and unmoved.says() == f"erudition {NEW}"
+
+
+@windows_only
+@pytest.mark.timeout(300)
+def test_uvs_program_that_a_session_reads_gets_the_bridge_and_the_launcher_after_it(unmoved, capsys):
+    """A session that imported `mcp` has its program open as a zip file, as
+    Python opens any: it can be neither replaced nor renamed."""
+    cli, cached = (unmoved.package() / "cli.py").read_bytes(), _tree(unmoved.cache / "archive-v0")
+    assert os.stat(unmoved.package() / "cli.py").st_nlink > 1, "the file is uv's cache's too"
+    with started(unmoved) as session, open(unmoved.program, "rb"):
+        for _ in range(2):
+            code, out = unmoved.upgrade(capsys)
+            assert (code, out[-1]) == (0, bridge_line(unmoved, NEW)), out
+            assert unmoved.says() == f"erudition {NEW}" and session.poll() is None
+        assert (unmoved.package() / "cli.py").read_bytes().startswith(cli)
+        assert {path: data for path, data in _tree(unmoved.cache / "archive-v0").items() if path in cached} == cached
+        session.stdin.close()
+        assert session.wait(30) == 0
+    code, out = unmoved.upgrade(capsys)
+    assert (code, out[-1]) == (0, unmoved.holds())
+    assert launcher.leads_to(unmoved.program.read_bytes(), unmoved.home) and unmoved.says() == f"erudition {NEW}"
+
+
 # --- three releases of this repo -------------------------------------------
 
 RELEASES = FIRST, SECOND, THIRD = "0.90.1", "0.90.4", "0.90.5"
 REPO = Path(erudition.__file__).resolve().parent.parent
 BY_THE_VERSION_IN_USE = f"""
-import sys
+import os, sys
+sys.path[:0] = filter(None, [os.environ.get("AS_STARTED_BY")])
 from erudition import pins, upgrade
 {OWN_PROCESSES}
 own_processes(sys.argv[2])
@@ -2992,6 +3049,14 @@ class TestReleases:
         assert upgraded(machine, then) == [f"✅ upgrade: {then} installed (pypi), as asked (the vault pins {pins_now(machine)})", machine.holds()]
         assert launcher.leads_to(machine.program.read_bytes(), machine.home)
         everything_works(machine, then)
+
+    @windows_only
+    def test_a_move_that_uvs_program_started_puts_the_launcher_there_at_once(self, released_by_uv, monkeypatch):
+        """uv's program stands on the `sys.path` of what it starts, and its
+        check of the new version imports `mcp`."""
+        monkeypatch.setenv("AS_STARTED_BY", str(released_by_uv.program))
+        assert upgraded(released_by_uv, SECOND)[-1] == released_by_uv.holds()
+        everything_works(released_by_uv, SECOND)
 
     def test_no_start_fails_during_the_move(self, released_by_uv, capsys):
         """200 at least, from before the move until after it. On Windows a
