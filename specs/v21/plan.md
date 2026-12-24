@@ -33,6 +33,7 @@ Facts measured that day, on this repo's work account and the running page:
 | 04 story-reads | Story shows what the shell read, and hides routine commands | 0.21.0 |
 | 05 small-fixes | Known small bugs with a known fix | 0.21.0 |
 | 28 guard-reader | git-guard reads commands as the shell does and refuses a work account what it can't read | 0.21.0 or 0.22.0 |
+| 29 own-programs | No program is started from the folder a session is in (added 2026-12-24) | 0.21.0 |
 | 06 release-21 | Docs, sweep, 0.21.0 | 0.21.0 |
 | 07 install-facts | Spike: how versions can sit side by side on Windows and macOS | 0.22.0 |
 | 08 pins | A pins file, `erudition pin`, who published a version | 0.22.0 |
