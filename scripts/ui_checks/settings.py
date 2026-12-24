@@ -797,7 +797,6 @@ def check_signing_out_takes_no_approval_it_cant_send(site: Callable[..., Site]) 
 OTHER_ZONES = '\n[zones."shared/recipes"]\nnotes = ["01-Projects/Garden"]\n\n[zones."shared/tools"]\nnotes = ["01-Projects/Tools"]\n'
 WAITING_GRANT = ', { zone = "shared/recipes", allow = ["read"] }'
 BOTH_OPENED = {"professional/acme": ("read", "write", "log"), "shared/recipes": ("read", "write")}
-PLAN_REDS = {".counted p.accent, .counted li, .access-part > p.accent": "what a plan opens, and what it found (v21/20)"}
 NOT_KNOWN = "No answer came, so it isn't known whether this was done."
 
 
@@ -889,7 +888,7 @@ def seen_at_every_width(page: Page, shots: Path, name: str) -> None:
             fits(page, f"{name} {scheme}")
             page.screenshot(path=shots / f"access-{name}-{scheme}-{width}.png", full_page=True)
         no_findings(page)
-        stray = [use for use in red_uses(page, {**RED_ALLOWED, **PLAN_REDS}) if not use["allowed"]]
+        stray = [use for use in red_uses(page, RED_ALLOWED) if not use["allowed"]]
         assert not stray, (name, scheme, stray)
     page.set_viewport_size({"width": 1280, "height": 900})
 

@@ -529,6 +529,7 @@ What changes by itself never moves under a person: while one types, selects, hol
 - **Peek:** a note read beside the view that names it: surface, 480 px wide at the right edge with a 1 px border on its left, the whole width under 900 px, over a scrim of the canvas at 60 %. Its two or three plain buttons stay at the top while it scrolls. It lies over the page and under the toasts, and casts no shadow.
 - **Add to inbox:** a second field under Search, on the rail's own ground; over the last 100 of its 500 characters, a muted count at its right end.
 - **To tidy:** a card with one fold, its count in the head. Memories of a group stand side by side from 230 px each, the group's Keep at the right edge above them; hairlines between groups. Red only on the Delete that confirms and on Save.
+- **Who may do what:** a table for each account, a zone a row with hairlines between, Read, Write and Log in 64 px columns at the right edge (48 px at 400 px), each box with a 24 px target. The plan stands under the tables: what is approved first and never folded, what it opens in the accent colour, names in muted text folded after 20. Apply is the view's one filled button once there is a plan; before it, "See what changes" is.
 - **Project tile:** a 20 px square in the text colour with the project's letter in Anton.
 - **Focus ring:** 2 px in the focus role, 2 px off the element, on every control.
 
