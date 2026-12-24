@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap, updates
+from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap, updates
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -324,8 +324,9 @@ class _Home:
     def _access_change(self) -> Iterator[dict[str, Any]]:
         line = access.approval_line(self.vault, self.manifest, self.lock)
         if line:
-            detail = "\n".join(self._access_diff(self.lock)) if isinstance(self.lock, access.AccessTable) else line
-            yield _item("access", "An access change waits for your approval", detail, command=APPROVE)
+            said = map(accesspage.in_words, self._access_diff(self.lock)) if isinstance(self.lock, access.AccessTable) else [line]
+            detail = "\n".join(said)
+            yield _item("access", "An access change waits for your approval", detail)
 
     def _update(self) -> Iterator[dict[str, Any]]:
         if self.update["state"] in updates.WAIT:

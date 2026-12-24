@@ -66,6 +66,8 @@ function items(list, home, filled, start = 1) {
       return h("li", {}, one);
     }
     if (item.kind === "update") return h("li", {}, h("div", {class: "item"}, kindLabel("update", number), updatePart(home.update, "waiting")));
+    if (item.kind === "access") return h("li", {}, needItem(item, home, kindLabel("access", number)),
+      h("a", {class: "button", href: address("settings", "access"), "data-k": "access waits"}, "Look at it"));
     return h("li", {}, item.kind === "draft" ? draftItem(item, drafts.length > 1, kindLabel("draft", number))
       : needItem(item, home, kindLabel(item.kind, number)));
   });

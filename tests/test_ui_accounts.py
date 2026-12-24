@@ -59,24 +59,24 @@ def send(server: Ui, **body) -> tuple[int, str]:
     return server.ask("POST", "/api/drafts", {"expected": {id: DRAFTS.get(id, "x") for id in ids}, **body})[:2]
 
 
-@pytest.mark.parametrize("first, second", [("", "acme"), ("acme", "")])
-def test_two_accounts_share_a_server_and_see_their_own(start_as, vault, first, second):
-    one = start_as(first).login()
-    two = start_as(second).login()
-    assert two.ends() == 0 and two.port == one.port
-    pages = {first: one, second: two}
-    assert names(pages[""]) == ["Bakery", "Garden"] and names(pages["acme"]) == ["Bakery"]
-    assert "viewer" not in pages[""].home() and pages["acme"].home()["viewer"] == "acme"
+def test_two_accounts_share_a_server_and_see_their_own(start_as, vault):
+    """The other way round the owner's page takes over (tests/test_accesspage.py)."""
+    personal = start_as("").login()
+    acme = start_as("acme").login()
+    assert acme.ends() == 0 and acme.port == personal.port
+    assert names(personal) == ["Bakery", "Garden"] and names(acme) == ["Bakery"]
+    assert "viewer" not in personal.home() and acme.home()["viewer"] == "acme"
 
 
 def test_a_personal_page_on_a_work_shells_server_runs_the_real_doctor(start_as, vault):
     """The doctor's child must not run as the shell's account, which is
-    refused. And nothing it finds reaches that shell."""
+    refused. And nothing it finds reaches that shell. The page is a tab from
+    before: one that is opened now takes the server over."""
     result_from(vault, hours_ago=30)
     old = doctor.read_cached(vault, ui_world.HOST, "personal")
     shell = start_as("acme", real_doctor=True).login()
     assert shell.home()["doctor_running"] is False
-    page = start_as("").login()
+    page = tab(shell, vault, "personal")
     assert page.home()["doctor_running"] is True
     assert "gave no result" not in (page.settled()["health"]["message"] or "")
     new = doctor.read_cached(vault, ui_world.HOST, "personal")
@@ -88,11 +88,11 @@ def test_a_personal_page_on_a_work_shells_server_runs_the_real_doctor(start_as, 
 
 def test_the_doctor_gets_none_of_the_shells_settings(start_as, vault):
     result_from(vault, hours_ago=30)
-    start_as("acme").ready()
-    page = start_as("").login()
+    shell = start_as("acme").ready()
+    page = tab(shell, vault, "personal")
     page.home()
     page.settled()
-    assert Path(f"{page.log}.env").read_text(encoding="utf-8").splitlines()[0] == "ERUDITION_HOST"
+    assert Path(f"{shell.log}.env").read_text(encoding="utf-8").splitlines()[0] == "ERUDITION_HOST"
 
 
 def test_an_accounts_page_never_starts_doctor(start_as, vault):
@@ -107,7 +107,7 @@ def test_an_account_that_loses_its_place_is_out_at_once(start_as, vault):
     """For good: its key opens nothing when the account comes back, here or
     after a restart. A lock that can't be read ends nothing. Every request a
     tab makes at once is told the same."""
-    server, personal = start_as("acme").login(), start_as("").login()
+    personal, server = start_as("").login(), start_as("acme").login()
     lock = (vault / access.LOCK_PATH).read_bytes()
     (vault / access.LOCK_PATH).write_text("<<<<<<< ours\n", encoding="utf-8")
     assert answers(server) == (403, "access") and personal.home()["access"]["state"] == "error"
@@ -123,8 +123,8 @@ def test_an_account_that_loses_its_place_is_out_at_once(start_as, vault):
     personal.home()
     (vault / access.LOCK_PATH).write_bytes(lock)
     assert answers(server) == answers(other) == (403, "login") and names(tab(server, vault, "acme")) == ["Bakery"]
-    server.process.kill()
-    server.process.wait(10)
+    personal.process.kill()
+    personal.process.wait(10)
     start_as("").ready()
     assert answers(server) == (403, "login") and answers(personal) == (200, None)
 
@@ -232,8 +232,9 @@ SESSION = "11111111-2222-4333-8444-555555555555"
 
 
 def kept(vault: Path) -> list[dict]:
+    """The logins, without the links nobody used yet."""
     path = vault / ".erudition/ui-logins.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    return [entry for entry in json.loads(path.read_text(encoding="utf-8")) if "link" not in entry] if path.exists() else []
 
 
 def whose(vault: Path) -> list[tuple[str, str | None]]:
@@ -615,6 +616,65 @@ def test_a_thread_whose_login_lives_counts_as_open_after_a_restart(start_as, vau
     assert is_open(), "a closed tab keeps its login"
     assert beside.ask("POST", "/api/bye", {"page": "a", "thread": "t-1", "sign_out": True})[0] == 200
     assert not is_open()
+
+
+@pytest.mark.parametrize("ends", ["stopped", "killed"])
+def test_a_link_nobody_used_yet_opens_the_next_server_and_once_only(start_as, vault, ends):
+    """The owner's page takes over while a thread's agent still has its link."""
+    server = start_as("").login()
+    unused = Ui.__new__(Ui)
+    unused.port, unused.link, unused.key = server.port, control(vault, "login-link", account="acme", thread="t-1")["link"], ""
+    if ends == "stopped":
+        quits(server, vault)
+    else:
+        server.process.kill()
+        server.process.wait(10)
+    second = start_as("").ready()
+    assert not control(vault, "thread-open", account="acme", thread="t-1")["open"], "a link is no open tab"
+    status, text, _ = unused.use_link()
+    assert status == 200 and unused.use_link()[0] == 403
+    unused.key = json.loads(text)["key"]
+    assert names(unused) == ["Bakery"]
+    quits(second, vault)
+    start_as("").ready()
+    assert unused.use_link()[0] == 403 and names(unused) == ["Bakery"]
+
+
+def test_a_kept_link_is_good_no_longer_than_it_was_and_is_no_key(tmp_path):
+    """The clock is a number here."""
+    now, file = [1_000_000.0], ui.LoginFile(tmp_path / "ui-logins.json")
+
+    def server(over=lambda login: False, port: int = 0) -> ui.Session:
+        session = ui.Session(ui.Limits(), file=file, clock=lambda: now[0], port=port)
+        session.restore(over)
+        return session
+
+    first = server()
+    link, beside = first.new_token("acme"), first.new_token("acme", "t-1")
+    assert not any(token in file.path.read_text(encoding="utf-8") for token in (link, beside))
+    now[0] += 59
+    second = server()
+    assert second.login_of(beside) is None and not second.is_open(ui.Login("acme", "t-1"))
+    assert second.log_in(link) is not None
+    now[0] += 2
+    assert first.log_in(link) is None
+    now[0] += 900 - 62
+    kept = file.path.read_text(encoding="utf-8")
+    assert server().log_in(beside) is not None
+    for at, over, port in ((now[0] + 1, None, 0), (now[0] - 7200, None, 0), (now[0], lambda login: login.thread == "t-1", 0), (now[0], None, 5)):
+        file.path.write_text(kept, encoding="utf-8")
+        before, now[0] = now[0], at
+        assert server(over or (lambda login: False), port).log_in(beside) is None, (at, port)
+        now[0] = before
+
+
+def test_a_work_session_that_starts_in_a_thread_ends_the_others_link_there(tmp_path):
+    file = ui.LoginFile(tmp_path / "ui-logins.json")
+    session, later = (ui.Session(ui.Limits(), file=file) for _ in range(2))
+    theirs, own = session.new_token("personal", "t-1"), session.new_token("acme", "t-1")
+    session.bound("acme", "t-1")
+    later.restore(lambda login: False)
+    assert later.log_in(theirs) is None and later.log_in(own) is not None
 
 
 # --- proof before the key (v21/01) ----------------------------------------------------------
