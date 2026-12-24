@@ -122,13 +122,15 @@ class Finding:
     account can't be told. `ident` is what makes
     two runs' findings "the same" at Stop (default: the message); size
     findings use their level, so a file that grows a little doesn't count
-    as new each turn."""
+    as new each turn. `shown` is what a message says for the path, where
+    that isn't the path itself; no state keeps it."""
 
     level: str
     path: str
     rule: str
     message: str
     ident: str = ""
+    shown: str = ""
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -142,7 +144,7 @@ class Finding:
         return frozenset((path, rule, part) for part in said.split("\n"))
 
     def __str__(self) -> str:
-        return f"{self.level} {self.path}: {self.rule} {self.message}"
+        return f"{self.level} {self.shown or self.path}: {self.rule} {self.message}"
 
 
 @dataclass
@@ -896,9 +898,16 @@ class Seen:
         return _short(self.quoted(raw))
 
     @cached_property
+    def authored(self) -> list[str]:
+        """The notes somebody wrote and works with: neither rendered nor in
+        the archive. Those that are exempt from the note types' rules are
+        among them."""
+        return [rel for rel in self.scan.notes if _is_authored(rel, self.interface)]
+
+    @cached_property
     def types(self) -> dict[str, tuple[str | None, str | None]]:
         """Each linted note's `note_type`."""
-        return {rel: note_type(note, self.interface) for rel, note in self.scan.notes.items() if is_linted(rel, self.interface)}
+        return {rel: note_type(self.scan.notes[rel], self.interface) for rel in self.authored if not self.interface.is_exempt(rel)}
 
     def spec(self, note: Note) -> NoteType | None:
         effective = self.types[note.rel][1]
@@ -1239,24 +1248,31 @@ def _project_names(scan: VaultScan, interface: Interface) -> Iterator[str]:
 
 
 def _client_terms(seen: Seen) -> Iterator[Finding]:
-    """L17, one finding a note. It is the same as long as the same lines hold
-    a term, wherever in the note they are."""
-    for rel in seen.types if seen.terms else ():
+    """L17, one finding a note, exempt ones too: a vault exempts its inbox and
+    its templates from the rules for notes. It is the same as long as the same
+    lines hold a term, wherever in the note they are."""
+    names = {rel: rel.rsplit("/", 1)[-1].removesuffix(".md") for rel in seen.authored} if seen.terms else {}
+    is_in_a_name = bool(seen.terms.lines("\n".join(names.values()))[0])
+    for rel, name in names.items():
         lines, has_more = seen.terms.lines(seen.scan.notes[rel].text)
-        if lines:
-            ident = "\n".join(_digest(line) for line in lines.values())
-            yield Finding("error", rel, "L17", f"{_lines_said([*map(str, lines)], has_more)} a client term", ident)
+        in_name = is_in_a_name and bool(seen.terms.lines(name)[0])
+        if lines or in_name:
+            ident = "\n".join([*(["its name"] if in_name else []), *(_digest(line) for line in lines.values())])
+            said = _places_said(in_name, [*map(str, lines)], has_more)
+            yield Finding("error", rel, "L17", f"{said} a client term", ident, seen.quoted(rel))
 
 
 def _digest(line: str) -> str:
     return hashlib.sha256(line.strip().encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
-def _lines_said(numbers: list[str], has_more: bool) -> str:
-    if len(numbers) == 1:
-        return f"line {numbers[0]} holds"
-    last = "more" if has_more else numbers.pop()
-    return f"lines {', '.join(numbers)} and {last} hold"
+def _places_said(in_name: bool, lines: list[str], has_more: bool) -> str:
+    """That a note's name, lines of it, or both hold something."""
+    if not lines:
+        return "its name holds"
+    *first, last = [*lines, "more"] if has_more else lines
+    said = f"lines {', '.join(first)} and {last}" if first else f"line {last}"
+    return f"its name and {said} hold" if in_name else f"{said} hold{'' if first else 's'}"
 
 
 @dataclass(frozen=True)
@@ -1364,7 +1380,7 @@ def read_state(vault: Path, state_name: str | None = None) -> dict | None:
 def _is_finding(found: object) -> bool:
     if not isinstance(found, dict) or not all(isinstance(value, str) for value in found.values()):
         return False
-    fields = {each.name for each in dataclasses.fields(Finding)}
+    fields = {each.name for each in dataclasses.fields(Finding)} - {"shown"}
     return fields - {"ident"} <= found.keys() <= fields
 
 
@@ -1378,7 +1394,7 @@ def write_state(
         "version": _state_version(state_name),
         "errors": errors,
         "warnings": warnings,
-        "findings": [dataclasses.asdict(f) for f in findings],
+        "findings": [{name: value for name, value in dataclasses.asdict(f).items() if name != "shown"} for f in findings],
         "mtimes": mtimes,
         "terms": terms,
     }

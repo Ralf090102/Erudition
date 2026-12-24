@@ -1286,10 +1286,42 @@ def test_l17_leaves_a_term_inside_a_word_alone(vault, capsys, line):
 def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
     _terms(f"{TERM}\n")
     _write(vault, "02-Areas/note.md", f"---\nclient: {TERM}\n---\n\nfree\n{TERM} and {TERM}\n")
-    _write(vault, "00-Inbox/note.md", f"{TERM}\n")
     assert _command(vault, capsys) == (1, ["error 02-Areas/note.md: L17 lines 2 and 6 hold a client term", "1 error, 0 warnings"])
-    _write(vault, "02-Areas/note.md", "free\n" + f"a {TERM}\n" * 40)
-    assert _command(vault, capsys)[1][0] == "error 02-Areas/note.md: L17 lines 2, 3, 4, 5, 6 and more hold a client term"
+
+
+def test_l17_reads_the_notes_that_are_exempt_from_the_rules_for_notes_too(vault, capsys):
+    """An inbox holds what somebody just wrote down. The archive and what is
+    rendered from other notes are read by no rule."""
+    _terms(f"{TERM}\n")
+    exempt = ["00-Inbox/Acme/call.md", "Memory/mine.md", "Templates/project.md"]
+    for rel in [*exempt, "04-Archive/old.md", "00-Inbox/CURRENT.md"]:
+        _write(vault, rel, f"{TERM}\n")
+    interface = vault / "System/note-interface.toml"
+    interface.write_text(f'{INTERFACE}\n[render]\ncurrent = "00-Inbox/CURRENT.md"\n', encoding="utf-8")
+    code, lines = _command(vault, capsys)
+    assert [line for line in lines if ": L17 " in line] == [f"error {rel}: L17 line 1 holds a client term" for rel in exempt]
+    assert code == 1 and lines[-1].startswith("3 errors, ")
+
+
+@pytest.mark.parametrize("name, body, shown, said", [
+    ("02-Areas/{term} kickoff.md", "x\n", "02-Areas/*** kickoff.md", "its name holds"),
+    ("00-Inbox/{Term}.md", "x\n", "00-Inbox/***.md", "its name holds"),
+    ("02-Areas/a_{term}-b.md", "free\n{term}\n", "02-Areas/a_***-b.md", "its name and line 2 hold"),
+    ("02-Areas/{term} a.md", "{term}\n\n{term}\n", "02-Areas/*** a.md", "its name and lines 1 and 3 hold"),
+    ("02-Areas/{term} a.md", "a {term}\n" * 6, "02-Areas/*** a.md", "its name and lines 1, 2, 3, 4, 5 and more hold"),
+    ("02-Areas/{term}/plan.md", "{term}\n", "02-Areas/***/plan.md", "line 1 holds"),
+    ("02-Areas/{term}ish.md", "x\n", None, None), ("02-Areas/{term}/plan.md", "x\n", None, None),
+    ("04-Archive/{term}.md", "x\n", None, None), ("01-Projects/{Term}/{Term}.md", "x\n", None, None)])
+def test_l17_reads_a_notes_name_and_shows_it_without_the_term(vault, capsys, name, body, shown, said):
+    """In Obsidian the name is the title."""
+    _terms(f"{TERM}\n")
+    rel = name.format(term=TERM, Term=TERM.capitalize())
+    _write(vault, rel, body.format(term=TERM))
+    told = [f"error {shown}: L17 {said} a client term"] if shown else []
+    for paths in ([], [rel]):
+        code, lines = _command(vault, capsys, *paths)
+        assert [line for line in lines if ": L17 " in line] == told and code == bool(told)
+    assert [line for line in _command(vault, capsys, "Daily")[1] if ": L17 " in line] == []
 
 
 def test_l17_leaves_the_name_of_a_project_folder_alone(vault, capsys):
@@ -1439,6 +1471,20 @@ def test_a_stop_tells_of_each_line_with_a_term_once(vault, monkeypatch):
         os.utime(note, (2_000_000_000 + n, 2_000_000_000 + n))
         assert _stop_told(vault) == [f"error 02-Areas/note.md: L17 {line} a client term" for line in told], n
         assert TERM not in (vault / ".erudition/lint.json").read_text(encoding="utf-8").lower()
+
+
+def test_a_stop_tells_of_a_name_with_a_term_once(vault):
+    """Beside a line that comes later, and again for another note."""
+    _terms(f"{TERM}\n")
+    assert _stop_told(vault) == []
+    first, second = (_write(vault, f"02-Areas/{TERM} {name}.md", "x\n") for name in ("kickoff", "review"))
+    assert _stop_told(vault) == [f"error 02-Areas/*** {name}.md: L17 its name holds a client term" for name in ("kickoff", "review")]
+    os.utime(first, (2_000_000_000, 2_000_000_000))
+    assert _stop_told(vault) == []
+    os.utime(_write(vault, second.relative_to(vault).as_posix(), f"{TERM}\n"), (2_000_000_000, 2_000_000_000))
+    assert _stop_told(vault) == ["error 02-Areas/*** review.md: L17 its name and line 1 hold a client term"]
+    state = lint.read_state(vault)
+    assert state is not None and state["errors"] == 2 and _stop_told(vault) == []
 
 
 @pytest.mark.parametrize("broken", ["held", "not text"])

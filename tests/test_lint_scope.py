@@ -1007,6 +1007,25 @@ def test_the_personal_stop_agrees_with_its_command_and_names_no_account(new_worl
         assert not [word for word in (CLIENT, OTHERS_CLIENT, "tundra", TERMS_FILE) if word in text.replace("touched_by names", "")]
 
 
+def test_a_term_in_an_exempt_folder_is_told_to_both_accounts(new_world, monkeypatch, capsys):
+    """By the command and at the Stop: exempt is a note from the rules for its type."""
+    note = "00-Inbox/Acme/call.md"
+    world = new_world("box", {note: "x\n"}, MANIFEST.replace('notes = ["01-Projects/Acme"', 'notes = ["00-Inbox/Acme", "01-Projects/Acme"'))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
+    said = f"error {note}: L17 line 1 holds a client term"
+    for n, account in enumerate(["acme", None]):
+        _at(world, monkeypatch, account)
+        scope, state = ["--scope", account] if account else [], f"lint-{account}" if account else None
+        for m, text in enumerate(("x\n", f"{CLIENT}\n")):
+            os.utime(_write(world.vault / note, text), (1_790_000_060 + 2 * n + m, 1_790_000_060 + 2 * n + m))
+            capsys.readouterr()
+            assert hooks.run_hook_cli(["hook", "stop", *scope], stdin_text="{}") == 0
+        assert l17(json.loads(capsys.readouterr().out).get("systemMessage", "")) == [said]
+        code, out, _ = command(capsys)
+        kept = lint.read_state(world.vault, state)
+        assert code == 1 and l17(out) == [said] and "\n1 error, " in out and kept is not None and kept["errors"] == 1
+
+
 NONE_HERE = "client terms: none on this machine"
 UNREADABLE = f"client terms: {TERMS_FILE} isn't UTF-8 text, so it isn't used"
 ONLY_SHARED = MANIFEST.replace('  {{ zone = "professional/acme", allow = ["read", "write", "log"] }},\n', "")
