@@ -403,7 +403,8 @@ def _moved(here: Path | None, target: str | None) -> Path | None:
 class _Folders:
     """Every folder a command may be in when it opens a file. A `cd` adds one
     and drops none, since the guard can't tell whether it ran, succeeded or
-    stayed in a subshell. `unknown` once one can't be placed."""
+    stayed in a subshell. `unknown` once one can't be placed; `/`, which on
+    Windows is a drive's root or Git's folder, then counts as the first too."""
 
     known: frozenset[Path]
     unknown: bool
@@ -412,7 +413,8 @@ class _Folders:
         if target == "-" or LIVE in target or len(self.known) > _MOST_FOLDERS:
             return _Folders(self.known, True)
         places = [_place_quietly(folder, _slashed(target)) for folder in self.known or (None,)]
-        return _Folders(self.known | {p for p in places if p is not None}, self.unknown or None in places)
+        likely = {Path(way) for folder in self.known if None in places and LIVE not in (way := _from(folder.as_posix(), target))}
+        return _Folders(self.known | likely | {p for p in places if p is not None}, self.unknown or None in places)
 
     def place(self, path: str) -> list[Path] | None:
         """Everywhere a relative or full `path` may point, else None when one
