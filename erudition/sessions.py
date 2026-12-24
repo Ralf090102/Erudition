@@ -225,6 +225,11 @@ class Record:
     records name, the first `CWDS_KEPT`. So are two that hold what no result
     spells out: `shown`, the files Claude Code attached or named by itself
     beside its instructions, and `ran`, the shell commands and searches.
+    `named` are those of `reads` that a tool was given or the program
+    loaded; any other only a shell command named, and may be a guess. `most`
+    is the largest size the context ever had. `subagents` are the calls that
+    started one, by their id, each with the index of its turn in `turns`
+    while it has no result, then with None.
     The event of a compaction whose summary has come has `held`, every file
     and note read since the one before or loaded by the program (`Held`).
     `step_start` is the size the latest compaction left (0 without one),
@@ -260,6 +265,9 @@ class Record:
     cwds: list[str] = field(default_factory=list)
     shown: set[str] = field(default_factory=set)
     ran: list[Ran] = field(default_factory=list)
+    named: set[str] = field(default_factory=set)
+    most: int = 0
+    subagents: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -355,8 +363,8 @@ def loads(provider: Provider, record: Record, split: Split | None = None) -> lis
     """How the context came to hold what it holds: the record's turns, each
     with its `items` in the order they came in. An item is that of
     `scaled_steps` with its `cause`, `named_by`, `files` and `shell`
-    (`Record`); one named `UNSEEN` has none of them and is in the latest turn before its
-    step. What came in since the last answer is unscaled. None from a
+    (`Record`), and a subagent's result with the id of its `call`; one named
+    `UNSEEN` has none of them and is in the latest turn before its step. What came in since the last answer is unscaled. None from a
     provider without steps. Items name paths and text: show them only
     through an account's view."""
     steps = steps_for(provider, record, split)
@@ -375,7 +383,7 @@ def loads(provider: Provider, record: Record, split: Split | None = None) -> lis
 
 
 def _caused(item: dict[str, Any], shown: dict[str, Any]) -> dict[str, Any]:
-    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files", "shell") if key in item}}
+    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files", "shell", "call") if key in item}}
 
 
 def _setup_total(split: Split | None) -> int | None:
@@ -1410,8 +1418,10 @@ class _ClaudeLog:
     _TASK = "task-notification"
     _ASK = "AskUserQuestion"
 
-    def __init__(self, session: str) -> None:
+    def __init__(self, session: str, is_subagents: bool = False) -> None:
+        """`is_subagents`: the lines are of a subagent's own transcript."""
         self.record = Record(session, turns=[{"at": "", "kind": "start", "text": ""}])
+        self.is_subagents = is_subagents
         self.custom_title = ""
         self.ai_title = ""
         self.opening: dict[str, str] = {}
@@ -1464,6 +1474,8 @@ class _ClaudeLog:
             cwds=list(self.record.cwds),
             shown=set(self.record.shown),
             ran=list(self.record.ran),
+            named=set(self.record.named),
+            subagents=dict(self.record.subagents),
         )
 
     def feed(self, line: bytes) -> None:
@@ -1476,7 +1488,7 @@ class _ClaudeLog:
             return
         if not isinstance(entry, dict):
             return
-        if entry.get("isSidechain"):
+        if entry.get("isSidechain") and not self.is_subagents:
             self._subagent_used(entry)
             return
         cwd = _text(entry.get("cwd"))
@@ -1553,7 +1565,7 @@ class _ClaudeLog:
             self.record.model = model or self.record.model
             if tokens != self.record.tokens:
                 self.record.tokens = tokens
-                self.points.append((self.record.updated, tokens))
+                self._holds(tokens)
             answer = message.get("id")
             if not isinstance(answer, str) or answer != self.answer_id:
                 self._step(tokens)
@@ -1572,6 +1584,10 @@ class _ClaudeLog:
                 text = _text(block.get("text"))
                 reply["text"] = reply["text"] or text.strip()
                 reply["chars"] += len(text)
+
+    def _holds(self, tokens: int) -> None:
+        self.points.append((self.record.updated, tokens))
+        self.record.most = max(self.record.most, tokens)
 
     def _step(self, tokens: int) -> None:
         reply = self.reply
@@ -1596,6 +1612,8 @@ class _ClaudeLog:
             questions = given.get("questions")
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
+        if name in self._SUBAGENT_TOOLS and isinstance(call, str):
+            self.record.subagents[call] = cause["turn"]
         shell: ShellCall | None = None
         given = self._at_its_place(name, given, cwd)
         searched, alone = _text(given.get("path")) if name == "Grep" else "", _text(given.get(self._NO_PLACE))
@@ -1741,6 +1759,8 @@ class _ClaudeLog:
         call = block.get("tool_use_id")
         if isinstance(call, str):
             self.record.asking.pop(call, None)
+            if call in self.record.subagents:
+                self.record.subagents[call] = None
         made = self.tools.pop(call, None) if isinstance(call, str) else None
         tool, given, cause, opened, named_by, compactions, searched, shell = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
@@ -1750,11 +1770,14 @@ class _ClaudeLog:
         item = {**self._named(tool, given), "cause": cause, **({"files": files, "shell": shell} if opened else {})}
         if tool.startswith("mcp__"):
             item["tool"] = tool
+        if item["kind"] == "subagent":
+            item["call"] = call
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"
         if not block.get("is_error"):
-            self._came(*files, searched)
+            self._came(searched)
+            self._came(*files, by_shell=True)
         if named_by and (item["kind"] in ("file", "note") or opened):
             item["named_by"] = named_by
         item["chars"] = len(text)
@@ -1883,14 +1906,17 @@ class _ClaudeLog:
             return bool(given.get("content"))
         return name != "str_replace_in_note" and not given.get("overwrite")
 
-    def _came(self, *paths: str) -> None:
+    def _came(self, *paths: str, by_shell: bool = False) -> None:
         for path in filter(shellfiles.names_a_file, paths):
             self.record.reads[path] = self.record.reads.get(path, 0) + 1
+            if not by_shell:
+                self.record.named.add(path)
 
     def _read(self, path: str, text: str) -> None:
         if path:
             self._event("read", path=path)
             self.record.reads[path] = self.record.reads.get(path, 0) + 1
+            self.record.named.add(path)
             self._noted(path, len(text))
 
     def _changed(self, path: str, given: dict[str, Any], created: bool) -> None:
@@ -1914,12 +1940,13 @@ class _ClaudeLog:
             self.record.auto_compaction = AutoCompaction(self.record.updated, self.record.model, before)
         for tokens in (before, after):
             self.compaction_points.add(len(self.points))
-            self.points.append((self.record.updated, tokens))
+            self._holds(tokens)
         self.record.compactions += 1
         self.record.tokens = after
         self.record.note_chars.clear()
         self.record.steps, self.record.step_start, self.record.prompts = [], after, 0
         self.record.turns = []
+        self.record.subagents = {call: None if turn is None else 0 for call, turn in self.record.subagents.items()}
         self._turn("compacted", "", self.record.updated)
         self.names = _Names()
         self.answer_id, self.reply, self.pending, self.body_of = None, None, [], None
@@ -1947,6 +1974,18 @@ class _ClaudeLog:
         self.record.events[at] = {**self.record.events[at], "held": (
             *(summary.of(path, times, path in stays) for path, times in came.items()),
             *(Held(path, stays=True) for path in sorted(self.loaded)))}
+
+
+def subagents_record(transcript: Path) -> Record:
+    """What a subagent's own transcript holds, whose records Claude Code
+    marks as beside the session: of a subagent they are its own. Raises
+    OSError when it can't be read. A line that isn't whole yet is left out."""
+    log = _ClaudeLog(transcript.stem, is_subagents=True)
+    with transcript.open("rb") as handle:
+        for line in handle:
+            if line.endswith(b"\n"):
+                log.feed(line)
+    return log.snapshot()
 
 
 class ClaudeReader:
