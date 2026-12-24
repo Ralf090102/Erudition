@@ -209,7 +209,7 @@ _MANY, _LONG, _MOST_FOLDERS, _MOST_PATHS = 100, 400, 20, 10_000
 _TEMPORARY = "TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile"
 """Variables, and names in a script, that hold the folder for passing files."""
 _MOVES, _ENDS = frozenset(("cd", "pushd", "popd")), frozenset(("done", "fi", "esac", "}"))
-_LISTS = frozenset("ls dir find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep".split())
+_LISTS = frozenset("ls dir find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep tee".split())
 _GIT_LISTS = frozenset("add branch checkout commit fetch init ls-files mv pull push restore rm stash status switch tag".split())
 _RUNS_ANOTHER = frozenset(("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch"))
 _SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
@@ -320,7 +320,9 @@ class _Walk:
         program = commands._from_program(words)
         name = _SLASH.split(program[0] if program else begins)[-1].removesuffix(".exe")
         only_lists = name in _LISTS and not _RUNS_ANOTHER & set(program) or name == "git" and _GIT_LISTS & set(shellfiles._operands(program[1:], shellfiles._GIT)[0][:1])
-        listed = set[Named]()
+        listed, writes = set[Named](), name == "tee"
+        if writes:
+            self.read |= self.named(targets := [word for word in program[1:] if "\n" not in word]) | self._taken(targets)
         if name in _MOVES:
             self._move(words[words.index(begins) + 1:])
         elif name in _ENDS:
@@ -331,9 +333,9 @@ class _Walk:
         elif program and not only_lists:
             listed = self._reader(name, program[1:], words, piped) | self.named(part.texts, as_text=True)
         else:
-            listed = self._shown([*words, *part.texts], [*fed, *piped])
+            listed = self._shown([*words, *part.texts, *(piped if writes else ())], [*fed, *piped])
         self.listed |= listed
-        if part.written or name == "export":
+        if part.written or writes or name == "export":
             self.left |= listed
         piped += [*words, *part.texts, *([_ANY] if name in _ENDS or self.may_stand_elsewhere else [])]
 
@@ -598,7 +600,7 @@ _PS_OF_A_VALUE = re.compile(r"^(\$\{?\w+\}?|)(?:\.\w+|\[[^\]]*\])+$")
 _PS_IN_A_STRING = re.compile(r"(?<=\$\()(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))+(?=\))")
 _PS_SCOPE = re.compile(r"(\$\{?)\w+:(?=\w)")
 _IN_POWERSHELL = {name: does for does, names in {
-    "cat": "get-content gc type", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location pop-location",
+    "cat": "get-content gc type", "tee": "set-content sc add-content ac out-file tee-object", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location pop-location",
     "echo": "select-object select sort-object measure-object format-table ft format-list fl foreach-object % where-object ? write-output write-host get-location ! "
             "test-path resolve-path rvpa join-path split-path out-null remove-item new-item if elseif else foreach for while do switch try catch finally function param",
 }.items() for name in names.split()}

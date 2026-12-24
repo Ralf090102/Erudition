@@ -573,6 +573,8 @@ NOTHING_READ = dict.fromkeys((
     "ls <F> |\n  head", "ls <F>\ncat notes.md", "ls <F>; cat data.json | python -m json.tool", "git -C <V> checkout HEAD -- Memory",
     "while read -r f; do echo \"$f\"; done <<'E'\n<F>/style.md\nE", "cat <P>/{notes/memory,x/y}.md", "env -C ~/other sh -c 'cat memory/*.md'", "cat {src/memory,docs}/*.md",
     "git --git-dir ~/other/.git show HEAD:memory/a.md", "npm --prefix ~/other run lint -- 'memory/*.md'",
+    # What is written to a file is no script.
+    "echo 'cat <F>/*.md' | tee -a notes.md", "ls <F> | tee names.txt", "tee notes.md <<'E'\nThey lie in <F>/*.md.\nE",
     # Lists alone, by any program.
     "dir <F>", "find ~/.claude/projects -type d -name memory", "find ~/.claude/projects -name memory -type d | wc -l", "git -C <V> status --short Memory",
     "find ~/.claude/projects -name '*.md' | grep memory | wc -l",
@@ -684,9 +686,16 @@ def test_a_command_nobody_can_read_that_empties_the_list_is_told_with_its_day(ma
 
 _CODE = "".join(f"show({{'a/{n}', to: 'b'}})\n" for n in range(6)) + "".join(
     f"one[{n}] = read('src/{n}.md')[0]\nconst two{n} = root + 'src/{n}/two' + '/three'\n" for n in range(200))
+_NAMES = "\n".join(['exempt = ["Inbox/", "Memory/"]', "[memory]", 'folder = "memory"', "assert note.folders.memory == Folders.memory", 'KINDS = [["memory", "Memories"]]'])
 IN_POWERSHELL = {
     # A text with braces in it that is written, over several lines.
     f"@'\n{_CODE}\n'@ | Set-Content x.ts": set(),
+    # What is written to a file is no script, unless it is run; a memory that is written counts.
+    f"@'\n{_NAMES}\n'@ | Set-Content x.toml": set(), f"Set-Content -Path x.toml -Value @'\n{_NAMES}\n'@": set(), f"@'\n{_NAMES}\n'@ | Out-File -Append x.toml; ls": set(),
+    "Set-Content x.md -Value @'\n<F>/*.md\nis where they lie\n'@": set(), "'gc <F>/*.md' | Set-Content x.txt": set(), "gci <F> | Out-File names.txt": set(), "gc <F>/style.md | Set-Content x.md": {"style"},
+    "@'\ngc <F>/*.md\n'@ | Set-Content x.ps1; ./x.ps1": GARDENS, "Add-Content x.ps1 'gc <F>/*.md'; pwsh x.ps1": GARDENS,
+    "'words' | Set-Content <F>/style.md": {"style"}, "Set-Content -Path '<F>/style.md' -Value 'words'": {"style"}, "'words' | Tee-Object -FilePath <F>/style.md": {"style"},
+    "gci <F> | % { 'words' | Add-Content $_ }": GARDENS,
     "gci ~/.claude/projects -Recurse *.md | ? { $_.Directory.Name -eq 'memory' -and $_.Name -ne 'MEMORY.md' } | gc": PROJECTS,
     "cd ~/.claude/projects; gci -Recurse *.md | ? { $_.Directory.Name -eq 'memory' } | gc": PROJECTS,
     "Get-Content <F>/*.md": GARDENS, "Get-ChildItem <F> | Get-Content": GARDENS, "$m = '<F>'; Get-ChildItem $m | % { Get-Content $_ }": GARDENS,
