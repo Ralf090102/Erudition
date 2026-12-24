@@ -160,6 +160,7 @@ NAMES = {
         "C:\\code\\plan.md is there": True, "the plan": False, "plan": False, "masterplan.md": False, "my-plan.md": False, "old_plan.md": False, "old.plan.md": False,
         "plan.mdx": False, "plan.md.bak": False, "`the-plan`": False, "`plans`": False, "[[masterplan]]": False, "`a\nplan\nb`": False, "": False,
         "まずplan.mdを読む": True, "plan.md를 읽었다": True, "[[plan]]を読む": True, "读`plan`吧": True, "\u00e9plan.md": False, "планplan.md": False, "2plan.md": False,
+        "my-plan.md is not plan.md": True, "my-plan.md " * 900 + "plan.md": True,
         "_plan.md_": True, "_`plan`_": True, "[the goal](my%2Fplan.md)": True, "plan.md_old": False, "`plan_old`": False, "`plan__old`": False, "_old_plan.md_": False},
     "计划.md": {"请读计划.md。": True, "[[计划]]": True, "请读计划。": False, "`计划`": True, "计划": False},
     "a.py": {
@@ -207,7 +208,8 @@ def test_what_names_a_file(tmp_path, name, said, is_named):
 
 @pytest.mark.parametrize("hostile", [
     "{a,b}" * 20_000, "{" * 100_000, "{a," * 30_000, "{,}" * 30_000 + "{", "x" * 100_000, "{a,{b,c}}{}" * 10_000, ("{" + "a," * 99 + "b}" + "c" * 300 + " ") * 200, "[" * 100_000,
-    "`{a,b}" * 20_000, "{a" + ",a" * 50_000, "xplan.md " * 11_000, "\\_" * 50_000, "](%20" * 20_000, "_" * 100_000, "_plan.md" * 12_000], ids=range(15))
+    "`{a,b}" * 20_000, "{a" + ",a" * 50_000, "xplan.md " * 11_000, "\\_" * 50_000, "](%20" * 20_000, "_" * 100_000, "_plan.md" * 12_000,
+    "-a" * 100_000], ids=range(16))
 def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
     """The limit is far above the few hundredths of a second it takes, and far
     below what trying every spelling would."""
@@ -215,6 +217,7 @@ def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
     for n in range(200):
         log.reads(f"{CODE}/{n}/plan{n}.md", 40)
         log.reads(f"{CODE}/{n}/plan.md", 40)
+        log.reads(f"{CODE}/{n}/{'a-' * (n % 50)}a.md", 40)
     log.compacts()
     log.sums_up(hostile + " and plan7.md")
     began = time.process_time()

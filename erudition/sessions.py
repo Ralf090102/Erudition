@@ -711,9 +711,14 @@ class _Summary:
     def _stands(self, name: str, text: str, joined_by: str, alone: bool) -> bool:
         """Whether `name` is in `text` and no part of a longer one, which
         may go on behind it with `joined_by`. Markdown's `_` around it are no
-        part of it. `alone`: with no folder before it."""
-        at = text.find(name)
-        while at >= 0:
+        part of it. `alone`: with no folder before it. One that is a part of
+        `LONGER_NAMES` before it stands for itself is taken for one that
+        never does: the text is another program's."""
+        at = -1
+        for _ in range(LONGER_NAMES):
+            at = text.find(name, at + 1)
+            if at < 0:
+                return False
             end = at + len(name)
             before, after = text[max(0, at - 5):at], text[end:end + 5]
             emphasis = len(before) - len(before.rstrip("_"))
@@ -723,7 +728,6 @@ class _Summary:
             if not (_in_a_name(before[-1:]) or before.endswith(("_", "-", ".")) or alone and self._IN_A_FOLDER.search(before)
                     or _in_a_name(behind[:1]) or joined_by and after.startswith(joined_by)):
                 return True
-            at = text.find(name, at + 1)
         return False
 
 
@@ -736,7 +740,7 @@ def _without_markdown(text: str) -> str:
 
 
 _IN_BRACES = re.compile(r"\{([^{},]*(?:,[^{},]*)+)\}")
-SPELLINGS, SPELLED_CHARS = 100, 100_000
+SPELLINGS, SPELLED_CHARS, LONGER_NAMES = 100, 100_000, 1_000
 
 
 def _spelled_out(text: str) -> str:
