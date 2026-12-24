@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import ui_world
@@ -388,3 +389,24 @@ def declare_inputs(vault: Path) -> None:
         for rel in ("docs/ovens.md", *(["specs/v2/plan.md"] if n > 1 else [])):
             log.tool("Read", {"file_path": str(code / rel)}, "text", 1000)
         log.save(vault.parent / "home/.claude")
+
+
+# --- subagents (v21/14) ---------------------------------------------------------------------
+
+
+def subagent(transcript: Path, name: str, cwd: Path, reads: Iterable[Path | str] = (), call: str = "", tokens: int = 1000, **meta: str) -> Path:
+    """The files of a subagent of the session `transcript`, which ran in
+    `cwd` and read these; its meta file names the `call` that started it."""
+    log = Transcript(transcript.stem, cwd)
+    log.base = {**log.base, "isSidechain": True, "agentId": name}
+    log.prompt("Look into it")
+    for path in reads:
+        log.tool("Read", {"file_path": str(path)}, "text", tokens)
+    log.add("assistant", message={"model": MODEL, "content": [], "usage": {"input_tokens": tokens}})
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"agentType": "general-purpose", "spawnDepth": 1, **({"toolUseId": call} if call else {}), **meta}
+    (folder / f"agent-{name}.meta.json").write_text(json.dumps(said), encoding="utf-8")
+    path = folder / f"agent-{name}.jsonl"
+    path.write_text("".join(line + "\n" for line in log.lines), encoding="utf-8", newline="\n")
+    return path

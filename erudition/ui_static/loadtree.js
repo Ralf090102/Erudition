@@ -1,7 +1,9 @@
 /* How a thread's context came to hold what it holds, in the place of what
    fills it: its turns, the newest first, and in each its items in the order
    they came in, every one with what brought it in. A file named by an
-   earlier item is likely what led there; that is a guess and says so. */
+   earlier item is likely what led there; that is a guess and says so. Under
+   a subagent's result stands the window of its own: what filled that one
+   never came into this context. */
 
 import {S, address, draw} from "./state.js";
 import {h, btn, muted, flip, failed} from "./dom.js";
@@ -28,10 +30,11 @@ export function howItGotHere(context, {tree, error}, again, swap) {
 
 function turns(tree, whole) {
   const keys = unique(tree.turns.map(turn => `how ${turn.kind} ${turn.at}`).reverse()).reverse();
-  const newest = Math.max(tree.turns.findIndex(turn => turn.items.some(item => !ASKED.has(item.by))), 0);
+  const newest = Math.max(tree.turns.findIndex(turn => turn.running || turn.items.some(item => !ASKED.has(item.by))), 0);
   return [h("ul", {class: "tree groups", "aria-label": "Turn by turn"}, tree.turns.map((turn, at) => turnRow(turn, keys[at], at === newest, whole))),
     tree.earlier ? muted(`${plural(tree.earlier, "earlier turn")} not listed`) : null,
-    h("p", {class: "small muted key"}, `${GUESS} is Erudition's guess: a file named earlier is likely what led there. A subagent's own reading isn't here.`)];
+    tree.others ? h("ul", {class: "tree groups others", "aria-label": "Other subagents"}, others(tree.others)) : null,
+    h("p", {class: "small muted key"}, `${GUESS} is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window.`)];
 }
 /* What brings in the text that starts a turn. */
 const ASKED = new Set(["person", "relay", "task"]);
@@ -46,12 +49,12 @@ function turnOver(key, open) {
 }
 
 function turnRow(turn, key, first, whole) {
-  const open = turn.items.length > 0 && isOpen(key, first), says = started(turn);
+  const holds = turn.items.length > 0 || turn.running, open = holds && isOpen(key, first), says = started(turn);
   const head = [turn.at ? h("span", {class: "mono muted at"}, when(turn.at)) : null, h("span", {class: "name", title: says}, says)];
   return h("li", {class: "turn"}, h("div", {class: "line group", "data-tokens": turn.tokens},
-    turn.items.length ? twisty(key, open, () => turnOver(key, open), head) : h("span", {class: "leaf"}, head),
+    holds ? twisty(key, open, () => turnOver(key, open), head) : h("span", {class: "leaf"}, head),
     h("span", {class: "num share"}, plural(turn.count, "item")), size(turn.tokens)),
-    open ? [h("ul", {class: "tree"}, level(turn.items, key, whole)), turn.more ? muted(`${turn.more} more not listed`) : null] : null);
+    open ? [h("ul", {class: "tree"}, level(turn, key, whole)), turn.more ? muted(`${turn.more} more not listed`) : null] : null);
 }
 /* What started a turn. The program's own wrapping of a task's report and of
    a relayed message is no text to read. */
@@ -65,16 +68,41 @@ function started({kind, text, items}) {
 }
 
 /* In the order they came in; those under `SMALL` of the base fold into "the
-   rest" when larger ones stand above and it is more than one. */
-function level(items, path, whole) {
-  const keys = unique(items.map(item => `${path}/${labelOf(item)}`));
-  const all = items.map((item, at) => ({item, key: keys[at]})), small = all.filter(({item}) => item.tokens < whole * SMALL);
-  if (small.length < 2 || small.length === all.length) return all.map(itemRow);
+   rest" when larger ones stand above and it is more than one, and none with
+   a window of its own does. The subagents still at work come last. One keeps
+   its keys when it ends, and so what a person opened. */
+function level({items, running = []}, path, whole) {
+  const atWork = running.map(one => ({name: "Agent", ...one})), keys = unique([...items, ...atWork].map(item => `${path}/${labelOf(item)}`));
+  const all = items.map((item, at) => ({item, key: keys[at]})), small = all.filter(({item}) => item.tokens < whole * SMALL && !item.own);
+  const last = atWork.map((item, at) => subagentRow(item, keys[items.length + at], "still running"));
+  if (small.length < 2 || small.length === all.length) return [...all.map(itemRow), ...last];
   const key = `${path}/ rest`, open = S.open.has(key), held = total(small.map(({item}) => item));
   return [...all.filter(one => !small.includes(one)).map(itemRow),
     h("li", {class: "rest"}, h("div", {class: "line", "data-tokens": held}, twisty(key, open, () => flip(key), h("span", {class: "name"}, `The rest (${small.length})`)), size(held)),
-      open ? h("ul", {class: "tree"}, small.map(itemRow)) : null)];
+      open ? h("ul", {class: "tree"}, small.map(itemRow)) : null), ...last];
 }
+/* One that brought nothing into the context, so without a size. */
+const subagentRow = (item, key, says) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, nameOf(labelOf(item)))),
+  says ? h("p", {class: "small muted why"}, says) : null, windows(item.own, key));
+/* Those whose call nobody knows. */
+function others({items, more}) {
+  const key = "how others", open = S.open.has(key), keys = unique(items.map(item => `${key}/${item.target ?? ""}`));
+  return h("li", {}, h("div", {class: "line group"}, twisty(key, open, () => flip(key), h("span", {class: "name"}, "Other subagents")), h("span", {class: "num share"}, items.length + more)),
+    open ? [h("ul", {class: "tree"}, items.map((item, at) => subagentRow({name: item.target ?? "Subagent", own: item.own}, keys[at]))), more ? muted(`${more} more not listed`) : null] : null);
+}
+/* Each window of `own` with how full it got and how much it read, which
+   opens on the files: a subagent's own, then those it started. */
+function windows(own, key) {
+  return (own ?? []).map((one, at) => {
+    const it = `${key} window ${at}`, open = one.files.length > 0 && S.open.has(it);
+    const held = `${one.tokens ? `${tokens(one.tokens)} tokens at most` : "no answer yet"}, read ${one.read ? plural(one.read, "file") : "no file"}`;
+    const whose = one.target ?? "a subagent of its own";
+    const says = one.nested ? [h("span", {class: "name", title: whose}, `${whose}:`), h("span", {class: "says"}, held)] : h("span", {}, `its own window: ${held}`);
+    return [h("div", {class: "own small muted"}, one.files.length ? twisty(it, open, () => flip(it), says) : h("span", {class: "leaf"}, says)),
+      open ? h("div", {class: "own-files"}, fileRows(one.files, it), one.more ? muted(`${one.more} more not listed`) : null) : null];
+  });
+}
+const fileRows = (files, key) => h("ul", {class: "tree"}, files.map((file, at) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, place(file, file, `${key} ${at}`))))));
 /* An item as "What fills it" names it, a shell command by what it read. */
 function labelOf({files, ...item}) {
   if (!files) return named(item);
@@ -91,7 +119,7 @@ function itemRow({item, key}) {
   return h("li", {}, h("div", {class: "line", "data-tokens": item.tokens},
     many ? twisty(key, open, () => flip(key), nameOf(label), times) : h("span", {class: "leaf"}, place(path, label, key), times), size(item.tokens)),
     item.by ? h("p", {class: "small muted why"}, why(item, key)) : null,
-    open ? h("ul", {class: "tree"}, item.files.map((file, at) => h("li", {}, h("div", {class: "line"}, h("span", {class: "leaf"}, place(file, file, `${key} ${at}`)))))) : null);
+    open ? fileRows(item.files, key) : null, windows(item.own, key));
 }
 
 const BY = {program: "Claude Code", person: "you", relay: "another thread", task: "a background task", model: "the model"};

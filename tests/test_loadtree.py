@@ -510,12 +510,15 @@ def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
 
 
 def test_subagents_without_a_known_call_come_last(world):
+    """An item that is no call of a subagent is none of theirs."""
     log = shop(world)
     log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
+    log.tool("Read", {"file_path": "menu.py"}, "text")
     document = tree_with(world, log, known=(shop_sub(world), "toolu_1"), lost=(shop_sub(world, "code/Shop-Site/menu.py"), "toolu_nobody"),
                          alone=(shop_sub(world), None), typed=(shop_sub(world), None, {"description": "", "agentType": "Explore"}))
     assert document["others"] == {"more": 0, "items": [
         {**text("Do lost"), "own": [own(5_000, str(world / "code/Shop-Site/menu.py"))]}, {"own": [own(5_000)]}, {**text("Explore"), "own": [own(5_000)]}]}
+    assert [row["name"] for row in document["turns"][0]["items"] if "own" in row] == ["Agent"]
 
 
 def test_only_so_many_files_and_other_subagents_are_named(world, monkeypatch):

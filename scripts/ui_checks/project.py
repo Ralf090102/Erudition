@@ -1318,7 +1318,7 @@ def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shot
 
 # --- v20/05: the inputs ----------------------------------------------------------
 
-CLOSING = "Reads by subagents aren't counted. A search in a file counts as reading it."
+CLOSING = "Reads by subagents are counted apart. A search in a file counts as reading it."
 
 
 def declaring(vault: Path) -> None:
@@ -1328,8 +1328,8 @@ def declaring(vault: Path) -> None:
     page_world.declare_inputs(vault)
 
 
-def target(said: str, kind: str = "repo", read: int = 0, **more: object) -> dict:
-    return {"said": said, "kind": kind, "read": read, **more}
+def target(said: str, kind: str = "repo", read: int = 0, by_subagent: int = 0, **more: object) -> dict:
+    return {"said": said, "kind": kind, "read": read, "by_subagent": by_subagent, **more}
 
 
 def told(state: str = "ready", **more: object) -> dict:
@@ -1449,6 +1449,13 @@ def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) ->
     away = [{"label": "always", "why": "", "matched": 109, "targets": [target("`README.md`", read=30)]}]
     rows, text = shows(told(repo="away", inputs=away))
     assert rows == ["always readme.md read in 30 of 109 matching sessions"] and "the repo isn't on this machine." in text, text
+    alone = [{"label": "always", "why": "", "matched": 60, "targets": [
+        target("`a.md`", read=9, by_subagent=4), target("`b.md`", by_subagent=1), target("`c.md`"), target("`d.md`", read=9)]},
+        {"label": "when frost", "why": "", "matched": 1, "targets": [target("`e.md`", by_subagent=1), target("`f.md`")]}]
+    rows, _ = shows(told(inputs=alone))
+    assert rows == ["always a.md read in 9 of 60 matching sessions, by a subagent alone in 4 more b.md read by a subagent alone in 1 of 60 matching sessions "
+                    "c.md never read d.md read in 9 of 60 matching sessions",
+                    "when frost e.md read by a subagent alone in 1 of 1 matching session f.md read in 0 of 1 matching session"], rows
     assert "isn't on this machine" not in shows(told())[1]
     page.unroute("**/api/inputs")
     tells(page, None)

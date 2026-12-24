@@ -127,7 +127,7 @@ class _Subagents:
         for one in sorted(self._found, key=lambda one: (one.is_nested, one.began)):
             self._by_call.setdefault(one.call, []).append(one)
 
-    def has(self, call: str) -> bool:
+    def has(self, call: str | None) -> bool:
         return call in self._by_call
 
     def of(self, call: str) -> list[dict[str, Any]]:
@@ -224,7 +224,7 @@ def _row(item: dict[str, Any], project: _Project, shown: _Shown, theirs: _Subage
     declared = project.input_of(list(filter(shown.is_told, [*paths, *item.get("files", [])])))
     return {**{key: item[key] for key in kept if key in item}, "times": 1,
             **{key: value for key, value in item.get("cause", {}).items() if key != "turn"},
-            **({"input": declared} if declared else {}), **({"call": item["call"]} if theirs.has(item.get("call", "")) else {})}
+            **({"input": declared} if declared else {}), **({"call": item["call"]} if theirs.has(item.get("call")) else {})}
 
 
 def _merged(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
