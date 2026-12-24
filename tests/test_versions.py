@@ -614,6 +614,39 @@ def test_an_upgrade_that_cannot_read_what_was_goes_no_further(machine, capsys, s
     assert (code, machine.says()) == (0, f"erudition {pin}"), out
 
 
+LOST: dict[str, Callable[[Path], object]] = {
+    "not there": without, "empty": lambda current: current.write_bytes(b""), "cut short": lambda current: current.write_bytes(b"0.9"),
+    "no version": lambda current: current.write_bytes(b"\x00\x00\x00\x00\x00\x00")}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("state", [State("installed", OLD, "0.9.0", previous=OLD), State("back", OLD, "0.9.0", held=OLD),
+                                   State("failed", "0.9.0", NEW, "install", previous=OLD)], ids=lambda state: state.result)
+@pytest.mark.parametrize("case", LOST)
+def test_a_lost_current_is_the_version_that_the_last_upgrade_left_in_use(machine, capsys, case, state):
+    """The person had gone back to an old one and pinned it. A start runs the
+    newest then, and the upgrade it does would delete the old one."""
+    machine.install("0.10.0", "0.10.5", OLD, "0.9.0")
+    machine.versions.tell(state)
+    _set_pin(machine.world, "0.9.0")
+    LOST[case](machine.home / "current")
+    level = (0, ["✅ upgrade: 0.9.0 installed (pypi), matches the pin"])
+
+    assert machine.upgrade(capsys, "--check", prefix=machine.versions.folder(OLD)) == level
+    assert machine.upgrade(capsys, prefix=machine.versions.folder(OLD)) == level
+    assert (machine.current(), machine.says(), machine.names()) == (b"0.9.0\n", "erudition 0.9.0", ["0.10.0", "0.10.5", OLD, "0.9.0"])
+
+
+@pytest.mark.timeout(300)
+def test_a_lost_current_is_the_version_that_runs_when_the_last_one_is_gone_too(machine, capsys):
+    machine.install("0.10.5", OLD)
+    machine.versions.tell(State("installed", OLD, "0.9.0", previous=OLD))
+    without(machine.home / "current")
+    _set_pin(machine.world, OLD)
+    assert machine.upgrade(capsys, prefix=machine.versions.folder(OLD))[0] == 0
+    assert machine.current() == f"{OLD}\n".encode()
+
+
 def shut_for_a_moment(monkeypatch, path: Path) -> None:
     """For half a second nobody else can open the file. On Windows another
     program has it; elsewhere nobody may read it, and an upgrade is made to

@@ -107,6 +107,11 @@ class State:
     held: str | None = None
     at: str = field(default_factory=lambda: State.now())
 
+    @property
+    def in_use(self) -> str | None:
+        """The version that was in use once this was written."""
+        return self.to if self.result in ("installed", "back") else self.was
+
     @staticmethod
     def now() -> str:
         return datetime.now().astimezone().isoformat(timespec="seconds")

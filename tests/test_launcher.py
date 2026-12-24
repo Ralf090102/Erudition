@@ -497,6 +497,19 @@ def test_a_version_that_does_not_answer_lets_no_work_command_through(tmp_path, f
     assert done.returncode == 2 or (beside and done.returncode == 0 and told(done)["version"] == "0.21.0"), done
 
 
+@pytest.mark.parametrize("how", ["read only", "nobody reads"])
+def test_a_version_that_is_killed_lets_nothing_through_also_when_nobody_reads_why(tmp_path, form, how):
+    """The shell itself says "Terminated" then."""
+    machine = Machine(tmp_path, form, "0.22.0")
+    NO_ANSWER["it is killed"](machine)
+    stderr = nobody_reads(how)
+    try:
+        done = subprocess.run([*machine.command, *GUARD[0]], input=b"", stdout=subprocess.PIPE, stderr=stderr, timeout=60, cwd=machine.repo)
+    finally:
+        os.close(stderr)
+    assert done.returncode == 2, done
+
+
 SAYS = """
 import sys
 

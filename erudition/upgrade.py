@@ -999,7 +999,7 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
     place = _launchers_place(host)
 
     def in_use() -> str:
-        return versions.current() or _own_version(host)
+        return _in_use(versions, host)
 
     with _alone(versions):
         versions.step("locked")
@@ -1070,13 +1070,24 @@ def _say_what_would_happen(args: argparse.Namespace, host: Host, versions: Versi
 
     if _is_cut_short(versions.state_before()):
         print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
-    was = versions.current() or _own_version(host)
-    if _is_done(args, versions.current(), pin, target, was):
+    was = _in_use(versions, host)
+    if _is_done(args, was if versions.is_whole(was) else None, pin, target, was):
         return 0
     judged(target)
     _uv(host)
     print(f"↷ upgrade: would install {target} (installed {was}){', downgrading' if older(target, was) else ''}")
     return 0
+
+
+def _in_use(versions: Versions, host: Host) -> str:
+    """The version in use. Where `current` names none it is the one that the
+    last upgrade left in use, else the one that runs this: a start took the
+    newest then, which can be one that the person had gone back from."""
+    if current := versions.current():
+        return current
+    state = versions.state_before()
+    left = state.in_use if state else None
+    return left if left is not None and versions.is_whole(left) else _own_version(host)
 
 
 def _own_version(host: Host) -> str:
@@ -1110,8 +1121,8 @@ def _tidy(versions: Versions, host: Host, vault: Path | None, place: Path | None
     from erudition.versions import State
 
     versions.problems.clear()
-    if versions.current() is None and versions.is_whole(_own_version(host)):
-        versions.switch(_own_version(host))
+    if versions.current() is None and versions.is_whole(used := _in_use(versions, host)):
+        versions.switch(used)
     left = versions.state_before()
     versions.sweep(place)
     if left is not None and _is_cut_short(left):

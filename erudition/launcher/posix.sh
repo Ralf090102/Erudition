@@ -42,6 +42,8 @@ become() {
   is_guard || exec "$e_bin/python" -P "$e_bin/erudition" "$@"
   # platform: bash 3.2, which is macOS' sh, ends the script with 128 when it can't start another process.
   trap 'exit 2' 0
+  # platform: a shell says on stderr that its child was killed, and a write to a pipe that nobody reads kills the shell.
+  trap '' PIPE
   e_said=0
   "$e_bin/python" -P -c "$e_ask" "$e_bin/erudition" "$@" || e_said=$?
   # platform: Claude Code lets a command through unless its hook exits 2, whatever else went wrong.
@@ -54,7 +56,6 @@ if [ -f "$e_home/current" ] && { { IFS= read -r e_version && ! IFS= read -r e_mo
   become "$e_version" "$@"
 fi
 
-# platform: a write to a pipe that nobody reads kills a shell before it can answer.
 trap '' PIPE
 e_newest=''
 for e_folder in "$e_home"/versions/*; do
