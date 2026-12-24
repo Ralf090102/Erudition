@@ -109,9 +109,10 @@ function unnamedPart(one, context) {
   const part = fold(`unnamed ${one.at}`, one.unnamed === 1 ? "1 note or file isn't named in the summary" : `${one.unnamed} notes and files aren't named in the summary`, [
     h("div", {role: "status"}, error ? bad("The list couldn't be loaded. ", h("span", {class: "muted"}, `${error}.`)) : asking && !said ? muted("Loading") : null),
     error ? btn("Try again", () => askUnnamed(thread, one, context, true), `unnamed again ${one.at}`) : null,
-    said ? h("ul", {class: "bare"}, said.items.map(item => h("li", {class: "line"},
+    said?.items.length ? [h("ul", {class: "bare"}, said.items.map(item => h("li", {class: "line"},
       h("span", {}, file(item, {kind: "unnamed", at: one.at}), item.again ? h("span", {class: "muted"}, " \u00b7 read again since") : null),
-      h("span", {class: "num"}, tokens(item.tokens)), h("span", {class: "mark"}, "\u2248")))) : null,
+      h("span", {class: "num"}, tokens(item.tokens), h("span", {class: "unseen"}, " tokens")), h("span", {class: "mark", title: "Erudition's estimate"}, "\u2248")))),
+      h("p", {class: "small muted"}, "In tokens. \u2248: Erudition's estimate.")] : null,
     said?.more ? muted(`${said.more} more not listed`) : null,
   ], {class: "unnamed"});
   part.addEventListener("toggle", () => { if (part.open) askUnnamed(thread, one, context); });

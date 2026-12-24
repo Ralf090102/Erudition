@@ -409,7 +409,8 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     """A compaction says how many notes and files its summary doesn't name,
     once there is a summary and when there are any. The line opens on them,
     the largest first, each as the Story names it with its tokens at the right
-    edge. They are asked for when it is opened, and again while it stands open
+    edge, whose unit a screen reader hears at each and a line below says.
+    They are asked for when it is opened, and again while it stands open
     and the thread goes on (v21/13)."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
@@ -447,10 +448,12 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     page.unroute("**/api/unnamed")
     asked.clear()
     page.locator("#story .unnamed").get_by_role("button", name="Try again").click()
-    whole = ["Oven 12k \u2248", "Bakery 6k \u2248", "menu.py \u00b7 Shop-Site 2k \u2248",
-             long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 \u2248", "plan.md \u00b7 specs/v2 100 \u2248"]
+    whole = ["Oven 12k tokens \u2248", "Bakery 6k tokens \u2248", "menu.py \u00b7 Shop-Site 2k tokens \u2248",
+             long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 tokens \u2248", "plan.md \u00b7 specs/v2 100 tokens \u2248"]
     soon(page, lambda: [squeeze(text) for text in inner_texts(rows)] == whole)
     assert inner_texts(aloud) == [""] and len(asked) == 1
+    key = page.locator("#story .unnamed p", has_text="In tokens. \u2248: Erudition's estimate.")
+    assert key.is_visible() and rows.locator(".mark").first.get_attribute("title") == "Erudition's estimate"
     assert inner_texts(rows.get_by_role("link")) == ["Oven", "Bakery"]
     row = rows.filter(has_text="menu.py")
     muted, plain = style(page.locator("#story .story .at").first, "color"), style(row, "color")
@@ -466,7 +469,7 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     log.tool("Read", {"file_path": str(repo / "menu.py")}, "x", 90_000)
     save(s.vault, log)
     page.get_by_text("read again since").wait_for(timeout=8_000)
-    assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k \u2248" and page.get_by_text("read again since").count() == 1
+    assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k tokens \u2248" and page.get_by_text("read again since").count() == 1
     assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 2
     every_look(page, "unnamed-again", shots)
     line.click()
