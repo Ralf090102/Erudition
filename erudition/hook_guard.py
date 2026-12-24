@@ -12,16 +12,21 @@ Only a question without an answer ends the personal account's first."""
 
 from __future__ import annotations
 
+import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import copy_context
 from functools import partial
+from itertools import chain
 from pathlib import Path, PureWindowsPath
+from stat import S_ISREG
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
@@ -30,7 +35,7 @@ from erudition.manifest import host_key
 from erudition.vault import Vault
 
 if TYPE_CHECKING:
-    from erudition.guard import Answers
+    from erudition.guard import Answers, Commit, Taken
 
 SECONDS = 0.6
 """Of processor time and of waiting for answers, so a busy machine refuses nothing."""
@@ -42,6 +47,16 @@ HELD = 1.0
 """For a file that another program holds, so that both the manifest and the note interface leave time to judge."""
 ANSWERS = 2.0
 """For the machine that a network share is on to say anything, which Windows may wait a minute for."""
+SEARCH = 1.0
+"""By the clock, for the search of a commit for tokens. The commit goes ahead after it."""
+MOST_READ = 2_000_000
+"""Letters of what a commit would add."""
+NOT_A_SECRET = "erudition: not a secret"
+"""Ends a line that holds what looks like a token and is none."""
+EMPTY_TREES = ("4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321")
+"""Every repo of git knows its own: of SHA-1, and of SHA-256."""
+_HUNK = re.compile(r"@@ -\S+ \+(\d+)")
+_QUIET = ("-c", "core.fsmonitor=", "-c", "core.quotePath=false")
 TOO_MUCH = "this command is too much to judge at once: split it into separate commands"
 TOO_SLOW = "this command isn't judged, as git or the disk took too long to answer: run it again"
 
@@ -55,9 +70,11 @@ class TooMuchError(Exception):
     """A command that takes longer to judge than a judgement may."""
 
 
-def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = False) -> Verdict:
-    """What `judge` answers, or TooMuchError when its time is over, which
-    with `waits_only` is the time that one question may wait. It works
+def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = False, seconds: float | None = None,
+             longest: float | None = None) -> Verdict:
+    """What `judge` answers, or TooMuchError when its time is over (SECONDS and
+    LONGEST, where it isn't given another), which with `waits_only` is the time
+    that one question may wait. It works
     in a thread of its own, which is left behind then and ends with the
     process: no rule has to look at the time, whatever it is doing. A git that
     it waits for would outlive the process, so that is ended."""
@@ -77,7 +94,8 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = 
             return TOO_SLOW if time.monotonic() - answers.since > WAITS else None
         return TOO_MUCH if spent() >= ends else TOO_SLOW if time.monotonic() >= latest else None
 
-    ends, latest = spent() + SECONDS, time.monotonic() + LONGEST
+    ends = spent() + (SECONDS if seconds is None else seconds)
+    latest = time.monotonic() + (LONGEST if longest is None else longest)
     working = threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True)
     working.start()
     while (why := over()) is None:
@@ -138,7 +156,9 @@ def git_guard(hook_input: dict) -> Verdict:
     """The destructive-command check (fails open), then, for a non-personal
     account, the repo and access checks (fail closed). A call with no
     readable command says so, and is blocked for a non-personal account, and
-    so is one that takes too long to judge."""
+    so is one that takes too long to judge. Last, for every account, what a
+    commit would add. What goes ahead with a message says it on stderr and in
+    `systemMessage`: Claude Code shows the person only that one."""
     from erudition import guard, review
 
     tool = hook_input.get("tool_name")
@@ -159,9 +179,17 @@ def git_guard(hook_input: dict) -> Verdict:
     if not isinstance(command, str):
         err("erudition hook git-guard: no readable command in the hook input")
         command = None
+    begun = time.process_time()
     try:
         with guard.judging() as answers:
-            return _account_guard(hook_input, command, check, answers)
+            code, message = _account_guard(hook_input, command, check, answers)
+            if code == guard.ALLOW and "commit" in (command or ""):
+                left = SECONDS - answers.waited - (time.process_time() - begun)
+                code, unsearched = _token_guard(hook_input, command or "", answers, left)
+                message = unsearched if code != guard.ALLOW else "\n".join(filter(None, (message, unsearched)))
+            if code == guard.ALLOW and message:
+                print(json.dumps({"systemMessage": message}))
+            return code, message
     except TooMuchError as exc:
         return guard.BLOCK, f"BLOCKED: {exc}."
     except ANY_FAILURE as exc:  # noqa: BLE001
@@ -174,8 +202,8 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
     account, `guard.account_block`. Both again on the composed commands when
     the raw text shows nothing, after `check`. A failure blocks a
     non-personal account (it raises to `git_guard`) and allows the personal
-    account with one line on stderr."""
-    from erudition import guard, review
+    account with one line, which `git_guard` tells."""
+    from erudition import guard, review, shellread
 
     vault, lock, account = hook_account.account_of(hook_input, quiet=True)
     table = lock if isinstance(lock, access.AccessTable) else None
@@ -209,14 +237,17 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
             return None
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
-    policy_of = _policy_of(vault, table, strict)
+    policy_of, reader = _policy_of(vault, table, strict), guard.reader_of(hook_input)
 
     def judged(composed: bool) -> Verdict:
         if composed and check and (verdict := check())[0] != guard.ALLOW:
             return verdict
-        reason = guard.account_block(command, cwd, account.id, can_write, vault, composed) if strict else None
-        reason = reason or review.command_block(command, cwd, vault, policy_of, strict, composed)
-        return (guard.BLOCK, f"BLOCKED: {reason}.") if reason else (guard.ALLOW, "")
+        for text, as_read in guard.to_judge(command, composed, reader):
+            reason = guard.account_block(text, cwd, account.id, can_write, vault, as_read, reader) if strict else None
+            if reason := reason or review.command_block(text, cwd, vault, policy_of, strict, as_read, reader):
+                return guard.BLOCK, f"BLOCKED: {reason}."
+        named = next(filter(None, map(guard.unread, reader.scripts(command))), None) if composed and reader is not shellread and not strict else None
+        return guard.ALLOW, f"the command runs, though code in it can't be read, which names {named}" if named else ""
 
     def both() -> Verdict:
         return verdict if (verdict := judged(False))[0] != guard.ALLOW else judged(True)
@@ -228,11 +259,172 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         try:
             if (verdict := _in_time(partial(judged, composed), answers, waits_only=not composed))[0] != guard.ALLOW:
                 return verdict
+            failed += filter(None, verdict[1:])
         except ANY_FAILURE as exc:  # noqa: BLE001
             failed.append(f"{what} (allowing): {type(exc).__name__}: {exc}")
-    if failed:
-        err(f"erudition hook git-guard: {failed[0]}")
-    return guard.ALLOW, ""
+    return guard.ALLOW, f"erudition hook git-guard: {failed[0]}" if failed else ""
+
+
+def _token_guard(hook_input: dict, command: str, answers: Answers, seconds: float) -> Verdict:
+    """Refuses a commit that would add a token, for every account. One that can't be searched goes ahead with a line that
+    says why in words of its own: those of an error may hold what stands in the commit."""
+    from erudition import guard
+
+    cwd = hook_input.get("cwd")
+    search = partial(_searched, command, cwd if isinstance(cwd, str) else None, guard.reader_of(hook_input))
+    try:
+        return _in_time(search, answers, seconds=seconds, longest=SEARCH)
+    except ANY_FAILURE as exc:  # noqa: BLE001
+        why = "it took too long" if isinstance(exc, TooMuchError) else type(exc).__name__
+        return guard.ALLOW, f"erudition hook git-guard: the commit isn't searched for tokens ({why})"
+
+
+def _searched(command: str, cwd: str | None, reader: ModuleType) -> Verdict:
+    from erudition import guard, redact
+
+    found = list[str]()
+    read, commits = 0, list(guard.commits(command, cwd, reader))
+    own = (("the command itself", number, line) for number, line in enumerate(command.split("\n") if commits else (), 1))
+    for name, number, line in chain(own, *map(_adds, filter(None, commits))):
+        form = redact.token_in(line := line[: MOST_READ - read])
+        if form and not line.rstrip().endswith(NOT_A_SECRET):
+            found.append(f"{redact.redact(name).text}:{number} ({form})")
+        if (read := read + len(line) + 1) >= MOST_READ:
+            break
+    more = "only the first 2 MB of the commit were searched for tokens" if read >= MOST_READ else (
+        f"{'the' if len(commits) == 1 else 'one'} commit isn't searched for tokens (can't tell what goes into it)" if None in commits else "")
+    if not found:
+        return guard.ALLOW, more and f"erudition hook git-guard: {more}"
+    return guard.BLOCK, (f"BLOCKED: the commit would add what looks like a token: {', '.join(dict.fromkeys(found[:5]))}"
+                         f"{f' and {len(found) - 5} more' if found[5:] else ''}. Take it out in a command of its own before the commit, or end the line with "
+                         f"`{NOT_A_SECRET}` when it is none{more and f' ({more})'}.")
+
+
+def _adds(commit: Commit) -> Iterator[tuple[str, int, str]]:
+    """Each line that a commit would add, with its file and its number there; of a merge, those that neither side has."""
+    from erudition import guard
+
+    if not os.path.lexists(commit.top / ".git"):
+        yield from _lines_of(commit.top, (guard.asked(_listed_without_a_repo, commit.top, taken) for taken in dict.fromkeys(commit.taken)))
+        return
+    is_all = any(not taken.paths for taken in commit.taken)
+    paths = () if is_all else tuple(path for taken in commit.taken for path in taken.paths)
+    parts: list[tuple[str, ...]] = [("--", *paths)] if commit.taken else []
+    if commit.staged and not is_all:
+        overwritten = () if any(path.startswith(guard._NOT) for path in paths) else tuple(guard._NOT + path for path in paths)
+        parts.append(("--cached", "--", *overwritten))
+    for part in parts:
+        said = _diff(commit.top, "HEAD", *part)
+        if said is None and paths:
+            yield from _adds(commit._replace(taken=(guard.Taken(),)))
+            return
+        ours = _added_lines(_told(said))
+        if _is_a_merge(commit.top):
+            new_to_both = {line[:2] for line in _added_lines(_told(_diff(commit.top, "MERGE_HEAD", *part)))}
+            ours = (line for line in ours if line[:2] in new_to_both)
+        yield from ours
+    yield from _lines_of(commit.top, (guard.asked(_git, commit.top, "ls-files", "-z", "--others", *taken.new, "--", *taken.paths)
+                                      for taken in dict.fromkeys(commit.taken) if taken.new is not None))
+
+
+def _lines_of(top: Path, lists: Iterable[str]) -> Iterator[tuple[str, int, str]]:
+    """Each line of the files that these lists of git's name."""
+    for name in (name for listed in lists for name in listed.split("\0") if name):
+        yield from ((name, number, line) for number, line in enumerate(_text_of(top / name).split("\n"), 1))
+
+
+def _listed_without_a_repo(top: Path, taken: Taken) -> str:
+    """The files that `git add` takes in a folder which the command makes a repo before it, as `ls-files` lists them."""
+    from erudition import guard
+
+    if taken.new is None:
+        return ""
+    ways = [(guard._NOT if path.startswith(guard._NOT) else "", path.removeprefix(guard._NOT)) for path in taken.paths]
+    done = git_utils.run_git(top, *_QUIET, "grep", "--no-index", "--files-with-matches", "-z", *(taken.new or ("--no-exclude-standard",)), "-e", "",
+                             "--", *(mark + os.path.relpath(path, top) for mark, path in ways))
+    # platform: `git grep` ends with 1 when it finds nothing
+    return "" if done.returncode == 1 else _said(done)
+
+
+def _told(answer: str | None) -> str:
+    if answer is None:
+        raise OSError("git doesn't say what is new")
+    return answer
+
+
+def _text_of(file: Path) -> str:
+    """As much of a file as is searched, nothing of one that git doesn't take for text."""
+    if not S_ISREG(os.lstat(file).st_mode):
+        return ""
+    with open(file, "rb") as opened:
+        read = opened.read(MOST_READ)
+    return "" if b"\0" in read[:8000] else read.decode("utf-8", "replace")
+
+
+def _diff(top: Path, tree: str, *what: str) -> str | None:
+    """What git says is new against `tree`, or against nothing in a repo without a commit; None when it can't."""
+    from erudition import guard
+
+    how = ("--patch", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--find-renames=100%",
+           "--src-prefix=", "--dst-prefix=")
+    before = [arg for arg in what if arg == "--cached"]
+    for against in (tree, *(EMPTY_TREES if tree == "HEAD" else ())):
+        try:
+            return guard.asked(_git, top, "diff-index", *how, *before, against, *what[len(before) :])
+        except OSError:
+            continue
+    return None
+
+
+def _added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
+    name, number, in_file, is_added = "", 0, False, False
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            in_file = False
+        elif hunk := _HUNK.match(line):
+            number, in_file, is_added = int(hunk[1]) - 1, True, False
+        elif not in_file:
+            name = line[4:].rstrip("\t") if line.startswith("+++ ") else name
+        elif line[:1] in ("+", "-", "\\"):
+            is_added = line[:1] == "+"
+            number += is_added
+            if is_added:
+                yield name, number, line[1:]
+        elif is_added:
+            yield name, number, line
+
+
+def _is_a_merge(top: Path) -> bool:
+    git = top / ".git"
+    folder = git if git.is_dir() else top / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    return (folder / "MERGE_HEAD").exists()
+
+
+def _git(top: Path, *args: str) -> str:
+    """What git says of a repo that nobody trusts: it starts no program that the repo names (a filter, a file monitor, a
+    transport for what a partial clone left out) and writes nothing."""
+    from erudition import guard
+
+    settings = () if "--cached" in args or args[0] == "ls-files" else guard.asked(_filters, top)
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_OPTIONAL_LOCKS": "0"}
+    at = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for n, name in enumerate(settings, at):
+        env |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": "false" if name.endswith(".required") else ""}
+    env["GIT_CONFIG_COUNT"] = str(at + len(settings))
+    return _said(git_utils.run_git(top, *_QUIET, *args, env=env))
+
+
+def _filters(top: Path) -> tuple[str, ...]:
+    """The settings that name the programs git gives a file to before it compares it."""
+    found = git_utils.run_git(top, "config", "-z", "--name-only", "--get-regexp", r"^filter\.")
+    # platform: `git config` ends with 1 when no setting has such a name
+    return tuple(filter(None, _said(found).split("\0"))) if found.returncode != 1 else ()
+
+
+def _said(done: subprocess.CompletedProcess) -> str:
+    if done.returncode != 0:
+        raise OSError(f"git ended with {done.returncode}")
+    return done.stdout
 
 
 def _projects_root(vault: Path | None, table: access.AccessTable | None, host: str) -> Path | None:

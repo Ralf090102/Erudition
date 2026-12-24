@@ -822,7 +822,7 @@ def check_long_text_is_cut_and_opens(site: Callable[..., Site]) -> None:
 
 def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -> None:
     s = site(normal)
-    for words, buttons in (("Skills failed on this machine", 1), ("An access change", 1), ("Settings failed on desk-pc", 0),
+    for words, buttons in (("Skills failed on this machine", 1), ("Settings failed on desk-pc", 0),
                            ("attic has never reported", 0), ("old-pc has stopped reporting", 0)):
         item = s.page.locator("#needs .item", has_text=words)
         assert item.locator("code").count() == 1 and item.get_by_role("button", name="Copy command").count() == buttons, words

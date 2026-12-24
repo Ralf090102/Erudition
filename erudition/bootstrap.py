@@ -516,43 +516,62 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
 
 
 MERGE_GUARD_COMMAND = "erudition hook git-guard"
-MERGE_GUARD = {"matcher": review.MERGE_MATCHER, "hooks": [{"type": "command", "command": MERGE_GUARD_COMMAND}]}
-"""The personal account's git-guard on the MCP merge tools; its git-guard on
-Bash comes from the vault's settings fragment."""
+MERGE_GUARDS = {"merge_guard": (review.MERGE_MATCHER, "the MCP merge tools"), "powershell_guard": ("PowerShell", "the PowerShell tool")}
+"""The personal account's git-guard by the step that adds it: its matcher and
+what that takes. The one on Bash comes from the vault's settings fragment."""
 
 
-def with_merge_guard(settings: dict) -> dict:
-    """`settings` with MERGE_GUARD among its PreToolUse hooks; equal to
-    `settings` when a group on its matcher already runs git-guard. Raises SettingsError when its hooks have
-    another shape."""
+def _takes_powershell(matcher: object) -> bool:
+    """Whether Claude Code runs a group with this matcher for its PowerShell
+    tool: a name, a list of names or, with any other character in it, a
+    JavaScript regex. No for a regex that Python may read otherwise."""
+    if matcher in (None, "", "*"):
+        return True
+    if not isinstance(matcher, str) or re.search(r"\\|\(\?[^:=!]", matcher):
+        return False
+    if re.fullmatch(r"[\w\-, |]+", matcher, re.ASCII):
+        return "PowerShell" in re.split(" *[|,] *", matcher)
+    try:
+        return re.search(matcher, "PowerShell") is not None
+    except re.error:
+        return False
+
+
+def with_merge_guard(settings: dict, step: str = "merge_guard") -> dict:
+    """`settings` with the git-guard of `step` among its PreToolUse hooks;
+    equal to `settings` when a group already runs it on each of those calls.
+    Raises SettingsError when its hooks have another shape."""
+    matcher, _ = MERGE_GUARDS[step]
     hooks = settings.get("hooks", {})
     groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list) or any(not isinstance(value, list) for value in hooks.values()):
         raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
-    if any(isinstance(g, dict) and g.get("matcher") == review.MERGE_MATCHER
-           and any(_runs(hook, MERGE_GUARD_COMMAND) for hook in _group_hooks(g)) for g in groups):
+    if any(isinstance(g, dict) and (g.get("matcher") == matcher or matcher == "PowerShell" and _takes_powershell(g.get("matcher")))
+           and any(_runs(hook, MERGE_GUARD_COMMAND) and "if" not in hook for hook in _group_hooks(g)) for g in groups):
         return settings
-    return {**settings, "hooks": {**hooks, "PreToolUse": [*groups, MERGE_GUARD]}}
+    guard = {"matcher": matcher, "hooks": [{"type": "command", "command": MERGE_GUARD_COMMAND}]}
+    return {**settings, "hooks": {**hooks, "PreToolUse": [*groups, guard]}}
 
 
-def step_merge_guard(run: Run) -> None:
-    """git-guard on the MCP merge tools in <home>/.claude/settings.json."""
+def step_merge_guard(run: Run, step: str) -> None:
+    """The git-guard of `step` in <home>/.claude/settings.json."""
+    tools = MERGE_GUARDS[step][1]
     path = run.home / ".claude" / "settings.json"
     try:
         current = current_settings(path)
         if not isinstance(current, dict):
             raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
-        new = with_merge_guard(current)
+        new = with_merge_guard(current, step)
     except SettingsError as exc:
-        run.fail("merge_guard", exc.reason, exc.fix)
+        run.fail(step, exc.reason, exc.fix)
         return
     if new == current:
-        run.same("merge_guard", "git-guard already checks the MCP merge tools")
+        run.same(step, f"git-guard already checks {tools}")
     elif run.dry_run:
-        run.plan("merge_guard", f"add git-guard on the MCP merge tools in {path}")
+        run.plan(step, f"add git-guard on {tools} in {path}")
     else:
         run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
-        run.done("merge_guard", "added git-guard on the MCP merge tools")
+        run.done(step, f"added git-guard on {tools}")
 
 
 class SettingsError(Exception):
@@ -759,11 +778,17 @@ SCOPE_HOOKS = (
     ("Stop", None, "stop"),
     ("SessionEnd", None, "session-end"),
     ("PreToolUse", "Bash", "git-guard"),
+    ("PreToolUse", "PowerShell", "git-guard"),
     ("PreToolUse", review.MERGE_MATCHER, "git-guard"),
     ("PreToolUse", "Edit|Write|NotebookEdit", "ticket-gate"),
     ("PostToolUse", threads.MATCHER, "thread-filter"),
     ("UserPromptSubmit", None, "prompt"),
 )
+NEW_HOOKS = (("PreToolUse", "PowerShell", "git-guard"),)
+"""Those of SCOPE_HOOKS that an account set up by an earlier version lacks
+until `bootstrap` runs for it again. Doctor warns of them and fails nothing:
+an upgrade takes no version whose doctor fails more than that of the one in
+use. A hook joins both lists."""
 
 
 def scope_config_dir(home: Path, home_overridden: bool, raw: str | None) -> Path | None:
@@ -882,9 +907,9 @@ def scope_hooks_missing(settings: dict, name: str) -> list[str]:
     return [hook for event, matcher, hook in SCOPE_HOOKS if not runs(event, matcher, hook)]
 
 
-def scope_hooks(name: str) -> dict:
+def scope_hooks(name: str, but: tuple[tuple[str, str | None, str], ...] = ()) -> dict:
     hooks: dict[str, list] = {}
-    for event, matcher, hook in SCOPE_HOOKS:
+    for event, matcher, hook in (one for one in SCOPE_HOOKS if one not in but):
         group: dict = {"hooks": [{"type": "command", "command": scope_hook_command(hook, name)}]}
         if matcher:
             group = {"matcher": matcher, **group}
@@ -1297,7 +1322,8 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     _if_set(r, "skills", setup.skills_dir, step_skills, vault)
     _if_set(r, "settings", setup.settings_fragment, step_settings, vault, manifest.current_host()[1] or {})
     step_repo_hooks(r, setup.repo_hooks)
-    step_merge_guard(r)
+    for step in MERGE_GUARDS:
+        step_merge_guard(r, step)
 
     _summary(r)
     return 1 if r.failed else 0

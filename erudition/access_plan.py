@@ -234,7 +234,7 @@ def _actions(raw: str | Sequence[str]) -> list[str]:
 class Digests:
     """The sha256 of the manifest's bytes and of the lock's; None for a file
     that isn't there. One that can't be read has none and equals nothing: no
-    plan is made from it, and an `apply` that meets it raises `Changed`."""
+    plan is made from it, and an `apply` that meets it raises `Unreadable`."""
 
     manifest: str | None
     lock: str | None
@@ -291,14 +291,11 @@ def _lock(vault: Path) -> tuple[str | None, AccessTable | access.LockProblem]:
 
 
 def _refuse_unless(vault: Path, before: Digests) -> None:
-    """Raises `Changed` for a file that isn't the one `before` was taken of."""
+    """Raises `Changed` for a file that isn't the one `before` was taken of,
+    and `Unreadable` for one that nobody can tell it of."""
     for rel, what, digest in ((DEFAULT_MANIFEST_PATH, "manifest", before.manifest),
                               (access.LOCK_PATH, "approved access", before.lock)):
-        try:
-            same = _digest(_bytes(vault, rel)) == digest
-        except Unreadable:
-            same = False
-        if not same:
+        if _digest(_bytes(vault, rel)) != digest:
             raise Changed(what)
 
 

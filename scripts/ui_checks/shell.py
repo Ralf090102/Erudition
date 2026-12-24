@@ -1575,6 +1575,7 @@ RED_ALLOWED: dict[str, str] = {
     ".ridge-plot .line, .ridge-plot line.limit, .ridge-plot circle.end": RIDGE,
     ".ridge-plot .label.limit *, .ridge-plot .label.now *": f"{RIDGE}: its COMPACTS AT and NOW labels",
     ".brand .mark rect": "the brand mark",
+    ".counted p.accent, .counted li, .access-part > p.accent": "Settings' plan of access: what it opens, and what it found",
 }
 """Each red DIRECTION.md's "What the accent may mark" permits: a selector the
 red element matches, and the reason. Drawn by pseudo-elements or box

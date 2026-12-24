@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition.redact import redact, scan
+from erudition.redact import redact, scan, token_in
 from pace import SLOW, passes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "redact"
@@ -24,6 +24,7 @@ FAKES = {
     "AWS": "AKIA" + "FAKEFAKE12345678",
     "GOOGLE": "AIza" + "F" * 35,
     "SLACK": "xoxb-" + "123456789012-fakefakefake",
+    "PYPI": "pypi-" + "AgEIcHlwaS5vcmc" + "Fa1KeFa1Ke" * 6,
     "JWT": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0" + ".fakeSignatureFakeSig",
     "BEARER": "abcDEF123ghiJKL456mnoPQR789",
     "PASSWORD": "hunter2hunter2",
@@ -57,6 +58,7 @@ def test_fixture_redacts_to_golden(name):
         ("aws-key", FAKES["AWS"], "AKIA is a prefix"),
         ("google-key", FAKES["GOOGLE"], "AIza-short"),
         ("slack-token", FAKES["SLACK"], "xoxb-1"),
+        ("pypi-token", FAKES["PYPI"], "pypi-AgEIcHlwaS5vcmc is how one begins"),
         ("jwt", FAKES["JWT"], "eyJ.short.x"),
         ("bearer", "Authorization: Bearer " + FAKES["BEARER"], "a bearer of bad news"),
         ("url-credentials", "https://me:pw1234@host.com/x", "https://host.com/a:b"),
@@ -196,3 +198,16 @@ def test_a_secret_under_a_quoted_name_is_masked(quote):
     """JSON and a Python dict, where the name's closing quote comes before the colon."""
     shape = "{~password~: ~%s~, ~name~: ~me~}".replace("~", quote)
     assert redact(shape % FAKES["PASSWORD"]).text == shape % "[REDACTED:secret-assignment]"
+
+
+@pytest.mark.parametrize(("form", "text"), [
+    *((form, FAKES[name]) for name, form in {
+        "ANTHROPIC": "anthropic-key", "OPENAI": "openai-key", "STRIPE": "stripe-key", "GITHUB": "github-token", "AWS": "aws-key",
+        "GOOGLE": "google-key", "SLACK": "slack-token", "PYPI": "pypi-token"}.items()),
+    ("private-key", "-----BEGIN OPENSSH " + "PRIVATE KEY-----"),
+    *((None, text) for text in (
+        FAKES["JWT"], f"Authorization: Bearer {FAKES['BEARER']}", f"password = {FAKES['PASSWORD']}", "https://me:hunter2hunter2@host/x",
+        "me@example.com", "+31 20 123 4567", "sk-toggleable__label-arrow", "the AKIA prefix", "-----BEGIN CERTIFICATE-----", "0a1b2c3d4e" * 4)),
+])
+def test_a_token_is_told_by_its_issuers_prefix_and_by_nothing_else(form, text):
+    assert token_in(f"x = '{text}' # y") == form

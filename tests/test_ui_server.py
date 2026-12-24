@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 import erudition
+import pace
 import page_world
 import ui_world
 from erudition import doctor, home, ui
@@ -457,6 +458,11 @@ def kept_port(vault: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def used_logins(vault: Path) -> list[dict]:
+    """The kept logins, without the links nobody opened yet."""
+    return [entry for entry in json.loads((vault / ".erudition/ui-logins.json").read_text(encoding="utf-8")) if "link" not in entry]
+
+
 def quits(server: Ui, vault: Path) -> None:
     """Told to stop, as an upgrade tells it, and gone."""
     ui._ask(state(vault), "stop", 5, {})
@@ -595,7 +601,7 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
     """The machine is busy, or the process was paused: it is still this
     vault's server, and its address and logins stay."""
     old = in_background(start, vault)
-    logins = (vault / ".erudition/ui-logins.json").read_bytes()
+    logins = used_logins(vault)
     os.kill(old.process.pid, signal.SIGSTOP)
     waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
     waking.start()
@@ -605,7 +611,7 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
         waking.join()
     assert beside.port == old.port and beside.ends() == 0
     assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
-    assert (vault / ".erudition/ui-logins.json").read_bytes() == logins
+    assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
 
 
@@ -799,13 +805,14 @@ def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
 
 @pytest.mark.parametrize("account, thread, until, port", [
     ("personal", "t-1", 60, 21650), ("acme", "t-2", 60, 21650), ("acme", "t-1", -1, 21650), ("acme", "t-1", 8 * 24 * 3600, 21650),
-    ("acme", "t-1", 60, 21651), (None, None, 0, 0)])
+    ("acme", "t-1", 60, 21651), ("acme", "t-1's link", 60, 21650), (None, None, 0, 0)])
 def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until, port):
     """No server runs. Another account's login in the thread, one in another
     thread, one that ran out or never would have been made, one of an address
-    the vault has left, and none at all are no reason to start one."""
+    the vault has left, a link nobody used and none at all are no reason to start one."""
     ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": 21650}))
-    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until, port)} if account else {}
+    login, is_link = ui.Login(account, (thread or "").removesuffix("'s link")), str(thread).endswith("link")
+    kept = {"a" * 64: ui.KeptLogin(login, time.time() + until, port, is_link=is_link)} if account else {}
     ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
     started: list[Path] = []
     monkeypatch.setattr(ui.launch, "launch_server", started.append)
@@ -915,7 +922,8 @@ def test_a_ctrl_c_at_any_moment_of_the_wait_stays_a_ctrl_c():
             sys.settrace(outer)
         return ""
 
-    ends = list(itertools.takewhile(bool, map(ended, itertools.count(1))))
+    with pace.no_tidying():
+        ends = list(itertools.takewhile(bool, map(ended, itertools.count(1))))
     assert len(ends) > 20 and set(ends) == {"KeyboardInterrupt()"}
 
 

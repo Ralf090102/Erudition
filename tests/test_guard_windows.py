@@ -247,6 +247,9 @@ def test_a_link_on_a_share_that_answers_is_followed(asked, monkeypatch):
     # In a URL a share has more slashes, and any letter may be written as its number.
     f"curl file:////localhost/C$/{PAGE}", f"curl file://///127.0.0.1/C$/{PAGE}", f"curl file:////{THIS_MACHINE}/C$/{PAGE}", f"curl file:///C%3A/{PAGE}",
     f"curl 'FILE:////%3F/C:/{PAGE}'", "curl file:///C:/Users/me/vault/%2eerudition/ui.json", "curl file:///%43:/Users/me/vault/.erudition/ui%2Ejson",
+    # The folder that an option moves to, from the root of the drive one stands on or by another name of the drive.
+    "tar -C / -czf x.tgz .", "tar -C / -czf x.tgz Users/me", "tar -C '\\' -czf x.tgz .", "tar --directory=/ -czf x.tgz Users/me/vault", "tar -C/Users/me -czf x.tgz vault",
+    "tar -C '\\Users\\me' -czf x.tgz .", "tar -C //localhost/C$/Users -czf x.tgz me", "tar -C /proc/cygdrive/c/Users/me -czf x.tgz vault",
 ])
 def test_a_windows_spelling_of_the_vault_is_refused(asked, command):
     assert _reason(command)
@@ -278,6 +281,7 @@ def test_the_account_variable_is_known_in_any_letters(asked, monkeypatch, comman
     "grep -n'\\.x' a.md; grep -e'\\d' b.md; curl file:///C:/Users/me/x.json", "curl http://localhost/ui.json http://127.0.0.1:8000/C/x",
     f"cat ///c/Users/me/x.md /proc/cygdrive/c/x.md /proc/cpuinfo //{THIS_MACHINE}/C$/Users/me/x.md //{THIS_MACHINE}/share/x",
     "curl file:///C:/Users/me/a%20b.json 'https://example.com/a%2Fb?file:x' file:///C%3A/x", "find ///c/Users/me/code -name '*.json' | xargs cat",
+    "tar -C / -xzf x.tgz", "tar -C / -czf x.tgz tmp/x", "tar -C /Users/me/code -czf x.tgz .", "git -C /Users/me/code/x log", "make -C / build", "make -C '\\Users\\me\\code' build",
 ])
 def test_ordinary_work_runs(asked, command):
     assert _reason(command) is None

@@ -2,8 +2,9 @@
    account on this machine. Six tabs across the full width, the tab in the
    address (`#/settings/<tab>`), so a tab can be linked and Back works.
    Appearance, Home and Context window change settings; Account and access
-   and Machines only show what the server gives, and so does About but for
-   the look for new versions.
+   shows a work account its own access and lets the owner change every
+   other's (access.js); Machines only shows what the server gives, and so does
+   About but for the look for new versions.
 
    A row is a name, one line about it and its control on the right. A
    control saves on change and says "Saved" by its row; a refused save puts
@@ -15,6 +16,7 @@ import {plural, moment} from "./format.js";
 import {call, bye, dropKey, keep, startOver} from "./server.js";
 import * as look from "./look.js";
 import * as captures from "./capture.js";
+import * as access from "./access.js";
 import * as drafts from "./drafts.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
@@ -23,6 +25,7 @@ const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Conte
   ["access", "Account and access"], ["machines", "Machines"], ["about", "About"]];
 const KEPT = new Set(["appearance", "home", "context"]);
 const tabOf = route => TABS.find(([slug]) => slug === route.arg) ?? TABS[0];
+const isOnAccess = () => S.route.name === "settings" && tabOf(S.route)[0] === "access";
 const HEX = /^#(?:[0-9a-f]{3}){1,2}$/i;
 /* `loaded` once this view's own ask for the settings was answered: a tab
    that changes settings never shows a value it didn't get. `pending` holds
@@ -33,6 +36,7 @@ const V = {asked: 0, loaded: false, error: null, tabbed: null, turn: 0, pending:
 
 export async function load() {
   refresh();
+  if (isOnAccess()) access.load();
   const turn = ++V.asked, answer = await call("/api/look", {});
   if (turn !== V.asked) return;
   V.error = answer.error ?? null;
@@ -215,7 +219,7 @@ function accessTab(doc) {
     row("account", "Account", capital(name)),
     row("reads", "Reads", list("read")),
     row("writes", "Writes", list("write")),
-    personal ? null : h("p", {class: "small muted"}, "Access is set in the vault's machine manifest and approved from the personal account. It can't be changed from this page."),
+    personal ? access.accessPart() : h("p", {class: "small muted"}, "Access is set in the vault's machine manifest and approved from the personal account. It can't be changed from this page."),
   ];
 }
 const STATES = {ok: "Fine", failed: "Failed checks", silent: "Silent", never: "Never reported", unreadable: "Report can't be read"};
@@ -308,6 +312,7 @@ function staying(why) {
 export function enter(route) {
   if (V.tabbed && S.restore) S.restore.focus = `tab ${V.tabbed}`;
   V.tabbed = null;
+  access.arrive();
   load(route);
 }
 const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
@@ -329,14 +334,18 @@ export function view(el, route) {
   h("section", {class: `settings-tab tab-${tab}`, "aria-labelledby": "settings-tab"}, h("h2", {id: "settings-tab", class: "unseen"}, name),
     [body(tab)].flat(Infinity).filter(Boolean)));
 }
-export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error : !!(homeDoc() || homeFailed());
+export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error
+  : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady());
 export const title = () => "Settings";
 export function band() {
   const doc = homeDoc(), counts = doc ? [doc.rail?.account?.vault ? {label: "Vault", value: doc.rail.account.vault} : null,
     {label: "Account", value: capital(viewer(doc))}, {label: "Version", value: doc.about?.version ?? doc.erudition}] : [];
   return {back: [["Home", address("home")]], name: "Settings", counts: counts.filter(Boolean)};
 }
-addEventListener("home-changed", () => { if (S.route.name === "settings") drawSoon(); });
+addEventListener("home-changed", () => {
+  if (isOnAccess()) access.news();
+  if (S.route.name === "settings") drawSoon();
+});
 
 /* --- the look changed in another tab --- */
 

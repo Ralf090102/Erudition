@@ -156,15 +156,25 @@ def _run_session_hook(subcommand: str | None, account: str | None, hook_input: d
     return scoped(account, hook_input) if account else personal(hook_input)
 
 
-def _run_pre_tool_use(subcommand: str, stdin_text: str) -> int:
+def _run_pre_tool_use(subcommand: str, stdin_text: str, account: str | None = None) -> int:
     """PreToolUse hooks speak in exit codes: 0 allows the tool call, 2 blocks
-    it and shows stderr to Claude. Their own failures always allow: a broken
-    guard must never stop work. Nothing goes to stdout.
+    it and shows stderr to Claude. Their own failures allow: a broken
+    guard must never stop work. Only for a guard whose command names an
+    `account` that isn't the personal one do they block, since nothing else
+    keeps it to what it may do.
     """
     try:
         exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](_parse_hook_input(stdin_text))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        err(f"erudition hook {subcommand} failed (allowing): {exc}")
+        if account not in (None, access.PERSONAL):
+            err(f"BLOCKED: {subcommand} doesn't work ({type(exc).__name__}), so {account} can't run commands: ask the user to "
+                "reinstall erudition (`uv tool install --force erudition-mcp`).")
+            return 2
+        said = f"erudition hook {subcommand} failed (allowing): {exc}"
+        err(said)
+        if subcommand == "git-guard":
+            # platform: Claude Code shows the person this one alone, and no stderr of a hook that allows
+            print(json.dumps({"systemMessage": said}))
         return 0
     if message:
         err(message)
@@ -229,7 +239,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     if stdin_text is None:
         stdin_text = _read_stdin()
     if subcommand == "git-guard":
-        return _run_pre_tool_use(subcommand, stdin_text)
+        return _run_pre_tool_use(subcommand, stdin_text, requested)
     if subcommand == "thread-filter":
         return _run_thread_filter(requested, stdin_text)
     hook_input = _parse_hook_input(stdin_text)

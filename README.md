@@ -166,7 +166,7 @@ Two Claude accounts often share one machine, a personal one and one for an emplo
 - **Zone:** a named set of vault paths and code repos. Its ID is `<kind>/<name>`, where the kind is `professional` (one employer or client) or `shared` (open to several accounts): `professional/acme`, `shared/reference`. Every path no zone claims is personal. A path belongs to one zone at most.
 - **Grant:** an account's permission on a zone: any of `read`, `write` and `log` (append Log lines about the zone's projects). The personal account holds all three everywhere; every other account holds only what the approved lock lists.
 - **Deny:** a path prefix an account may never touch, whatever its grants say.
-- **Lock:** `System/access.lock`, the approved copy of the access tables. Work accounts run on the lock, never on the live manifest, so an edit to `machines.toml` changes nothing until the personal account runs `erudition access approve`. Git carries the lock to every machine.
+- **Lock:** `System/access.lock`, the approved copy of the access tables. Work accounts run on the lock, never on the live manifest, so an edit to `machines.toml` changes nothing until the personal account approves it, with `erudition access approve` or [on the page](#access-from-the-page). Git carries the lock to every machine.
 - **Personal repo:** a folder under `projects_root` that no zone claims and whose `origin` owner is one of the personal `github` logins, or that has no remote. A repo's origin is read without the repo's own `include`, `includeIf` and `insteadOf`, so a repo can't name another one; your global rewrites still apply.
 
 Accounts and zones are separate on purpose: a freelance client gets a zone and no Claude seat, so the work runs on the personal account while the client's notes stay exportable and purgeable as theirs.
@@ -220,8 +220,11 @@ The hooks follow the account too. `session-start` injects a short brief about th
 
 - code it can't read there (a variable, a substitution, a quote that doesn't close) when it names something a rule is about. Write it without nesting, or as separate commands
 - `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole
-- a command that reads the vault as a whole (`grep -r x <vault>`, `cp -r`, `rg` while standing in it). `cd`, `git -C` and Erudition's own commands may name the vault
+- a command that reads the vault as a whole, there or from a folder above it (`grep -r x <vault>`, `cd ~ && rg x`, `cp -r ~ /tmp/x`), with the advice to name the folder that is meant. Listings (`ls ~`, `find ~ -name x`) run, and `cd`, `git -C` and Erudition's own commands may name the vault
+- Python code that starts Erudition's own command line or its page (`from erudition.cli import main`), whether it comes by `python -c`, `py`, `ipython`, `pypy3`, a heredoc or `uv run -`. The `erudition` command is the way in. A script that only edits or prints such text runs
 - a command that takes more than about a second to judge, or whose git doesn't answer within about three: "run it again"
+
+When git-guard itself can't load (a cut-off installation), a work account's hook refuses every shell command and says to reinstall Erudition. The personal account's commands run, with a warning.
 
 **Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. If they are meant to match, `[checks] shared_identity = ["acme"]` in the manifest says so, and the check is ok. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
 
@@ -244,8 +247,8 @@ A work account's MCP server and every hook take their settings from the machine'
 What still gets through:
 
 - a shell command that reads single files directly, or someone with admin rights on the machine
-- a command put together from pieces (`$cmd`, `cp -r "$HOME/vault" x`), a script that a command writes and then runs, a copied program, and a search from a folder above the vault (`grep -r x ~`)
-- on Windows, a PowerShell command, and this machine named by another loopback address or a share
+- a command put together from pieces (`$cmd`, `cp -r "$HOME/vault" x`), a script that a command writes and then runs, a copied program, and a search from a folder above the vault that a variable names (`D=~; grep -r x $D`)
+- on Windows, a PowerShell command put together from pieces, and this machine named by another loopback address or a share
 - the personal page, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
 - a thread you switch from one account to another: T3 Code hands its history over itself
 - a reply in a shared project's thread that quotes a personal note
@@ -294,6 +297,12 @@ $ erudition doctor --scope acme
    Page: its own view
    Not blocked: a shell command that reads files directly
 ```
+
+### Access from the page
+
+[The page](#the-page) of the personal account shows the same tables under Settings → Account and access: for each other account, the zones with a box each for Read, Write and Log. Ticking a box changes nothing yet. "See what changes" says what waited for your approval already, what your change is, which places may be private, how many notes and repos open or close, and which linked files could join their zone. "Apply" then writes the manifest and approves it, as `zone grant`, `zone revoke` and `access approve` do together. What you looked at is good for ten minutes and for one Apply, and for none when the manifest or the approved access changed in the meantime. Accounts and zones are still made in the terminal.
+
+Only a tab of the personal account, on a server that the personal account started, can do this. When a work session started the server, the tab says so: run `erudition ui` in your own terminal, and it takes over at the same address. This holds against what the commands hold against: a work agent's plain commands are refused, one that hides a command in a script gets through, and an agent that can click in your open tab can click there as you do. A separate OS user is what keeps it out.
 
 ### Sharing a project
 
@@ -398,6 +407,7 @@ Two problems this solves: remembering to read a "where we left off" note at the 
     ],
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "erudition hook git-guard" }] },
+      { "matcher": "PowerShell", "hooks": [{ "type": "command", "command": "erudition hook git-guard" }] },
       { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "erudition hook ticket-gate" }] }
     ]
   }
@@ -409,7 +419,9 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
 - `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It starts no program and asks no network.
-- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command, and neither do quotes, a line break or `bash -c '…'`. For the personal account, a command that takes too long to judge runs, with a line on stderr. It also enforces the [review policy](#review-policy) for every account.
+- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command, and neither do quotes, a line break or `bash -c '…'`. For the personal account, a command that takes too long to judge runs, with a warning, which Claude Code shows you in the session and doesn't give to the model. It also enforces the [review policy](#review-policy) for every account, and does two more things:
+  - It reads what a `git commit` would add, and refuses it when a line holds a token of a known form: a private key, or a key of Anthropic, OpenAI, GitHub, AWS, Google, Slack, PyPI or Stripe. The refusal names the file, the line and the form, never the token. A placeholder as manuals print it (twelve `x` or `0` in a row, or the word `EXAMPLE` at its end) passes. When it is no token, end the line with a comment that says `erudition: not a secret`. It searches the first 2 MB for at most a second, and a commit it couldn't search goes ahead with a warning. A generic password, a binary file and an alias that commits aren't seen.
+  - It judges Claude Code's `PowerShell` tool as it judges `Bash`, once `erudition bootstrap` ran for the account; `doctor` says when that is missing. The code given to `cmd /c`, `powershell`, `Invoke-Expression`, `Start-Process`, `git rebase --exec`, `git submodule foreach` and `npx concurrently` is read too. It doesn't follow `-WorkingDirectory`, `-EncodedCommand`, or in `cmd` a variable, a bracket, `if` or `for`: a command that uses one of these and names what a rule is about is refused for a work account, and runs with a warning for the personal one, unless the part that can be read loses work.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
@@ -437,7 +449,7 @@ Only the personal account loosens a review. Through the MCP write tools, a work 
 - **In a repo that needs a reviewer, merges go through a review gate only.** It blocks `gh pr merge` in any form (`-R`, `--repo`, a PR URL, `GH_REPO`; with none of them, every remote of the checkout counts), a `PUT` to the REST merge endpoint and the GraphQL `mergePullRequest` and `enablePullRequestAutoMerge` mutations (through `gh` or an HTTP client such as `curl`), a push that reaches the default branch (by name, `HEAD` or `@` on it, a pattern or matching refspec, `--all`, or a plain push under `push.default=matching`), judged by the remote it goes to, and the MCP merge tools (`mcp__<server>__pull_request_merge` and `mcp__<server>__merge_pull_request`). A gate script that checks the reviewer's signal and then calls `gh` from its own process is not seen by any hook, so it still merges.
 - **No commit on the default branch, in any repo but the vault.** The vault commits to its default branch by design (its hooks and obsidian-git do). A repo's first commit is allowed too, since it is what creates the default branch, and so is its first push, made from a branch with no commit yet when the command is judged. The default branch is the one `origin/HEAD` names, else `main` and `master`, read from the files in `.git` without running git. The message says what to do instead: `git switch -c <type>/<slug>`.
 
-A merge or push git-guard can't place (`cd "$X" && gh pr merge`, an MCP call that names no repository) is blocked for a work account and allowed for the personal account. A GraphQL merge names a pull request, not a repo, so it counts as placed only when the folder it runs in needs a reviewer. When the policy check itself fails, a work account is blocked and the personal account goes ahead with a line on stderr. The block message names the repo and the rule, never the note. The notes are read whatever the account may see, since the policy has to hold for a repo whose note the account can't open; what the account learns is one bit about a repo it is already working in.
+A merge or push git-guard can't place (`cd "$X" && gh pr merge`, an MCP call that names no repository) is blocked for a work account and allowed for the personal account. A GraphQL merge names a pull request, not a repo, so it counts as placed only when the folder it runs in needs a reviewer. When the policy check itself fails, a work account is blocked and the personal account goes ahead with a warning. The block message names the repo and the rule, never the note. The notes are read whatever the account may see, since the policy has to hold for a repo whose note the account can't open; what the account learns is one bit about a repo it is already working in.
 
 `erudition bootstrap` registers `git-guard` on the MCP merge tools (`PreToolUse`, matcher `mcp__.*__(pull_request_merge|merge_pull_request)`) for the personal account and in each work account's scoped hooks; `doctor` warns until it is there. Words are read with quotes stripped, as for the destructive patterns, so a commit message that quotes `gh pr merge` counts as one in a repo that needs a reviewer.
 
@@ -901,7 +913,7 @@ Six tabs across the full width. A change shows at once and holds for this accoun
 | Appearance | Day or night (Day, Night or System), the Accent, the Theme, Motion (System, On or Reduced; Reduced also follows the system), and a preview of both appearances |
 | Home | Idle threads (0 to 24 hours, 2 by default), Lines in Today (5 to 50, 12 by default), Open the page beside every new thread. Threads on other machines are not shown |
 | Context window | Near its limit (50 to 95 %, 80 by default), How What fills it opens (Largest, All or None) |
-| Account and access | which account this page is, and what it Reads and Writes. Access is approved from the personal account, never on the page |
+| Account and access | which account this page is, and what it Reads and Writes. On the personal account's page also what every other account may do, to [change and approve](#access-from-the-page) |
 | Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported |
 | About | the running version, what is ready to [install](#upgrading), Look for new versions (daily or off), Health, the fonts and their licences, and Sign out of this page |
 

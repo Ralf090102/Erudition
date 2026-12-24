@@ -26,7 +26,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import changes, dailynote, home, lint, syncing, threadpage, ui
+from erudition import accesspage, changes, dailynote, home, lint, syncing, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
 from test_page_data import Page, plant_threads
@@ -80,6 +80,7 @@ class Tab(Page):
         self.account = account
         self.words: dict[str, threadpage.T3Said] = {}
         self.server.t3.ask = self.words.get
+        self.server.started_as = "personal"
 
     def beside(self, account: str) -> Tab:
         """A tab of another account on the same server."""
@@ -1377,7 +1378,7 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
               (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
               ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}),
               ("/api/unnamed", {**thread, "at": "2026-03-10T07:05:00.000Z"})]
-    assert {path for path, _ in asked} >= set(ui._ROUTES)
+    assert {path for path, _ in asked} >= {*ui._ROUTES, *accesspage.ROUTES}
     return asked
 
 
