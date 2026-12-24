@@ -24,7 +24,7 @@ import pytest
 from erudition import access, bootstrap, cli, digest, doctor, hooks, lint, pending, upgrade, verdicts
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
-from test_lint_scope import _link
+from test_lint_scope import NOBODY_SAYS, _link
 
 MANIFEST = """\
 [access]
@@ -121,13 +121,15 @@ def names_its_vault(patch: pytest.MonkeyPatch, how: str, vault: Path) -> None:
 
 
 def outcome(capsys, command: str, *options: str) -> str:
-    """"runs", or the account that the refusal says this is."""
+    """"runs", or the account that the refusal says this is, if anything does."""
     capsys.readouterr()
     with pytest.raises(SystemExit) as end:
         cli.main([*command.split(), *options])
     out = capsys.readouterr().out
     if end.value.code == RAN or (command == "digest --stats" and end.value.code == 0 and out == "the stats\n"):
         return "runs"
+    if out == NOBODY_SAYS:
+        return "nobody says"
     refused = f"Refused: only the personal account can run erudition {command} (this is "
     assert end.value.code == 1 and out.startswith(refused), out
     return out.removeprefix(refused).removesuffix(").\n")
@@ -138,8 +140,8 @@ SAID = {
     ("mine", "spoiled"): "foreign", ("mine", "gone"): "foreign", ("mine", None): "runs",
     ("works", "mine"): "acme", ("works", "works"): "acme", ("works", "strange"): "acme", ("works", None): "acme",
     ("strange", "mine"): "foreign", ("strange", "works"): "foreign", ("bare", "mine"): "foreign", ("spoiled", "mine"): "foreign",
-    ("spoiled", None): "foreign", ("gone", "mine"): "runs", ("gone", "works"): "acme", ("gone", None): "foreign",
-    (None, "mine"): "runs", (None, "works"): "acme", (None, "spoiled"): "foreign", (None, None): "foreign",
+    ("spoiled", None): "nobody says", ("gone", "mine"): "runs", ("gone", "works"): "acme", ("gone", None): "nobody says",
+    (None, "mine"): "runs", (None, "works"): "acme", (None, "spoiled"): "foreign", (None, None): "nobody says",
 }
 """Per (this machine's own vault, the one named with `--vault`) what comes of it."""
 
@@ -178,8 +180,21 @@ def test_the_config_of_a_vault_that_was_moved_can_be_mended(machine, monkeypatch
             assert outcome(capsys, command, "--vault", str(machine.vault(name))) == said
             with monkeypatch.context() as patch:
                 patch.chdir(machine.vault(name))
-                assert outcome(capsys, command) == said
-        assert outcome(capsys, command) == "foreign"
+                assert outcome(capsys, command) == (said if name != "bare" else "nobody says")
+        assert outcome(capsys, command) == "nobody says"
+
+
+def test_no_vault_with_a_lock_is_told_the_same_whatever_is_there_instead(machine, monkeypatch, capsys, tmp_path):
+    """An account can have any folder named, and isn't told whether it is there."""
+    (tmp_path / "a file.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "a folder").mkdir()
+    for command in ("pending", "digest --stats", "doctor"):
+        for name in ("a file.md", "a folder", "nothing"):
+            for how in ("ERUDITION_VAULT_PATH", "the home's config"):
+                with monkeypatch.context() as patch:
+                    names_its_vault(patch, how, tmp_path / name)
+                    assert lint_says(capsys) == (1, NOBODY_SAYS)
+                    assert outcome(capsys, command) == "nobody says", (name, how)
 
 
 @pytest.mark.parametrize("own, expected", [(own, said) for (own, named), said in SAID.items() if named is None])
@@ -194,7 +209,7 @@ def test_the_stats_are_for_the_personal_account_of_this_machines_vault(machine, 
 def test_a_config_in_the_working_folder_makes_nobody_personal(machine, monkeypatch, capsys, command, reads_it):
     """And where the command would read the vault it names, that one is asked too."""
     (Path.cwd() / "erudition.toml").write_text(f"vault_path = '{machine.vault('mine')}'\n", encoding="utf-8")
-    assert outcome(capsys, command) == "foreign"
+    assert outcome(capsys, command) == "nobody says"
     for own, said in (("works", "acme"), ("mine", "runs")):
         names_its_vault(monkeypatch, "the home's config", machine.vault(own))
         assert outcome(capsys, command) == said
@@ -391,12 +406,13 @@ def test_a_command_opens_only_a_vault_that_calls_the_account_personal(shell, mon
         if said is None:
             assert opened - {access.LOCK_PATH}, out
         else:
-            assert opened <= {access.LOCK_PATH} and f"(this is {said})" in out, (opened, out)
+            assert opened <= {access.LOCK_PATH} and (f"(this is {said})" in out or name == "bare" and out == NOBODY_SAYS), (opened, out)
 
 
 def at_each_look(run: Callable[[], object], act: Callable[[int], None]) -> int:
     """Runs `run`, with `act(n)` right before its nth call of the system: each
-    of its looks at the disk is one. Returns how many there were."""
+    of its looks at the disk is one. Returns how many there were. Python 3.11
+    can't resolve a link that goes while it follows it: that ends the run too."""
     looks = 0
 
     def before(frame: object, event: str, called: object) -> None:
@@ -409,7 +425,7 @@ def at_each_look(run: Callable[[], object], act: Callable[[int], None]) -> int:
     sys.setprofile(before)
     try:
         run()
-    except SystemExit:
+    except (SystemExit, OSError):
         pass
     finally:
         sys.setprofile(None)

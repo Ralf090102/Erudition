@@ -757,6 +757,9 @@ def test_a_link_that_leads_out_is_as_good_as_not_there(new_world, monkeypatch, c
 
 # --- which account, which vault ---------------------------------------------------------------
 
+NOBODY_SAYS = ("Refused: nothing says whose Claude account this is, as there is no approved lock where this machine's vault should be; "
+               "if the vault was moved, run erudition bootstrap --vault <its new place>.\n")
+
 
 def _revoke(world: World) -> None:
     manifest = TWIN[:TWIN.index("[accounts.acme]")].format(code=(world.root / "code").as_posix())
@@ -773,9 +776,10 @@ def test_an_account_the_lock_does_not_hold_is_refused(new_world, monkeypatch, ca
     world = new_world("box", SEEN, TWIN)
     end(world)
     _at(world, monkeypatch)
-    for argv in ([], ["01-Projects/Acme"], ["--vault", str(world.vault)], ["05-Self/None.md"]):
-        assert command(capsys, *argv) == (
-            1, "Refused: personal mode skipped: CLAUDE_CONFIG_DIR is not the personal Claude account.\n", "")
+    skipped = "Refused: personal mode skipped: CLAUDE_CONFIG_DIR is not the personal Claude account.\n"
+    for argv in ([], ["01-Projects/Acme"], ["05-Self/None.md"]):
+        assert command(capsys, *argv) == (1, skipped if end is _revoke else NOBODY_SAYS, "")
+    assert command(capsys, "--vault", str(world.vault)) == (1, skipped, "")
     assert command(capsys, "--scope", "acme") == (1, f"Refused: {access.NOT_APPROVED}.\n", "")
 
 

@@ -44,7 +44,28 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
     elif not named:
         named = _vaults_doctor_finds(home)
     account = account_here(named, found)
+    if account.kind == "foreign" and not _options(rest)[0] and nobody_says():
+        return f"Refused: {NOBODY_SAYS}."
     return None if account.kind == "personal" else refusal(what, account.id)
+
+
+NOBODY_SAYS = (
+    "nothing says whose Claude account this is, as there is no approved lock where this machine's vault should be; "
+    "if the vault was moved, run erudition bootstrap --vault <its new place>"
+)
+
+
+def nobody_says() -> bool:
+    """Whether this machine's own vault has no lock that can be read. It is
+    not said whether a vault is there: an account can have any folder named."""
+    from erudition import access
+    from erudition.config import configured_vault_path
+
+    try:
+        vault = configured_vault_path()
+        return vault is None or isinstance(access.load_lock(vault), access.LockProblem)
+    except (OSError, RuntimeError, ValueError):
+        return True
 
 
 def account_here(named: Sequence[Path], found: Sequence[Path | None] = ()) -> Account:

@@ -1070,6 +1070,8 @@ def _run_as(args: Namespace) -> int:
         lock = access.load_lock(vault)
     else:
         own, lock, vault = _on_this_machine(given)
+        if own.kind == "foreign" and is_whole and not given and isinstance(lock, access.LockProblem):
+            raise access.AccessRefused(cli.NOBODY_SAYS)
         if own.kind == "personal":
             raise access.AccessRefused(f"the vault this would read knows this Claude account as {account.id}, not as the personal one")
         account = own
