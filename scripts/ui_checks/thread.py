@@ -417,6 +417,92 @@ def check_a_story_of_only_routine_commands_or_only_reads(site: Callable[..., Sit
     every_look(page, "only-reads", shots)
 
 
+def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -> None:
+    """A compaction says how many notes and files its summary doesn't name,
+    once there is a summary and when there are any. The line opens on them,
+    the largest first, each as the Story names it with its tokens at the right
+    edge, whose unit a screen reader hears at each and a line below says.
+    They are asked for when it is opened, and again while it stands open
+    and the thread goes on (v21/13)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    asked, held = [], []
+    page.on("request", lambda request: asked.append(1) if request.url.endswith("/api/unnamed") else None)
+    page.route("**/api/unnamed", held.append)
+    log, repo = talk(s.vault), s.vault.parent / "code/Shop-Site"
+    long = "specs/v2/tickets/a-ticket-with-a-rather-long-name/" + "words-without-a-space-" * 3 + ".md"
+    for file, chars in (("menu.py", 8_000), (long, 2_000), ("specs/v2/plan.md", 400), ("README.md", 800)):
+        log.tool("Read", {"file_path": str(repo / file)}, "x" * chars, 89_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 48_000, 89_000)
+    log.compaction(160_000, 20_000)
+    save(s.vault, log)
+    compactions = page.locator("#story .story > li", has_text="Compacted")
+    line = page.locator("#story summary", has_text="named in the summary")
+    compactions.nth(1).wait_for(timeout=8_000)
+    assert line.count() == 0, "a summary that hasn't come"
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": "The plan is good. README.md says how."})
+    save(s.vault, log)
+    line.wait_for(timeout=8_000)
+    assert inner_texts(line) == ["5 notes and files aren't named in the summary"] and "summary" not in compactions.last.inner_text()
+    assert not asked
+
+    rows, aloud = page.locator("#story .unnamed li"), page.locator("#story .unnamed [role=status]")
+    line.focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    page.locator("#story").screenshot(path=shots / "unnamed-loading.png")
+    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    page.get_by_text("The list couldn't be loaded.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    assert "Something went wrong" in aloud.inner_text() and rows.count() == 0 and focused(page) == line.get_attribute("data-k")
+    every_look(page, "unnamed-failed", shots)
+    page.unroute("**/api/unnamed")
+    asked.clear()
+    page.locator("#story .unnamed").get_by_role("button", name="Try again").click()
+    whole = ["Oven 12k tokens \u2248", "Bakery 6k tokens \u2248", "menu.py \u00b7 Shop-Site 2k tokens \u2248",
+             long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 tokens \u2248", "plan.md \u00b7 specs/v2 100 tokens \u2248"]
+    soon(page, lambda: [squeeze(text) for text in inner_texts(rows)] == whole)
+    assert inner_texts(aloud) == [""] and len(asked) == 1
+    key = page.locator("#story .unnamed p", has_text="In tokens. \u2248: Erudition's estimate.")
+    assert key.is_visible() and rows.locator(".mark").first.get_attribute("title") == "Erudition's estimate"
+    assert inner_texts(rows.get_by_role("link")) == ["Oven", "Bakery"]
+    row = rows.filter(has_text="menu.py")
+    muted, plain = style(page.locator("#story .story .at").first, "color"), style(row, "color")
+    assert muted != plain and [style(row.get_by_text(text), "color") for text in ("Shop-Site", "2k", "\u2248")] == [muted, plain, muted]
+    ends = page.locator("#story .unnamed, #story .unnamed .line, #story .unnamed .mark")
+    right = "all => all.map(one => Math.round(one.getBoundingClientRect().right))"
+    assert ends.count() == 11 and len(set(ends.evaluate_all(right))) == 1, ends.evaluate_all(right)
+    every_look(page, "unnamed", shots)
+    peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
+    page.wait_for_timeout(6_000)
+    assert len(asked) == 1, "asked again for a thread that stands still"
+
+    log.tool("Read", {"file_path": str(repo / "menu.py")}, "x", 90_000)
+    save(s.vault, log)
+    page.get_by_text("read again since").wait_for(timeout=8_000)
+    assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k tokens \u2248" and page.get_by_text("read again since").count() == 1
+    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 2
+    every_look(page, "unnamed-again", shots)
+    line.click()
+    log.tool("Read", {"file_path": str(repo / "README.md")}, "x", 90_100)
+    save(s.vault, log)
+    page.locator("#story li", has_text="Read README.md").wait_for(timeout=8_000)
+    assert len(asked) == 2 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
+
+    said = {"unnamed": 1}
+    answers(page, "/api/thread", lambda document: [event.update(said) for event in document["story"]["events"] if "unnamed" in event])
+    answers(page, "/api/unnamed", lambda answer: answer.update(items=answer["items"][:1], more=7))
+    page.get_by_text("1 note or file isn't named in the summary", exact=True).wait_for(timeout=8_000)
+    line.click()
+    page.get_by_text("7 more not listed").wait_for()
+    assert ends.count() == 3 and len(set(ends.evaluate_all(right))) == 1, "a list of short names stands apart from the edge"
+    page.locator("#story").screenshot(path=shots / "unnamed-more.png")
+    said["unnamed"] = 0
+    line.wait_for(state="detached", timeout=8_000)
+    assert compactions.count() == 2
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")

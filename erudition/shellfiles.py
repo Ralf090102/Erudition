@@ -1193,7 +1193,9 @@ class _PowerShellWalk:
         step = _kept(self.steps, _Step(HIDDEN if is_quiet or path is None else ERRORS, _ps_named(path, name), "get-content"))
         if path is not None and names_a_file(name):
             led_by = () if self.shell.place(name, None) else here.led_by
-            read = Read(path, _PS_READERS[program], _way(self.shell.whole(name, here.folder)) if path else "", name)
+            # platform: PowerShell on Windows drops the name before a `..`, wherever a link of that name leads.
+            way = _way(self.shell.whole(name, here.folder)) if path and not self.shell.is_windows else ""
+            read = Read(path, _PS_READERS[program], way, name)
             self.files.append(_Opened(read, [*needs, *led_by, step], _all_of(here.needs, led_by)))
         return step
 

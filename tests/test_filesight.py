@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -421,3 +422,28 @@ def test_a_look_costs_by_folder_and_repo_and_not_by_file(world, acme):
     one_file, one_folder = asked(1, *folders), asked(1, *folders[:1])
     assert asked(200, *folders) == one_file
     assert one_file - one_folder <= 12
+
+
+def test_folders_beside_one_another_are_asked_for_once_where_they_lie(world, monkeypatch):
+    """Where a path leads is what the disk takes longest to say, and a kept
+    document asks once a second."""
+    documents, asked, real = changes.Documents(world / "my-vault"), [], os.path.realpath
+    for n in range(40):
+        folder = world / f"code/Shop-Site/src/{n}"
+        folder.mkdir(parents=True)
+        os.utime(folder, (time.time() - 60,) * 2)
+    monkeypatch.setattr(os.path, "realpath", lambda path, **more: (asked.append(path), real(path, **more))[1])
+
+    def at_the_second_look(folders: int) -> int:
+        paths = [world / f"code/Shop-Site/src/{n}/a.md" for n in range(folders)]
+
+        def build(sources: changes.Sources) -> dict:
+            seen = sight(world, None, "code/Shop-Site", sources=sources)
+            return {"told": [seen.real(str(path)) for path in paths]}
+
+        for _ in range(2):
+            asked.clear()
+            assert documents.ask("personal", f"{folders}", None, build, documents.look()).content["told"] == list(map(str, paths))
+        return len(asked)
+
+    assert at_the_second_look(40) == at_the_second_look(2) and documents.built == 2

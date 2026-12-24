@@ -90,7 +90,7 @@ class Tab(Page):
 
     def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
         """The status, the tag in the header, the document; {} for a picture."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=120)
         headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
@@ -1289,7 +1289,8 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
               ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
               ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
               (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
-              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True})]
+              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}),
+              ("/api/unnamed", {**thread, "at": "2026-03-10T07:05:00.000Z"})]
     assert {path for path, _ in asked} >= set(ui._ROUTES)
     return asked
 

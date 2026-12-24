@@ -15,27 +15,34 @@ from __future__ import annotations
 
 import base64
 import binascii
+import collections
 import datetime as dt
+import functools
 import hashlib
 import html
 import itertools
 import json
+import math
+import ntpath
 import os
 import re
 import subprocess
 import threading
 import time
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
+from urllib.parse import unquote
 
 from erudition import access, commands, inputs, programs, shellfiles, summarise
 from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
+from erudition.manifest import folded, same_path_key
 from erudition.state import _parse as _timestamp
 from erudition.transcript import (
     _RELAYED, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped,
@@ -61,6 +68,8 @@ NAMES_KEPT = 20_000
 NAME_LIMIT = 400
 PROMPT_HOOK = "UserPromptSubmit"
 CWDS_KEPT = 50
+UNNAMED_KEPT = 200
+LINKS_FOLLOWED = 40
 
 Event = dict[str, Any]
 Step = dict[str, Any]
@@ -131,17 +140,56 @@ class ShellCall:
         return shellfiles.reading(self.command, self.cwd, not self.is_bash)
 
     @cached_property
-    def notes_read(self) -> list[shellfiles.Read]:
-        """The `.md` files it surely read: none when it failed, didn't
-        return, or goes on in the background."""
-        if self.failed is not False or self.went_on or not self._names_a_note or self.result.startswith("<tool_use_error>"):
+    def _surely_read(self) -> list[shellfiles.Read]:
+        """None when it failed, didn't return, or goes on in the background."""
+        if self.failed is not False or self.went_on or self.result.startswith("<tool_use_error>"):
             return []
-        return [one for one in self._reading.told(self.result) if _is_md(one.path or one.given)]
+        return self._reading.told(self.result)
+
+    @cached_property
+    def notes_read(self) -> list[shellfiles.Read]:
+        """The `.md` files it surely read."""
+        return [one for one in self._surely_read if _is_md(one.path or one.given)] if self._names_a_note else []
+
+    @cached_property
+    def brought(self) -> dict[str, shellfiles.Read]:
+        """The files whose text it surely brought in, by their paths, and none
+        that it only searched. Whether one is the file its path says can be
+        the disk's to answer (`shellfiles.Read`)."""
+        return {one.path: one for one in (self._surely_read if self.opened else ()) if one.path and not one.searched}
 
     @cached_property
     def placed(self) -> dict[str, shellfiles.Read]:
         """The files that surely lie where their paths say (`shellfiles.Reading`)."""
         return self._reading.placed(self.result) if self.opened else {}
+
+
+class Came(NamedTuple):
+    """One time a file came into the context: how many characters it
+    brought, and the shell command that read it, None for a read tool."""
+
+    chars: int
+    shell: ShellCall | None = None
+
+
+@dataclass(frozen=True)
+class Held:
+    """A file or note that was in the context when a compaction summed that
+    up, by its path as given, with its `folder` and `name` as names are
+    compared. It `stays` when it is in the context afterwards too: the
+    message with it was kept, or the program loads it by itself; one that
+    only the program loaded came no time. The rest is what the summary says of
+    it (`_Summary`): whether it is `named`, with the folder before it, and
+    with none."""
+
+    path: str
+    came: tuple[Came, ...] = ()
+    stays: bool = False
+    folder: str = ""
+    name: str = ""
+    named: bool = False
+    named_in_folder: bool = False
+    named_alone: bool = False
 
 
 @dataclass
@@ -177,6 +225,8 @@ class Record:
     records name, the first `CWDS_KEPT`. So are two that hold what no result
     spells out: `shown`, the files Claude Code attached or named by itself
     beside its instructions, and `ran`, the shell commands and searches.
+    The event of a compaction whose summary has come has `held`, every file
+    and note read since the one before or loaded by the program (`Held`).
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
     `servers_used` and `skills_used` what the session ever used. `asking`
@@ -462,7 +512,7 @@ def story(
             continue
         if "top" in event and not (is_top and is_top(*event["top"])):
             event = {**event, "path": event["given"], "folder": ""}
-        event = {key: value for key, value in event.items() if key not in ("reached", "top", "given")}
+        event = {key: value for key, value in event.items() if key not in ("reached", "top", "given", "held")}
         if "folder" in event:
             if view is None and outside and _is_md(event["path"]):
                 told.append(event)
@@ -481,6 +531,258 @@ def story(
         elif event["kind"] != "logged" or view is None or event["project"].casefold() in projects:
             told.append(event)
     return told
+
+
+def with_unnamed(events: list[Event], record: Record, files: Files) -> list[Event]:
+    """Those `events` of the record's `story`, where a compaction whose
+    summary has come has `unnamed`: how many files and notes the summary
+    doesn't name. It is apart from `story`, which tells of every compaction:
+    a page counts for the few it shows."""
+    held = {event["at"]: event["held"] for event in reversed(record.events) if "held" in event}
+    return [{**event, "unnamed": files.unnamed(held[event["at"]])}
+            if event["kind"] == "compacted" and event["at"] in held else event for event in events]
+
+
+def unnamed(record: Record, at: str, files: Files, outside: Callable[[str], str | None]) -> list[dict[str, Any]]:
+    """The files and notes that were in the context at the compaction of the
+    moment `at` and that its summary doesn't name, the largest first: each
+    `{"path", "tokens", "times", "again"}`, with `again` when it was read once
+    more since, and the `folder` that `outside` gives for one outside the
+    vault. None is listed before the summary has come."""
+    here = next((n for n, event in enumerate(record.events) if "held" in event and event["at"] == at), None)
+    if here is None:
+        return []
+    since = {file.key for event in record.events[here + 1:] for path in files.brought_by(event) if (file := files.which(path))}
+    return [{"path": file.path, **({} if file.in_vault else {"folder": outside(file.path)}), "tokens": max(1, round(sum(came) / CHARS_A_TOKEN)),
+             "times": len(came), "again": file.key in since} for file, came in _not_named(record.events[here]["held"], files)]
+
+
+class File(NamedTuple):
+    """Which file a path of a session is. Every way to it gives one `key`.
+    `path` is what the viewer is told, a note's vault path. No folder can be
+    said before the name of one at the top: of the vault, or of the folder
+    the session started in."""
+
+    key: str
+    path: str
+    in_vault: bool
+    at_top: bool
+
+
+class Files:
+    """Which files a session's paths are, for one viewer; each path is asked
+    once, and so is how many a compaction's summary doesn't name. `follows`
+    gives the `Way` of a whole path. `knows` is the one place that says what
+    the viewer may know of: a file by its whole path without `..`, by where
+    that really leads, and by the links on the way. `is_top` is as `story`'s."""
+
+    def __init__(self, vault: Path, cwd: str = "", knows: Callable[[str, str, tuple[str, ...]], bool] = lambda path, end, links: True,
+                 follows: Callable[[str], Way] | None = None, is_top: Callable[[str, str], bool] | None = None) -> None:
+        self._vault, self._knows, self._follows, self._is_top = _Vault(vault), knows, follows or way_of, is_top
+        self._found: dict[str, File | None] = {}
+        self._below: dict[tuple[str, str], list[str] | None] = {}
+        self._counted: dict[int, tuple[tuple[Held, ...], int]] = {}
+        self._cwd = _folder_of(_as_key(self._follows(os.path.join(cwd, "x")).end)) if shellfiles.is_whole(cwd) else None
+
+    def which(self, path: str) -> File | None:
+        """None for one that the viewer may not know of, or that nobody can
+        tell the place of."""
+        if path not in self._found:
+            self._found[path] = self._find(path)
+        return self._found[path]
+
+    def unnamed(self, held: tuple[Held, ...]) -> int:
+        """How many of a compaction's files `_not_named` gives."""
+        if id(held) not in self._counted:
+            self._counted[id(held)] = held, len(_not_named(held, self))
+        return self._counted[id(held)][1]
+
+    def surely(self, one: Held) -> list[int]:
+        """The characters of each time it was surely read, whatever a shell
+        command says of itself."""
+        return [time.chars for time in one.came if time.shell is None or self._brought(time.shell, one.path)]
+
+    def brought_by(self, event: Event) -> list[str]:
+        """The files whose text an event says came in."""
+        if event["kind"] == "read" and "searched" not in event:
+            return [] if "folder" in event else [event["path"]]
+        return [path for path in event["shell"].brought if self._brought(event["shell"], path)] if "shell" in event else []
+
+    def _brought(self, shell: ShellCall, path: str) -> bool:
+        one = shell.brought.get(path)
+        if one is None or one.top and not (self._is_top and self._is_top(*one.top)):
+            return False
+        if not one.reached:
+            return True
+        led, meant = self.which(one.reached), self.which(path)
+        return led is not None and meant is not None and led.key == meant.key
+
+    def _find(self, path: str) -> File | None:
+        if not os.path.isabs(path):
+            note = access.normalise(path)
+            if not note:
+                return None
+            path = os.path.join(self._vault.real, note)
+        elif not shellfiles.is_whole(path):
+            return None
+        end, links = self._follows(path)
+        if not end:
+            return None
+        if ".." in path:
+            plain = os.path.normpath(path)
+            path = plain if self._follows(plain).end == end else end
+        rel = self.in_vault(path) or self.in_vault(end)
+        if rel == "" or not self._knows(path, end, links):
+            return None
+        key = _as_key(end)
+        return File(key, path if rel is None else rel, rel is not None, rel is not None and "/" not in rel or _folder_of(key) == self._cwd)
+
+    def in_vault(self, path: str) -> str | None:
+        """The vault path of a whole one that is in the vault as written, None
+        for any other; whether a folder is in it is asked once for all files
+        there."""
+        folder, name = os.path.split(path)
+        for vault in (self._vault.vault, self._vault.real):
+            if (folder, vault) not in self._below:
+                self._below[folder, vault] = _inside(folder, vault)
+            below = self._below[folder, vault]
+            if below is not None:
+                return access.normalise("/".join((*below, name)))
+        return None
+
+
+def _as_key(path: str) -> str:
+    return same_path_key(path.replace("\\", "/"))
+
+
+def _folder_of(key: str) -> str:
+    return key.rpartition("/")[0]
+
+
+def _not_named(held: tuple[Held, ...], files: Files) -> list[tuple[File, list[int]]]:
+    """Those of `held` that are gone and that the summary doesn't name, each
+    with the characters of every time it came: the `UNNAMED_KEPT` largest, the
+    largest first. A file that stays or is named by one of its ways is on no
+    list. Where two files share a name and lie in folders of different names,
+    the name alone means the one at the top, if one is. A file the viewer may
+    not know of is out before anything is compared or cut, so that nothing
+    missing tells of it."""
+    told = [(one, file) for one in held if (file := files.which(one.path))]
+    alike = collections.Counter(one.name for one, _ in told)
+    lies_in: dict[tuple[str, str], str] = {}
+    for one, file in told:
+        if alike[one.name] > 1 and files.surely(one):
+            lies_in.setdefault((one.name, file.key), one.folder)
+    shared = collections.Counter(name for name, _ in {(name, folder) for (name, _), folder in lies_in.items()})
+    settled = {file.key for one, file in told if one.stays or (
+        one.named if shared[one.name] <= 1 else one.named_in_folder or file.at_top and one.named_alone)}
+    gone: dict[str, tuple[File, list[int]]] = {}
+    for one, file in told:
+        if file.key not in settled and (came := files.surely(one)):
+            gone.setdefault(file.key, (file, []))[1].extend(came)
+    return sorted(gone.values(), key=lambda entry: (-sum(entry[1]), entry[0].path))[:UNNAMED_KEPT]
+
+
+class _Summary:
+    """What a compaction's summary names, letter case aside. A file is named
+    by its name with its ending, as a word of its own, also when the summary
+    writes several in braces (`_spelled_out`). A note is named without its
+    `.md` too: inside a link or backticks, anywhere when that name has a
+    hyphen or a digit, and where it stands in capitals when it is all
+    capitals. "The plan" names no `plan.md`, "the README" its `README.md`."""
+
+    _MARKED = re.compile(r"\[\[([^\[\]\n]+)\]\]|\[([^\[\]\n]+)\]\(([^()\n]*)\)|`([^`\n]+)`")
+    _WORD = re.compile(r"[a-z\d]+", re.ASCII)
+    _IN_A_FOLDER = re.compile(r"(?<!^\.)(?<![^\w./]\.)/$")
+
+    def __init__(self, text: str) -> None:
+        self.written = _spelled_out(unicodedata.normalize("NFD", _without_markdown(text)).replace("\\", "/"))
+        self.text = folded(self.written)
+        self.marked = "\n".join(itertools.chain.from_iterable(self._MARKED.findall(self.text)))
+        self.words = set(self._WORD.findall(self.text))
+        self._names = functools.cache(self._find)
+
+    def of(self, path: str, came: list[Came], stays: bool) -> Held:
+        folder, name = ("", *unicodedata.normalize("NFD", path).replace("\\", "/").split("/"))[-2:]
+        named = self._names(name)
+        return Held(path, tuple(came), stays, folded(folder), folded(name), named, named and folder != "" and self._names(f"{folder}/{name}"),
+                    named and self._names(name, alone=True))
+
+    def _find(self, written: str, alone: bool = False) -> bool:
+        name = folded(written)
+        note = name.removesuffix(".md")
+        if not self.words.issuperset(self._WORD.findall(note)):
+            return False
+        if self._stands(name, self.text, "", alone):
+            return True
+        if note == name:
+            return False
+        if re.search(r"[-\d]", note.rpartition("/")[2]):
+            return self._stands(note, self.text, "-", alone)
+        bare = written[:-len(".md")]
+        own = bare.rpartition("/")[2]
+        return self._stands(note, self.marked, "-", alone) or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "-", alone)
+
+    def _stands(self, name: str, text: str, joined_by: str, alone: bool) -> bool:
+        """Whether `name` is in `text` and no part of a longer one, which
+        may go on behind it with `joined_by`. Markdown's `_` around it are no
+        part of it. `alone`: with no folder before it. One that is a part of
+        `LONGER_NAMES` before it stands for itself is taken for one that
+        never does: the text is another program's."""
+        at = -1
+        for _ in range(LONGER_NAMES):
+            at = text.find(name, at + 1)
+            if at < 0:
+                return False
+            end = at + len(name)
+            before, after = text[max(0, at - 5):at], text[end:end + 5]
+            emphasis = len(before) - len(before.rstrip("_"))
+            if emphasis and len(after) - len(after.lstrip("_")) == emphasis:
+                before, after = before[:-emphasis], after[emphasis:]
+            behind = after[1:] if after.startswith(".") else after.lstrip("_")
+            if not (_in_a_name(before[-1:]) or before.endswith(("_", "-", ".")) or alone and self._IN_A_FOLDER.search(before)
+                    or _in_a_name(behind[:1]) or joined_by and after.startswith(joined_by)):
+                return True
+        return False
+
+
+def _without_markdown(text: str) -> str:
+    """The text with what Markdown writes for a character of a name: `%20`
+    in a link's target, and `\\_`, which can be a Windows path's too and so
+    is read both ways."""
+    text = re.sub(r"\]\([^()\n]*\)", lambda target: unquote(target[0]), text)
+    return f"{text}\n{unescaped}" if (unescaped := text.replace("\\_", "_")) != text else text
+
+
+_IN_BRACES = re.compile(r"\{([^{},]*(?:,[^{},]*)+)\}")
+SPELLINGS, SPELLED_CHARS, LONGER_NAMES = 100, 100_000, 1_000
+
+
+def _spelled_out(text: str) -> str:
+    """The text with each word that has braces as a shell spells it out:
+    `{prd,eval}.md` is `prd.md eval.md`; of braces in braces only the inner
+    ones. A word that makes more than `SPELLINGS` stands as it is, and so do
+    all once `SPELLED_CHARS` were written: the text is another program's, and
+    must not grow without end."""
+    room = SPELLED_CHARS
+
+    def spelled(word: re.Match[str]) -> str:
+        nonlocal room
+        ways = [part.split(",") if n % 2 else [part] for n, part in enumerate(_IN_BRACES.split(word[0]))]
+        count = math.prod(map(len, ways))
+        if count == 1 or count > SPELLINGS or count * len(word[0]) > room:
+            return word[0]
+        room -= count * len(word[0])
+        return " ".join(map("".join, itertools.product(*ways)))
+
+    return re.sub(r"(?<![^\s`])[^\s`{]*\{[^\s`]*", spelled, text)
+
+
+def _in_a_name(char: str) -> bool:
+    """Whether a name goes on with it: a digit, an accent, or a letter of a
+    script that has capitals, since one without them may put no space
+    between a name and the next word. "" is not."""
+    return char.isdigit() or char.lower() != char.upper() or "\u0300" <= char <= "\u036f"
 
 
 def _with_its_reads(event: Event) -> list[Event]:
@@ -502,6 +804,43 @@ def followed(path: str) -> str:
         return os.path.realpath(path)
     except UnicodeEncodeError:
         return path
+
+
+class Way(NamedTuple):
+    """Where a path really leads, "" when nobody can say, and each link that
+    is followed on the way, by where it lies."""
+
+    end: str
+    links: tuple[str, ...]
+
+
+def way_of(path: str) -> Way:
+    """A whole path's. A link is followed before the `..` behind it."""
+    start = _pure(path)
+    here, todo = start.anchor, list(start.parts[:0:-1])
+    links: list[str] = []
+    while todo:
+        part = todo.pop()
+        if part == "..":
+            here = os.path.dirname(here)
+            continue
+        here = os.path.join(here, part)
+        said = _link_at(here) if len(links) < LINKS_FOLLOWED else ""
+        if said:
+            links.append(here)
+            target = type(start)(said)
+            here = target.anchor or os.path.dirname(here)
+            todo += target.parts[:0:-1] if target.anchor else target.parts[::-1]
+    return Way(followed(here), tuple(links))
+
+
+def _link_at(path: str) -> str:
+    """Where the link that lies there says it leads, "" for what is no link."""
+    try:
+        # platform: Windows gives a junction's target with the prefix of a long path.
+        return os.readlink(path).removeprefix("\\\\?\\")
+    except (OSError, ValueError):
+        return ""
 
 
 def leads_to(way: str, path: str, surely: bool = False) -> bool:
@@ -1015,6 +1354,15 @@ class _Call(NamedTuple):
     shell: ShellCall | None = None
 
 
+class _Brought(NamedTuple):
+    """A file or note whose text a result brought in, and the id of the
+    record that holds the result."""
+
+    path: str
+    record: str
+    came: Came
+
+
 class _ClaudeLog:
     """A Claude Code transcript's lines turned into a Record, fed in order.
 
@@ -1022,8 +1370,9 @@ class _ClaudeLog:
     2.1.351): `type`, `subtype`, `isSidechain`, `isMeta`, `isCompactSummary`,
     `promptSource`, `origin.kind`, `timestamp`, `cwd`, `entrypoint`,
     `customTitle`, `aiTitle`, `compactMetadata`, `message.model`,
-    `message.usage`, `message.content`; and (2026-12-18, 2.1.352, v16 facts
-    2 and 7) `message.id`, `attachment`, `toolUseResult`.
+    `message.usage`, `message.content`; (2026-12-18, 2.1.352, v16 facts
+    2 and 7) `message.id`, `attachment`, `toolUseResult`; and (2026-12-24,
+    2.1.353) `uuid`, `compactMetadata.preservedMessages`.
 
     Steps: records of one answer share its `message.id` and its `usage`. An
     answer's visible text and tool calls come into the context with the next
@@ -1076,6 +1425,9 @@ class _ClaudeLog:
         self.pending: list[dict[str, Any]] = []
         self.body_of: dict[str, Any] | None = None
         self.names = _Names()
+        self.brought: list[_Brought] = []
+        self.loaded: set[str] = set()
+        self.summed_up: tuple[int, dict[str, list[Came]], set[str]] | None = None
 
     @property
     def title(self) -> str:
@@ -1273,7 +1625,9 @@ class _ClaudeLog:
         name = _text(given.get(key))
         if not name:
             return given
-        path = shellfiles.reach(name, cwd, shellfiles.system_of(cwd))
+        # platform: Windows drops the name before a `..` without a look where a link of that name leads; only Git Bash follows it first.
+        find = shellfiles.place if ".." in name and shellfiles.system_of(cwd) is ntpath else shellfiles.reach
+        path = find(name, cwd, shellfiles.system_of(cwd))
         return {**given, key: path} if path else {**given, key: "", self._NO_PLACE: name}
 
     def _returned(self, call: str, block: dict[str, Any], went_on: bool) -> None:
@@ -1324,12 +1678,13 @@ class _ClaudeLog:
             content, list) else []
         if results:
             for block in results:
-                self._result(block)
+                self._result(block, _text(entry.get("uuid")))
             return
         text = self._words_of(content)
         cause = self._cause("program")
         if entry.get("isCompactSummary"):
             self._item("Compaction summary", "summary", len(text), cause, body=text)
+            self._summed_up_as(text)
         elif entry.get("isMeta"):
             if body_of is not None:
                 body_of["chars"] += len(text)
@@ -1381,7 +1736,8 @@ class _ClaudeLog:
         return self._item(origin or "Text", "other", len(text), self._cause("task" if origin == self._TASK else "program"),
                           text=said, body=text)
 
-    def _result(self, block: dict[str, Any]) -> None:
+    def _result(self, block: dict[str, Any], record: str) -> None:
+        """`record` is the id of the record the result is in."""
         call = block.get("tool_use_id")
         if isinstance(call, str):
             self.record.asking.pop(call, None)
@@ -1402,6 +1758,9 @@ class _ClaudeLog:
         if named_by and (item["kind"] in ("file", "note") or opened):
             item["named_by"] = named_by
         item["chars"] = len(text)
+        if text and not block.get("is_error"):
+            files = files or [self._whole_read(tool, given, text)]
+            self.brought += [_Brought(path, record, Came(len(text) // len(files), shell)) for path in files if path]
         self.pending.append(item)
         self.names.add(item, text, self.record.cwd)
         if tool == "Skill":
@@ -1416,6 +1775,16 @@ class _ClaudeLog:
         if tool == "Read":
             return _text(given.get("file_path")) or _text(given.get(self._NO_PLACE))
         return _text(given.get("path")) if tool.startswith("mcp__") and tool.rsplit("__", 1)[-1] in self._NOTE_TOOLS else ""
+
+    def _whole_read(self, tool: str, given: dict[str, Any], text: str) -> str:
+        """The file or note whose text a read tool's result is; "" for
+        another tool, a read that failed, and a path that doesn't say by
+        itself where it is."""
+        if text.startswith("<tool_use_error>"):
+            return ""
+        if tool == "Read":
+            return _text(given.get("file_path"))
+        return _text(given.get("path")) if self._tool(tool) == "read_note" and not self._READ_FAILED.fullmatch(text) else ""
 
     def _named(self, tool: str, given: dict[str, Any]) -> dict[str, Any]:
         """A tool result's raw item, before its size."""
@@ -1457,7 +1826,9 @@ class _ClaudeLog:
             name, as_kind = self._ATTACHED_AS.get(kind, (kind or "Attachment", "other"))
             said = _without(attachment, "type")
             listed = attachment.get("files") if kind == "instructions" else None
-            self._came(*(_text(_dict(one).get("path")) for one in listed) if isinstance(listed, list) else ())
+            paths = [_text(_dict(one).get("path")) for one in listed] if isinstance(listed, list) else []
+            self._came(*paths)
+            self.loaded.update(paths)
             self._item(name, as_kind, _chars(said), cause, body="\n".join(_leaves(said)))
 
     def _item(self, name: str, kind: str, chars: int, cause: dict[str, Any], text: str = "", body: str = "") -> dict[str, Any]:
@@ -1538,6 +1909,7 @@ class _ClaudeLog:
         before, after = _count(meta.get("preTokens")), _count(meta.get("postTokens"))
         auto = meta.get("trigger") == "auto"
         self._event("compacted", before=before, after=after, auto=auto)
+        self._summing_up(_dict(meta.get("preservedMessages")))
         if auto and before and self.record.model:
             self.record.auto_compaction = AutoCompaction(self.record.updated, self.record.model, before)
         for tokens in (before, after):
@@ -1551,6 +1923,30 @@ class _ClaudeLog:
         self._turn("compacted", "", self.record.updated)
         self.names = _Names()
         self.answer_id, self.reply, self.pending, self.body_of = None, None, [], None
+
+
+    def _summing_up(self, preserved: dict[str, Any]) -> None:
+        """What was read is known at the boundary, what is said of it only
+        once the summary's record is there. What stayed in a kept message is
+        still in the context at the next compaction. Nothing is cut here: who
+        looks may not know of the largest, and `Record.reads` holds each path
+        already."""
+        ids = [one for key in ("uuids", "allUuids") if isinstance(preserved.get(key), list) for one in preserved[key]]
+        kept = {one for one in ids if isinstance(one, str) and one}
+        came: dict[str, list[Came]] = {}
+        for one in self.brought:
+            came.setdefault(one.path, []).append(one.came)
+        self.brought = [one for one in self.brought if one.record in kept]
+        self.summed_up = len(self.record.events) - 1, came, {one.path for one in self.brought}
+
+    def _summed_up_as(self, text: str) -> None:
+        if self.summed_up is None:
+            return
+        (at, came, stays), self.summed_up = self.summed_up, None
+        summary = _Summary(text)
+        self.record.events[at] = {**self.record.events[at], "held": (
+            *(summary.of(path, times, path in stays) for path, times in came.items()),
+            *(Held(path, stays=True) for path in sorted(self.loaded)))}
 
 
 class ClaudeReader:
