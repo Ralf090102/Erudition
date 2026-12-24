@@ -13,6 +13,7 @@ so a writer can hand the same newline back to `write_atomic`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from pathlib import Path
 WORKDIR = ".erudition"
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
+_LEFT_SECONDS = 3600.0
 PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 
@@ -103,9 +105,21 @@ def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+            written = os.fstat(f.fileno()).st_mtime
         _retrying(lambda: os.replace(temp, target), temp)
     finally:
         temp.unlink(missing_ok=True)
+    _drop_leftovers(temp_dir, written)
+
+
+def _drop_leftovers(folder: Path, now: float) -> None:
+    """Remove the temp files that killed writes left in `folder` more than an
+    hour before `now`, which is by the clock of the same disk."""
+    with contextlib.suppress(OSError):
+        for left in folder.glob(".write-*.erudition.tmp"):
+            with contextlib.suppress(OSError):
+                if now - left.stat().st_mtime > _LEFT_SECONDS:
+                    left.unlink()
 
 
 def read_json(path: Path) -> dict:

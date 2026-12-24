@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
 import pytest
 
@@ -51,6 +52,36 @@ def test_a_failed_write_leaves_the_note_and_no_temp_file(tmp_path, monkeypatch):
         dailynote.write_atomic(tmp_path, target, "lost\n")
     assert target.read_text(encoding="utf-8") == "kept\n"
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [".gitignore", "n.md"]
+
+
+def test_a_write_removes_what_a_killed_one_left_an_hour_ago_and_nothing_else(tmp_path):
+    """By the clock of the disk they are on, which stamps the write as well."""
+    workdir = dailynote.ensure_workdir(tmp_path / ".erudition")
+    ages = {".write-1-1.erudition.tmp": 3700, ".write-2-1.erudition.tmp": 3500, ".mirror-3-1.erudition.tmp": 3700,
+            "deny-acme.json": 3700, ".write-notes.md": 3700}
+    for name, age in ages.items():
+        (workdir / name).write_text("left", encoding="utf-8")
+        os.utime(workdir / name, (time.time() - age,) * 2)
+    dailynote.write_atomic(tmp_path, tmp_path / "Note.md", "new\n")
+    assert {p.name for p in workdir.iterdir()} == {".gitignore", *ages} - {".write-1-1.erudition.tmp"}
+    assert (tmp_path / "Note.md").read_text(encoding="utf-8") == "new\n"
+
+
+def test_a_leftover_that_cant_be_removed_costs_no_write(tmp_path, monkeypatch):
+    """Another program has it open, or another session removed it first."""
+    left = dailynote.ensure_workdir(tmp_path / ".erudition") / ".write-1-1.erudition.tmp"
+    left.write_text("left", encoding="utf-8")
+    os.utime(left, (0, 0))
+    unlink = type(left).unlink
+
+    def held(self, missing_ok=False):
+        if self == left:
+            raise PermissionError(13, "Permission denied", str(self))
+        unlink(self, missing_ok)
+
+    monkeypatch.setattr(type(left), "unlink", held)
+    dailynote.write_atomic(tmp_path, tmp_path / "Note.md", "new\n")
+    assert (tmp_path / "Note.md").read_text(encoding="utf-8") == "new\n" and left.exists()
 
 
 def test_a_reader_looping_during_rewrites_never_sees_a_torn_note(tmp_path):
