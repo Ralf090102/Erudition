@@ -2096,8 +2096,8 @@ def delegating(vault: Path) -> page_world.Transcript:
     log.prompt("Look into the rest")
     log.tool("Read", {"file_path": "every-order.txt"}, "x" * 40_000, 53_900)
     for says in ("Survey the forms", LONG_CALL, "Read every photo"):
-        log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 54_000)
-    log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 54_300}, "content": [
+        log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 64_000)
+    log.add("assistant", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_300}, "content": [
         {"type": "tool_use", "id": "toolu_open", "name": "Agent", "input": {"description": "Taste them all", "prompt": "p"}}]})
     return log
 
@@ -2135,8 +2135,10 @@ def subagent_row(page: Page, name: str) -> Locator:
 
 def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
     """Under what it gave back: how full it got and what it read, which opens
-    on the files. One at work stands in the turn that started it."""
+    on the files. One at work stands in the turn that started it. Other small
+    items of their turn are in "the rest", and none of them is."""
     s, page = how_open(site, world=subagents_world)
+    assert page.locator(".how .turn").first.locator(":scope > .tree > .rest").count() == 1, "what is small folds in this turn"
     assert windows_of(page, "Survey the forms") == ["its own window: 163k tokens at most, read 3 files",
                                                     squeeze(f"Deeper: {LONG_CALL}: 21k tokens at most, read 1 file")]
     assert windows_of(page, "Read every order") == ["its own window: no answer yet, read no file"]
@@ -2237,7 +2239,7 @@ def check_a_subagent_that_ends_keeps_what_a_person_opened(site: Callable[..., Si
     key = focused(page)
     log = delegating(s.vault)
     log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_open", "content": "x" * 4_000}]})
-    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 60_000}})
+    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 70_000}})
     save(s.vault, log)
     page.locator(".how .why", has_text="still running").wait_for(state="detached", timeout=15_000)
     row = subagent_row(page, "Taste them all")
