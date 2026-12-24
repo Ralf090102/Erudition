@@ -69,7 +69,7 @@ def test_the_document(vault):
                 line("g1", "Checked the frost dates", "Last frost around 20 April")]},
         ]}]}
 
-    diff = ["+ zone shared/recipes", "+ grant acme shared/recipes read"]
+    diff = ["+ zone shared/recipes", "+ notes shared/recipes 01-Projects/Garden", "+ grant acme shared/recipes read"]
     assert sorted(doc["access"].pop("pending_lines")) == sorted(diff)
     assert doc["access"] == {**ok, "in_force": [
         {"account": "personal", "everything": True, "zones": []},

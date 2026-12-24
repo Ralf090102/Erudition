@@ -372,7 +372,7 @@ function inputs(path) {
       isReady && given.undeclared.length ? h("div", {}, h("h3", {class: "mono muted"}, "Read often, not declared"),
         h("ul", {class: "bare undeclared"}, given.undeclared.map(one => h("li", {class: "file"}, named(one.path, one.name, `undeclared ${path}`), figure(`in ${plural(one.sessions, "session")}`), size(one)))),
         given.more ? h("p", {class: "mono muted"}, `${given.more} more`) : null) : null,
-      muted("Reads by subagents aren't counted. A search in a file counts as reading it.")] : null);
+      muted("Reads by subagents are counted apart. A search in a file counts as reading it.")] : null);
 }
 function anInput(one, {state, sessions}, key) {
   const isReady = state === "ready", none = !isReady || one.matched ? null : sessions ? "no session matched" : "no session yet";
@@ -380,7 +380,13 @@ function anInput(one, {state, sessions}, key) {
     one.targets.map((target, at) => h("p", {class: "file target"}, named(target.path, plain(target.said), `input ${key} ${at}`),
       target.missing ? figure(target.kind === "note" ? "no such note" : "not in the repo")
         : !isReady || !one.matched ? null
-          : target.read || one.matched < FEW ? figure(`read in ${target.read} of ${plural(one.matched, "matching session")}`) : h("span", {}, "never read"), size(target))));
+          : target.read || target.by_subagent || one.matched < FEW ? figure(readIn(target, one.matched)) : h("span", {}, "never read"), size(target))));
+}
+/* What only a subagent read never came into the session's own context. */
+function readIn({read, by_subagent: alone}, matched) {
+  const of = plural(matched, "matching session");
+  if (!read && alone) return `read by a subagent alone in ${alone} of ${of}`;
+  return `read in ${read} of ${of}${alone ? `, by a subagent alone in ${alone} more` : ""}`;
 }
 const named = (path, name, key) => path ? h("a", {href: noteAt(path), "data-k": `${key} ${path}`}, name) : h("span", {}, name);
 const figure = words => h("span", {class: "mono muted"}, words);

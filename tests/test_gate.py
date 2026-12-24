@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from erudition import hooks
+from erudition import bootstrap, hooks
 
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
@@ -156,6 +156,22 @@ def test_done_version_blocks_new_files(machine, capsys):
     assert err.startswith(
         "TICKET GATE: App v1 is done, and this creates a new file (feature.py)."
     )
+
+
+def test_a_file_that_a_shell_makes_on_a_done_version_is_not_blocked(machine, capsys):
+    """What the gate can't see (v21/21): it is asked before a tool that edits
+    files, never before a shell, and a shell's call names no file to judge.
+    The file that the shell made is then an existing one, whose edits pass as
+    polish. That no shell makes one is a rule of the `ticket` skill."""
+    assert [matcher for _, matcher, hook in bootstrap.SCOPE_HOOKS if hook == "ticket-gate"] == ["Edit|Write|NotebookEdit"]
+    project = _project(machine, "App", {"v1": "done"})
+    made = project / "feature.py"
+    assert _gate(capsys, made, tool="Write")[0] == 2
+    call = json.dumps({"tool_name": "Bash", "tool_input": {"command": f"echo x > '{made}'"}})
+    assert (hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text=call), capsys.readouterr().err) == (0, "")
+    made.write_text("x\n", encoding="utf-8")
+    assert _gate(capsys, made) == _gate(capsys, made, tool="Write") == (0, "")
+    assert _gate(capsys, project / "another.py", tool="Write")[0] == 2
 
 
 def test_v10_is_newer_than_v2(machine, capsys, monkeypatch):

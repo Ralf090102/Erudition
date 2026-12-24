@@ -74,7 +74,7 @@ class Report:
     sources: tuple[str, ...]
 
     def line(self) -> str:
-        return f"{self.target}: {REPORT_LABELS[self.kind]} (linked from {', '.join(self.sources)})"
+        return access.shown(f"{self.target}: {REPORT_LABELS[self.kind]} (linked from {', '.join(self.sources)})")
 
 
 @dataclass(frozen=True)
@@ -183,7 +183,7 @@ def scan(vault: Path, table: AccessTable, zones: Iterable[str]) -> Scan:
     reports: dict[tuple[str, str], dict[str, None]] = {}
     for zone_id in sorted(set(zones)):
         entries = table.zones[zone_id].notes
-        for rel in sorted(f for f in files if f.endswith(".md") and any(path_under(f, e) for e in entries)):
+        for rel in sorted(f for f in files if f.lower().endswith(".md") and any(path_under(f, e) for e in entries)):
             try:
                 text = (vault / rel).read_text(encoding="utf-8", errors="replace")
             except OSError:

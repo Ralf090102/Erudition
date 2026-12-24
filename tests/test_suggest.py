@@ -117,6 +117,11 @@ def test_a_wiki_link_to_a_personal_note_is_a_personal_suggestion(world):
     assert kinds(world) == {"Notes/Linked.md": "personal"}
 
 
+def test_a_note_whose_ending_is_in_capitals_is_searched_for_links_too(world):
+    (world.vault / "Shared/Alpha/UP.MD").write_text("# Up\n\nSee [[Second]].\n", encoding="utf-8")
+    assert kinds(world) == {"Notes/Second.md": "personal"}
+
+
 @pytest.mark.parametrize(("body", "target"), [
     ("[[Linked]]", "Notes/Linked.md"),
     ("[[Linked|the linked note]]", "Notes/Linked.md"),
@@ -548,7 +553,7 @@ def test_a_crash_between_manifest_and_lock_is_completed_by_the_next_approve(tmp_
 
     real = access.write_lock
     monkeypatch.setattr(access, "write_lock", crash)
-    with pytest.raises(OSError):
+    with pytest.raises(access_cli.AccessCliError, match=r"^Nothing was approved: crashed before the lock\. Manifest updated with 1"):
         access_cli.approve(world.vault, ask=Answers("y", "y"))
     assert "Notes/Linked.md" in zone_notes(world, "shared/alpha")
     monkeypatch.setattr(access, "write_lock", real)

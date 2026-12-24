@@ -1,0 +1,12 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "The live access table is already approved; nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

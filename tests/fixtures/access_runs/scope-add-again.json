@@ -1,0 +1,12 @@
+{
+ "command": "scope add Acme",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "Account 'acme' already exists.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

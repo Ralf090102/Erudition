@@ -1,0 +1,26 @@
+{
+ "command": "access approve",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "The live access table is already approved; nothing changed.\n",
+  "CLAUDE.md: re-rendered for acme\n"
+ ],
+ "stderr": [],
+ "writes": [
+  "<home>/.claude-acme/.claude/CLAUDE.md"
+ ],
+ "files": {
+  "<home>/.claude-acme/.claude/CLAUDE.md": [
+   "# Work setup (acme)\n",
+   "\n",
+   "Notes:\n",
+   "- 01-Projects/Acme\n",
+   "Shared:\n",
+   "- none\n",
+   "Projects: Acme\n",
+   "Vault: <vault>\n"
+  ]
+ }
+}

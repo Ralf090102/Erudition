@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, make_repo, tree
 
-from erudition import access, access_cli, refusals
+from erudition import access, access_cli, denyrules, refusals
 from erudition.manifest import load_manifest
 
 MIGRATED_FIXTURE = ROOT_FIXTURES / "v6_manifest" / "machines.toml"
@@ -64,6 +64,7 @@ def test_approve_prints_one_line_per_change(approved):
     assert sorted(lines) == sorted([
         "~ grant tundra shared/kestrel read,write,log -> read,log",
         "+ zone professional/smoke",
+        "+ notes professional/smoke 01-Projects/Smoke",
         "~ remotes professional/tundra none -> github.com/acme",
     ])
     assert (approved.vault / access.LOCK_PATH).read_bytes() == lock
@@ -93,7 +94,7 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or denyrules.Rewritten([], {}))
     write_lock = access.write_lock
 
     def refused(*_args):
@@ -107,7 +108,7 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
     monkeypatch.setattr(access, "write_lock", write_lock)
     access_cli.approve(world.vault, yes=True)
     table = load_manifest(world.vault).access
-    assert calls == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
+    assert [call[:4] for call in calls] == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
 
 
 def test_show_lists_zones_lock_and_the_path_decision(approved):
@@ -472,7 +473,7 @@ def test_approve_with_nothing_changed_still_regenerates_deny_rules(approved, mon
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or denyrules.Rewritten([], {}))
     assert "already approved" in access_cli.approve(approved.vault)
     assert len(calls) == 1
 
@@ -512,8 +513,11 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
     assert result.returncode == 2
     assert result.stdout.splitlines()[:-1] == [
         "- zone shared/kestrel",
+        "- notes shared/kestrel 01-Projects/Kestrel",
+        "- repos shared/kestrel Kestrel",
         "+ account acme",
         "+ grant acme shared/reference read",
+        "+ config_dir acme ~/.claude-acme/.claude",
         "- grant tundra shared/kestrel read,write,log",
         "~ deny tundra none -> 01-Projects/Tundra/Private",
     ]
@@ -522,4 +526,10 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
     approved.manifest.write_text(live[:start] + live[end:], encoding="utf-8")
     result = cli(approved, "access", "approve")
     assert result.returncode == 2
-    assert result.stdout.splitlines()[:-1] == ["- account tundra"]
+    assert result.stdout.splitlines()[:-1] == [
+        "- account tundra",
+        "- grant tundra professional/tundra read,write,log",
+        "- grant tundra shared/kestrel read,write,log",
+        "- grant tundra shared/reference read",
+        "- config_dir tundra ~/.claude-work/.claude",
+    ]

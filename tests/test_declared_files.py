@@ -100,8 +100,11 @@ def test_a_command_reads_the_folders_config_and_its_manifest(machine, capsys, br
     assert (out if stream == "err" else err) == ""
 
 
-def test_an_access_command_reads_the_folders_config(machine, capsys):
+def test_an_access_command_reads_the_folders_config_only_where_the_machine_has_none(machine, capsys):
     manifest = _the_folders_vault_is_broken(machine)
+    ended, out, _ = _said(capsys, "access", "show", "personal")
+    assert ended == 1 and out.startswith("The erudition.toml in this folder names another vault (") and "--vault" in out
+    (machine / "home/.config/erudition/erudition.toml").unlink()
     ended, out, _ = _said(capsys, "access", "show", "personal")
     assert ended == 1 and out.startswith(f"Can't read the machine manifest {manifest}: ")
 
@@ -120,10 +123,12 @@ def _knows_acme(root: Path, monkeypatch, vault: str) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "home/.claude-acme"))
 
 
-def test_a_refused_command_names_the_account_of_the_folders_vault(machine, monkeypatch, capsys):
+@pytest.mark.parametrize("knows_it, said", [("mine", "(this is acme)."), ("other", f"Refused: {cli.NOBODY_SAYS}.")])
+def test_a_refused_command_names_the_account_of_this_machines_vault(machine, monkeypatch, capsys, knows_it, said):
+    """Never that of the vault an `erudition.toml` in the folder leads to (v21/22)."""
     _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\n")
-    _knows_acme(machine, monkeypatch, "other")
-    assert _said(capsys, "bootstrap")[1].strip().endswith("(this is acme).")
+    _knows_acme(machine, monkeypatch, knows_it)
+    assert _said(capsys, "bootstrap")[1].strip().endswith(said)
 
 
 def test_an_accounts_session_start_reads_the_configs_manifest(machine, monkeypatch, capsys):

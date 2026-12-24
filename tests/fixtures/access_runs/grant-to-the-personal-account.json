@@ -1,0 +1,12 @@
+{
+ "command": "zone grant personal shared/alpha nothing",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "The personal account holds every grant; nothing to change.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

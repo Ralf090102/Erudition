@@ -743,7 +743,7 @@ def _pin(vault: Path | None, strict: bool) -> Pin:
         return Pin()
     try:
         return Vault(vault).pin
-    except ManifestError as exc:
+    except (ManifestError, OSError) as exc:
         if strict:
             raise Refusal(str(exc)) from exc
         return Pin(problem=str(exc))
@@ -1518,12 +1518,14 @@ def _page_server_anew(versions: Versions, host: Host, vault: Path | None, progra
 
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
     import erudition
-    from erudition import access, doctor, versions
+    from erudition import access, cli, doctor, versions
     from erudition.dailynote import WORKDIR, read_json
     from erudition.pins import older
 
     installed = erudition.__version__
     vault = doctor._find_vault(args.vault, Path.home())
+    if vault is not None and (why := cli.why_not_opened(vault)):
+        raise Refusal(why)
     pin = _pin(vault, strict=args.to is None and not args.back)
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:

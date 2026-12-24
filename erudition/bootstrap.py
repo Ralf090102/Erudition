@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from erudition import access, programs, review, threads
+from erudition import access, cli, programs, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
 from erudition.vault import Vault
@@ -614,10 +614,22 @@ def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> 
 BUILTIN_PLACEHOLDERS = {"vault_path", "home", "vault_rule"}
 
 
+# platform: Claude Code (2.1.356) reads a rule's path as a gitignore pattern, but gitignore's backslash fails in it.
+_AS_ITSELF = {"[": "[[]", "?": "[>-@]", "*": "[)-+]", "\\": "[[-^]", " ": "[ ]"}
+
+
 def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
     """The vault in Claude Code's permission-rule form: an absolute path
     written `//path`, with a Windows drive as a lowercase first segment
-    (`D:\\GitHub\\Eru` → `//d/GitHub/Eru`, `/Users/me/Eru` → `//Users/me/Eru`)."""
+    (`D:\\GitHub\\my-notes` → `//d/GitHub/my-notes`, `/Users/me/my-notes` → `//Users/me/my-notes`),
+    and a sign that means something in such a rule as a range around it, which
+    matches the sign and at most its neighbours. With a backslash before it
+    `?` would match nothing, a backslash itself would be gone, and a folder
+    named `*` would match every other one."""
+    return re.sub(r"[\\*?\[]|(?<=/) | (?=/|$)", lambda sign: _AS_ITSELF.get(sign[0], sign[0]), _rule_path(vault, windows))
+
+
+def _rule_path(vault: Path | str, windows: bool | None = None) -> str:
     windows = os.name == "nt" if windows is None else windows
     path = str(vault).replace("\\", "/") if windows else Path(vault).as_posix()
     drive = re.match(r"^([A-Za-z]):(/|$)", path)
@@ -887,8 +899,7 @@ def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> 
     `erudition hook` command without this scope's `--scope` is dropped: it
     would run in personal mode. `permissions.deny` is `denyrules`' to write."""
     cleaned = json.loads(json.dumps(current))
-    rule = vault_rule(vault)
-    deny = [f"Read({rule}/**)", f"Edit({rule}/**)"]
+    deny = [f"{tool}({rule}/**)" for rule in (vault_rule(vault), _rule_path(vault)) for tool in ("Read", "Edit")]
     perms = cleaned.get("permissions")
     if isinstance(perms, dict):
         for key in ("deny", "allow", "ask"):
@@ -947,7 +958,7 @@ def _without_unscoped_hooks(hooks: dict, name: str) -> dict:
 
 def _vault_rule_entry(rule: object, vault: Path) -> bool:
     match = re.fullmatch(r"(Read|Edit)\((.*)\)", rule) if isinstance(rule, str) else None
-    return match is not None and _under_vault(match.group(2), vault)
+    return match is not None and (_under_vault(match[2], vault) or f"{match[2]}/".startswith(f"{vault_rule(vault)}/"))
 
 
 def _comparable(path: str) -> str:
@@ -961,6 +972,20 @@ def _under_vault(path: str, vault: Path) -> bool:
     return mine == root or mine.startswith(root + "/")
 
 
+def _led_to_another(vault: Path, name: str, config_dir: Path) -> str:
+    """Which file of `name` a link leads into another account's config folder,
+    or "". A lock that went away since `approved_scope` is step_scope_deny's to tell."""
+    lock = access.load_lock(vault)
+    if isinstance(lock, access.LockProblem):
+        return ""
+    try:
+        for file in ("CLAUDE.md", "settings.json"):
+            access.refuse_anothers(lock, name, host_key(), config_dir / file)
+    except access.AnothersFile as exc:
+        return str(exc)
+    return ""
+
+
 def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     scope = approved_scope(vault, manifest, name)
     if isinstance(scope, str):
@@ -971,6 +996,9 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.config_dir = config_dir
+    if led_away := _led_to_another(vault, name, config_dir):
+        r.fail("scope", f"Refused: {led_away}", "remove the link")
+        return 1
     r.same("scope", f"{name} → {config_dir}")
 
     step_prerequisites(r, manifest)
@@ -1048,12 +1076,16 @@ def missing_scope_template(vault: Path, manifest: Manifest, account: str) -> str
 def scope_claude_md_path(vault: Path, account: str) -> Path | None:
     """The account's CLAUDE.md on this host, found the way the deny rules
     find its settings.json (`access.account_config_dir` on the approved lock),
-    or None when the lock isn't valid or the folder isn't on this host."""
+    or None when the lock isn't valid or the folder isn't on this host. Raises
+    `access.AnothersFile` for one that leads into another account's folder."""
     lock = access.load_lock(vault)
     if isinstance(lock, access.LockProblem):
         return None
     folder = access.account_config_dir(lock, account, host_key())
-    return folder / "CLAUDE.md" if folder is not None and folder.is_dir() else None
+    if folder is None or not folder.is_dir():
+        return None
+    access.refuse_anothers(lock, account, host_key(), folder / "CLAUDE.md")
+    return folder / "CLAUDE.md"
 
 
 def refresh_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> bool:
@@ -1194,7 +1226,7 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
     this catches a parent folder typed by mistake (say the projects root),
     which would otherwise be written to the user config and pass every
     check, since a missing manifest is valid."""
-    if not path.is_dir():
+    if not os.path.isdir(path):
         return f"{path} is not a folder"
     if any((path / rel).is_file() for rel in (manifest_path, DEFAULT_MANIFEST_PATH)) or (path / ".obsidian").is_dir():
         return None
@@ -1204,11 +1236,12 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
 def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, home: Path, missing: str,
                    bad: str) -> Manifest | None:
     """The vault's manifest, or None after one `vault` fail: no vault (fix
-    `missing`), not a vault (fix `bad`) or a manifest that doesn't load."""
+    `missing`), not a vault or not this account's to open (fix `bad`), or a
+    manifest that doesn't load."""
     if vault is None:
         fail("vault", "no vault found", missing)
         return None
-    why = not_a_vault(vault, configured_manifest_path(home))
+    why = cli.why_not_opened(vault) or not_a_vault(vault, configured_manifest_path(home))
     if why:
         fail("vault", why, bad)
         return None

@@ -1,0 +1,12 @@
+{
+ "command": "zone revoke acme shared/alpha",
+ "account": "personal",
+ "answers": null,
+ "exit": 0,
+ "stdout": [
+  "acme has no grant on shared/alpha; nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

@@ -1,0 +1,12 @@
+{
+ "command": "zone add professional/yew --notes Shared",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Nothing changed: zones.\"shared/alpha\" and zones.\"professional/yew\": notes 'Shared/Alpha' and 'Shared' overlap\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

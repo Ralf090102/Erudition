@@ -359,6 +359,7 @@ _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | disc
 
 
 def run(args: list[str]) -> int:
+    from erudition import cli
     from erudition.config import EruditionConfigError, from_working_folder
     from erudition.manifest import ManifestError
     from erudition.vault import Vault
@@ -374,6 +375,9 @@ def run(args: list[str]) -> int:
         return 2
     try:
         config = from_working_folder()
+        if why := cli.why_not_opened(config.vault_path):
+            print(f"Refused: {why}.")
+            return 1
         interface = Vault.of(config).interface
     except (EruditionConfigError, ManifestError, InterfaceError) as exc:
         print(f"⚠️ {exc}")

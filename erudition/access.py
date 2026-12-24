@@ -423,7 +423,7 @@ def repo_zone(
     table: AccessTable, repo_dir: Path, remote_url: str | None, projects_root: Path,
     *, automation_projects: Mapping[str, str] | None = None, vault: Path | None = None,
     projects_notes: str = DEFAULT_PROJECTS_NOTES, name_key: Callable[[str], str] = same_path_key,
-    resolve_aliases: bool = True,
+    resolve_aliases: bool = True, note_of: Callable[[str], str | None] | None = None,
 ) -> str | None:
     """The zone a code repo belongs to, or None (unjudged).
 
@@ -434,7 +434,8 @@ def repo_zone(
     `file://`), or its folder maps (`[automation.projects]`) to
     a personal project note; else None. `name_key` is the form folder names
     are compared in; without `resolve_aliases` an ssh alias host matches no
-    `remotes` prefix.
+    `remotes` prefix. `note_of` answers for `project_note` when the caller
+    asks about many repos.
     """
     folder = _top_folder(repo_dir, projects_root)
     if folder is None:
@@ -453,7 +454,7 @@ def repo_zone(
         return PERSONAL
     note_name = next((note for name, note in (automation_projects or {}).items() if same_path_key(name) == key), None)
     if note_name and vault is not None:
-        note = project_note(table, vault, note_name, projects_notes)
+        note = note_of(note_name) if note_of else project_note(table, vault, note_name, projects_notes)
         if note is not None and zone_of(table, note) == PERSONAL:
             return PERSONAL
     return None
@@ -783,6 +784,16 @@ CONFIG_ERROR = "the vault's configuration has an error: ask the user to run erud
 APPROVE_HINT = 'run "erudition access approve"'
 
 
+def shown(text: str) -> str:
+    """`text` as one line that a terminal, a hook's message or a page only
+    shows: every character that isn't printable reads as its escape, ESC as
+    `\\x1b`, a line break as `\\n`, a mark that turns the writing around as
+    `\\u202e`. A link's text or a file's name comes from whoever wrote the
+    note, and would otherwise move, hide or add lines. Shown twice is shown
+    once."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 class AccessRefused(RuntimeError):
     """Raised when a process may not run as the account it asked for. `str()`
     is the text the account may see; `detail` is for stderr and the log."""
@@ -850,6 +861,35 @@ def inside(child: Path, parent: Path) -> bool:
     except (OSError, RuntimeError, ValueError):
         return False
     return _starts_with(have, want)
+
+
+class AnothersFile(OSError):
+    """What was to be written for one account lies in another one's config folder."""
+
+
+def refuse_anothers(table: AccessTable, account_id: str, host: str | None, path: Path) -> None:
+    """Raises AnothersFile when `path`, a file in a config folder of
+    `account_id`, leads through a link into another account's: written, it
+    would be that account's file. A link to anywhere else is the person's
+    choice, as dotfile managers make them. Of two folders that are one, it is
+    the account's whose path has no link on it."""
+    own, real = path.parent, Path(os.path.realpath(path))
+    for other in sorted(table.accounts):
+        folder = account_config_dir(table, other, host)
+        if other == account_id or folder is None or not inside(real, folder):
+            continue
+        if not inside(real, own) or (inside(folder, own) and not (same_folder(folder, own) and _without_a_link(own, folder))):
+            raise AnothersFile(f"{path} leads into the config folder of {other}")
+
+
+def _without_a_link(path: Path, beside: Path) -> bool:
+    """Whether no link is on `path` below the folder that it shares with `beside`."""
+    try:
+        shared = os.path.commonpath([path, beside])
+    except ValueError:
+        shared = path.anchor
+    return same_path_key(os.path.realpath(path)) == same_path_key(
+        os.path.join(os.path.realpath(shared), os.path.relpath(path, shared)))
 
 
 def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
@@ -1165,13 +1205,40 @@ def title(note: Path) -> str:
     return re.sub(r"\[\[|\]\]|[*_`]", "", found).strip()
 
 
-def notes_under(folder: Path, recursive: bool = True) -> list[Path]:
-    found = folder.rglob("*.md") if recursive else folder.glob("*.md")
-    return sorted(p for p in found if p.is_file())
+Closed = Callable[[OSError], object]
 
 
-def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES) -> list[Path]:
-    """Every note the personal-term list is built from.
+def walk(folder: Path, closed: Closed | None = None) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """`folder` and each folder below it, as (path, names of its folders,
+    names of its files). It goes through no link and no junction, which can
+    lead in a circle. `closed` is told of each folder that is there and can't
+    be listed or entered."""
+    from erudition.lint import is_junction
+
+    def told(exc: OSError) -> None:
+        if closed is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            closed(exc)
+
+    for at, below, names in os.walk(folder, onerror=told):
+        try:
+            os.stat(os.path.join(at, os.curdir))
+        except OSError as exc:
+            told(exc)
+        folders = sorted(below)
+        below[:] = [name for name in folders if not is_junction(os.path.join(at, name))]
+        yield Path(at), folders, names
+
+
+def notes_under(folder: Path, recursive: bool = True, closed: Closed | None = None) -> list[Path]:
+    """Every note in `folder`, and with `recursive` in the folders `walk`
+    finds below it."""
+    folders = walk(folder, closed) if recursive else itertools.islice(walk(folder, closed), 1)
+    return sorted(at / name for at, _, names in folders for name in names
+                  if name.lower().endswith(".md") and os.path.isfile(at / name))
+
+
+def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES, closed: Closed | None = None) -> list[Path]:
+    """Every note the personal-term list is built from; `closed` as in `walk`.
 
     Terms that mark a note as personal: the H1 and the file name of every note
     under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
@@ -1182,11 +1249,10 @@ def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES) -> 
     characters, a few generic words that would match ordinary code, and tool,
     skill and MCP names (`Erudition`, `mcp__*`, `ALLOWED_NAMES`) are never terms.
     """
-    notes = notes_under(vault / "02-Areas") + notes_under(vault / "05-Self") + notes_under(vault / "00-Inbox", False)
-    projects = vault / projects_root
-    if projects.is_dir():
-        for folder in sorted(p for p in projects.iterdir() if p.is_dir()):
-            notes += notes_under(folder)
+    notes = [note for folder in ("02-Areas", "05-Self") for note in notes_under(vault / folder, closed=closed)]
+    notes += notes_under(vault / "00-Inbox", False, closed)
+    for projects, folders, _ in itertools.islice(walk(vault / projects_root, closed), 1):
+        notes += [note for name in folders for note in notes_under(projects / name, closed=closed)]
     return notes
 
 

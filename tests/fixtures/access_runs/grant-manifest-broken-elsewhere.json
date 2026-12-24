@@ -1,0 +1,15 @@
+{
+ "command": "zone grant acme professional/zed read",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Nothing changed, manifest restored: automation.deny_terms must be a list of strings\n"
+ ],
+ "stderr": [],
+ "writes": [
+  "<vault>/System/machines.toml",
+  "<vault>/System/machines.toml"
+ ],
+ "files": {}
+}

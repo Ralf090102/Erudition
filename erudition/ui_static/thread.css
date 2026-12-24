@@ -114,6 +114,13 @@
 .fills.how .why { padding: 0 0 5px 14px; }
 .fills.how .leaf > a { line-height: 24px; }
 .fills.how .turn > p { padding-left: 14px; }
+/* A subagent's own window: only the words of one that it started may be cut. */
+.fills.how .own { padding-bottom: 5px; }
+.fills.how .own > * { max-width: 100%; white-space: normal; }
+.fills.how .own .says { flex: none; margin-left: -4px; }
+.fills.how .own-files { padding: 0 0 5px 28px; }
+.fills.how .own-files > .tree { padding-left: 0; }
+.fills.how .own-files > p { padding-left: 14px; }
 
 /* A server's switch, a skill's three states, and turning the unused off. */
 .toggle { flex: none; position: relative; width: 26px; height: 15px; min-height: 0; padding: 0; border: 1px solid var(--text); border-radius: var(--rounded-control); background: none; }

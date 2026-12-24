@@ -1,0 +1,16 @@
+{
+ "command": "zone add shared/letters --label Letters --notes Notes",
+ "account": "personal",
+ "answers": [
+  "n"
+ ],
+ "exit": 1,
+ "stdout": [
+  "Notes/Linked.md:3: personal note: Rowing\n",
+  "1 hit(s) in what shared/letters would share. Share anyway? [y/N] <n>\n",
+  "Not shared: 1 hit(s); nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 from repo_world import build, git, guard, with_grant
+from test_access_runs import clock, refused
 
-from erudition import bootstrap, doctor, hook_account, hooks, review
+from erudition import bootstrap, denyrules, doctor, hook_account, hook_guard, hooks, review
 
 WHO = ["tundra", "personal"]
 
@@ -251,6 +252,80 @@ def test_a_policy_failure_allows_the_personal_account_and_blocks_the_work_accoun
     tool_input = {"expectedHeadSha": "abc", "repository": "Tundra/playground"}
     assert _mcp(capsys, "mcp__t3-code__pull_request_merge", tool_input, world.home, _as(world, "personal"))[0] == 0
     assert _mcp(capsys, "mcp__t3-code__pull_request_merge", tool_input, world.home, _as(world, "tundra"))[0] == 2
+
+
+def _unreadable(world, monkeypatch, why: str) -> None:
+    if why == "held":
+        monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)  # as on Windows, and longer than the guard has
+        refused(monkeypatch, world.manifest, 10_000)
+    elif why == "not toml":
+        world.manifest.write_text("[not toml", encoding="utf-8")
+    else:
+        account_of, files = hook_account.account_of, {f: f.read_bytes() for f in (world.manifest, world.vault / "System/access.lock")}
+
+        def then_gone(*args, **kwargs):
+            for path, data in files.items():
+                path.write_bytes(data)
+            read = account_of(*args, **kwargs)
+            for path in files:
+                path.unlink()
+            return read
+
+        monkeypatch.setattr(hook_account, "account_of", then_gone)
+
+
+UNREADABLE = ["held", "not toml", "gone with the lock once that was read"]
+
+
+@pytest.mark.parametrize("why", UNREADABLE)
+def test_a_manifest_that_cant_be_read_means_review_required_for_a_work_account(world, capsys, monkeypatch, why):
+    """A note may say so that only its `[automation.projects]` leads to."""
+    _unreadable(world, monkeypatch, why)
+    for name in ("ThirdParty", "Playground"):
+        code, err = guard(capsys, "gh pr merge 5", world.code / name, _as(world, "tundra"))
+        assert code == 2 and f"{name} needs a reviewer" in err
+
+
+@pytest.mark.parametrize("why", UNREADABLE)
+def test_a_manifest_that_cant_be_read_leaves_the_personal_account_the_zones_and_the_notes(world, capsys, monkeypatch, why):
+    _note(world, "Kestrel", "repo: Kestrel\nreview: required\n")
+    _unreadable(world, monkeypatch, why)
+    assert {name: guard(capsys, "gh pr merge 5", world.code / name, _as(world, "personal"))[0]
+            for name in ("Playground", "Kestrel", "ThirdParty", "JAT")} == {
+                "Playground": 2, "Kestrel": 2, "ThirdParty": 0, "JAT": 0}
+
+
+def test_a_broken_note_interface_leaves_the_personal_account_the_automation_mapping(world, capsys):
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text + '\n[automation.projects]\nKestrel = "Kestrel"\n', encoding="utf-8")
+    _note(world, "Kestrel", "review: required\n")
+    (world.vault / "System/note-interface.toml").write_text("[not toml", encoding="utf-8")
+    assert guard(capsys, "gh pr merge 5", world.code / "Kestrel", _as(world, "personal"))[0] == 2
+
+
+@pytest.mark.parametrize("who", WHO)
+def test_a_manifest_held_for_a_moment_gives_the_ordinary_answer(world, capsys, monkeypatch, who):
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text + '\n[automation.projects]\nKestrel = "Kestrel"\n', encoding="utf-8")
+    _note(world, "Kestrel", "review: required\n")
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    for name, expected in (("ThirdParty", 0), ("Kestrel", 2)):
+        with monkeypatch.context() as patch:
+            left = refused(patch, world.manifest, 2)
+            assert guard(capsys, "gh pr merge 5", world.code / name, _as(world, who))[0] == expected
+            assert left == []
+
+
+@pytest.mark.parametrize(("who", "name", "command"), [
+    ("tundra", "Playground", "git push origin feature"), ("personal", "Kestrel", "gh pr merge 5")])
+def test_a_command_of_many_parts_waits_once_for_a_manifest_that_stays_held(world, capsys, monkeypatch, who, name, command):
+    """And no longer than the guard, which refuses what it can't judge in three seconds, can spare."""
+    _commit(world.code / name, "feature")
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 5.0)
+    now = clock(monkeypatch)
+    refused(monkeypatch, world.manifest, 100_000)
+    assert guard(capsys, " && ".join([command] * 12), world.code / name, _as(world, who))[0] == 0
+    assert 1000 + hook_guard.HELD <= now[0] < 1001 + hook_guard.HELD
 
 
 def test_without_a_lock_the_work_account_counts_review_as_required(world, capsys, monkeypatch):

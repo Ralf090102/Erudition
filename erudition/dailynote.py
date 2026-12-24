@@ -13,16 +13,21 @@ so a writer can hand the same newline back to `write_atomic`.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
-import threading
+import secrets
+import stat
+import sys
 import time
 from pathlib import Path
 
 WORKDIR = ".erudition"
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
+_LEFT_SECONDS = 3600.0
 PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 
@@ -39,12 +44,20 @@ def ensure_workdir(folder: Path) -> Path:
     runs `git add -A`."""
     folder.mkdir(parents=True, exist_ok=True)
     ignore = folder / ".gitignore"
-    if folder.name == WORKDIR and not ignore.exists():
+    if folder.name == WORKDIR and not _filled(ignore):
         try:
-            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8")
+            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8", newline="\n")
         except OSError:
             pass
     return folder
+
+
+def _filled(path: Path) -> bool:
+    """A process killed between creating and filling a file leaves it empty."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _retrying(action, source: Path, within: float = _REPLACE_RETRY_SECONDS):
@@ -68,7 +81,11 @@ def read(target: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
 
 
-def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None) -> None:
+class Overtaken(OSError):
+    """Another program changed the file since it was read; it is as that left it."""
+
+
+def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None, was: bytes | None = None) -> None:
     """Replace `target` (a file in `vault`) with `text` in one rename.
     `newline` is passed to open(): "" or "\\n" writes `text` as it is, None
     translates `\\n` to the platform's line ending (what Path.write_text does).
@@ -80,24 +97,68 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
     note on another volume than `.erudition/` (behind a junction or mount)
     gets its temp file beside it, since a rename can't cross volumes.
     """
-    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode())
+    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode(), was)
 
 
-def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
-    """`write_atomic` for bytes; `target` may lie outside the vault."""
+def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None = None) -> None:
+    """`write_atomic` for bytes; `target` may lie outside the vault. A file
+    that is replaced keeps its mode. With `was`, what the caller read there
+    (`bytes_in`), it is replaced only while it still holds that: raises
+    `Overtaken` when a program that takes no lock of ours saved it since."""
     target = Path(os.path.realpath(target))
     target.parent.mkdir(parents=True, exist_ok=True)
     workdir = ensure_workdir(Path(vault) / WORKDIR)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
-    temp = temp_dir / f".write-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
+    temp = temp_dir / f".write-{secrets.token_hex(16)}.erudition.tmp"
+    mode = _mode_of(target)
+    fresh = _opened_anew(temp, 0o666 if mode is None else mode)
     try:
-        with temp.open("wb") as f:
+        with fresh as f:
+            if sys.platform != "win32" and mode is not None:
+                os.fchmod(f.fileno(), mode)
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+            written = os.fstat(f.fileno()).st_mtime
+        if was is not None and bytes_in(target) != was:
+            raise Overtaken(f"{target} was changed by another program meanwhile")
         _retrying(lambda: os.replace(temp, target), temp)
     finally:
         temp.unlink(missing_ok=True)
+    _drop_leftovers(temp_dir, written)
+
+
+def bytes_in(target: Path) -> bytes:
+    """Nothing for a file that isn't there."""
+    try:
+        return _retrying(target.read_bytes, target)
+    except FileNotFoundError:
+        return b""
+
+
+def _mode_of(target: Path) -> int | None:
+    """For the file that replaces `target`: the same, and its owner may read
+    it. None for a file that isn't there, and on Windows, where files have none."""
+    if sys.platform != "win32":
+        with contextlib.suppress(FileNotFoundError):
+            return stat.S_IMODE(target.stat().st_mode) & 0o777 | stat.S_IRUSR
+    return None
+
+
+def _opened_anew(path: Path, mode: int) -> io.BufferedWriter:
+    """`path`, made by this call and by nobody before: its folder may be
+    another account's, who could have laid a link there."""
+    return open(path, "xb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), mode))
+
+
+def _drop_leftovers(folder: Path, now: float) -> None:
+    """Remove the temp files that killed writes left in `folder` more than an
+    hour before `now`, which is by the clock of the same disk."""
+    with contextlib.suppress(OSError):
+        for left in folder.glob(".write-*.erudition.tmp"):
+            with contextlib.suppress(OSError):
+                if now - left.stat().st_mtime > _LEFT_SECONDS:
+                    left.unlink()
 
 
 def read_json(path: Path) -> dict:

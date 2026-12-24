@@ -341,13 +341,13 @@ def test_two_changes_from_two_threads_of_one_process_both_land(world, monkeypatc
     acct = _account(world)
     real_write, both_compared = cs.dailynote.write_bytes_atomic, threading.Barrier(2, timeout=1)
 
-    def meet_then_write(vault, path, data):
+    def meet_then_write(vault, path, *rest):
         if path == _settings(world):
             try:
                 both_compared.wait()
             except threading.BrokenBarrierError:
                 pass
-        return real_write(vault, path, data)
+        return real_write(vault, path, *rest)
 
     monkeypatch.setattr(cs.dailynote, "write_bytes_atomic", meet_then_write)
     threads = [threading.Thread(target=cs.set_server, args=(acct, name, "off")) for name in ("one", "two")]
@@ -443,10 +443,10 @@ def test_a_change_record_whose_settings_write_never_landed_is_ignored(world, mon
 
     real_write = cs.dailynote.write_bytes_atomic
 
-    def crash_on_settings(vault, path, data):
+    def crash_on_settings(vault, path, *rest):
         if path == _settings(world):
             raise KeyboardInterrupt
-        return real_write(vault, path, data)
+        return real_write(vault, path, *rest)
 
     monkeypatch.setattr(cs.dailynote, "write_bytes_atomic", crash_on_settings)
     with pytest.raises(KeyboardInterrupt):

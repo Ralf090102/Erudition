@@ -1,0 +1,17 @@
+{
+ "command": "zone grant acme shared/alpha read",
+ "account": "personal",
+ "answers": [
+  "n"
+ ],
+ "exit": 1,
+ "stdout": [
+  "Shared/Alpha/More.md:3: email: someone@example.com\n",
+  "Shared/Alpha/More.md:4: personal note: Rowing\n",
+  "2 hit(s) in what shared/alpha would share. Share anyway? [y/N] <n>\n",
+  "Not shared: 2 hit(s); nothing changed.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}

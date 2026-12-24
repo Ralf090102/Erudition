@@ -1030,18 +1030,20 @@ def together(ask: Callable[[int], object], times: int) -> list:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, account):
-    page, note, stop = tab(account, look_every=1), vault / BAKERY, threading.Event()
-    text = note.read_text(encoding="utf-8")
+    page, note = tab(account, look_every=1), vault / BAKERY
+    text, begun, stop = note.read_text(encoding="utf-8"), threading.Event(), threading.Event()
 
     def writes() -> None:
         for n in range(1_000_000):
             dailynote.write_atomic(vault, note, text.replace("Prices come next.", f"Round {n}."))
+            begun.set()
             if stop.wait(0.001):
                 return
 
     writer = threading.Thread(target=writes)
     writer.start()
     try:
+        assert begun.wait(60)
         project = f"project:{BAKERY}"
         asked = together(lambda n: page.tags(project)[project], 10)
         assert page.server.documents.built == 1 and len(set(asked)) == 1
@@ -1274,6 +1276,90 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
     assert (documents.vault.files_read, documents.built) == counted
     assert usual(seconds) < 1.5 * walk + a_pass / 6
     assert statistics.median(questions) < a_pass / 9
+
+
+def looks_at_subagents(work: Callable[[], object], root: Path) -> int:
+    """How often `work` listed or opened anything of a session's subagents."""
+    opened(work, root)
+    return sum("subagents" in Path(path).parts for _, path in _SEEN)
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_question_looks_at_a_sessions_subagents(vault, tab, clock, account):
+    """However many there are, and however long the page is open: while none
+    is at work, only "How it got here" and the Inputs ask for them, and
+    neither is among what the page asks for every second."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    page_world.subagent(bound.transcript, "one", vault.parent / "code/Shop-Site", [vault / BAKERY])
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+
+    def asks(topic: str) -> int:
+        return looks_at_subagents(lambda: server.ask(topic, view, server.documents.look()), vault.parent)
+
+    assert [asks(topic) for topic in page.topics() for _ in range(2)] == [0] * 10
+    settled(page)
+    built = server.documents.built
+    clock.passes(minutes=5)
+    assert asks(f"thread:{THREAD[account]}") == 0 and server.documents.built == built
+    assert looks_at_subagents(lambda: server.load_tree({"thread": THREAD[account]}, view), vault.parent) > 0
+
+
+@pytest.mark.parametrize("in_the_background", [False, True])
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_subagent_at_work_moves_its_threads_tag_by_the_clock(vault, tab, clock, account, in_the_background):
+    """One look at its folder every ten seconds, and none at the questions
+    between. The tag moves when a file grew or came, not when none did. Once
+    all stood still for half an hour, it is one look in five minutes, and a
+    file that moves again is found by that."""
+    bound = threadpage.lookup(vault, THREAD[account])
+    assert bound is not None
+    code, topic = vault.parent / "code/Shop-Site", f"thread:{THREAD[account]}"
+    log = page_world.Transcript(bound.transcript.stem, code)
+    page_world.launched(log, "toolu_open", "one", tokens=60_000, timestamp="2026-03-10T07:59:00.000Z")
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(line + "\n" for line in log.lines[:1 + in_the_background]))
+    page = tab(account)
+    server, view = page.server, page.server.view_of(account)
+    settled(page)
+    clock.passes(seconds=10)
+
+    def asked() -> tuple[int, str]:
+        tags: list[str] = []
+        return looks_at_subagents(lambda: tags.append(server.ask(topic, view, server.documents.look()).tag), vault.parent), tags[0]
+
+    def writes(minutes_ago: float = 0) -> None:
+        with path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write("{}\n")
+        at = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)).timestamp()
+        os.utime(path, (at, at))
+
+    looks, first = asked()
+    path = page_world.subagent(bound.transcript, "one", code, ["menu.py"], "toolu_open")
+    writes()
+    seen = [asked() for _ in range(3)]
+    clock.passes(seconds=10)
+    came, still = asked(), asked()
+    clock.passes(seconds=10)
+    same = asked()
+    writes()
+    clock.passes(seconds=10)
+    grew = asked()
+    assert looks == 1 and seen == [(0, first)] * 3
+    assert came[0] == 1 and came[1] != first and still == (0, came[1])
+    assert same == (1, came[1]) and grew[0] == 1 and grew[1] not in (first, came[1])
+    clock.passes(minutes=31)
+    stands = asked()
+    clock.passes(minutes=4)
+    writes()
+    between = asked()
+    clock.passes(minutes=1)
+    again = asked()
+    clock.passes(seconds=10)
+    soon = asked()
+    assert stands[0] == 1 and stands[1] != grew[1] and between == (0, stands[1])
+    assert again[0] == 1 and again[1] != stands[1] and soon == (1, again[1])
 
 
 # --- the kept vault under its readers ------------------------------------------------------------

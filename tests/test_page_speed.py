@@ -111,9 +111,9 @@ def run(capsys, *argv: object, seconds: int = 1) -> tuple[int, list[str]]:
 
 SAID = {
     "questions": r"\d s of questions: vault files read \d+, documents sent \d+",
-    "home": r"Home after one note's change: \d+ ms, under \d+ ms",
+    "home": r"Home after one note's change: (\d+) ms, under \d+ ms",
     "project": r"The largest of \d+ project pages: [\d.]+ KB, under 45 KB",
-    "inputs": r"Inputs of the project with most sessions \(\d+\), asked again: \d+ ms, under \d+ ms",
+    "inputs": r"Inputs of the project with most sessions \(\d+\), asked again: (\d+) ms, under \d+ ms",
 }
 AGAIN = r"  Something changed in these \d s: vault files read \d+, documents sent \d+\. Asking again\."
 
@@ -159,12 +159,34 @@ def places_every_session_again(monkeypatch) -> None:
     monkeypatch.setattr(sessionrepo.Projects, "of", of)
 
 
-WITHOUT: dict[str, tuple[str, Callable[[pytest.MonkeyPatch], None]]] = {
+Broken = Callable[[pytest.MonkeyPatch], None]
+WITHOUT: dict[str, tuple[str, Broken]] = {
     "what was read of the vault": ("questions", reads_every_note),
-    "the notes that didn't change": ("home", reads_every_note),
     "decisions on demand": ("project", lambda monkeypatch: monkeypatch.setattr(project, "DECISIONS_SHOWN", 1000)),
+}
+SLOWER_WITHOUT: dict[str, tuple[str, Broken]] = {
+    "the notes that didn't change": ("home", reads_every_note),
     "where each session belongs": ("inputs", places_every_session_again),
 }
+
+
+@pytest.mark.parametrize("improvement", list(SLOWER_WITHOUT))
+def test_a_target_in_time_takes_much_longer_without_what_it_was_reached_by(built, server, capsys, monkeypatch, improvement):
+    """Held to the time with it, here and now. The target's own limit doesn't
+    tell the two apart on every machine: a Linux runner that takes half as
+    long again over a text opens files so fast that Home had read all notes
+    in 57 ms, under its limit of 76 (2026-12-24)."""
+    target, take_out = SLOWER_WITHOUT[improvement]
+
+    def took() -> int:
+        said = run(capsys, "--built", built, "--only", target)[1]
+        found = re.fullmatch(rf"(?:met|missed) +{SAID[target]}", said[-1])
+        assert found, said
+        return int(found[1])
+
+    with_it = took()
+    take_out(monkeypatch)
+    assert took() > 1.5 * with_it
 
 
 @pytest.mark.parametrize("improvement", list(WITHOUT))

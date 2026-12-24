@@ -12,9 +12,9 @@ purge access.
 
 Every command runs as the personal account only. `zone …` and
 `scope add` edit `System/machines.toml` as text: they insert, replace or
-remove whole tables and keep every other row (comments, host sections, key
-order, line endings) byte for byte, through a temp file and a rename. A
-table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
+remove whole tables and keep the text of every other row (comments, host
+sections, key order), through a temp file and a rename. The file has one line
+ending afterwards: CRLF when any row had it, else LF. A table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
 written fresh, without the comments it held. A change reaches a
 non-personal account only after `access approve` writes `System/access.lock`.
 
@@ -29,56 +29,54 @@ can't read (`erudition.suggest`), one `[y/N]` each. An accepted offer is an
 ordinary manifest change; under `--yes` or without a terminal the offers
 are only listed. `approve` writes the manifest before the lock, so a crash
 between the two leaves a diff the next `approve` completes.
+
+What a change comes to and how it is written is `erudition.access_plan`'s;
+the words and the questions around it are here. A manifest or lock that
+another program changed while a question stood is left alone: the command
+says so and exits 1. So does an approval after which some deny rules or
+CLAUDE.md files couldn't be written: it stands, and what is missing is named.
 """
 
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import datetime as dt
 import itertools
-import json
-import os
 import re
 import shutil
 import sys
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
+from erudition import access, access_plan, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
+from erudition.access_plan import (
+    AccessCliError, Plan, _checked_table, _files_under, _interface, _live, _projects_root, _require_personal, prescan, set_table,
+)
+from erudition.access_plan import diff_lines as diff_lines
+from erudition.access_plan import table_of as table_of
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError
 from erudition.lint import parse_frontmatter
-from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, path_under
+from erudition.manifest import ManifestError, host_key, path_under
 from erudition.vault import Vault
 
 Ask = Callable[[str], str]
 
-_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)$", re.IGNORECASE)
 
-
-class AccessCliError(Exception):
-    """A refusal: the message is printed and the command exits `code`."""
-
-    def __init__(self, message: str, code: int = 1) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def _require_personal(vault: Path, what: str) -> None:
-    account = access.current_account(vault)
-    if account.kind != "personal":
-        raise AccessCliError(f"Refused: only the personal account can {what} (this is {account.id}).")
+def _text(*lines: str) -> str:
+    """`lines` below each other, each as `access.shown` has it: a line break
+    in a name makes no line of its own. Everything these commands say is put
+    together here."""
+    return "\n".join(map(access.shown, lines))
 
 
 def _say(*lines: str) -> None:
-    print(*lines, sep="\n", flush=True)
+    print(_text(*lines), flush=True)
 
 
-def _confirm(question: str, yes: bool, ask: Ask) -> bool:
+def _confirm(question: Sequence[str], yes: bool, ask: Ask) -> bool:
     """True when the user agrees. Without a terminal and without --yes it
     refuses with exit 2, so a script never hangs on a prompt."""
     answer = True if yes else _offered(question, False, ask)
@@ -87,148 +85,19 @@ def _confirm(question: str, yes: bool, ask: Ask) -> bool:
     return answer
 
 
-def _offered(question: str, yes: bool, ask: Ask) -> bool | None:
-    """True only when the user answers yes at a terminal, False for any
-    other answer, None (also a no) when no answer can come: `--yes`, no
-    terminal, end of input. Unlike `_confirm` it never accepts by itself."""
+def _offered(question: Sequence[str], yes: bool, ask: Ask) -> bool | None:
+    """True only when the user answers yes at a terminal to the lines of
+    `question`, False for any other answer, None (also a no) when no answer
+    can come: `--yes`, no terminal, end of input. Unlike `_confirm` it never
+    accepts by itself."""
     if yes or not sys.stdin.isatty():
         return None
     try:
-        answer = ask(f"{question} [y/N] ")
+        answer = ask(f"{_text(*question)} [y/N] ")
     except EOFError:
         # platform: Windows reports NUL as a terminal, so `< NUL` passes isatty and ends at the prompt
         return None
     return answer.strip().lower() in ("y", "yes")
-
-
-def _interface(vault: Path) -> Interface | None:
-    try:
-        return Vault(vault).interface
-    except (InterfaceError, ManifestError):
-        return None
-
-
-def _projects_root(interface: Interface | None) -> str:
-    return interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
-
-
-def _header_key(row: str) -> tuple[str, ...] | None:
-    match = re.match(r"^\s*\[(?!\[)(?P<inner>[^\[\]]+)\]\s*(?:#.*)?$", row)
-    if match is None:
-        return None
-    try:
-        data: object = tomllib.loads(f"[{match['inner']}]\n")
-    except tomllib.TOMLDecodeError:
-        return None
-    key: list[str] = []
-    while isinstance(data, dict) and len(data) == 1:
-        ((name, data),) = data.items()
-        key.append(name)
-    return tuple(key)
-
-
-def _array_key(row: str) -> tuple[str, ...] | None:
-    """The key of a `[[array.of.tables]]` header row, else None."""
-    match = re.match(r"^\s*\[\[(?P<inner>[^\[\]]+)\]\]\s*(?:#.*)?$", row)
-    return _header_key(f"[{match['inner']}]") if match else None
-
-
-def _table_spans(rows: list[str], wanted: Callable[[tuple[str, ...]], bool]) -> list[tuple[int, int]]:
-    """(header row, past-last row) of every table whose key `wanted` accepts.
-    Blank and comment rows just above the next header belong to that header."""
-    spans = []
-    for start, row in enumerate(rows):
-        key = _header_key(row)
-        if key is None or not wanted(key):
-            continue
-        end = next((i for i in range(start + 1, len(rows)) if re.match(r"^\s*\[", rows[i])), len(rows))
-        if end < len(rows):
-            while end > start + 1 and (not rows[end - 1].strip() or rows[end - 1].lstrip().startswith("#")):
-                end -= 1
-        spans.append((start, end))
-    return spans
-
-
-def _toml_key(name: str) -> str:
-    return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name, ensure_ascii=False)
-
-
-def _toml_value(value: object) -> str:
-    if isinstance(value, (bool, str)):
-        return json.dumps(value, ensure_ascii=False)
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, Mapping):
-        return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + " }"
-    if isinstance(value, (list, tuple)):
-        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
-    raise AccessCliError(f"can't write {value!r} to the manifest")
-
-
-def set_table(text: str, key: tuple[str, ...], block: Mapping[str, object]) -> str:
-    """`text` with table `key` replaced by `block` (appended when missing);
-    every other row unchanged."""
-    rows = text.split("\n")
-    table = ["[" + ".".join(map(_toml_key, key)) + "]", *(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in block.items())]
-    spans = _table_spans(rows, lambda found: found == key)
-    if not spans:
-        return text.rstrip("\n") + "\n\n" + "\n".join(table) + "\n"
-    start, end = spans[0]
-    rows[start:end] = table
-    return "\n".join(rows)
-
-
-def _raw(vault: Path) -> tuple[str, dict]:
-    """The manifest as text with `\n` newlines, and parsed."""
-    path = vault / DEFAULT_MANIFEST_PATH
-    text = dailynote.read(path)[0] if path.is_file() else ""
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise AccessCliError(f"Can't read {DEFAULT_MANIFEST_PATH}: {exc}") from exc
-    try:
-        access.refuse_legacy(data, data.get("hosts"))
-    except ManifestError as exc:
-        raise ManifestError(f"{path}: {exc}") from exc
-    return text, data
-
-
-def _live(vault: Path) -> tuple[str, dict]:
-    """`_raw`, with the text ready for v6 tables: `[access] schema = 2` is
-    added when missing."""
-    text, data = _raw(vault)
-    return (text if "access" in data else set_table(text, ("access",), {"schema": access.SCHEMA})), data
-
-
-def table_of(text: str) -> AccessTable:
-    """The access table `text` declares, validated as reading the manifest would."""
-    data = tomllib.loads(text)
-    hosts = data.get("hosts", {})
-    return access.load_access(data, hosts if isinstance(hosts, dict) else {})
-
-
-def _checked_table(text: str) -> AccessTable:
-    try:
-        return table_of(text)
-    except (ManifestError, tomllib.TOMLDecodeError) as exc:
-        raise AccessCliError(f"Nothing changed: {exc}") from exc
-
-
-def _write_manifest(vault: Path, text: str) -> None:
-    """Write `text` (`\n` newlines) over the manifest in the file's own
-    line ending, by a temp file in `.erudition/` and a rename; restore the
-    old file if it can't be read back."""
-    _checked_table(text)
-    path = vault / DEFAULT_MANIFEST_PATH
-    original = dailynote.read(path) if path.is_file() else None
-    newline = original[1] if original else "\n"
-    dailynote.write_atomic(vault, path, text.replace("\n", newline), newline="")
-    try:
-        _ = Vault(vault).manifest
-    except ManifestError as exc:
-        if original is not None:
-            dailynote.write_atomic(vault, path, original[0].replace("\n", original[1]), newline="")
-        raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
 
 
 def _list(values: Sequence[str]) -> str:
@@ -276,7 +145,7 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
         for action in ACTIONS:
             decision = access.decide(table, account, path, action, vault)
             out.append(f"  {action} {'✓' if decision.allowed else '✗'} zone {decision.zone or '-'}: {decision.rule}")
-    return "\n".join(out)
+    return _text(*out)
 
 
 def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> list[str]:
@@ -290,294 +159,55 @@ def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> lis
     return ["Linked, not granted:", *linked] if linked else ["Linked, not granted: none"]
 
 
-def _shown(value: object) -> str:
-    if value is None:
-        return "none"
-    if isinstance(value, list):
-        return ",".join(str(v) for v in value) or "none"
-    if isinstance(value, dict):
-        return ",".join(f"{k}={v}" for k, v in value.items()) or "none"
-    return str(value)
-
-
-def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
-    """One `+`, `-` or `~` line per change from `old` to `new`."""
-    a, b = json.loads(access.canonical(old)), json.loads(access.canonical(new))
-    out: list[str] = []
-    for host in sorted(set(a["projects_roots"]) | set(b["projects_roots"])):
-        was, now = a["projects_roots"].get(host), b["projects_roots"].get(host)
-        if was != now:
-            out.append(f"~ projects_root {host} {_shown(was)} -> {_shown(now)}")
-    for kind in ("zone", "account"):
-        for ident in sorted(set(a[f"{kind}s"]) | set(b[f"{kind}s"])):
-            was, now = a[f"{kind}s"].get(ident), b[f"{kind}s"].get(ident)
-            if now is None:
-                out.append(f"- {kind} {ident}")
-                continue
-            if was is None:
-                out.append(f"+ {kind} {ident}")
-            old_grants = {g["zone"]: g["allow"] for g in (was or {}).get("grants", [])}
-            new_grants = {g["zone"]: g["allow"] for g in now.get("grants", [])}
-            for zone_id in sorted(set(old_grants) | set(new_grants)):
-                had, has = old_grants.get(zone_id), new_grants.get(zone_id)
-                if had is None:
-                    out.append(f"+ grant {ident} {zone_id} {_shown(has)}")
-                elif has is None:
-                    out.append(f"- grant {ident} {zone_id} {_shown(had)}")
-                elif had != has:
-                    out.append(f"~ grant {ident} {zone_id} {_shown(had)} -> {_shown(has)}")
-            if was is not None:
-                out += [f"~ {key} {ident} {_shown(was.get(key))} -> {_shown(now[key])}"
-                        for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
-    return out
-
-
 def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
-    _require_personal(vault, "approve access")
-    try:
-        table = Vault(vault).manifest.access
-    except ManifestError as exc:
-        raise AccessCliError(f"Nothing approved: {exc}") from exc
-    lock = access.load_lock(vault)
-    if isinstance(lock, AccessTable):
-        lines = diff_lines(lock, table)
-        if not lines:
-            changes = denyrules.regenerate(vault, lock, denyrules.lock_sha(lock), host_key())
-            done = f" Deny rules: {len(changes)} change(s)." if changes else ""
-            return "\n".join([f"The live access table is already approved; nothing changed.{done}",
-                              *_refresh_claude_mds(vault, lock)])
-    else:
-        lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
-    _say(*lines)
-    old = lock if isinstance(lock, AccessTable) else None
-    text, _ = _raw(vault)
-    found = suggest.scan(vault, table, suggest.source_zones(old, table))
-    text, accepted, _ = _suggestions(vault, text, found, yes, ask)
+    plan = access_plan.plan_approve(vault)
+    for line in plan.closed_by_map:
+        _say(line)
+    if not plan.lines:
+        return _done(access_plan.apply(plan, approve=True))
+    _say(*plan.lines)
+    plan, accepted, _ = _suggestions(plan, yes, ask)
     if accepted:
-        _write_manifest(vault, text)
-        table = Vault(vault).manifest.access
-        _say("Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines))
+        plan = plan._once_written(access_plan.apply(plan, approve=False).after)
+        _say("Diff with the accepted suggestions:", *plan.lines)
+    for line in plan.opens:
+        _say(line)
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
     try:
-        approved = _confirm("Approve these changes?", yes, ask)
+        approved = _confirm(["Approve these changes?"], yes, ask)
     except AccessCliError as exc:
         raise AccessCliError(f"{exc}. {unwritten}" if accepted else str(exc), exc.code) from None
     if not approved:
         raise AccessCliError(unwritten if accepted else "Not approved; nothing changed.")
     try:
-        access.write_lock(vault, table)
-    except access.AccessRefused as exc:
-        refused = f"Refused: {exc} ({exc.detail})"
-        raise AccessCliError(f"{refused}. {unwritten}" if accepted else refused) from exc
-    sha = denyrules.lock_sha(table)
-    changes = denyrules.regenerate(vault, table, sha, host_key())
-    return "\n".join([
-        f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).",
-        *([f"Deny rules: {len(changes)} change(s)."] if changes else []),
-        *_refresh_claude_mds(vault, table),
-        "Other machines pick it up on their next git pull.",
-    ])
+        outcome = access_plan.apply(plan, approve=True)
+    except (AccessCliError, OSError) as exc:
+        why = str(exc) if isinstance(exc, AccessCliError) else f"Nothing was approved: {exc}"
+        raise AccessCliError(f"{why.removesuffix('.')}. {unwritten}" if accepted else why, getattr(exc, "code", 1)) from exc
+    return _done(outcome)
 
 
-def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
-    """Re-render the CLAUDE.md of each non-personal account in `table` whose
-    config folder is on this host, from the lock just approved; one line per
-    file written, template missing or write failed (the lock is already
-    written, so a failure is reported, not raised), nothing for an unchanged
-    account."""
-    manifest = Vault(vault).manifest
-    out = []
-    for account_id in sorted(table.accounts):
-        if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
-            continue
-        try:
-            wrote = bootstrap.refresh_scope_claude_md(vault, manifest, account_id)
-        except (OSError, UnicodeError) as exc:
-            out.append(f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}")
-            continue
-        if wrote:
-            out.append(f"CLAUDE.md: re-rendered for {account_id}")
-        elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
-            out.append(f"CLAUDE.md: {account_id} has no template at {rel}")
-    return out
+def _done(outcome: access_plan.Outcome) -> str:
+    """What the approval did. When part of what follows from it wasn't done,
+    the command fails, and says that the approval stands and what is missing."""
+    if not outcome.failed:
+        return _text(*outcome.lines)
+    done = [line for line in outcome.lines if line not in outcome.failed]
+    missing = ["The approval stands, but this wasn't done:", *(f"  {line}" for line in outcome.failed),
+               "Run `erudition access approve` again once that is put right."]
+    raise AccessCliError(done[0], more=[*done[1:], *missing])
 
 
-def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
-    """Every file at or under `entries` whose link-resolved path is still
-    under the same entry: a link out of the zone is left behind."""
-    root = vault.resolve()
-    found: list[Path] = []
-    for entry in entries:
-        path = vault / entry
-        inside = path.rglob("*") if os.path.isdir(path) else ()
-        below = (p for p in inside if os.path.isfile(p) and not p.name.startswith(".git"))
-        for candidate in [path] if os.path.isfile(path) else sorted(below):
-            try:
-                real = candidate.resolve().relative_to(root).as_posix()
-            except (OSError, ValueError):
-                continue
-            if path_under(real, entry):
-                found.append(candidate)
-    return found
-
-
-def _phone(match: str) -> bool:
-    digits = sum(c.isdigit() for c in match)
-    return digits >= 7 and any(c in " ().-" for c in match.strip("+"))
-
-
-def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]]) -> list[str]:
-    hits = []
-    for number, line in enumerate(text.splitlines(), 1):
-        for kind, regex in checks:
-            for match in regex.finditer(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line) if kind == "phone" else line):
-                if kind == "phone" and not _phone(match.group(0)):
-                    continue
-                hits.append(f"{label}:{number}: {kind}: {match.group(0).strip()}")
-    return hits
-
-
-_NOT_SCANNED = ": not scanned: "
-
-
-@dataclasses.dataclass(frozen=True)
-class Prescan:
-    """What `prescan` found: a `path:line: kind: text` line per hit, and a
-    `path: not scanned: why` line per file or folder it couldn't judge."""
-
-    hits: list[str] = dataclasses.field(default_factory=list)
-    unread: list[str] = dataclasses.field(default_factory=list)
-
-    @property
-    def lines(self) -> list[str]:
-        return [*self.hits, *self.unread]
-
-    def __str__(self) -> str:
-        counts = [(self.hits, f"{len(self.hits)} hit(s)"), (self.unread, f"{len(self.unread)} file(s) not scanned")]
-        return " and ".join(text for lines, text in counts if lines)
-
-    def add_file(self, label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> None:
-        if _SECRET_NAME_RE.match(path.name):
-            self.hits.append(f"{label}:0: secret file: {path.name}")
-        try:
-            data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
-        except OSError as exc:
-            self.unread.append(f"{label}{_NOT_SCANNED}{_unreadable(exc)}")
-            return
-        if data is None:
-            self.unread.append(f"{label}{_NOT_SCANNED}larger than 1 MB")
-        elif b"\x00" in data[:8192]:
-            self.unread.append(f"{label}{_NOT_SCANNED}not text")
-        else:
-            self.hits.extend(_scan_text(label, data.decode("utf-8", errors="replace"), checks))
-
-
-def _unreadable(exc: OSError) -> str:
-    return f"can't be read ({exc.__class__.__name__})"
-
-
-def _closed(folder: str | Path) -> OSError | None:
-    """Why `folder` can't be listed or entered, None for one that can or isn't there."""
-    try:
-        os.scandir(folder).close()
-        os.stat(os.path.join(folder, os.curdir))
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    except OSError as exc:
-        return exc
-    return None
-
-
-def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[str]:
-    """A line for each folder that hides something from the scan: the first
-    closed one on the way to an entry or to the `projects` notes, whose names
-    are looked for, and each one under an entry."""
-    failed: list[OSError] = []
-    for way in (*(PurePosixPath(entry).parents for entry in entries), (PurePosixPath(projects), *PurePosixPath(projects).parents)):
-        failed += [exc for folder in reversed(way) if (exc := _closed(vault / folder))][:1]
-    for entry in entries:
-        for folder, _, _ in os.walk(vault / entry, onerror=failed.append) if os.path.isdir(vault / entry) else ():
-            failed += filter(None, [_closed(folder)])
-    return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
-
-
-def _personal_notes(vault: Path, projects: str) -> list[Path]:
-    """`access.personal_notes`, with those of the projects only when their folder can be read."""
-    return access.personal_notes(vault, projects if _closed(vault / projects) is None else os.devnull)
-
-
-def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
-    return kind, re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, words)) + r")(?![\w-])", re.IGNORECASE)
-
-
-def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[str] = ()) -> Prescan:
-    """Every hit of personal content in what sharing `zone_id` would expose:
-    its notes, and each repo it claims (tracked files, last 50 commit
-    messages); and every file and folder it couldn't read. The zone's own notes,
-    its repo names and the account IDs (`touched_by`, Log tags) are never
-    personal terms."""
-    zone = table.zones[zone_id]
-    root = _projects_root(_interface(vault))
-    repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in _personal_notes(vault, root)
-                    if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
-    visible = repo_names | {account.casefold() for account in table.accounts}
-    personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
-    checks = [_words("deny term", deny_terms)] if deny_terms else []
-    checks += [("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
-               ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
-    if personal:
-        checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    found = Prescan(unread=_closed_folders(vault, zone.notes, root))
-    for path in _files_under(vault, zone.notes):
-        found.add_file(path.relative_to(vault).as_posix(), path, checks)
-    projects_root = table.projects_root(host_key())
-    for name in zone.repos:
-        repo = projects_root / name if projects_root else None
-        if repo is None or not repo.is_dir():
-            found.hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
-            continue
-        tracked = git_output(repo, "ls-files", "-z")
-        if tracked is None:
-            found.hits.append(f"{name}:0: repo: not a git repository; not scanned")
-            continue
-        for rel in sorted(filter(None, tracked.split("\0"))):
-            found.add_file(f"{name}/{rel}", repo / rel, checks)
-        log = git_output(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
-        for record in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
-            sha, _, message = record.partition("\0")
-            found.hits.extend(_scan_text(f"{name}@{sha}", message, checks))
-    return found
-
-
-def _write_shared(vault: Path, text: str, zone_id: str, yes: bool, ask: Ask) -> AccessTable:
-    """Write manifest `text` and return its table. When `zone_id` is a shared
-    zone it is scanned first; hits, and files that couldn't be read, need a
-    yes."""
-    table = _checked_table(text)
+def _ask_to_share(vault: Path, table: AccessTable, zone_id: str, yes: bool, ask: Ask) -> None:
+    """When `zone_id` is a shared zone, scan it first; hits, and files that
+    couldn't be read, need a yes."""
     if table.zones[zone_id].kind == "shared":
         found = prescan(vault, table, zone_id, Vault(vault).manifest.automation.deny_terms)
         if found.lines:
             _say(*found.lines)
-            if not _confirm(f"{found} in what {zone_id} would share. Share anyway?", yes, ask):
+            if not _confirm([f"{found} in what {zone_id} would share. Share anyway?"], yes, ask):
                 raise AccessCliError(f"Not shared: {found}; nothing changed.")
-    _write_manifest(vault, text)
-    return table
-
-
-def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) -> Prescan:
-    """What `prescan` finds in personal file `target` alone, judged as if it
-    had joined `zone_id`: the zone's own notes are no personal terms there.
-    A folder above it that can't be read counts too, and the projects', whose
-    names it is searched for."""
-    zone = table.zones[zone_id]
-    widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
-    probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
-    found = prescan(vault, probe, zone_id, Vault(vault).manifest.automation.deny_terms)
-    return Prescan([line for line in found.hits if line.startswith(f"{target}:")],
-                   [line for line in found.unread for where in [line.partition(_NOT_SCANNED)[0]]
-                    if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
 
 
 def _offer_line(offer: suggest.Offer) -> str:
@@ -607,167 +237,86 @@ def _offer_question(vault: Path, table: AccessTable, offer: suggest.Offer) -> li
     ]
 
 
-def _accepted_text(text: str, offer: suggest.Offer) -> str:
-    """`text` with `offer` written in: `read` merged into each reader's grant,
-    or the personal target appended to the source zone's `notes`."""
-    if isinstance(offer, suggest.ZoneOffer):
-        for reader in offer.readers:
-            text = _with_grant(text, tomllib.loads(text), reader, offer.zone, ["read"])
-        return text
-    key = ("zones", offer.source_zone)
-    raw = tomllib.loads(text)["zones"][offer.source_zone]
-    _require_plain(text, key)
-    return set_table(text, key, {**raw, "notes": [*raw.get("notes", []), offer.target]})
-
-
-def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: Ask) -> tuple[str, int, int]:
-    """Prints `found`'s reports and offers each suggestion against the table
-    `text` declares; returns `text` with the accepted ones, how many were
-    accepted and how many offered. Writes nothing. Under `--yes` or without
-    a terminal the offers are listed and none is accepted."""
-    table = _checked_table(text)
-    first = suggest.classify(vault, table, found)
+def _suggestions(plan: Plan, yes: bool, ask: Ask) -> tuple[Plan, int, int]:
+    """Prints the reports among `plan.offers` and asks for each offer against
+    the plan as it stands then; returns the plan with the accepted ones, how
+    many were accepted and how many offered. Writes nothing. Under `--yes` or
+    without a terminal the offers are listed and none is accepted."""
+    first = plan.offers
     if first.reports:
         _say("Links not offered:", *(f"  {r.line()}" for r in first.reports))
     offers = first.offers()
     accepted = 0
     for index, offer in enumerate(offers):
-        live = suggest.classify(vault, table, found).same(offer)
+        live = plan.offers.same(offer)
         if live is None:
             continue
-        answer = _offered("\n".join(_offer_question(vault, table, live)), yes, ask)
+        answer = _offered(_offer_question(plan.vault, plan.table, live), yes, ask)
         if answer and isinstance(live, suggest.PersonalOffer):
-            found_there = _prescan_target(vault, table, live.source_zone, live.target)
+            found_there = plan.hits_in(live)
             if found_there.lines:
                 _say(*found_there.lines)
-                answer = _offered(f"{found_there} in {live.target}. Share it anyway?", yes, ask)
+                answer = _offered([f"{found_there} in {live.target}. Share it anyway?"], yes, ask)
         if answer is None:
             _say("Suggestions (not applied, needs an interactive run):", *map(_offer_line, offers[index:]))
             break
         if answer:
             try:
-                text = _accepted_text(text, live)
-            except AccessCliError as exc:
+                plan = access_plan.with_offers(plan, [live])
+            except access_plan.NotOneTable as exc:
                 _say(f"  not applied: {exc}")
                 continue
-            table = _checked_table(text)
             accepted += 1
-    return text, accepted, len(offers)
+    return plan, accepted, len(offers)
 
 
 def suggest_zone(vault: Path, zone: str, ask: Ask = input) -> str:
     """Offer every link of shared zone `zone` its readers can't follow,
     whatever the last approval held."""
-    _require_personal(vault, "change access")
-    text, _ = _live(vault)
-    table = _checked_table(text)
-    if zone not in table.zones or table.zones[zone].kind != "shared":
-        known = _list(sorted(z for z, spec in table.zones.items() if spec.kind == "shared"))
-        raise AccessCliError(f"{zone!r} is not a shared zone; suggestions are for shared zones: {known}", 2)
-    new, accepted, offered = _suggestions(vault, text, suggest.scan(vault, table, [zone]), False, ask)
+    plan, accepted, offered = _suggestions(access_plan.plan_suggest(vault, zone), False, ask)
     if not offered:
         return f"No suggestions for {zone}."
     if not accepted:
         return "No suggestion accepted; nothing changed."
-    _write_manifest(vault, new)
+    access_plan.apply(plan, approve=False)
     return f"Accepted {accepted} suggestion(s) for {zone}. Run `erudition access approve` to apply it."
 
 
 def zone_add(vault: Path, zone: str, label: str | None = None, notes: Sequence[str] = (),
              repos: Sequence[str] = (), remotes: Sequence[str] = (), yes: bool = False, ask: Ask = input) -> str:
     _require_personal(vault, "change access")
-    text, data = _live(vault)
+    read, data = _live(vault)
     if zone in (data.get("zones") or {}):
         raise AccessCliError(f"Zone {zone} already exists.")
     block = {"label": label, "notes": list(notes), "repos": list(repos), "remotes": list(remotes)}
-    new = set_table(text, ("zones", zone), {k: v for k, v in block.items() if v or k == "notes"})
-    _write_shared(vault, new, zone, yes, ask)
+    new = set_table(read.text, ("zones", zone), {k: v for k, v in block.items() if v or k == "notes"})
+    _ask_to_share(vault, _checked_table(new), zone, yes, ask)
+    access_plan.write_manifest(vault, new, read.digest)
     return (f"Added zone {zone}. Grant it with `erudition zone grant <account> {zone} <actions>`, "
             "then run `erudition access approve`.")
 
 
-def _actions(raw: str) -> list[str]:
-    wanted = [a.strip() for a in raw.split(",") if a.strip()]
-    unknown = [a for a in wanted if a not in ACTIONS]
-    if unknown or not wanted:
-        raise AccessCliError(f"Actions are a comma-separated list of {', '.join(ACTIONS)}; got {raw!r}.")
-    return [a for a in ACTIONS if a in wanted]
-
-
-def _account_raw(text: str, data: dict, account_id: str) -> dict:
-    """The account's keys, when the manifest declares it as one plain
-    `[accounts.<id>]` table: the only shape `set_table` can rewrite."""
-    raw = (data.get("accounts") or {}).get(account_id)
-    if account_id == PERSONAL:
-        raise AccessCliError("The personal account holds every grant; nothing to change.")
-    if not isinstance(raw, dict):
-        raise AccessCliError(f"Unknown account {account_id!r}; add it with `erudition scope add <Name>`.")
-    _require_plain(text, ("accounts", account_id))
-    return dict(raw)
-
-
-def _require_plain(text: str, key: tuple[str, ...]) -> None:
-    """Refuses unless table `key` is written as one plain table."""
-    rows = text.split("\n")
-    headers = [_header_key(rows[start]) for start, _ in _table_spans(rows, lambda found: found[:2] == key)]
-    arrays = [k for k in map(_array_key, rows) if k is not None and k[:2] == key]
-    if headers != [key] or arrays:
-        raise AccessCliError(
-            f"[{'.'.join(_toml_key(k) for k in key)}] isn't one plain table in {DEFAULT_MANIFEST_PATH} (sub-tables, "
-            "an inline table or dotted keys); edit it by hand, then run `erudition access approve`."
-        )
-
-
 def zone_grant(vault: Path, account: str, zone: str, actions: str, yes: bool = False, ask: Ask = input) -> str:
-    _require_personal(vault, "change access")
-    text, data = _live(vault)
-    _account_raw(text, data, account)
-    if zone not in (data.get("zones") or {}):
-        raise AccessCliError(f"Unknown zone {zone!r}; add it with `erudition zone add`.")
-    wanted = _actions(actions)
-    new = _with_grant(text, data, account, zone, wanted)
-    table = _write_shared(vault, new, zone, yes, ask)
-    done = f"Granted {','.join(wanted)} on {zone} to {account}. Run `erudition access approve` to apply it."
-    if "read" not in wanted:
+    plan = access_plan.plan_grant(vault, account, zone, actions)
+    _ask_to_share(vault, plan.table, zone, yes, ask)
+    written = access_plan.apply(plan, approve=False).after
+    done = f"Granted {','.join(plan.allow)} on {zone} to {account}. Run `erudition access approve` to apply it."
+    if "read" not in plan.allow:
         return done
-    new, accepted, _ = _suggestions(vault, new, suggest.scan(vault, table, [zone]), yes, ask)
+    wider, accepted, _ = _suggestions(plan._once_written(written), yes, ask)
     if not accepted:
         return done
-    _write_manifest(vault, new)
-    return f"Accepted {accepted} suggestion(s).\n{done}"
-
-
-def _grant(text: str, data: dict, account_id: str, zone_id: str) -> tuple[dict, dict | None]:
-    """The account's keys (`_account_raw`) with its `grants` copied, and of
-    those the grant on `zone_id`, if any."""
-    raw = _account_raw(text, data, account_id)
-    raw["grants"] = [dict(g) for g in raw.get("grants", [])]
-    return raw, next((g for g in raw["grants"] if g.get("zone") == zone_id), None)
-
-
-def _with_grant(text: str, data: dict, account_id: str, zone_id: str, wanted: Sequence[str]) -> str:
-    """`text` with `wanted` merged into the account's grant on `zone_id`."""
-    raw, current = _grant(text, data, account_id, zone_id)
-    if current is None:
-        raw["grants"].append(current := {"zone": zone_id})
-    current["allow"] = [a for a in ACTIONS if a in {*current.get("allow", []), *wanted}]
-    return set_table(text, ("accounts", account_id), raw)
+    try:
+        access_plan.apply(wider, approve=False)
+    except access_plan.Changed as exc:
+        raise AccessCliError(done, more=[f"The accepted suggestions were not written: {exc}"]) from exc
+    return _text(f"Accepted {accepted} suggestion(s).", done)
 
 
 def zone_revoke(vault: Path, account: str, zone: str, actions: str | None = None) -> str:
-    _require_personal(vault, "change access")
-    text, data = _live(vault)
-    raw, current = _grant(text, data, account, zone)
-    if current is None:
-        return f"{account} has no grant on {zone}; nothing changed."
-    dropped = _actions(actions) if actions else list(current.get("allow", []))
-    left = [a for a in current.get("allow", []) if a not in dropped]
-    if left:
-        current["allow"] = left
-    else:
-        raw["grants"].remove(current)
-    _write_manifest(vault, set_table(text, ("accounts", account), raw))
-    return f"Revoked {','.join(dropped)} on {zone} from {account}. Run `erudition access approve` to apply it."
+    plan = access_plan.plan_revoke(vault, account, zone, actions)
+    access_plan.apply(plan, approve=False)
+    return f"Revoked {','.join(plan.allow)} on {zone} from {account}. Run `erudition access approve` to apply it."
 
 
 def _project_note(vault: Path, interface: Interface | None, name: str) -> str:
@@ -817,7 +366,8 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
             f"Name {name!r} gives the account ID {key!r}; IDs are lowercase ASCII letters, digits "
             f"and '-', and not personal, {', '.join(sorted(access.RESERVED_ACCOUNT_IDS))}. Pick another name."
         )
-    text, data = _live(vault)
+    read, data = _live(vault)
+    text = read.text
     interface = _interface(vault)
     root = _projects_root(interface)
     zones = data.get("zones") or {}
@@ -840,16 +390,16 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
         "config_dir": folder,
         "grants": [{"zone": zone_id, "allow": list(ACTIONS)}, {"zone": "shared/reference", "allow": ["read"]}],
     })
-    _write_manifest(vault, text)
+    access_plan.write_manifest(vault, text, read.digest)
     adopted = ours and (vault / root / name / f"{name}.md").exists()
     created = _create_folders(vault, interface, root, name) if ours else []
-    return "\n".join([
+    return _text(
         f"Added account '{key}' with zone {zone_id} ({', '.join(zone_notes)}) and read on shared/reference; "
         f"config_dir {folder}.",
         *([f"Adopted the existing {root}/{name} folder; its notes are unchanged."] if adopted else []),
         *(["Created " + ", ".join(created) + "."] if created else []),
         f"Next: run `erudition access approve`, then `erudition bootstrap --scope {key}` on each machine.",
-    ])
+    )
 
 
 def _touched_names(text: str) -> list[str]:
@@ -936,7 +486,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
         f"- Log lines: {len(entries)} (in Log.md)",
     ]
     (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8", newline="\n")
-    return f"Exported {zone} to {out}: {len(copies)} file(s), {len(entries)} Log line(s), README.md."
+    return _text(f"Exported {zone} to {out}: {len(copies)} file(s), {len(entries)} Log line(s), README.md.")
 
 
 def _tagged(line: str, account_id: str) -> bool:
@@ -1023,9 +573,9 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     ]
     if not apply:
         report.append("Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.")
-        return "\n".join(report)
+        return _text(*report)
     _say(*report)
-    if not _confirm(f"Remove {count} line(s) and {account} from {len(notes)} note(s)?", yes, ask):
+    if not _confirm([f"Remove {count} line(s) and {account} from {len(notes)} note(s)?"], yes, ask):
         raise AccessCliError("Not purged; nothing changed.")
     with logline.vault_lock(vault):
         for rel in lines:
@@ -1121,10 +671,32 @@ def run_scope(argv: list[str]) -> int:
                         options, argv)
 
 
+def _configured_vault() -> Path:
+    """The one a command is about that names none. A session can write an
+    `erudition.toml` into its repo: that one's vault counts only where the
+    machine has no other."""
+    here, machines = config.from_working_folder().vault_path, config.configured_vault_path()
+    if machines is not None and not access.same_folder(here, machines):
+        raise AccessCliError(f"The erudition.toml in this folder names another vault ({here}) than this machine's "
+                             f"({machines}); say which one you mean with --vault.")
+    return here
+
+
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
+    """What `dispatch` says, or in its place why it couldn't be done. An
+    OSError's own text names the file, as one that another program holds. The
+    lines of an answer are `_text`'s, those of a refusal `AccessCliError`'s."""
+    vault = Path()
     try:
-        print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path))
-    except (AccessCliError, ManifestError, InterfaceError, config.EruditionConfigError) as exc:
-        print(exc)
-        return exc.code if isinstance(exc, AccessCliError) else 1
+        vault = Path(vault_arg).expanduser().resolve() if vault_arg else _configured_vault()
+        _say(*dispatch(vault).split("\n"))
+    except AccessCliError as exc:
+        _say(*str(exc).split("\n"))
+        return exc.code
+    except (ManifestError, InterfaceError, config.EruditionConfigError, OSError) as exc:
+        _say(str(exc))
+        return 1
+    except UnicodeError as exc:
+        _say(denyrules.not_utf8(vault, exc))
+        return 1
     return 0

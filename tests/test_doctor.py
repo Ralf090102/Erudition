@@ -313,12 +313,16 @@ def test_user_config_pointing_elsewhere_fails(healthy, capsys):
     ("config", "editor = 'vim'\n", "❌ user config: {config} has no vault_path → erudition bootstrap"),
     ("config", "vault_path = '{tmp}/no-such-vault'\n",
      "❌ user config: vault_path is {tmp}/no-such-vault, not this vault → erudition bootstrap"),
+    ("config", "vault_path = 5\n", "❌ user config: {config} has no vault_path that is a path → erudition bootstrap"),
+    ("config", "vault_path = ['{tmp}']\n", "❌ user config: {config} has no vault_path that is a path → erudition bootstrap"),
+    ("config", 'vault_path = "a\\u0000b"\n', "❌ user config: {config} has no vault_path that is a path → erudition bootstrap"),
     ("settings", "{{", "❌ settings: {settings} isn't valid JSON (Expecting property name enclosed in double quotes:"
                       " line 1 column 2 (char 1)) → fix it by hand"),
     ("manifest", 'settings_fragment = "System/Claude/settings.fragment.json"\n',
      "✅ settings: not set up by this manifest"),
     ("git", "", "⚠️ untracked: can't list tracked files (Command * timed out after 10 seconds)"),
-], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "settings not JSON",
+], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "a number for a path",
+        "a list for a path", "no path can be that", "settings not JSON",
         "settings unset", "git hangs"])
 def test_a_broken_or_unset_file_gets_its_own_line(healthy, capsys, monkeypatch, target, text, expected):
     paths = {"config": healthy["home"] / ".config" / "erudition" / "erudition.toml",
@@ -494,6 +498,15 @@ def test_vault_comes_from_the_user_config_when_not_given(healthy, capsys):
     out = capsys.readouterr().out
     assert code == 0, out
     assert _line(out, "user config").startswith("✅")
+
+
+@pytest.mark.parametrize("value", ["5", "['a']", '"a\\u0000b"'])
+def test_a_configured_vault_that_no_path_can_be_is_none(healthy, capsys, monkeypatch, value):
+    """The vault is then the one the shell stands in."""
+    (healthy["home"] / ".config/erudition/erudition.toml").write_text(f"vault_path = {value}\n", encoding="utf-8")
+    monkeypatch.chdir(healthy["vault"])
+    doctor.run(["--home", str(healthy["home"])])
+    assert "has no vault_path that is a path" in _line(capsys.readouterr().out, "user config")
 
 
 def _other_vault(tmp_path):

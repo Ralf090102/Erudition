@@ -1,0 +1,12 @@
+{
+ "command": "zone grant acme shared/nowhere nothing",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Unknown zone 'shared/nowhere'; add it with `erudition zone add`.\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}
