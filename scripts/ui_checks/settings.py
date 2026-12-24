@@ -866,6 +866,13 @@ def apply_it(page: Page) -> str:
     return squeeze(access_part(page, "Applied").inner_text())
 
 
+def told(page: Page, words: str) -> None:
+    """The tab says why something came to nothing, in the bad colour, and it
+    is read out."""
+    page.locator(".settings-tab .bad", has_text=words).wait_for()
+    assert words in page.locator("#said").inner_text(), page.locator("#said").inner_text()
+
+
 def in_order(text: str, *words: str) -> None:
     at = [text.find(word) for word in words]
     assert -1 not in at and at == sorted(at), (dict(zip(words, at, strict=True)), text)
@@ -1020,7 +1027,7 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     ui_world.write(s.vault, "System/machines.toml", text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'))
     before = access_files(s)
     page.get_by_role("button", name="Apply", exact=True).click()
-    page.get_by_text("Access changed since you looked. Look again.").wait_for()
+    told(page, "Access changed since you looked. Look again.")
     expected_trouble(s, "409")
     assert access_files(s) == before and access_part(page, "What changes").count() == 0
     assert box(page, "shared/tools", "read").is_checked()
@@ -1030,7 +1037,7 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     in_order(look_at_it(page), "This waited for your approval already", "shared/recipes", "And this is your change", "shared/tools")
     ui_world.write(s.vault, "System/machines.toml", text)
     poll(page)
-    page.get_by_text("Access changed since you looked. Look again.").wait_for()
+    told(page, "Access changed since you looked. Look again.")
     assert access_part(page, "What changes").count() == 0 and box(page, "shared/tools", "read").is_checked()
 
 
@@ -1046,7 +1053,7 @@ def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:
         headers: {'X-Erudition-Key': sessionStorage.getItem('key'), 'Content-Type': 'application/json'}}).then(answer => answer.status)""")
     assert status == 200, status
     page.get_by_role("button", name="Apply", exact=True).click()
-    page.get_by_text("This was applied already, or you looked at it more than 10 minutes ago. Look again.").wait_for()
+    told(page, "This was applied already, or you looked at it more than 10 minutes ago. Look again.")
     assert access_files(s) == before
     expected_trouble(s, "409")
 
@@ -1100,7 +1107,7 @@ def check_an_apply_without_an_answer_says_it_isnt_known(site: Callable[..., Site
         look_at_it(page)
         page.route("**/api/access/apply", handle)
         page.get_by_role("button", name="Apply", exact=True).click()
-        page.get_by_text(NOT_KNOWN).wait_for()
+        told(page, NOT_KNOWN)
         page.unroute("**/api/access/apply")
         soon(page, lambda zone=zone, is_done=is_done: (page.get_by_text("Changed here, not applied yet").count() == 0) is is_done)
         assert (zone in has_now(s)) is is_done and access_part(page, "Applied").count() == 0
@@ -1316,3 +1323,43 @@ def check_a_tab_that_was_reloaded_shows_what_is_true(site: Callable[..., Site]) 
     page.get_by_role("heading", name="Other accounts").wait_for()
     assert not box(page, "shared/tools", "read").is_checked() and access_part(page, "What changes").count() == 0
     assert access_files(s) == before
+
+
+def check_the_page_that_hears_of_its_own_apply_says_applied(site: Callable[..., Site]) -> None:
+    """The change is on the disk before the answer is here, and the page asks
+    in between what changed: that is no change of somebody else."""
+    s = site(granting)
+    page, done = access_tab(s), []
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    page.route("**/api/access/apply", lambda route: done.append((route, route.fetch())))
+    page.get_by_role("button", name="Apply", exact=True).click()
+    soon(page, lambda: len(done) == 1)
+    with page.expect_response("**/api/access"):
+        poll(page)
+    page.wait_for_timeout(200)
+    assert page.get_by_role("button", name="Applying…").count() == 1 and box(page, "shared/tools", "read").is_disabled()
+    route, answer = done[0]
+    route.fulfill(response=answer)
+    access_part(page, "Applied").wait_for()
+    page.wait_for_timeout(200)
+    assert page.get_by_text("Access changed since you looked").count() == 0
+
+
+def check_an_apply_that_failed_says_nothing_was_approved(site: Callable[..., Site]) -> None:
+    """The folder of the manifest can't be written, as when another program
+    holds the file: nothing is approved, the ticks stay, and the reason is
+    read out."""
+    s = site(granting)
+    page, before = access_tab(s), access_files(s)
+    box(page, "shared/tools", "read").check()
+    look_at_it(page)
+    folder = manifest_of(s.vault).parent
+    folder.chmod(0o500)
+    try:
+        page.get_by_role("button", name="Apply", exact=True).click()
+        told(page, "Nothing was approved.")
+    finally:
+        folder.chmod(0o700)
+    assert access_files(s) == before and box(page, "shared/tools", "read").is_checked()
+    expected_trouble(s, "500", "503", "409")

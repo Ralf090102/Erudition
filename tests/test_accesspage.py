@@ -8,16 +8,19 @@ scripts/ui_checks/settings.py."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 import own_temp
-from erudition import access, access_plan, accesspage, ui
+from erudition import access, access_plan, accesspage, logline, ui
+from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_access_runs import HITS, LINKED_HIT, RUNS, Run, World, another_table, build, crafted, played, wider
 from test_ui_accounts import session_starts, start_as, tab  # noqa: F401  (fixture)
@@ -392,6 +395,34 @@ def test_what_was_not_done_is_told_apart_from_what_was(world):
     assert len(said["failed"]) == 1 and said["failed"][0].startswith("The rules that keep acme out of what isn't its own weren't updated: ")
     assert said["lines"][0] == KEPT and not [line for line in said["lines"] if "weren't" in line]
     assert in_force(world, "acme")["shared/alpha"] == ("read",) and written == [access_plan.plan_approve(world.vault).before]
+
+
+def test_an_apply_while_another_program_writes_is_answered(world, monkeypatch):
+    """A connection that just closes would leave the page not knowing. The
+    server is one of this process, for its wait to be a short one."""
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world.vault))
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",), started_as="personal")
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        key, _ = server.session.log_in(server.session.new_token("personal"))
+
+        def post(path: str, body: dict) -> tuple[int, dict]:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+            connection.request("POST", path, json.dumps(body), {
+                "X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"})
+            answer = connection.getresponse()
+            return answer.status, json.loads(answer.read())
+
+        plan = post("/api/access/plan", {"grants": [{**ALPHA, "allow": ["read"]}]})[1]
+        before = world.manifest.read_bytes(), world.lock.read_bytes()
+        with logline.vault_lock(world.vault):
+            assert post("/api/access/apply", {"plan": plan["plan"], "offers": []}) == (
+                503, {"error": "Another program is writing to the vault. Try again."})
+        assert (world.manifest.read_bytes(), world.lock.read_bytes()) == before
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 # --- the page and the commands end in the same files ------------------------------------

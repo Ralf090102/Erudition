@@ -19,6 +19,7 @@ import {homeDoc, refresh} from "./rail.js";
 import {syncLine, watch} from "./sync.js";
 
 const EDIT = "access", ACTIONS = [["read", "Read"], ["write", "Write"], ["log", "Log"]], ZONES = 10, NAMES = 20, HOLDS = 3;
+const NOT_KNOWN = "No answer came, so it isn't known whether this was done.";
 /* `turn` counts the ticks: a plan that comes for an older turn isn't shown.
    `told` is why something came to nothing, `unsure` whether an apply had no
    answer, `done` what the last apply did. */
@@ -35,7 +36,10 @@ export async function load() {
   if (!said) return;
   A.error = said.error ?? null;
   if (!said.error) {
-    if (A.plan && A.doc && !same(said, A.doc)) Object.assign(A, {plan: null, told: "Access changed since you looked. Look again."});
+    if (A.plan && A.sending !== "apply" && A.doc && !same(said, A.doc)) {
+      A.plan = null;
+      tell("Access changed since you looked. Look again.");
+    }
     A.doc = said;
     prune();
   }
@@ -82,6 +86,10 @@ function putBack() {
 
 /* --- looking and applying --- */
 
+function tell(why) {
+  A.told = why;
+  say(why);
+}
 async function look() {
   if (A.sending) return;
   const turn = A.turn, rows = Object.entries(edits.get(EDIT)?.now ?? {}).map(([key, allow]) => {
@@ -94,7 +102,7 @@ async function look() {
   A.sending = null;
   if (turn !== A.turn) return draw();
   if (said.error) {
-    A.told = said.status ? `${reason(said.error)}.` : "No answer came. Try again.";
+    tell(said.status ? `${reason(said.error)}.` : "No answer came. Try again.");
     load();
   } else {
     Object.assign(A, {plan: said, taken: new Set()});
@@ -114,13 +122,15 @@ async function apply() {
   draw();
   const said = await call("/api/access/apply", {plan: A.plan.plan, offers: [...A.taken]});
   Object.assign(A, {sending: null, plan: null, taken: new Set()});
-  if (said.error) Object.assign(A, said.status ? {told: `${reason(said.error)}.`} : {unsure: true});
+  if (said.error && !said.status) A.unsure = true;
+  else if (said.error) tell(`${said.status < 500 ? "" : "Nothing was approved. "}${reason(said.error)}.`);
   else {
     edits.delete(EDIT);
     A.done = said;
   }
   passFocus(said.error ? "access look" : "access done", "access apply");
-  if (!said.error) say(said.failed.length ? "Applied, but not all of it was done" : "Applied");
+  if (A.unsure) say(NOT_KNOWN);
+  else if (!said.error) say(said.failed.length ? "Applied, but not all of it was done" : "Applied");
   draw();
   await Promise.all([load(), refresh()]);
   draw();
@@ -168,7 +178,7 @@ function accountTable(account, at) {
 function lookPart() {
   const waits = A.doc.waiting.length > 0;
   const told = [A.told ? bad(A.told) : null,
-    A.unsure ? bad("No answer came, so it isn't known whether this was done.", A.error ? "" : " The table shows access as it is now.") : null].filter(Boolean);
+    A.unsure ? bad(NOT_KNOWN, A.error ? "" : " The table shows access as it is now.") : null].filter(Boolean);
   if (!isTicked() && !waits) return [told, muted("Tick or clear a box to change what an account may do. Nothing changes until you have seen what it opens and pressed Apply.")];
   return [told, muted(isTicked() && waits ? "“See what changes” shows your change together with what waits. Both are applied together."
     : waits ? "“See what changes” shows what waits. Nothing is approved before you have seen it and pressed Apply." : "Nothing changes until you have seen what it opens and pressed Apply."),
@@ -223,7 +233,7 @@ const TAKE_OVER = ["Access can't be changed here: this page was started by a wor
 /* What Settings shows below the owner's own row. */
 export function accessPart() {
   if (!isHere()) return h("p", {}, TAKE_OVER.map(one => typeof one === "string" ? one : one.cloneNode(true)));
-  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad("No answer came, so it isn't known whether this was done.") : null];
+  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad(NOT_KNOWN) : null];
   if (!A.doc) return muted("Loading");
   if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, load);
   const {accounts, waiting} = A.doc;
