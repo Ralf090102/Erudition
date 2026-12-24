@@ -156,77 +156,87 @@ def _turns_old(one: memories.Held) -> dt.datetime:
 Named = tuple[str, str]
 """What a command named: a folder, and one file in it, or "" for whatever
 lies there. In the folder `LIVE` stands for any steps nobody can tell,
-`_BELOW` for any steps, `*` for anything within one, and `?` for a
+`_BELOW` for any steps or none, `*` for anything within one, and `?` for a
 character."""
 
 _AT_HOME, _BELOW, _HERE = "\ue001", "\ue002", "."
-_HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})", re.IGNORECASE)
-_PWD = re.compile(r"\$(?:PWD\b|\{PWD\})")
-_UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%s|\{{[^{{}}/]*/[^{{}}]*\}}")
+_TAKEN = LIVE, ""
+"""Named by a part that reads what only the run knows: it can be anything
+that another part listed."""
+_HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})|\bPath\.home\(\)|\bos\.homedir\(\)", re.IGNORECASE)
+_PWD = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))|`pwd`")
+_UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%s|\{{(?:[^{{}},]*|[^{{}}/]*/[^{{}}]*)\}}")
 _SOME = re.compile(r"\[[^\[\]/]*\]|\{[^{}]*\}")
 _WILD = re.compile(rf"[{LIVE}{_BELOW}*?]")
 _NO_MEMORY = re.compile(r"\.(?!md$)[A-Za-z0-9]+$", re.IGNORECASE)
 _GAPS = re.compile(r"[\s'\"`=,;()<>|&@]+")
-_IN_A_WORD = re.compile(r"[=,@]|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
+_SLASH = re.compile(r"[\\/]")
+_IN_A_WORD = re.compile(r"[=@]|,(?![^{}]*\})|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
+_NOT_ITS_OWN = re.compile(rf"^(?:-\w(?=..)|\^)|[{LIVE}$]$")
+"""The letter of an option before its value, and the ends of a pattern."""
 _QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`")
-_JOINED = re.compile(r"""(?<=[\w./~-])(['"])\s*/\s*[a-z]{0,2}\1(?=[\w./~-])""")
-_IN_A_JOIN = re.compile(r"join\([^()]*(?:\([^()]*\)[^()]*)*\)")
-_NEXT_IN_A_JOIN = re.compile(r"""(?<=[\w./~-])(['"])\s*,\s*[a-z]{0,2}\1(?=[\w./~-])""")
-_UNKNOWN = f"{LIVE}{{}}"
 _VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
 _SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
+_FROM_A_FILE = re.compile(r"dirname|\.parent\b|\.directory\b|split-path|\{\w+%", re.IGNORECASE)
+"""What gives the folder of a file, so that a file's name stands for all."""
+
+_VALUE = rf"(?<![\w.)\]])[\w{_AT_HOME}](?:[\w.]|\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])*"
+_JOINED_TO = re.compile(rf"""(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)|({_VALUE})(?=\s*(?:/\s*[a-z]{{0,2}}(['"`])|\+\s*[a-z]{{0,2}}(['"`])[\\/]))""")
+_IN_A_JOIN = re.compile(r"\bjoin\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
+_SEARCHED_FOR = re.compile(r"""(?<!\bglob)\.(?:r?glob|joinpath)\((?=\s*[a-z]{0,2}(['"`]))""")
+_TWO_STRINGS = re.compile(r"""(['"`])\)*(?:\.\w+\(\))*\s*([/+])\s*[a-z]{0,2}\1""")
+_KEEPS_A_PATH = re.compile(r"(?:\b(?:os|path|pathlib|fs)\.)*\.?\b(?:Path|PurePath|str|sorted|list|get|getenv|expanduser|expandvars|abspath|realpath|resolve|absolute|"
+                           r"iterdir|listdir|scandir|readdirSync|mkdtemp)\(|\)")
+_ONE_NAME = re.compile(r"""[\w.]*?(\w+)(?:\[['"]?([A-Za-z_]\w*)['"]?\]|\[\w*\])?""")
 _SETS_IN_TEXT = re.compile(r"\s*(?:(?:export|const|let|var|my|local)\s+)?\$?([A-Za-z_]\w*)\s*(\+?)=(?!=)\s*(.{0,400}?)\s*")
-_EACH_IN_TEXT = re.compile(r"\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\b")
-_ONE_STRING = re.compile(r"""(?:(?P<before>.*?)\s*(?P<sign>[/+])\s*)?(?:[\w.]+\()*[a-z]{0,2}(?P<quote>['"`])(?P<text>[^'"`]*)(?P=quote)\)*(?:\.\w+\(\))*""")
-_MANY, _LONG, _MOST_FOLDERS, _MOST_STEPS = 100, 400, 20, 40_000
+_EACH_IN_TEXT = re.compile(r"""\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\s+((?:[^:'"\n]|'[^'\n]*'|"[^"\n]*"){0,400})""")
+_MANY, _LONG, _MOST_FOLDERS, _MOST_STEPS = 100, 400, 20, 100_000
+
+_KNOWN = {"home": ["~"], "HOME": ["~"], **{name: ["/tmp"] for name in ("TMPDIR", "TMP", "TEMP", "tmp", "tmp_path", "tempfile")}}
+"""What a variable, or a name in a script, gives beside what the command sets."""
 _MOVES = frozenset(("cd", "pushd", "popd"))
-_LISTS = frozenset("ls find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep".split())
+_LISTS = frozenset("ls dir find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep".split())
 _GIT_LISTS = frozenset("add branch checkout commit fetch init ls-files mv pull push restore rm stash status switch tag".split())
 _RUNS_ANOTHER = frozenset(("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch"))
+_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "eval"))
 _SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
 _READERS = {**shellfiles._READERS, "wc": shellfiles._program(""), "sort": shellfiles._program("-k -t -o -S -T"),
             "uniq": shellfiles._program("-f -s -w"), "cut": shellfiles._program("-b -c -d -f"), "tr": shellfiles._program("", "")}
 """The programs that read the files they are given, or else what is fed to
 them, and nothing beside."""
-_IN_POWERSHELL = {**dict.fromkeys(("get-content", "gc", "type"), "cat"), **dict.fromkeys(("get-childitem", "gci", "dir"), "ls"),
-                  **dict.fromkeys(("set-location", "sl", "chdir", "push-location"), "cd"),
-                  **dict.fromkeys(("select-object", "select", "sort-object", "measure-object", "format-table", "ft", "format-list", "fl", "foreach-object",
-                                   "%", "where-object", "?", "write-output", "write-host", "get-location", "test-path", "out-null"), "echo")}
-_PS_PIECE = re.compile(r"(?P<single>'(?:[^']|'')*')|(?P<double>\"(?:[^\"`]|`[\s\S]|\"\")*\")|(?P<end>[|;\n{}()&])|(?P<space>\s+)|(?P<plain>[^\s'\"|;{}()&]+|['\"])")
 
 
 def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
-    """The folders called one of `names` (folded) of which the command or the
-    search opened something, as far as its text tells. A file counts alone
-    when it is spelled out. Any other way to read there counts for the whole
-    folder, and so does what can't be told; a list of names opens nothing."""
+    """The folders called one of `names` (folded) that the command or the
+    search may have opened something of. It has, when it holds such a name as
+    a step of a path, whatever stands before it, unless each part of it only
+    lists or the path is known to lie elsewhere. A file counts alone when it
+    is spelled out; any other way to read there counts for the whole folder."""
+    walk = _Walk(names, ran.cwd)
     if ran.tool == "Grep":
         path, glob = (one if isinstance(one := ran.given.get(key), str) else "" for key in ("path", "glob"))
-        walk = _Walk(names, ran.cwd)
         return walk.named([path or _HERE, *([f"{path or _HERE}/{glob}"] if glob else [])])
     command = ran.given.get("command")
-    if not isinstance(command, str) or not _may_name(command, ran.cwd, names):
+    if not isinstance(command, str) or not walk.may_name(f"{ran.cwd}\n{command}"):
         return set()
     text = _PWD.sub(_HERE, _HOME.sub(_AT_HOME, re.sub(f"[{_AT_HOME}{_BELOW}\0]", "?", command)))
-    walk = _Walk(names, ran.cwd, may_stand_elsewhere="||" in text or re.search(r"(?<![$<>\w])\(|\bif\b", text) is not None)
-    pipelines = None if len(text) > shellfiles.LONGEST_COMMAND else _in_powershell(text) if ran.tool == "PowerShell" else shellread.read(text)
+    walk.may_stand_elsewhere = "||" in text or re.search(r"(?<![$<>\w])\(|\bif\b", text) is not None
+    walk.in_powershell = ran.tool == "PowerShell"
+    pipelines = None if len(text) > shellfiles.LONGEST_COMMAND else _in_powershell(text) if walk.in_powershell else shellread.read(text)
     try:
         if pipelines is None:
             walk.unknown([], [text])
         else:
+            for part in (part for pipeline in pipelines for one in pipeline.walk() for part in one.commands):
+                walk.set_in(part.words)
             walk.run(pipelines)
     except _TooMuchError:
         return {(f"{LIVE}/{name}", "") for name in names}
-    return walk.opened()
+    return {(folder, "") for folder, _ in walk.opened()} if _FROM_A_FILE.search(text) else walk.opened()
 
 
 class _TooMuchError(Exception):
     """A command that names more paths than anybody would wait for."""
-
-
-def _may_name(command: str, cwd: str, names: Collection[str]) -> bool:
-    text = folded(f"{cwd}\n{command}")
-    return any(name in text for name in names) or any(sign in command for sign in "*?[{$")
 
 
 class _Walk:
@@ -234,71 +244,69 @@ class _Walk:
     part `read` it. What it only listed or set (`listed`) counts when another
     part takes a name from a variable, and what it left in a file or gave to
     the programs after it (`left`) when one of those runs. `values` are all
-that the command gives each of its variables."""
+    that the command gives each of its variables."""
 
-    def __init__(self, names: Collection[str], cwd: str, may_stand_elsewhere: bool = False):
-        self.names, self.may_stand_elsewhere = names, may_stand_elsewhere
-        self.folders = [cwd or LIVE]
+    def __init__(self, names: Collection[str], cwd: str):
+        self.names, self.folders = names, [cwd or LIVE]
         self.read, self.listed, self.left = set[Named](), set[Named](), set[Named]()
-        self.values: dict[str, list[str]] = {}
-        self.takes = self.runs = False
+        self.values = {name: list(values) for name, values in _KNOWN.items()}
+        self.may_stand_elsewhere = self.in_powershell = self.runs = False
         self.steps = 0
 
     def opened(self) -> set[Named]:
-        return self.read | (self.listed if self.takes else set()) | (self.left if self.runs else set())
+        return (self.read | (self.listed if _TAKEN in self.read else set()) | (self.left if self.runs else set())) - {_TAKEN}
 
     def run(self, pipelines: list[Pipeline]) -> None:
         nested = {id(inner) for pipeline in pipelines for part in pipeline.commands for inner in part.inner}
-        for pipeline in pipelines:
-            if id(pipeline) in nested:
-                continue
-            piped = set[Named]()
-            for at, part in enumerate(pipeline.commands):
+        piped = list[str]()
+        for pipeline in (one for one in pipelines if id(one) not in nested):
+            for part in pipeline.commands:
                 before = list(self.folders)
                 self.run(part.inner)
-                self.folders = before
-                piped |= self._part(part, piped if at else None)
+                self.folders = list(dict.fromkeys((*before, *self.folders))) if self.in_powershell else before
+                self._part(part, piped)
+                piped += part.words
+            if pipeline.commands[-1].words:
+                piped = []
 
-    def _part(self, part: Command, piped: set[Named] | None) -> set[Named]:
-        """What the part hands on through the pipe; `piped` is what the parts
-        before it did, None for the first."""
-        self._set_in(part.words)
+    def _part(self, part: Command, piped: list[str]) -> None:
+        """`piped` are the words of the parts that feed this one."""
+        self.set_in(part.words)
         words = [way for at, word in enumerate(part.words) if at not in part.written for way in self._filled(word)]
+        if {"find", "fd"} & set(words):
+            words = [piece for word in words if word != "{}" for piece in dict.fromkeys((word, *word.split("*"))) if piece]
         self.read |= self.named(way for at in part.written for way in self._filled(part.words[at]))
         begins = next((word for word in words if word not in commands._SHELL_WORDS and not _SETS.fullmatch(word)), "")
         program = commands._from_program(words)
-        name = re.split(r"[\\/]", program[0] if program else begins)[-1].removesuffix(".exe")
+        name = _SLASH.split(program[0] if program else begins)[-1].removesuffix(".exe")
         only_lists = name in _LISTS and not _RUNS_ANOTHER & set(program) or name == "git" and _GIT_LISTS & set(shellfiles._operands(program[1:], shellfiles._GIT)[0][:1])
+        listed = set[Named]()
         if name in _MOVES:
             self._move(words[words.index(begins) + 1:])
         elif name in ("done", "fi", "esac", "}"):
             self.read |= self.named(words[words.index(begins) + 1:])
-        elif name in ("source", "."):
-            self.unknown(words, part.texts, piped)
-        elif not program or only_lists:
-            found = self.named(words, as_text=True)
-            self.listed |= found
-            if part.written or name == "export":
-                self.left |= found
-            return found
-        elif name in _READERS:
-            return self._reader(name, program[1:], part, piped is not None)
+        elif name in ("source", ".") or program and not only_lists and name not in _READERS:
+            self.unknown(words, part.texts, is_fed=bool(piped))
+        elif program and not only_lists:
+            listed = self._reader(name, program[1:], words, piped) | self.named(part.texts, as_text=True)
         else:
-            self.unknown(words, part.texts, piped)
-        return set()
+            listed = self.named([*words, *([_HERE] if only_lists else [])], as_text=True)
+        self.listed |= listed
+        if part.written or name == "export":
+            self.left |= listed
 
-    def _set_in(self, words: list[str]) -> None:
+    def set_in(self, words: list[str]) -> None:
         """Takes up the variables that a part of the command sets."""
         for at, word in enumerate(words):
             if one := _SETS.fullmatch(word):
                 values = [way for value in dict.fromkeys((one[3], *one[3].split())) for way in self._filled(value)]
                 self._set(one[1], values, is_more=bool(one[2]))
             elif word in ("for", "select"):
-                self._set("".join(words[at + 1:at + 2]), [way for value in words[at + 3:] for way in self._filled(value)] or [_UNKNOWN])
+                self._set("".join(words[at + 1:at + 2]), [way for value in words[at + 3:] for way in self._filled(value)] or [LIVE])
                 return
             elif word in ("read", "mapfile", "readarray"):
                 for name in words[at + 1:]:
-                    self._set(name, [_UNKNOWN])
+                    self._set(name, [LIVE])
                 return
             elif word not in commands._SHELL_WORDS and word not in ("export", "local", "declare", "typeset", "readonly", "env"):
                 return
@@ -306,10 +314,10 @@ that the command gives each of its variables."""
     def _set(self, name: str, values: list[str], is_more: bool = False) -> None:
         before = self.values.setdefault(name, [])
         if is_more:
-            values = [f"{one}{more}" for one in before or [_UNKNOWN] for more in values]
-        before[:] = dict.fromkeys((*before, *(value if len(value) < _LONG else _UNKNOWN for value in values)))
+            values = [f"{one}{more}" for one in before or [LIVE] for more in values]
+        before[:] = dict.fromkeys((*before, *(value if len(value) < _LONG else LIVE for value in values)))
         if len(before) > _MANY:
-            before[:] = [_UNKNOWN]
+            before[:] = [LIVE]
 
     def _filled(self, word: str) -> list[str]:
         """`word` with what the command itself gave its variables, once for
@@ -321,100 +329,101 @@ that the command gives each of its variables."""
         ways = (dict(zip(names, one, strict=True)) for one in itertools.product(*(self.values[name] for name in names)))
         return [_VARIABLE.sub(lambda one, way=way: way.get(one[1] or one[2], one[0]), word) for way in ways]  # type: ignore[misc]
 
-    def _reader(self, name: str, words: list[str], part: Command, is_fed: bool) -> set[Named]:
+    def _taken(self, words: Iterable[str]) -> set[Named]:
+        return {_TAKEN} if any(LIVE in word for word in (*words, *self.folders)) else set()
+
+    def _reader(self, name: str, words: list[str], whole: list[str], piped: list[str]) -> set[Named]:
+        """What it lists: the names, of those fed to it, that its pattern lets through."""
         program = _READERS[name]
         files, options = shellfiles._operands(words, program)
         pattern = None
         if program.pattern_from is not None and not options & program.pattern_from:
             pattern, files = next(iter(files), None), files[1:]
-        if name in _SEARCHES and not files and (not is_fed or options & {"-r", "-R", "--recursive"}):
+        if name in _SEARCHES and not files and (not piped or options & {"-r", "-R", "--recursive"}):
             files = [_HERE]
-        if all(file == "-" or shellfiles.names_a_file(file) and not _WILD.search(_canonical(file)) for file in files):
-            self.read |= self.named(files)
-            found = self.named(part.texts, as_text=True)
-            if part.written:
-                self.left |= found
-            return found
-        self.read |= self.named(files) | self.named(word for word in words if word != pattern and "/" in word)
-        self.takes = self.takes or any(LIVE in file for file in files)
-        return set()
+        self.read |= self.named(files) | self.named(word for word in whole if word != pattern and _SLASH.search(word)) | self._taken(files)
+        return self._joined(piped, _pieces(pattern)) if piped and pattern and "-v" not in options else set()
 
-    def unknown(self, words: list[str], texts: list[str], piped: set[Named] | None = None) -> None:
+    def unknown(self, words: list[str], texts: list[str], is_fed: bool = False) -> None:
         """A program that may read whatever it is given, and where it stands."""
         found = self.named([*words, _HERE], as_text=True)
         for text in texts:
             found |= self._in_text(text, words)
         if "xargs" in words and any(re.match("-[IJi]|--replace", word) for word in words):
             found = {(folder, "") for folder, _ in found}
-        self.read |= found | (piped or set())
+        self.read |= found | self._taken(words) | ({_TAKEN} if is_fed or any("$" in text for text in texts) else set())
         self.runs = True
-        self.takes = self.takes or any(LIVE in word for word in words) or any("$" in text for text in texts)
+        for text in (*words, *texts) if _SHELLS & set(words) else ():
+            if re.search(r"\s", text):
+                before = list(self.folders)
+                self.run(shellread.read(text.replace(LIVE, "$")) or [])
+                self.folders = before
 
     def _move(self, words: list[str]) -> None:
-        to = next((word for word in words if word == "-" or not word.startswith("-")), _AT_HOME)
+        behind = words[words.index("--") + 1:] if "--" in words else [word for word in words if word == "-" or not word.startswith("-")]
+        to = next(iter(behind), _AT_HOME)
         moved = [LIVE if to == "-" else _whole(to, folder) for folder in self.folders]
         self.folders = list(dict.fromkeys([*moved, *(self.folders if self.may_stand_elsewhere else [])]))
         if len(self.folders) > _MOST_FOLDERS:
             self.folders[_MOST_FOLDERS:] = [LIVE]
 
     def named(self, words: Iterable[str], as_text: bool = False) -> set[Named]:
-        """The folders that `words` name as paths, whole or behind a sign;
-        with `as_text` also those in a word that is a text of its own."""
-        found = set[Named]()
-        for word in words:
-            for piece in dict.fromkeys((word, *_IN_A_WORD.split(word))):
-                if piece and not piece.startswith("-"):
-                    found |= self._from_here(piece)
-                    if piece.startswith("*"):
-                        found |= self._spots(_whole(piece, LIVE))
-            if as_text and re.search(r"[\s'\"`]", word):
-                found |= self._in_text(word, [])
+        """The folders that `words` name as paths, whole, behind a sign or
+        from below each other; with `as_text` also those in a word that is a
+        text of its own."""
+        words = list(words)
+        pieces = dict.fromkeys(piece for word in words for piece in _pieces(word))
+        found = self._joined(pieces, pieces).union(*map(self._from, pieces))
+        for text in words if as_text else ():
+            if re.search(r"[\s'\"`]", text):
+                found |= self._in_text(text, [])
         return found
 
-    def _from_here(self, path: str) -> set[Named]:
-        if not self._may_name(path) and not any(map(self._may_name, self.folders)):
+    def _joined(self, heads: Iterable[str], tails: Iterable[str], folders: Sequence[str] = ()) -> set[Named]:
+        """What `tails` name when a program counts them from one of `heads`,
+        or searches below it."""
+        tails = [re.sub(r"^(?:\*?[\\/])+", "", tail) for tail in tails if any(map(self._is_called, _SLASH.split(_canonical(tail))))]
+        above = [head.rstrip("\\/") for head in heads if not self._is_called(_SLASH.split(head)[-1])] if tails else []
+        return set().union(*(self._from(f"{head}/{_BELOW}/{tail}", folders) for head in above for tail in tails))
+
+    def _from(self, path: str, folders: Sequence[str] = ()) -> set[Named]:
+        """What `path` names from where the shell stands, or from `folders`."""
+        folders = folders or self.folders
+        if not self.may_name(path) and not any(map(self.may_name, folders)):
             return set()
         ways = (path, f"./{path}") if path.startswith((LIVE, "$")) else (path,)
-        return set().union(*(self._spots(_whole(way, folder)) for way in ways for folder in self.folders))
+        return set().union(*(self._spots(_whole(way, folder)) for way in ways for folder in folders))
 
-    def _may_name(self, path: str) -> bool:
-        return _WILD.search(path) is not None or any(sign in path for sign in "$[{") or any(name in folded(path) for name in self.names)
+    def may_name(self, text: str) -> bool:
+        return _WILD.search(text) is not None or any(sign in text for sign in "$[{") or any(name in folded(text) for name in self.names)
 
     def _in_text(self, text: str, words: list[str]) -> set[Named]:
-        """The folders that a script or any other text names: as a path from
+        """The folders that a script or any other text names: as a path, from
         anywhere on, or in pieces that a program joins, `words` among them."""
-        found = set[Named]()
-        text = _IN_A_JOIN.sub(lambda one: _NEXT_IN_A_JOIN.sub("/", one.group()), _JOINED.sub("/", text))
+        said = [piece for word in words for piece in _pieces(word)]
+        if said:
+            self._set("argv", said)
+        text = _paths_joined(text)
         self._set_in_text(text)
         quoted = list(dict.fromkeys(next(filter(None, one)) for one in _QUOTED.findall(text) if any(one)))
+        found = set[Named]()
         for piece in dict.fromkeys(way for one in dict.fromkeys((*quoted, *_GAPS.split(text))) for way in self._filled(one)):
-            if self._may_name(piece):
-                found |= self._from_here(piece) | {spot for spot in self._spots(_whole(piece, LIVE)) if spot[0].count("/") > 1}
-        tails = [piece for piece in quoted if self._is_called(re.split(r"[\\/]", piece.lstrip("\\/"))[0])]
-        if not tails:
-            return found
-        given = (*(piece for word in words for piece in (word, *_IN_A_WORD.split(word))), *itertools.chain.from_iterable(self.values.values()))
-        heads = [piece for piece in dict.fromkeys((*quoted, *given)) if re.search(r"\w", _canonical(piece)) and not self._is_called(re.split(r"[\\/]", piece)[-1])]
-        for head, tail in itertools.product(heads, tails):
-            between = ("/", "/*/") if re.split(r"[\\/]", head.rstrip("\\/"))[-1] == "projects" else ("/",)
-            for path in (f"{head}{way}{tail}" for way in between):
-                found |= self._from_here(path) | self._spots(_whole(path, LIVE))
+            if self.may_name(piece):
+                found |= self._from(piece) | {spot for spot in self._spots(_whole(piece.lstrip("\\/"), LIVE)) if spot[0].count("/") > 1}
+        heads = [piece for piece in (*quoted, *said, *itertools.chain.from_iterable(self.values.values())) if re.search(r"\w", _canonical(piece))]
+        found |= self._joined(dict.fromkeys(heads), [piece for piece in quoted if self._is_called(_SLASH.split(piece.lstrip("\\/"))[0])], (*self.folders, LIVE))
+        for command in (way for one in quoted if " " in one for way in self._filled(one)):
+            pieces = command.split()
+            found |= self._joined([piece for piece in pieces if re.search(r"[\\/]\w", piece)], pieces)
         return found
 
     def _set_in_text(self, text: str) -> None:
-        """Takes up the variables that a script sets, each to one string, or
-        to one behind another variable or behind what nobody can tell."""
-        for name in _EACH_IN_TEXT.findall(text):
-            self._set(name, [_UNKNOWN])
+        """Takes up the variables that a script sets."""
+        for name, given in _EACH_IN_TEXT.findall(text):
+            self._set(name, [f"{way}/{_BELOW}" for way in self._filled(_said(given.strip()))])
         for one in filter(None, map(_SETS_IN_TEXT.fullmatch, re.split(r"[;\n]", text))):
             name, more, value = one.groups()
-            starts, said = [""], value
-            if string := _ONE_STRING.fullmatch(value):
-                said = string["text"]
-                if string["sign"]:
-                    starts = [f"{start}{string['sign'].strip('+')}" for start in self.values.get(string["before"], [_UNKNOWN])]
-            is_told = string or re.match(rf"[/~${_AT_HOME}{LIVE}]\S*$", value)
-            self._set(name, [f"{start}{way}" for start in starts for way in self._filled(said)] if is_told else [_UNKNOWN], is_more=bool(more))
+            self._set(name, self._filled(value if re.match(rf"[/~${_AT_HOME}{LIVE}]\S*$", value) else _said(value)), is_more=bool(more))
 
     def _is_called(self, step: str) -> bool:
         return re.search(r"\w", step) is not None and self._is_named(step)
@@ -434,9 +443,44 @@ that the command gives each of its variables."""
             deeper = list(itertools.dropwhile(lambda one: one in (LIVE, _BELOW), steps[at + 1:-1]))
             last = "".join(steps[at + 1:][-1:])
             if not deeper and not (_WILD.search(last) and _NO_MEMORY.search(last)):
-                is_spelled = not _WILD.search(last) and shellfiles.names_a_file(last)
+                is_spelled = not _WILD.search(last) and "~" not in last and shellfiles.names_a_file(last)
                 found.add(("/".join(steps[:at + 1]), last if is_spelled else ""))
         return found
+
+
+def _pieces(word: str) -> list[str]:
+    """The word and what stands behind a sign in it, each also without what
+    isn't the path's own, and as the pattern that it can be."""
+    parts = (word, *_IN_A_WORD.split(word))
+    return list(dict.fromkeys(filter(None, (*parts, *(_NOT_ITS_OWN.sub("", part) for part in parts), *(
+        part.replace("\\.", ".").replace(".*", "*") for part in parts if ".*" in part)))))
+
+
+def _said(value: str) -> str:
+    """What an expression of a script gives: a string's text, `{name}` for a
+    variable, or `{}` for what can't be told."""
+    core = _KEEPS_A_PATH.sub("", value).lstrip("(")
+    if string := re.fullmatch(r"""[a-z]{0,2}(['"`])([^'"`]*)\1""", core):
+        return f"{{{string[2]}}}" if re.search(r"\bget(?:env)?\(", value) else string[2]
+    name = _ONE_NAME.fullmatch(core)
+    return _AT_HOME if core == _AT_HOME else f"{{{name[2] or name[1]}}}" if name else "{}"
+
+
+def _paths_joined(text: str) -> str:
+    """`text` with one string for each path that a script joins of several,
+    by a sign or a function."""
+    def join(one: re.Match[str]) -> str:
+        said = [_said(value.strip()) for value in re.split(r",(?![^()]*\))", one[1])]
+        return one[0] if len(said) < 2 else f"'{'/'.join(said)}'" if "{}" not in said else f"{one[0]}, '{'/'.join(said)}'"
+
+    def value(one: re.Match[str]) -> str:
+        if one[1] is None:
+            return one[0]
+        said, quote = _said(one[1]), one[2] or one[3]
+        return f"{f'{one[1]}, ' if said == '{}' else ''}{quote}{said}{quote}"
+
+    text = _IN_A_JOIN.sub(join, _SEARCHED_FOR.sub(r" / \1**\1 / ", text))
+    return _TWO_STRINGS.sub(lambda one: one[2].strip("+"), _JOINED_TO.sub(value, text))
 
 
 def _canonical(path: str) -> str:
@@ -463,7 +507,7 @@ def _whole(path: str, folder: str) -> str:
         if step == "..":
             if steps and LIVE not in steps[-1]:
                 steps.pop()
-        elif step not in ("", "."):
+        elif step not in ("", ".") and not (step == _BELOW and steps == [LIVE]):
             steps.append(step)
     return ("/" if path.startswith("/") else "") + "/".join(steps)
 
@@ -473,45 +517,62 @@ def _matcher(pattern: str) -> re.Pattern[str]:
     """What `pattern` stands for, in a folded name or path."""
     if len(_WILD.findall(pattern)) > 8:
         pattern = re.sub(rf"[^/]*{_WILD.pattern}[^/]*(?:/[^/]*{_WILD.pattern}[^/]*)*", LIVE, pattern)
-    return re.compile("".join({LIVE: ".*", _BELOW: ".*", "*": "[^/]*", "?": "[^/]"}.get(sign) or re.escape(sign) for sign in folded(pattern)), re.DOTALL)
+    stands_for = {LIVE: ".*", _BELOW: ".*", "*": "[^/]*", "?": "[^/]"}
+    return re.compile("".join(stands_for.get(sign) or re.escape(sign) for sign in folded(pattern)).replace("/.*/", "/(?:.*/)?"), re.DOTALL)
 
 
-def _in_powershell(text: str) -> list[Pipeline]:
-    """A PowerShell command as `shellread.read` gives a Bash one, its known
-    commands by the name of the program that does the same."""
-    done, word = [Pipeline()], None
+_PS_PIECE = re.compile(r"""
+      @(?P<q>['"])[ \t]*\n(?P<here>[\s\S]*?)(?:\n[ \t]*(?P=q)@|\Z)
+    | '(?P<single>(?:[^']|'')*)' | (?P<double>"(?:[^"`]|`[\s\S]|"")*")
+    | (?P<sets>(?:\[[\w.]+(?:\[\])?\]\s*)?\$\{?(?P<name>\w+)\}?(?:\.\w+|\[[^\]\n]*\])*\s*(?P<more>\+?)[-*/%?]*=(?!=)\s*)
+    | (?P<skips>(?:`\n|\s)*\+\s*(?=['"$(])|\$\w+\s+in\s|<\#[\s\S]*?\#>|(?<!\S)\#[^\n]*)
+    | (?P<opens>[$@]?\(|@?\{) | (?P<closes>[)}]) | (?P<ends>(?:\|\||&&|\||;|\n(?!\s*\|))\s*) | (?P<calls>&)
+    | (?P<space>(?:`\n|\s)+) | (?P<plain>(?:\$\{\w+\}|[^\s'"|;{}()&`]|`.)+|['"`])""", re.VERBOSE)
+_PS_SCOPE = re.compile(r"(\$\{?)\w+:(?=\w)")
+_PS_ESCAPED = re.compile(r"""`([\s\S])|\"\"""")
+_IN_POWERSHELL = {name: does for does, names in {
+    "cat": "get-content gc type", "ls": "get-childitem gci get-item gi", "cd": "set-location sl chdir push-location", "xargs": "return",
+    "echo": "select-object select sort-object measure-object format-table ft format-list fl foreach-object % where-object ? write-output write-host get-location "
+            "test-path resolve-path rvpa split-path out-null remove-item new-item if elseif else foreach for while do switch try catch finally function param",
+}.items() for name in names.split()}
 
-    def ended() -> None:
-        nonlocal word
-        if word is not None:
-            done[-1].commands[-1].words.append(word)
-        word = None
 
-    for piece in _PS_PIECE.finditer(text):
-        kind, said = piece.lastgroup, piece.group()
-        if kind == "single":
-            word = (word or "") + said[1:-1].replace("''", "'")
-        elif kind in ("double", "plain"):
-            word = (word or "") + (said[1:-1] if kind == "double" else said).replace("$", LIVE)
-        else:
-            ended()
-            if said == "|":
-                done[-1].commands.append(Command())
-            elif kind == "end":
-                done.append(Pipeline())
-    ended()
-    for part in (part for pipeline in done for part in pipeline.commands):
-        if len(part.words) > 1 and part.words[0].startswith(LIVE) and part.words[1] == "=":
-            value = part.words[2:]
-            part.words = value if value and re.fullmatch(r"[A-Za-z]+-[A-Za-z]+", value[0]) else [f"{part.words[0][1:]}={one}" for one in value]
-    for pipeline in done:
-        for at, part in enumerate(one for one in pipeline.commands if one.words):
-            name = _IN_POWERSHELL.get(part.words[0].casefold(), part.words[0])
+def _in_powershell(text: str) -> list[Pipeline] | None:
+    """A PowerShell command as `shellread.read` gives the same one in Bash: a
+    block as a `$(…)`, an expression as an `echo`, and each known command by
+    the name of the program that does what it does."""
+    begins = True
+
+    def _in_quotes(sign: re.Match[str]) -> str:
+        return " " if sign[1] and sign[1] not in '"$`' else f"\\{sign[1] or sign[0][0]}"
+
+    def in_bash(piece: re.Match[str]) -> str:
+        nonlocal begins
+        kind, said, is_first = piece.lastgroup, piece[0], begins
+        is_command = kind == "sets" and piece.string[piece.end():][:1].isalpha()
+        begins = kind in ("opens", "ends") or is_first and kind in ("space", "skips") or is_command
+        if kind == "sets":
+            return "" if is_command else f"{piece['name']}{piece['more']}="
+        if kind in ("here", "single", "double"):
+            text = piece["here"] or (piece["single"] or "").replace("''", "'") if kind != "double" else said[1:-1]
+            in_quotes = kind == "double" or piece["q"] == '"'
+            said = f'"{_PS_ESCAPED.sub(_in_quotes, text)}"' if in_quotes else "'" + text.replace("'", "'\\''") + "'"
+            return f"echo {said}" if is_first else said
+        return {"skips": "", "ends": f"{said.strip() or chr(10)} ", "opens": " $(", "closes": ")", "calls": "source ", "space": " "}.get(kind or "", said.replace("`", ""))
+
+    pipelines = shellread.read(_PS_PIECE.sub(in_bash, _PS_SCOPE.sub(r"\1", text.replace("\r\n", "\n").replace("\\", "/"))))
+    for pipeline in pipelines or []:
+        for at, words in enumerate(part.words for part in pipeline.commands if part.words):
+            if re.match(rf"[{LIVE}{_AT_HOME}\d,-]", words[0]):
+                words.insert(0, "" if [word[:1] for word in words[:2]] == [LIVE, LIVE] else "echo")
+            elif one := _SETS.fullmatch(words[0]):
+                words[1:] = [f"{one[1]}{one[2]}={word}" for word in words[1:]]
+            name = _IN_POWERSHELL.get(words[0].casefold(), words[0])
             # platform: PowerShell's `Get-Content` takes the names of the files to read from the pipe.
-            part.words[0] = "xargs" if at and name == "cat" else name
+            words[0] = "xargs" if at and name == "cat" else name
             if name.casefold() == "join-path":
-                part.words[1:] = ["/".join(word for word in part.words[1:] if not word.startswith("-"))]
-    return done
+                words[1:] = ["/".join(word for word in words[1:] if not word.startswith("-"))]
+    return pipelines
 
 
 def _lies(one: memories.Held, sources: changes.Sources) -> str:

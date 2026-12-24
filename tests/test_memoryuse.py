@@ -448,8 +448,45 @@ FOLDER_READ = {
     'python - <<\'E\'\nfrom pathlib import Path\nfor d in (Path.home() / ".claude/projects").iterdir():\n    print(*(d / "memory").glob("*"))\nE': PROJECTS,
     'python - <<\'E\'\nfrom pathlib import Path\nfor p in Path.home().glob(".claude/projects/*/memory/*.md"): print(p.read_text())\nE': PROJECTS,
     'cat "$SOMEWHERE/memory/"*.md': PROJECTS | VAULTS, "cd $SOMEWHERE && cat memory/*": PROJECTS | VAULTS,
-    "find ~/.claude/projects -path '*/memory/*' | xargs cat": PROJECTS | VAULTS,
+    "find ~/.claude/projects -path '*/memory/*' | xargs cat": PROJECTS,
     "cat <V>/Memory/*.md": VAULTS, "cd <V> && rg words Memory": VAULTS, 'python - <<\'E\'\nimport os\nd = os.path.join("<V>", "Memory")\nE': VAULTS,
+    # The folder above it in a word of its own, whatever a program calls that.
+    "cd <V> && git diff -- Memory/": VAULTS, "cd <V> && git log -p -- Memory": VAULTS, "cd <V> && git show HEAD -- Memory": VAULTS,
+    "git -C <V> diff -- Memory/": VAULTS, "git -C <V> log -p -3 -- Memory": VAULTS, "git -C <V> show HEAD -- Memory": VAULTS, "git -C <V> grep -n words Memory/": VAULTS,
+    "git -C <V> diff HEAD~3 -- 'Memory/*.md'": VAULTS, 'V=<V>; git -C "$V" diff -- Memory': VAULTS, "git --git-dir=<V>/.git --work-tree=<V> diff -- Memory": VAULTS,
+    "git -C ../../my-vault diff -- Memory": VAULTS, 'git -C "$SOMEWHERE" diff -- Memory': PROJECTS | VAULTS, "git -C <V> add Memory && git -C <V> diff --cached -- Memory": VAULTS,
+    "tar czf m.tgz -C <P> memory": GARDENS, "tar -cf - -C<P> memory | gzip > m.tgz": GARDENS, "tar -C <P> -cf - memory | tar xf - -C /tmp": GARDENS,
+    "env -C <P> cat memory/*.md": GARDENS, "env -C <F> cat *.md": GARDENS, "uv run --directory <P> python tool.py memory": GARDENS,
+    "npm --prefix <P> exec prettier memory": GARDENS, "rg --glob 'memory/*.md' words <P>": GARDENS, "bash -c 'git -C <V> diff -- Memory'": VAULTS,
+    "bash -c 'cd <V> && cat Memory/*.md'": VAULTS, 'V=<V>; sh -c "cd $V && cat Memory/*.md"': VAULTS, 'sh -c "cd $SOMEWHERE && cat memory/*.md"': PROJECTS | VAULTS,
+    # `find` and `fd`, that are given the folder's name alone.
+    "find ~/.claude/projects -type d -name memory | while read -r d; do cat \"$d\"/*.md; done": PROJECTS, "for d in $(find <P> -type d -name memory); do cat $d/*.md; done": GARDENS,
+    "find ~/.claude/projects -type d -name memory | xargs -I{} sh -c 'cat {}/*.md'": PROJECTS, "find <P> -type d -name memory | xargs grep -r words": GARDENS,
+    "find ~/.claude/projects -type d -name memory -exec grep -rl words {} +": PROJECTS, "find <V> -maxdepth 1 -name Memory -exec tar czf m.tgz {} +": VAULTS,
+    "fd -t d '^memory$' ~/.claude/projects -x sh -c 'cat {}/*.md'": PROJECTS, "cd ~/.claude/projects && fd -t d memory -x sh -c 'cat {}/*.md'": PROJECTS,
+    "cd ~/.claude/projects && find . -name memory | xargs grep -r words": PROJECTS, "find ~/.claude/projects -regex '.*/memory/.*\\.md' | xargs cat": PROJECTS,
+    "find <V> -path '*/Memory/*' -name '*.md' -exec head -5 {} +": VAULTS, "find ~/.claude -path '*garden*memory*' | xargs cat": PROJECTS,
+    # The names of files, sifted or handed on in another way before one is read.
+    "find ~/.claude/projects -name '*.md' | grep /memory/ | xargs cat": PROJECTS, "for f in $(find <P> -name '*.md' | grep memory); do cat $f; done": GARDENS,
+    "ls -R ~/.claude/projects | awk '/memory/' | while read -r f; do cat \"$f\"; done": PROJECTS, "ls <F> |\n  xargs cat": GARDENS,
+    "for f in <F>/*.md; do echo $f; done | xargs cat": GARDENS, "for f in <F>/*.md; do echo $f; done | while read -r f; do cat $f; done": GARDENS,
+    # Behind `--`, for the names of these folders begin as an option does.
+    "cd ~/.claude/projects && cat -- -code-garden/memory/*.md": GARDENS, "cd ~/.claude/projects && grep -rl words -- -code-garden/memory": GARDENS,
+    "cd ~/.claude/projects && cd -- -code-garden/memory && cat *.md": GARDENS,
+    # A name that the command makes later, takes from a file's path or hands on.
+    "i=1; while [ $i -lt 3 ]; do cat <F>/$i.md; i=$((i+1)); done": GARDENS, 'cd "$(dirname <F>/style.md)" && cat *.md': GARDENS,
+    "f=<F>/style.md; cat ${f%/*}/*.md": GARDENS, 'names=$(ls <F>/*.md); echo "$names" | xargs cat': GARDENS, "echo $(ls <F>/*.md) | xargs cat": GARDENS,
+    "python -c \"from pathlib import Path; [print(p.read_text()) for p in Path('<F>/style.md').parent.glob('*.md')]\"": GARDENS, "cat <F>/STYLE~1.MD": GARDENS,
+    # What a script joins, when what it joins it to can be told and when not.
+    "python - <<'E'\nimport subprocess\nsubprocess.run('git -C <V> diff -- Memory', shell=True)\nE": VAULTS,
+    "python - <<'E'\nimport subprocess\nsubprocess.run(['git', '-C', '<V>', 'diff', '--', 'Memory'])\nE": VAULTS,
+    "python - <<'E'\nfor p in glob.glob(os.environ['HOME'] + '/.claude/projects/-code-garden/memory/*.md'): print(open(p).read())\nE": GARDENS,
+    "python - <<'E'\nroot = os.path.expanduser('~/.claude/projects')\nfor p in os.listdir(root):\n    m = os.path.join(root, p, 'memory')\nE": PROJECTS,
+    "python - <<'E'\nfor p in Path('<P>').expanduser().rglob('memory/*.md'): print(p.read_text())\nE": GARDENS,
+    "python - <<'E'\nfor p in (Path(os.environ['SOMEWHERE']) / 'memory').glob('*.md'): print(p.read_text())\nE": PROJECTS | VAULTS,
+    "python - <<'E'\nroot = find_root('src')\nfor p in (root / 'memory').glob('*.md'): print(p.read_text())\nE": PROJECTS | VAULTS,
+    "python - <<'E'\nfor name in os.listdir(os.path.join(root, 'memory')): print(name)\nE": PROJECTS | VAULTS,
+    "node -e \"fs.readdirSync(process.env.SOMEWHERE + '/memory').forEach(show)\"": PROJECTS | VAULTS,
 }
 FILE_READ = {
     "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
@@ -461,6 +498,9 @@ FILE_READ = {
     "D=<P>; cat $D/memory/style.md": {"style"}, "FILES='<F>/style.md <F>/MEMORY.md'; cat $FILES": {"style"}, "for n in style; do cat <F>/$n.md; done": {"style"},
     "echo more >> <F>/style.md": {"style"}, "cat > <F>/style.md <<'E'\nLong.\nE": {"style"}, "sed -i s/a/b/ <F>/style.md": {"style"},
     "ls <F> && cat <F>/style.md": {"style"}, "cat <F>/style.md; git status": {"style"}, "ls <F>; cat <F>/MEMORY.md; git log -1": set(),
+    "git -C <P> diff memory/style.md": {"style"}, "git -C <P> show HEAD~2 -- memory/style.md": {"style"}, "git -C <P> log -p -3 -- memory/style.md | head": {"style"},
+    "env -C <P> cat memory/style.md": {"style"}, "cd ~/.claude/projects && cat -- -code-garden/memory/style.md": {"style"}, "cd <F> && head -n 20 style.md": {"style"},
+    "bash -c 'cd <P> && cat memory/style.md'": {"style"},
 }
 NOTHING_READ = dict.fromkeys((
     "ls <F>", "ls -la <F>/*.md", "ls <F> | head -20", "ls <F>/*.md | wc -l", "ls <F> | grep style", "ls <F> | sort | tail -3", "ls -la <F>/style.md",
@@ -471,7 +511,23 @@ NOTHING_READ = dict.fromkeys((
     "cat <P>/*/*.jsonl", "cat ~/.claude/projects/**/*.jsonl", "cat <F>/*.txt", 'cat "<F>/$NAME.json"', "cat <F>/*/old.md", "cat <P>/*/subagents/*.md",
     "cat memory/*.md", "cat *.md", "cat src/memory/*.md", "cat garden/memory/*.md", "grep -rn memory src/", "python tool.py --name memory",
     "git commit -m 'Tidy the memory folder'", "pytest tests/test_memory.py -k memory", "python -c \"print('memory')\"",
-    "ls -t <P>/*.jsonl | head -1 | xargs tail -5", "rg words ~/.claude/projects", "rg words <V>", "cd <V> && grep -rn words .", "", "cat", "'"), set[str]())
+    "ls -t <P>/*.jsonl | head -1 | xargs tail -5", "rg words ~/.claude/projects", "rg words <V>", "cd <V> && grep -rn words .", "", "cat", "'",
+    # A folder of that name that is known to lie elsewhere, and the name alone.
+    "cat */memory/*.md", "cat **/memory/*.md", "grep -rn words --include='*.md' */memory", 'docker run -v "$(pwd)/memory":/data img', "docker run --memory 2g img",
+    "git -C ~/other diff -- memory", "git -C <V> diff -- src/memory", "git -C <V> diff", "git -C <V> log -p -- 01-Projects", "git diff $BASE...HEAD -- packages/memory",
+    "cat $REPO/src/memory/store.ts", "npx vitest run $ROOT/packages/memory", "cd $ROOT/packages/memory && npm test", "cat <V>/Home.md memory/notes.md",
+    "cat /sys/fs/cgroup/$SLICE/memory/usage", "curl -s https://example.org/memory/a.md", "kubectl top pod --sort-by=memory", "rg -l memory $REPO",
+    "mkdir -p $TMPDIR/memory && python run.py $TMPDIR/memory", "sed -n '/memory/,/end/p' src/app.py", "awk -v m=\"$MEM\" '/memory/ {print $2/m}' stats.txt",
+    "psql $DB -c 'select * from memory'", "gh pr create --title 'Memory tidying' --body 'It reads the memory folder'", "git commit -m 'Read <F>/*.md first'",
+    "gh pr create --body \"$(cat <<'E'\n- reads the memory/ folder\n- `memory/*.md`\nE\n)\"", "echo 'see <F>/*.md' >> notes.md", "cat >> notes.md <<'E'\nThey lie in <F>/*.md.\nE",
+    "python - <<'E'\nd = pathlib.Path(tempfile.mkdtemp())\n(d / 'memory').mkdir()\nE", "python - <<'E'\np = Path('src') / 'memory' / 'cache.py'\nprint(p.read_text())\nE",
+    "python - <<'E'\nprint(os.path.join('src', 'memory'), open('src/memory/cache.py').read())\nE",
+    "cat {docs,notes}/memory/*.md", "git ls-files | grep memory | xargs cat", "ps aux | grep memory | xargs kill",
+    "find ~/.claude/projects -name '*.md' | grep -v memory | xargs cat", "ls <F> |\n  head", "ls <F>\ncat notes.md",
+    # Lists alone, by any program.
+    "dir <F>", "find ~/.claude/projects -type d -name memory", "find ~/.claude/projects -name memory -type d | wc -l", "git -C <V> status --short Memory",
+    "find ~/.claude/projects -name '*.md' | grep memory | wc -l",
+    "ls $(dirname <F>/style.md)", 'names=$(ls <F>); echo "$names"', "git -C <V> add Memory && git -C <V> commit -m x"), set[str]())
 
 
 @pytest.fixture
@@ -534,16 +590,45 @@ def test_what_a_search_opened(many, tidying):
     assert opened_by(many, tidying, code, "Glob", {"pattern": f"{place}/*.md"}) == set()
 
 
+IN_POWERSHELL = {
+    "Get-Content <F>/*.md": GARDENS, "Get-ChildItem <F> | Get-Content": GARDENS, "$m = '<F>'; Get-ChildItem $m | % { Get-Content $_ }": GARDENS,
+    'Get-Content "$env:USERPROFILE/.claude/projects/-code-garden/memory/*.md"': GARDENS, "gc $HOME/.claude/projects/-code-garden/memory/*": GARDENS,
+    "Get-Content ~/.claude/projects/-code-garden/memory/*.md": GARDENS, "Select-String -Path <F>/*.md -Pattern words": GARDENS,
+    "cd <F>; gc *.md": GARDENS, "Get-Content <F>/style.md": {"style"}, "Get-Content <F>/style.md | Select-Object -First 3": {"style"},
+    "$d = '<P>'; gc $d/memory/*.md": GARDENS, "Get-Content (Join-Path <P> 'memory' '*.md')": GARDENS, "gc (Join-Path -Path <P> -ChildPath memory/style.md)": {"style"},
+    "foreach ($f in Get-ChildItem <F>) { gc $f }": GARDENS, "git -C <V> diff -- Memory": VAULTS, 'bash -c "cat <F>/*.md"': GARDENS,
+    # A folder in a variable of any scope.
+    r"gc $env:CLAUDE_CONFIG_DIR\projects\-code-garden\memory\*.md": GARDENS, r'gc "$env:NOTES\Memory\*.md"': PROJECTS | VAULTS,
+    r"gc ${env:CLAUDE_CONFIG_DIR}\projects\-code-garden\memory\*.md": GARDENS, r"$script:X = '<P>'; gc $script:X\memory\*.md": GARDENS,
+    # What stands in parentheses.
+    "gc (gci <F>)": GARDENS, "(gci <F>).FullName | gc": GARDENS, "gc @(gci <F>)": GARDENS, "gc (gci <F>).FullName": GARDENS, "sls words (gci <F> -Recurse)": GARDENS,
+    "Select-String -Pattern words -Path (gci <F> -Filter *.md)": GARDENS, "(gci <F>) | % { gc $_ }": GARDENS, r'gci <P>/.. | % { gc "$($_.FullName)\memory\*.md" }': PROJECTS | VAULTS,
+    r'Write-Host "$(gc <F>\style.md)"': {"style"}, "foreach ($line in gc <F>/style.md) { $line }": {"style"}, "(gi <F>/style.md).OpenText().ReadToEnd()": {"style"},
+    r"[IO.File]::ReadAllText('<F>\style.md')": {"style"}, "[IO.Directory]::GetFiles('<F>') | % { [IO.File]::ReadAllText($_) }": GARDENS, "if (Test-Path <F>) { gc <F>/*.md }": GARDENS,
+    # A command behind `=`, by any name.
+    "$t = gc <F>/*.md": GARDENS, "$t=gc <F>/style.md": {"style"}, "$t = type <F>/*.md; $t": GARDENS, "$x = gci <F>; gc $x.FullName": GARDENS, "$x = gci <F>; $x | gc": GARDENS,
+    "$t += cat <F>/*.md": GARDENS, "[string]$t = gc <F>/*.md": GARDENS, "$o.Text = gc <F>/*.md": GARDENS, "$t = git -C <V> diff -- Memory": VAULTS,
+    # A command on more than one line.
+    "gci <F> |\n  gc": GARDENS, "gci <F>\n  | gc": GARDENS, "gci <F> `\n  | gc": GARDENS, "gc `\r\n  <F>/*.md": GARDENS,
+    # Joined strings.
+    r"gc ($HOME + '\.claude\projects\-code-garden\memory\*.md')": GARDENS, r"$d = $HOME + '\.claude\projects\-code-garden\memory'; gc $d\*.md": GARDENS,
+    r"gc ('{0}\.claude\projects\-code-garden\memory\*.md' -f $HOME)": GARDENS, r"$d = '{0}\.claude\projects\-code-garden\memory' -f $HOME; gc $d\*.md": GARDENS,
+    r"$d = [Environment]::GetFolderPath('UserProfile') + '\.claude\projects\-code-garden\memory'; gc $d\*.md": GARDENS,
+    r"gc ([IO.Path]::Combine($HOME, '.claude\projects\-code-garden\memory\*.md'))": GARDENS,
+    # Its folder, from a file's; a block that moves; a text for another program.
+    "cd (Split-Path <F>/style.md); gc *.md": GARDENS, "if ($x) { cd <F> }\ngc *.md": GARDENS, "@'\nprint(open('<F>/style.md').read())\n'@ | python -": {"style"},
+    # A list alone, by any name and handed to anything that only shows it.
+    "$n = (gci <F>).Count; echo $n": set(), "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(),
+    "Get-ChildItem <F>; Get-Content <F>/MEMORY.md": set(), "Get-Item <F>/style.md": set(), "Resolve-Path <F>": set(), "gci <F> | % { $_.Name }": set(),
+    "gci <F> | ? { $_.Length -gt 100 }": set(), "gci <F> | ? { $_.Length -gt 100 } | gc": GARDENS, "gci <F> | Where-Object Name -like 's*' | Select-Object -First 3 | gc": GARDENS,
+    "foreach ($f in gci <F>) { $f.Name }": set(), 'gci <F> | % { "$($_.Name): $($_.Length)" }': set(), "$d = '<F>'; gci $d": set(), "if (Test-Path <F>) { gci <F> }": set(),
+    "(gci <F>).Count": set(), "gci <F> 2>$null; gc README.md 2>$null": set(), "Write-Host '<F>/*.md'": set(), "# gc <F>/*.md\ngci src": set(), r"gc $env:TEMP\memory\*.md": set(),
+    r"gc src\memory\*.cs": set(), "git commit -m 'Tidy the memory folder'": set(),
+}
+
+
 def test_what_a_powershell_command_opened(many, tidying):
-    assert told_wrongly(many, tidying, many / "code/Garden", {
-        "Get-Content <F>/*.md": GARDENS, "Get-ChildItem <F> | Get-Content": GARDENS, "$m = '<F>'; Get-ChildItem $m | % { Get-Content $_ }": GARDENS,
-        'Get-Content "$env:USERPROFILE/.claude/projects/-code-garden/memory/*.md"': GARDENS, "gc $HOME/.claude/projects/-code-garden/memory/*": GARDENS,
-        "Get-Content ~/.claude/projects/-code-garden/memory/*.md": GARDENS, "Select-String -Path <F>/*.md -Pattern words": GARDENS,
-        "cd <F>; gc *.md": GARDENS, "Get-Content <F>/style.md": {"style"}, "Get-Content <F>/style.md | Select-Object -First 3": {"style"},
-        "$d = '<P>'; gc $d/memory/*.md": GARDENS, "Get-Content (Join-Path <P> 'memory' '*.md')": GARDENS, "gc (Join-Path -Path <P> -ChildPath memory/style.md)": {"style"},
-        "foreach ($f in Get-ChildItem <F>) { gc $f }": GARDENS, "$n = (gci <F>).Count; echo $n": set(),
-        "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(), "Get-ChildItem <F>; Get-Content <F>/MEMORY.md": set(),
-    }, "PowerShell") == {}
+    assert told_wrongly(many, tidying, many / "code/Garden", IN_POWERSHELL, "PowerShell") == {}
 
 
 @pytest.mark.parametrize("tool, command", [
@@ -570,6 +655,7 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
     would take too long to tell which."""
     place, wild, code = folder(many).as_posix(), "$A*" * 400, many / "code"
     script = "\n".join(f'line{n} = "words {n}" + memory[{n}] / "{WORDS[n % len(WORDS)]}"' for n in range(2000))
+    joins = "\n".join(f"p{n} = os.path.join(root{n}, 'a{n}', 'memory')" for n in range(800))
     limit = 5 * a_pass()
     for command, opened in {
         f"cat {place}/{wild}": GARDENS, f"cat {wild}/memory/{wild}": PROJECTS | VAULTS, "(" * 5000 + place: GARDENS,
@@ -577,10 +663,13 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         f"A=x; {'A=$A$A; ' * 60} cat {place}/$A": GARDENS, f"A=xx; {'A+=$A; ' * 60} cat {place}/$A": GARDENS,
         f"{'A=x; B=y; ' * 900} cat {place}/$A$B.md": set[str](),
         f"a || b; {'cd x*; ' * 50} python -c '{' '.join(f'memory/{n}' for n in range(1500))}'": PROJECTS | VAULTS,
+        f"python - <<'E'\n{joins}\nd = root / 'memory'.parent\nE": PROJECTS | VAULTS, f"$x = {'(' * 200}gci {place}{')' * 200}": set[str](),
+        f"$x = {'(' * 200}gc (gci {place}){')' * 200}": GARDENS, "@'\n" * 5000 + place: set[str](), f"gc `\n{' +' * 9000} {place}": GARDENS,
     }.items():
-        ran = sessions.Ran("Bash", {"command": command}, str(code))
+        tool = "PowerShell" if command.startswith(("$x", "@", "gc")) else "Bash"
+        ran = sessions.Ran(tool, {"command": command}, str(code))
         assert seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"})) < limit, command[:80]
-        assert opened_by(many, tidying, code, "Bash", {"command": command}) == opened, command[:80]
+        assert opened_by(many, tidying, code, tool, {"command": command}) == opened, command[:80]
 
 
 def test_a_project_memory_is_opened_in_its_own_folder_alone(world, tidying):
