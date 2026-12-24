@@ -234,6 +234,9 @@ def test_one_that_only_lists_runs(judged, command):
     "find ~/.. | grep -e -c | xargs cat", "find ~/.. | grep -- -c | xargs cat", "find ~/.. | grep -A5 ui | xargs cat", "find ~/.. | head -n -0 | xargs cat",
     # The `c` is what the letter before it takes: a pattern, a file of patterns, a number, what to print or how to read.
     "find ~/.. | grep -ec | xargs cat", "find ~/.. | grep -Eec | xargs cat", "find ~/.. | grep -vfc | xargs cat", "find ~/.. | grep -mc ui | xargs cat",
+    # Claude Code's own `grep` can be ugrep, which has more of them; `-r` and `-R` search a folder.
+    "find ~/.. | grep -gc ui | xargs cat", "find ~/.. | grep -tc ui | xargs cat", "find ~/.. | grep -Mc ui | xargs cat", "find ~/.. | grep -Oc ui | xargs cat",
+    "find ~/.. | grep -Egc ui | xargs cat", "find ~/.. | grep -rc ui | xargs cat", "find ~/.. | grep -ERcl ui | xargs cat",
     "find ~/.. | rg -rc ui | xargs cat", "find ~/.. | rg -irc ui | xargs cat", "find ~/.. | rg -Ec ui | xargs cat", "find ~/.. | rg -tc ui | xargs cat",
     "(find ~/.. -name ui.json; ) | xargs cat", "(find ~/.. -name ui.json\n) | xargs cat", "((find ~/.. -name ui.json); echo x) | sort | xargs cat",
     "{ if true; then find ~/.. -name ui.json; fi; } | xargs cat", "while find ~/.. -name ui.json; do sleep 1; done | xargs cat",
