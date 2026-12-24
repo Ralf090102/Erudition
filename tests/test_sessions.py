@@ -11,6 +11,7 @@ import base64
 import datetime as dt
 import itertools
 import json
+import operator
 import os
 import subprocess
 import sys
@@ -1428,8 +1429,10 @@ print(time.process_time() - begun)
 def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once(tmp_path, record_property):
     """Against plain parsing of the same lines, since seconds are the
     machine's: the same code took from 0.7 to 3.2 on CI's. There the read
-    took from 2.0 to 3.6 times as long (28 runs, 2026-12-23). A hook reads in
-    a process of its own, so the first read of a new one has a limit too."""
+    took from 2.0 to 3.6 times as long (28 runs, 2026-12-23). Each read is
+    held against the parsing right before it: a runner can be twice as slow
+    a second later. A hook reads in a process of its own, so the first read of
+    a new one has a limit too."""
     path = tmp_path / f"{SESSION}.jsonl"
     big_transcript(path, 50_000_000)
 
@@ -1452,7 +1455,7 @@ def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_a
     record = reader.read()
     assert len(record.steps) > 7_000 and record == CLAUDE.open(path).read()
     alone = subprocess.run([sys.executable, "-c", FIRST_READ, str(path)], capture_output=True, text=True, timeout=120, check=True)
-    cold, times, again = float(alone.stdout) / min(parsed), min(first) / min(parsed), min(second) / min(first)
+    cold, times, again = float(alone.stdout) / min(parsed), min(map(operator.truediv, first, parsed)), min(second) / min(first)
     record_property("read over json", round(times, 2))
     assert (cold < 10, times < 5, again < 1 / 40) == (True, True, True), (parsed, first, second, alone.stdout)
 

@@ -124,7 +124,9 @@ def test_a_thread_that_only_writes_on_is_left_to_the_round(vault, listened, writ
 
 def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(vault, listened):  # noqa: F811
     """Its word can lag behind the transcript. One that never agrees is left
-    to the round after three tries, until the transcript shows something else."""
+    to the round after three tries, until the transcript shows something else.
+    The tries are 0.3 s apart by the server's clock; when each is heard here
+    differs by a step of Windows' clock and more."""
     page = listened()
     append(vault, "thread-garden", ASKED)
     until = time.monotonic() + 2
@@ -132,7 +134,7 @@ def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(v
         page.tags("home")
         time.sleep(0.02)
     asked = page.asked_about()
-    assert len(asked) == 3 and min(later - earlier for earlier, later in zip(asked, asked[1:], strict=False)) >= 0.3
+    assert len(asked) == 3 and min(later - earlier for earlier, later in zip(asked, asked[1:], strict=False)) >= 0.2
     append(vault, "thread-garden", ANSWERED, spoken("Done.", "end_turn"))
     page.says("completed")
     assert page.shown() == "idle" and len(page.asked_about()) == 4
