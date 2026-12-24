@@ -172,6 +172,15 @@ def test_the_hits_are_of_what_is_gained(world):
     assert access_plan.plan_grant(world.vault, "acme", "shared/garden", ["log"]).hits.lines == []
 
 
+def test_a_file_under_two_entries_of_its_zone_is_named_once(world):
+    world.write("Shared/Alpha/Sub/mail.md", "someone@example.com\n")
+    world.write("Shared/Alpha/Sub/pic.png", "\0")
+    world.swap('notes = ["Shared/Alpha"]', 'notes = ["Shared/Alpha", "Shared/Alpha/Sub"]')
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    assert plan.hits.hits == ["Shared/Alpha/Sub/mail.md:1: email: someone@example.com"]
+    assert plan.hits.unread == ["Shared/Alpha/Sub/pic.png: not scanned: not text"]
+
+
 def test_a_note_counts_whatever_the_case_of_its_ending(world):
     """`list_notes` names it on Windows, and `search_notes` quotes it."""
     world.write("Shared/Alpha/UP.MD", "x\n")

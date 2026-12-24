@@ -24,10 +24,13 @@ Approve, grant and revoke become a plan that is shown and an apply that does exa
    - `folder_zone` and `deny_rules`: a repo that no zone claims counts as personal;
    - those two only when the missing part may name a repo: a broken note interface changes no rule while the manifest maps no repo;
    - `review.policy`: review is required of a non-personal account; the personal account is judged by the zones and the notes that can be found.
-   A missing manifest counts as one that can't be read once another account is approved.
+   A missing or empty manifest counts as one that can't be read once another account is approved. Who holds the approved table hands it on: the lock's file, read again, may be gone in the same checkout.
+   A `projects_root` that can't be asked about isn't taken for a missing one either: the rules stay and the account is named, on Python 3.14 too, where `is_dir` says no.
+   A file that stayed held for the whole wait isn't waited for again right after: a command of twelve pushes took the guard a minute, the time a hook has.
 10. (Added 2026-12-24.) The content scan and `access.personal_notes` go through no link and no junction below the folder they start in. A folder among the personal notes that can't be listed or entered is named "not scanned", as those of the zone are, on every Python.
 11. (Added 2026-12-24.) `apply` refuses a plan that says it leaves the manifest alone when its text isn't the manifest's.
 12. (Added 2026-12-24.) Files a kill left empty: `.erudition/.gitignore` counts as missing. An empty lock file older than 2 s counts as abandoned on Windows only, when nobody has it open and it is still empty after that. Elsewhere an open file can be deleted, so a writer that is merely stopped could lose its lock: there it waits for the 30 s as before. Its text is worked out before it is created, which leaves two system calls in a row.
+13. (Added 2026-12-24, from the third review.) After an approval a CLAUDE.md counts as up to date only when it equals its render: what `bootstrap` answers for "nothing to do" and for "the lock can't be read" is the same. Anything else is a line of `failed`, unless the account's rules named its config folder already. The CLAUDE.md files follow the table that is approved by then; when the lock can't be read, that is the line. The content scan reads a file under two entries of its zone once.
 
 ## Non-goals
 

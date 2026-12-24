@@ -443,10 +443,10 @@ def _every_note(vault: Path) -> list[str]:
 
 
 def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
-    """Every file at or under `entries` whose link-resolved path is still
-    under the same entry: a link out of the zone is left behind."""
+    """Every file at or under `entries`, once each, whose link-resolved path is
+    still under the same entry: a link out of the zone is left behind."""
     root = vault.resolve()
-    found: list[Path] = []
+    found: dict[Path, None] = {}
     for entry in entries:
         path = vault / entry
         below = (folder / name for folder, _, names in access.walk(path) for name in names if not name.startswith(".git"))
@@ -456,8 +456,8 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
             except (OSError, ValueError):
                 continue
             if path_under(real, entry):
-                found.append(candidate)
-    return found
+                found[candidate] = None
+    return list(found)
 
 
 def _phone(match: str) -> bool:

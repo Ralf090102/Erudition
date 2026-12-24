@@ -492,6 +492,36 @@ def test_a_lock_written_while_it_is_looked_at_is_kept(tmp_path, monkeypatch):
     assert path.read_bytes() == b"123 there"
 
 
+def test_a_lock_made_anew_while_it_is_looked_at_is_kept(tmp_path, monkeypatch):
+    """The old one was let go of between the two looks, and the next holder
+    has written nothing yet: empty as well, and another file."""
+    path, newer = tmp_path / "log.lock", tmp_path / "newer"
+    path.write_bytes(b"")
+    newer.write_bytes(b"")
+    _aged(path, 5)
+    theirs = newer.stat().st_ino
+    _on_windows(monkeypatch)
+    monkeypatch.setattr(os, "rename", lambda _source, _target: os.replace(newer, path))
+    logline._take_over(path)
+    assert path.stat().st_ino == theirs
+
+
+def test_a_lock_that_cant_be_told_from_the_next_one_is_kept(tmp_path, monkeypatch):
+    """Some network drives give no file number."""
+    path, look = tmp_path / "log.lock", Path.stat
+    path.write_bytes(b"")
+    _aged(path, 5)
+    _on_windows(monkeypatch)
+
+    def without_number(self, **kwargs):
+        found = look(self, **kwargs)
+        return os.stat_result((found.st_mode, 0, *found[2:10]))
+
+    monkeypatch.setattr(Path, "stat", without_number)
+    logline._take_over(path)
+    assert os.path.exists(path)
+
+
 def test_the_name_in_a_lock_is_known_before_the_lock_is_there(tmp_path, monkeypatch):
     """Asking the system for it can take two seconds."""
     path, there = tmp_path / "log.lock", []
