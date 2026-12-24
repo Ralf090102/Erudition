@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -194,6 +195,64 @@ def test_a_rule_in_the_spelling_of_an_older_release_is_replaced(world, monkeypat
     assert {(change.rule, change.added) for change in _refresh(world)} == {
         *((rule, False) for rule in plain), *((rule, True) for rule in _rules(repo))}
     assert set(_rules(repo)) <= set(_deny(world)) and not set(plain) & set(_deny(world))
+
+
+def _saved_meanwhile(world, monkeypatch, texts: list[str]) -> None:
+    """Another program saves the settings, one of `texts` each time that
+    something of ours is on its way to the disk."""
+    flushed = os.fsync
+
+    def saving(file) -> None:
+        flushed(file)
+        if texts:
+            world.settings.write_text(texts.pop(0), encoding="utf-8")
+
+    monkeypatch.setattr(dailynote.os, "fsync", saving)
+
+
+def _themed(world, theme: str) -> str:
+    return json.dumps({**json.loads(world.settings.read_text(encoding="utf-8")), "theme": theme})
+
+
+@pytest.mark.parametrize("times", [1, 4, 10])
+def test_what_another_program_saved_since_the_settings_were_read_is_kept(world, monkeypatch, times):
+    _refresh(world)
+    repo = clone(world.code, "New", None)
+    _saved_meanwhile(world, monkeypatch, [_themed(world, f"dark {n}") for n in range(times)])
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
+    assert json.loads(world.settings.read_text(encoding="utf-8"))["theme"] == f"dark {times - 1}"
+    assert set(_rules(repo)) <= set(_deny(world)) and _refresh(world) == []
+    shutil.rmtree(repo)
+    assert [(change.rule, change.added) for change in _refresh(world)] == [(rule, False) for rule in _rules(repo)]
+
+
+def test_a_rule_that_another_programs_older_copy_brings_back_stays_erudition_s(world, monkeypatch):
+    """Only some of those that are missing, so it isn't this run's own write."""
+    old = clone(world.code, "Old", None)
+    _refresh(world)
+    older = world.settings.read_text(encoding="utf-8")
+    world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
+    new = clone(world.code, "New", None)
+    _saved_meanwhile(world, monkeypatch, [older])
+    assert [change.rule for change in _refresh(world)] == _rules(new)
+    for repo in (old, new):
+        shutil.rmtree(repo)
+    assert {(change.rule, change.added) for change in _refresh(world)} == {(rule, False) for rule in _rules(old) + _rules(new)}
+
+
+def test_settings_that_are_saved_again_and_again_are_left_as_they_are_and_named(world, monkeypatch, capsys):
+    _refresh(world)
+    repo = clone(world.code, "New", None)
+    with monkeypatch.context() as busy:
+        _saved_meanwhile(world, busy, [_themed(world, f"dark {n}") for n in range(100)])
+        capsys.readouterr()
+        assert _refresh(world) == []
+        assert capsys.readouterr().err == (
+            f"erudition: deny rules for tundra not updated: {world.settings} was changed by another program meanwhile\n")
+        assert "theme" in json.loads(world.settings.read_text(encoding="utf-8")) and not set(_rules(repo)) & set(_deny(world))
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
+    shutil.rmtree(repo)
+    assert [change.rule for change in _refresh(world)] == _rules(repo)
 
 
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):

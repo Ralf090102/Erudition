@@ -81,7 +81,11 @@ def read(target: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
 
 
-def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None) -> None:
+class Overtaken(OSError):
+    """Another program changed the file since it was read; it is as that left it."""
+
+
+def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None, was: bytes | None = None) -> None:
     """Replace `target` (a file in `vault`) with `text` in one rename.
     `newline` is passed to open(): "" or "\\n" writes `text` as it is, None
     translates `\\n` to the platform's line ending (what Path.write_text does).
@@ -93,12 +97,14 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
     note on another volume than `.erudition/` (behind a junction or mount)
     gets its temp file beside it, since a rename can't cross volumes.
     """
-    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode())
+    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode(), was)
 
 
-def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
+def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None = None) -> None:
     """`write_atomic` for bytes; `target` may lie outside the vault. A file
-    that is replaced keeps its mode."""
+    that is replaced keeps its mode. With `was`, what the caller read there
+    (`bytes_in`), it is replaced only while it still holds that: raises
+    `Overtaken` when a program that takes no lock of ours saved it since."""
     target = Path(os.path.realpath(target))
     target.parent.mkdir(parents=True, exist_ok=True)
     workdir = ensure_workdir(Path(vault) / WORKDIR)
@@ -114,10 +120,20 @@ def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
             f.flush()
             os.fsync(f.fileno())
             written = os.fstat(f.fileno()).st_mtime
+        if was is not None and bytes_in(target) != was:
+            raise Overtaken(f"{target} was changed by another program meanwhile")
         _retrying(lambda: os.replace(temp, target), temp)
     finally:
         temp.unlink(missing_ok=True)
     _drop_leftovers(temp_dir, written)
+
+
+def bytes_in(target: Path) -> bytes:
+    """Nothing for a file that isn't there."""
+    try:
+        return _retrying(target.read_bytes, target)
+    except FileNotFoundError:
+        return b""
 
 
 def _mode_of(target: Path) -> int | None:

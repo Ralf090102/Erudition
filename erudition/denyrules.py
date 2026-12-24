@@ -72,6 +72,7 @@ _Read = TypeVar("_Read")
 HELD_SECONDS = 5.0 if sys.platform == "win32" else 0.0
 
 RULES_VERSION = 5
+_OVERTAKEN_AT_MOST = 5
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
 3: other accounts' conversations and T3 Code's records (0.14.0). 4: repos and
 config folders also where links lead to them (0.22.0)."""
@@ -714,15 +715,21 @@ def fingerprint(lock_sha: str, repos: Survey, live: _Live, vault: Path, outside:
 
 
 def _read_json(path: Path) -> dict:
+    return _read_object(path)[0]
+
+
+def _read_object(path: Path) -> tuple[dict, bytes]:
+    """The JSON object in `path` and its bytes; both empty when it isn't there."""
     try:
-        data = json.loads(when_free(lambda: path.read_text(encoding="utf-8"), path))
+        raw = when_free(path.read_bytes, path)
+        data = json.loads(raw.decode("utf-8"))
     except FileNotFoundError:
-        return {}
+        return {}, b""
     except (OSError, ValueError, RecursionError) as exc:
         raise DenyRulesError(f"can't read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise DenyRulesError(f"{path} isn't a JSON object")
-    return data
+    return data, raw
 
 
 def _strings(record: dict, key: str) -> set[str]:
@@ -777,7 +784,8 @@ class _Settings:
     rules are Erudition's as far as `known`, the record's entry, tells."""
 
     def __init__(self, path: Path, known: dict) -> None:
-        self.path, self.data = path, _read_json(path)
+        self.path = path
+        self.data, self.was = _read_object(path)
         perms = self.data.get("permissions")
         self.perms = dict(perms) if isinstance(perms, dict) else {}
         self.deny = [r for r in self.perms["deny"] if isinstance(r, str)] if isinstance(self.perms.get("deny"), list) else []
@@ -802,7 +810,7 @@ class _Settings:
     def write(self, vault: Path) -> None:
         deny = [r for r in self.deny if r not in self.drop] + self.add
         text = json.dumps({**self.data, "permissions": {**self.perms, "deny": deny}}, indent=2, ensure_ascii=False) + "\n"
-        dailynote.write_atomic(vault, self.path, text, newline="\n")
+        dailynote.write_atomic(vault, self.path, text, newline="\n", was=self.was)
 
 
 class _Found(NamedTuple):
@@ -825,7 +833,8 @@ class _Found(NamedTuple):
 
 
 def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str,
-                       host: str | None, found: _Found | None = None, was: AccessTable | None = None) -> list[Change]:
+                       host: str | None, found: _Found | None = None, was: AccessTable | None = None,
+                       overtaken: int = 0) -> list[Change]:
     """Bring one account's `settings` in line with `table`, approved as
     `lock_sha`, and with them those in the config folders it had `_earlier`
     (None: there is no folder but those); returns what changed. Raises
@@ -834,7 +843,9 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     first and none dropped. Nor is one dropped while the lock doesn't hold
     `table`: not yet, or another was approved since. The repos in `found` were
     looked through before the vault's lock was held; another run may have
-    closed one since, so what a rule to be dropped hangs on is looked at again."""
+    closed one since, so what a rule to be dropped hangs on is looked at again.
+    A file that another program saved since it was read is read again, unless
+    it was `overtaken` so often that this one gives up."""
     record_file = record_path(vault, account_id)
     unread: DenyRulesError | None
     found = found or _Found.on(host, vault, table)
@@ -875,7 +886,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         if stale:
             now = _Found.on(host, vault, table, _asked_again(repos, table.projects_root(host), stale))
             if now != found:
-                return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was)
+                return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 
@@ -891,10 +902,16 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         if cut_off or any(file.add for file in files):
             write_record(None, begun)
         done = known | {str(file.path): file.done() for file in files}
+        busy = False
         for file in files:
             if file.drop or file.add:
                 try:
                     file.write(vault)
+                except dailynote.Overtaken as exc:
+                    failed.append(_in_earlier(file.path, settings, exc))
+                    done[str(file.path)] = known.get(str(file.path), {"owned": []})
+                    busy = True
+                    continue
                 except OSError as exc:
                     failed.append(_in_earlier(file.path, settings, exc))
                     done[str(file.path)] = begun[str(file.path)]
@@ -902,8 +919,10 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
                 changes += [Change(account_id, file.path, r, False) for r in file.drop]
                 changes += [Change(account_id, file.path, r, True) for r in file.add]
         stamp = None if failed else stamp
-        if changes or cut_off or stamp or first_seen:
+        if changes or cut_off or stamp or first_seen or busy:
             write_record(stamp, done)
+        if busy and overtaken < _OVERTAKEN_AT_MOST:
+            return changes + regenerate_account(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
     errors = [*([unread] if unread else []), *failed]
     if len(errors) > 1:
         raise DenyRulesError("; ".join(map(str, errors))) from errors[0]
