@@ -744,13 +744,20 @@ def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None,
     return _each_account(vault, table, lock_sha, host, repos)
 
 
-def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey) -> list[Change]:
+def deny_ahead(vault: Path, table: AccessTable, host: str | None, repos: Survey | None) -> list[Change]:
     """What `table` denies and the lock doesn't yet, written by the approval
     that is about to write the lock and holds the vault's lock: so no account
     is open meanwhile on what was taken from it. Nothing is dropped, and what
-    couldn't be written `regenerate` tries again and names. Should the lock
-    never come, the next hook takes these rules back."""
-    return _each_account(vault, table, lock_sha(table), host, repos).changes
+    couldn't be written `regenerate` tries again; it is named here as well,
+    since the approval may end right after the lock. Should the lock never
+    come, the next hook takes these rules back."""
+    return _named_on_stderr(_each_account(vault, table, lock_sha(table), host, repos))
+
+
+def _named_on_stderr(done: Rewritten) -> list[Change]:
+    for account_id, why in done.skipped.items():
+        print(f"erudition: deny rules for {account_id} not updated: {why}", file=sys.stderr)
+    return done.changes
 
 
 def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | None, repos: Survey | None) -> Rewritten:
@@ -793,7 +800,4 @@ def refresh(vault: Path, host: str | None = None) -> list[Change]:
     lock = access.load_lock(vault)
     if not isinstance(lock, AccessTable):
         return []
-    (changes, skipped), _ = follow_the_lock(vault, lock, host or host_key())
-    for account_id, why in skipped.items():
-        print(f"erudition: deny rules for {account_id} not updated: {why}", file=sys.stderr)
-    return changes
+    return _named_on_stderr(follow_the_lock(vault, lock, host or host_key())[0])

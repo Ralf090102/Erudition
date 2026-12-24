@@ -15,7 +15,9 @@
   "  Deny rules: acme not updated: can't read <home>/.claude-acme/.claude/settings.json: Expecting property name enclosed in double quotes: line 1 column 3 (char 2)\n",
   "Run `erudition access approve` again once that is put right.\n"
  ],
- "stderr": [],
+ "stderr": [
+  "erudition: deny rules for acme not updated: can't read <home>/.claude-acme/.claude/settings.json: Expecting property name enclosed in double quotes: line 1 column 3 (char 2)\n"
+ ],
  "writes": [
   "<vault>/System/access.lock",
   "<vault>/.erudition/deny-zed.json",

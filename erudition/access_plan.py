@@ -899,8 +899,7 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
         if plan.rewrites:
             after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
         if approve and plan.lines:
-            if repos is not None:
-                denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos)
+            denied = denyrules.deny_ahead(vault, plan.table, host_key(), repos)
             try:
                 access.write_lock(vault, plan.table, None, now)
             except access.AccessRefused as exc:
@@ -911,7 +910,7 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
 
 def _surveyed(table: AccessTable) -> denyrules.Survey | None:
     """The repos, looked through while the vault's lock is free. None when
-    they can't be: the step after the lock says why."""
+    they can't be: `denyrules` tries again and says why."""
     try:
         return denyrules.survey(table.projects_root(host_key()))
     except (OSError, ValueError, RuntimeError):

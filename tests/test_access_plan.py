@@ -1350,6 +1350,23 @@ def test_a_grant_opens_the_repo_after_an_accounts_config_folder_changed(world, m
     assert closed() and denyrules.refresh(world.vault) == []
 
 
+@needs_modes
+@pytest.mark.parametrize("which", ["settings", "record", "projects folder"])
+def test_what_stays_open_is_named_before_the_lock_says_it_is_closed(world, monkeypatch, capsys, which):
+    """The process may end right after the lock's rename, and then nobody
+    else says it."""
+    _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
+    revoked = access_plan.plan_revoke(world.vault, "acme", "shared/garden")
+    access_plan.apply(revoked, approve=False)
+    capsys.readouterr()
+    path = {"settings": world.acme / "settings.json", "record": denyrules.record_path(world.vault, "acme"),
+            "projects folder": world.home / "Code"}[which]
+    with shut(path):
+        _approval_ends(world, monkeypatch, _Cut(), after=True)
+    assert _gardeners(world) == ({"acme"}, set())
+    assert "erudition: deny rules for acme not updated: " in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("held", ["settings", "lock", "manifest"])
 def test_what_is_taken_away_is_closed_though_a_file_is_held_once_the_lock_is_written(world, monkeypatch, held):
     """An hour long: whatever comes after the lock doesn't get to it."""

@@ -22,6 +22,8 @@ missing, and ends with 1. No written byte differs.
 The three first approvals were recorded a third time for the order of their
 writes alone: what an approval denies anew is written before the lock (v21/19,
 fifth round), and the record of the rules once more after it.
+`approve-settings-not-json` has a line on stderr since: the account whose rules
+can't be written is named before the lock is.
 
 `RECORD_ACCESS_RUNS=1` writes the recordings again and fails every run, so
 that a recording made by accident is noticed.
