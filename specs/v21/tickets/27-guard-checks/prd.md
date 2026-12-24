@@ -10,6 +10,7 @@ git-guard stops a commit that holds a token of a known form, and stops refusing 
    - The first 2 MB are read, and the answer says so when there was more. After 1 s the commit is allowed, with a line on stderr.
 2. **Needless refusals.** A work account may name an access file in a command that only reads and that opens no such file: a search pattern, an `awk` pattern without `system`, `getline`, a pipe or a redirect, a commit message, a file of a repo. What opens, writes or could run code on one is refused as before, and what can't be read is refused.
 3. A refusal says what to do instead: "write such text with a file tool", or the marker for a line that is no secret.
+4. **More ways to start Python** (added 2026-12-24, from 19's review). What is refused in `python -c` is refused as well when `py -3`, `pypy3` or `ipython` runs it, and in a script on standard input (`uv run -`, `python -`), also where the word "python" doesn't stand in the command.
 
 ## Non-goals
 

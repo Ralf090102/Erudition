@@ -25,6 +25,7 @@ from erudition.logline import Draft, LogResult
 
 if TYPE_CHECKING:
     from erudition.access import AccountView
+    from erudition.vaultscan import Scan
 
 PENDING = dailynote.PENDING
 
@@ -120,20 +121,21 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
 
 
 def list_pending(
-    vault: Path, interface: Interface, days: int = 14, today: dt.date | None = None
+    vault: Path, interface: Interface, days: int = 14, today: dt.date | None = None, scan: Scan | None = None
 ) -> tuple[list[Pending], list[str]]:
     """Pending lines in the last `days` days' Dailies, newest first, plus a
-    warning per Daily that couldn't be read."""
+    warning per Daily that couldn't be read. `scan`: the vault's notes when
+    the caller has them read."""
     found: list[Pending] = []
     errors: list[str] = []
     today = today or dt.date.today()
     for back in range(days + 1):
         day = today - dt.timedelta(days=back)
         rel = interface.daily_path(day)
-        if not (Path(vault) / rel).is_file():
+        if not (scan.has(rel) if scan else (Path(vault) / rel).is_file()):
             continue
         try:
-            text, _ = dailynote.read(Path(vault) / rel)
+            text = scan.text(rel) if scan else dailynote.read(Path(vault) / rel)[0]
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue

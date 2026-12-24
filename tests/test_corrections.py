@@ -134,7 +134,7 @@ def test_the_text_t3_attaches_to_a_mention_is_not_the_users(account, pick):
 
 
 def test_a_secret_is_masked_in_the_prompt_and_in_what_came_before(account, pick):
-    known = "password=" + secrets.token_hex(6)
+    known = "password=x" + secrets.token_hex(6)
     unknown_to_redact = "sk" + "_" + secrets.token_hex(24)
     session(account, "s1", user(f"use {known}"), assistant(f"Using {unknown_to_redact}."),
             user(f"wrong key, it is {known} and {unknown_to_redact}"))
@@ -161,7 +161,7 @@ def _opened_during(run) -> set[str]:
 
 
 def test_a_secret_in_a_quoted_passage_is_masked(account, pick):
-    known = secrets.token_hex(6)
+    known = "x" + secrets.token_hex(6)
     quote = json.dumps([{"citation": {"text": f"password={known}", "comment": "no, wrong one"}}])
     session(account, "s1", user(f"<assistant_citations>{quote}</assistant_citations>"))
     text = pick()

@@ -42,6 +42,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,14 +52,15 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, capture, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, syncing, themes, threadpage
+from erudition import access, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
+from erudition import logline, memories, objectives, pending, programs, project, reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
 from erudition.git_utils import commit_write
 from erudition.manifest import host_key
 from erudition.vault import Vault
+from erudition.vaultscan import Scan
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
@@ -95,6 +97,7 @@ _IMAGE_POLICY = {"Content-Security-Policy": "sandbox; default-src 'none'; style-
 _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>{text}</p></body></html>'
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
+_VAULT_BUSY = "Another program is writing to the vault. Try again."
 _UNREAD = "a Daily note can't be read or written"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
@@ -109,6 +112,8 @@ _THREAD_CHARS = 1024
 ID_DIGITS = 16
 """How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
+TOPICS_A_QUESTION = 8
+TAG_HEADER = "X-Erudition-Tag"
 # platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
 _KNOCK_SECONDS = 0.25
 
@@ -126,6 +131,7 @@ class Limits:
     port_wait: float = 20
     bind_wait: float = 3
     memories_kept: float = 10
+    look_every: float = 1
     bye: float = 10
     idle: float = 600
     no_page: float = 120
@@ -837,6 +843,7 @@ class Server(ThreadingHTTPServer):
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
         self.config, self.limits = config, limits
+        self.locks = access.LockCache(config.vault_path)
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
         self.session.restore(self._ended_meanwhile)
         self.revoked: dict[str, str] = {}
@@ -850,7 +857,10 @@ class Server(ThreadingHTTPServer):
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
-        self.inputs = inputsread.Comparison(config)
+        self.documents = changes.Documents(config.vault_path, config.manifest_path)
+        self.inputs = inputsread.Comparison(config, self.documents)
+        self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
+        self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         kind, page = self.static["index.html"]
@@ -897,7 +907,7 @@ class Server(ThreadingHTTPServer):
         read doesn't say so."""
         if account == access.PERSONAL:
             return False
-        lock = access.load_lock(self.config.vault_path)
+        lock = self.locks.get()
         return isinstance(lock, access.AccessTable) and account not in lock.accounts
 
     def _is_anothers_thread(self, login: Login) -> bool | None:
@@ -907,12 +917,12 @@ class Server(ThreadingHTTPServer):
         vault = self.config.vault_path
         if login.thread is None:
             return False
-        bound = threadpage.lookup(vault, login.thread)
+        bound = threadpage.lookup(vault, login.thread, lock=self.locks.get())
         if bound is not None:
             return bound.account != login.account
         if not threadpage._file(vault, login.thread, ".json").exists():
             return False
-        return True if isinstance(access.load_lock(vault), access.AccessTable) else None
+        return True if isinstance(self.locks.get(), access.AccessTable) else None
 
     def login_of(self, hash: str | None) -> Login | None:
         """What the key with that hash was given for. It ends when its account
@@ -946,64 +956,176 @@ class Server(ThreadingHTTPServer):
         return f"{self.origin}/#login={self.session.new_token(account, thread)}"
 
     def view_of(self, account: str) -> AccountView | None:
-        """What `account` may see now, None for personal. The lock is read on
-        each request, so a revoked account is out at its next one."""
+        """What `account` may see now, None for personal. The lock is looked
+        at on each request, so a revoked account is out at its next one."""
         if account == access.PERSONAL:
             return None
-        lock = access.load_lock(self.config.vault_path)
+        lock = self.locks.get()
         if not isinstance(lock, access.AccessTable) or account not in lock.accounts:
             raise Refused(403, _NO_ACCESS, "access")
         return AccountView(account, lock, self.config.vault_path)
 
-    def live(self, view: AccountView | None, now: dt.datetime) -> home.Live:
+    def tags(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """The tag each topic in `have` has now, "" for one with nothing to
+        load: what the viewer may not have is answered as what isn't there."""
+        have = body.get("have")
+        if not isinstance(have, dict) or len(have) > TOPICS_A_QUESTION or not all(isinstance(tag, str) for tag in have.values()):
+            raise Refused(400, f"have maps at most {TOPICS_A_QUESTION} topics to their tags.")
+        for topic in have:
+            self._builder(topic, view)
+        self.tally(questions=1)
+        look = self.documents.look(self.limits.look_every)
+        return {"tags": {topic: self._tag(topic, view, look) for topic in have}}
+
+    def _tag(self, topic: str, view: AccountView | None, look: changes.Look) -> str:
+        try:
+            return self.ask(topic, view, look).tag
+        except (reader.NoNote, Refused):
+            return ""
+        except changes.NotBuilt as exc:
+            return failed_tag(exc, view.account if view else access.PERSONAL)
+
+    def ask(self, topic: str, view: AccountView | None, look: changes.Look | None = None) -> changes.Document:
+        """The viewer's document of `topic`, kept or built now. That there is
+        none for the viewer is kept as well, and raised as its builder did."""
+        document = self.documents.ask(view.account if view else access.PERSONAL, topic, view.table if view else None,
+                                      self._builder(topic, view), look)
+        if refused := document.beside.get("refused"):
+            raise refused.with_traceback(None)
+        if topic in ("home", "active"):
+            self.warmer.want(document.beside.get("rows", []), view)
+        return document
+
+    def _builder(self, topic: str, view: AccountView | None) -> changes.Builder:
+        kind, _, about = topic.partition(":")
+        whole = {"home": self._home, "active": self._active}.get(topic)
+        by_kind: dict[str, Callable[[changes.Sources, AccountView | None, str], dict[str, Any]]] = {
+            "thread": self._thread, "project": self._project, "settings": self._thread_settings}
+        of_one = by_kind.get(kind) if about else None
+        if whole is None and of_one is None:
+            raise Refused(400, f"There's no topic {topic[:64]}.")
+
+        def build(sources: changes.Sources) -> dict[str, Any]:
+            seeing = _reading(view, sources)
+            try:
+                return whole(sources, seeing) if whole else of_one(sources, seeing, about) if of_one else {}
+            except (reader.NoNote, Refused) as exc:
+                sources.to_load, sources.beside["refused"] = False, exc.with_traceback(None)
+                return {}
+
+        return build
+
+    def home_document(self, view: AccountView | None, visit: bool) -> changes.Document:
+        """The home document. Without a `visit` (the rail's poll) nothing is
+        recorded of what it showed; a visit is, also when the document was
+        kept, and the document says what is new since."""
+        if view is None:
+            self.doctor.start_if_old()
+        document = self.ask("home", view)
+        shown = document.beside.get("log lines")
+        if not visit or shown is None:
+            return document
+        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
+        seen.visit(shown, dt.datetime.now().astimezone())
+        with contextlib.suppress(OSError):
+            self._memories(view).purge()
+        return self.ask("home", view, self.documents.look_again(seen.source))
+
+    def refresh(self, view: AccountView | None) -> changes.Document:
+        document = self.home_document(view, visit=True)
+        if view is not None:
+            return document
+        self.doctor.start_if_failed(document.content)
+        return self.ask("home", view) if self.doctor.running else document
+
+    def _home(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        """The home document, as the last visit left what is new. A doctor
+        run that ends during the build may have written a result it missed:
+        it was named as running, so the document is old at the next look."""
+        vault, viewer = self.config.vault_path, view.account if view else access.PERSONAL
+        seen = home.SeenStore(vault, viewer, record=False)
+        running, problem = (False, None) if view else sources.value("doctor", lambda: (self.doctor.running, self.doctor.problem))
+        document = home.build(self.config, sources.now, seen, view, lambda: self._live(view, sources), sources)
+        sources.beside["log lines"] = seen.shown
+        document |= {"sync": self._synced(view, sources), "settings": self._settings(view, sources), "doctor_running": running}
+        if problem and document["health"]["state"] == "ok":
+            document["health"]["message"] = problem
+        if view is None:
+            sources.file(vault / WORKDIR / threadpage.COUNTS)
+            document["counts"] = threadpage.counts(vault, viewer, sources.now.date())
+        return document
+
+    def _live(self, view: AccountView | None, sources: changes.Sources) -> home.Live:
         """What the rail and Waiting on you read beside the vault."""
         problems: list[dict[str, str]] = []
-        rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
-        self.warmer.want(rows, view)
-        questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
-                     for row in rows if row["state"] == "waiting"}
+        rows = self._rows(view, sources, problems)
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
-        return home.Live(rows, questions, self._memories(view).listing(), store.read(), problems, store.decided())
+        sources.file(store.path)
+        return home.Live(rows, self._questions(rows, view, sources), self._memories(view, sources=sources).known(),
+                         store.read(), problems, store.decided())
 
-    def document(self, view: AccountView | None, visit: bool = True) -> dict[str, Any]:
-        """The home document; a request that isn't a `visit` (the rail's
-        poll) records nothing of what it showed."""
-        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL, record=visit)
-        now = dt.datetime.now().astimezone()
-        document = home.build(self.config, now, seen, view, lambda: self.live(view, now))
-        document["sync"] = self.syncer.document(view)
-        document["settings"] = threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
-        if view is None:
-            document["counts"] = threadpage.counts(self.config.vault_path, access.PERSONAL, now.date())
-        return document
+    def _rows(self, view: AccountView | None, sources: changes.Sources,
+              problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+        rows = self.threads.active(view, self._settings(view, sources), sources.now, self._word(sources), problems, sources)
+        sources.beside["rows"] = rows
+        return rows
 
-    def with_doctor(self, document: dict[str, Any], view: AccountView | None, ran_at_build: bool) -> dict[str, Any]:
-        """`ran_at_build`: a run was going when the document's build began.
-        A run that ended during the build may have written a result the
-        document missed, so it still says running and the page asks again."""
-        if view:
-            return {**document, "doctor_running": False}
-        document["doctor_running"] = ran_at_build or self.doctor.running
-        if self.doctor.problem and document["health"]["state"] == "ok":
-            document["health"]["message"] = self.doctor.problem
-        return document
+    def _questions(self, rows: list[dict[str, Any]], view: AccountView | None, sources: changes.Sources) -> dict[str, str | None]:
+        """The open question's text of each of `rows` that waits."""
+        return {row["thread"]: self.threads.question(row["thread"], view, self._word(sources)(row["thread"]), sources)
+                for row in rows if row["state"] == "waiting"}
 
-    def thread(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        thread = _text(body, "thread", _THREAD_CHARS)
-        document = self.threads.document(thread, view, dt.datetime.now().astimezone(), self.t3.said(thread),
-                                         self._settings(view))
-        return {**document, "sync": self.syncer.document(view)}
+    def _word(self, sources: changes.Sources) -> Callable[[str], threadpage.T3Said | None]:
+        """T3 Code's kept word on a thread, or that there is none any more,
+        without its moment: the same word heard again changes nothing."""
+        def undated(thread: str) -> threadpage.T3Said | None:
+            said = self.t3.said(thread)
+            return dataclasses.replace(said, at=0.0) if said else None
 
-    def active(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return lambda thread: sources.value(("t3 code on", thread), lambda: undated(thread))
+
+    def _synced(self, view: AccountView | None, sources: changes.Sources) -> dict[str, Any] | None:
+        sources.value("a sync runs", lambda: self.syncer.worker is not None)
+        sources.file(syncing._result_path(self.config.vault_path))
+        return self.syncer.document(view)
+
+    def _settings(self, view: AccountView | None, sources: changes.Sources) -> dict[str, threadpage.Setting]:
+        sources.file(self.config.vault_path / WORKDIR / threadpage.SETTINGS)
+        return threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
+
+    def _active(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
         """The viewer's working, waiting and lately idle threads, from kept
         data and the background refresh's word: it asks nothing."""
         problems: list[dict[str, str]] = []
-        rows = self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said, problems)
-        self.warmer.want(rows, view)
-        return {"threads": rows, "problems": problems}
+        return {"threads": self._rows(view, sources, problems), "problems": problems}
 
-    def _settings(self, view: AccountView | None) -> dict[str, threadpage.Setting]:
-        return threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
+    def _thread(self, sources: changes.Sources, view: AccountView | None, thread: str) -> dict[str, Any]:
+        document = self.threads.document(thread, view, sources.now, self._word(sources)(thread), self._settings(view, sources), sources)
+        return {**document, "sync": self._synced(view, sources)}
+
+    def _thread_settings(self, sources: changes.Sources, view: AccountView | None, thread: str) -> dict[str, Any]:
+        return self.threads.context_settings(thread, view, sources)
+
+    def _project(self, sources: changes.Sources, view: AccountView | None, path: str, page: int = 0) -> dict[str, Any]:
+        def live() -> home.Live:
+            rows = self._rows(view, sources)
+            return home.Live(rows, self._questions(rows, view, sources))
+
+        try:
+            return project.document(self.config, path, view, sources.now, live, page, sources)
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
+
+    def _look_now(self, view: AccountView | None) -> tuple[changes.Sources, AccountView | None]:
+        """What an answer nobody keeps is made of, and the viewer with it."""
+        sources = changes.Sources(self.documents.look())
+        return sources, _reading(view, sources)
+
+    def thread(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
+        return self.ask(f"thread:{_text(body, 'thread', _THREAD_CHARS)}", view)
+
+    def active(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
+        return self.ask("active", view)
 
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"split": self.threads.split(_text(body, "thread", _THREAD_CHARS), view)}
@@ -1014,8 +1136,8 @@ class Server(ThreadingHTTPServer):
         session = self.threads.session(_text(body, "thread", _THREAD_CHARS), view)
         return {"tree": loadtree.document(self.config, session, view) if session else None}
 
-    def context_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return self.threads.context_settings(_text(body, "thread", _THREAD_CHARS), view)
+    def context_settings(self, body: dict[str, Any], view: AccountView | None) -> changes.Document:
+        return self.ask(f"settings:{_text(body, 'thread', _THREAD_CHARS)}", view)
 
     def change_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         thread = _text(body, "thread", _THREAD_CHARS)
@@ -1031,30 +1153,33 @@ class Server(ThreadingHTTPServer):
         return self.threads.compact(_text(body, "thread", _THREAD_CHARS), _text(body, "instructions", empty=True), view)
 
     def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        note = reader.note(self.config.vault_path, _text(body, "path"), view)
+        sources, view = self._look_now(view)
+        note = reader.note(self.config.vault_path, _text(body, "path"), view, sources.scan)
         return {**note, "open": home.note_link(self.config.vault_path, note["path"])["open"]}
 
     def search(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         query, project, archive = body.get("query"), body.get("project"), body.get("archive", False)
         if not isinstance(query, str) or not isinstance(project, str | None) or not isinstance(archive, bool):
             raise Refused(400, "query is a text, project one or null, archive true or false.")
-        vault = self.config.vault_path
+        sources, seeing = self._look_now(view)
         interface = Vault.of(self.config).interface
-        return reader.search(vault, view, interface, query, project=project or None, archive=archive,
-                             extra=self._memories_outside(view))
+        return reader.search(self.config.vault_path, seeing, interface, query, project=project or None, archive=archive,
+                             extra=self._memories_outside(view), scan=sources.scan)
 
-    def project(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def project(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any] | changes.Document:
         """One project note as the project view reads it, with its listed
         threads; `page` is which twenty of its activity."""
         path, page = _text(body, "path"), body.get("page", 0)
         if not isinstance(page, int) or isinstance(page, bool) or page < 0:
             raise Refused(400, "page is a whole number from 0.")
-        now = dt.datetime.now().astimezone()
-        rows = self.threads.active(view, self._settings(view), now, self.t3.said)
-        questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
-                     for row in rows if row["state"] == "waiting"}
+        return self._project(*self._look_now(view), path, page) if page else self.ask(f"project:{path}", view)
+
+    def decisions(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Every decision of a project, of which its document has the newest."""
+        path = _text(body, "path")
+        sources, seeing = self._look_now(view)
         try:
-            return project.document(self.config, path, view, now, home.Live(rows, questions), page)
+            return project.decisions(self.config, path, seeing, sources)
         except project.NotAProject as exc:
             raise Refused(400, str(exc)) from None
 
@@ -1087,20 +1212,22 @@ class Server(ThreadingHTTPServer):
             self.remembered[viewer] = (now, kept)
         return kept
 
-    def _memories(self, view: AccountView | None,
-                  problems: list[dict[str, str]] | None = None) -> memories.Memories:
+    def _memories(self, view: AccountView | None, problems: list[dict[str, str]] | None = None,
+                  sources: changes.Sources | None = None) -> memories.Memories:
         """The account's memories; with `problems`, each names the project
         its folder's sessions work on, as the account may see it, and the
         first project that can't be found goes to `problems`."""
-        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view,
-                                 project_of=(lambda cwd: self._memory_project(cwd, view, problems))
-                                 if problems is not None else None)
+        sources = sources or changes.Sources()
+        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view, sources.lock), view,
+                                 project_of=(lambda cwd: self._memory_project(cwd, view, problems, sources.scan))
+                                 if problems is not None else None, sources=sources)
 
-    def _memory_project(self, cwd: str, view: AccountView | None, problems: list[dict[str, str]]) -> dict[str, str] | None:
+    def _memory_project(self, cwd: str, view: AccountView | None, problems: list[dict[str, str]],
+                        scan: Scan | None = None) -> dict[str, str] | None:
         """None also when the project can't be found, as a thread's row does:
         the memory is still listed, and the failure is said once."""
         try:
-            note = threadpage.project_of(self.config, cwd, view)
+            note = threadpage.project_of(self.config, cwd, view, scan)
         except Exception as exc:  # noqa: BLE001
             if not problems:
                 problems.append({"part": "project", "message": self.threads._reason(exc, view)})
@@ -1119,7 +1246,8 @@ class Server(ThreadingHTTPServer):
         if not self._has_objectives(rel, view):
             raise reader.NoNote
         if request is None:
-            return objectives.read(self.config.vault_path, rel, view)
+            sources, seeing = self._look_now(view)
+            return objectives.read(self.config.vault_path, rel, seeing, sources.scan)
         return self._changed(objectives.change(self.config, rel, request, view, dt.datetime.now().date()), view)
 
     def capture(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
@@ -1153,10 +1281,12 @@ class Server(ThreadingHTTPServer):
     def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Every memory, the trash, and what is new since the viewer's mark."""
         problems: list[dict[str, str]] = []
-        found, now = self._memories(view, problems), dt.datetime.now().astimezone()
+        sources, view = self._look_now(view)
+        found = self._memories(view, problems, sources)
         listing = found.listing()
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
-        new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=store.read(), decided=store.decided()))
+        live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
+        new = home.new_since(self.config, sources.now, view, live, sources)
         return {"memories": listing, "trash": found.trash(), "new": new, "problems": problems}
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
@@ -1328,6 +1458,17 @@ class Server(ThreadingHTTPServer):
             home.scoped_error(vault, view.account, detail)
         return _draft_answer(report, [_STEP_FAILED] if details else [])
 
+    def tally(self, **more: int) -> None:
+        with self.counting:
+            self.counted.update({name.replace("_", " "): number for name, number in more.items()})
+
+    def stats(self) -> dict[str, int]:
+        """What this server has done since it started, in numbers only."""
+        vault = self.documents.vault
+        with self.counting:
+            return {"vault files read": vault.files_read, "vault walks": vault.walks, "documents built": self.documents.built,
+                    **self.counted}
+
     def process_request(self, request: Any, client_address: Any) -> None:
         with self.idle:
             self.busy += 1
@@ -1406,11 +1547,22 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
             "warnings": [warning for warning in warnings if warning]}
 
 
-_Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
+def failed_tag(failed: changes.NotBuilt, account: str) -> str:
+    """The tag of a document that couldn't be built: another for another
+    failure, as far as the viewer is told of it."""
+    return changes.tag_of(str(failed) if account == access.PERSONAL else home.where_the_error_is(account))
+
+
+def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView | None:
+    """The viewer, who finds the vault's notes in what `sources` has."""
+    return view and dataclasses.replace(view, scan=sources.scan)
+
+
+_Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
-    "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
+    "/api/note": Server.note, "/api/project": Server.project, "/api/decisions": Server.decisions, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
@@ -1467,6 +1619,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(reader.NoNote())}, 404)
         except memories.NoMemory as exc:
             self._json({"error": str(exc)}, 404)
+        except changes.NotBuilt as exc:
+            tag = failed_tag(exc, self.login.account if self.login else "")
+            busy = isinstance(exc.why, TimeoutError)
+            self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
         except Exception as exc:  # noqa: BLE001
@@ -1493,15 +1649,12 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
-        ran_at_build = self.server.doctor.running
-        document = self.server.document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"])
-        if view is None:
-            self.server.doctor.start_if_old()
-        return self._json(self.server.with_doctor(document, view, ran_at_build))
+        return self._json(self.server.home_document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"]))
 
     def _image(self, view: AccountView | None) -> None:
         path = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
-        kind, data = reader.image(self.server.config.vault_path, path, view)
+        sources, view = self.server._look_now(view)
+        kind, data = reader.image(self.server.config.vault_path, path, view, sources.scan)
         self._send(200, kind, data, _IMAGE_POLICY)
 
     def _login(self, body: dict[str, Any]) -> None:
@@ -1522,6 +1675,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"stopping": True})
             session.stopped.set()
             return None
+        if path == "/control/stats":
+            return self._json(self.server.stats())
         account, thread = body.get("account"), body.get("thread")
         if not isinstance(account, str) or not account:
             raise Refused(400, "account is missing.")
@@ -1555,17 +1710,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self._document()
         if path == "/api/refresh":
             session.seen()
-            ran_at_build = self.server.doctor.running
-            document = self.server.document(view)
-            if view is None:
-                self.server.doctor.start_if_failed(document)
-            return self._json(self.server.with_doctor(document, view, ran_at_build))
+            return self._json(self.server.refresh(view))
         if path in _ROUTES:
             try:
                 return self._json(_ROUTES[path](self.server, body, view))
             except TimeoutError:
-                raise Refused(503, "Another program is writing to the vault. Try again.") from None
-        if path not in ("/api/ping", "/api/bye"):
+                raise Refused(503, _VAULT_BUSY) from None
+        if path not in ("/api/ping", "/api/bye", "/api/changes"):
             raise Refused(404, "Nothing here.")
         page = _text(body, "page", 64)
         thread = None if body.get("thread") is None else _text(body, "thread", _THREAD_CHARS)
@@ -1575,7 +1726,9 @@ class Handler(BaseHTTPRequestHandler):
         if sign_out and self.headers.get(KEY_HEADER) is None:
             raise Refused(403, "Only the key signs out.")
         assert self.login is not None
-        (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
+        (session.closed if path == "/api/bye" else session.seen)(page, Login(self.login.account, thread))
+        if path == "/api/changes":
+            return self._json(self.server.tags(body, view))
         if path == "/api/bye":
             if sign_out:
                 session.sign_out(self.headers.get(KEY_HEADER))
@@ -1620,9 +1773,13 @@ class Handler(BaseHTTPRequestHandler):
         self.server.t3.asked(self.login.account)
         return view
 
-    def _json(self, document: dict[str, Any], status: int = 200) -> None:
+    def _json(self, document: dict[str, Any] | changes.Document, status: int = 200, tag: str | None = None) -> None:
         """A transcript can hold half a character, which no UTF-8 can."""
-        self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode(errors="replace"))
+        kind = "application/json; charset=utf-8"
+        if isinstance(document, changes.Document):
+            self.server.tally(documents_sent=1)
+            return self._send(status, kind, document.sent(), {TAG_HEADER: document.tag})
+        self._send(status, kind, json.dumps(document, ensure_ascii=False).encode(errors="replace"), {TAG_HEADER: tag} if tag else None)
 
     def _html(self, status: int, text: str) -> None:
         self._send(status, STATIC_TYPES["html"], _PAGE.format(text=text).encode())
@@ -1633,6 +1790,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+        self.server.tally(bytes_sent=len(body))
 
 
 def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = False) -> str:
@@ -1678,6 +1836,15 @@ def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
     while isinstance(pid, int) and 0 < pid < 2**31 and logline._pid_alive(pid) and time.monotonic() < until:
         time.sleep(0.05)
     return state
+
+
+def _print_stats(vault: Path, limits: Limits) -> int:
+    """What the vault's running server did since it started, as JSON. It
+    starts no server and stops none, whatever its version."""
+    state = _written_state(vault / WORKDIR / STATE)
+    found = _ask(state, "stats", limits.probe, {}) if state else None
+    print("⚠️ No page server answers for this vault." if found is None else json.dumps(found))
+    return 1 if found is None else 0
 
 
 def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
@@ -1796,8 +1963,24 @@ def _remove_state(path: Path, lock: Path, control: str) -> None:
             path.unlink()
 
 
+def _open(link: str) -> bool:
+    """Open `link` in the person's browser. On Windows a process of its own
+    does it, with the environment this one was given and away from its folder:
+    a browser that starts now runs on for days and hands its environment to
+    each program that is opened from it."""
+    if sys.platform != "win32":
+        return webbrowser.open(link)
+    argv = [sys.executable, "-I", "-c", "import sys, webbrowser; sys.exit(not webbrowser.open(sys.argv[1]))", link]
+    try:
+        done = subprocess.run(argv, env=programs.environment_given(), cwd=programs.of_windows(), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
 def _show(link: str, no_open: bool, opened: str) -> None:
-    if not no_open and webbrowser.open(link):
+    if not no_open and _open(link):
         print(opened, flush=True)
     else:
         print(f"Open this link in your browser (it works once, for a minute):\n{link}", flush=True)
@@ -1845,6 +2028,7 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
     parser.add_argument("--link", action="store_true",
                         help="print a login link for this T3 Code thread's page and return; starts the server if none runs")
     parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--stats", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     account = None
     try:
@@ -1854,6 +2038,8 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
             print(f"Refused: {access.NOT_APPROVED}.")
             return 1
         limits = limits or Limits()
+        if args.stats:
+            return _print_stats(config.vault_path, limits)
         if args.link:
             thread = os.environ.get("T3CODE_THREAD_ID") or None
             print(link_for(config.vault_path, account.id, thread, time.monotonic() + limits.link_wait, limits), flush=True)

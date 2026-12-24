@@ -9,7 +9,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from erudition import doctor, lint
 from erudition.access import LOCK_PATH, write_lock
@@ -189,3 +192,35 @@ def shift_clock() -> None:
 
 def config() -> EruditionConfig:
     return load_config(in_cwd=False)
+
+
+def link(path: Path, target: Path) -> None:
+    """`path` leads to `target`: a junction for a folder on Windows, where
+    only some accounts may make a link."""
+    if sys.platform != "win32":
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    elif target.is_dir():
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(path))  # type: ignore[attr-defined]
+    else:
+        pytest.skip("a link to a file needs a right the CI account hasn't got")
+
+
+def link_in_a_circle(one: Path, two: Path) -> None:
+    """Each leads to the other, and so nowhere."""
+    if sys.platform != "win32":
+        one.symlink_to(two)
+        two.symlink_to(one)
+        return
+    import _winapi
+
+    two.mkdir()
+    link(one, two)
+    two.rmdir()
+    _winapi.CreateJunction(str(one), str(two))  # type: ignore[attr-defined]
+
+
+def is_link(path: Path) -> bool:
+    """Whether something like what `link` makes lies there, wherever it leads."""
+    return path.is_symlink() or (sys.platform == "win32" and bool(os.lstat(path).st_reparse_tag))

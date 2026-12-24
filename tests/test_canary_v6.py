@@ -36,7 +36,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, commands, memory_sync
+from erudition import capture, changes, commands, memory_sync
 from erudition import hook_digest, project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -656,6 +656,7 @@ def sweep_page(world: World, account: str) -> None:
         for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md"):
             ask(f"project {path}, {state}", "/api/project", {"path": path or "/"})
             ask(f"roadmap {path}, {state}", "/api/roadmap", {"path": path or "/"})
+            ask(f"decisions {path}, {state}", "/api/decisions", {"path": path or "/"})
         ask(f"project page 1, {state}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md", "page": 1})
         for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
@@ -888,6 +889,7 @@ THREAD_SHOWS = {
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+    "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
@@ -930,7 +932,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
                 surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
-        for route in ("note", "objectives", "change", "project", "roadmap"):
+        for route in ("note", "objectives", "change", "project", "roadmap", "decisions"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
@@ -1732,3 +1734,174 @@ def test_the_inputs_without_a_filter_are_caught(world, monkeypatch, part):
     else:
         ask_inputs(world, "tundra", every_path())
         assert page_leaks(world, "tundra") != []
+
+
+# --- the page's question, and the documents it keeps (v21/02) ---------------------------------
+
+VIEWERS = ("personal", *ACCOUNTS)
+
+
+def every_topic() -> list[str]:
+    paths = [path for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md") if path]
+    return ["home", "active", *(f"{kind}:{thread}" for kind in ("thread", "settings") for thread in THREADS),
+            *(f"project:{path}" for path in dict.fromkeys(paths))]
+
+
+@contextlib.contextmanager
+def one_server_for_all(world: World):
+    """One page server that all three accounts are logged in to, and how to
+    ask it as one of them; `t-side` is tundra's. It looks at the files at
+    each question."""
+    env, _ = fake_t3(world)
+    plant_page(world)
+    plant_threads(world, "tundra")
+    plant_project_links(world)
+    plant_roadmaps(world)
+    plant_settings(world)
+    limits = ui.Limits(memories_kept=0, look_every=0, t3_every=3600, split_after=3600, doctor_fresh=float("inf"))
+    server = ui.Server(load_config(in_cwd=False), limits, (sys.executable, "-c", "print('{}')"))
+    server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    keys = {viewer: server.session.log_in(server.session.new_token(viewer))[0] for viewer in VIEWERS}
+    server.t3.refresh()
+
+    def ask(viewer: str, path: str, body: object = None) -> tuple[int, str | None, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+        headers = {"X-Erudition-Key": keys[viewer], "Origin": server.origin, "Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        answer = connection.getresponse()
+        text = answer.read().decode()
+        connection.close()
+        world.add(f"page {path} {body}", f"{answer.status} {'' if path == '/api/changes' else text}")
+        return answer.status, answer.getheader("X-Erudition-Tag"), text
+
+    try:
+        yield server, ask
+    finally:
+        server.finish()
+        for name, value in env.items():
+            os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
+
+
+def tags_of(ask, viewer: str, topics: list[str]) -> dict[str, str]:
+    """The answer holds what was asked, and a tag or nothing for each."""
+    found: dict[str, str] = {}
+    for at in range(0, len(topics), 8):
+        have = dict.fromkeys(topics[at:at + 8], "")
+        status, _, text = ask(viewer, "/api/changes", {"page": "a", "thread": None, "have": have})
+        said = json.loads(text)
+        assert status == 200 and said.keys() == {"tags"} and said["tags"].keys() == have.keys(), text
+        assert all(re.fullmatch(r"([0-9a-f]{32})?", tag) for tag in said["tags"].values()), text
+        found |= said["tags"]
+    return found
+
+
+def load_all(ask, viewer: str, topics: list[str]) -> dict[str, str | None]:
+    """What the page loads for each topic; the tags the answers came with."""
+    routes = {"home": lambda _: ("/api/home?poll=1", None), "active": lambda _: ("/api/active", {}),
+              "thread": lambda about: ("/api/thread", {"thread": about}), "project": lambda about: ("/api/project", {"path": about}),
+              "settings": lambda about: (f"/api/context-settings?thread={about}", None)}
+    return {topic: ask(viewer, *routes[topic.partition(":")[0]](topic.partition(":")[2]))[1] for topic in topics}
+
+
+def kept_for_one_shown_to_another(world: World) -> dict[str, list[str]]:
+    """Every account has every document kept, each asks again, and what the
+    second round showed each work account that it may not see."""
+    with one_server_for_all(world) as (_, ask):
+        topics = every_topic()
+        for viewer in (*VIEWERS, *VIEWERS):
+            tags_of(ask, viewer, topics)
+        found = {}
+        for viewer in ACCOUNTS:
+            world.outputs.clear()
+            tags_of(ask, viewer, topics)
+            load_all(ask, viewer, topics)
+            found[viewer] = page_leaks(world, viewer)
+        return found
+
+
+def test_a_document_kept_for_one_account_is_shown_to_no_other(world):
+    assert kept_for_one_shown_to_another(world) == {"tundra": [], "acme": []}
+
+
+@pytest.mark.parametrize("by, caught", [("topic alone", {"tundra", "acme"}), ("topic and access", {"acme"})])
+def test_documents_kept_without_their_viewer_are_caught(world, monkeypatch, by, caught):
+    """Two work accounts have one access table between them, so what is kept
+    by topic and access is still another's: tundra asks first, and acme gets
+    what was built for it."""
+    real = changes.Documents.ask
+    monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
+        self, "", topic, table if by == "topic and access" else None, build, look))
+    assert {viewer for viewer, leaks in kept_for_one_shown_to_another(world).items() if leaks} == caught
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_question_tells_an_account_nothing_of_what_it_may_not_see(world, account):
+    """What is hidden has the tag of what isn't there, whatever is broken,
+    and an edit of it moves no tag of the account's."""
+    other = "acme" if account == "tundra" else "tundra"
+    own_side = [] if account == "tundra" else ["t-side"]
+    hidden = [f"{kind}:{thread}" for kind in ("thread", "settings") for thread in ("t-personal", f"t-{other}", "t-forged", "t-far", *own_side)]
+    hidden += [f"project:{path}" for path in (LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md",
+                                              f"01-Projects/{other.title()}/{other.title()}.md", "Memory/CURRENT.md", "System/machines.toml")]
+    own = ["home", "active", f"thread:t-{account}", f"settings:t-{account}", f"project:01-Projects/{account.title()}/{account.title()}.md"]
+    nothing = ["thread:t-none", "settings:t-none", "project:01-Projects/Nope/Nope.md"]
+    with one_server_for_all(world) as (_, ask):
+        for state, (rel, broken) in {"whole": ("Home.md", b"# Home\n"), **PAGE_BREAKS}.items():
+            path = world.vault / rel
+            unbroken = path.read_bytes() if path.exists() else None
+            path.write_bytes(broken if isinstance(broken, bytes) else broken.encode())
+            tags = tags_of(ask, account, [*nothing, *hidden])
+            for kind in ("thread", "settings", "project"):
+                assert len({tag for topic, tag in tags.items() if topic.startswith(f"{kind}:")}) == 1, (state, kind)
+            if state == "whole":
+                assert set(tags.values()) == {""}
+                before = tags_of(ask, account, own)
+                assert "" not in before.values() and len(set(before.values())) == len(own)
+                for rel_hidden in (LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md",
+                                   f"01-Projects/{other.title()}/{other.title()}.md"):
+                    note = world.vault / rel_hidden
+                    note.write_text(note.read_text(encoding="utf-8") + f"\nA line about [[{account.title()}]].\n", encoding="utf-8")
+                assert tags_of(ask, account, own) == before
+            if unbroken is None:
+                path.unlink()
+            else:
+                path.write_bytes(unbroken)
+
+
+# --- the inputs, asked again (v21/03) ---------------------------------------------------------
+
+
+def inputs_kept_for_one_shown_to_another(world: World) -> dict[str, tuple[list[str], bool]]:
+    """Every account has the inputs of every project kept, and each asks
+    again: what that showed each work account that it may not see, and whether
+    it was shown what its own sessions read."""
+    plant_reads(world)
+    with one_server_for_all(world) as (_, ask):
+        def ask_all(viewer: str) -> None:
+            for path in every_path():
+                for _ in range(200):
+                    if '"reading"' not in ask(viewer, "/api/inputs", {"path": path or "/"})[2]:
+                        break
+                else:
+                    raise AssertionError("never ready")
+
+        for viewer in VIEWERS:
+            ask_all(viewer)
+        found = {}
+        for viewer in ACCOUNTS:
+            world.outputs.clear()
+            ask_all(viewer)
+            found[viewer] = page_leaks(world, viewer), any(READ_FILES[viewer.upper()] in text for _, text, _ in world.outputs)
+        return found
+
+
+def test_inputs_kept_for_one_account_are_shown_to_no_other(world):
+    assert inputs_kept_for_one_shown_to_another(world) == {"tundra": ([], True), "acme": ([], True)}
+
+
+def test_inputs_kept_without_their_viewer_are_caught(world, monkeypatch):
+    real = changes.Documents.ask
+    monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
+        self, "", topic, None, build, look))
+    assert all(leaks for leaks, _ in inputs_kept_for_one_shown_to_another(world).values())

@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import GIT_BACKGROUND_OFF
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
@@ -83,6 +84,9 @@ def template(tmp_path_factory) -> Path:
     subprocess.run(["git", "init", "-q", "-b", "main", str(vault)], check=True, timeout=30)
     for key, value in [("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]:
         _git(vault, "config", key, value)
+    for repo in (vault, root / "remote.git"):  # A module's fixture is made before each test's own settings.
+        for key, value in GIT_BACKGROUND_OFF:
+            _git(repo, "config", key, value)
     _git(vault, "add", "-A")
     _git(vault, "commit", "-q", "-m", "seed")
     _git(vault, "remote", "add", "origin", "../remote.git")

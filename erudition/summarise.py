@@ -24,7 +24,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -32,6 +31,7 @@ import tempfile
 from dataclasses import dataclass
 from typing import Iterable
 
+from erudition import programs
 from erudition.logline import neutralise
 from erudition.redact import redact, scan
 
@@ -127,7 +127,7 @@ def _command(summarizer: str) -> list[str] | None:
         argv = parse_summarizer(summarizer)
     except ValueError:
         return None
-    exe = shutil.which(argv[0])
+    exe = programs.find(argv[0])
     if exe is None:
         return None
     argv[0] = exe
@@ -258,7 +258,8 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     try:
         if sys.platform == "win32":
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                [programs.require("taskkill", programs.of_windows()), "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=15,
                 check=True,
