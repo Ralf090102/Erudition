@@ -124,10 +124,14 @@ def choose(home: str) -> str | None:
 
 
 def say(text: str) -> None:
+    """A line on stderr. One that can't be written there changes no exit code."""
     # platform: Windows gives a program's stderr the old code page, and None when it was closed.
     if sys.stderr is not None:
-        sys.stderr.buffer.write(f"erudition: {text}\n".encode("utf-8", "backslashreplace"))
-        sys.stderr.buffer.flush()
+        try:
+            sys.stderr.buffer.write(f"erudition: {text}\n".encode("utf-8", "backslashreplace"))
+            sys.stderr.buffer.flush()
+        except OSError:
+            pass
 
 
 def is_guard(args: list[str]) -> bool:

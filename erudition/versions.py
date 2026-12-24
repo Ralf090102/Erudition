@@ -433,7 +433,7 @@ class Versions:
         by its path, the wheel is what uv takes: no index is asked for this
         package, and the path is a new one, so uv's cache knows nothing of it.
         uv gets its hash too, since it runs the new folder's Python before
-        anything can be compared (one from before 0.5.4 looks at it only when
+        anything can be compared (one from before 0.5.3 looks at it only when
         it is told to). The file is read again once uv has read it,
         and what uv made of it is compared with the bytes that were judged."""
         from erudition import upgrade

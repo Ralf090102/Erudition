@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -342,6 +343,28 @@ def test_on_windows_a_start_looks_at_current_again_before_it_runs_the_newest(mon
     assert answers == [] and capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("gone", [0.006, 0.023, 0.09])
+def test_on_windows_a_start_waits_for_a_current_that_is_being_replaced(tmp_path, monkeypatch, capsys, gone):
+    """The name was gone for 6 to 23 ms where that was measured, and a slower
+    machine may take longer. The clock is a stand-in that only the launcher's
+    own rests move on, so a busy machine makes no difference."""
+    from erudition.launcher import windows
+
+    for version in ("0.22.0", "0.23.0"):
+        for path in map(Path, (windows.python(str(tmp_path), version), windows.program(str(tmp_path), version))):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("a program", encoding="utf-8")
+    rested: list[float] = []
+
+    def rest(seconds: float) -> None:
+        rested.append(seconds)
+        if sum(rested) >= gone:
+            (tmp_path / "current").write_bytes(b"0.22.0\n")
+
+    monkeypatch.setattr(windows, "time", SimpleNamespace(sleep=rest))
+    assert (windows.choose(str(tmp_path)), capsys.readouterr().err) == ("0.22.0", "")
+
+
 @posix_only
 @pytest.mark.parametrize("shell", ["bash", "dash", "zsh"])
 def test_each_shell_takes_the_same_form_of_current(broken, tmp_path, shell):
@@ -398,6 +421,31 @@ def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_p
     assert (done.returncode, done.stdout) == (code, b"")
     [line] = done.stderr.decode().splitlines()
     assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
+
+
+def nobody_reads(how: str) -> int:
+    """A stderr that takes nothing."""
+    if how == "read only":
+        return os.open(os.devnull, os.O_RDONLY)
+    reads, writes = os.pipe()
+    os.close(reads)
+    return writes
+
+
+@pytest.mark.parametrize("how", ["read only", "a pipe without a reader"])
+@pytest.mark.parametrize("versions, args, code", [((), GUARD[0], 2), ((), ("--version",), 127), (("0.22.0",), GUARD[0], 0), (("0.22.0",), ("--version",), 0)],
+                         ids=["no version, the guard", "no version", "no current, the guard", "no current"])
+def test_a_line_that_nobody_can_read_changes_no_answer(tmp_path, form, versions, args, code, how):
+    if form == "posix" and how != "read only":
+        pytest.skip("the signal of such a pipe ends the shell")
+    machine = Machine(tmp_path, form, *versions)
+    (machine.home / "current").unlink(missing_ok=True)
+    stderr = nobody_reads(how)
+    try:
+        done = subprocess.run([*machine.command, *args], input=b"", stdout=subprocess.PIPE, stderr=stderr, timeout=60, cwd=machine.repo)
+    finally:
+        os.close(stderr)
+    assert done.returncode == code, done
 
 
 def _package(machine: Machine) -> Path:
