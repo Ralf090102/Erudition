@@ -102,6 +102,7 @@ _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] |
     ("aws-key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), None),
     ("google-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}"), None),
     ("slack-token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), None),
+    ("pypi-token", re.compile(r"\bpypi-Ag[A-Za-z0-9_-]{50,}"), None),
     (
         "jwt",
         re.compile(r"\beyJ[A-Za-z0-9_-]{10,}+(?P<rest>\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})?"), _with_rest("jwt")),
@@ -121,6 +122,23 @@ _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] |
 _LAST_RULE = ("stripe-key", _UNDERSCORE_KEY_RE, None)
 """Runs after every other rule, the deny terms too: a key's shape may be the
 start of a longer secret, which the other rules mask to its end."""
+
+_PREFIXES = {
+    "private-key": ("PRIVATE KEY-----",), "anthropic-key": ("sk-ant-",), "openai-key": ("sk-",),
+    "github-token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), "aws-key": ("AKIA", "ASIA"), "google-key": ("AIza",),
+    "slack-token": ("xox",), "pypi-token": ("pypi-Ag",), "stripe-key": ("sk_", "rk_"),
+}
+"""The rules for a token that who issued it can be told from, each with what such a token holds."""
+_NAMES_BEGIN_SO_TOO = {"openai-key": re.compile(r"\bsk-(?=[\w-]{0,200}\d)(?=[\w-]{0,200}[A-Z])[\w-]{20,}")}
+"""`sk-` begins class names too (`sk-toggleable__label-arrow`): a key also has a digit and a capital."""
+_TOKENS = [(name, _PREFIXES[name], _NAMES_BEGIN_SO_TOO.get(name, pattern)) for name, pattern, _ in (*_RULES, _LAST_RULE) if name in _PREFIXES]
+
+
+def token_in(line: str) -> str | None:
+    """The rule of the first token in `line` that its own prefix gives away,
+    else None: a name, an address or a random text alone is none."""
+    return next((name for name, prefixes, pattern in _TOKENS
+                 if any(prefix in line for prefix in prefixes) and pattern.search(line)), None)
 
 
 def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:

@@ -42,6 +42,7 @@ from fnmatch import fnmatchcase
 from itertools import accumulate, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from erudition import access, shellread
@@ -277,6 +278,15 @@ _ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
+
+_TAKES_NOTHING = frozenset(
+    "am apply archive bisect blame branch cat-file check-ignore checkout cherry cherry-pick clean clone config describe diff fetch for-each-ref"
+    " format-patch fsck gc grep help init lfs log ls-files ls-remote ls-tree maintenance merge merge-base mv notes pull push range-diff rebase"
+    " reflog remote reset restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status submodule switch"
+    " symbolic-ref tag version whatchanged worktree".split())
+"""The commands of git that put no change of the working tree into the next commit. Any other one may be an alias that does."""
+_PATHSPEC = re.compile(r"(:[!^]|:\(exclude\))?((?!message\Z)[^:$`~{][^$`{]*)", re.DOTALL)
+_NOT = ":(exclude)"
 
 RepoCheck = Callable[[Path], "str | None"]
 
@@ -1087,6 +1097,105 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
     if call.repo is None:
         return f"{account} can't {sub} here: can't tell which repo"
     return asked(can_write, call.repo)
+
+
+class Taken(NamedTuple):
+    """What goes into a commit from the working tree: all of it, or what `paths` name, by their full path. `new` says how
+    `git ls-files` lists the files in it that git doesn't follow yet; None when they stay out."""
+
+    paths: tuple[str, ...] = ()
+    new: tuple[str, ...] | None = ("--exclude-standard",)
+
+
+class Commit(NamedTuple):
+    """A `git commit` of a command: the repo's top folder, what it takes from the working tree, and whether it holds what is
+    staged beside that."""
+
+    top: Path
+    taken: tuple[Taken, ...]
+    staged: bool
+
+
+def commits(command: str, cwd: str | None, reader: ModuleType) -> Iterator[Commit]:
+    """Each commit that `command` makes in a repo that can be told, with what the command itself adds before it."""
+    if cwd is None or any(_GIT_ENV.search(word) for c in reader.commands(command) for word in c.words):
+        return
+    added: list[tuple[Path, Taken]] = []
+    for call in (call for whole in reader.scripts(command) for call in _calls_of(whole, None, (_slashed(cwd),))):
+        words = [word.replace(LIVE, "$") for word in call.args]
+        for at in (i for i, word in enumerate(words) if _program(word) == "git"):
+            for stand in (stand for stand in call.stands if LIVE not in stand):
+                git = read_git(words[at + 1 :], Path(stand))
+                if git.repo is None or git.sub is None or git.sub in _TAKES_NOTHING:
+                    continue
+                folder = Path(_on_disk(os.path.realpath, git.repo.as_posix()))
+                if (top := _top(folder)) is None:
+                    continue
+                if git.sub == "commit":
+                    yield _commit(git.rest, folder, top, tuple(taken for place, taken in added if place == top))
+                elif "xargs" in words[:at] or git.sub not in ("add", "stage"):
+                    added.append((top, Taken()))
+                elif taken := _added(git.rest, folder):
+                    added.append((top, taken))
+
+
+def _top(folder: Path) -> Path | None:
+    """The top folder of the repo that `folder` is in."""
+    return next((place for place in (folder, *folder.parents) if _on_disk(os.path.lexists, (place / ".git").as_posix())), None)
+
+
+def _added(rest: list[str], folder: Path) -> Taken | None:
+    """What `git add` with the words `rest` takes in `folder`, None for nothing."""
+    options, words = _git_options(rest, "", "", ("--chmod", "--pathspec-from-file"))
+    if not {"n", "--dry-run"}.isdisjoint(options) or not (words or options):
+        return None
+    paths = _pathspecs(words, folder)
+    if paths is None or not {"p", "i", "e", "--patch", "--interactive", "--edit", "--pathspec-from-file"}.isdisjoint(options):
+        return Taken()
+    if not {"u", "--update"}.isdisjoint(options):
+        return Taken(paths, None)
+    return Taken(paths, () if not {"f", "--force"}.isdisjoint(options) else ("--exclude-standard",))
+
+
+def _commit(rest: list[str], folder: Path, top: Path, added: tuple[Taken, ...]) -> Commit:
+    options, words = _git_options(rest, "mFCct", "Su", (
+        "--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash", "--author", "--date", "--template",
+        "--cleanup", "--trailer", "--pathspec-from-file"))
+    if not {"a", "--all", "p", "--patch", "--interactive", "--pathspec-from-file"}.isdisjoint(options):
+        return Commit(top, (*added, Taken((), None)), True)
+    if not words:
+        return Commit(top, added, True)
+    paths = _pathspecs(words, folder)
+    named = Taken() if paths is None else Taken(paths, ("--exclude-standard",) if added else None)
+    return Commit(top, (*added, named), True) if paths is None or not {"i", "--include"}.isdisjoint(options) else Commit(top, (named,), False)
+
+
+def _git_options(rest: list[str], given: str, glued: str, long: tuple[str, ...]) -> tuple[set[str], list[str]]:
+    """The options among the words of a git command, by letter or long name, and its other words. Those of `given` and `long`
+    are given a value, glued or as the next word; one of `glued` takes only what stands glued to it."""
+    options, others, words = set[str](), list[str](), iter(rest)
+    for word in words:
+        if word == "--":
+            others += words
+        elif word[:2] == "--":
+            name, has_value, _ = word.partition("=")
+            options.add(name)
+            if name in long and not has_value:
+                next(words, None)
+        elif word[:1] == "-" and word != "-":
+            letters = "".join(takewhile(lambda letter: letter not in given + glued, word[1:]))
+            options |= set(letters)
+            if word[len(letters) + 1 :] and word[len(letters) + 1 :] in tuple(given):
+                next(words, None)
+        else:
+            others.append(word)
+    return options, others
+
+
+def _pathspecs(words: list[str], folder: Path) -> tuple[str, ...] | None:
+    """`words` that name files, as seen from anywhere; None when only the shell or git knows what one names."""
+    found = [_PATHSPEC.fullmatch(_slashed(word)) for word in words]
+    return None if None in found else tuple(_NOT * bool(each[1]) + _slashed(os.path.join(folder, each[2])) for each in found if each)
 
 
 def _config_writes_remote(rest: list[str]) -> bool:
