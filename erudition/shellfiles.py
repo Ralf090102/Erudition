@@ -401,7 +401,7 @@ def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | No
 
 
 def _run_powershell(shell: _Shell, command: str) -> None:
-    for part in [part for pipeline in psread.read(command) or [] for part in pipeline.commands if part.words and not part.is_value and not part.assigned]:
+    for part in [part for pipeline in psread.read(command.replace(LIVE, "?")) or [] for part in pipeline.commands if part.words and not part.is_value and not part.assigned]:
         words = _with_slashes(part, shell)
         name = words[0][0].casefold()
         operands, paths, patterned = _parameters(words[1:])
@@ -1045,7 +1045,7 @@ class _PowerShellWalk:
 
     def run(self, command: str) -> list[_Opened]:
         chain: list[_Step] = []
-        for pipeline in psread.read(command) or []:
+        for pipeline in psread.read(command.replace(LIVE, "?")) or []:
             for at, part in enumerate(pipeline.commands):
                 if not part.depth and not at and pipeline.joiner != "&&":
                     chain = [_NEVER] if pipeline.joiner else []

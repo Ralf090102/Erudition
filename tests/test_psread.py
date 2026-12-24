@@ -46,6 +46,7 @@ def _said(command: str) -> list[list[str]] | None:
     ("echo $x/foo $x.foo $x[0] a$x $x\"b\" $x.f('a').g $env:X\\y $x-y @args", [
         [V, "0"], [V, "a"], ["echo", f"{V}/foo", V, V, f"a{V}", f"{V}b", V, f"{V}\\y", f"{V}-y", V]]),
     ("echo ('a') @('a','b') (git x).y", [["a"], ["a", "b"], ["git", "x"], ["echo", "a", "a", "b", V]]),
+    ("echo $('a' | b; c | d) $('a'; 'b')", [["a"], ["b"], ["c"], ["d"], ["a"], ["b"], ["echo", V, V]]),
     # Assignments, blocks, functions and expressions.
     ("$x = git push; $env:X = 'a'; [int]$y, $z = 1, 2", [["git", "push"], ["a"], ["1", "2"]]),
     ("if ($?) { git a } elseif (git b) { c } else { d } e f", [[V], ["git", "a"], ["git", "b"], ["c"], ["d"], ["e", "f"]]),

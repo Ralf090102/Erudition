@@ -95,7 +95,8 @@ DESTRUCTIVE = [
     "wsl git push --force",
     "python -c \"import os; os.system('git push --force')\"",
     "Start-Process git -ArgumentList 'push', '--force' -Wait",
-    "Start-Process -FilePath git -ArgumentList 'reset --hard' -WorkingDirectory C:\\x",
+    "Start-Process -FilePath git -ArgumentList 'reset --hard' -Wait",
+    "saps git 'clean -fd'",
 ]
 
 IN_ANOTHERS_REPO = [
@@ -111,11 +112,10 @@ IN_ANOTHERS_REPO = [
     "git -C '<own>' push origin x",
     "cd <own>; cd <ours>; git commit -m x",
     "powershell -Command \"cd '<own>'; git commit -m x\"",
-    "pwsh -WorkingDirectory <own> -Command \"git commit -m x\"",
     "iex \"cd '<own>'\"; git commit -m x",
     "cmd /c \"cd /d <own> && git commit -m x\"",
     "bash -c 'cd \"<own>\" && git commit -m x'",
-    "Start-Process git -ArgumentList 'commit -m x' -WorkingDirectory <own>",
+    "Start-Process git -ArgumentList '-C <own> commit -m x'",
     "cd <own> 2>$null; git commit -m x",
 ]
 
@@ -412,6 +412,11 @@ UNREAD = [
     ("$c = @'\ngit commit -m x\n'@\n$c + ' -a' | powershell -Command -", "git commit"),
     ("cmd /c \"git push %FLAGS%\"", "git push"),
     ("bash -c \"git push $x\"", "git push"),
+    # Forms that aren't followed: a folder given by parameter, and what only `cmd` reads.
+    ("pwsh -WorkingDirectory C:\\x -Command \"git commit -m x\"", "git commit"),
+    ("Start-Process git -ArgumentList 'commit -m x' -WorkingDirectory C:\\x", "git commit"),
+    ("cmd /c \"cd C:\\x & git push\"", "git push"),
+    ("cmd /c 'git ^push'", "git push"),
 ]
 
 
