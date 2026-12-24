@@ -1841,7 +1841,7 @@ def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch,
     [made] = [argv for argv in asked if argv[:2] == [REAL_UV, "venv"]]
     assert made[2:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
     [filled] = [argv for argv in asked if argv[:3] == [REAL_UV, "pip", "install"]]
-    assert "--verify-hashes" in filled, "a uv from before 0.5.4 wouldn't look at the wheel's hash"
+    assert "--verify-hashes" in filled, "a uv from before 0.5.3 wouldn't look at the wheel's hash"
 
 
 # --- on Windows alone ------------------------------------------------------
