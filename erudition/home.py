@@ -561,7 +561,8 @@ class _Home:
 
     def _decisions(self) -> Iterator[dict[str, Any]]:
         """Dated lines of the readable project notes' Decisions, and of their
-        spill notes: notes beside one whose name holds "Decisions"."""
+        spill notes: notes beside one whose name holds "Decisions". `side`
+        marks a line of the latter, which has no project's page."""
         spills = [rel for rel in self.scan.notes if "decisions" in rel.rpartition("/")[2][:-3].casefold()]
         for entry in self._rail_entries():
             note = self.scan.notes.get(entry.rel)
@@ -569,7 +570,7 @@ class _Home:
             folder = entry.rel.rpartition("/")[0]
             for rel in spills:
                 if rel.rpartition("/")[0] == folder and rel != entry.rel and self.note(rel) is not None:
-                    yield from _dated(self.scan.notes[rel].lines, rel, entry.name)
+                    yield from ({**item, "side": True} for item in _dated(self.scan.notes[rel].lines, rel, entry.name))
             yield from _dated(lines, entry.rel, entry.name)
 
     def projects(self) -> dict[str, Any]:

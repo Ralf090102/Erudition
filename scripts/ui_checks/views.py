@@ -730,6 +730,7 @@ def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_ne
     new = page.locator("#new")
     new.locator("li").first.wait_for()
     assert "ovens on at six." in new.locator("li").first.inner_text(), new.inner_text()
+    assert new.locator("li a").first.get_attribute("href") == "#/note/01-Projects/Bakery/Bakery%20Decisions.md"
     ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
     with page.expect_request("**/api/seen") as asked:
         new.get_by_role("button", name="Mark seen").click()
@@ -752,6 +753,7 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
     page.locator("#new li").first.wait_for()
     titles = inner_texts(page.locator("#new li .title"))
     assert titles == ["Newest", "Middle", "Oldest"], titles
+    assert page.locator("#new li a").first.get_attribute("href") == f"#/project/{BAKERY}"
     page.get_by_role("link", name="Middle").click()
     soon(page, lambda: "open=m1" in page.url)
     s.context.unroute_all(behavior="ignoreErrors")

@@ -781,7 +781,7 @@ def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vau
     ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
     marked = ui_world.NOW.replace(hour=0)
     count, items = new_of(vault, home.Live(marked=marked))
-    assert [(item["title"], item["project"]) for item in items] == [("raised beds, they drain.", "Garden")] and count == 1
+    assert [(item["title"], item["project"], item["side"]) for item in items] == [("raised beds, they drain.", "Garden", True)] and count == 1
     assert new_of(vault, home.Live(marked=marked), acme_view(vault)) == (0, [])
 
 
