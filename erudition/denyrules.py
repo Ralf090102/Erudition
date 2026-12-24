@@ -782,10 +782,12 @@ class _Settings:
         self.perms = dict(perms) if isinstance(perms, dict) else {}
         self.deny = [r for r in self.perms["deny"] if isinstance(r, str)] if isinstance(self.perms.get("deny"), list) else []
         self.owned, self.cut_off = _owned(known, self.deny), "adding" in known
+        self.stale: set[str] = set()
         self.drop: list[str] = []
         self.add: list[str] = []
 
     def turn(self, want: list[str], stale: set[str]) -> None:
+        self.stale = stale
         self.drop = [r for r in self.deny if r in stale and r in self.owned]
         self.add = [r for r in want if r not in self.deny]
 
@@ -794,7 +796,8 @@ class _Settings:
         return {"owned": sorted(self.owned | set(self.add)), "adding": self.add}
 
     def done(self) -> dict:
-        return {"owned": sorted((self.owned - set(self.drop)) | set(self.add))}
+        """Without a rule that a run dropped and was cut off before it said so."""
+        return {"owned": sorted((self.owned - self.stale) | set(self.add))}
 
     def write(self, vault: Path) -> None:
         deny = [r for r in self.deny if r not in self.drop] + self.add
