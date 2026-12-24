@@ -2299,6 +2299,127 @@ def check_threads_that_take_long_appear_when_they_are_there(site: Callable[..., 
         assert page.get_by_text("Not up to date").count() == 0
 
 
+def replaced(words: str) -> Callable[[str, str], str]:
+    return lambda text, new: text.replace(words, new)
+
+
+def comes_back_to(page: Page, at: str) -> None:
+    """By way of another view, which is seen in between."""
+    page.evaluate("location.hash = '#/memories'")
+    title(page, "What agents remember")
+    page.evaluate("at => { location.hash = at; }", at)
+
+
+def an_answer_counts_unless_a_newer_one_came(site: Callable[..., Site], at: str, path: str, place: str, says: Callable[[str, str], str]) -> None:
+    """Two questions for the document of the view at `at` are under way, as
+    when a person leaves it and comes back. One that nobody answers takes
+    nothing from the other, whichever ends first. `says` puts new words into
+    an answer, which stand in `place` then."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    log_line(s, "Greased the tins")
+    settled(page)
+    page.route(re.compile(path), held.append)
+
+    def asks() -> Route:
+        before = len(held)
+        comes_back_to(page, at)
+        soon(page, lambda: len(held) > before)
+        return held[-1]
+
+    def answered(route: Route, new: str) -> None:
+        got = route.fetch()
+        route.fulfill(response=got, json=json.loads(says(got.text(), new)))
+
+    def shows(new: str) -> bool:
+        page.wait_for_timeout(300)
+        return page.locator(place, has_text=new).count() > 0 and page.get_by_text(re.compile("Not up to date|couldn't be")).count() == 0
+
+    first, second = asks(), asks()
+    second.abort()
+    page.wait_for_timeout(200)
+    answered(first, "Came after nothing")
+    assert shows("Came after nothing"), "the answer was dropped for a question nobody answered"
+    first, second = asks(), asks()
+    answered(first, "Came before nothing")
+    assert shows("Came before nothing")
+    second.abort()
+    assert shows("Came before nothing"), "the question nobody answered was news"
+    first, second = asks(), asks()
+    answered(second, "Newest")
+    assert shows("Newest")
+    answered(first, "Too late")
+    assert shows("Newest"), "an older answer took the place of a newer one"
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_homes_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/", r"/api/home$", "#today", replaced("Greased the tins"))
+
+
+def check_the_threads_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/", r"/api/active$", "#working", replaced("Order form and prices"))
+
+
+def check_the_sidebars_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, "#/log", r"/api/home$", "main", replaced("Greased the tins"))
+
+
+def check_a_projects_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/project/{BAKERY}", r"/api/project$", ".activity", replaced("Greased the tins"))
+
+
+def check_a_threads_answers_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/thread/{SHOP}", r"/api/thread$", "h1", replaced("Order form and prices"))
+
+
+def check_a_threads_settings_count_in_turn(site: Callable[..., Site]) -> None:
+    an_answer_counts_unless_a_newer_one_came(site, f"#/thread/{SHOP}", r"/api/context-settings\?", "#fills",
+                                             lambda text, new: json.dumps({**json.loads(text), "refused": new}))
+
+
+def check_a_note_that_is_gone_stays_gone(site: Callable[..., Site]) -> None:
+    """Two questions about it were under way when the server said so: one
+    ends without an answer, the other brings what stood in it before."""
+    s = site(shop, page_world)
+    page, held = s.page, list[Route]()
+    go(page, f"#/project/{BAKERY}")
+    settled(page)
+    page.route("**/api/project", held.append)
+    for n in (1, 2):
+        comes_back_to(page, f"#/project/{BAKERY}")
+        soon(page, lambda n=n: len(held) == n)
+    before = held[0].fetch()
+    (s.vault / BAKERY).unlink()
+    gone = page.get_by_text("Nothing is at this address")
+    gone.wait_for(timeout=9_000)
+    for ends in (held[1].abort, lambda: held[0].fulfill(response=before)):
+        ends()
+        page.wait_for_timeout(300)
+        assert gone.is_visible()
+    expected_trouble(s, "ERR_FAILED", "404")
+
+
+def check_after_a_slow_answer_the_next_gets_the_time_it_needs(site: Callable[..., Site]) -> None:
+    """A page that was opened waited 7 s for its threads, and nothing was
+    given up meanwhile. What changes then isn't given up after the
+    usual 5 s."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    takes(page, "/api/active", 7_000)
+    page.route("**/api/changes", lambda route: route.fulfill(json={"tags": route.request.post_data_json["have"]}))
+    page.reload()
+    page.locator("#working .feature h3").wait_for(timeout=9_500)
+    page.unroute("**/api/changes")
+    settled(page)
+    given_up: list[str] = []
+    page.on("requestfailed", lambda request: given_up.append(request.url))
+    sowing(s)
+    page.locator("#working").get_by_role("link", name="Sow the winter seeds").first.wait_for(timeout=2 * 10_500)
+    assert given_up == []
+
+
 def check_an_unchanged_bar_is_left_alone(site: Callable[..., Site]) -> None:
     """Each answer says that the server is there. The bar for when it isn't
     is touched only when that changes."""

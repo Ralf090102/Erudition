@@ -1005,6 +1005,25 @@ def check_two_ticked_at_once(site: Callable[..., Site]) -> None:
     assert D1 in log_of(s, MARCH_5) and D2 in log_of(s, MARCH_10)
 
 
+def check_the_two_buttons_mean_the_drafts_that_are_ticked(site: Callable[..., Site]) -> None:
+    """One of the two ticked is handled elsewhere: the focus doesn't stay on
+    the button that meant both."""
+    s = reviewing(site)
+    for box in s.page.locator("#needs").get_by_role("checkbox").all():
+        box.check()
+    bulk = s.page.locator(".bulk")
+    bulk.get_by_role("button", name="Approve").focus()
+    interface = load_interface(s.vault, load_manifest(s.vault))
+    pending.resolve_pending(s.vault, interface, ["d2"], today=ui_world.NOW.date())
+    until(lambda: s.page.wait_for_timeout(50) or squeeze(bulk.inner_text()) == "1 selected: Approve Discard")
+    assert not focused(s.page).startswith("bulk"), focused(s.page)
+    asked: list[dict] = []
+    s.page.on("request", lambda request: asked.append(request.post_data_json) if request.url.endswith("/api/drafts") else None)
+    bulk.get_by_role("button", name="Approve").click()
+    answered(s)
+    assert D1 in log_of(s, MARCH_5) and len(asked) == 1 and "d2" not in json.dumps(asked), asked
+
+
 def check_undo_changes_nothing(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     before = [(s.vault / rel).read_bytes() for rel in (MARCH_5, MARCH_10)]

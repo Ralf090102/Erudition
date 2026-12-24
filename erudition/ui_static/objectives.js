@@ -37,6 +37,8 @@ function items(path) {
 }
 const idOf = (path, line) => `${path} ${line}`;
 const isTwice = (line, all) => all.filter(item => item.line === line).length > 1;
+/* Nothing was typed in it and nothing sent: it holds the note's own words. */
+const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
 /* The item a reword belongs to: the one with its line, else the only one
@@ -123,7 +125,7 @@ export function block(path, openOnly = false) {
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
     if (item && !editing.has(item.id)) editing.set(item.id, edit);
-    else loose.push(edit);
+    else if (!isOnlyOpened(edit)) loose.push(edit);
   }
   const isEdited = item => editing.has(item.id), show = item => itemRow(path, item, list, editing.get(item.id));
   const shown = openOnly ? all.filter(item => !item.done || O.justTicked.has(`${path}\n${item.text}`) || isEdited(item)) : all;

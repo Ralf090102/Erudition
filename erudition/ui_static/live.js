@@ -26,8 +26,8 @@ const loadOf = name => {
    through. `tried` is the tag that asked for a load which failed: only
    another tag asks for the next. A load that nobody answered tried nothing.
    One that isn't answered within the `limit` is given up, so what changes
-   after it isn't held up; a server that is only slow gets twice as long the
-   next time, whether its answer came too late or not at all. */
+   after it isn't held up; one that took longer than usual, answered or given
+   up, gives the next twice that time. */
 export async function loading(name, answer) {
   const load = loadOf(name), at = performance.now();
   load.under++;
@@ -35,15 +35,36 @@ export async function loading(name, answer) {
   try {
     const said = await answer, took = performance.now() - at;
     load.failed = !!said.error;
-    if (took < LIMIT_MS) load.limit = LIMIT_MS;
-    else if (!load.failed) load.limit = Math.min(Math.max(2 * took, load.limit), LONGEST_MS);
-    else if (!said.status) load.limit = Math.min(2 * load.limit, LONGEST_MS);
+    load.limit = took < LIMIT_MS ? LIMIT_MS : Math.min(2 * took, LONGEST_MS);
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
     else if (load.failed && !said.status) load.tried = undefined;
     return said;
   } finally {
     load.under--;
   }
+}
+
+/* The order of the answers to one question that is asked again and again. An
+   answer counts although a newer question is on its way, and one that is
+   older than the newest answer is dropped. A question that nobody answered
+   stands in no answer's way, and says so only while none came since it was
+   asked. `lost`: the server said meanwhile that the document is gone. */
+export function turns() {
+  let asked = 0, newest = 0, answers = 0;
+  return {
+    ask: () => ({turn: ++asked, before: answers}),
+    takes({turn, before}, said) {
+      if (said.error && !said.status) return answers === before;
+      if (turn < newest) return false;
+      newest = turn;
+      answers++;
+      return true;
+    },
+    lost() {
+      newest = asked;
+      answers++;
+    },
+  };
 }
 
 const seen = () => document.visibilityState === "visible" && S.key && S.entry && !S.out && !S.gone;

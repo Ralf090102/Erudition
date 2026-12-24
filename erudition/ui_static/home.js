@@ -9,7 +9,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
 import {read} from "./server.js";
-import {loading} from "./live.js";
+import {loading, turns} from "./live.js";
 import {bar, legend, ridge, threadCard} from "./ridge.js";
 import {compactControl, isWritten, seen} from "./compact.js";
 import {waitingPart, total, asked, openInT3} from "./waiting.js";
@@ -17,17 +17,16 @@ import {syncLine, watch} from "./sync.js";
 import {heard, asking, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
 const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
-const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeAsked: 0, activeDrawn: 0, panel: null};
+const H = {turns: turns(), error: null, timer: 0, active: null, activeDoc: null, activeError: null, activeTurns: turns(), panel: null};
 
 function load(refresh) {
   loadHome(refresh === true);
   loadActive();
 }
 async function loadHome(refresh = false, limit = undefined) {
-  const turn = ++H.asked, railTurn = asking();
+  const turn = H.turns.ask(), railTurn = asking();
   const home = await loading("home", read(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined, limit));
-  if (turn < H.drawn) return;
-  H.drawn = turn;
+  if (!H.turns.takes(turn, home)) return;
   H.error = home.error ?? null;
   if (!home.error) {
     S.home = home;
@@ -38,13 +37,11 @@ async function loadHome(refresh = false, limit = undefined) {
   }
   drawSoon();
 }
-/* What fails here leaves the rows drawn before, marked as not up to date,
-   unless an earlier question was answered while nobody answered this one. */
+/* What fails here leaves the rows drawn before, marked as not up to date. */
 async function loadActive(limit = undefined) {
-  const turn = ++H.activeAsked, had = H.activeDoc;
+  const turn = H.activeTurns.ask();
   const said = await loading("active", read("/api/active", {}, limit));
-  if (turn < H.activeDrawn || said.error && !said.status && H.activeDoc !== had) return;
-  H.activeDrawn = turn;
+  if (!H.activeTurns.takes(turn, said)) return;
   H.activeError = said.error ?? null;
   if (!said.error) {
     [H.active, H.activeDoc] = [said.threads ?? [], said];
@@ -210,6 +207,6 @@ function view() {
 }
 export default {
   load, follows, view, band, enter: () => load(),
-  ready: () => (H.drawn > 0 || !!H.error) && !!(H.active || H.activeError),
+  ready: () => !!(S.home || H.error) && !!(H.active || H.activeError),
   title: () => "",
 };

@@ -340,6 +340,31 @@ def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(si
     assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
 
 
+def check_a_reword_that_was_only_opened_goes_with_its_line(site: Callable[..., Site]) -> None:
+    """The note stands, the line is gone: nothing was typed, so nothing is
+    offered as lost. What was typed is, and so is the answer to a "Save"."""
+    s, page = working(site)
+    changed = page.get_by_text("This changed meanwhile.")
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", ""))
+    objective(page, "First").wait_for(state="hidden")
+    assert changed.count() == 0 and page.locator(".edit").count() == 0
+    reword(page, "Second", "Second, in my words")
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] Second\n", ""))
+    changed.wait_for()
+    assert page.get_by_label("Objective", exact=True).input_value() == "Second, in my words"
+    page.get_by_role("button", name="Close").click()
+    page.get_by_role("button", name="Change: Third").click()
+    page.get_by_role("button", name="Reword").click()
+    write_objectives(s.vault, "- [ ] Third\n", "- [ ] Fourth\n")
+    page.keyboard.press("Enter")
+    changed.wait_for()
+    assert "- [ ] Fourth\n" in note_of(s) and "Third" not in note_of(s)
+
+
 def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
     s, page = working(site)
     page.locator("#needs").get_by_role("button", name="Edit").nth(1).click()
@@ -949,6 +974,33 @@ def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Ca
     assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
     page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
     assert focused(page) == "turn off unused calendar", focused(page)
+
+
+def check_a_refusal_moves_no_focus_in_another_thread(site: Callable[..., Site]) -> None:
+    """The person has opened a thread with the same unused servers when the
+    refusal comes: its button, which acts, doesn't get the focus."""
+    s, page = opened_setup(site, before=with_calendar)
+    held: list[Route] = []
+    page.route("**/api/context-setting", held.append)
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").focus()
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+
+    def as_garden(route: Route) -> None:
+        got = route.fetch(post_data=json.dumps({"thread": GARDEN}))
+        said = json.loads(got.text().replace(GARDEN, SHOP))
+        calendar(said)
+        route.fulfill(response=got, json=said)
+
+    page.route("**/api/thread", as_garden)
+    page.route("**/api/context-settings?*", lambda route: route.continue_(url=route.request.url.replace(SHOP, GARDEN)))
+    go(page, f"#/thread/{SHOP}")
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for(timeout=8_000)
+    before = focused(page)
+    held[0].fulfill(json={"refused": "The settings file changed while it was being written"})
+    toast(page, "The settings file changed while it was being written.")
+    page.wait_for_timeout(300)
+    assert focused(page) == before and not before.startswith("turn off unused"), (before, focused(page))
 
 
 def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable[..., Site]) -> None:

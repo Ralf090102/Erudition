@@ -17,8 +17,8 @@ Every open tab learns of a change within 2 seconds, and nothing is loaded when n
 5. **Waiting threads.** T3 Code is asked about a thread at once, beside its 15 s round, when the thread's transcript shows a question opened or answered or a turn ended since T3's last word; at most once in 2 s a thread.
 6. The Log, Memories, Health, Settings, search and the roadmap are read when they are opened, as today.
 7. (Added 2026-12-24, from the second review.) What a redraw keeps:
-   - The control with the focus stays only in the same view of the same thread or note. A control that acts on a set (the unused servers, the access files that wait) is another one when the set is another: its key names the set.
-   - An answer counts although a newer question is on its way. A question that nobody answered says nothing once an earlier one was answered. A load that took more than its limit's first 5 s gets twice its time from then on.
+   - The control with the focus stays only in the same view of the same thread or note. A control that acts on a set (the unused servers, the access files that wait, the drafts that are ticked) is another one when the set is another: its key names the set.
+   - An answer counts although a newer question is on its way. A question that nobody answered says nothing once an earlier one was answered, and takes nothing from an earlier one that is answered after it. A load that took more than its limit's first 5 s gets twice its time from then on.
    - Every active thread's compactions are looked at, so "Compact" on Home notices one in any thread: a row of `/api/active` says how many it had.
    - A "Reword" that was only opened isn't lost text.
 

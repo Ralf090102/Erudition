@@ -6,7 +6,7 @@ import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, read, keep, kept as stored} from "./server.js";
-import {loading} from "./live.js";
+import {loading, turns} from "./live.js";
 import {panel, breakdown, unusedKey} from "./context.js";
 import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
@@ -24,8 +24,8 @@ let commands = !!stored("commands"), how = !!stored("how");
 const id = () => S.route.arg || S.thread;
 function current() {
   if (!kept.has(id())) {
-    kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
-      settings: undefined, refused: null, settingsDoc: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
+    kept.set(id(), {turns: turns(), text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
+      settings: undefined, refused: null, settingsDoc: null, settingsTurns: turns(), moving: new Map(),
       tree: {}, projects: new Set()});
   }
   return kept.get(id());
@@ -37,10 +37,9 @@ function load() {
   askSettings(id(), current());
 }
 async function loadThread(thread, t, limit = undefined) {
-  const turn = ++t.asked, from = mark();
+  const turn = t.turns.ask(), from = mark();
   const doc = await loading(`thread:${thread}`, read("/api/thread", {thread}, limit));
-  if (turn < t.drawn || doc.error && !doc.status && (t.doc || S.out)) return;
-  t.drawn = turn;
+  if (!t.turns.takes(turn, doc) || doc.error && !doc.status && (t.doc || S.out)) return;
   if (doc.error) {
     t.error = doc.error;
     return drawSoon();
@@ -60,10 +59,12 @@ function follows() {
   const thread = id(), t = thread && current();
   return thread ? [
     {name: `thread:${thread}`, held: () => t.doc, load: limit => loadThread(thread, t, limit), lost: () => {
+      t.turns.lost();
       Object.assign(t, {doc: null, text: "", error: "It isn't known here any more"});
       drawSoon();
     }},
     {name: `settings:${thread}`, held: () => t.settingsDoc, load: limit => askSettings(thread, t, limit), lost: () => {
+      t.settingsTurns.lost();
       Object.assign(t, {settings: null, refused: null, settingsDoc: null});
       drawSoon();
     }}] : [];
@@ -117,10 +118,9 @@ async function askTree(thread, t, again = false) {
 
 /* What the thread's account's settings say. Asked after each change too. */
 async function askSettings(thread, t, limit = undefined) {
-  const turn = ++t.settingsAsked;
+  const turn = t.settingsTurns.ask();
   const said = await loading(`settings:${thread}`, read(`/api/context-settings?thread=${encodeURIComponent(thread)}`, undefined, limit));
-  if (turn < t.settingsDrawn || said.error) return;
-  t.settingsDrawn = turn;
+  if (said.error || !t.settingsTurns.takes(turn, said)) return;
   const news = !t.settingsDoc || JSON.stringify(said) !== JSON.stringify(t.settingsDoc);
   [t.settings, t.refused, t.settingsDoc] = [said.settings ?? null, said.refused ?? null, said];
   if (news) drawSoon();
@@ -169,7 +169,7 @@ async function offAll(thread, t, keys) {
   await askSettings(thread, t);
   for (const key of keys) t.moving.delete(`server ${key}`);
   t.turningOff = false;
-  if (made.length < keys.length) passFocus(unusedKey(keys.slice(made.length)), unusedKey([]));
+  if (made.length < keys.length && id() === thread) passFocus(unusedKey(keys.slice(made.length)), unusedKey([]));
   if (refused) notify(`${reason(refused)}.`);
   if (made.length) {
     notify(`${plural(made.length, "server")} off for this account ${WHEN(t.settings?.live)}.`, "Undo", async () => {
