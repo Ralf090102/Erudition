@@ -30,7 +30,7 @@ from erudition.manifest import ManifestError, folded
 from erudition.sessions import Record, followed
 from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
-from erudition.vaultscan import Stamp, _entries, _is_link
+from erudition.vaultscan import _entries, _is_link
 
 FOLDER_LIMIT = 40
 UNREADABLE = (ManifestError, InterfaceError, OSError, UnicodeDecodeError)
@@ -72,31 +72,12 @@ def of(config: EruditionConfig, record: Record, view: AccountView | None, config
     return FileSight(declared, view, str(config_dir), repo.roots, repo.name, sources)
 
 
-class _Folder:
-    """Where a folder leads and where each link in it does. It is seen at
-    each look, and listed again only once something came or went in it."""
-
-    def __init__(self, path: str) -> None:
-        self.path = path
-        self._listed: tuple[Stamp | None, tuple[str, ...] | None] | None = None
-
-    def seen(self) -> tuple[Stamp | None, str, tuple[tuple[str, str], ...] | None]:
-        """Its stamp, its real path, and each link's name, in the form names
-        are compared in, with its target; None for a folder that can't be listed."""
-        stamp = changes.stamp(Path(self.path))
-        if self._listed is None or self._listed[0] != stamp:
-            self._listed = stamp, self._links() if stamp else ()
-        links = self._listed[1]
-        # platform: Windows gives a folder a short name too (`A-LONG~1`), which its stamp's place keeps.
-        place = stamp.place if stamp and "~" not in os.path.basename(self.path) else followed(self.path)
-        return stamp, place, None if links is None else tuple(
-            (folded(name), followed(os.path.join(self.path, name))) for name in links)
-
-    def _links(self) -> tuple[str, ...] | None:
-        try:
-            return tuple(entry.name for entry in _entries(self.path) if _is_link(entry))
-        except (OSError, ValueError):
-            return None
+def _links_in(folder: str) -> tuple[str, ...] | None:
+    """Their names, None for a folder that can't be listed."""
+    try:
+        return tuple(entry.name for entry in _entries(folder) if _is_link(entry))
+    except (OSError, ValueError):
+        return None
 
 
 class FileSight:
@@ -156,11 +137,17 @@ class FileSight:
         return targets.get(folded(name)) or (followed(path) if "~" in name else os.path.join(place, name))
 
     def _look(self, folder: str) -> tuple[bool, str, dict[str, str] | None]:
-        """Whether the folder is there, where it leads, and its links."""
+        """Whether the folder is there, where it leads, and where each link in
+        it does, by its name in the form names are compared in; None for the
+        links of one that can't be listed. It is seen at each look, and listed
+        again only once something came or went in it."""
         if folder not in self._places:
-            seen = self.sources.parts.once(("folder", folder), None, lambda: _Folder(folder)).seen
-            stamp, place, links = self.sources.value(("links in", folder), seen)
-            self._places[folder] = stamp is not None, place, None if links is None else dict(links)
+            stamp = self.sources.stamp(Path(folder)) if self.sources.asked else changes.stamp(Path(folder))
+            names = self.sources.parts.once(("links in", folder), stamp, lambda: _links_in(folder)) if stamp else ()
+            # platform: Windows gives a folder a short name too (`A-LONG~1`), which its stamp's place keeps.
+            place = stamp.place if stamp and "~" not in os.path.basename(folder) else self._leads_to(folder)
+            self._places[folder] = stamp is not None, place, None if names is None else {
+                folded(name): self._leads_to(os.path.join(folder, name)) for name in names}
         return self._places[folder]
 
     def is_top(self, folder: str, top: str) -> bool:
