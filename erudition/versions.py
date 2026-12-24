@@ -667,7 +667,7 @@ class Versions:
             starts = os.access(place, os.X_OK)
             try:
                 if not starts or _bytes_of(place) != wanted:
-                    put(place, wanted, 0o755)
+                    self._take_the_place(place, wanted)
             except OSError as exc:
                 refused = f"couldn't write the launcher {place} ({_why(exc)})"
                 if not starts:

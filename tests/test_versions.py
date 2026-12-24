@@ -1982,18 +1982,31 @@ def test_a_launcher_that_cannot_be_written_is_said_and_the_old_one_stays(machine
     machine.release(NEW)
     machine.program.write_bytes(was := machine.program.read_bytes() + (b"" if WINDOWS else b"\n"))
     monkeypatch.setattr(launcher, "for_windows" if WINDOWS else "for_posix", lambda *args: b"another text")
-    put = versions.put
-
-    def refused(path, data, mode=0o644):
-        if path == machine.program:
-            raise PermissionError(13, "Permission denied", f"{path}-{secrets.token_hex(4)}.new")
-        put(path, data, mode)
-
-    monkeypatch.setattr(versions, "put", refused)
+    why = refuses_to_write(monkeypatch, machine.program.name)
     code, out = machine.upgrade(capsys)
     said = [line for line in out if "couldn't" in line]
-    assert (code, said) == (0, [f"⚠️ upgrade: couldn't write the launcher {machine.program} ([Errno 13] Permission denied)"]), "said once"
+    assert (code, said) == (0, [f"⚠️ upgrade: couldn't write the launcher {machine.program} ({why})"]), "said once"
     assert machine.program.read_bytes() == was and machine.says() == f"erudition {NEW}"
+
+
+@pytest.mark.timeout(300)
+def test_an_older_launcher_that_runs_is_replaced(machine, monkeypatch):
+    machine.install(OLD)
+    machine.release(NEW)
+    with monkeypatch.context() as before:
+        script, added = launcher.bridge, b"\n# as an older version wrote it\n"
+        before.setattr(launcher, "bridge", lambda home: script(home) + added)
+        python = launcher.python_of(machine.program.read_bytes())
+        older = launcher.for_windows(machine.home, python) if WINDOWS else machine.program.read_bytes() + added
+    machine.program.write_bytes(older)
+    assert machine.says() == f"erudition {OLD}" and machine.versions.on_the_path(machine.program) == "launcher"
+
+    code, out, steps = ran(machine, None, session="runs")
+
+    assert code == 0 and "second name" in steps and not any("launcher" in line for line in out), (out, steps)
+    assert machine.program.read_bytes() != older and machine.versions.on_the_path(machine.program) == "launcher"
+    assert machine.says() == f"erudition {NEW}"
+    assert ran(machine, None, session="none")[0] == 0 and os.listdir(machine.bin) == [machine.program.name]
 
 
 # --- what uv is asked and what it offers -----------------------------------
@@ -2825,6 +2838,17 @@ def test_a_program_that_goes_away_during_the_swap_is_said_with_the_way_to_a_new_
     assert code == 0 and unmoved.says() == f"erudition {NEW}", out
 
 
+@pytest.mark.timeout(300)
+def test_a_program_that_went_away_beside_its_second_name_is_there_again(unmoved, capsys, monkeypatch):
+    """A run that ends without a launcher then leaves an `erudition`, too."""
+    ended_at(unmoved, "second name", session="runs")
+    unmoved.program.unlink()
+    with monkeypatch.context() as broken:
+        refuses_the_launcher(unmoved, broken)
+        assert unmoved.upgrade(capsys)[0] == 1
+    assert unmoved.says() == f"erudition {OLD}" and os.listdir(unmoved.bin) == [unmoved.program.name]
+
+
 def test_no_text_names_the_command_that_deletes_the_launcher():
     """uv deletes the `erudition` on the PATH with its install, whatever is there by then."""
     package = Path(erudition.__file__).parent
@@ -3188,17 +3212,17 @@ def test_an_install_that_is_reached_another_way_with_a_session_running(machine, 
 @windows_only
 @pytest.mark.timeout(300)
 def test_uvs_program_that_runs_makes_room_for_the_launcher(unmoved, capsys):
-    """Windows replaces no program that runs, and still renames it. The next
-    upgrade after the session has ended deletes it."""
+    """Windows replaces no program that runs as long as it has one name. The
+    second one goes with the next upgrade after the session has ended."""
     with started(unmoved) as session:
         code, out = unmoved.upgrade(capsys)
         assert (code, out[-1]) == (0, unmoved.holds()) and unmoved.says() == f"erudition {NEW}"
-        [away] = unmoved.bin.glob(".erudition.exe-????????.old")
-        assert unmoved.upgrade(capsys)[0] == 0 and away.exists() and session.poll() is None
+        [second] = unmoved.bin.glob(".erudition.exe-????????.old")
+        assert unmoved.upgrade(capsys)[0] == 0 and second.exists() and session.poll() is None
         session.stdin.close()
         assert session.wait(30) == 0
     until = time.monotonic() + 20
-    while away.exists() and time.monotonic() < until:
+    while second.exists() and time.monotonic() < until:
         assert unmoved.upgrade(capsys)[0] == 0
     assert os.listdir(unmoved.bin) == [unmoved.program.name] and unmoved.says() == f"erudition {NEW}"
 
@@ -3207,7 +3231,7 @@ def test_uvs_program_that_runs_makes_room_for_the_launcher(unmoved, capsys):
 @pytest.mark.timeout(300)
 def test_uvs_program_that_a_session_reads_gets_the_bridge_and_the_launcher_after_it(unmoved, capsys):
     """A session that imported `mcp` has its program open as a zip file, as
-    Python opens any: it can be neither replaced nor renamed."""
+    Python opens any: nothing takes its place, whatever other names it has."""
     cli, cached = (unmoved.package() / "cli.py").read_bytes(), _tree(unmoved.cache / "archive-v0")
     assert os.stat(unmoved.package() / "cli.py").st_nlink > 1, "the file is uv's cache's too"
     with started(unmoved) as session, open(unmoved.program, "rb"):
@@ -3467,26 +3491,31 @@ class TestReleases:
         everything_works(released_by_uv, SECOND)
 
     def test_no_start_fails_during_the_move(self, released_by_uv, capsys):
-        """200 at least, from before the move until after it. On Windows a
-        program that runs makes room for the launcher by two renames; a start
-        in the moment between them finds none, is counted and tried again."""
-        machine, over, missed = released_by_uv, threading.Event(), []
+        """200 at least, from before the move until after it, and each finds a
+        program. On Windows a start that is under way while the launcher takes
+        its program's place may end with 1; it is counted and tried again."""
+        machine, over, ran_into_it = released_by_uv, threading.Event(), []
 
-        def start(_: int) -> str:
-            try:
+        def program() -> tuple[int, int]:
+            found = os.stat(machine.program)
+            return found.st_size, found.st_mtime_ns
+
+        def start() -> str:
+            before = program()
+            done = subprocess.run([str(machine.program), "--version"], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=machine.world["tmp"])
+            if WINDOWS and done.returncode == 1 and program() != before:
+                ran_into_it.append(threading.get_ident())
                 return machine.says()
-            except FileNotFoundError:
-                missed.append(1)
-                assert WINDOWS
-                return machine.says()
+            assert (done.returncode, done.stderr) == (0, ""), done
+            return done.stdout.strip()
 
         def starts() -> list[str]:
             said: list[str] = []
             while not over.is_set() or len(said) < 200:
-                said.append(start(0))
+                said.append(start())
             return said
 
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(2) as pool:
             running = [pool.submit(starts) for _ in range(2)]
             try:
                 upgraded(machine, SECOND)
@@ -3494,9 +3523,9 @@ class TestReleases:
                 over.set()
             said = [each.result(timeout=300) for each in running]
         with capsys.disabled():
-            print(f"\n{sum(map(len, said))} starts during the move, {len(missed)} found no program")
+            print(f"\n{sum(map(len, said))} starts during the move, {len(ran_into_it)} ran into the swap")
         assert all(set(each) <= {f"erudition {FIRST}", f"erudition {SECOND}"} and each[0] != each[-1] == f"erudition {SECOND}" for each in said)
-        assert len(missed) <= 2
+        assert len(set(ran_into_it)) == len(ran_into_it), "one swap can end one start of each of the two"
 
     def test_doctor_and_the_next_upgrade_see_that_uv_put_its_program_back(self, released_by_uv):
         machine = released_by_uv
