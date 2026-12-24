@@ -63,9 +63,9 @@ What the personal account is told of the 57 sessions, up to 07:00 UTC on 2026-12
 
 | | Rows | Different, if it is the top | Different, if it isn't |
 |---|---|---|---|
-| Story | 5,198 | 0 | 20 |
-| What fills it | 2,019 | 0 | 0 |
-| How it got here | 4,959 | 0 | 16 |
+| Story | 5,282 | 0 | 20 |
+| What fills it | 2,087 | 0 | 0 |
+| How it got here | 5,156 | 0 | 16 |
 
 All 20 are a `git show <revision>:<file>` in the folder the session began in, and that folder is the repo's top: nothing differs on the page. In a folder below the top the file is now told by its name alone. Every other name in these sessions was absolute, or relative to the folder its call ran in.
 
