@@ -24,18 +24,20 @@ What each builder of this release proposes. The release's ticket puts them in, i
 
 **README, How it got here:**
 
-> What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it read. One still at work stands in the turn that started it.
+In Limits, the line "How it got here starts at the last compaction … isn't listed" becomes:
+
+> - How it got here starts at the last compaction, whose summary is its first turn. What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it opened, by a tool or a command. Files that Claude Code loaded for it by itself (a `CLAUDE.md`, a rule) come last, are marked "Claude Code" and don't count as read. A subagent still at work stands in the turn that started it, and its numbers follow within some ten seconds. Subagents from before the last compaction aren't listed; one line says how many they are.
 
 **README, Inputs:**
 
-> Sessions in which only a subagent read a target are counted apart. "Never read" means neither did.
+"A search in a file counts as reading it; what a subagent or a failed shell command read isn't counted." becomes:
 
-Drop "a subagent or" from "what a subagent or a failed shell command read isn't counted".
+> A search in a file counts as reading it; what a failed shell command read isn't counted. Sessions in which only a subagent read a target are counted apart ("by a subagent alone in 2 more"), and "never read" means that no subagent did either.
 
 **DESIGN, How it got here:**
 
-> - A subagent's own window is one muted line under its row, with a twisty when it read files. Its numbers are never cut.
+> - A subagent's own window is one muted line under its row, with a twisty when it held files. Its numbers are never cut. What isn't listed is one muted line too, where the others stand.
 
 **CLAUDE.md:**
 
-> - `subagents.py` reads a session's subagents, only when asked; no once-a-second question may.
+> - `subagents.py` reads a session's subagents, only when asked; no once-a-second question looks into their folder, so it is never named on `changes.Sources`. While a call of the session has no result, `threadpage._at_work` puts how far they got into the thread's document, which the clock makes old every ten seconds, and `thread.js` asks for the tree again when that changed.
