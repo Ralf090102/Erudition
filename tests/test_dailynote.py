@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
 import time
@@ -52,6 +53,47 @@ def test_a_failed_write_leaves_the_note_and_no_temp_file(tmp_path, monkeypatch):
         dailynote.write_atomic(tmp_path, target, "lost\n")
     assert target.read_text(encoding="utf-8") == "kept\n"
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [".gitignore", "n.md"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a file there has no such mode")
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664, 0o444])
+def test_a_file_that_is_replaced_keeps_its_mode_and_is_never_wider_meanwhile(tmp_path, monkeypatch, mode):
+    """A settings file with a token in it is 0600 for a reason."""
+    target, seen = tmp_path / "settings.json", []
+    target.write_text("old\n", encoding="utf-8")
+    target.chmod(mode)
+    for step in ("fchmod", "fsync"):
+        does = getattr(os, step)
+        monkeypatch.setattr(dailynote.os, step, lambda f, *to, does=does: (seen.append(os.fstat(f).st_mode & 0o777), does(f, *to)))
+    dailynote.write_atomic(tmp_path, target, "new\n")
+    assert target.read_text(encoding="utf-8") == "new\n" and target.stat().st_mode & 0o777 == mode
+    assert len(seen) == 2 and not any(was & ~mode for was in seen)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link to a file needs a privilege there")
+def test_a_new_file_gets_the_mode_that_any_new_file_gets(tmp_path):
+    (tmp_path / "any").write_text("", encoding="utf-8")
+    dailynote.write_atomic(tmp_path, tmp_path / "new", "new\n")
+    assert (tmp_path / "new").stat().st_mode == (tmp_path / "any").stat().st_mode
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link to a file needs a privilege there")
+@pytest.mark.parametrize("guessed", [False, True], ids=["the name of an older release", "the very name"])
+def test_a_link_laid_where_the_temp_file_goes_is_never_written_through(tmp_path, monkeypatch, guessed):
+    """On another volume than the vault that is the target's own folder, and
+    in an account's config folder anything may lie."""
+    victim, target = tmp_path / "victim", tmp_path / "settings.json"
+    for path in (victim, target):
+        path.write_text("kept\n", encoding="utf-8")
+    workdir = dailynote.ensure_workdir(tmp_path / ".erudition")
+    if guessed:
+        monkeypatch.setattr(dailynote.secrets, "token_hex", lambda *_: "guessed")
+    link = workdir / f".write-{'guessed' if guessed else f'{os.getpid()}-{threading.get_ident()}'}.erudition.tmp"
+    link.symlink_to(victim)
+    with pytest.raises(FileExistsError) if guessed else contextlib.nullcontext():
+        dailynote.write_atomic(tmp_path, target, "new\n")
+    assert victim.read_text(encoding="utf-8") == "kept\n" and link.is_symlink()
+    assert target.read_text(encoding="utf-8") == ("kept\n" if guessed else "new\n")
 
 
 def test_a_write_removes_what_a_killed_one_left_an_hour_ago_and_nothing_else(tmp_path):

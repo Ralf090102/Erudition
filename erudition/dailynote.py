@@ -14,10 +14,13 @@ so a writer can hand the same newline back to `write_atomic`.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
-import threading
+import secrets
+import stat
+import sys
 import time
 from pathlib import Path
 
@@ -94,14 +97,19 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
 
 
 def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
-    """`write_atomic` for bytes; `target` may lie outside the vault."""
+    """`write_atomic` for bytes; `target` may lie outside the vault. A file
+    that is replaced keeps its mode."""
     target = Path(os.path.realpath(target))
     target.parent.mkdir(parents=True, exist_ok=True)
     workdir = ensure_workdir(Path(vault) / WORKDIR)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
-    temp = temp_dir / f".write-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
+    temp = temp_dir / f".write-{secrets.token_hex(16)}.erudition.tmp"
+    mode = _mode_of(target)
+    fresh = _opened_anew(temp, 0o666 if mode is None else mode)
     try:
-        with temp.open("wb") as f:
+        with fresh as f:
+            if sys.platform != "win32" and mode is not None:
+                os.fchmod(f.fileno(), mode)
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
@@ -110,6 +118,20 @@ def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
     finally:
         temp.unlink(missing_ok=True)
     _drop_leftovers(temp_dir, written)
+
+
+def _mode_of(target: Path) -> int | None:
+    """None for a file that isn't there, and on Windows, where files have none."""
+    if sys.platform != "win32":
+        with contextlib.suppress(FileNotFoundError):
+            return stat.S_IMODE(target.stat().st_mode) & 0o777
+    return None
+
+
+def _opened_anew(path: Path, mode: int) -> io.BufferedWriter:
+    """`path`, made by this call and by nobody before: its folder may be
+    another account's, who could have laid a link there."""
+    return open(path, "xb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), mode))
 
 
 def _drop_leftovers(folder: Path, now: float) -> None:
