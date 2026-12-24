@@ -54,6 +54,8 @@ if [ -f "$e_home/current" ] && { { IFS= read -r e_version && ! IFS= read -r e_mo
   become "$e_version" "$@"
 fi
 
+# platform: a write to a pipe that nobody reads kills a shell before it can answer.
+trap '' PIPE
 e_newest=''
 for e_folder in "$e_home"/versions/*; do
   e_version=${e_folder##*/}

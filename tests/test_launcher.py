@@ -436,8 +436,6 @@ def nobody_reads(how: str) -> int:
 @pytest.mark.parametrize("versions, args, code", [((), GUARD[0], 2), ((), ("--version",), 127), (("0.22.0",), GUARD[0], 0), (("0.22.0",), ("--version",), 0)],
                          ids=["no version, the guard", "no version", "no current, the guard", "no current"])
 def test_a_line_that_nobody_can_read_changes_no_answer(tmp_path, form, versions, args, code, how):
-    if form == "posix" and how != "read only":
-        pytest.skip("the signal of such a pipe ends the shell")
     machine = Machine(tmp_path, form, *versions)
     (machine.home / "current").unlink(missing_ok=True)
     stderr = nobody_reads(how)
