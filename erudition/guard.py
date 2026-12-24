@@ -286,6 +286,16 @@ _SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END
                            r"|(?:[ef]?grep|rg) --(?:count|quiet|silent)", re.DOTALL)
 _ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
 _ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
+_ONLY_PRINTS = {**dict.fromkeys("cat cut echo egrep fgrep grep head ls nl pwd tail tr".split(), ".*"), "cd": "(?!-).*",
+                "sed": r"-n [\d,$]+p(?!.* -).*", "wc": "(?!.*--).*"}
+"""The programs, with the words they may have, that start no other one, write no file and open none but those they name."""
+_AWK_PATTERN = r"/(?:[^/\\\n\[]|\\.|\[(?!\^?\])[^\]\[/\\\n]+\])+/"
+_AWK_WORDS = ("BEGIN|END|print|printf|next|exit|if|else|in|length|substr|g?sub|match|index|split|to(?:low|upp)er|NR|FNR|NF|FS|OFS|FILENAME|RSTART|RLENGTH"
+              "|[A-Za-z]")
+_AWK_THAT_PRINTS = re.compile(
+    rf"\s*(?:{_AWK_PATTERN})?(?>(?:[,;{{}}(~!\n]|&&|\|\|)\s*(?:{_AWK_PATTERN})?|[ \t<=+*%?:)\]\[$-]|\d+|\"(?:[^\"\\\n]|\\.)*\"|(?:{_AWK_WORDS})(?!\w))*+")
+"""A program of awk in which every sign is known: no other program, no file by a name that it makes. A slash begins a pattern
+only where nothing can be divided, and no pattern or bracket is taken that one awk ends elsewhere than another."""
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
@@ -503,9 +513,24 @@ def _starts_python(args: list[str]) -> bool:
         {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
 
 
+def _only_prints(command: shellread.Command) -> bool:
+    """Whether a command does nothing but print what it reads in files that its own words name."""
+    if command.inner or command.texts or command.grouped or command.opened or command.closed or LIVE in "".join(command.words) or any(
+            command.words[i] != "/dev/null" for i in command.written):
+        return False
+    name, words = "".join(command.args[:1]), command.args[1:]
+    if name == "awk":
+        words = words[2 if words[:1] == ["-F"] else words[:1] != [] and words[0][:2] == "-F" :]
+        return bool(words and _AWK_THAT_PRINTS.fullmatch(words[0])) and not any(word[:1] == "-" or i and "=" in word for i, word in enumerate(words))
+    return name in _ONLY_PRINTS and bool(re.fullmatch(_ONLY_PRINTS[name], " ".join(words), re.DOTALL))
+
+
 def _in_code(pipelines: list[Pipeline]) -> bool:
     """True when code given to an interpreter names an access file: in a
-    heredoc, here-string or pipe into it, or beside its inline-code option."""
+    heredoc, here-string or pipe into it, or beside its inline-code option.
+    A line of which all that is known is that it prints gives code to none."""
+    if all(_only_prints(command) for pipeline in pipelines for command in pipeline.commands):
+        return False
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
             at = next((n for n, word in enumerate(command.words)
@@ -559,6 +584,10 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
 def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None, reader: ModuleType) -> str | None:
     """What only the reader's words show, last code for a shell that can't be read."""
     stands = tuple(dict.fromkeys((_slashed(cwd), _from(cwd, cwd).replace(LIVE, _slashed(cwd))))) if cwd else (LIVE,)
+    if (at_home := _HOME.sub("~", command)) != command:
+        for call in (call for whole in reader.scripts(at_home) for call in _calls_of(whole, None, stands)):
+            if refused := _reaches(call, vault):
+                return f"{account} {refused}"
     for whole in reader.scripts(command):
         calls = list(_calls_of(whole, None, stands))
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
@@ -584,10 +613,6 @@ def unread(whole: shellread.Script) -> str | None:
     """What a rule is about that the code in a script names which can't be read, else None."""
     codes = dict.fromkeys(script.unread for script in whole.within())
     return _ENCODED if _ENCODED in codes else next(filter(None, map(_guarded_name, codes)), None)
-    if (at_home := _HOME.sub("~", command)) != command:
-        for call in (call for whole in reader.scripts(at_home) for call in _calls_of(whole, None, stands)):
-            if refused := _reaches(call, vault):
-                return f"{account} {refused}"
 
 
 def _guarded_name(code: str) -> str | None:
@@ -664,6 +689,30 @@ def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path
                  and not (what == _AS_A_WHOLE and re.match(r"\w+=", word))), None)
 
 
+def _only_lists(call: Call, name: str, rest: list[str]) -> bool:
+    """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`, and a
+    word that ends in a slash (`${x// /}`) starts nothing."""
+    return name == "find" or bool(rest and not name) or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
+
+
+def _from_above(call: Call, name: str, rest: list[str], starts: list[str], vault: Path) -> str | None:
+    """`_FROM_ABOVE` when a word gives a program a folder that holds the vault and that it opens, or by its globs what is in
+    the vault. The place where a copy goes may hold it. A word of a search or a filter is one path or none."""
+    words = [word for before, word in zip(["", *call.args], call.args, strict=False) if before not in _FOLDER_OPTIONS and not re.match(r"\w+=", word)]
+    if any(map(_ERUDITION.fullmatch, call.args[: len(call.args) - len(rest)])):
+        return None
+    if name in _ONLY_SHOWS | _SEARCHES:
+        paths = [word for word in words[len(words) - len(rest) :] if word[:1] != "-"][_pattern_first(name, rest) :]
+    else:
+        given = [word for word in words if word[:1] != "-"]
+        goal = given[-1] if name in _TO_THE_LAST and given[2:] and not any(_NAMES_ITS_GOAL.fullmatch(f"{name} {word}") for word in rest) else None
+        paths = [path for word in words if word is not goal for path in (_paths_in(word) if _PLAIN_WORD.fullmatch(word) else [word])
+                 if path not in ("/", "~") or word[0] == path or path == "~" and word[:2] == "--"]
+    opens = name == "rg" or name not in _ONLY_SHOWS | {"ls"} or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest)
+    return next((_FROM_ABOVE for word in paths for path in _spread(word) if 0 < len(path) < _LONGEST_PATH and (
+        not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))) for start in starts if _holds_it(_from(start, path), vault, opens)), None)
+
+
 def _in_its_code(call: Call, at: int, starts: list[str], vault: Path | None) -> str | None:
     """What the code given to an interpreter that is no shell names."""
     programs = map(_program, call.args[: at + 1])
@@ -691,30 +740,6 @@ def _by_find(rest: list[str], given: bool, stands: list[str], vault: Path) -> st
     starts, tests, limits = _read_find(rest, given)
     if not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
         return None
-def _only_lists(call: Call, name: str, rest: list[str]) -> bool:
-    """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`, and a
-    word that ends in a slash (`${x// /}`) starts nothing."""
-    return name == "find" or bool(rest and not name) or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
-
-
-def _from_above(call: Call, name: str, rest: list[str], starts: list[str], vault: Path) -> str | None:
-    """`_FROM_ABOVE` when a word gives a program a folder that holds the vault and that it opens, or by its globs what is in
-    the vault. The place where a copy goes may hold it. A word of a search or a filter is one path or none."""
-    words = [word for before, word in zip(["", *call.args], call.args, strict=False) if before not in _FOLDER_OPTIONS and not re.match(r"\w+=", word)]
-    if any(map(_ERUDITION.fullmatch, call.args[: len(call.args) - len(rest)])):
-        return None
-    if name in _ONLY_SHOWS | _SEARCHES:
-        paths = [word for word in words[len(words) - len(rest) :] if word[:1] != "-"][_pattern_first(name, rest) :]
-    else:
-        given = [word for word in words if word[:1] != "-"]
-        goal = given[-1] if name in _TO_THE_LAST and given[2:] and not any(_NAMES_ITS_GOAL.fullmatch(f"{name} {word}") for word in rest) else None
-        paths = [path for word in words if word is not goal for path in (_paths_in(word) if _PLAIN_WORD.fullmatch(word) else [word])
-                 if path not in ("/", "~") or word[0] == path or path == "~" and word[:2] == "--"]
-    opens = name == "rg" or name not in _ONLY_SHOWS | {"ls"} or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest)
-    return next((_FROM_ABOVE for word in paths for path in _spread(word) if 0 < len(path) < _LONGEST_PATH and (
-        not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))) for start in starts if _holds_it(_from(start, path), vault, opens)), None)
-
-
     page = [*_slashed(asked(os.path.realpath, vault)).split("/"), ".erudition"]
     by_name = any(_FIND_BY_NAME.fullmatch(word) and ".erudition" in folded(_glob(value)) for word, value in tests)
     ways = dict.fromkeys(way for word in starts or ["."] for start in _spread(word) for way in _on_the_way(start, stands, page))
@@ -900,6 +925,22 @@ def _names(path: str, vault: Path | None) -> str | None:
     return _AS_A_WHOLE if spelled and (not below or _UNSURE.search(below[0])) else None
 
 
+def _holds_it(path: str, vault: Path, opens: bool = True) -> bool:
+    """Whether `path` is a folder that holds the vault, for a program that `opens` folders, or a glob that reaches into the
+    vault from above it."""
+    parts, root = _placed(path), _parts(asked(os.path.realpath, vault))
+    parts = parts[: parts.index("**")] if (anywhere := "**" in parts) else parts
+    return LIVE not in path and all(map(_fits, parts, root)) and (
+        opens or anywhere if len(parts) <= len(root) else parts[: len(root)] != root and bool(_UNSURE.search(parts[len(root)])))
+
+
+def _placed(path: str) -> list[str]:
+    """The parts of a path, its links followed as far as it holds no glob and nothing that only the shell knows."""
+    unsure = _UNSURE.search(path)
+    cut = path.rfind("/", 0, unsure.start()) + 1 if unsure else len(path)
+    return [*(_parts(_on_disk(os.path.realpath, path[:cut])) if cut else []), *_parts(path[cut:])]
+
+
 def _parts(path: str) -> list[str]:
     return [part for part in folded(_slashed(path)).split("/") if part not in ("", ".")]
 
@@ -925,22 +966,6 @@ def _paths_in(word: str) -> list[str]:
     parts = [] if _SPACE.search(word) else [re.sub(r"[{}]", "", part) for part in _FRAGMENT.split(word)]
     glued = [word[2:], *_GLUED.findall(word)] if word[:1] == "-" else []
     read = _FRAGMENT.split(unquote(word)) if "%" in word and "file:" in word.lower() else []
-def _holds_it(path: str, vault: Path, opens: bool = True) -> bool:
-    """Whether `path` is a folder that holds the vault, for a program that `opens` folders, or a glob that reaches into the
-    vault from above it."""
-    parts, root = _placed(path), _parts(asked(os.path.realpath, vault))
-    parts = parts[: parts.index("**")] if (anywhere := "**" in parts) else parts
-    return LIVE not in path and all(map(_fits, parts, root)) and (
-        opens or anywhere if len(parts) <= len(root) else parts[: len(root)] != root and bool(_UNSURE.search(parts[len(root)])))
-
-
-def _placed(path: str) -> list[str]:
-    """The parts of a path, its links followed as far as it holds no glob and nothing that only the shell knows."""
-    unsure = _UNSURE.search(path)
-    cut = path.rfind("/", 0, unsure.start()) + 1 if unsure else len(path)
-    return [*(_parts(_on_disk(os.path.realpath, path[:cut])) if cut else []), *_parts(path[cut:])]
-
-
     return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts, *read]))
 
 
