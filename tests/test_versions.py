@@ -2496,6 +2496,19 @@ def test_a_program_that_uv_put_elsewhere_stops_the_move_before_it_begins(unmoved
     assert _tree(unmoved.world["tmp"] / "share", unmoved.bin, elsewhere) == before
 
 
+@windows_only
+@pytest.mark.timeout(300)
+def test_a_move_does_not_warn_of_the_launcher_that_the_path_finds(unmoved, capsys, monkeypatch):
+    """PATHEXT is in capitals, so the PATH finds `erudition.EXE`."""
+    monkeypatch.setenv("PATH", os.pathsep.join([str(unmoved.bin), os.environ["PATH"]]))
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    code, out = unmoved.upgrade(capsys, found=upgrade.found_on_the_path)
+    assert code == 0 and not [line for line in out if "the PATH finds" in line], out
+    unmoved.uv_installs(OLD, "--force")
+    code, out = unmoved.upgrade(capsys, found=upgrade.found_on_the_path)
+    assert code == 0 and "was another program" in out[0] and not [line for line in out if "the PATH finds" in line], out
+
+
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("found", ["another", None])
 def test_a_move_says_when_the_path_finds_another_program_first(unmoved, capsys, found):
