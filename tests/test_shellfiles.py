@@ -464,6 +464,14 @@ def test_only_what_was_surely_read_is_told(command, result, files):
     ("gc FileSystem::C:\\code\\gone.md; ls", "Get-Content: Cannot find path 'C:\\code\\gone.md' because it does not exist.", []),
     ("popd; gc a.md", "", []),
     ("Get-ChildItem docs; $x = 1; gc a.md | Select-String y | Out-Host; gc b.md", "text", ["a.md", "b.md"]),
+    # What stands in braces or brackets may not have run, and what a variable was given wasn't shown.
+    ("gc a.md; '== b'; gc b.md, `\n  c.md; $x[1..3]; gc d.md", "text", ["a.md", "b.md", "c.md", "d.md"]),
+    ("if ($x) { gc a.md } else { gc b.md }; gc c.md", "text", ["c.md"]),
+    ("if (-not $x) { exit 1 }; gc a.md", "text", []),
+    ("if ($x) { cd docs }; gc a.md", "text", []),
+    ("$x = gc a.md; $y = (gc b.md).Count; gc c.md", "text", ["c.md"]),
+    ("Test-Path a.md && gc \"$(ls; ls)\" a.md; gc b.md", "text", ["b.md"]),
+    ("git commit -m @'\nit's text; gc a.md\n'@; gc b.md", "text", ["b.md"]),
 ])
 def test_a_powershell_command_tells_what_it_surely_read(command, result, files):
     assert told(command, result, WINDOWS, powershell=True) == [name if name[0] == "<" else f"C:\\code\\{name}" for name in files]
@@ -564,6 +572,7 @@ def test_a_drives_folder_means_nothing_elsewhere():
     ("Remove-Item a.md; Set-Content b.md x; echo c.md", []),
     ("cd ..\\other; gc a.md; Set-Location $x; gc b.md, D:\\c.md", ["C:\\other\\a.md", "D:\\c.md"]),
     ("gc 'a.md", []),
+    ("(gc a.md).Count; $x = gc b.md; if ($x) { gc c.md }; (cd docs); gc d.md", ["C:\\code\\a.md", "C:\\code\\c.md"]),
 ])
 def test_a_powershell_command(command, files):
     assert read_by(command, "C:\\code", powershell=True) == files

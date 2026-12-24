@@ -34,7 +34,7 @@ from functools import cached_property
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import ModuleType
 
-from erudition import commands, shellread
+from erudition import commands, psread, shellread
 from erudition.commands import LONGEST_COMMAND
 from erudition.shellread import LIVE, Command, Pipeline
 from erudition.transcript import _inside
@@ -110,17 +110,6 @@ _PS_PATHS = frozenset(("path", "literalpath"))
 _PS_VALUES = _PS_PATHS | frozenset(
     "pattern totalcount head first tail last encoding readcount delimiter stream filter include exclude credential context "
     "culture".split())
-_PS_PIECE = re.compile(r"""
-      (?P<text>@(?P<q>['"])[ \t]*\n[\s\S]*?\n(?P=q)@)
-    | '(?P<single>(?:[^']|'')*)'
-    | "(?P<double>(?:[^"`]|`[\s\S]|"")*)"
-    | `(?P<escaped>[\s\S])
-    | (?P<redirect>[\d*]?>>?(?:&\d)?)
-    | (?P<end>[|;\n])
-    | (?P<space>\s)
-    | (?P<comma>,)
-    | (?P<plain>[^\s'"`|;,>]+|[@&])""", re.VERBOSE)
-
 
 _IN_BIN = re.compile(r"/(?:usr/(?:local/)?|opt/homebrew/|opt/local/)?bin/")
 _MOVES = frozenset(("cd", "pushd", "popd"))
@@ -157,7 +146,7 @@ _COMPLAINT = re.compile(
 _PS_STAYS = re.compile(
     r"(?:get|test|select|sort|where|foreach|write|out|measure|format|new|remove|copy|move|rename|compare|group|resolve|split|join|"
     r"convertto|convertfrom|add|clear|set-content|set-item|start-sleep|invoke-webrequest|invoke-restmethod)(?:-\w+)?|"
-    r"gci|dir|gi|gp|gl|ni|md|ri|del|cpi|copy|mi|move|ft|fl|[%?]|if|else|}?|" + "|".join(map(re.escape, sorted(commands.KNOWN_TOOLS))))
+    r"gc|sls|type|gci|dir|gi|gp|gl|ni|md|ri|del|cpi|copy|mi|move|ft|fl|[%?]|" + "|".join(map(re.escape, sorted(commands.KNOWN_TOOLS))))
 _PS_MOVES = re.compile(
     rf"(?<![\w./\\-])(?:{'|'.join(_PS_CD)}|push-location|pushd|pop-location|popd|iex|invoke-expression|set-alias|sal)(?![\w./\\-])", re.I)
 _PS_ENDS = frozenset(("exit", "return", "break", "continue", "throw"))
@@ -412,12 +401,12 @@ def _shown(shell: _Shell, words: list[str], folder: str | None, ran_in: str | No
 
 
 def _run_powershell(shell: _Shell, command: str) -> None:
-    for part in _powershell(command) or []:
-        words = _with_slashes(part.words, shell)
+    for part in [part for pipeline in psread.read(command) or [] for part in pipeline.commands if part.words and not part.is_value and not part.assigned]:
+        words = _with_slashes(part, shell)
         name = words[0][0].casefold()
         operands, paths, patterned = _parameters(words[1:])
         if name in _PS_CD:
-            shell.move(next(iter(paths + operands), [LIVE])[0])
+            shell.move(LIVE if part.depth else next(iter(paths + operands), [LIVE])[0])
         elif name in _PS_READERS:
             if _PS_READERS[name] and not patterned:
                 operands = operands[1:]
@@ -425,7 +414,8 @@ def _run_powershell(shell: _Shell, command: str) -> None:
                 shell.read(path, shell.folder)
 
 
-def _with_slashes(words: list[list[str]], shell: _Shell) -> list[list[str]]:
+def _with_slashes(part: Command, shell: _Shell) -> list[list[str]]:
+    words = psread.values(part) or [[""]]
     return words if shell.is_windows else [[value.replace("\\", "/") for value in word] for word in words]
 
 
@@ -447,95 +437,6 @@ def _parameters(words: list[list[str]]) -> tuple[list[list[str]], list[list[str]
             if name in _PS_PATHS:
                 paths.append(value)
     return operands, paths, patterned
-
-
-@dataclass
-class _PsPart:
-    """A command of PowerShell's: how it is joined to the one before it, how
-    many braces it stands in, its words, each the values its commas part,
-    and whether it hides its errors, or hands them on with its output."""
-
-    joined: str = ""
-    depth: int = 0
-    words: list[list[str]] = field(default_factory=list)
-    is_quiet: bool = False
-    is_merged: bool = False
-
-
-def _powershell(command: str, by_and: bool = False) -> list[_PsPart] | None:
-    """The commands between `|`, `;` and new lines, and `by_and` also those
-    between `&&`, with `LIVE` for a variable; what a redirect writes to is
-    left out. None when a quote has no end."""
-    command = command.replace("\r\n", "\n").replace(LIVE, "?")
-    done = [_PsPart()]
-    word: str | None = None
-    listed = written = False
-    at = depth = 0
-
-    def end_word() -> None:
-        nonlocal word, listed, written
-        if word is None:
-            return
-        words = done[-1].words
-        if written:
-            written = False
-        elif listed and words:
-            words[-1].append(word)
-        else:
-            words.append([word])
-        word, listed = None, False
-
-    def end_command(by: str) -> None:
-        nonlocal listed, written
-        end_word()
-        last = done[-1]
-        if last.words or last.joined not in ("|", "||", "&&"):
-            done.append(_PsPart(by, depth))
-        elif by == "|":
-            last.joined = "||"
-        listed = written = False
-
-    while at < len(command):
-        if command[at] == "#" and word is None:
-            stop = command.find("\n", at)
-            at = len(command) if stop < 0 else stop
-            continue
-        if by_and and command.startswith("&&", at):
-            end_command("&&")
-            at += 2
-            continue
-        piece = _PS_PIECE.match(command, at)
-        if piece is None:
-            return None
-        at = piece.end()
-        kind, text = piece.lastgroup, piece.group()
-        if kind == "end":
-            end_command(text)
-        elif kind == "space":
-            end_word()
-        elif kind == "comma":
-            end_word()
-            listed = True
-        elif kind == "redirect":
-            end_word()
-            written = "&" not in text
-            done[-1].is_quiet = done[-1].is_quiet or written and text[0] in "2*"
-            done[-1].is_merged = done[-1].is_merged or not written
-        else:
-            depth += text.count("{") - text.count("}") if kind == "plain" else 0
-            word = (word or "") + _said(kind, piece)
-    end_word()
-    return [part for part in done if part.words]
-
-
-def _said(kind: str | None, piece: re.Match[str]) -> str:
-    if kind == "single":
-        return piece["single"].replace("''", "'")
-    if kind == "double":
-        return re.sub(r"`([\s\S])|\"\"|\$", lambda m: m[1] or ('"' if m[0] == '""' else LIVE), piece["double"])
-    if kind == "escaped":
-        return "" if piece["escaped"] == "\n" else piece["escaped"]
-    return LIVE if kind == "text" else piece.group().replace("$", LIVE)
 
 
 class Reading:
@@ -1133,7 +1034,7 @@ def _last_program(pipelines: list[Pipeline]) -> str:
 
 
 class _PowerShellWalk:
-    """The same for PowerShell, line by line: what stands in braces may not
+    """The same for PowerShell: what stands in braces or brackets may not
     have run, and nothing tells of a name but the result's error."""
 
     def __init__(self, cwd: str) -> None:
@@ -1143,49 +1044,38 @@ class _PowerShellWalk:
         self.steps: list[_Step] = []
 
     def run(self, command: str) -> list[_Opened]:
-        parts = _powershell(command, by_and=True) or []
         chain: list[_Step] = []
-        for at, part in enumerate(parts):
-            if part.joined == "||":
-                chain = [_NEVER]
-            elif part.joined not in ("&&", "|"):
-                chain = []
-            is_piped = parts[at + 1 : at + 2] != [] and parts[at + 1].joined == "|"
-            chain = [*chain, *self._part(part, chain, is_piped)]
+        for pipeline in psread.read(command) or []:
+            for at, part in enumerate(pipeline.commands):
+                if not part.depth and not at and pipeline.joiner != "&&":
+                    chain = [_NEVER] if pipeline.joiner else []
+                steps = self._part(part, chain, bool(at), at + 1 < len(pipeline.commands))
+                chain = chain if part.depth else [*chain, *steps]
         return self.files
 
-    def _part(self, part: _PsPart, chain: list[_Step], is_piped: bool) -> list[_Step]:
+    def _part(self, part: Command, chain: list[_Step], is_fed: bool, is_piped: bool) -> list[_Step]:
         """What the command does; gives what had to go well for it to."""
-        words = _with_slashes(part.words, self.shell)
+        words = _with_slashes(part, self.shell)
         name, said = words[0][0].casefold(), " ".join(value for word in words for value in word)
         operands, paths, patterned = _parameters(words[1:])
         needs = [*chain, *self.place.needs, *([_NEVER] if part.depth else [])]
         is_quiet = self.place.is_quiet or part.is_quiet or part.is_merged and is_piped or any(
             _PS_HIDES.fullmatch(word[0]) for word in words)
-        if name.startswith(LIVE):
-            return self._assigned(name, words[1:])
-        if name in _PS_READERS:
+        is_shown = not part.is_value and not part.assigned
+        if name in _PS_READERS and is_shown:
             if _PS_READERS[name] and not patterned:
                 operands = operands[1:]
             return [self._read(value, name, needs, is_quiet) for values in paths + operands for value in values]
         is_a_move = name in _PS_CD or name in ("push-location", "pushd", "pop-location", "popd")
-        if is_a_move and not part.depth and part.joined != "|" and not is_piped:
+        if is_a_move and is_shown and not part.depth and not is_fed and not is_piped:
             return self._move(name, words[1:], paths + operands, needs, is_quiet)
-        if name in _PS_ENDS:
+        if "erroractionpreference" in part.assigned.casefold():
+            self.place = replace(self.place, is_quiet=True)
+        elif name in _PS_ENDS and is_shown:
             self.place = replace(self.place, needs=_all_of(self.place.needs, (_NEVER,)))
-        elif _PS_MOVES.search(said) or not _PS_STAYS.fullmatch(name):
+        elif _PS_MOVES.search(said) or not part.is_value and not _PS_STAYS.fullmatch(name):
             self.place = replace(self.place, folder=None, pushed=())
         return [] if name in ("echo", "write-host", "write-output") else [_kept(self.steps, _Step())]
-
-    def _assigned(self, name: str, words: list[list[str]]) -> list[_Step]:
-        """`$name = …`, whose right side can be a command of its own."""
-        value = [word[0] for word in words if word != ["="]]
-        if "erroractionpreference" in name:
-            self.place = replace(self.place, is_quiet=True)
-        elif _PS_MOVES.search(" ".join([name.partition("=")[2], *value])) or value and not _PS_STAYS.fullmatch(value[0].casefold()) and (
-                len(value) > 1 or re.fullmatch(r"[A-Za-z][\w-]*", value[0])):
-            self.place = replace(self.place, folder=None, pushed=())
-        return [_kept(self.steps, _Step())]
 
     def _read(self, name: str, program: str, needs: list[_Step], is_quiet: bool) -> _Step:
         here = self.place
