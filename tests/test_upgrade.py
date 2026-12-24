@@ -234,6 +234,7 @@ def _host(world, **overrides) -> upgrade.Host:
         "launch": lambda argv, log_root: launched.append((argv, log_root)),
         "base_python": lambda: "C:/uv/python/cpython-3.13/python.exe",
         "in_use": lambda path: False,
+        "found": lambda prefix: str(world["bin"] / "erudition"),
     }
     fields.update(overrides)
     host = upgrade.Host(**fields)
@@ -1601,7 +1602,7 @@ def test_after_an_install_uv_and_the_next_upgrade_still_work(real):
     assert result.returncode == 0, result.stderr
     assert _what_is_installed(real) == OURS
     paths = _child_paths(real)
-    assert upgrade._source(paths, _host(real), paths.folder) == "pypi"
+    assert upgrade._source(paths.folder) == "pypi"
     assert _for_real(real, "0.12.5") == upgrade.Outcome(True, "installed 0.12.5")
 
 

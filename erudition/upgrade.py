@@ -714,6 +714,7 @@ class Host:
     launch: Callable[[list[str], Path], None] = launch_child
     base_python: Callable[[], str] = lambda: base_interpreter(Path(sys.prefix))
     in_use: Callable[[Path], bool] = held_by_a_process
+    found: Callable[[Path], str | None] = found_on_the_path
     stop_page: Callable[[Path], dict[str, Any] | None] = stop_page
     start_page: Callable[[Sequence[str], Page], str | None] = start_page
     step: Callable[[str], None] = lambda name: None
@@ -758,14 +759,12 @@ def _uv_dir(uv: str, *extra: str) -> Path:
     return Path(result.stdout.strip())
 
 
-def _source(paths: ToolPaths, host: Host, folder: Path) -> str | None:
+def _source(folder: Path) -> str | None:
     """`pypi` or `source (<where>)` for the install in `folder` (the tool
     folder, or `.prev` while `--check` leaves a restore pending). None when
-    this process isn't running from the uv tool folder."""
-    from erudition import access
-
+    uv installed nothing there."""
     receipt_path = folder / "uv-receipt.toml"
-    if not receipt_path.is_file() or not access.same_folder(host.prefix, paths.folder):
+    if not receipt_path.is_file():
         return None
     for info in dist_infos(folder):
         try:
@@ -782,6 +781,16 @@ def _source(paths: ToolPaths, host: Host, folder: Path) -> str | None:
             where = next((requirement[k] for k in ("directory", "editable", "git", "path", "url") if isinstance(requirement.get(k), str)), None)
             return f"source ({where})" if where else "pypi"
     return "pypi"
+
+
+def _runs_through_uvx(uv: str, host: Host) -> bool:
+    """Whether this runs from uv's cache, where `uvx` keeps what it runs."""
+    try:
+        said = _run([uv, "cache", "dir"], 60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    cache = said.stdout.strip()
+    return said.returncode == 0 and os.path.isabs(cache) and Path(os.path.realpath(host.prefix)).is_relative_to(os.path.realpath(cache))
 
 
 def _report_background_run(paths: ToolPaths) -> None:
@@ -1029,6 +1038,7 @@ class _Beside:
             raise Refusal(f"{target} is from before versions had folders of their own; to go back to it: uv tool install --force {PACKAGE}=={target}")
         if args.to is None and pin.problem:
             print(f"⚠️ upgrade: {pin.problem}")
+        self.refuse_another_place()
         if args.check:
             return self.say_what_would_happen(target)
         with _alone(versions):
@@ -1074,6 +1084,9 @@ class _Beside:
         print(f"✅ upgrade: {target} installed; a session that is open keeps {before} until it ends")
         if pin.version is not None and older(target, pin.version):
             print(f"⚠️ upgrade: the vault pins {pin.version}, so doctor's version check fails until the pin changes")
+        found = self.host.found(self.host.prefix) if first else None
+        if first and not self.is_the_place(found):
+            print(f"⚠️ upgrade: the PATH finds {f'{found} first' if found else 'no erudition'}, and the launcher is {self.place}")
         print(NEXT)
         return self.end()
 
@@ -1083,6 +1096,7 @@ class _Beside:
         from erudition.versions import Failed, State, check, command
 
         versions = self.versions
+        self.refuse_another_place()
         if self.args.check:
             return self.say_what_back_would_do()
         with _alone(versions):
@@ -1181,6 +1195,29 @@ class _Beside:
         """The `erudition` on the PATH, None when nobody knows it."""
         return self.paths.shim(self.host.platform == "win32") if self.paths else None
 
+    def is_the_place(self, found: str | None) -> bool:
+        """Whether the program that the PATH finds is the one that uv knows."""
+        from erudition import access
+
+        place = self.place
+        return (found is not None and place is not None and os.path.basename(found).lower() == place.name
+                and access.same_folder(Path(found).parent, place.parent))
+
+    def refuse_another_place(self) -> None:
+        """Until the first move `erudition` can be uv's link in a folder that
+        uv doesn't use any more. The launcher would lie beside it, and the link
+        would end with uv's install."""
+        found = self.host.found(self.host.prefix) if self.runs_from_uv() else None
+        if found is None or self.paths is None or self.is_the_place(found):
+            return
+        if Path(os.path.realpath(found)).is_relative_to(os.path.realpath(self.paths.folder)):
+            here = os.path.dirname(found)
+            raise Refusal(f"the erudition on the PATH is uv's in {here}, and uv puts its programs into {self.paths.bin} now; "
+                          f"run it again with UV_TOOL_BIN_DIR={here}")
+
+    def has_moved(self) -> bool:
+        return self.versions.current() is not None or self.on_the_path() == "launcher"
+
     def on_the_path(self) -> OnThePath | None:
         return self.versions.on_the_path(self.place, self.paths.folder) if self.place and self.paths else None
 
@@ -1200,7 +1237,13 @@ class _Beside:
         left = state.in_use if state else None
         if left is not None and self.versions.is_whole(left):
             return left
-        return _own_version(self.host)
+        from erudition.versions import home_of
+
+        if home_of(self.host.prefix) is not None:
+            return _own_version(self.host)
+        if newest := self.versions.newest():
+            return newest
+        raise Refusal(f"no version under {self.versions.folders} can run; install one: uv tool install --force {PACKAGE}")
 
     def tidy(self) -> bool:
         """What every run does first: have `current` name a version, finish a
@@ -1406,7 +1449,7 @@ def _page_server_anew(versions: Versions, host: Host, vault: Path | None, progra
 
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
     import erudition
-    from erudition import doctor, versions
+    from erudition import access, doctor, versions
     from erudition.dailynote import WORKDIR, read_json
     from erudition.pins import older
 
@@ -1422,19 +1465,26 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     _report_background_run(paths)
     windows = host.platform == "win32"
     current = _recover_interrupted(paths, windows, args.check)
+    is_the_tool = access.same_folder(host.prefix, paths.folder)
+    source, tool = _source(current) if is_the_tool else None, _tool_in(current)
+    beside = _Beside(args, host, versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step), vault, pin, paths, tool)
+    through_uvx = not is_the_tool and _runs_through_uvx(uv, host)
+    if (through_uvx or source is not None) and beside.has_moved():
+        return beside.back() if args.back else beside.run(target)
+    if through_uvx and (held_by_uv := _source(current)) != "pypi":
+        raise Refusal(f"the uv tool install here is a {held_by_uv}, which stays as it is" if held_by_uv else
+                      f"there is no uv tool install of {PACKAGE} here to move; install it with: uv tool install {PACKAGE}")
+    if tool is not None and (through_uvx or source == "pypi"):
+        if args.back:
+            return beside.back()
+        if (moves_to := _moves_to(args, target, tool)) is not None:
+            return beside.run(moves_to)
+        if through_uvx:
+            raise Refusal(f"{target} is from before versions had folders of their own; name a newer one: erudition upgrade --to <version>")
+    if args.back:
+        raise Refusal(f"this erudition ({host.executable}) has no version before it to go back to")
     held = _leftover_held(paths, host, windows)
     in_use = f"{paths.prev} is still in use by an old session; close it and rerun"
-    source = _source(paths, host, current)
-    there = versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step)
-    tool = _tool_in(current)
-    if args.back and source is None:
-        raise Refusal(f"this erudition is not a uv tool install ({host.executable}), and has no version before it to go back to")
-    if args.back:
-        return _Beside(args, host, there, vault, pin, paths, tool).back()
-    if source is not None and there.current() is not None:
-        return _Beside(args, host, there, vault, pin, paths, tool).run(target)
-    if source == "pypi" and tool is not None and (moves_to := _moves_to(args, target, tool)) is not None:
-        return _Beside(args, host, there, vault, pin, paths, tool).run(moves_to)
     if args.to is None and pin.problem:
         print(f"⚠️ upgrade: {pin.problem}")
     cut_short = target == installed and paths.wheel(installed).exists()

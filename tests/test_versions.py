@@ -41,7 +41,7 @@ from pace import SLOW, passes
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
 from test_ui_server import keeps_a_port_of_its_own
 from test_upgrade import (  # noqa: F401  (elsewhere, real and world are fixtures)
-    REAL_UV, _command, _index, _set_pin, _tree, elsewhere, made_wheel, posix_only, real, world,
+    REAL_UV, _command, _index, _receipt, _set_pin, _tree, elsewhere, made_wheel, posix_only, real, world,
 )
 
 WINDOWS = sys.platform == "win32"
@@ -167,7 +167,7 @@ class Machine:
             self.versions.put_launcher(self.program)
 
     def host(self, **overrides) -> upgrade.Host:
-        fields = {"which": lambda name: REAL_UV if name == "uv" else str(self.program), "stop_page": lambda vault: None,
+        fields = {"which": lambda name: REAL_UV, "found": lambda prefix: str(self.program), "stop_page": lambda vault: None,
                   "start_page": lambda program, page: self.pages.append((program, page))}
         if "prefix" not in overrides:
             fields["prefix"] = self.versions.folder(self.versions.current() or OLD)
@@ -958,7 +958,8 @@ def stop(vault):
     return account and dict(account=account)
 
 
-sys.exit(upgrade.run(said["args"], upgrade.Host(prefix=Path(said["prefix"]), which=lambda name: said["uv"], stop_page=stop, step=step)))
+sys.exit(upgrade.run(said["args"], upgrade.Host(prefix=Path(said["prefix"]), which=lambda name: said["uv"], found=lambda prefix: said["program"],
+                                                   stop_page=stop, step=step)))
 """
 STEPS = ["locked", "swept", "begun", "fetched", "venv", "installed", "compared", "checked", "renamed", "switched", "launcher",
          "page stopped", "page started", "told", "set aside"]
@@ -968,7 +969,7 @@ ABOVE, FAILING = "0.12.5", "0.13.0"
 def ended_at(machine: Machine, step: str | None, *args: str, uv: str | None = None) -> list[str]:
     """An upgrade in a process of its own that ends at this step without
     another word, as a killed one does; the steps it came to."""
-    said = {"pypi": machine.world["pypi"].url, "killed": step, "prefix": str(machine.host().prefix),
+    said = {"pypi": machine.world["pypi"].url, "killed": step, "prefix": str(machine.host().prefix), "program": str(machine.program),
             "tmp": str(machine.world["tmp"]), "running": str(machine.running), "uv": uv or REAL_UV, "args": [*args, "--vault", str(machine.world["vault"])]}
     done = subprocess.run([sys.executable, "-c", UPGRADES, json.dumps(said)], capture_output=True, text=True, encoding="utf-8", timeout=120,
                           env=os.environ | {"PYTHONIOENCODING": "utf-8"})
@@ -1989,13 +1990,18 @@ class BeforeTheMove(Machine):
             self.release(version)
         self.uv_installs(OLD)
 
-    def uv_installs(self, version: str, *more: str) -> None:
-        """`uv tool install`, as a person does it by hand."""
+    def index(self) -> Path:
+        """A folder with OLD and NEW as they were released first."""
         shelf = self.world["tmp"] / "an index"
         shelf.mkdir(exist_ok=True)
-        name = f"erudition_mcp-{version}-py3-none-any.whl"
-        (shelf / name).write_bytes(self.world["pypi"].answers[f"/packages/{name}"])
-        self.uv("tool", "install", "--no-config", "--link-mode", "hardlink", "--no-index", "--find-links", str(shelf), *more, f"erudition-mcp=={version}")
+        for name in (f"erudition_mcp-{version}-py3-none-any.whl" for version in (OLD, NEW)):
+            if not (shelf / name).exists():
+                (shelf / name).write_bytes(self.world["pypi"].answers[f"/packages/{name}"])
+        return shelf
+
+    def uv_installs(self, version: str, *more: str) -> None:
+        """`uv tool install`, as a person does it by hand."""
+        self.uv("tool", "install", "--no-config", "--link-mode", "hardlink", "--no-index", "--find-links", str(self.index()), *more, f"erudition-mcp=={version}")
 
     def uv(self, *args: str) -> str:
         for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"):
@@ -2190,6 +2196,91 @@ def test_a_program_that_is_gone_from_the_path_is_written_again(unmoved, capsys):
     assert (code, out) == (0, [f"↷ upgrade: {unmoved.program} was gone; it runs {NEW} again", f"✅ upgrade: {NEW} installed (pypi), matches the pin",
                                unmoved.holds()])
     assert unmoved.says() == f"erudition {NEW}"
+
+
+@posix_only
+@pytest.mark.timeout(300)
+def test_a_program_that_uv_put_elsewhere_stops_the_move_before_it_begins(unmoved, capsys):
+    """The launcher would lie where nobody looks, and `erudition` would end
+    with the folder that the last line says to delete."""
+    elsewhere = unmoved.world["tmp"] / "bin of old"
+    elsewhere.mkdir()
+    unmoved.program.rename(elsewhere / "erudition")
+    before = _tree(unmoved.world["tmp"] / "share", unmoved.bin, elsewhere)
+    said = (1, [f"❌ upgrade: the erudition on the PATH is uv's in {elsewhere}, and uv puts its programs into {unmoved.bin} now; "
+                f"run it again with UV_TOOL_BIN_DIR={elsewhere}"])
+
+    assert unmoved.upgrade(capsys, "--check", found=lambda prefix: str(elsewhere / "erudition")) == said
+    assert unmoved.upgrade(capsys, found=lambda prefix: str(elsewhere / "erudition")) == said
+    assert _tree(unmoved.world["tmp"] / "share", unmoved.bin, elsewhere) == before
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("found", ["another", None])
+def test_a_move_says_when_the_path_finds_another_program_first(unmoved, capsys, found):
+    other = str(unmoved.world["tmp"] / "other" / "erudition") if found else None
+    code, out = unmoved.upgrade(capsys, found=lambda prefix: other)
+    said = f"the PATH finds {other} first" if found else "the PATH finds no erudition"
+    assert code == 0 and unmoved.says() == f"erudition {NEW}"
+    assert f"⚠️ upgrade: {said}, and the launcher is {unmoved.program}" in out
+
+
+def uvx_prefix(machine: BeforeTheMove, version: str) -> Path:
+    """Where the real `uvx` runs this version from."""
+    said = machine.uv("tool", "run", "--no-config", "--no-index", "--find-links", str(machine.index()), "--from", f"erudition-mcp=={version}",
+                      "python", "-c", "import sys; print(sys.prefix)")
+    return Path(said.strip())
+
+
+@pytest.mark.timeout(300)
+def test_the_move_through_uvx_is_the_one_of_the_machines_uv_tool_install(unmoved, capsys):
+    prefix = uvx_prefix(unmoved, NEW)
+    assert str(prefix).startswith(str(unmoved.cache)) and unmoved.says() == f"erudition {OLD}"
+    assert unmoved.upgrade(capsys, "--back", prefix=prefix)[1] == [f"❌ upgrade: there is no version before uv's {OLD} to go back to"]
+    assert unmoved.upgrade(capsys, "--check", prefix=prefix) == (0, [f"↷ upgrade: would install {NEW} in a folder of its own, beside uv's {OLD}"])
+    assert not (unmoved.home / "versions" / NEW).exists()
+
+    code, out = unmoved.upgrade(capsys, prefix=prefix)
+
+    assert (code, out) == (0, [
+        f"↷ upgrade: installing {NEW} in a folder of its own, beside uv's {OLD}",
+        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {OLD} until it ends", upgrade.NEXT, unmoved.holds()])
+    assert unmoved.says() == f"erudition {NEW}" and unmoved.told()["from"] == OLD
+    assert unmoved.upgrade(capsys, prefix=prefix)[1][0] == f"✅ upgrade: {NEW} installed (pypi), matches the pin"
+
+
+@pytest.mark.timeout(300)
+def test_through_uvx_a_machine_whose_current_is_gone_goes_by_what_the_launcher_runs(unmoved, capsys):
+    prefix = uvx_prefix(unmoved, NEW)
+    assert unmoved.upgrade(capsys)[0] == 0
+    (unmoved.home / "current").unlink()
+    (unmoved.home / "state.json").unlink()
+    assert unmoved.upgrade(capsys, prefix=prefix)[1][0] == f"✅ upgrade: {NEW} installed (pypi), matches the pin"
+    assert unmoved.current() == f"{NEW}\n".encode()
+    shutil.rmtree(unmoved.versions.folder(NEW))
+    shutil.rmtree(unmoved.tool)
+    assert unmoved.upgrade(capsys, prefix=prefix) == (1, [f"❌ upgrade: no version under {unmoved.versions.folders} can run; "
+                                                          "install one: uv tool install --force erudition-mcp"])
+
+
+UVX_REFUSES = {
+    "no uv tool install": (lambda one: shutil.rmtree(one.tool), "there is no uv tool install of erudition-mcp here to move; install it with: uv tool install erudition-mcp"),
+    "a source install": (lambda one: (one.tool / "uv-receipt.toml").write_text(_receipt('directory = "/code"'), encoding="utf-8"),
+                         "the uv tool install here is a source (/code), which stays as it is"),
+    "a pin from before": (lambda one: _set_pin(one.world, OLD), f"{OLD} is from before versions had folders of their own; name a newer one: erudition upgrade --to <version>"),
+}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", UVX_REFUSES)
+def test_what_uvx_does_not_move_is_said_and_stays(unmoved, capsys, monkeypatch, case):
+    prefix = uvx_prefix(unmoved, NEW)
+    UVX_REFUSES[case][0](unmoved)
+    monkeypatch.setattr(versions, "FIRST", NEW)
+    before = _tree(unmoved.tool, unmoved.bin)
+    for asked in (["--check"], []):
+        assert unmoved.upgrade(capsys, *asked, prefix=prefix) == (1, [f"❌ upgrade: {UVX_REFUSES[case][1]}"])
+    assert _tree(unmoved.tool, unmoved.bin) == before and not (unmoved.home / "current").exists()
 
 
 def doctor_says(machine: Machine, monkeypatch, *before: Path) -> list[str]:
