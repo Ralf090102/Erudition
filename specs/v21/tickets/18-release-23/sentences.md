@@ -67,3 +67,42 @@ In Limits, the line "How it got here starts at the last compaction … isn't lis
 **README, when a client leaves:** first step: delete that client's clones. A repo that no zone claims is open to every account.
 
 **README, the example of `zone add`:** its output also has the lines `+ notes …` and `+ repos …`.
+
+## 20 access-page
+
+**README, Settings' table:** the row "Account and access" becomes:
+
+> | Account and access | which account this page is, and what it Reads and Writes. On your own page also a table of every other account and zone with a box for Read, Write and Log: [change access here](#changing-access-on-the-page) |
+
+**README, a part of its own, "Changing access on the page":**
+
+> Settings' "Account and access" does what `access grant`, `access revoke` and `access approve` do, and leaves the same files. Tick or clear boxes, press "See what changes", read it, press Apply. Nothing is written before Apply, and Apply also approves.
+>
+> - A change that waits for your approval already, whoever made it, is listed first in every plan and approved with it. Clear its box and it goes instead.
+> - The plan names what an account can then read, change and add Log lines about, what the content scan found in it, what closes, and the files that become linked but stay closed. Each of those has a box, and none is ticked for you.
+> - A plan is good for 10 minutes, for the tab that asked, and for one Apply. When the list of accounts or what you approved changed in between, nothing is written and you look again.
+> - Once applied, the change is synced to your other machines right away. A later change by another program waits for its own yes.
+> - It works only in your own account's page, and only when you started that page's server: from your terminal or from a session of your own account. A page that a work session started says "Access can't be changed here". Run `erudition ui` in your terminal: a new server takes over at the same address, and the open tabs stay logged in.
+> - Zones and accounts are still made, renamed and removed with the commands or in `System/machines.toml`.
+
+**README, Waiting on you:** after "an access change to approve": "(it leads to Settings, where you see what it opens and approve it)".
+
+**README, Lock:** "until the personal account runs `erudition access approve`" becomes "until the personal account approves it, with `erudition access approve` or on the page".
+
+**README, what is left open (the page's keys):**
+
+> Whoever can use your own tab in a browser can change access with it, as they could with your terminal. A work account's shell gets to no such tab in any plain way: the guard refuses it the commands that open your page and the files that hold logins.
+
+**CLAUDE.md:**
+
+> - `accesspage.py` is the page's way to `access_plan`: `Server.may_change_access` lets only the owner's login on a server that a personal account started through to `accesspage.ROUTES`, in `ui.py`'s `_access` and before the body is read. A new route of it goes into `ROUTES`, and `tests/test_accesspage.py` asks every one as everybody else. The page sends a plan's id, actions for accounts and zones of the table, and numbers of offers; never an account to act as, a path or a text of the manifest.
+> - `Server.started_as` is the account the server was started as, taken once. A personal `erudition ui` that meets a work account's server takes its place at the same address; the other way round nothing is replaced.
+> - A line of `access_plan.diff_lines` or of an `Outcome` gets its sentence in `accesspage.in_words` or `_DONE`; one without a sentence is shown as it is, never left out.
+
+**DESIGN:**
+
+> - A plan of access is one column: headings in 13/600, what it changes in the text's tone, what it opens and what the scan found in the accent, names in small muted type, Apply last. A list of more than 20 shows its count and the first 20.
+
+**DIRECTION, "What the accent may mark":** after "a failure's text":
+
+> what a change of access would open and what was found in it, before you apply it
