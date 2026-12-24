@@ -547,6 +547,20 @@ def test_a_file_is_one_by_the_short_name_of_its_folder_too(vault, acme, tmp_path
         assert told("See plan.md.", view) == [(str(tree / "specs/plan.md"), 2)]
 
 
+@pytest.mark.skipif(sys.platform == "linux", reason="there a name in other letters is another one")
+def test_a_link_above_all_that_an_account_has_hides_nothing_in_other_letters(vault, acme, tmp_path):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "code").rename(tmp_path / "disk/code")
+    ui_world.link(tmp_path / "code", tmp_path / "disk/code")
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    for n, folder in enumerate(("code/Shop-Site/specs/v1", "CODE/SHOP-SITE/SPECS/V1")):
+        ran(log, n, str(tmp_path / folder / f"{n}.md"), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    items = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, acme)["items"]
+    assert [os.path.basename(one["path"]) for one in items] == ["1.md", "0.md"]
+
+
 def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
     """And how many more there are. A thread that isn't the viewer's, a
     moment without a compaction and a summary that hasn't come give none."""

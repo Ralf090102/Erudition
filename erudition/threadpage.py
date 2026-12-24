@@ -42,7 +42,7 @@ from erudition import (
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key, same_path_key
 from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
@@ -1095,7 +1095,7 @@ class _Outside:
             if part:
                 end, more = self._followed(os.path.join(end, part[1:]))
                 links += more
-        return sessions.Way(end, tuple(link for link in links if link not in self._above) if links else ())
+        return sessions.Way(end, tuple(link for link in links if same_path_key(link) not in self._above) if links else ())
 
     def _followed(self, path: str) -> sessions.Way:
         folder, name = os.path.split(path)
@@ -1124,7 +1124,7 @@ class _Outside:
     @functools.cached_property
     def _above(self) -> frozenset[str]:
         # platform: macOS' own folder for temporary files is a link, and no one but the system makes links beside it.
-        return frozenset(("/tmp", "/var", *(link for root in self._roots for link in self._walked(root).links)))
+        return frozenset(("/tmp", "/var", *(same_path_key(link) for root in self._roots for link in self._walked(root).links)))
 
 
 def _unprefixed(path: str) -> str:
