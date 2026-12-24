@@ -2059,8 +2059,7 @@ class BeforeTheMove(Machine):
         self.uv("tool", "install", "--link-mode", "hardlink", *self.offered(), *more, f"erudition-mcp=={version}")
 
     def uv(self, *args: str) -> str:
-        for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"):
-            assert "pytest-of" in os.environ[name]
+        assert own_temp.holds(*(os.environ[name] for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR")))
         done = subprocess.run([REAL_UV, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=self.world["tmp"])
         assert done.returncode == 0, done.stderr
         return done.stdout
