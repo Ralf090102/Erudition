@@ -7002,7 +7002,8 @@
     {
      "zone": "professional/acme",
      "holds": [
-      "01-Projects/Bakery"
+      "01-Projects/Bakery",
+      "github.com/acme/shop-site"
      ]
     },
     {
