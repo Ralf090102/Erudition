@@ -1173,6 +1173,9 @@ def step_scope_deny(r: Run, vault: Path, name: str, path: Path, current: dict) -
     except denyrules.DenyRulesError as exc:
         r.fail("deny", str(exc), "fix the file by hand, then run again")
         return
+    except OSError as exc:
+        r.fail("deny", str(exc), "run it again")
+        return
     if changes:
         added = sum(1 for c in changes if c.added)
         r.done("deny", f"{added} added, {len(changes) - added} removed, from the approved lock")

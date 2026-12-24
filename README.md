@@ -214,7 +214,7 @@ A session runs as the account whose config folder holds its `CLAUDE_CONFIG_DIR` 
 
 What a work account writes outside its own professional zone is stamped: the note gets `touched_by: [acme]` in its frontmatter, and its Log lines end `(manual, acme)`.
 
-The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes, and any command that opens or changes the vault's `machines.toml` or `access.lock`; a command may still mention those names, or use a repo's own file called that. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault, every repo it may not open (T3 Code's worktrees of it included), the other accounts' saved Claude Code conversations and T3 Code's own records, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. `thread-filter` runs after T3 Code's tools that read threads and leaves out what the account may not see. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
+The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes, and any command that opens or changes the vault's `machines.toml` or `access.lock`; a command may still mention those names, or use a repo's own file called that. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault, every repo it may not open (T3 Code's worktrees of it included), the other accounts' saved Claude Code conversations and T3 Code's own records, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. What a link leads to is denied there too, so the account's settings name the full path that a personal repo's link leads to, not only the names of repo folders. `thread-filter` runs after T3 Code's tools that read threads and leaves out what the account may not see. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
 
 **What the guard reads.** `git-guard` reads a command as the shell does, including code handed to `bash -c`, `eval`, a heredoc or `tmux`, three levels deep. For a work account it refuses, besides the above:
 
@@ -270,7 +270,9 @@ first approval
 $ erudition bootstrap --scope acme
 ```
 
-`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). Each further company is the same three commands with its own name, and sees nothing of the others. `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude erudition ui` opens [the page](#the-page) as that account.
+`approve` prints what changed and asks first; `--yes` skips the question. A zone or an account that is new or goes is shown with all it holds, and right before the question stands each repo that opens to every account because no zone claims it any more. If the manifest or the approved lock changes while the command waits for your answer, it writes nothing more and says "The manifest changed meanwhile; look again." (or "The approved access changed meanwhile; look again."): run it again. If something that follows an approval can't be written (an account's deny rules, its `CLAUDE.md`), it says that the approval stands, names what is missing and exits 1: put that right and approve again. An approval that was cut off is finished the same way. While the live manifest can't be read, no deny rule is dropped, a repo that no zone claims counts as personal, and a work account's merge needs a review.
+
+`bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). Each further company is the same three commands with its own name, and sees nothing of the others. `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude erudition ui` opens [the page](#the-page) as that account.
 
 After the bootstrap, each `approve` re-renders the `CLAUDE.md` of every account with a `claude_md` template whose config folder is on the machine, and the account's next session start does the same on other machines after a pull, so its zone list stays current without another `bootstrap --scope`. The file is rendered, so a hand edit is overwritten.
 
@@ -302,6 +304,8 @@ $ erudition zone add shared/garden --notes 01-Projects/Garden --repos Garden
 $ erudition zone grant acme shared/garden read,write,log --yes
 $ erudition access approve --yes
 + zone shared/garden
++ notes shared/garden 01-Projects/Garden
++ repos shared/garden Garden
 + grant acme shared/garden read,write,log
 ```
 
@@ -311,7 +315,7 @@ $ erudition access approve --yes
 
 ### Offboarding
 
-Take the record with you, see what the account left in shared notes, then remove its traces:
+Delete that client's clones first: a repo that no zone claims is open to every account. Then take the record with you, see what the account left in shared notes, then remove its traces:
 
 ```console
 $ erudition access export professional/acme ~/acme-export
@@ -583,7 +587,7 @@ caution = 3
 action = 4
 
 [exempt]
-paths = ["Inbox/", "Templates/"]    # never linted
+paths = ["Inbox/", "Templates/"]    # exempt from the rules for note types
 
 [log]
 sources = ["manual", "auto:git"]    # allowed Log-line sources (fnmatch patterns)
@@ -644,7 +648,9 @@ erudition lint                  # the whole vault
 erudition lint Notes/ a.md      # report on these paths only
 ```
 
-Reports, never fixes. One line per finding, `level path: rule message`; exits 1 when there is an error.
+Reports, never fixes. One line per finding, `level path: rule message`; exits 1 when there is an error. A note that can't be read is named and exits 1 too.
+
+Run by a work account, or with `--scope acme` by you, it lints as that account: the notes its zones let it read, or the given paths among them. It ends with "as acme: N notes". A link whose target the account can't see, hidden or missing, says "can't be checked from this account" and is no error; an unlinked resource or image is left out, since a note it can't see may use it.
 
 | Rule | Checks | Level |
 |---|---|---|
@@ -664,8 +670,14 @@ Reports, never fixes. One line per finding, `level path: rule message`; exits 1 
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag that names an account the manifest doesn't declare | error |
 | L16 | [declared inputs](#declared-inputs): a line that isn't `always:` or `when <words>:`, a word that can't match, a path or heading that isn't there, more than 8 lines | warn |
+| L17 | a client's name in a note, in its text or its file name, in exempt folders too | error |
+| L18 | a rule in the vault's skills or `CLAUDE.md` templates that names no check | warn |
 
-The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed.
+The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed. It also says once when the list of client terms or of accepted rules can't be used.
+
+**L17** looks for the lines of `erudition-client-terms.txt` in an account's config folder on this machine (UTF-8, up to 1 MB, a file of its own and not a link), so the list itself never enters the vault. They match as whole words, letter case aside; a common word as a term flags ordinary prose. An account's run uses its own list, and yours those of every account here. The finding names the line and not the term.
+
+**L18** takes a line with must, never, always, "do not" or "don't" for a rule. Say `enforced: <what>` or `prose only` in the same paragraph or list item. `erudition lint --accept-rules` accepts the rules that are there now, once, from your own account; a line that changes later counts as new.
 
 ### Rendered views
 
@@ -789,6 +801,7 @@ From top to bottom:
 - **Compact**, with about how much it would free beside it.
 - **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open. "How it got here" in its head swaps the groups for the thread's turns.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions. A `.md` file outside the vault that the session read, with a read tool or a shell command, stands there with its folder ("Read plan.md · specs/v20"), and as "Searched" when only a search went through it. A file whose place the command doesn't make clear is its name alone. A note's name opens the note [beside the page](#search-notes-objectives-memories).
+- **What a compaction left out**: under a compaction Story says how many notes and files its summary doesn't name. Opened, it lists the 40 largest with their size in tokens (≈) and whether they were read again since. A file counts as named by its name (of two files of one name, the one at the top of the vault or of the session's folder is meant when no folder is said); a note also without `.md` in a link or backticks, or where that name has a digit or hyphen or is all capitals.
 - **"Show commands"** adds the shell commands the session ran, each where it belongs in time: its first line, with secrets masked, and "failed" when it did. Those that only look around or do everyday git work wait behind a button at the end of the list ("60 routine commands"), which puts them in their places in muted text. A command that can destroy work, or writes a file through a redirect, is never routine; nor is one that failed, unless it was a search or comparison answering no. A `git checkout` whose result says that files were put back is shown.
 - **The project** of the repo, with its objectives, and the drafts waiting.
 
@@ -837,7 +850,7 @@ From top to bottom:
 
 - The context figures and the story exist for Claude Code only.
 - The items of the set-up groups come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
-- How it got here starts at the last compaction, whose summary is its first turn. What a subagent read is in the subagent's own context and isn't listed.
+- How it got here starts at the last compaction, whose summary is its first turn. What a subagent read stays in its own window: under its result stand the most tokens that window held and the files it opened, by a tool or a command. Files that Claude Code loaded for it by itself (a `CLAUDE.md`, a rule) come last, are marked "Claude Code" and don't count as read. A subagent still at work, in the background too, stands in the turn that started it and says "still running"; its numbers follow within some ten seconds (on Windows up to about 25). It says "no end known" when nothing told of its end and it has written nothing for half an hour, as after a session that was killed. Subagents from before the last compaction aren't listed; one line says how many they are.
 - On a work account's page, a note the account may not read is "a vault note", a file outside its own repos and its Claude folder is "a file", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command". Such a command is named by its first part that isn't routine. Of a `.md` file outside the vault, Story tells a work account only when it lies, as its path is written and with the links on it followed, in its session's repo, its Claude folder, or a repo of a zone it may read. Of any other it says nothing, not even a count: so too of one whose folder is gone, whose name doesn't say where it lies, or whose path leads through a repo that account may not see.
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
 - Notes a subagent reads or changes, and notes a shell command changes, don't show in the story, nor do the commands a subagent runs.
@@ -857,7 +870,7 @@ A project on the rail, on Home or on a thread's page opens as a view of its part
 
 The versions stand on one line, newest first. Those whose plan says `status: building` start open (the newest, when none does), with their goal, their tickets by wave and what was amended; the others open on a click. A row or a version that couldn't be read says so.
 
-**Inputs** holds the note's [declared inputs](#declared-inputs) against what the project's sessions of the last 30 days read (the newest 200 at most). Each target says in how many of the sessions that called for it it was read: every session for `always:`, and for `when` those with a prompt that held one of the words. "Never read" stands there once three sessions called for it and none opened it. Below, "Read often, not declared" lists the notes and Markdown files that three sessions or more read without being told to. Both are hints for you to edit the note by; nothing is changed for you. A `vN` counts any version's file and a spelled-out `v3` only its own. A search in a file counts as reading it; what a subagent or a failed shell command read isn't counted. The first look reads the transcripts, which can take some seconds. After that the eight sessions written last are read on from where they ended, another one that changed is read again, and while nothing changed the same answer is given. Nothing is written to disk.
+**Inputs** holds the note's [declared inputs](#declared-inputs) against what the project's sessions of the last 30 days read (the newest 200 at most). Each target says in how many of the sessions that called for it it was read: every session for `always:`, and for `when` those with a prompt that held one of the words. "Never read" stands there once three sessions called for it and none opened it. Below, "Read often, not declared" lists the notes and Markdown files that three sessions or more read without being told to. Both are hints for you to edit the note by; nothing is changed for you. A `vN` counts any version's file and a spelled-out `v3` only its own. A search in a file counts as reading it; what a failed shell command read isn't counted. Sessions in which only a subagent read a target are counted apart ("by a subagent alone in 2 more"), and "never read" means that no subagent did either. The first look reads the transcripts, which can take some seconds. After that the eight sessions written last are read on from where they ended, another one that changed is read again, and while nothing changed the same answer is given. Nothing is written to disk.
 
 **Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note beside the page; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
 
@@ -934,7 +947,7 @@ The [account](#access) that runs the command, or whose session opened the page, 
 
 **The roadmap** shows on a work account's page only when the repo belongs to a zone that account may read. Any other `repo:` its note names gives no section, whether or not such a folder is there.
 
-**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt.
+**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt. Of the notes and files that a compaction's summary doesn't name, those the account may not know of are neither listed nor counted, and change nothing in the list.
 
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only, for 7 days: a reload keeps it, and so does a restart of the server. Any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 

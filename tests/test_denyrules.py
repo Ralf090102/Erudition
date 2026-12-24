@@ -409,6 +409,16 @@ def test_approve_regenerates_the_settings(world, monkeypatch):
     assert load_manifest(world.vault).access == load_lock(world.vault)
 
 
+def test_a_rule_that_is_written_is_told_of_though_something_else_couldnt_be_read(world, capsys):
+    _refresh(world)
+    world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
+    world.manifest.write_text("[torn", encoding="utf-8")
+    capsys.readouterr()
+    told = _refresh(world)
+    assert {change.rule for change in told} >= set(_rules(world.vault)) and {change.rule for change in told} <= set(_deny(world))
+    assert capsys.readouterr().err.startswith("erudition: deny rules for tundra not updated: ")
+
+
 def test_a_missing_unowned_wanted_rule_is_put_back(world):
     vault_read = _rules(world.vault)[0]
     world.settings.write_text(json.dumps({"permissions": {"deny": [vault_read]}}), encoding="utf-8")
@@ -1168,6 +1178,15 @@ LOCK_THEN = {
     "held": lambda patch, path: refused(patch, path, 1000),
     "half merged": lambda _patch, path: _half_merged(path),
 }
+
+
+def test_a_manifest_that_lost_its_accounts_and_its_projects_loses_no_rule(hinted, capsys):
+    """As a bad merge leaves it: only the machines are still there."""
+    before = _deny(hinted)
+    capsys.readouterr()
+    hinted.manifest.write_text(f"""[hosts.{HOST}]\nprojects_root = '{hinted.code.as_posix()}'\n""", encoding="utf-8")
+    assert _refresh(hinted) == [] and _deny(hinted) == before
+    assert "names no account and no project any more" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("lock_is", LOCK_THEN)

@@ -341,7 +341,8 @@ def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
 
 def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
     """The live manifest. Raises whatever keeps it from being read, also when
-    it is missing or empty though accounts were `approved` from it: those of
+    it is missing or empty, or names no account and no project any more as a
+    bad merge leaves it, though accounts were `approved` from it: those of
     the table that the caller judges by (None: there is none), since the lock,
     read again, may be gone in the same checkout."""
     path = vault / DEFAULT_MANIFEST_PATH
@@ -350,8 +351,10 @@ def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
         with contextlib.suppress(FileNotFoundError):
             path.stat()
         manifest = Vault(vault).manifest
-        if manifest == Manifest() and not manifest.access_source and set(approved or ()) - {PERSONAL}:
-            raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} is missing or empty")
+        if set(approved or ()) - {PERSONAL} and not manifest.access_source.get("accounts") and not manifest.automation.projects:
+            is_bare = manifest == Manifest() and not manifest.access_source
+            raise DenyRulesError(f"{DEFAULT_MANIFEST_PATH} " + (
+                "is missing or empty" if is_bare else "names no account and no project any more"))
         return manifest
 
     return when_free(read, path)
@@ -940,12 +943,21 @@ class _Found(NamedTuple):
 
 
 def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str,
-                       host: str | None, found: _Found | None = None, was: AccessTable | None = None,
-                       overtaken: int = 0) -> list[Change]:
+                       host: str | None, found: _Found | None = None, was: AccessTable | None = None) -> list[Change]:
     """Bring one account's `settings` in line with `table`, approved as
     `lock_sha`, and with them those in the config folders it had `_earlier`
-    (None: there is no folder but those); returns what changed. Raises
-    DenyRulesError for a file it can't read, once the others are written. When
+    (None: there is no folder but those); returns what changed. Raises what
+    `_in_line` couldn't do, once the rest is done."""
+    changes, problem = _in_line(vault, table, account_id, settings, lock_sha, host, found, was)
+    if problem:
+        raise problem
+    return changes
+
+
+def _in_line(vault: Path, table: AccessTable, account_id: str, settings: Path | None, lock_sha: str, host: str | None,
+             found: _Found | None, was: AccessTable | None, overtaken: int = 0) -> tuple[list[Change], DenyRulesError | OSError | None]:
+    """`regenerate_account`: what it changed, and what kept it from the rest,
+    such as a file it can't read, while the others are written. When
     those are the live hints or the lock, the rules it is sure of are added
     first and none dropped. Nor is one dropped while the lock doesn't hold
     `table`: not yet, or another was approved since. The repos in `found` were
@@ -983,7 +995,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         main = str(settings or record.get("settings") or earlier[0])
         if (stamp and not failed and record.get("settings") == main and record.get("fingerprint") == stamp and "wanted" in record
                 and all(_strings(record, "wanted") <= set(file.deny) for file in files)):
-            return []
+            return [], None
         if not unread:
             fileless, live = live.noteless, _with_noteless(table, vault, repos, live)
             stamp = stamp if live.noteless == fileless else None
@@ -1007,7 +1019,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             stale, stamp, projects = set(), None, made_for
         if stale and not held:
             now = _Found.on(host, vault, table, _asked_again(repos, root, stale))._replace(held=True)
-            return regenerate_account(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
+            return _in_line(vault, table, account_id, settings, lock_sha, host, now, was, overtaken)
         for file in files:
             file.turn(want, stale)
 
@@ -1045,13 +1057,10 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         if changes or cut_off or stamp or first_seen or busy:
             write_record(stamp, done, made_for if unread or failed else projects)
         if busy and overtaken < _OVERTAKEN_AT_MOST:
-            return changes + regenerate_account(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
+            more, problem = _in_line(vault, table, account_id, settings, lock_sha, host, found, was, overtaken + 1)
+            return changes + more, problem
     errors = [*([unread] if unread else []), *failed]
-    if len(errors) > 1:
-        raise DenyRulesError("; ".join(map(str, errors))) from errors[0]
-    if errors:
-        raise errors[0]
-    return changes
+    return changes, DenyRulesError("; ".join(map(str, errors))) if len(errors) > 1 else next(iter(errors), None)
 
 
 def _in_earlier(path: Path, settings: Path | None, exc: DenyRulesError | OSError) -> DenyRulesError | OSError:
@@ -1117,8 +1126,11 @@ def _each_account(vault: Path, table: AccessTable, lock_sha: str, host: str | No
             folder = config_folder(judged, account_id, host)
             if folder or _earlier(judged, account_id, host, _read_json(record_path(vault, account_id)), was):
                 found = found or _Found.on(host, vault, table, repos)
-                done.changes.extend(regenerate_account(
-                    vault, judged, account_id, folder / "settings.json" if folder else None, lock_sha, host, found, was))
+                changes, problem = _in_line(
+                    vault, judged, account_id, folder / "settings.json" if folder else None, lock_sha, host, found, was)
+                done.changes.extend(changes)
+                if problem:
+                    done.skipped[account_id] = str(problem)
         except (OSError, ValueError, RuntimeError) as exc:
             done.skipped[account_id] = str(exc)
     return done

@@ -1016,7 +1016,7 @@ def test_a_config_folder_that_shuts_while_the_rules_are_made_has_its_claude_md_n
     """The rules' line names the settings: that says nothing of the CLAUDE.md."""
     plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
     _once_approved(monkeypatch, lambda: _once(
-        monkeypatch, denyrules, "regenerate_account", lambda: world.acme.parent.chmod(0), before=True))
+        monkeypatch, denyrules, "_in_line", lambda: world.acme.parent.chmod(0), before=True))
     try:
         failed = _both(plan).failed
     finally:
@@ -1324,15 +1324,15 @@ def test_a_lock_that_cant_be_replaced_leaves_nothing_approved_and_says_so(world,
 def test_settings_that_were_held_only_before_the_lock_are_not_called_missing(world, monkeypatch, capsys):
     """The rules' first look gives up, the second one after the lock is through."""
     _both(access_plan.plan_grant(world.vault, "acme", "shared/garden", ["read", "write"]))
-    regenerate_account, tried = denyrules.regenerate_account, []
+    in_line, tried = denyrules._in_line, []
 
     def held_at_first(vault, table, account, *rest):
         tried.append(account)
         if tried.count("acme") == 1 and account == "acme":
             raise denyrules.DenyRulesError("can't read settings.json: it is held")
-        return regenerate_account(vault, table, account, *rest)
+        return in_line(vault, table, account, *rest)
 
-    monkeypatch.setattr(denyrules, "regenerate_account", held_at_first)
+    monkeypatch.setattr(denyrules, "_in_line", held_at_first)
     capsys.readouterr()
     assert access_cli.run_zone(["revoke", "acme", "shared/garden", "--vault", str(world.vault)]) == 0
     assert access_cli.run(["approve", "--yes", "--vault", str(world.vault)]) == 0
@@ -1347,6 +1347,22 @@ def test_what_stayed_open_is_told_of_when_the_second_try_breaks_off(world, monke
     failed = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])).failed
     assert failed == (f"Deny rules: acme not updated: {world.acme / 'settings.json'} isn't a JSON object",
                       "The deny rules and CLAUDE.md files weren't all updated: RuntimeError: no more")
+
+
+@pytest.mark.parametrize("mine", ["vault_path = '/no/such/vault'", "vault_path = ["], ids=["a vault that is gone", "no TOML"])
+def test_a_machine_whose_own_vault_cant_be_told_is_asked_which_one_is_meant(world, monkeypatch, capsys, mine):
+    """The working folder's file may name any vault, so it doesn't decide."""
+    repo = world.home / "Code/Garden"
+    for file, text in ((world.home / ".config/erudition/erudition.toml", mine),
+                       (repo / "erudition.toml", f'vault_path = "{world.vault.as_posix()}"')):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(f"{text}\n", encoding="utf-8")
+    monkeypatch.delenv("ERUDITION_VAULT_PATH", raising=False)
+    monkeypatch.chdir(repo)
+    assert access_cli.run(["show", "acme"]) == 1
+    said = "".join(capsys.readouterr())
+    assert "This machine's own vault can't be told" in said and "--vault" in said
+    assert access_cli.run(["show", "acme", "--vault", str(world.vault)]) == 0
 
 
 def test_a_config_file_in_the_working_folder_turns_no_command_to_another_vault(world, monkeypatch, capsys):
