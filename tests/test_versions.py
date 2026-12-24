@@ -15,6 +15,7 @@ import hashlib
 import io
 import itertools
 import json
+import math
 import os
 import re
 import secrets
@@ -1992,6 +1993,69 @@ def test_a_launcher_that_cannot_be_written_is_said_and_the_old_one_stays(machine
     said = [line for line in out if "couldn't" in line]
     assert (code, said) == (0, [f"⚠️ upgrade: couldn't write the launcher {machine.program} ({why})"]), "said once"
     assert machine.program.read_bytes() == was and machine.says() == f"erudition {NEW}"
+
+
+@pytest.mark.parametrize("meanwhile", ["it goes", "another program comes", pytest.param("it can't be started", marks=posix_only)])
+def test_a_launcher_that_cannot_be_written_is_no_success_where_none_is_left(machine, capsys, monkeypatch, meanwhile):
+    """uv or a person can take the older one away while the new one is refused.
+    There is nothing to install, so the run looks at it once."""
+    machine.install(OLD)
+    _set_pin(machine.world, OLD)
+    machine.program.write_bytes(machine.program.read_bytes() + (b"" if WINDOWS else b"\n"))
+    monkeypatch.setattr(launcher, "for_windows" if WINDOWS else "for_posix", lambda *args: b"another text")
+
+    def refused(self, place, program):
+        if meanwhile == "it goes":
+            place.unlink(missing_ok=True)
+        elif meanwhile == "another program comes":
+            place.write_bytes(b"#!/bin/sh\n")
+        else:
+            place.chmod(0o644)
+        raise PermissionError(13, "held")
+
+    monkeypatch.setattr(versions.Versions, "_take_the_place", refused)
+    if meanwhile == "it can't be started":
+        machine.program.chmod(0o644)
+    code, out = machine.upgrade(capsys)
+    assert code == 1 and not any(line.startswith("✅") for line in out), out
+    assert any(line.startswith("❌") and "couldn't write the launcher" in line for line in out), out
+
+
+class Held:
+    """Windows' refusals at `place`: `times` in all before it has a second
+    name, and `then` after it has one."""
+
+    def __init__(self, tmp_path: Path, monkeypatch, times: float, then: float):
+        self.place, self.steps, self.left = tmp_path / "bin/erudition.exe", list[str](), [times, then]
+        self.place.parent.mkdir()
+        self.place.write_bytes(b"old")
+        self.versions = versions.Versions(tmp_path / "home", self.steps.append)
+        replace = os.replace
+
+        def refusing(source, to):
+            if Path(to) == self.place and self.left[bool(self.steps)] > 0:
+                self.left[bool(self.steps)] -= 1
+                raise PermissionError(13, "held")
+            replace(source, to)
+
+        monkeypatch.setattr(versions, "WINDOWS", True)
+        monkeypatch.setattr(versions, "HELD_SECONDS", 0.2)
+        monkeypatch.setattr(versions.os, "replace", refusing)
+
+
+@pytest.mark.parametrize("times, then, steps", [(1, 0, []), (math.inf, 1, ["second name"])], ids=["a scanner holds it", "it runs, and a scanner holds it"])
+def test_a_place_that_is_held_for_a_moment_is_tried_again(tmp_path, monkeypatch, times, then, steps):
+    held = Held(tmp_path, monkeypatch, times, then)
+    held.versions._take_the_place(held.place, b"new")
+    assert (held.place.read_bytes(), held.steps) == (b"new", steps)
+
+
+def test_what_was_there_is_put_back_though_the_new_one_runs(tmp_path, monkeypatch):
+    held = Held(tmp_path, monkeypatch, math.inf, 0)
+    put_back = held.versions._as_it_is(held.place)
+    held.place.write_bytes(b"new")
+    put_back()
+    assert held.place.read_bytes() == b"old"
 
 
 @pytest.mark.timeout(300)

@@ -654,7 +654,7 @@ class Versions:
         `tool`. Why `place` doesn't run the version in use, else None; what was
         there is there then as before. A launcher that is right already isn't
         touched, and an older one that can't be replaced stays: it runs any
-        version, as long as it can be started."""
+        version, as long as it is there and can be started."""
         from erudition import launcher
 
         if place is None or (current := self.current()) is None:
@@ -670,7 +670,7 @@ class Versions:
                     self._take_the_place(place, wanted)
             except OSError as exc:
                 refused = f"couldn't write the launcher {place} ({_why(exc)})"
-                if not starts:
+                if not starts or self.on_the_path(place, tool) != "launcher":
                     return refused
                 self.problems.append(refused)
             return None
