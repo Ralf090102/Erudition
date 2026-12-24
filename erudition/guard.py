@@ -60,6 +60,7 @@ class Answers(dict):
 
 
 _ANSWERS: ContextVar[Answers | None] = ContextVar("answers", default=None)
+JUDGED_VAULT: ContextVar[Path | None] = ContextVar("vault", default=None)
 
 
 @contextmanager
@@ -199,7 +200,7 @@ _UNSURE = re.compile(rf"[*?\[{LIVE}]")
 _STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
 _LONGEST_PATH = 4096
 _BRACES = re.compile(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
-_GLUED = re.compile(rf"^-[A-Za-z]+([/~.{LIVE}].*)", re.DOTALL)
+_GLUED = re.compile(rf"^-[A-Za-z]+?([/~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
 _SEARCHES = {"grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd"}
 _GIVES_A_PATTERN = re.compile(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
 _TAKES_A_VALUE = re.compile(
@@ -253,6 +254,14 @@ def windows_target(target: str) -> str | None:
     return None if bool(pure.drive) != bool(pure.root) else slashed
 
 
+def _elsewhere(path: str, beside: Path | None = None) -> bool:
+    """Whether `path` is on a network share that is neither the vault's nor the one `beside` is on."""
+    # platform: Windows contacts the host of any path it is asked about, and may offer it the account's login
+    share, vault = PureWindowsPath(path).drive if sys.platform == "win32" else "", JUDGED_VAULT.get()
+    return share[:2] == "\\\\" and folded(share) not in {folded(PureWindowsPath(f"{near}").drive) for near in (
+        beside or "", vault or "", asked(os.path.realpath, vault) if vault else "")}
+
+
 def _climbs_above_drive(path: PureWindowsPath) -> bool:
     """True when a `..` in `path` goes above its drive root, where Git Bash
     lands in its own install folder (`/c/..`) instead of staying on `C:\\`."""
@@ -273,7 +282,7 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None
         pure = PureWindowsPath(native)
         if pure.is_absolute():
-            return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
+            return None if _climbs_above_drive(pure) or _elsewhere(native, base) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
     path = asked(Path.expanduser, Path(target))
@@ -445,6 +454,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
+    JUDGED_VAULT.set(vault)
     text = re.sub(r"\\\r?\n", "", command) if composed else command
     given = [script.code for whole in shellread.scripts(command) for script in whole.within()] if composed else []
     if found := next(filter(None, (_vaults_access_file(code, cwd, vault) for code in (text, *given))), None):
@@ -498,11 +508,13 @@ def _leaves_the_account(words: list[str]) -> bool:
     """Whether `words`, those before a program or of a command that sets
     variables, give what comes after them another CLAUDE_CONFIG_DIR."""
     own, clears = access.env_config_dir(), False
+    if sys.platform == "win32":  # platform: Windows takes a variable's name in any letters
+        words = [re.sub(_ACCOUNT_FOLDER, _ACCOUNT_FOLDER, word, flags=re.IGNORECASE) for word in words]
     for word in words:
         name, equals, value = word.partition("=")
         if equals and name.rstrip("+") == _ACCOUNT_FOLDER and not (
                 own and value and LIVE not in value and name == _ACCOUNT_FOLDER and "-n" not in words
-                and access.same_folder(Path(os.path.expanduser(value)), own)):
+                and not _elsewhere(value, own) and access.same_folder(Path(os.path.expanduser(value)), own)):
             return True
         if _program(word) in ("sudo", "doas", "su") or (clears and _LEAVES_IT.fullmatch(word)):
             return True
@@ -515,7 +527,10 @@ def _from(start: str, path: str) -> str:
     place it. One that starts with a variable may be a full path already."""
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
-    place = _place_quietly(Path(start), _slashed(path))
+    path = _slashed(path)
+    if sys.platform == "win32":  # platform: `\\?\C:\x` and `\\?\UNC\host\x` open what the plain path does
+        path = re.sub(r"^//[?.]/(?:UNC(/)|(?=[A-Za-z]:))", r"\1\1", path)
+    place = _place_quietly(Path(start), path)
     return place.as_posix() if place else LIVE
 
 
@@ -731,7 +746,7 @@ def _reached(path: str, starts: list[str], vault: Path | None) -> str | None:
     only as `*` or `*/…`: `.[]` or `v1.*` is a word more often than a path."""
     for start in starts if 0 < len(path) < _LONGEST_PATH else []:
         found = _names(_from(start, path), vault) if len(start) < _LONGEST_PATH else None
-        if found and (found != _AS_A_WHOLE or not _UNSURE.search(path) or _STARTS_A_PATH.match(path)):
+        if found and (found != _AS_A_WHOLE or not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))):
             return found
     return None
 
