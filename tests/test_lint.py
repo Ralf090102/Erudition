@@ -1,4 +1,4 @@
-"""Tests for erudition/lint.py: rules L1–L16, the CLI and the Stop check."""
+"""Tests for erudition/lint.py: rules L1–L18, the CLI and the Stop check."""
 
 import json
 import os
@@ -1222,3 +1222,58 @@ def test_a_hostile_line_takes_no_time(piece):
     begun = time.process_time()
     lint.parse_note("a.md", text, len(text))
     assert time.process_time() - begun < 5
+
+
+# --- L17: client terms -----------------------------------------------------------------------
+
+
+def _made_up(letters="bdfgklmnprtvz", length=9):
+    """A word no company is called by, another one in each run."""
+    return "".join(random.choice(letters if n % 2 == 0 else "aeiou") for n in range(length))
+
+
+TERM = _made_up()
+TERMS_FILE = "erudition-client-terms.txt"
+
+
+def _terms(content, folder=".claude"):
+    """The file of client terms in an account's config folder in the test's
+    own home; `content` is text, or bytes as they are."""
+    assert "pytest-of" in str(Path.home()), Path.home()
+    path = Path.home() / folder / TERMS_FILE
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return path
+
+
+def _l17(vault, capsys, body, terms=None):
+    """What L17 says of a note with this body."""
+    _terms(terms or f"{TERM}\n")
+    _write(vault, "02-Areas/note.md", body)
+    return [line.partition(": L17 ")[2] for line in _command(vault, capsys)[1] if ": L17 " in line]
+
+
+ONE_LINE = ["line 1 holds a client term"]
+
+
+@pytest.mark.parametrize("line", [
+    "{term}", "{Term} called", "we met {TERM}.", "[[{Term}]]", "[[01-Projects/{Term}/notes|the client]]", "![[{term}.png]]",
+    "[mail](mailto:x@{term}.example)", "https://{term}.example/a", "`{term}`", "#{term}", "_{Term}_ and **more**", "{term}-portal",
+    "the_{term}_api", "\u201c{Term}\u201d", "\u2014{Term}\u2014", "{Term}'s", "a\u00a0{Term}", "```{term}"])
+def test_l17_finds_a_term_that_stands_as_a_word(vault, capsys, line):
+    body = line.format(term=TERM, Term=TERM.capitalize(), TERM=TERM.upper())
+    assert _l17(vault, capsys, body + "\n") == ONE_LINE
+
+
+@pytest.mark.parametrize("line", ["{term}ish", "un{term}", "{term}2", "2{term}", "\u00e9{term}", "{term}\u00e9", "{term}\u0301", "{half}", "{half} {rest}"])
+def test_l17_leaves_a_term_inside_a_word_alone(vault, capsys, line):
+    assert _l17(vault, capsys, line.format(term=TERM, half=TERM[:4], rest=TERM[4:]) + "\n") == []
+
+
+def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
+    _terms(f"{TERM}\n")
+    _write(vault, "02-Areas/note.md", f"---\nclient: {TERM}\n---\n\nfree\n{TERM} and {TERM}\n")
+    _write(vault, "00-Inbox/note.md", f"{TERM}\n")
+    assert _command(vault, capsys) == (1, ["error 02-Areas/note.md: L17 lines 2 and 6 hold a client term", "1 error, 0 warnings"])
+    _write(vault, "02-Areas/note.md", "free\n" + f"a {TERM}\n" * 40)
+    assert _command(vault, capsys)[1][0] == "error 02-Areas/note.md: L17 lines 2, 3, 4, 5, 6 and more hold a client term"

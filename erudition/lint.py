@@ -24,6 +24,7 @@ image or link a resource).
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
 | L16 | a project note's `### Inputs` (`inputs`): a line that can't be read, a target that isn't there | warn |
+| L17 | a line that holds a client term, a word of `erudition-client-terms.txt` in an account's Claude config folder | error |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
@@ -42,23 +43,27 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import re
 import stat
 import sys
+import time
+import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from erudition import inputs, pending
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
-from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, folded, host_key, path_under
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -73,6 +78,16 @@ _LONGEST_PATH = 4096
 _MAX_STOP_LINES = 5
 _MAX_INPUTS = 8
 
+CLIENT_TERMS = "erudition-client-terms.txt"
+_LARGEST_TERMS = 1_000_000
+_MOST_TERM_LINES = 5
+_FEW_WORDS = 8
+_HEAD = 1000
+_ASCII = bytes(range(128))
+_SPELLED_OUT = frozenset("\u00df\u0149\u017f\u1e9a\u1e9e\u212a\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06")
+"""Every letter outside ASCII that `folded` makes ASCII letters of, as `ss` of
+a sharp s, but for those it makes one ASCII letter with its marks of."""
+
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
 _WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]+?)\]\]")
 _TARGET_END_RE = re.compile(r"[)>]")
@@ -84,6 +99,8 @@ _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _OPEN_TASK_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
 _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\s*$")
 _PROVENANCE_RE = re.compile(r"\((?:stated|adopted)\s+\d{4}-\d{2}-\d{2}\)")
+_RUN_RE = re.compile(r"[^\W_]+")
+_ASCII_RUN_RE = re.compile(r"[a-z0-9]+")
 _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)")
 
 Found = Iterator[tuple[str, str, str]]
@@ -106,6 +123,13 @@ class Finding:
     @property
     def key(self) -> tuple[str, str, str]:
         return (self.path, self.rule, self.ident or self.message)
+
+    @property
+    def keys(self) -> frozenset[tuple[str, str, str]]:
+        """A key for each line of `ident`: a finding that tells of several
+        things is new when one of them is."""
+        path, rule, said = self.key
+        return frozenset((path, rule, part) for part in said.split("\n"))
 
     def __str__(self) -> str:
         return f"{self.level} {self.path}: {self.rule} {self.message}"
@@ -455,17 +479,241 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 
 
 @dataclass(frozen=True)
+class TermFiles:
+    """What was read of a run's `CLIENT_TERMS`. `said` is what the command
+    says of them. Without `is_whole` one couldn't be read, so that nobody
+    knows what it would find."""
+
+    texts: tuple[str, ...] = field(default=(), repr=False)
+    said: tuple[str, ...] = ()
+    is_whole: bool = True
+
+    @classmethod
+    def of(cls, vault: Path, view: AccountView | None) -> TermFiles:
+        """The file of the run's own account alone, or, for the personal one,
+        that of every account whose config folder is on this machine. Only
+        the personal account is told whose file it is about."""
+        from erudition import access
+
+        lock = view.table if view else access.load_lock(vault)
+        table = lock if isinstance(lock, access.AccessTable) else access.AccessTable()
+        texts: list[str] = []
+        said: list[str] = []
+        is_whole = isinstance(lock, access.AccessTable) or lock.kind == "missing"
+        if not is_whole:
+            said.append("the approved accounts can't be read, so only the personal account's are used")
+        ends = time.monotonic() + _HELD_WITHIN
+        for name in [view.account] if view else table.accounts:
+            folder, whose = access.account_config_dir(table, name, host_key()), "" if view else f" for {name}"
+            if view is None and not (folder and os.path.isdir(folder)):
+                continue
+            try:
+                text = _terms_text(folder / CLIENT_TERMS, ends - time.monotonic()) if folder else ""
+            except _NotRead as exc:
+                said.append(f"{CLIENT_TERMS}{whose} {exc}, so it isn't used")
+                is_whole = False
+                continue
+            texts.append(text)
+            has_client = any(table.zones[grant.zone].kind == "professional" for grant in table.accounts[name].grants)
+            if has_client and _RUN_RE.search(text) is None:
+                said.append(f"none on this machine{whose}")
+        return cls(tuple(texts), tuple(f"client terms: {line}" for line in said), is_whole)
+
+
+class _NotRead(Exception):
+    """Why a file of client terms isn't read, without a word of what it holds."""
+
+
+def _terms_text(path: Path, within: float) -> str:
+    """A file of client terms, "" when it isn't there. An account can write in
+    its config folder, and what its lint finds would tell what a link there
+    leads to: a file is read only when it is no link and has no second name."""
+
+    def looked_at() -> tuple[int, ...]:
+        found = os.lstat(path)
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+            raise _NotRead("is a link or no file")
+        if found.st_size > _LARGEST_TERMS:
+            raise _NotRead(f"is larger than {_LARGEST_TERMS // 1_000_000} MB")
+        return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
+
+    def read() -> bytes:
+        before, data = looked_at(), path.read_bytes()
+        if looked_at() != before:
+            raise PermissionError
+        return data
+
+    try:
+        text = _retrying(read, path, within).decode("utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except UnicodeDecodeError:
+        text = "\0"
+    except (OSError, ValueError):
+        raise _NotRead("can't be read") from None
+    if "\0" in text:
+        raise _NotRead("isn't UTF-8 text")
+    return text
+
+
+class ClientTerms:
+    """The words L17 looks for: each line of `texts` that has a letter or a
+    digit, but for the names `but`. They are compared as `folded` has them,
+    and any white space is as good as any other. A word ends where no letter,
+    digit or mark follows. Nothing an instance gives out holds a term.
+
+    A note is read in two steps, since most hold no term: `_candidates` looks
+    for one word of each term in the note's bytes, and only a term whose word
+    is there is looked for in the text."""
+
+    def __init__(self, texts: Iterable[str] = (), but: Iterable[str] = ()) -> None:
+        lines = (" ".join(line.split()) for text in texts for line in folded(text).splitlines())
+        terms = {line for line in lines if _RUN_RE.search(line)} - {folded(name) for name in but}
+        runs = {term: _ASCII_RUN_RE.findall(term) for term in terms}
+        common = Counter(run for found in runs.values() for run in found)
+        self._by_word: dict[bytes, list[str]] = {}
+        self._by_letters: dict[str, list[str]] = {}
+        for term in sorted(terms):
+            forms = _anchor(term, runs[term], common)
+            for form in forms:
+                self._by_word.setdefault(form, []).append(term)
+            if not forms:
+                self._by_letters.setdefault(_RUN_RE.findall(term)[0], []).append(term)
+        self._words = frozenset(self._by_word)
+        self._letters = frozenset("".join(self._by_letters))
+        used = {byte for word in self._words for byte in word}
+        self._table = bytes(low if (low := ord(chr(byte).lower())) in used else 32 for byte in range(128)) + b" " * 128
+        self._patterns: dict[str, re.Pattern[str]] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self._by_word or self._by_letters)
+
+    def _candidates(self, text: str) -> list[str]:
+        """The terms the text may hold, every one that it does among them."""
+        if not self:
+            return []
+        found: set[str] = set()
+        data = text.encode("utf-8", "surrogatepass")
+        if not text.isascii():
+            others = data.translate(None, _ASCII).decode("utf-8", "surrogatepass")
+            for letter in _SPELLED_OUT.intersection(others):
+                data = data.replace(letter.encode(), folded(letter).encode())
+            if self._by_letters and not self._letters.isdisjoint(folded(others)):
+                found.update(*(self._by_letters[run] for run in self._by_letters.keys() & {*_RUN_RE.findall(folded(text))}))
+        data = data.translate(self._table)
+        is_few = len(self._words) <= _FEW_WORDS
+        words = {word for word in self._words if word in data} if is_few else self._words.intersection(data.split())
+        found.update(*(self._by_word[word] for word in words))
+        return sorted(found)
+
+    def _spans(self, whole: str, term: str) -> Iterator[tuple[int, int]]:
+        """Where the term stands as a whole word in a `folded` text."""
+        pattern = self._patterns.get(term)
+        if pattern is None:
+            pattern = self._patterns[term] = re.compile(r"\s+".join(map(re.escape, term.split())))
+        found = pattern.search(whole)
+        while found:
+            start, end = found.span()
+            is_inside = (start > 0 and _in_word(whole[start]) and _in_word(whole[start - 1])
+                         or end < len(whole) and _in_word(whole[end - 1]) and _in_word(whole[end]))
+            if not is_inside:
+                yield start, end
+            found = pattern.search(whole, start + 1 if is_inside else end)
+
+    def lines(self, text: str) -> tuple[dict[int, str], bool]:
+        """The first `_MOST_TERM_LINES` lines that hold a term, by number, each
+        `masked`, and whether there are more. A text's head often has them all."""
+        terms = self._candidates(text)
+        held: dict[int, list[tuple[int, int]]] = {}
+        whole = ""
+        for part in (text[: text.find("\n", _HEAD) + 1], text) if terms else ():
+            whole = folded(part)
+            held = self._held(whole, terms)
+            if len(held) > _MOST_TERM_LINES:
+                break
+        told = {whole.count("\n", 0, start) + 1: _without(whole, start, held[start]) for start in sorted(held)[:_MOST_TERM_LINES]}
+        return told, len(held) > _MOST_TERM_LINES
+
+    def _held(self, whole: str, terms: list[str]) -> dict[int, list[tuple[int, int]]]:
+        """The terms' places by the start of their line, for the first lines
+        that have one: one more of them than are told."""
+        held: dict[int, list[tuple[int, int]]] = {}
+        for term in terms:
+            for start, end in self._spans(whole, term):
+                line = whole.rfind("\n", 0, start) + 1
+                if len(held) > _MOST_TERM_LINES and line > max(held):
+                    break
+                held.setdefault(line, []).append((start, end))
+                if len(held) > _MOST_TERM_LINES + 1:
+                    del held[max(held)]
+        return held
+
+    def masked(self, value: Any) -> Any:
+        """What a note says, for a message: `***` for each term in a text, and
+        in the texts of a list or a table."""
+        if isinstance(value, list):
+            return [self.masked(item) for item in value]
+        if isinstance(value, dict):
+            return {self.masked(key): self.masked(item) for key, item in value.items()}
+        terms = self._candidates(value) if isinstance(value, str) else []
+        if not terms:
+            return value
+        starts = [0, *(i for i, char in enumerate(value) if i and not unicodedata.combining(char)), len(value)]
+        letters = [folded(value[start:end]) for start, end in zip(starts, starts[1:], strict=False)]
+        place = [i for i, letter in enumerate(letters) for _ in letter]
+        whole, is_hidden = "".join(letters), [False] * len(letters)
+        for term in terms:
+            for start, end in self._spans(whole, term):
+                first, last = place[start], place[end - 1]
+                is_hidden[first : last + 1] = [True] * (last + 1 - first)
+        shown = ("***" if hides else value[starts[i] : starts[i + 1]]
+                 for i, hides in enumerate(is_hidden) if not (hides and i and is_hidden[i - 1]))
+        return "".join(shown)
+
+
+def _anchor(term: str, runs: list[str], common: Counter[str]) -> list[bytes]:
+    """The word a note is searched for before it is searched for the term: of
+    the term's ASCII runs the one fewest terms have, in both its forms when a
+    mark follows, which can be one letter with the run's last. Empty for a
+    term that has no such run."""
+    if len(runs) == 1 and runs[0] == term:
+        return [term.encode()]
+    found: list[tuple[int, int, list[str]]] = []
+    for run in _ASCII_RUN_RE.finditer(term):
+        is_marked = unicodedata.combining(term[run.end() : run.end() + 1] or " ") != 0
+        if not is_marked or len(run[0]) > 1:
+            found.append((common[run[0]], -len(run[0]), [run[0], run[0][:-1]] if is_marked else [run[0]]))
+    return [form.encode() for form in min(found)[2]] if found else []
+
+
+def _in_word(char: str) -> bool:
+    return char.isalnum() or unicodedata.category(char)[0] == "M"
+
+
+def _without(whole: str, line: int, places: list[tuple[int, int]]) -> str:
+    """The line that starts at `line`, with `***` for what the places cover."""
+    end = whole.find("\n", line)
+    said, at = "", line
+    for start, stop in sorted(places):
+        if stop > at:
+            said, at = f"{said}{whole[at : max(start, at)]}***", stop
+    return said + whole[at : end if end >= 0 else len(whole)]
+
+
+@dataclass(frozen=True)
 class Reach:
     """What a run may look at. Without a `projects_root` no repo is looked
     into, and a repo is judged by its path before it is looked for.
     `may_read_note` says which of the vault's files the run knows of; None is
     the personal account, which knows them all. `entries` are the folders and
-    files that hold what an account may read: a walk goes nowhere else."""
+    files that hold what an account may read: a walk goes nowhere else.
+    `read_terms` reads the run's own files of client terms."""
 
     projects_root: str | None = None
     may_read_repo: Callable[[Path], bool] = lambda repo: True
     may_read_note: Callable[[str], bool] | None = None
     entries: tuple[str, ...] = ()
+    read_terms: Callable[[], TermFiles] = TermFiles
 
     @classmethod
     def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
@@ -474,8 +722,12 @@ class Reach:
         without the hints that tell a personal repo from one of nobody's:
         they walk the whole vault, and the account may read neither."""
         root = (vault.manifest.current_host()[1] or {}).get("projects_root")
+
+        def read_terms() -> TermFiles:
+            return TermFiles.of(vault.path, view)
+
         if view is None:
-            return cls(root)
+            return cls(root, read_terms=read_terms)
         from erudition import access, denyrules
 
         @cache
@@ -486,7 +738,7 @@ class Reach:
         def may_read_note(rel: str) -> bool:
             return access.normalise(rel) == rel and view.may(rel, "read")
 
-        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"))
+        return cls(root, may_read_repo, may_read_note, view.zone_notes("read"), read_terms)
 
     @property
     def is_partial(self) -> bool:
@@ -506,17 +758,27 @@ class Seen:
     the vault declares, and the repos the run may look into. What a note the
     run can't see could decide is asked here (`is_surely_unlinked`,
     `is_surely_no_account`), and the answer is the same whether there is such
-    a note. `of` makes one, and nothing in it leads back to the vault."""
+    a note. `of` makes one, and nothing in it leads back to the vault. What a
+    message quotes of a note goes through `quoted` or `short`."""
 
     scan: VaultScan
     interface: Interface
     reach: Reach
+    terms: ClientTerms
+    terms_read: TermFiles
 
     @classmethod
     def of(cls, vault: Path, interface: Interface, reach: Reach) -> Seen:
         if reach.is_partial:
             interface = dataclasses.replace(interface, accounts=None, path=Path(interface.path.name))
-        return cls(scan_vault(vault, reach), interface, reach)
+        scan, read = scan_vault(vault, reach), reach.read_terms()
+        return cls(scan, interface, reach, ClientTerms(read.texts, _project_names(scan, interface)), read)
+
+    def quoted(self, value: Any) -> Any:
+        return self.terms.masked(value)
+
+    def short(self, raw: str) -> str:
+        return _short(self.quoted(raw))
 
     @cached_property
     def types(self) -> dict[str, tuple[str | None, str | None]]:
@@ -567,7 +829,7 @@ def _links(note: Note, seen: Seen) -> Found:
     for embed, raw in note.links:
         target = link_target(raw)
         if target and target not in told and seen.scan.resolver.resolve(target) is None:
-            yield level, "L7", f"{'embed' if embed else 'link'} [[{target}]] {said}"
+            yield level, "L7", f"{'embed' if embed else 'link'} [[{seen.quoted(target)}]] {said}"
         told.add(target)
 
 
@@ -590,7 +852,7 @@ def _inputs(note: Note, seen: Seen) -> Found:
     if block.is_misplaced:
         yield "warn", "L16", "`### Inputs` is not directly under `## Links`: not read there"
     for item in block.items:
-        said, declared = _short(item.said), item.input
+        said, declared = seen.short(item.said), item.input
         if declared is None:
             yield "warn", "L16", f"an input starts with `always:` or `when <words>:`: {said}"
             continue
@@ -599,9 +861,9 @@ def _inputs(note: Note, seen: Seen) -> Found:
         if declared.label != "always" and not declared.words and not item.phrases:
             yield "warn", "L16", f"`when` without a word matches nothing: {said}"
         for phrase in item.phrases:
-            yield "warn", "L16", f"`{_short(phrase)}` matches nothing: write single words, separated by commas"
+            yield "warn", "L16", f"`{seen.short(phrase)}` matches nothing: write single words, separated by commas"
         for path in item.unusable:
-            yield "warn", "L16", f"{_short(path)} can't be used: write a path from the repo's top, without spaces"
+            yield "warn", "L16", f"{seen.short(path)} can't be used: write a path from the repo's top, without spaces"
     found = [item.input for item in block.items if item.input]
     if len(found) > _MAX_INPUTS:
         yield "warn", "L16", f"{len(found)} inputs (keep it to {_MAX_INPUTS})"
@@ -610,12 +872,12 @@ def _inputs(note: Note, seen: Seen) -> Found:
         if target.kind == "note" and target.heading:
             linked = seen.scan.notes.get(seen.scan.resolver.resolve(target.path) or "")
             if linked and not inputs.holds_heading(linked.text, target.heading):
-                yield "warn", "L16", f"{_short(target.said)}: the note has no such heading"
+                yield "warn", "L16", f"{seen.short(target.said)}: the note has no such heading"
     in_repo = [target for target in targets if target.kind == "repo"]
     repo = _repo_of(note, seen.reach) if in_repo else None
     if repo is not None:
         for target in in_repo:
-            yield from _repo_file(target, repo)
+            yield from _repo_file(target, repo, seen.short(target.said))
 
 
 def _repo_of(note: Note, reach: Reach) -> Path | None:
@@ -633,31 +895,31 @@ def _repo_of(note: Note, reach: Reach) -> Path | None:
         return None
 
 
-def _repo_file(target: inputs.Target, repo: Path) -> Found:
+def _repo_file(target: inputs.Target, repo: Path, said: str) -> Found:
     path = inputs.versioned(target.path, repo)
     if path is None:
-        yield "warn", "L16", f"{_short(target.said)} names no file in the repo"
+        yield "warn", "L16", f"{said} names no file in the repo"
     elif target.heading and path.lower().endswith(".md"):
         try:
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return
         if not inputs.holds_heading(text, target.heading):
-            yield "warn", "L16", f"{_short(target.said)}: the file has no such heading"
+            yield "warn", "L16", f"{said}: the file has no such heading"
 
 
 def _touched_by(note: Note, seen: Seen) -> Found:
     value = note.frontmatter.get("touched_by")
     for name in value if isinstance(value, list) else [value] if isinstance(value, str) and value else []:
         if seen.is_surely_no_account(name):
-            yield "error", "L15", f"touched_by names {name!r}, an account the manifest doesn't declare"
+            yield "error", "L15", f"touched_by names {seen.quoted(name)!r}, an account the manifest doesn't declare"
 
 
 def _frontmatter(note: Note, seen: Seen) -> Found:
     frontmatter, expected, spec = note.frontmatter, seen.types[note.rel][0], seen.spec(note)
     declared = frontmatter.get("type")
     if expected and declared != expected:
-        what = f"type is {declared!r}" if declared else "no type"
+        what = f"type is {seen.quoted(declared)!r}" if declared else "no type"
         yield "warn", "L1", f"{what}; this location holds {expected!r} notes"
     if spec is None:
         return
@@ -666,10 +928,10 @@ def _frontmatter(note: Note, seen: Seen) -> Found:
             yield "error", "L1", f"frontmatter has no {name!r} ({spec.name})"
     for name, allowed in spec.enums.items():
         if name in frontmatter and frontmatter[name] not in allowed:
-            yield "error", "L1", f"{name} is {frontmatter[name]!r}; expected one of {', '.join(allowed)}"
+            yield "error", "L1", f"{name} is {seen.quoted(frontmatter[name])!r}; expected one of {', '.join(allowed)}"
     repo = frontmatter.get("repo")
     if isinstance(repo, str) and _ABSOLUTE_RE.match(repo) and "://" not in repo:
-        yield "warn", "L1", f"repo is an absolute path ({repo}); use the folder name"
+        yield "warn", "L1", f"repo is an absolute path ({seen.quoted(repo)}); use the folder name"
 
 
 def _sections(note: Note, seen: Seen) -> Found:
@@ -688,7 +950,7 @@ def _sections(note: Note, seen: Seen) -> Found:
         last_required = max(i for i, t in enumerate(actual) if t in spec.sections)
         extras = [t for t in actual[:last_required] if t not in spec.sections + spec.optional_sections]
         if extras:
-            yield "warn", "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(extras)}"
+            yield "warn", "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(seen.quoted(extras))}"
 
 
 def size_kind(note: Note, interface: Interface) -> str | None:
@@ -739,7 +1001,7 @@ def _tag_account(seen: Seen, tag: re.Match[str], short: str) -> Found:
     one, must be declared."""
     account = split_source(tag["source"])[1]
     if account and seen.is_surely_no_account(account):
-        yield "error", "L15", f"Log tag names {account!r}, an account the manifest doesn't declare: {short}"
+        yield "error", "L15", f"Log tag names {seen.quoted(account)!r}, an account the manifest doesn't declare: {short}"
 
 
 def _daily(note: Note, seen: Seen) -> Found:
@@ -753,7 +1015,7 @@ def _log_lines(note: Note, seen: Seen) -> Found:
         if not line.strip() or line[0] in " \t" or line.strip() == "-":
             continue
         raw = note.lines[index].rstrip()
-        short = _short(raw)
+        short = seen.short(raw)
         if not raw.startswith("- [["):
             yield "warn", "L4", f"Log line doesn't start with '- [[': {short}"
         tag = _allowed_tag(raw, seen.interface)
@@ -770,9 +1032,9 @@ def _pending_lines(note: Note, seen: Seen) -> Found:
         raw = note.lines[index].strip()
         tag = _allowed_tag(raw, seen.interface)
         if tag:
-            yield from _tag_account(seen, tag, _short(raw))
+            yield from _tag_account(seen, tag, seen.short(raw))
         if raw and not pending.pending_id(raw):
-            yield "warn", "L14", f"pending line list_pending can't see (no ^id): {_short(raw)}"
+            yield "warn", "L14", f"pending line list_pending can't see (no ^id): {seen.short(raw)}"
 
 
 def _linked(scan: VaultScan) -> set[str | None]:
@@ -816,10 +1078,11 @@ def _memories(seen: Seen) -> Iterator[Finding]:
     """L10 and L11, for exempt notes too: a vault exempts its memory folder
     from the rules for notes."""
     for rel, note in seen.scan.notes.items():
-        yield from (Finding(level, rel, rule, message) for level, rule, message in _memory(note, seen.interface))
+        yield from (Finding(level, rel, rule, message) for level, rule, message in _memory(note, seen))
 
 
-def _memory(note: Note, interface: Interface) -> Found:
+def _memory(note: Note, seen: Seen) -> Found:
+    interface = seen.interface
     rel, folder, threads = note.rel, interface.folders.memory, interface.folders.threads
     if not _under(rel, folder) and rel != threads:
         return
@@ -836,7 +1099,7 @@ def _memory(note: Note, interface: Interface) -> Found:
         meta = note.frontmatter.get("metadata")
         value = note.frontmatter.get("type") or (meta.get("type") if isinstance(meta, dict) else None)
         if interface.memory.types and value not in interface.memory.types:
-            yield "warn", "L10", f"memory type is {value!r}; expected one of {', '.join(interface.memory.types)}"
+            yield "warn", "L10", f"memory type is {seen.quoted(value)!r}; expected one of {', '.join(interface.memory.types)}"
 
 
 def _project_folders(seen: Seen) -> Iterator[Finding]:
@@ -849,12 +1112,43 @@ def _project_folders(seen: Seen) -> Iterator[Finding]:
             yield Finding("warn", folder + "/", "L13", f"project folder has no {name}.md{whose}")
 
 
+def _project_names(scan: VaultScan, interface: Interface) -> Iterator[str]:
+    """The folders in the projects folder, and those in them that hold a
+    project note of their own name."""
+    root = interface.folders.projects.strip("/")
+    for folder in child_folders(scan, root, depth=2):
+        name = folder.rsplit("/", 1)[-1]
+        if name == folder or f"{root}/{folder}/{name}.md" in scan.files:
+            yield name
+
+
+def _client_terms(seen: Seen) -> Iterator[Finding]:
+    """L17, one finding a note. It is the same as long as the same lines hold
+    a term, wherever in the note they are."""
+    for rel in seen.types if seen.terms else ():
+        lines, has_more = seen.terms.lines(seen.scan.notes[rel].text)
+        if lines:
+            ident = "\n".join(_digest(line) for line in lines.values())
+            yield Finding("error", rel, "L17", f"{_lines_said([*map(str, lines)], has_more)} a client term", ident)
+
+
+def _digest(line: str) -> str:
+    return hashlib.sha256(line.strip().encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def _lines_said(numbers: list[str], has_more: bool) -> str:
+    if len(numbers) == 1:
+        return f"line {numbers[0]} holds"
+    last = "more" if has_more else numbers.pop()
+    return f"lines {', '.join(numbers)} and {last} hold"
+
+
 def _sizes(seen: Seen) -> list[Finding]:
     return size_findings(seen.scan, seen.interface)
 
 
 VAULT_RULES: tuple[Callable[[Seen], Iterable[Finding]], ...] = (
-    _sizes, _memories, _duplicate_names, _attachments, _project_folders)
+    _sizes, _memories, _duplicate_names, _attachments, _project_folders, _client_terms)
 NOTE_RULES: tuple[Callable[[Note, Seen], Found], ...] = (
     _frontmatter, _touched_by, _sections, _daily, _links, _unused_resource, _open_items, _inputs)
 """Asked of each note that is linted, exempt and archived ones left out."""
