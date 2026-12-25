@@ -155,7 +155,10 @@ td:first-child { min-width: 88px; }
 .rail-top, #rail-body > section, #rail-body > ul { padding: 16px; border-bottom: 1px solid var(--border); }
 #rail-body > ul { margin: 0; list-style: none; }
 #rail-body > .account { margin-top: auto; border-bottom: 0; border-top: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; align-items: center; }
+.brand a { display: flex; align-items: center; gap: 10px; padding: 4px 10px; margin: -4px -10px; border-radius: var(--rounded-control); }
+.brand a:is(:hover, :focus-visible) { color: inherit; text-decoration: none; }
+.brand a:hover { background: var(--hover); }
 .brand .mark rect { fill: var(--accent-fill); }
 .brand .mark path { fill: var(--accent-fill-fg); }
 .brand-name { font: 400 var(--typography-brand-font-size)/0.95 var(--typography-brand-font-family); letter-spacing: 0.04em; text-transform: uppercase; }
