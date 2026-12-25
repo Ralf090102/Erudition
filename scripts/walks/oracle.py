@@ -369,7 +369,7 @@ class Judge:
             self.typed = [one for one in self.typed if one.tab != tab or one.edit not in {f"draft {id}" for id in ids}]
         for id in ids:
             gone = "\n".join(line for text in notes(self.before).values() for line in text.split("\n") if line.endswith(f" ^{id}"))
-            self._may_go(gone)
+            self._may_go(tab, gone)
             was = draft_stands(self.before, id)
 
             def holds(id: str = id, want: tuple[int, int] = (1, 0) if verb == "approve" else (0, 0)) -> str | None:
@@ -430,7 +430,7 @@ class Judge:
         for text in notes(self.before).values():
             for line in text.split("\n"):
                 if re.match(r"\s*- \[.\] ", line):
-                    self._may_go(line)
+                    self._may_go(tab, line)
 
         def count() -> int:
             return sum(text.count(one.token) for rel, text in notes(self.disk()).items() if rel.startswith("my-vault/01-Projects/"))
@@ -442,8 +442,8 @@ class Judge:
         rel = memory_places(self.before).get(id, "")
         was = self.before.get(rel)
         tokens = [one.token for one in self.typed if one.tab == tab and one.edit == f"memory {id}"]
+        self._may_go(tab, was or "")
         if verb == "delete":
-            self._may_go(was or "")
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
             self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else None,
                         lambda: None if self.disk().get(rel) == was else "its file is gone")
@@ -581,9 +581,11 @@ class Judge:
         if "Reworded" in says or "Saved" in says:
             self.words = {word: who for word, who in self.words.items() if who != "the page"}
 
-    def _may_go(self, text: str) -> None:
-        """The person has these words taken out or changed."""
-        self.words = {word: who for word, who in self.words.items() if word not in text}
+    def _may_go(self, tab: int, text: str) -> None:
+        """The person has these words taken out or changed: what stood there as
+        their tab was told of it. What another program wrote since stays."""
+        knows = self.last[tab].knows if tab in self.last else []
+        self.words = {word: who for word, who in self.words.items() if word not in text or who != "the page" and word not in knows}
 
     # --- after a step ----------------------------------------------------------------
 

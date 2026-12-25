@@ -388,6 +388,9 @@ class Walk:
             self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
             return {**step, "then": lot.choice((0, 1.2, 7.0))}
         self.due.append(step)
+        if one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.5 and (typed := self._unsent()):
+            step["then"] = 0  # who saved goes on writing before it is answered
+            self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])

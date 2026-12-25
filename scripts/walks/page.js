@@ -140,9 +140,12 @@
   }
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
+  /* The walk's own words that any answer told this tab of. */
+  const knows = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
   function note(path, status, text, hidden) {
     if (path.startsWith("/api/changes") && status === 200) untold = Object.entries(JSON.parse(text).tags ?? {}).filter(([, tag]) => tag === "").map(([topic]) => topic);
     if (status === 500) trouble.push(`${status} for ${path}`);
+    for (const word of text.match(WORDS) ?? []) knows.add(word);
     if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
     if (hidden === secrets) told = true;
     if (hidden) for (const found of new Set(text.match(hidden) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
@@ -341,7 +344,7 @@
     const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, lost, refused, told, writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: document.querySelectorAll("form.edit").length,
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
-      said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
+      said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), knows: [...knows],
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
     return taken;
   }
