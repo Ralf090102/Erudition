@@ -448,3 +448,14 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **An objective is sent to the project's page twice** (v21/24): its line, which a tick names, and its text. In the largest project 7 KB of the page's 45. A project whose note keeps its ticked objectives goes past the target when ten threads begin at once.
 - **A start of the page right after its server was killed takes 6 s on Windows** (v21/24), where 0.5 s is usual. Probably it waits for the dead server's address; a server that ends by itself leaves none.
 - **The rail says "0.24" for every 0.24.x** (v21/24): only Health and Settings tell 0.24.0 from 0.24.1.
+
+## From v22 planning (2026-12-25)
+
+**Taken into v22:** the guard's gap when a file of Erudition is damaged or its Python is gone (02), the start after a kill on Windows, the sidebar's version, the objective sent twice and "The page wasn't ready in 5 s" (08), a new measurement of a stranger's first run (04). The rest of this file is judged by v22/05.
+
+**Left out by the user, and why:**
+
+- **A list of every open thread on Home:** that threads leave it after two hours is good enough.
+- **An archive in Erudition:** T3 Code's settle and archive are the one place for that.
+- **Update alerts for other projects**, desktop and phone apps, the guard's rare forms: not now. A phone would need a way in of its own beside v22's paired machines.
+- **Starting the page at login, or keeping a machine awake:** the user keeps the machine running.
