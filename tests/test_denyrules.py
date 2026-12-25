@@ -1588,7 +1588,15 @@ def _t3_home_said_to_be(monkeypatch, home: Path) -> None:
     monkeypatch.setenv("T3CODE_HOME", str(home))
 
 
+def _t3_checkout_of_a_dotted_repo_in(mono, world, patch):
+    """T3 Code's home is said to be in `mono`, with a checkout of a repo that the account may use."""
+    patch.setenv("T3CODE_HOME", str(mono / "sub"))
+    _t3_worktree(world, clone(world.code, ".tools", REPOS["Playground"]), "one", mono / "sub")
+
+
 HELD_OPEN = {
+    "a clone of the account's own in it, named with a dot": lambda world, mono, patch: clone(mono, ".tools", REPOS["Playground"]),
+    "T3 Code's checkout of a repo named with a dot in it": lambda world, mono, patch: _t3_checkout_of_a_dotted_repo_in(mono, world, patch),
     "nothing": lambda world, mono, patch: None,
     "a third party's repo in it": lambda world, mono, patch: clone(mono, "lib", REPOS["ThirdParty"]),
     "a repo of no account's in it": lambda world, mono, patch: clone(mono, "JAT", REPOS["JAT"]),
@@ -1806,3 +1814,34 @@ def test_what_a_hook_says_of_an_account_it_skipped_is_one_line(capsys):
     assert denyrules.named_on_stderr(denyrules.Rewritten(changes, {"tundra": why})) == changes
     line = capsys.readouterr().err
     assert line.count("\n") == 1 and line.rstrip("\n").isprintable() and "deny rules for tundra not updated: can't read /home/a" in line
+
+
+DOTTED = {
+    ".dotfiles": "git@github.com:Ralf090102/dotfiles.git",
+    ".notes": None,
+    ".github": "https://github.com/Tundra/.github.git",
+    ".lib": "https://github.com/someone-else/lib.git",
+}
+
+
+def test_a_repo_named_with_a_dot_is_judged_like_any_other(world):
+    """A program's own folder, like `.cache`, is no repo and stays without a rule."""
+    for name, origin in DOTTED.items():
+        clone(world.code, name, origin)
+    git(world.code / "JAT", "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "--allow-empty", "-m", "first")
+    git(world.code / "JAT", "worktree", "add", "-q", "-b", "beside", str(world.code / ".jat-beside"))
+    (world.code / ".cache" / "inner").mkdir(parents=True)
+    (world.code / ".gitignore").write_text("*\n", encoding="utf-8")
+    personal = {".dotfiles", ".notes", ".jat-beside", "JAT", "Kestrel"}
+    _refresh(world)
+    assert {r for r in _deny(world) if vault_rule(world.code) in r} == {r for name in personal for r in _rules(world.code / name)}
+
+
+def test_a_checkout_of_a_repo_named_with_a_dot_is_denied_like_its_repo(world):
+    """T3 Code's folder for its checkouts has the repo's name and holds no `.git` itself."""
+    _t3_worktree(world, clone(world.code, ".dotfiles", DOTTED[".dotfiles"]), "one")
+    _t3_worktree(world, clone(world.code, ".github", DOTTED[".github"]), "two")
+    trees = world.home / ".t3" / "worktrees"
+    (trees / ".cache" / "inner").mkdir(parents=True)
+    rules = denyrules.deny_rules(load_lock(world.vault), "tundra", world.vault, HOST)
+    assert sorted(r for r in rules if "/worktrees/" in r) == sorted(_rules(trees / ".dotfiles"))
