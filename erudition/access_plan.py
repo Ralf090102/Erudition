@@ -34,7 +34,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NamedTuple
 
@@ -486,6 +486,23 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     return list(found.values())
 
 
+_DIGITS_IN_A_ROW = re.compile(r"\+?[\d ().-]+")
+_PHONE_BEGINS = re.compile(r"(?<![\w.])\+?\(?\d")
+_PHONE_ENDS = re.compile(r"\d(?![\w.])")
+
+
+def _phone_numbers(line: str) -> Iterator[str]:
+    """What in `line` is written like a phone number. A row of digits and of
+    signs that part them holds one at most, from the first digit that may
+    begin it to the last that may end it. One pattern for it all would try
+    each digit as the beginning, up to the row's end each time."""
+    for row in _DIGITS_IN_A_ROW.finditer(line):
+        begins = _PHONE_BEGINS.search(line, row.start(), row.end())
+        ends = [end.start() for end in _PHONE_ENDS.finditer(line[row.start():row.end() + 1])]
+        if begins and ends and row.start() + ends[-1] - begins.end() >= 5:
+            yield line[begins.start():row.start() + ends[-1] + 1]
+
+
 def _phone(match: str) -> bool:
     digits = sum(c.isdigit() for c in match)
     return digits >= 7 and any(c in " ().-" for c in match.strip("+"))
@@ -495,10 +512,12 @@ def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]])
     hits = []
     for number, line in enumerate(text.splitlines(), 1):
         for kind, regex in checks:
-            for match in regex.finditer(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line) if kind == "phone" else line):
-                if kind == "phone" and not _phone(match.group(0)):
-                    continue
-                hits.append(f"{label}:{number}: {kind}: {match.group(0).strip()}")
+            found: Iterable[str]
+            if kind == "phone":
+                found = filter(_phone, _phone_numbers(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line)))
+            else:
+                found = (match.group(0) for match in regex.finditer(line))
+            hits += [f"{label}:{number}: {kind}: {one.strip()}" for one in found]
     return hits
 
 
@@ -607,7 +626,7 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
     checks = [_words("deny term", deny_terms)] if deny_terms else []
     checks += [("email", re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
-               ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
+               ("phone", _DIGITS_IN_A_ROW)]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
     found = Prescan()

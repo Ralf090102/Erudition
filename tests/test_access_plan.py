@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import pace
 import pytest
 import ui_world
 from test_access_runs import (
@@ -264,6 +266,26 @@ def test_one_long_word_is_scanned_as_fast_as_many_short_ones(world, times):
         took[words[:10]] = time.perf_counter() - begun
         assert "Shared/Alpha/long.md:2: email: someone@example.com" in hits
     assert took["abcdefghij"] < 3 * took["abcd efgh "] + 1
+
+
+@pytest.mark.parametrize("sign", [" 1.", "(1.", " 1a", "1 ", "+1(", "-1_", "+1", "1-", "a1 "])
+def test_a_row_made_to_look_like_a_phone_number_is_scanned_at_once(world, sign):
+    """Each digit was tried as the beginning of a number up to the row's end: a note of 1 MB took a quarter of an hour."""
+    world.write("Shared/Alpha/row.md", sign * (60_000 // len(sign)) + "\nCall +63 912 345 6789 now\n")
+    table, hits = load_manifest(world.vault).access, []
+    assert pace.passes(lambda: hits.append(access_plan.prescan(world.vault, table, "shared/alpha").hits)) < pace.SLOW
+    assert "Shared/Alpha/row.md:2: phone: +63 912 345 6789" in hits[0]
+
+
+def test_a_phone_number_is_found_wherever_one_pattern_for_it_would_find_it():
+    pattern = re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])")
+    some, found = random.Random(17), 0
+    for _ in range(40_000):
+        line = "".join(some.choices("0123 ().-+a_", (3, 3, 3, 3, 4, 1, 1, 2, 2, 1, 1, 1), k=some.randrange(28)))
+        wanted = [match.group(0) for match in pattern.finditer(line)]
+        assert list(access_plan._phone_numbers(line)) == wanted, line
+        found += len(wanted)
+    assert found > 10_000
 
 
 def test_the_hits_are_of_what_is_gained(world):
