@@ -510,7 +510,7 @@ def test_an_account_reads_what_tailscale_does_and_changes_nothing(judged, tool, 
     "tailscale status; tailscale serve --bg 3000", "tailscale status | grep x || tailscale up", "x=$(tailscale serve --bg 3000)", "bash -c 'tailscale serve --bg 3000'", "sh <<'EOF'\ntailscale serve 3000\nEOF",
     "echo 'tailscale serve 3000' | sh", "echo serve | xargs tailscale", "cat words | xargs tailscale", "echo 3000 | xargs -I{} tailscale serve {}", "tmux new-session -d 'tailscale serve 3000'", "find . -name x -exec tailscale serve {} ';'",
     "caffeinate tailscale serve 3000", "watch tailscale serve 3000", "ssh desk-pc tailscale serve 3000", "ssh desk-pc 'cd /x && tailscale serve 3000'", "T=/usr/local/bin/tailscale; \"$T\" serve --bg 3000",
-    "tail\"scale\" serve 3000", "tail\\scale serve 3000", "if tailscale status; then tailscale serve 3000; fi", "for p in 1 2; do tailscale serve $p; done", "(cd /tmp; tailscale serve .)",
+    "tail\"scale\" serve 3000", "tail\\scale serve 3000", "if tailscale status; then tailscale serve 3000; fi", "for p in 1 2; do tailscale serve $p; done", "tailscale status; env -u $X \"$T\" up", "tailscale status; sudo --user me \"$T\" up", "tailscale status; sudo --weird x \"$T\" up", "(cd /tmp; tailscale serve .)",
     "python3 -c \"import subprocess; subprocess.run(['tailscale', 'serve', '--bg', '3000'])\"", "python3 - <<'EOF'\nimport os\nos.execvp(\"/usr/local/bin/tailscale\", [\"tailscale\", \"down\"])\nEOF",
     "node -e \"require('child_process').spawn('tailscale', ['serve', '3000'])\""])
 def test_tailscale_behind_another_word_is_judged_too(judged, command):
@@ -539,14 +539,18 @@ ORDINARY = ["kubectl -n tailscale get pods", "helm -n tailscale get values x", "
 
 @pytest.mark.parametrize("command", [
     *ORDINARY, "systemctl restart tailscale", "kubectl --namespace tailscale set image x y", "terraform state mv tailscale web", "cp -r tailscale lock", "ssh tailscale uptime", "ssh -v tailscale ls",
-    "bash -c \"kubectl -n tailscale get pods -l app=$APP\"", "for name in tailscale web; do echo $name; done"])
+    "bash -c 'kubectl -n tailscale get pods -l app=web'", "for name in tailscale web; do echo $name; done"])
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 def test_an_ordinary_command_about_something_of_that_name_runs(judged, command, tool):
     if tool == "Bash" or command in ORDINARY:
         assert judged(command, tool=tool) == (0, "")
 
 
-@pytest.mark.parametrize("starts", [one for one in BEHIND if one not in ("tmux new -d -s x", "then", "do")])
+LEAVES_IT_OPEN = {"$SUDO", "sudo $OPTIONS", "tmux -L x split-window -h", "parallel", "parallel -j 4"}
+"""Behind these it isn't known which word is the program, so that `web` behind the name could be the command of `tailscale`."""
+
+
+@pytest.mark.parametrize("starts", [one for one in BEHIND if one not in {"then", "do", *LEAVES_IT_OPEN}])
 def test_and_so_it_does_behind_what_starts_it(judged, starts):
     for command in ORDINARY:
         assert judged(f"{starts} {command}") == (0, ""), command
@@ -559,6 +563,61 @@ def test_a_line_that_a_program_gives_a_shell_is_judged_as_one(judged, command):
     code, err = judged(command)
     assert code == 2 and "can't run `tailscale" in err, err
     assert judged(command.replace("tailscale up", "tailscale status").replace("tailscale serve 3000", "tailscale status")) == (0, "")
+
+
+def _python(code: str) -> str:
+    return f"python3 - <<'EOF'\nimport os, subprocess\n{code}\nEOF"
+
+
+NOT_KNOWN = [("Bash", command) for command in (
+    # A variable before or among the words that lead to the program.
+    "ssh \"${SSH_OPTS[@]}\" \"$HOST\" 'sudo <it>'", "ssh $SSH_OPTS me@host sudo <it>", "$SUDO -n <it>", "$SUDO env X=1 <it>", "$DRY_RUN sudo <it>", "$SSH desk-pc <it>", "$SSH desk-pc 'cd /x && sudo <it>'",
+    "ssh -p $PORT desk-pc 'cd /x && <it>'", "sudo -u $U ssh desk-pc 'cd /x && <it>'", "timeout $T ssh desk-pc 'cd /x && <it>'", "find . -exec $X -n <it> ';'", "$PY -c \"import os; os.system('<it>')\"",
+    # What a function is given stands elsewhere in the command.
+    "go() { sudo \"$@\"; }; go <it>", "retry() { \"$@\" || \"$@\"; }; retry <it>", "on() { ssh desk-pc \"$1\"; }; on 'sudo <it>'", "ssh desk-pc \"$(cat <<'EOF'\n<it>\nEOF\n)\"", "$X \"$(printf '<it>')\"",
+    # An option that isn't in the starter's list, and starters that are never a clear read.
+    "sudo --weird x <it>", "ssh --weird desk-pc 'cd /x && <it>'", "xargs -Q me <it>", "xargs -n <it>", "wsl --cd / <it>", "wsl -d Ubuntu --cd / -- <it>", "cmd /c <it>", "cmd //c 'cd x && <it>'", "powershell.exe <it>",
+    "powershell -c 'cd x; <it>'", "start /b <it>", "noglob <it>", "repeat 3 <it>", "gtimeout 5 <it>", "xargs --max-lines ssh h <it>", "sudo --shell ssh h <it>", "coproc N { <it>; }", "function f { <it>; }; f", "function f() { <it>; }; f", "su me -c 'cd /x && <it>'", "script -qc '<it>' /dev/null", "tmux send-keys -t x '<it>' Enter",
+    "parallel ::: '<it>' ls", "ssh a \"ssh b 'cd /x; <it>'\"", "sudo -u tailscale -n <it>", "bash -c \"$(printf %b 'sudo -n <it>')\"",
+    # Python that starts what stands elsewhere in it, or starts it by another name.
+    _python("cmd = [<its words>]; subprocess.run(['sudo', *cmd])"), _python("def run(*cmd): subprocess.run(['sudo', '-n', *cmd])\nrun(<its words>)"),
+    _python("def run(*a): subprocess.run(['ssh', 'host', *a])\nrun(<its words>)"), _python("from subprocess import run as r; r([<its words>])"), _python("go = subprocess.run; go([<its words>])"),
+    _python("go = subprocess.run; go([<its words>])").replace("python3", "uv run --with x python"), _python("os.system('<it>')").replace("python3", "sudo --weird x python3"),
+    _python("subprocess.run(**{'args': [<its words>]})"), _python("getattr(subprocess, 'run')([<its words>])"), _python("c = '<it>'; os.system(c)"), _python("def sh(c): subprocess.run(c, shell=True)\nsh('sudo <it>')"), _python("subprocess.run('<it>'.split())"),
+    _python("subprocess.run(['sh', '-c', c])\nc = 'cd /x && <it>'"), _python("exec(\"import os; os.system('<it>')\")"), _python("import sys; subprocess.run([sys.executable, '-c', \"import os; os.system('<it>')\"])"))
+] + [("PowerShell", command) for command in ("ssh @opts host <it>", "cmd /c start /b <it>", "cmd /c \"cd x && <it>\"", "function go { sudo @args }; go <it>")]
+
+
+@pytest.mark.parametrize("tool, command", NOT_KNOWN)
+def test_where_the_program_isnt_known_a_change_anywhere_in_the_call_is_refused(judged, tool, command):
+    for words, refused in (("up", True), ("up --ssh", True), ("serve --bg 3000", True), ("status", False), ("serve status", False)):
+        said = command.replace("<it>", f"tailscale {words}").replace("<its words>", str(["tailscale", *words.split()])[1:-1])
+        code, err = judged(said, tool=tool)
+        assert (code == 2) is refused and ("tailscale" in err) is refused, (words, err)
+
+
+CLEAR = ["sudo -n", "sudo -nu me", "doas -u me", "env A=1", "env -i A=$B", "nohup", "timeout -k 5 5", "nice -5", "time -p", "ssh -tt desk-pc", "ssh -p 22 desk-pc", "watch -n 5", "caffeinate -t 60", "uv run", "xargs -0 -n 1", "stdbuf -oL"]
+NOT_CLEAR = ["$SUDO", "\"${OPTS[@]}\"", "$DRY_RUN", "ssh $OPTS desk-pc", "sudo -u $U", "-n", "-x", "-u me", "-o A=b", "--cd /", "--weird", "--user me", "tmux new", "wsl", "cmd /c"]
+EVERYDAY = ["kubectl get pods -n tailscale", "docker compose logs -f tailscale", "systemctl restart tailscale", "rg tailscale docs", "git commit -m 'about tailscale'", "mv tailscale old", "tailscale status", "tailscale serve status"]
+"""Of these, none has a changing word behind the name."""
+in_any_order = settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@in_any_order
+@given(before=st.lists(st.sampled_from(CLEAR + NOT_CLEAR), min_size=1, max_size=5), words=st.sampled_from(["up", "serve --bg 3000", "down"]), quoted=st.booleans())
+def test_whatever_stands_before_it_in_whatever_order_a_change_is_refused(judged, before, words, quoted):
+    last = f"ssh desk-pc 'cd /x && tailscale {words}'" if quoted else f"tailscale {words}"
+    code, err = judged(" ".join([*before, last]))
+    assert code == 2 and "can't run `tailscale" in err, err
+
+
+@in_any_order
+@given(before=st.lists(st.sampled_from([one for one in CLEAR + NOT_CLEAR if one[:3] != "ssh"]), min_size=1, max_size=5), clear=st.lists(st.sampled_from(CLEAR), max_size=5), everyday=st.sampled_from(EVERYDAY), ordinary=st.sampled_from(ORDINARY))
+def test_nor_does_an_everyday_command_behind_them_get_refused(judged, before, clear, everyday, ordinary):
+    """One with a changing word behind the name runs where each word before it is a clear read. `$SUDO ssh desk-pc` isn't
+    among them: the variable could be `tailscale`, which has an `ssh` of its own."""
+    assert judged(" ".join([*before, everyday])) == (0, "")
+    assert judged(" ".join([*clear, ordinary])) == (0, "")
 
 
 @pytest.mark.parametrize("code, refused", [
@@ -591,7 +650,7 @@ def test_powershell_runs_it_behind_other_words_as_little(judged, command):
     "rg tailscale serve", "rg 'tailscale serve' docs", "grep -rn tailscale up/ docs", "echo tailscale serve --bg 3000", "printf '%s\\n' 'tailscale up'", "git commit -m 'tailscale serve is asked at a start'", "git log --grep tailscale up",
     "git commit -m \"$(cat <<'EOF'\ntailscale serve 3000 is refused\nEOF\n)\"", "cat > notes.md <<'EOF'\ntailscale serve --bg 3000\nEOF", "man tailscale serve", "command -v tailscale jq", "which tailscale", "type tailscale && tailscale status",
     "brew install tailscale jq", "brew info tailscale", "open -a Tailscale", "ls /Applications/Tailscale.app", "cat erudition/tailscale.py", "uv run --with tailscale pytest -q", "uv run pytest -q tests/test_tailscale.py",
-    "pkill -f 'tailscale serve'", "ps aux | grep tailscale", "sudo -u tailscale whoami", "T=/usr/local/bin/tailscale; \"$T\" status --json | jq .Self", "P=$(which tailscale); $PAGER notes.md; $P serve status",
+    "pkill -f 'tailscale serve'", "ps aux | grep tailscale", "sudo -u tailscale whoami", "T=/usr/local/bin/tailscale sudo -n ls", "env T=/usr/local/bin/tailscale rg 'tailscale up' docs", "T=/usr/local/bin/tailscale; \"$T\" status --json | jq .Self", "P=$(which tailscale); $PAGER notes.md; $P serve status",
     "python3 -c \"import subprocess; subprocess.run(['tailscale', 'status', '--json'])\"", "python3 -c \"import subprocess; subprocess.run(['tailscale', 'serve', 'status'])\"",
     "python3 - <<'EOF'\nPath('a.md').write_text('tailscale serve --bg 3000 is what the server runs')\nEOF", "gh pr create --title 'tailscale serve' --body 'tailscale up'", "ssh desk-pc 'tailscale status'",
     "ssh desk-pc \"rg 'tailscale serve' notes\"", "tailscaled --help", "cat hosts | xargs -n1 tailscale ping", "docker run -d tailscale/tailscale"])
@@ -610,7 +669,7 @@ def test_a_long_run_of_its_words_is_judged_within_a_second(world, capsys, monkey
     """As in tests/test_guard_reader.py: what is asked for each word may not go through all the others."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
     pieces = ["tailscale ", "-n tailscale ", "tailscale --socket ", "tailscale status; ", "$T ", "ssh ", "'tailscale', ", "/tailscale", "erudition import door ", "import erudition.door as d\n", "door.", "ui-",
-              "kubectl -n tailscale get pods; ", "sudo -n ", "-exec tailscale ", "-exec ssh x ", "s.run('tailscale status')\n", "s.run(['tailscale', 'status']);"]
+              "kubectl -n tailscale get pods; ", "sudo -n ", "-exec tailscale ", "-exec ssh x ", "$X -n ", "$X -n tailscale; ", "ssh x 'tailscale status; ", "sudo --weird ", "go \"$1\" $(echo tailscale); ", "s.run(['sudo', *c]);", "s.run('tailscale status')\n", "s.run(['tailscale', 'status']);"]
     slow = {piece: spent for piece in pieces if (spent := _takes(
         lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))), world.work_transcript))) > a_second}
     assert slow == {}
