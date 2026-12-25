@@ -213,13 +213,23 @@ _GLOB = re.compile(r"[*?\[]")
 _INTERPRETER = re.compile(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
     r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu", re.IGNORECASE)
+_PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
+_TAKES_TEXT = {
+    **dict.fromkeys("[ [[ add-content basename black cat cd chmod cmp column cp cut diff dirname du echo egrep fgrep file for grep head jq ls mkdir mv mypy nl out-file pbcopy printf"
+                    " pytest read readlink realpath rm ruff set-content stat tail tee test touch tr tree uniq wc which -V --version".split(), ""),
+    "fd": r"(?!.*\0(?:-\w*[xX]|--exec))", "find": "", "gh": r"\0(?:api|issue|pr|release)\b", "rg": r"(?!.*\0--pre)", "sort": r"(?!.*\0--co)",
+    "git": r"(?:\0-C\0[^\0]*|\0--no-pager)*\0(?:add|blame|commit|diff|grep|log|rm|show|stash|status|tag)\b(?!.*\0(?:-O|--op))",
+    "sed": r"(?!.*(?<![A-Za-z\d-])[\dgpiImM]*e[\dgpiImM]*(?:[\s;}\0]|\Z))"}
+"""The programs that start no other one with their words, each with how these begin then (a NUL before each): the module of
+`python -m` too, and what `find` starts has words of its own."""
+_MAKES_A_FILE = frozenset("add-content cp ditto dd install ln mv out-file rsync set-content tee".split())
+_NAMES_PYTHON = re.compile(rf"(?<=\s-\w){_PYTHON.pattern[2:]}|{_PYTHON.pattern}", re.IGNORECASE)
 _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _MOST_FOLDERS = 64
 _ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
                     r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
-_PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _OTHER_PYTHON = re.compile(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
 _ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
@@ -582,6 +592,56 @@ def _starts_python(args: list[str]) -> bool:
         {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
 
 
+def _starts_what_changes_access(command: str, whole: shellread.Script, calls: list[Call]) -> str | None:
+    """The module that changes access which one of `calls` may start Python on, or code in `whole` that can't be read."""
+    everything = re.sub(r"\\\r?\n", "", command)
+    if not _ADMIN_CODE.search(everything):
+        return None
+    made = {_program(word) for call in calls for at, word in enumerate(call.command.words)
+            if at in call.command.written or not _MAKES_A_FILE.isdisjoint(map(_program, call.args))} - {"", "null", *"0123456789"}
+    a_made_one = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(re.escape(file).removesuffix(r"\.py") + r"(?:\.py)?" for file in made) if made else r"(?!)")
+    said = [*(script.unread for script in whole.within()), *(_may_run(call, a_made_one) for call in calls)]
+    for text in (everything if LIVE in each else re.sub(r"\\\r?\n", "", each) for each in said):
+        if (found := _ADMIN_CODE.search(text)) and (_NAMES_PYTHON.search(text) or any(_starts_python(call.args) for call in calls)):
+            return found[1]
+    return None
+
+
+def _may_run(call: Call, a_made_one: re.Pattern[str]) -> str:
+    """What a call may run as code, or start a program with: nothing when its words are text to it, and `LIVE` when that is
+    for the shell to know, comes from around it or stands in `a_made_one`, a file that the same command makes."""
+    if call.command.is_value or _only_prints(call.command) or all(map(_takes_text, _starting(call.args))):
+        return ""
+    at, is_clear, by = _program_behind(call.args)
+    name, rest = _program("".join(call.args[at : at + 1])), call.args[at + 1 :]
+    if call.command.scripts and shellread.TAKES_CODE.fullmatch(name):
+        return ""
+    is_python = _starts_python(call.args) or bool(_PYTHON.fullmatch(name))
+    runs_code = is_python or not is_clear or name in (".", "source") or bool(_INTERPRETER.fullmatch(name)) or not _RUNS_A_LINE.isdisjoint(by)
+    own = " ".join([*(word for i, word in enumerate(call.command.words) if i not in call.command.written), *call.command.texts])
+    has_none = is_python and not call.command.texts and all(word[:1] == "-" and word[1:2] not in ("c", "m") or word in _ITS_INPUT for word in rest)
+    if has_none or name == "alias" or a_made_one.search(own if runs_code else name) or runs_code and LIVE in own:
+        return LIVE
+    more = [inner.said() for inner in call.command.inner] if runs_code else []
+    return " ".join([own.replace(LIVE, "$"), *more, *[call.raw] * call.piped])
+
+
+def _starting(args: list[str]) -> list[list[str]]:
+    """The words of a command, and apart from them those of each program that `find` starts."""
+    ends = [i for i, word in enumerate(args) if word in _FIND_STARTS]
+    return [args[begin:end] for begin, end in zip([0, *(i + 1 for i in ends)], [*ends, len(args)], strict=True)]
+
+
+def _takes_text(words: list[str]) -> bool:
+    """Whether its words are text or files to the program that `words` start, which is known to start no other one."""
+    at, is_clear, _ = _program_behind(words)
+    name, rest = _program("".join(words[at : at + 1])), words[at + 1 :]
+    if _PYTHON.fullmatch(name):
+        name, rest = ("".join(rest[1:2]), rest[2:]) if rest[:1] == ["-m"] else ("".join(rest) if len(rest) == 1 and rest[0][:1] == "-" else "", [])
+    return is_clear and name in _TAKES_TEXT and not any(re.match(r"\w+\+?=", word) and _PYTHON.search(word) for word in words[:at]) and bool(
+        re.match(_TAKES_TEXT[name], "".join(f"\0{word}" for word in rest), re.DOTALL))
+
+
 def _uses_erudition(call: Call, command: str) -> str | None:
     """Why code that Python is given in a call is refused, for a work account's name to be put in: it starts erudition's
     command line or its page, or opens the door, whatever name the code gives the module. It is read in all of `command`
@@ -629,9 +689,7 @@ def _changes_tailscale(call: Call, is_named: bool, elsewhere: str | None) -> str
     if not is_named and "tailscale" not in " ".join(args).lower():
         return None
     elsewhere = elsewhere or _names_a_change(" ".join(inner.said() for inner in call.command.inner))
-    ends = [i for i, word in enumerate(args) if word in _FIND_STARTS]
-    for begin, end in zip([0, *(i + 1 for i in ends)], [*ends, len(args)], strict=True):
-        part = args[begin:end]
+    for n, part in enumerate(_starting(args)):
         at, is_clear, by = _program_behind(part)
         if "xargs" in by and _program("".join(part[at : at + 1])) == "tailscale":
             part = [*part, LIVE]
@@ -639,7 +697,7 @@ def _changes_tailscale(call: Call, is_named: bool, elsewhere: str | None) -> str
             found = _names_a_change(" ".join(part)) or elsewhere
         else:
             found = _in_a_line(" ".join(part[at:]), elsewhere) if not _RUNS_A_LINE.isdisjoint(by) else _tailscale_does(part[at:])
-        if found or not begin and (found := _started_in_code(call, part[: at + 1])):
+        if found or not n and (found := _started_in_code(call, part[: at + 1])):
             return found
     return None
 
@@ -811,8 +869,9 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
         return False
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
-            at = next((n for n, word in enumerate(command.words)
-                       if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), 0 if _starts_python(command.args) else None)
+            is_text = all(map(_takes_text, _starting(command.args)))
+            at = next((n for n, word in enumerate(command.words) if _INTERPRETER.fullmatch(name := _program(word)) and not (is_text and _PYTHON.fullmatch(name))
+                       or word.startswith(_ENV_SPLITS)), 0 if _starts_python(command.args) else None)
             if at is None:
                 continue
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
@@ -850,8 +909,6 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
         return f"{account} {_IS_PERSONAL.format(found)}"
     if what := _access_change(_STRIP.sub(" ", text)):
         return _ONLY_PERSONAL.format(account, what)
-    if _PYTHON.search(text) and (code := _ADMIN_CODE.search(text)):
-        return _NOT_FROM_PYTHON.format(account, code.group(1))
     for call in composed_calls(command, cwd, reader) if composed else walk(command, cwd):
         if call.program == "git" and (
                 reason := _git_block(call.args, call.here, account, can_write, call.redirected)):
@@ -870,6 +927,8 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
     elsewhere = _names_a_change(command) if is_named and _WHAT_IT_IS_GIVEN.search(command) else None
     for whole in reader.scripts(command):
         calls = list(_calls_of(whole, None, stands))
+        if module := _starts_what_changes_access(command, whole, calls):
+            return _NOT_FROM_PYTHON.format(account, module)
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
                    _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
         for call in calls:
@@ -879,8 +938,6 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                 if call.args[i + 1 : i + 2] == ["ui"] and (left or call.left or _leaves_the_account(call.args[:i])):
                     return (f"{account} can't start the page as another account: run `erudition ui --link` with "
                             f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
-            if _starts_python(call.args) and (code := _ADMIN_CODE.search(command)):
-                return _NOT_FROM_PYTHON.format(account, code.group(1))
             if why := _uses_erudition(call, command):
                 return why.format(account)
             if what := _changes_tailscale(call, is_named, elsewhere):
