@@ -5,6 +5,7 @@ does with its login, reloads and closed tabs is checked in scripts/ui_check.py."
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import functools
 import http.client
@@ -14,6 +15,7 @@ import os
 import re
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -26,7 +28,7 @@ import erudition
 import pace
 import page_world
 import ui_world
-from erudition import doctor, home, ui
+from erudition import accesspage, doctor, door, home, tailscale, ui
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
@@ -1158,3 +1160,257 @@ def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, 
     assert told["documents built"] <= 1, "one, where the machine is so slow that a moment Home counts to has come"
     assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
     assert page.process.poll() is None
+
+
+# --- the door (v22/01) -----------------------------------------------------------------------
+#
+# `open_door` is the server of my-laptop in this process, with its switch on, and desk-pc paired
+# with it. Tailscale is `ui_world`'s stand-in, and `ways_in` writes the headers that the real one
+# was seen to write; that it still does is the ticket's check 14.
+
+
+@functools.cache
+def _own_doors() -> tuple[socket.socket, range]:
+    return claimed([range(first, first + 25) for first in range(29_000, 30_400, 25)], range(30_400, 30_500))
+
+
+class Client:
+    """Whoever sends requests to one port of this machine, with `headers` as
+    they stand, each as often as it is there."""
+
+    def __init__(self, port: int, headers: list[tuple[str, str]], key: str | None = None):
+        self.port, self.headers, self.key = port, headers, key
+
+    def ask(self, method: str, path: str, body: object = None, *more: tuple[str, str], key: str | None = None) -> tuple[int, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        data = json.dumps({} if body is None else body).encode() if method == "POST" else b""
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            sent = [*self.headers, *more, *([("X-Erudition-Key", key or self.key or "")] if key or self.key else [])]
+            for name, value in sent:
+                if name != "Origin" or method == "POST":
+                    connection.putheader(name, value)
+            if method == "POST":
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Content-Length", str(len(data)))
+            connection.endheaders(data)
+            answer = connection.getresponse()
+            return answer.status, answer.read().decode(errors="replace")
+        finally:
+            connection.close()
+
+    def told(self, path: str, body: object = None, *more: tuple[str, str], key: str | None = None) -> dict:
+        status, text = self.ask("POST", path, body, *more, key=key)
+        assert status == 200, text
+        return json.loads(text)
+
+
+class OpenDoor:
+    def __init__(self, tmp: Path, account: str = "personal", **limits: float):
+        self.tailnet, self.tmp = ui_world.Tailnet(tmp), tmp
+        self.laptop, self.desk = self.tailnet.machine("my-laptop"), self.tailnet.machine("desk-pc")
+        self.server = self.starts(account, **limits)
+        self.visitor = self.visits("desk-pc")
+
+    def way(self, machine: ui_world.Tailscale) -> door.Way:
+        return door.Way(tailscale.Tailscale(machine.command), ui_world.dialer(self.tailnet.folder, self.tailnet.port),
+                        lambda: ssl.create_default_context(cafile=self.tailnet.trusted))
+
+    def starts(self, account: str = "personal", **limits: float) -> ui.Server:
+        server = ui.Server(ui_world.config(), ui.Limits(**limits), ("true",), range(*OWN_PORTS), started_as=account, way=self.way(self.laptop))
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        return server
+
+    def restarts(self, account: str = "personal", **limits: float) -> None:
+        self.server.finish()
+        self.server = self.starts(account, **limits)
+
+    def visits(self, name: str) -> door.Visitor:
+        return door.Visitor(self.tmp / name, self.way(self.tailnet.machine(name)), name)
+
+    @property
+    def door(self) -> int:
+        return self.server.entrance.port or self.server.host.book.now().port or 0
+
+    @property
+    def address(self) -> str:
+        return f"https://my-laptop.{ui_world.TAILNET}:{self.door}"
+
+    def pairs(self, visitor: door.Visitor) -> None:
+        assert visitor.pair("my-laptop", self.address, self.server.host.new_code()) == door.Answer()
+
+    def link(self, account: str = "personal", visitor: door.Visitor | None = None, page: str = "", vault: str = "my-notes") -> str:
+        answer = (visitor or self.visitor).open("my-laptop", self.address, account, page or f"http://127.0.0.1:{OWN_PORTS[0]}/", vault)
+        assert answer.link, answer
+        return answer.link.partition("#login=")[2]
+
+    @property
+    def ways_in(self) -> dict[str, list[tuple[str, str]]]:
+        """The headers of a request of the page itself, and of one that came
+        by way of Tailscale."""
+        here, there = f"127.0.0.1:{self.server.server_port}", self.address.removeprefix("https://")
+        return {"page": [("Host", here), ("Origin", f"http://{here}")],
+                "door": [("Host", there), ("Origin", f"https://{there}"), ("Tailscale-User-Login", ui_world.OWNER), ("Tailscale-User-Name", "Someone")]}
+
+    def tab(self, account: str = "personal", **asked) -> Client:
+        """A tab of another machine, logged in at the door."""
+        tab = Client(self.door, self.ways_in["door"])
+        tab.key = tab.told("/api/login", {"token": self.link(account, **asked)})["key"]
+        return tab
+
+    def tab_here(self, account: str = "personal", thread: str | None = None) -> Client:
+        tab = Client(self.server.server_port, self.ways_in["page"])
+        tab.key = tab.told("/api/login", {"token": self.server.session.new_token(account, thread)})["key"]
+        return tab
+
+    def closes(self) -> None:
+        self.server.finish()
+        self.tailnet.closes()
+
+
+@pytest.fixture
+def released(monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", True)
+    monkeypatch.setattr(tailscale, "PORTS", _own_doors()[1])
+    monkeypatch.setattr(ui, "PORTS", range(*OWN_PORTS))
+
+
+@pytest.fixture
+def open_door(vault, tmp_path, released):
+    opened = OpenDoor(tmp_path)
+    opened.server.host.turn_on()
+    opened.pairs(opened.visitor)
+    yield opened
+    opened.closes()
+
+
+OUTSIDE = ('<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>This page is open to its owner only, '
+           "from another machine of theirs that is paired with this one.</p></body></html>")
+
+
+def routes_in_the_code() -> set[str]:
+    """Every path that `ui.py` answers, by reading it: each text of the module
+    that is one, but for the three lists, and the table that it imports."""
+    tree = ast.parse(Path(ui.__file__).read_text(encoding="utf-8"))
+    lists = {"AT_BOTH", "ONLY_HERE", "ONLY_AT_THE_DOOR"}
+    tree.body = [node for node in tree.body
+                 if not (isinstance(node, ast.Assign) and any(isinstance(to, ast.Name) and to.id in lists for to in node.targets))]
+    texts = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    return {text for text in texts if re.fullmatch(r"/(api|control|door)/[a-z/-]*[a-z]", text)} | set(accesspage.ROUTES)
+
+
+def listed(path: str) -> list[str]:
+    """In which of the three lists a path is."""
+    is_here = any(path == one or path.startswith(one.rstrip("/") + "/") for one in ui.ONLY_HERE)
+    return [name for name, is_in in (("both", path in ui.AT_BOTH), ("here", is_here), ("door", path in ui.ONLY_AT_THE_DOOR)) if is_in]
+
+
+def test_every_route_is_in_one_of_the_three_lists():
+    """A route that is added in none of them fails here, by its name."""
+    found = routes_in_the_code()
+    assert len(found) > 50 and {"/api/home", "/control/stop", "/door/open", "/api/machines/open", "/api/upgrade"} <= found
+    assert {path: listed(path) for path in found if len(listed(path)) != 1} == {}
+    assert ui.AT_BOTH | set(ui.ONLY_AT_THE_DOOR) <= found
+
+
+def test_a_route_in_none_of_the_lists_is_refused_at_the_door(open_door, monkeypatch):
+    monkeypatch.setitem(ui._ROUTES, "/api/added", lambda server, body, view: {"added": True})
+    assert open_door.tab_here().told("/api/added") == {"added": True}
+    status, text = open_door.tab().ask("POST", "/api/added")
+    assert (status, json.loads(text)) == (403, {"error": "Do this at my-laptop.", "reason": "elsewhere"})
+
+
+def test_what_is_done_at_the_machine_itself_is_refused_at_the_door(open_door):
+    """For the owner's own login, with everything else right."""
+    tab, asked = open_door.tab(), {path for path in routes_in_the_code() if listed(path) == ["here"]}
+    assert {"/api/machines/open", "/api/machines/switch", "/api/upgrade", "/api/access/apply", "/control/login-link"} <= asked
+    for path in [*asked, "/api/access", "/api/access/", "/api/machines/", "/api/machines/other", "/control/other", "/api/nothing", "/nothing", "/api/home/../access"]:
+        for more in ((), (("X-Erudition-Control", open_door.server.session.control),)):
+            status, text = tab.ask("POST", path, {}, *more)
+            assert status == 403 and "Do this at my-laptop." in text, path
+            assert not path.startswith("/api/") or json.loads(text)["reason"] == "elsewhere", path
+        assert tab.ask("GET", path)[0] == 403, path
+
+
+def test_a_sync_that_pushes_access_files_is_asked_at_the_machine_itself(open_door):
+    tab, asked = open_door.tab(), []
+    open_door.server.syncer.ask = lambda *args, **kwargs: asked.append(args)
+    status, text = tab.ask("POST", "/api/sync", {"push_access": "a" * 40})
+    assert (status, json.loads(text)["reason"]) == (403, "elsewhere") and asked == []
+    assert tab.ask("POST", "/api/sync", {})[0] == tab.ask("POST", "/api/sync", {"push_access": None})[0] == 200
+    assert asked == [(None,), (None,)]
+
+
+def test_another_machines_requests_are_answered_at_the_door_alone(open_door):
+    page = open_door.tab_here()
+    for path in ui.ONLY_AT_THE_DOOR:
+        assert page.ask("POST", path, {"nonce": "0" * 32})[0] == 404
+        assert page.ask("POST", path, {"nonce": "0" * 32}, key="none")[0] == 403
+
+
+def test_only_the_right_request_for_its_port_gets_past_the_front(open_door):
+    """Each set of headers at each port, at every kind of route: who is let
+    in is told by the port it came in at, and not by what it says."""
+    page, there = open_door.ways_in["page"], open_door.ways_in["door"]
+    keys = {"page": open_door.tab_here().key, "door": open_door.tab().key}
+    nobodys = [one for one in there if one[0] != "Tailscale-User-Login"]
+    login, another = ("Tailscale-User-Login", ui_world.OWNER), ("Tailscale-User-Login", "someone.else@example.com")
+    sets = {
+        "the page's": page, "the door's": there, "the page's Host, by way of Tailscale": [*page, login], "the door's Host, without Tailscale": there[:2],
+        "both Hosts": [there[0], *page], "both Hosts, by way of Tailscale": [page[0], *there], "nobody's": nobodys, "someone else's": [*nobodys, another],
+        "two of them": [*there, login], "two, one of someone else": [*there, another], "from the internet": [*there, ("Tailscale-Funnel-Request", "?1")],
+        "the page's Origin": [there[0], page[1], login]}
+    asked = [("GET", path) for path in ("/", "/app.js", "/api/home?poll=1", "/api/image", "/nothing")]
+    asked += [("POST", path) for path in ("/api/look", "/api/hello", "/api/access", "/api/machines/state", "/door/open", "/control/stats", "/nothing")]
+    got_in = set()
+    for at, port in (("page", open_door.server.server_port), ("door", open_door.door)):
+        for name, headers in sets.items():
+            for method, path in asked:
+                status, text = Client(port, headers, keys[at]).ask(method, path)
+                is_refused = text == OUTSIDE if at == "door" else status == 403 and ("Wrong host." in text or "Wrong origin." in text)
+                assert status == 403 or not is_refused
+                if not is_refused and not (method == "GET" and name == "the page's Origin"):
+                    got_in.add((at, name))
+    assert got_in == {("page", "the page's"), ("door", "the door's")}
+
+
+@pytest.mark.parametrize("request_line", [b"PUT / HTTP/1.1", b"OPTIONS /api/home HTTP/1.1", b"NONSENSE", b"GET / HTTP/9", b"POST /api/login HTTP/1.1",
+                                          b"GET //[ HTTP/1.1"])
+def test_an_odd_request_at_the_door_gets_the_same_answer(open_door, request_line):
+    with socket.create_connection(("127.0.0.1", open_door.door), timeout=10) as connection:
+        connection.sendall(request_line + b"\r\n\r\n")
+        said = b"".join(iter(lambda: connection.recv(4096), b"")).decode()
+    assert said.endswith(OUTSIDE) and "501" not in said and "Unsupported" not in said
+
+
+def test_the_page_opens_at_the_door_with_the_rights_of_the_account_there(open_door):
+    tab = open_door.tab()
+    assert "<title>Erudition</title>" in tab.ask("GET", "/")[1] and tab.ask("GET", "/app.js")[0] == 200
+    seen = {}
+    for account in ("personal", "acme"):
+        there, here = (json.loads(client.ask("GET", "/api/home?poll=1")[1]) for client in (open_door.tab(account), open_door.tab_here(account)))
+        assert there["rail"]["account"]["name"] == account and "tail0000" not in json.dumps(there)
+        seen[account] = [one["name"] for one in there["projects"]["projects"]]
+        assert seen[account] == [one["name"] for one in here["projects"]["projects"]]
+    assert seen["personal"] != seen["acme"]
+
+
+def test_a_page_is_told_it_is_elsewhere_by_the_login_and_the_look_alone(open_door):
+    """Two visitors and the machine's own page, for one account at once."""
+    second = open_door.visits("attic")
+    open_door.pairs(second)
+    page = f"http://127.0.0.1:{OWN_PORTS[1] - 1}/"
+    there = {name: Client(open_door.door, open_door.ways_in["door"]) for name in ("desk-pc", "attic")}
+    said = {"desk-pc": there["desk-pc"].told("/api/login", {"token": open_door.link()}),
+            "attic": there["attic"].told("/api/login", {"token": open_door.link(visitor=second, page=page, vault="attic-notes")})}
+    expected = {"desk-pc": {"host": "my-laptop", "visitor": "desk-pc", "page": f"http://127.0.0.1:{OWN_PORTS[0]}/", "vault": "my-notes"},
+                "attic": {"host": "my-laptop", "visitor": "attic", "page": page, "vault": "attic-notes"}}
+    here = open_door.tab_here()
+    for name, client in there.items():
+        client.key = said[name]["key"]
+    for _ in range(2):
+        for name, client in there.items():
+            assert said[name]["elsewhere"] == client.told("/api/look")["elsewhere"] == expected[name]
+        assert here.told("/api/look")["elsewhere"] is None
+    documents = [client.ask("GET", "/api/home?poll=1")[1] for client in (*there.values(), here)]
+    assert all("attic-notes" not in document and page not in document and "elsewhere" not in document for document in documents)

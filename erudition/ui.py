@@ -2071,6 +2071,9 @@ ONLY_HERE = ("/control/", accesspage.PREFIX, "/api/machines/", "/api/upgrade")
 """What is done at the machine itself: each of these and all below them."""
 ONLY_AT_THE_DOOR = ("/door/pair", "/door/open")
 """What another machine's server asks (erudition/door.py)."""
+_MACHINES_ASK: dict[str, Callable[[Server, dict[str, Any], door.Origin], dict[str, Any]]] = {
+    "/door/pair": lambda server, body, address: server.host.asked_to_pair(body, address),
+    "/door/open": lambda server, body, address: server.host.asked_to_open(body, address, server.visitors_token)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2408,8 +2411,7 @@ class DoorHandler(Handler):
         if path not in ONLY_AT_THE_DOOR:
             return super()._post(path)
         self._must_be_a_pages()
-        host, body = self.server.host, self._document()
-        self._json(host.asked_to_pair(body, self.address) if path == "/door/pair" else host.asked_to_open(body, self.address, self.server.visitors_token))
+        self._json(_MACHINES_ASK[path](self.server, self._document(), self.address))
 
     def _must_be_asked_here(self, is_so: bool) -> None:
         if not is_so:
