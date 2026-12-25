@@ -239,73 +239,73 @@ Up to three tabs are open, of the owner and of a work account.
 
 ## What happens beside the page
 
-| What | In other words | Matters most to |
-|---|---|---|
-| an objective is added | another program adds an objective to a project's note | project, objectives, thread, note, home |
-| many objectives are added | it adds nine of them at once | project, objectives, thread, note, home |
-| an objective is ticked | an objective is ticked in the note | project, objectives, thread, note, home |
-| an objective is reworded | an objective gets other words | project, objectives, thread, note, home |
-| an objective is removed | an objective is taken out | project, objectives, thread, note, home |
-| a note's objectives are all removed | a note's open objectives are taken out | project, objectives, thread, note |
-| a project's state changes | a project's state gets other words | project, home, thread |
-| a project is blocked | a project says that it waits for something | project, home, waiting, thread |
-| a decision is written | a decision joins a project's note | project, memories |
-| a note's text changes | a note's text goes on | note, project, search, thread |
-| a note is renamed | a note gets another name | note, project, search, thread |
-| a note is deleted | a note is deleted | note, project, search, objectives, home |
-| a note is written | a new note is written | search, project |
-| a Log line is added | a session or the owner logs a line | home, waiting, log, thread, project |
-| a draft is added | a session leaves a draft | home, waiting, log, thread |
-| a draft is settled | a session approves a draft | home, waiting, log, thread |
-| a draft changes | a draft gets other words | home, waiting, log, thread |
-| a Daily is deleted | a day's note is deleted | home, waiting, log, thread |
-| a thread goes on | a session is asked something and works on | thread, home, project |
-| a thread compacts | a session compacts | thread, home, project |
-| threads use many tools | every session uses ten tools it had not used | thread |
-| a thread asks | a session asks the person something | thread, home, project, waiting |
-| a thread is answered | the question is answered | thread, home, project, waiting |
-| a thread ends | T3 Code no longer lists the thread as it did | thread, home, project |
-| a transcript is deleted | a session's transcript is deleted | thread, home, project |
-| sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |
-| a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home |
-| an account's settings change | an account's own settings turn a server off or on | thread |
-| a memory is written | a session writes a memory | memories |
-| a memory changes | a memory gets another text | memories, search |
-| a memory is deleted | a memory is deleted | memories, search |
-| a machine reports | a machine writes its report | health, settings machines, home |
-| a theme's file comes or goes | a theme is added to the vault, or taken out | settings appearance |
-| another machine pushes | another machine pushes a note, which the next sync brings | home, project |
-| the remote is gone | the vault's remote can't be reached, or can again | home, settings access |
-| T3 Code is slow | T3 Code takes its time | thread, home, project |
-| T3 Code is silent | T3 Code gives no answer | thread, home, project |
-| T3 Code is gone | T3 Code isn't installed any more | thread, home, project |
-| T3 Code answers nonsense | T3 Code answers something that is no answer | thread, home, project |
-| T3 Code refuses a message | T3 Code takes no message | thread, home, project |
-| T3 Code is well | T3 Code works again | thread, home, project |
-| the account's access is taken away | the work account leaves the approved access | home, thread, note, project, memories, search |
-| a part of its access is taken away | the note that was lent is lent no more | home, objectives, note, project, search, log |
-| its access is given back | the access is as it was | home, thread, project |
-| the approved access is broken | the approved access can't be read any more | home, settings access, thread |
-| a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting |
-| a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread |
-| the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |
-| an answer comes after newer ones | what was read reaches the page three seconds late |  |
-| what was done is answered late | the server did it at once and its answer takes three seconds |  |
-| what is done reaches the server late | a request to write takes four seconds to get there |  |
-| what is done never reaches the server | a request to write fails on its way |  |
-| the answer to what was done is lost | the server did it and its answer never arrives |  |
-| what was done is never answered | the server did it and the page waits |  |
-| a view can't be loaded | a request to read fails on its way |  |
-| a view is never answered | a request to read gets no answer |  |
-| a question whether anything changed fails | one of the questions of each second fails |  |
-| a question whether anything changed is answered late | what changed is told two and a half seconds late |  |
-| the net is away | nothing reaches the server for five seconds |  |
-| the server is killed | the server ends at once |  |
-| the server starts | a new server starts at the same address |  |
-| the server starts again | the server ends and another starts |  |
-| the server comes back in a new version | the server ends and one of another version starts |  |
-| night | it gets midnight, and a new day begins |  |
-| bind | a session of another account starts in a thread | thread, home |
+| What | In other words | Matters most to | Aimed at |
+|---|---|---|---|
+| an objective is added | another program adds an objective to a project's note | project, objectives, thread, note, home | note |
+| many objectives are added | it adds nine of them at once | project, objectives, thread, note, home | note |
+| an objective is ticked | an objective is ticked in the note | project, objectives, thread, note, home | objective |
+| an objective is reworded | an objective gets other words | project, objectives, thread, note, home | objective |
+| an objective is removed | an objective is taken out | project, objectives, thread, note, home | objective |
+| a note's objectives are all removed | a note's open objectives are taken out | project, objectives, thread, note | note |
+| a project's state changes | a project's state gets other words | project, home, thread | note |
+| a project is blocked | a project says that it waits for something | project, home, waiting, thread | note |
+| a decision is written | a decision joins a project's note | project, memories | note |
+| a note's text changes | a note's text goes on | note, project, search, thread | note |
+| a note is renamed | a note gets another name | note, project, search, thread | note |
+| a note is deleted | a note is deleted | note, project, search, objectives, home | note |
+| a note is written | a new note is written | search, project |  |
+| a Log line is added | a session or the owner logs a line | home, waiting, log, thread, project |  |
+| a draft is added | a session leaves a draft | home, waiting, log, thread |  |
+| a draft is settled | a session approves a draft | home, waiting, log, thread | draft |
+| a draft changes | a draft gets other words | home, waiting, log, thread | draft |
+| a Daily is deleted | a day's note is deleted | home, waiting, log, thread |  |
+| a thread goes on | a session is asked something and works on | thread, home, project | thread |
+| a thread compacts | a session compacts | thread, home, project | thread |
+| threads use many tools | every session uses ten tools it had not used | thread |  |
+| a thread asks | a session asks the person something | thread, home, project, waiting | thread |
+| a thread is answered | the question is answered | thread, home, project, waiting |  |
+| a thread ends | T3 Code no longer lists the thread as it did | thread, home, project | thread |
+| a transcript is deleted | a session's transcript is deleted | thread, home, project | thread |
+| sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |  |
+| a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home |  |
+| an account's settings change | an account's own settings turn a server off or on | thread |  |
+| a memory is written | a session writes a memory | memories |  |
+| a memory changes | a memory gets another text | memories, search | memory |
+| a memory is deleted | a memory is deleted | memories, search | memory |
+| a machine reports | a machine writes its report | health, settings machines, home |  |
+| a theme's file comes or goes | a theme is added to the vault, or taken out | settings appearance |  |
+| another machine pushes | another machine pushes a note, which the next sync brings | home, project |  |
+| the remote is gone | the vault's remote can't be reached, or can again | home, settings access |  |
+| T3 Code is slow | T3 Code takes its time | thread, home, project |  |
+| T3 Code is silent | T3 Code gives no answer | thread, home, project |  |
+| T3 Code is gone | T3 Code isn't installed any more | thread, home, project |  |
+| T3 Code answers nonsense | T3 Code answers something that is no answer | thread, home, project |  |
+| T3 Code refuses a message | T3 Code takes no message | thread, home, project |  |
+| T3 Code is well | T3 Code works again | thread, home, project |  |
+| the account's access is taken away | the work account leaves the approved access | home, thread, note, project, memories, search |  |
+| a part of its access is taken away | the note that was lent is lent no more | home, objectives, note, project, search, log |  |
+| its access is given back | the access is as it was | home, thread, project |  |
+| the approved access is broken | the approved access can't be read any more | home, settings access, thread |  |
+| a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting |  |
+| a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory |
+| the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |  |
+| an answer comes after newer ones | what was read reaches the page three seconds late |  |  |
+| what was done is answered late | the server did it at once and its answer takes three seconds |  |  |
+| what is done reaches the server late | a request to write takes four seconds to get there |  |  |
+| what is done never reaches the server | a request to write fails on its way |  |  |
+| the answer to what was done is lost | the server did it and its answer never arrives |  |  |
+| what was done is never answered | the server did it and the page waits |  |  |
+| a view can't be loaded | a request to read fails on its way |  |  |
+| a view is never answered | a request to read gets no answer |  |  |
+| a question whether anything changed fails | one of the questions of each second fails |  |  |
+| a question whether anything changed is answered late | what changed is told two and a half seconds late |  |  |
+| the net is away | nothing reaches the server for five seconds |  |  |
+| the server is killed | the server ends at once |  |  |
+| the server starts | a new server starts at the same address |  |  |
+| the server starts again | the server ends and another starts |  |  |
+| the server comes back in a new version | the server ends and one of another version starts |  |  |
+| night | it gets midnight, and a new day begins |  |  |
+| bind | a session of another account starts in a thread | thread, home |  |
 
 ## Left out
 

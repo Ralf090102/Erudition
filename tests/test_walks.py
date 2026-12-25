@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,7 +22,7 @@ from test_ui_server import OWN_PORTS
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import run  # noqa: E402
+from walks import around, run  # noqa: E402
 from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
 
 PATHS = run.PATHS / "server"
@@ -212,6 +213,32 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
         return [one["step"] for one in said if "step" in one]
 
     assert (first := walked()) == walked() and len(first) == 12
+
+
+# --- what happens beside the page -----------------------------------------------------------------------
+
+MEMORY = "home/.claude/projects/-code/memory/tray.md"
+HANDS = {
+    "what draft d2": ("a draft changes", 3, "my-vault/Daily/2026-03-10.md", "- [[Bakery]] Two and changedx3x (auto:session) ^d2"),
+    "menu 01-Projects/Shop/Shop.md - [ ] Order **rye**": ("an objective is reworded", 3, "my-vault/01-Projects/Shop/Shop.md", "- [ ] Order **rye** rewordedx3x"),
+    "#/note/01-Projects/Shop/Shop.md": ("a project's state changes", 3, "my-vault/01-Projects/Shop/Shop.md", "Now statex3x. "),
+    "text memory " + "ab" * 16: ("a memory changes", 3, MEMORY, "And memoryx3x."),
+}
+
+
+@pytest.mark.parametrize("said", HANDS)
+def test_another_program_changes_exactly_what_a_person_has_in_hand(tmp_path: Path, said: str) -> None:
+    what, n, rel, line = HANDS[said]
+    texts = {"my-vault/Daily/2026-03-10.md": "## Log (pending)\n- [[Bakery]] One (auto:session) ^d1\n- [[Bakery]] Two (auto:session) ^d2\n- [[Bakery]] Three (auto:session) ^d22\n",
+             "my-vault/01-Projects/Shop/Shop.md": "## State\n\n## Objectives\n- [ ] Order oats\n- [ ] Order **rye**\n- [ ] Order **rye** bread\n", MEMORY: "Keep it.\n", "my-vault/Memory/other.md": "Keep it.\n"}
+    for name, text in texts.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    ground = SimpleNamespace(vault=tmp_path / "my-vault", elapsed=0.0, jumped=0.0, about=around.subject(said, {"ab" * 16: MEMORY}))
+    assert around.OUTSIDE[what](ground, n) == (line.split("x3x")[0].split()[-1] + "x3x",)
+    now = {name: (tmp_path / name).read_text(encoding="utf-8") for name in texts}
+    assert line in now[rel].split("\n") and now[rel].count("x3x") == 1
+    assert {name for name in texts if now[name] != texts[name]} == {rel}
 
 
 # --- nothing stays ------------------------------------------------------------------------------------

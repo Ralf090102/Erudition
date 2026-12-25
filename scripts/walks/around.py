@@ -4,7 +4,11 @@ on, T3 Code that is slow or gone, access that is taken away.
 Each is a function of the stage and of a number, which makes its words its
 own, and is named as in `maps/around.json`. It returns what it wrote, so that
 the oracle can hold the page to leaving that alone, or None when there was
-nothing to do."""
+nothing to do.
+
+Some can be aimed: `stage.about` names the draft, note, objective, memory or
+thread that a person has in hand, and the change is made to exactly that. The
+number chooses where nothing is named."""
 
 from __future__ import annotations
 
@@ -70,12 +74,59 @@ def date(stage: Stage, since: float) -> None:
                 os.utime(path, (at, at))
 
 
+ABOUT = {
+    "objective": re.compile(r"(?P<note>[\w/-]+\.md) (?P<line>- \[ \] .+)$"),
+    "memory": re.compile(r"(?:home/\S+|my-vault/Memory)/[^/]+\.md$"),
+    "note": re.compile(r"(?P<note>(?:01-Projects|Daily)/[\w/-]+\.md)(?: - \[ \] .+)?$"),
+    "draft": re.compile(r"\b[de]\d+$"),
+    "thread": re.compile(r"\bthread-\w+\b"),
+}
+"""What a change can be aimed at, and how `about` names it."""
+
+
+def subject(said: str, memories: dict[str, str]) -> str:
+    """What a control or an address is about, "" when it names nothing.
+    `memories` holds the file of each memory by the id that the page uses."""
+    if (id := re.search(r"\b[0-9a-f]{32}\b", said)) and id[0] in memories:
+        return memories[id[0]]
+    return next((found[0] for kind in ("objective", "note", "draft", "thread") if (found := ABOUT[kind].search(said))), "")
+
+
+def kinds(about: str) -> list[str]:
+    return [kind for kind, form in ABOUT.items() if form.match(about)]
+
+
+def _note(stage: Stage, n: int, among: tuple[str, ...]) -> str:
+    """The note in hand, or the one that the number chooses."""
+    aimed = ABOUT["note"].match(stage.about)
+    return aimed["note"] if aimed else among[n % len(among)]
+
+
+def _file(stage: Stage) -> Path | None:
+    """The file that holds what is in hand."""
+    match kinds(stage.about):
+        case ["memory"]:
+            return stage.vault.parent / stage.about
+        case ["draft"]:
+            days = sorted((stage.vault / "Daily").glob("*.md"))
+            return next((path for path in days if any(line.endswith(f" ^{stage.about}") for line in path.read_text(encoding="utf-8").split("\n"))), None)
+        case ["thread"] | []:
+            return None
+    return stage.vault / _note(stage, 0, PROJECTS)
+
+
 PROJECTS = (world.BAKERY, world.GARDEN, world.MENU)
 OPEN = re.compile(r"(?m)^- \[ \] (?!.*\bx\d+x)(.+)$")
 
 
+def _open(stage: Stage) -> re.Pattern[str]:
+    """The line of the objective in hand, or any that is open."""
+    aimed = ABOUT["objective"].match(stage.about)
+    return re.compile(rf"(?m)^- \[ \] ({re.escape(aimed['line'].removeprefix('- [ ] '))})$") if aimed else OPEN
+
+
 def objective_added(stage: Stage, n: int) -> Did | None:
-    rel = PROJECTS[n % 3]
+    rel = _note(stage, n, PROJECTS)
     said = f"Buy {word(n, 'flour')}"
     done = change(stage, rel, re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>- [ ] {said}\n")
     return (word(n, "flour"),) if done else None
@@ -83,47 +134,50 @@ def objective_added(stage: Stage, n: int) -> Did | None:
 
 def objective_ticked(stage: Stage, n: int) -> Did | None:
     day = now(stage).astimezone().date().isoformat()
-    return () if change(stage, PROJECTS[n % 3], OPEN, rf"- [x] \1 ✅ {day}") else None
+    return () if change(stage, _note(stage, n, PROJECTS), _open(stage), rf"- [x] \1 ✅ {day}") else None
 
 
 def objective_reworded(stage: Stage, n: int) -> Did | None:
-    return (word(n, "reworded"),) if change(stage, PROJECTS[n % 3], OPEN, rf"- [ ] \1 {word(n, 'reworded')}") else None
+    done = change(stage, _note(stage, n, PROJECTS), _open(stage), rf"- [ ] \1 {word(n, 'reworded')}")
+    return (word(n, "reworded"),) if done else None
 
 
 def objective_removed(stage: Stage, n: int) -> Did | None:
-    return () if change(stage, PROJECTS[n % 3], re.compile(r"(?m)^- \[ \] .+\n"), "") else None
+    line = re.compile(_open(stage).pattern + r"\n") if "objective" in kinds(stage.about) else re.compile(r"(?m)^- \[ \] .+\n")
+    return () if change(stage, _note(stage, n, PROJECTS), line, "") else None
 
 
 def many_added(stage: Stage, n: int) -> Did | None:
     lines = "".join(f"- [ ] Bake {word(n, f'loaf{i}')}\n" for i in "abcdefghi")
-    done = change(stage, PROJECTS[n % 3], re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>{lines}")
+    done = change(stage, _note(stage, n, PROJECTS), re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>{lines}")
     return tuple(word(n, f"loaf{i}") for i in "abcdefghi") if done else None
 
 
 def all_removed(stage: Stage, n: int) -> Did | None:
-    text = note(stage, PROJECTS[n % 3])
+    rel = _note(stage, n, PROJECTS)
+    text = note(stage, rel)
     if not text or not re.search(r"(?m)^- \[ \] ", text):
         return None
-    write(stage, PROJECTS[n % 3], re.sub(r"(?m)^- \[ \] .+\n", "", text))
+    write(stage, rel, re.sub(r"(?m)^- \[ \] .+\n", "", text))
     return ()
 
 
 def state_changed(stage: Stage, n: int) -> Did | None:
-    return (word(n, "state"),) if change(stage, PROJECTS[n % 3], "## State\n", f"## State\nNow {word(n, 'state')}. ") else None
+    return (word(n, "state"),) if change(stage, _note(stage, n, PROJECTS), "## State\n", f"## State\nNow {word(n, 'state')}. ") else None
 
 
 def blocked(stage: Stage, n: int) -> Did | None:
-    rel = PROJECTS[n % 3]
+    rel = _note(stage, n, PROJECTS)
     return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}") else None
 
 
 def decided(stage: Stage, n: int) -> Did | None:
-    done = change(stage, PROJECTS[n % 2], "## Decisions\n", f"## Decisions\n- 2026-03-10: take {word(n, 'decided')}.\n")
+    done = change(stage, _note(stage, n, PROJECTS[:2]), "## Decisions\n", f"## Decisions\n- 2026-03-10: take {word(n, 'decided')}.\n")
     return (word(n, "decided"),) if done else None
 
 
 def text_changed(stage: Stage, n: int) -> Did | None:
-    rel = (world.OVEN, world.BEDS)[n % 2]
+    rel = _note(stage, n, (world.OVEN, world.BEDS))
     text = note(stage, rel)
     if text is None:
         return None
@@ -132,8 +186,7 @@ def text_changed(stage: Stage, n: int) -> Did | None:
 
 
 def note_renamed(stage: Stage, n: int) -> Did | None:
-    rel = (world.OVEN, world.BEDS)[n % 2]
-    path = stage.vault / rel
+    path = stage.vault / _note(stage, n, (world.OVEN, world.BEDS))
     if not path.exists():
         return None
     path.rename(path.with_name(f"{path.stem}-{n}.md"))
@@ -141,7 +194,7 @@ def note_renamed(stage: Stage, n: int) -> Did | None:
 
 
 def note_deleted(stage: Stage, n: int) -> Did | None:
-    path = stage.vault / (world.OVEN, world.BEDS, world.MENU)[n % 3]
+    path = stage.vault / _note(stage, n, (world.OVEN, world.BEDS, world.MENU))
     if not path.exists():
         return None
     path.unlink()
@@ -187,15 +240,22 @@ def draft_added(stage: Stage, n: int) -> Did | None:
     return (word(n, "draft"),) if _add_to(stage, "## Log (pending)", f"- [[{project}]] Tried {word(n, 'draft')}{long} ({who}) ^e{n}") else None
 
 
-def _drafts(text: str) -> list[str]:
-    return [line for line in text.partition("## Log (pending)\n")[2].split("\n") if line.startswith("- ")]
+def _dailies(stage: Stage) -> tuple[str, ...]:
+    """The day of the draft in hand, or the days that hold some."""
+    aimed = _file(stage) if "draft" in kinds(stage.about) else None
+    return (f"Daily/{aimed.name}",) if aimed else (world.DAILY, world.EARLIER)
+
+
+def _drafts(stage: Stage, text: str) -> list[str]:
+    lines = [line for line in text.partition("## Log (pending)\n")[2].split("\n") if line.startswith("- ")]
+    return [line for line in lines if line.endswith(f" ^{stage.about}")] if "draft" in kinds(stage.about) else lines
 
 
 def draft_settled(stage: Stage, n: int) -> Did | None:
     """A session approves a draft: its line moves up into the Log."""
-    for rel in (world.DAILY, world.EARLIER):
+    for rel in _dailies(stage):
         text = note(stage, rel)
-        if text and (drafts := _drafts(text)):
+        if text and (drafts := _drafts(stage, text)):
             line = drafts[n % len(drafts)]
             rest = text.replace(line + "\n", "", 1)
             write(stage, rel, rest.replace("## Log\n", f"## Log\n{line.replace('auto:session', 'session')}\n", 1))
@@ -204,11 +264,12 @@ def draft_settled(stage: Stage, n: int) -> Did | None:
 
 
 def draft_changed(stage: Stage, n: int) -> Did | None:
-    text = note(stage, world.DAILY)
-    if not text or not (drafts := _drafts(text)):
+    rel = _dailies(stage)[0]
+    text = note(stage, rel)
+    if not text or not (drafts := _drafts(stage, text)):
         return None
     line = drafts[n % len(drafts)]
-    write(stage, world.DAILY, text.replace(line, line.replace(" (auto:", f" and {word(n, 'changed')} (auto:", 1), 1))
+    write(stage, rel, text.replace(line, line.replace(" (auto:", f" and {word(n, 'changed')} (auto:", 1), 1))
     return (word(n, "changed"),)
 
 
@@ -233,6 +294,11 @@ def _threads() -> list[str]:
     return list(world.THREADS)
 
 
+def _thread(stage: Stage, n: int) -> str:
+    """The thread in hand, or the one that the number chooses."""
+    return stage.about if stage.about in world.THREADS else _threads()[n % 3]
+
+
 def _said(stage: Stage, thread: str, text: str | None) -> None:
     path = stage.vault.parent / "bin/t3-said" / thread
     if text is None:
@@ -254,7 +320,7 @@ def bind(stage: Stage, thread: str, account: str) -> None:
 
 
 def thread_goes_on(stage: Stage, n: int) -> Did | None:
-    thread = _threads()[n % 3]
+    thread = _thread(stage, n)
     path = _transcript(stage, thread)
     if path is None:
         return None
@@ -282,7 +348,7 @@ def many_tools(stage: Stage, n: int) -> Did | None:
 
 
 def thread_compacts(stage: Stage, n: int) -> Did | None:
-    path = _transcript(stage, _threads()[n % 3])
+    path = _transcript(stage, _thread(stage, n))
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
@@ -295,7 +361,7 @@ def thread_compacts(stage: Stage, n: int) -> Did | None:
 
 
 def thread_asks(stage: Stage, n: int) -> Did | None:
-    thread = _threads()[n % 3]
+    thread = _thread(stage, n)
     path = _transcript(stage, thread)
     if path is None:
         return None
@@ -324,12 +390,12 @@ def thread_answered(stage: Stage, n: int) -> Did | None:
 
 
 def thread_ends(stage: Stage, n: int) -> Did | None:
-    _said(stage, _threads()[n % 3], None)
+    _said(stage, _thread(stage, n), None)
     return ()
 
 
 def transcript_deleted(stage: Stage, n: int) -> Did | None:
-    path = _transcript(stage, _threads()[n % 3])
+    path = _transcript(stage, _thread(stage, n))
     if path is None:
         return None
     path.unlink()
@@ -391,6 +457,9 @@ def account_settings_changed(stage: Stage, n: int) -> Did | None:
 
 
 def _memories(stage: Stage) -> list[Path]:
+    if "memory" in kinds(stage.about):
+        aimed = stage.vault.parent / stage.about
+        return [aimed] if aimed.exists() else []
     home = stage.vault.parent / "home"
     return sorted([*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")])
 
@@ -503,7 +572,7 @@ HOLDS = 5.0
 
 def note_held(stage: Stage, n: int) -> Did | None:
     """Another program holds a file for five seconds: nobody can read it."""
-    path = stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
+    path = _file(stage) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
     if not path.exists() or path.stat().st_mode & 0o600 != 0o600:
         return None
     mode = path.stat().st_mode & 0o777

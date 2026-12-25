@@ -62,7 +62,9 @@
 
   /* --- the net --- */
   /* `told`: the server answered since what this tab may not show changed. */
-  let open = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
+  /* `lost`: how many changes the page asked for and never heard of, though the server may have made them.
+     `refused`: how many it was told aren't made, or not all of them. */
+  let open = 0, lost = 0, refused = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
   const answers = [], trouble = [], leaks = [];
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
@@ -99,7 +101,12 @@
     const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
     const fault = faultFor(path, options.body);
     open++;
-    try { return await answered(url, options, path, signal, fault); } finally { open--; }
+    try {
+      return await answered(url, options, path, signal, fault);
+    } catch (error) {
+      if (kindOf(path, options.body) === "write") fault?.how === "failed" ? refused++ : lost++;
+      throw error;
+    } finally { open--; }
   };
   async function answered(url, options, path, signal, fault) {
     const hidden = secrets;
@@ -113,6 +120,7 @@
     if (signal?.aborted) throw signal.reason;
     const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
     note(path, answer.status, text, hidden);
+    if (kindOf(path, options.body) === "write" && /"error": ?"|"(changed|failed)": ?\[[^\]]/.test(text)) refused++;
     const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
     Object.defineProperty(given, "url", {value: answer.url});
     return given;
@@ -305,7 +313,7 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, told, writes: isWriting(),
+    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, lost, refused, told, writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: document.querySelectorAll("form.edit").length,
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),

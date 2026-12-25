@@ -1,0 +1,14 @@
+{
+  "name": ["R2", "reword, before its answer came", ""],
+  "also": [["R2", "*, before its answer came", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x", "send": true}
+  ],
+  "expected": "the page says “Not saved: Erudition has stopped.”, so nothing of it was done",
+  "seen": "the note has the new words"
+}

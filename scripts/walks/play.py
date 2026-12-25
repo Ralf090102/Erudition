@@ -9,7 +9,7 @@ reads as a story and a saved one still fits when the page changes a little:
   {"do": "type", "tab": 0, "k": "#capture-text", "text": "…", "send": true}
   {"do": "key", "tab": 0, "key": "Escape"}
   {"do": "net", "tab": 0, "how": "lost", "on": "write"}
-  {"do": "outside", "what": "a note is renamed", "n": 7}
+  {"do": "outside", "what": "a draft changes", "n": 7, "about": "d2"}
 
 `then` is how many seconds go by after it, `QUIET` when it isn't given."""
 
@@ -276,6 +276,7 @@ class Try:
 
     def _outside(self, step: Step, _: Tab | None) -> bool | None:
         began = time.time() - 0.01
+        self.stage.about = step.get("about", "")
         try:
             wrote = around.OUTSIDE[step["what"]](self.stage, step["n"])
         except PermissionError:  # another program can't write what is held either

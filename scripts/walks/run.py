@@ -298,7 +298,8 @@ class Report:
             print(f"  {part:9} {name:52} {counts[0]:6} {'     –' if is_owners else f'{counts[1]:6}'}  {hows}")
         never = [name for name, _, is_owners in rows for account in accounts if not done[name, account] and not (is_owners and account)]
         print(f"\n{len(never)} ways not walked by one of them" + (": " + ", ".join(sorted(set(never))) if never else ""))
-        for text in dict.fromkeys(line.strip().split("\n")[0 if "was stuck" in line else -1] for line in self.lost):
+        for text in dict.fromkeys("\n  ".join([line.split("\n")[0], *(one.strip() for one in line.split("\n") if "/walks/" in one)][:1] + [one.strip() for one in line.split("\n") if "/walks/" in one][-2:])
+                                  if "was stuck" in line else line.strip().split("\n")[-1] for line in self.lost):
             print(f"\na walk broke off: {text}")
         print(f"\nknown failures: {sum(self.known.values())}")
         for file, count in self.known.most_common():
@@ -361,6 +362,7 @@ def walk(given: argparse.Namespace) -> int:
             thread = threading.Thread(target=listen, daemon=True)
             thread.start()
             running[number] = process, thread
+            report.last[number] = time.monotonic(), {"begins": "its first walk"}
 
         turns = Counter[int]()
         try:

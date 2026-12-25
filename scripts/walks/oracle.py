@@ -82,9 +82,11 @@ class Claim:
     is_held: bool = False
     is_left: bool = False
     """Whether its tab went away meanwhile."""
+    since: Look | None = None
+    """Its tab as it was when it began."""
     others: int = 0
-    """How often another program wrote since: then only what the page says is
-    done is held against the disk."""
+    """How often another program wrote since, or another tab did something to
+    the same: then only what the page says is done is held against the disk."""
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
@@ -185,6 +187,10 @@ class Judge:
     ended: set[int] = field(default_factory=set)
     """Tabs whose login was ended by something that happened."""
     found: list[Finding] = field(default_factory=list)
+    last: dict[int, Look] = field(default_factory=dict)
+    """Each tab as it was seen last."""
+    ticked: dict[int, str] = field(default_factory=dict)
+    """Where each tab ticked an objective last."""
     before: dict[str, str] = field(default_factory=dict)
     kept: dict[str, str] = field(default_factory=dict)
 
@@ -304,8 +310,12 @@ class Judge:
     # --- what the page may claim ---------------------------------------------------
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "") -> None:
-        self.claims = [one for one in self.claims if (one.tab, one.verb, one.about) != (tab, verb, about)]
-        self.claims.append(Claim(tab, verb, about, re.compile(done), re.compile(NOT_DONE.get(verb, "No answer|isn't known|Not saved"), re.IGNORECASE), holds, undone, row, toast, self.stage.elapsed))
+        self.claims = [one for one in self.claims if (one.tab, one.verb.removeprefix("undo "), one.about) != (tab, verb.removeprefix("undo "), about)]
+        failed = re.compile(NOT_DONE.get(verb, "No answer|isn't known|Not saved"), re.IGNORECASE)
+        meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
+        for one in meanwhile:
+            one.others += 1
+        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, row, toast, self.stage.elapsed, since=self.last.get(tab), others=len(meanwhile)))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -342,6 +352,7 @@ class Judge:
 
     def _claim_tick(self, tab: int, rest: str, is_ticked: bool) -> None:
         rel, words = self._objective(rest)
+        self.ticked[tab] = self.last[tab].at
         was = objective_counts(self.before.get(rel, ""), words)
 
         def holds() -> str | None:
@@ -535,6 +546,7 @@ class Judge:
             self._secrets(tab, look, is_quiet)
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
+        self.last = dict(looks)
         whole = "\n".join(notes(now).values())
         for word, who in list(self.words.items()):
             if word not in whole:
@@ -585,16 +597,24 @@ class Judge:
             elif failed:
                 self.claims.remove(claim)
                 if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
-                    self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done")
+                    self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", ", before its answer came" if claim.since and look.lost > claim.since.lost else "")
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
-                self._hold(claim, claim.holds(), "the page says that it is done", is_out=self.place(look) == "out")
+                self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
             elif self.stage.elapsed - claim.began > 60:
                 self.claims.remove(claim)
 
-    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk", is_out: bool = False) -> None:
+    def _when(self, claim: Claim, look: Look) -> str:
+        """What came between the page's word and what it was told of it."""
+        if self.place(look) == "out" and claim.is_held:
+            return ", before the tab was shut out"
+        if claim.since and look.refused > claim.since.refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
+            return ", refused after the person went on"
+        return ""
+
+    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk", when: str = "") -> None:
         if seen is not None:
-            self._say("R2", f"{claim.verb}, before the tab was shut out" if is_out and claim.is_held else claim.verb, f"{said}, so {expected}", seen)
+            self._say("R2", f"{claim.verb}{when}", f"{said}, so {expected}", seen)
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
         texts = notes(now)
@@ -608,8 +628,10 @@ class Judge:
                     self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the field holds “{one.token}”, as it was typed", "it holds something else")
                     self.typed.remove(one)
                 continue
-            in_field = any(one.token in value for _, value, _ in look.fields)
-            if in_field:
+            is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
+            if any(one.token in value for _, value, _ in look.fields):
+                if one.is_sent and is_quiet and not is_waiting and not look.busy and not look.open:
+                    one.is_sent = False  # it was refused, and is the person's again
                 continue
             if any(one.token in text for text in now.values()):
                 self.typed.remove(one)
@@ -618,7 +640,6 @@ class Judge:
                 continue
             if one.token in look.text or not is_quiet:
                 continue
-            is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             if one.is_sent and (is_waiting or look.busy):
                 continue
             if not one.is_sent and one.where != "any" and one.at.partition("?")[0] != look.at.partition("?")[0]:
@@ -692,7 +713,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         with stage.reference(tab, look.at) as fresh:
             _comes_up(stage, fresh)
             _open_alike(stage, tab, fresh)
-            own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+            own, new = _both_show(judge, tab, fresh, look)
             found = differences(own, new, judge.map)
         if not found:
             return None
@@ -706,7 +727,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         with stage.reference(tab, look.at) as fresh:
             _comes_up(stage, fresh)
             _open_alike(stage, tab, fresh)
-            own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+            own, new = _both_show(judge, tab, fresh, look)
             again = differences(own, new, judge.map)
         if not again:
             where, later = "", ", until its tab is shown again"
@@ -719,6 +740,16 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))
+
+
+def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str, list[list[str]]], ...]:
+    """What the open tab shows and what the new one does. An objective stays
+    where it was ticked until the person goes on, so "Show all" counts it there."""
+    both = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+    if judge.ticked.get(judge.stage.tabs.index(tab)) == look.at:
+        for line in (line for shows in both for lines in shows.values() for line in lines if line[0].startswith("all objectives ")):
+            line[1] = SMALL.sub("#", line[1])
+    return both
 
 
 FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$")

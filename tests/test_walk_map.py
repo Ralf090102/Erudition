@@ -71,6 +71,7 @@ def test_the_map_holds_together(whole: Map) -> None:
             assert whole.find(k) or any(mapping.pattern(k).fullmatch(other.k) for other in whole.controls), f"{one.k} needs {k}, which isn't on the map"
     assert {one["what"] for one in whole.around if one["do"] == "outside"} == around.OUTSIDE.keys()
     assert {place for one in whole.around for place in one.get("on", ())} <= places
+    assert {kind for one in whole.around for kind in one.get("aims", ())} == around.ABOUT.keys()
 
 
 def test_the_map_to_read_is_as_the_data() -> None:

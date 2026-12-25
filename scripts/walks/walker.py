@@ -19,20 +19,24 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from hypothesis import HealthCheck, Phase, seed, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
-from walks import world
+from walks import around, world
 from walks.finding import Finding, Name, Step, shorten, without
 from walks.ground import Lost
 from walks.mapping import Control, Map, pattern, title
+from walks.oracle import memory_places
 from walks.play import Try, name_of, net_name, play
 from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
 STEPS = 30
+HELD = 6
+"""Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
 
 PROJECTS = {"": (world.BAKERY, world.GARDEN, world.MENU), world.ACCOUNT: (world.BAKERY, world.MENU)}
@@ -72,6 +76,11 @@ class Chooser:
             name = far
         return them[name], name[1]
 
+    def aimed(self, lot: random.Random, about: str, account: str) -> str:
+        """What another program can do to exactly this."""
+        kinds = around.kinds(about)
+        return self._least(lot, [(one["what"], account) for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))], 4)[0]
+
     def outside(self, lot: random.Random, place: str, account: str) -> dict[str, Any]:
         """Something that happens around the page: mostly what matters to the
         view that is open."""
@@ -97,6 +106,10 @@ class Walk:
     new: list[str] = field(default_factory=list)
     """The controls that came with the last step."""
     taken: int = 0
+    about: str = ""
+    """The draft, note, objective, memory or thread that was in hand last."""
+    held: int = 0
+    """The step that had it in hand."""
     seen: set[tuple[str, str]] = field(default_factory=set)
 
     @property
@@ -247,10 +260,14 @@ class Walk:
             step["send"] = True
         return step
 
-    def follow(self, lot: random.Random) -> Step | None:
-        """Press or fill what came with the last step: its undo, its form."""
-        keys = [key for key in self.new if key in self._keys(self.tab)]
-        return self._touched(lot, self.tab, keys)
+    def _fields(self, keys: list[str]) -> list[str]:
+        return [key for key in keys if (control := self.one.map.find(key, self.place(self.tab))) and control.kind == "field"]
+
+    def follow(self, lot: random.Random, fields: list[str]) -> Step | None:
+        """Press what came with the last step, as its undo; who opened a form
+        mostly writes in it."""
+        keys = fields if fields and lot.random() < 0.7 else self.new
+        return self._touched(lot, self.tab, [key for key in keys if key in self._keys(self.tab)])
 
     def touch(self, lot: random.Random) -> Step | None:
         """Press or fill anything that is there."""
@@ -272,11 +289,22 @@ class Walk:
         key = lot.choice(kinds[control])
         return self.typed(lot, tab, key) if control.kind == "field" else self.pressed(lot, tab, key)
 
+    def in_hand(self, tab: int) -> str:
+        """What the person works on: what a control of the last steps was
+        about, or else what the tab shows."""
+        if self.about and self.taken - self.held <= HELD:
+            return self.about
+        look = self.one.looks.get(tab)
+        return around.subject(unquote(look.at), {}) if look else ""
+
     def around(self, lot: random.Random) -> Step:
         """Something happens beside the page."""
         tabs = self.tabs()
         tab = self.tab if self.tab in tabs else (tabs or [0])[0]
-        one = self.chooser.outside(lot, self.place(tab), self.account(tab) if tabs else "")
+        account = self.account(tab) if tabs else ""
+        if (about := self.in_hand(tab)) and lot.random() < 0.4:
+            return {"do": "outside", "what": self.chooser.aimed(lot, about, account), "n": lot.randrange(100_000), "about": about}
+        one = self.chooser.outside(lot, self.place(tab), account)
         match one["do"]:
             case "outside":
                 return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000)}
@@ -330,8 +358,8 @@ class Walk:
                 step: Step | None = self.around(lot)
             else:
                 step = self.next_of_plan(lot)
-        elif self.new and lot.random() < 0.35:
-            step = self.follow(lot)
+        elif self.new and lot.random() < (0.35 if not (fields := self._fields(self.new)) else 0.8):
+            step = self.follow(lot, fields)
         else:
             step = None
         if step is None:
@@ -360,6 +388,8 @@ class Walk:
         if not self.one.take(step):
             self.plan.clear()
             return
+        if step["do"] in ("press", "type") and (about := around.subject(step["k"], memory_places(self.one.judge.before))):
+            self.about, self.held = about, self.taken
         name, how = self._counted(step, place), step.get("how", "")
         there = {self.account(number) for number in self.tabs()}
         for one in [account] if "tab" in step else there:

@@ -50,6 +50,10 @@ class Look:
     now: int = 0
     open: int = 0
     """How many questions the page still waits for."""
+    lost: int = 0
+    """How many changes it asked for and never heard of, though they may be made."""
+    refused: int = 0
+    """How many it was told aren't made, or not all of them."""
     told: bool = True
     """Whether the server answered it since what it may not show changed."""
     writes: bool = False

@@ -46,6 +46,8 @@ class Ground:
         self.patience = 8000
         self.broken = ""
         """A fault of `child.BROKEN` that each server gets on purpose."""
+        self.about = ""
+        """What the next thing that another program does is aimed at."""
         self.wrote = 0
         """How many files other programs wrote: no two get the same time."""
 

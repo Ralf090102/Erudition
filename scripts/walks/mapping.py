@@ -356,8 +356,8 @@ def render(whole: Map) -> str:
               "Each is pressed with the mouse and with the keyboard; a field is typed in, sent and left unsent.", "", "## What a person does with the tab", ""]
     lines += _table(("Step", "What it is"), [(one["do"] if one["do"] != "key" else f"key {one['key']}", one["does"]) for one in whole.moves])
     lines += ["Up to three tabs are open, of the owner and of a work account.", "", "## What happens beside the page", ""]
-    lines += _table(("What", "In other words", "Matters most to"), [
-        (one.get("name") or (f"the server {one['what']}" if one["do"] == "server" else one.get("what", one["do"])), _cell(one["does"]), ", ".join(one.get("on", ()))) for one in whole.around])
+    lines += _table(("What", "In other words", "Matters most to", "Aimed at"), [
+        (one.get("name") or (f"the server {one['what']}" if one["do"] == "server" else one.get("what", one["do"])), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
     lines += ["## Left out", ""]
     lines += _table(("Control", "Why"), [(_code(k), _cell(why)) for k, why in sorted(whole.left_out.items())])
     lines += ["## What only one tab knows", "", "Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.", ""]
