@@ -285,13 +285,18 @@ def _linked_repo(folder: Path) -> Path | None:
 
 
 def repo_folders(root: Path | None) -> list[Path]:
-    """The folders in `root`; none when it isn't there. Raises when `root`
-    can't be asked about: it may hold repos. So may an entry, which counts as
-    a folder then: it has no origin that can be read, so it is personal, and
-    it keeps nobody's other rules back."""
+    """The folders in `root`, but for a program's own, which are named with a
+    dot and hold no `.git`; none when `root` isn't there. Raises when it can't
+    be asked about: it may hold repos. So may an entry, which counts as a
+    folder then: it has no origin that can be read, so it is personal, and it
+    keeps nobody's other rules back."""
+    return [p for p in _folders(root) if not p.name.startswith(".") or _kind(p / ".git") != _NOWHERE]
+
+
+def _folders(root: Path | None) -> list[Path]:
     if root is None or _asked(root) != stat.S_IFDIR:
         return []
-    return sorted(p for p in root.iterdir() if not p.name.startswith(".") and _kind(p) in (stat.S_IFDIR, None))
+    return sorted(p for p in root.iterdir() if _kind(p) in (stat.S_IFDIR, None))
 
 
 Survey = list[tuple[Path, "str | None"]]
@@ -724,10 +729,10 @@ class _Worktrees:
 
 
 def _checkouts(t3_home: Path) -> dict[Path, list[Path]]:
-    """T3 Code's checkouts by the folder of their repo. Raises when its
-    `worktrees` can't be looked through."""
+    """T3 Code's checkouts by the folder of their repo, which has its name,
+    also one with a dot. Raises when its `worktrees` can't be looked through."""
     return {group: [group] if _kind(group / ".git") != _NOWHERE else [
-        f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE] for group in repo_folders(t3_home / "worktrees")}
+        f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE] for group in _folders(t3_home / "worktrees")}
 
 
 def _holds(folder: Path, place: Path) -> bool:
