@@ -346,6 +346,34 @@ def test_zone_grant_and_revoke_edit_only_the_account_table(world):
     assert not load_manifest(world.vault).access.accounts["tundra"].has_grant_on("professional/side")
 
 
+@pytest.mark.parametrize(("named", "said"), [
+    (("--notes", "01-Projects/Orion", "01-Projects/Oriom", "Garden.md"), "the vault has no 01-Projects/Oriom, Garden.md"),
+    (("--notes", "01-Projects/Orion", "--repos", "Kestrel", "Kestrell"), "{code} has no folder Kestrell"),
+    (("--notes", "New", "--repos", "New"), "the vault has no New; {code} has no folder New"),
+])
+def test_a_zone_of_a_folder_that_isnt_there_is_refused_unless_that_is_meant(world, named, said):
+    """A slip of the pen made a zone that held nothing, and left the folder it was for as it was."""
+    text = world.manifest.read_text(encoding="utf-8")
+    kestrel = 'repos = ["Kestrel"]'
+    assert kestrel in text
+    world.manifest.write_text(text.replace(kestrel, ""), encoding="utf-8")
+    before = world.manifest.read_bytes()
+
+    result = cli(world, "zone", "add", "professional/side", *named)
+
+    assert (result.returncode, result.stdout) == (1, (
+        f"Nothing changed: {said.format(code=world.code)}. Correct the name, or add --allow-missing if that is meant "
+        "(a folder still to come, or one on another machine).\n"))
+    assert world.manifest.read_bytes() == before
+    assert _ok(cli(world, "zone", "add", "professional/side", *named, "--allow-missing")).startswith("Added zone professional/side.")
+    assert load_manifest(world.vault).access.zones["professional/side"].notes == tuple(named[1:(*named, "--repos").index("--repos")])
+
+
+def test_a_new_zones_repos_are_looked_for_only_where_this_machine_keeps_repos(world):
+    world.code.rename(world.code.with_name("Elsewhere"))
+    _ok(cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion", "--repos", "Elsewhere"))
+
+
 def test_zone_grant_with_an_unknown_action_changes_nothing(world):
     before = world.manifest.read_bytes()
     result = cli(world, "zone", "grant", "tundra", "shared/reference", "read,delete")

@@ -1,0 +1,12 @@
+{
+ "command": "zone add professional/yew --notes 01-Projects/Yew Notes --repos Yew --remotes github.com/yew",
+ "account": "personal",
+ "answers": null,
+ "exit": 1,
+ "stdout": [
+  "Nothing changed: the vault has no 01-Projects/Yew; <home>/Code has no folder Yew. Correct the name, or add --allow-missing if that is meant (a folder still to come, or one on another machine).\n"
+ ],
+ "stderr": [],
+ "writes": [],
+ "files": {}
+}
