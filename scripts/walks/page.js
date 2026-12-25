@@ -237,15 +237,19 @@
     }
     return "";
   };
+  /* What was ticked in this tab stays there, and a new tab leaves it out. */
+  const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && !el.querySelector(".objective:not(.done)");
   function shows() {
     const parts = {};
     for (const id of ["gone", "rail", "bar", "app"]) {
       const root = document.getElementById(id), lines = [];
       if (root?.checkVisibility({visibilityProperty: true})) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, el =>
-          el.matches(PASSING) || !el.checkVisibility({visibilityProperty: true}) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+          el.matches(PASSING) || isAllTicked(el) || !el.checkVisibility({visibilityProperty: true}) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
         for (let el = walker.nextNode(); el; el = walker.nextNode()) {
-          const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" ")), state = [];
+          const ticked = el.matches("summary") ? el.parentElement.querySelectorAll(".objective.done").length : 0;
+          const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
+            .replace(/, (\d+)$/, (whole, count) => ticked ? `, ${count - ticked}` : whole), state = [];
           if (el.matches("input[type=checkbox], input[type=radio]")) state.push(el.checked ? "on" : "off");
           if (el.matches("select")) state.push(`chosen ${el.value}`);
           if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
@@ -276,10 +280,11 @@
     return found;
   }
 
-  /* A page waits with what is new while a person types, or has selected a text. */
+  /* A page waits with what is new while a person types, has selected a text,
+     or left something in a field that it doesn't take. */
   function isWriting() {
     const at = document.activeElement, chosen = getSelection();
-    return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed;
+    return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed || !!document.querySelector("[aria-invalid=true]");
   }
 
   function look() {

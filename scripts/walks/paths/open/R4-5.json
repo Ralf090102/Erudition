@@ -1,6 +1,6 @@
 {
   "name": ["R4", "project/app/Inputs, until the view is entered again", ""],
-  "world": "scripts/walks/world.py",
+  "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
     {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},

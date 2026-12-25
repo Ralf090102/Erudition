@@ -1,6 +1,6 @@
 {
   "name": ["R4", "search, until its tab is shown again", ""],
-  "world": "scripts/walks/world.py",
+  "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
     {"do": "go", "tab": 0, "at": "#/search/oven"},

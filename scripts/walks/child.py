@@ -2,7 +2,7 @@
 
 This process imports the server once and then forks for each start, so that a
 try costs a few milliseconds and not half a second. It reads one order a line
-on stdin (`{"version": …, "env": {…}}`) and answers with one line that says
+on stdin (`{"version": …}`, or one for a server to compare with) and answers with one line that says
 where the server listens. A forked server
 
 - has a clock that the walk moves: `datetime.now()` is `ui_world.NOW` plus the
@@ -51,8 +51,9 @@ class Clock:
 
 
 def move_the_clock(clock: Clock, start: dt.datetime) -> None:
-    """Each look at the date is a millionth of a second after the last one,
-    so two things that happen in one step still have an order."""
+    """Each look at the date is a millionth of a second after the last one, as
+    is each file that is written: two things that happen in one step still have
+    an order, and no two versions of a file the same time."""
     real, real_day, monotonic = dt.datetime, dt.date, time.monotonic
 
     class Meta(type(real)):  # type: ignore[misc]
@@ -78,7 +79,8 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
     replace = os.replace
 
     def written_now(source, target, **more):
-        at = start.timestamp() + clock.date()
+        clock.asked += 1
+        at = start.timestamp() + clock.date() + clock.asked / 10**6
         os.utime(source, (at, at))
         replace(source, target, **more)
 
@@ -104,14 +106,111 @@ def busy(server) -> list[str]:
     return working
 
 
+def heard(server) -> dict:
+    """What a server knows that stands in no file: T3 Code's words that hold,
+    and what was wrong with the last doctor."""
+    words = {thread: vars(said) for thread in list(server.t3.kept) if (said := server.t3.said(thread))}
+    return {"words": words, "problem": server.doctor.problem}
+
+
 def tell(listener: socket.socket, server) -> None:
-    """Answers each line on the control port with what is at work."""
+    """Answers each line on the control port: `?` with what is at work, `heard`
+    with what it knows."""
     while True:
         connection, _ = listener.accept()
         with connection, connection.makefile("rw", encoding="utf-8", newline="\n") as lines:
-            for _ in lines:
-                lines.write(json.dumps(busy(server)) + "\n")
+            for line in lines:
+                lines.write(json.dumps(heard(server) if line.strip() == "heard" else busy(server)) + "\n")
                 lines.flush()
+
+
+def beside(order: dict, answers: int) -> None:
+    """In the forked process: a new server that knows nothing but the disk and
+    what it is told. It writes no file of the page's own, asks T3 Code nothing,
+    and starts no sync, no doctor and no split. Only to be compared with."""
+    from erudition import threadpage, ui
+    from erudition.config import from_machine
+
+    ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
+    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
+    server.session.file = None
+    server.syncer.ask = server.warmer.want = lambda *_, **__: None
+    server.doctor.start_if_old = server.doctor.look = lambda: None
+    server.doctor.start_if_failed = lambda _: None
+    server.doctor.problem = order["heard"]["problem"]
+    words = {thread: threadpage.T3Said(**{**said, "questions": tuple(said["questions"]), "at": time.monotonic()}) for thread, said in order["heard"]["words"].items()}
+    server.t3.kept, server.t3.ask = dict(words), words.get
+    counted(server)
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=tell, args=(listener, server), daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    keys = [server.session.log_in(server.session.new_token(account, thread))[0] for account, thread in order["logins"]]
+    said = {"pid": os.getpid(), "origin": server.origin, "control": listener.getsockname()[1], "keys": keys}
+    os.write(answers, (json.dumps(said) + "\n").encode())
+    threading.Event().wait()
+
+
+def counted(server) -> None:
+    """Counts the splits that are asked for in the background, and those made."""
+    server.walk_splits = {"asked": 0, "done": 0}
+    split = server.warmer.split
+
+    def one(thread, view):
+        server.walk_splits["asked"] += 1
+        try:
+            return split(thread, view)
+        finally:
+            server.walk_splits["done"] += 1
+
+    server.warmer.split = one
+
+
+def limits_of_a_walk(**more):
+    """The server's limits in a walk: no page is ever gone for good, and what
+    is kept for longer than the two seconds of R4 is kept for less."""
+    from erudition import ui
+
+    return ui.Limits(**{"sync_join": 0.02, "tick": 0.2, "idle": 10**7, "no_page": 10**7, "bye": 10**7, "unused": 10**7, "page_silent": 3600,
+                        "t3_hold": 0.8, "split_after": 1, "login": 3600, "thread_login": 3600, "memories_kept": 1.5, **more})
+
+
+def _stays_old(ui) -> None:
+    """The first document of each topic is given for good."""
+    ask, kept = ui.Server.ask, {}
+    ui.Server.ask = lambda self, topic, view, *rest, **more: kept.setdefault((topic, view and view.account), ask(self, topic, view, *rest, **more))
+
+
+def _says_done(ui) -> None:
+    ui.Server.capture = lambda self, body, view: {"state": "done", "warnings": []}
+    ui._ROUTES["/api/capture"] = ui.Server.capture
+
+
+def _says_not_done(ui) -> None:
+    capture = ui.Server.capture
+
+    def refuses(self, body, view):
+        capture(self, body, view)
+        return {"state": "busy", "warnings": []}
+
+    ui._ROUTES["/api/capture"] = refuses
+
+
+def _shows_all(ui) -> None:
+    """Whoever asks for a note is the owner."""
+    note = ui.Server.note
+    ui._ROUTES["/api/note"] = lambda self, body, view: note(self, body, None)
+
+
+def _breaks(ui) -> None:
+    def fails(self, body, view):
+        raise KeyError("decisions")
+
+    ui._ROUTES["/api/decisions"] = fails
+
+
+BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
+          "an account reads all": _shows_all, "a question breaks": _breaks}
+"""Servers with a fault put in on purpose, to test the walker's own rules with."""
 
 
 def serve(order: dict, first_port: int, answers: int) -> None:
@@ -120,25 +219,18 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     from erudition import ui
 
     os.setpgid(0, 0)
-    os.environ.update(order.get("env") or {})
     erudition.__version__ = order.get("version") or erudition.__version__
-    ui.PORTS = range(first_port, first_port + 40)
+    if "heard" in order:
+        return beside(order, answers)
+    ui.PORTS = range(first_port, first_port + 25)
     listener = socket.create_server(("127.0.0.1", 0))
+    if order.get("broken"):
+        BROKEN[order["broken"]](ui)
     made = ui.Server.__init__
 
     def init(self, *args, **more):
         made(self, *args, **more)
-        self.walk_splits = {"asked": 0, "done": 0}
-        split = self.warmer.split
-
-        def counted(thread, view):
-            self.walk_splits["asked"] += 1
-            try:
-                return split(thread, view)
-            finally:
-                self.walk_splits["done"] += 1
-
-        self.warmer.split = counted
+        counted(self)
         threading.Thread(target=tell, args=(listener, self), daemon=True).start()
 
     def say(link: str, no_open: bool, opened: str) -> None:
@@ -146,9 +238,7 @@ def serve(order: dict, first_port: int, answers: int) -> None:
         os.write(answers, (json.dumps(said) + "\n").encode())
 
     ui.Server.__init__, ui._show = init, say
-    limits = ui.Limits(sync_join=0.02, tick=0.2, idle=10**7, no_page=10**7, bye=10**7, unused=10**7, page_silent=3600,
-                       t3_hold=0.8, split_after=order.get("split_after", 1), login=3600, thread_login=3600)
-    code = ui.run(["--no-open"], limits, ("/bin/sh", "-c", "echo '{}'"))
+    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
     os._exit(code)
 
 

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from walks import world
 
 if TYPE_CHECKING:
-    from walks.stage import Stage
+    from walks.ground import Ground as Stage
 
 Did = tuple[str, ...]
 """The words that another program wrote and that nobody took out since."""
@@ -61,10 +61,12 @@ def change(stage: Stage, rel: str, old: str | re.Pattern[str], new: str) -> bool
 
 def date(stage: Stage, since: float) -> None:
     """What was written since then is from now, as the walk's clock says it."""
-    here, at = stage.vault.parent, now(stage).timestamp()
+    here = stage.vault.parent
     for place in ("my-vault/**/*.md", "my-vault/.erudition/**/*.json", "home/**/*.md", "home/**/*.json*", "my-vault/System/**/*"):
         for path in here.glob(place):
             if ".git" not in path.parts and path.stat().st_mtime > since and path.is_file():
+                stage.wrote += 1
+                at = now(stage).timestamp() + stage.wrote / 10**6
                 os.utime(path, (at, at))
 
 
@@ -289,6 +291,8 @@ def thread_compacts(stage: Stage, n: int) -> Did | None:
         return None
     log = _Goes(path, now(stage), n)
     log.compaction(150_000, 14_000)
+    if n % 4:
+        world.summed_up(log, f"So far: {word(n, 'summed')}.")
     log.tool("mcp__my-notes__read_note", {"path": world.OVEN}, "x" * 400, 16_000)
     log.go_on()
     return ()

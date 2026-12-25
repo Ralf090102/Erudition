@@ -23,31 +23,20 @@ import re
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from walks import world
+from walks.finding import Finding
 from walks.mapping import Map, pattern
-from walks.stage import Look, Stage, Tab
+
+if TYPE_CHECKING:
+    from walks.ground import Ground
+    from walks.stage import Look, Stage, Tab
 
 RULES = ("R1", "R2", "R3", "R4", "errors")
 QUIET = 2.5
 """Seconds after which an open tab is as a new one: a question each second,
 and the two seconds that the rule gives."""
-
-
-@dataclass(frozen=True)
-class Finding:
-    rule: str
-    place: str
-    expected: str
-    seen: str
-    last: str = ""
-    """What the last step was, by its name on the map."""
-
-    @property
-    def name(self) -> tuple[str, str, str]:
-        return self.rule, self.place, self.last
 
 
 @dataclass
@@ -99,7 +88,7 @@ class Claim:
 NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|is there twice|can't be changed|isn't known|No answer|no answer|has stopped", re.I)
 
 
-def disk(stage: Stage) -> dict[str, str]:
+def disk(stage: Ground) -> dict[str, str]:
     """Every text that the page may write, by its place. One that is held is
     left out."""
     here, found = stage.vault.parent, {}
@@ -738,5 +727,3 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> bool:
         stage.settle(0)
     return True
 
-
-__all__ = ["Finding", "Judge", "Path", "differs", "disk"]

@@ -201,11 +201,12 @@ DRAFTS = {
 }
 MEMORIES = {
     "home/.claude/projects/-code-garden/memory/tools.md": f"---\nname: Garden tools\ndescription: Where they are, {HIDDEN}tools.\n---\n\nIn the shed.\n",
-    "home/.claude/projects/-code-garden/memory/hose.md": "---\nname: The hose\ndescription: It leaks.\n---\n\nIt leaks at the tap.\n",
-    "home/.claude/projects/-code-garden/memory/twin.md": "---\nname: The hose again\ndescription: It leaks.\n---\n\nIt leaks at the tap.\n",
+    "home/.claude/projects/-code-garden/memory/hose.md": "---\nname: The hose\ndescription: It leaks.\n---\n\nIt leaks at the tap when the water is turned on too far, so open it half and close it at the wall before night.\n",
+    "home/.claude/projects/-code-garden/memory/twin.md": "---\nname: The hose again\ndescription: It leaks.\n---\n\nIt leaks at the tap when the water is turned on too far, so open it half and close it at the wall before night. Always.\n",
     "home/.claude-acme/projects/-code-shop/memory/deploy.md":
         f"---\nname: Deploying the shop\ndescription: How it goes live, {OWN}deploy.\n---\n\nPush to main, then wait for the oven page.\n",
-    "home/.claude-acme/projects/-code-shop/memory/labels.md": "---\nname: Labels\ndescription: Which printer.\n---\n\nThe small one.\n",
+    "home/.claude-acme/projects/-code-shop/memory/labels.md": "---\nname: Labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm.\n",
+    "home/.claude-acme/projects/-code-shop/memory/trays.md": "---\nname: Tray labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm. Really.\n",
     "my-vault/Memory/style.md": f"---\nname: Writing style\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences about the oven.\n",
     "my-vault/Memory/names.md": "---\nname: Names\ndescription: Who is who.\n---\n\nThe baker is Jo.\n",
 }
@@ -283,6 +284,11 @@ def said(thread: str, status: str = "completed", questions: tuple[str, ...] = ()
         "link": f"https://app.t3.codes/threads/env-page/{thread}"}})
 
 
+def summed_up(log: page_world.Transcript, text: str) -> None:
+    """What the compaction before it left of the talk."""
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": text})
+
+
 def shop_session(vault: Path) -> page_world.Transcript:
     """The owner's session on the Bakery: it reads and changes notes, runs
     commands, compacts, starts a subagent and writes a Log line."""
@@ -292,6 +298,7 @@ def shop_session(vault: Path) -> page_world.Transcript:
     for i, rel in enumerate((BAKERY, OVEN, GARDEN, BEDS)):
         log.tool("mcp__my-notes__read_note", {"path": rel}, "x" * 24_000, 30_000 + 20_000 * i)
     log.compaction(167_000, 24_000)
+    summed_up(log, "The order form and its prices are looked at.")
     edits = [{"old_string": "It runs at 200 degrees.", "new_string": "It runs at 220 degrees, and needs ten minutes to get there."},
              {"old_string": "", "new_string": "Back to [[Bakery]]."}]
     log.tool("MultiEdit", {"file_path": str(vault / OVEN), "edits": edits}, "ok", 60_000)
@@ -357,6 +364,10 @@ def build(root: Path) -> None:
     shop = shop_session(vault).save(home / ".claude")
     _bind(vault, SHOP, shop)
     page_world.subagent(shop, "a1", code / "Shop-Site", reads=[code / "Shop-Site/specs/board.md"], call="toolu_look")
+    for config in (".claude", ".claude-acme"):
+        path = home / config / "settings.json"
+        held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        path.write_text(json.dumps({**held, "permissions": {"deny": ["mcp__weather"]}}, indent=2), encoding="utf-8")
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (page_world.NOTES_AT, page_world.NOTES_AT))
     _stand_ins(here / "bin")

@@ -1,6 +1,6 @@
 {
   "name": ["R4", "objectives, until its tab is shown again", ""],
-  "world": "scripts/walks/world.py",
+  "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
     {"do": "go", "tab": 0, "at": "#/objectives"},

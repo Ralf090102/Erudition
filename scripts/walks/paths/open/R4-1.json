@@ -1,6 +1,6 @@
 {
   "name": ["R4", "note, until its tab is shown again", ""],
-  "world": "scripts/walks/world.py",
+  "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-shop"},
     {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},

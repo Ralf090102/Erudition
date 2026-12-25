@@ -4,7 +4,7 @@
   python scripts/walks/run.py --path <file> [--shots <folder>]     one path, with a picture after each step
   python scripts/walks/run.py --saved                      every path in paths/, as CI does; ends 1 when one fails
   python scripts/walks/run.py --teeth                      four pages broken on purpose: each rule has to find its own
-  python scripts/walks/run.py --server --minutes 5         the server alone, without a browser
+  python scripts/walks/run.py --server --minutes 5         a random walk of the server alone, without a browser
 
 Run it with the playwright package beside this repo:
 
@@ -41,9 +41,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path[0] = str(HERE.parent)
 
-from walks.mapping import Map, pattern  # noqa: E402
+from walks.mapping import Map, pattern, title  # noqa: E402
 
-PATHS, OPEN, FOUND = HERE / "paths", HERE / "paths" / "open", HERE / "found"
+PATHS, FOUND = HERE / "paths", HERE / "found"
+"""Saved paths: `paths/*.json` have to hold, `paths/open/*.json` are known to
+fail, and `paths/server/` has the same two for the server's walker."""
 FOLDER = "erudition-walk-"
 MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
 """For one walker: its memory with its browser's and its server's, and how many
@@ -147,10 +149,10 @@ def environment(folder: Path) -> dict[str, str]:
     return {**kept, "PLAYWRIGHT_BROWSERS_PATH": browsers, "TMPDIR": str(folder / "tmp"), "PYTHONDONTWRITEBYTECODE": "1", "TZ": "Europe/Paris"}
 
 
-def known_ones() -> Known:
+def known_ones(folder: Path = PATHS) -> Known:
     """What is known, each with its file. A `*` in a name stands for anything."""
     found = []
-    for path in sorted(OPEN.glob("*.json")):
+    for path in sorted((folder / "open").glob("*.json")):
         held = json.loads(path.read_text(encoding="utf-8"))
         found += [(path.name, tuple(name)) for name in [held["name"], *held.get("also", [])]]
     return found
@@ -198,21 +200,32 @@ def where_it_waits(*_: Any) -> None:
 
 def as_walker(given: argparse.Namespace) -> None:
     """Walk until the time is over, and tell the runner of each step on a line."""
-    from walks.walker import Walker
-
     if hasattr(signal, "SIGUSR1"):
         signal.signal(signal.SIGUSR1, where_it_waits)
     folder, port = Path(given.folder), given.port
     until = time.monotonic() + given.minutes * 60 if given.minutes else float("inf")
-    known = known_ones()
+    known = known_ones(PATHS / "server" if given.server else PATHS)
 
     def say(one: dict[str, Any]) -> None:
         sys.stdout.write(json.dumps(one, ensure_ascii=False) + "\n")
         sys.stdout.flush()
 
+    def is_over() -> bool:
+        return time.monotonic() > until or bool(given.walks) and walker.number >= given.walks
+
+    rest: Any = (given.seed, lambda name: which(known, name), say, is_over, lambda: time.monotonic() > until + 25)
+    walker: Any
+    if given.server:
+        from walks import server, world
+
+        world.build(folder)
+        walker = server.Walker(lambda: server.Asks(folder, port), *rest)
+        walker.run()
+        return
+    from walks.walker import Walker
+
     with a_stage(folder, port) as make:
-        walker = Walker(make, given.seed, lambda name: which(known, name), say, lambda: time.monotonic() > until or bool(given.walks) and walker.number >= given.walks,
-                        lambda: time.monotonic() > until + 25)
+        walker = Walker(make, *rest)
         walker.run()
 
 
@@ -251,7 +264,7 @@ class Report:
             elif name in self.new:
                 self.new[name]["count"] += 1  # type: ignore[index]
         if "new" in one:
-            from walks.oracle import Finding
+            from walks.finding import Finding
 
             found = Finding(**one["new"])
             if found.name in self.new:
@@ -264,10 +277,10 @@ class Report:
         if "once" in one:
             self.unsteady.append(one)
 
-    def tell(self, whole: Map, known: Known) -> bool:
-        """Print it all. Returns whether something new was found."""
-        from walks.oracle import Finding
-        from walks.walker import save, title
+    def tell(self, rows: list[tuple[str, str, bool]], folder: Path) -> bool:
+        """Print it all: `rows` are the ways there are, each with its part and
+        whether only the owner has it. Returns whether something new was found."""
+        from walks.finding import Finding, save
 
         ran = time.monotonic() - self.began
         done: Counter[tuple[str, str]] = sum(self.done.values(), Counter())
@@ -275,19 +288,17 @@ class Report:
         print(f"\n{self.steps} steps in {self.walks} whole walks, {self.steps / ran * 60:.0f} a minute; {self.peak} MB at most; {self.restarts} walkers begun again, {len(self.lost)} walks broke off")
         accounts = ("", "acme")
         print("\nways walked, the owner's and the work account's:")
-        rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")]
-        rows += [(title(one), "around", False) for one in whole.around] + [(title(one), "moves", False) for one in whole.moves]
         for name, part, is_owners in sorted(rows, key=lambda row: (row[1], sum(done[row[0], account] for account in accounts))):
             counts = [done[name, account] for account in accounts]
-            ways = ", ".join(f"{way} {count}" for (one, way), count in how.most_common() if one == name)
-            print(f"  {part:9} {name:52} {counts[0]:6} {'     –' if is_owners else f'{counts[1]:6}'}  {ways}")
+            hows = ", ".join(f"{way} {count}" for (one, way), count in how.most_common() if one == name)
+            print(f"  {part:9} {name:52} {counts[0]:6} {'     –' if is_owners else f'{counts[1]:6}'}  {hows}")
         never = [name for name, _, is_owners in rows for account in accounts if not done[name, account] and not (is_owners and account)]
         print(f"\n{len(never)} ways not walked by one of them" + (": " + ", ".join(sorted(set(never))) if never else ""))
         for text in dict.fromkeys(line.strip().split("\n")[0 if "was stuck" in line else -1] for line in self.lost):
             print(f"\na walk broke off: {text}")
         print(f"\nknown failures: {sum(self.known.values())}")
         for file, count in self.known.most_common():
-            print(f"  {count:6}  {OPEN.relative_to(HERE.parent.parent)}/{file}")
+            print(f"  {count:6}  {(folder / 'open').relative_to(HERE.parent.parent)}/{file}")
         if self.unsteady:
             print(f"\nseen, and not each time on the same steps: {len(self.unsteady)}")
             for one in self.unsteady:
@@ -299,8 +310,23 @@ class Report:
         return bool(self.new)
 
 
+def ways(is_server: bool) -> list[tuple[str, str, bool]]:
+    """Every way there is to go: its name, its part, and whether only the
+    owner has it."""
+    whole = Map.load()
+
+    if is_server:
+        from walks.server import READS, WRITES
+
+        rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
+        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind")]
+    rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")]
+    return rows + [(title(one), "around", False) for one in whole.around] + [(title(one), "moves", False) for one in whole.moves]
+
+
 def walk(given: argparse.Namespace) -> int:
-    whole, known, report = Map.load(), known_ones(), Report()
+    folder_of_paths = PATHS / "server" if given.server else PATHS
+    known, report = known_ones(folder_of_paths), Report()
     seed = given.seed or str(int(time.time()))
     print(f"seed {seed}, {given.walkers} walkers, {f'{given.walks} walks each' if given.walks else f'{given.minutes} minutes'}", flush=True)
     log = open(given.log, "w", encoding="utf-8") if given.log else None
@@ -312,7 +338,8 @@ def walk(given: argparse.Namespace) -> int:
         def start(number: int, turn: int) -> None:
             own = folder / f"{number}-{turn}"
             own.mkdir()
-            words = ["--as-walker", "--folder", str(own), "--port", str(23000 + 80 * number + 40 * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
+            words = ["--as-walker", "--folder", str(own), "--port", str((25000 if given.server else 23000) + 80 * number + 40 * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
+            words += ["--server"] if given.server else []
             words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60)]
             errors = open(own / "errors.log", "w", encoding="utf-8")
             process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
@@ -367,7 +394,7 @@ def walk(given: argparse.Namespace) -> int:
                             start(number, turns[number])
         except KeyboardInterrupt:
             print("\nended early", flush=True)
-    return int(report.tell(whole, known))
+    return int(report.tell(ways(given.server), folder_of_paths))
 
 
 # --- saved paths --------------------------------------------------------------------------------
@@ -388,24 +415,44 @@ def in_a_child(given: argparse.Namespace) -> int:
             return 130
 
 
+@contextmanager
+def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..., Any]]:
+    """What plays steps: `(steps, wanted, is_known)` to the finding and the try."""
+    shots = Path(given.shots) if given.shots else None
+    if is_server:
+        from walks import server, world
+
+        world.build(Path(given.folder))
+        asks = server.Asks(Path(given.folder), 25800)
+        try:
+            yield lambda steps, wanted, is_known: server.play(asks, steps, wanted, is_known)
+        finally:
+            asks.close()
+        return
+    from walks.play import play
+
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    whole = Map.load()
+    with a_stage(Path(given.folder), 23800) as make:
+        stage = make()
+        yield lambda steps, wanted, is_known: play(stage, whole, steps, wanted, shots, is_known)
+        stage.close()
+
+
 def play_saved(given: argparse.Namespace) -> int:
     """Play one path, or all: those in paths/ have to hold, and those in
     paths/open/ are known to fail."""
-    from walks.play import play
-
-    whole, known, failed = Map.load(), known_ones(), 0
-    files = [Path(given.path)] if given.path else [*sorted(PATHS.glob("*.json")), *sorted(OPEN.glob("*.json"))]
-    shots = Path(given.shots) if given.shots else None
-    if shots:
-        shots.mkdir(parents=True, exist_ok=True)
+    folder = PATHS / "server" if given.server else PATHS
+    files, failed = [Path(given.path)] if given.path else [*sorted(folder.glob("*.json")), *sorted((folder / "open").glob("*.json"))], 0
+    is_server = given.server or bool(given.path) and json.loads(files[0].read_text(encoding="utf-8")).get("walker") == "server"
+    known = known_ones(PATHS / "server" if is_server else PATHS)
     began = time.monotonic()
-    with a_stage(Path(given.folder), 23800) as make:
-        stage = make()
+    with a_player(given, is_server) as play:
         for file in files:
             held = json.loads(file.read_text(encoding="utf-8"))
             is_open = file.parent.name in ("open", "found")
-            found, one = play(stage, whole, held["steps"], tuple(held["name"]) if is_open else None, shots,
-                              None if is_open else lambda name: which(known, name))
+            found, one = play(held["steps"], tuple(held["name"]) if is_open else None, None if is_open else lambda name: which(known, name))
             taken = f"{len(one.steps)} of {len(held['steps'])} steps"
             if found is None:
                 print(f"{'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
@@ -416,7 +463,6 @@ def play_saved(given: argparse.Namespace) -> int:
                 failed += not is_open or bool(given.path)
                 print(f"{'fails, as is known' if is_open and not given.path else 'FAILS'}: {file.name} after {taken}\n  {' | '.join(found.name)}\n  expected: {found.expected}\n  seen: {found.seen}")
             sys.stdout.flush()
-        stage.close()
     print(f"{len(files)} paths in {time.monotonic() - began:.0f} s, {failed} failed")
     return int(failed > 0)
 
@@ -442,7 +488,10 @@ def main() -> int:
     if given.as_walker:
         as_walker(given)
         return 0
-    if given.path or given.saved or given.teeth or given.server:
+    if not given.folder:
+        # A shell starts what it runs with `&` with Ctrl-C ignored, and that is handed on.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    if given.path or given.saved or given.teeth:
         if not given.folder:
             return in_a_child(given)
         if given.teeth:

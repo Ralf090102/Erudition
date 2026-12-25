@@ -22,14 +22,14 @@ from pathlib import Path
 from typing import Any
 
 from walks import around, world
+from walks.finding import Finding, Name, Step
 from walks.mapping import Map
-from walks.oracle import QUIET, Finding, Judge, Typed, differs
+from walks.oracle import QUIET, Judge, differs
 from walks.stage import Look, Stage, Tab
 
-Step = dict[str, Any]
-Name = tuple[str, str, str]
 THEN = 3.0
 MOST_TABS = 3
+WAITS_FOR_TEXT = "reloads once your text is saved"
 
 
 @dataclass
@@ -107,6 +107,8 @@ class Try:
             self._look(is_quiet=False)
             if self.judge.found:
                 return False
+        if WAITS_FOR_TEXT in self.looks[number].out and any(value for key, value, _ in self.looks[number].fields if key != "#q"):
+            return False
         if self.looks[number].out:
             self.judge.found.append(Finding("R4", f"{self.judge.map.place_of(self.looks[number].at)['name']}/the bar", "the page is there again soon after its server is",  # type: ignore[index]
                                             f"it still says “{self.looks[number].out[:120]}”"))
@@ -174,7 +176,7 @@ class Try:
             token = next((word for word in text.split() if word.startswith("typedx")), text)
             self.judge.type(number, key, look.at, "any" if key == "#capture-text" else self.judge.place(look), token, is_exact=False)
         elif not is_setting and text:
-            self.judge.type(number, key, look.at, self.judge.place(look), text, is_exact=fills == "filter")
+            self.judge.type(number, key, look.at, self.judge.place(look), text, is_exact=fills in ("filter", "search", "project"))
         if step.get("send"):
             self.judge.step({**step, "do": "type"}, self.looks)
             tab.page.keyboard.press("Enter")
@@ -366,5 +368,3 @@ def name_of(step: Step, whole: Map) -> str:
         case other:
             return other
 
-
-__all__ = ["Finding", "Step", "Try", "Typed", "first", "name_of", "net_name", "play"]

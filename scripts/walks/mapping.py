@@ -325,6 +325,13 @@ def _seen_when(one: Control) -> str:
     return "; ".join(dict.fromkeys(said))
 
 
+def title(one: dict[str, Any]) -> str:
+    """What an entry of `around` or `moves` in the map is counted by."""
+    if one["do"] == "server":
+        return f"the server {one['what']}"
+    return one.get("name") or one.get("what") or (f"key {one['key']}" if one["do"] == "key" else one["do"])
+
+
 def render(whole: Map) -> str:
     """`specs/v22/map.md`."""
     lines = ["# The map", "", "<!-- Rendered from scripts/walks/maps/ by `python scripts/walks/mapping.py`. Change the data there, not this file. -->", "",

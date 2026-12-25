@@ -1,7 +1,7 @@
 {
   "name": ["R1", "any/#capture-text", "reload"],
   "also": [["R1", "any/#capture-text", "close"]],
-  "world": "scripts/walks/world.py",
+  "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
     {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x"},
