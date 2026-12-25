@@ -1597,6 +1597,8 @@ def _t3_checkout_of_a_dotted_repo_in(mono, world, patch):
 HELD_OPEN = {
     "a clone of the account's own in it, named with a dot": lambda world, mono, patch: clone(mono, ".tools", REPOS["Playground"]),
     "T3 Code's checkout of a repo named with a dot in it": lambda world, mono, patch: _t3_checkout_of_a_dotted_repo_in(mono, world, patch),
+    "a link named with a dot to a clone deep in it": lambda world, mono, patch: _link(world.code / ".tool", clone(_made(mono / "a/b"), "sub", REPOS["Playground"])),
+    "a link named with a dot to a clone named so in it": lambda world, mono, patch: _link(world.code / ".tool", clone(mono, ".sub", REPOS["Playground"])),
     "nothing": lambda world, mono, patch: None,
     "a third party's repo in it": lambda world, mono, patch: clone(mono, "lib", REPOS["ThirdParty"]),
     "a repo of no account's in it": lambda world, mono, patch: clone(mono, "JAT", REPOS["JAT"]),
