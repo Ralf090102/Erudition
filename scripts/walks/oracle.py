@@ -101,6 +101,8 @@ NOT_DONE = {
     "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|No answer|Nothing was approved",
 }
+WITHOUT_FORM = ("tick", "move", "delete", "switch")
+"""What is done by a press alone: what an open form says is about its own text."""
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
@@ -550,7 +552,7 @@ class Judge:
             self.claims.remove(claim)
             if claim.is_held:
                 self._claim(tab, f"undo {claim.verb}", claim.about, r"$^", lambda: None, claim.undone)
-                self.claims[-1].is_held = True
+                self.claims[-1].is_held, self.claims[-1].others = True, claim.others
             for one in self.typed:
                 if one.is_sent and one.tab == tab and (one.token == claim.about or one.edit == f"draft {claim.about}"):
                     one.is_sent = False
@@ -634,7 +636,7 @@ class Judge:
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
                         self._hold(claim, claim.holds(), "it said so before the tab went")
                 continue
-            new = [text for _, where, text in look.said if claim.row in ("", where)]
+            new = [text for _, where, text in look.said if claim.row in ("", where) and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]

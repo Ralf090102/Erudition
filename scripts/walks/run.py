@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,8 @@ FOLDER = "erudition-walk-"
 MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
 """For one walker: its memory with its browser's and its server's, and how many
 processes. Above that it is ended and another one begins."""
+LANES, PORTS = range(14000, 24000, 1000), 25
+"""Where a run's ports may begin, and how many of them one server chooses from."""
 LOOK_EVERY = 3.0
 AT_MOST = 900.0
 """Seconds for the saved paths, or for one."""
@@ -113,6 +116,21 @@ def sweep(folder: str) -> None:
         if not os.path.exists(folder):
             return
         time.sleep(0.2)
+
+
+@contextmanager
+def a_lane() -> Iterator[int]:
+    """The first of a thousand ports for this run alone: it holds the one
+    before it, by which another run on this machine sees that they are taken."""
+    for first in LANES:
+        with socket.socket() as held:
+            try:
+                held.bind(("127.0.0.1", first))
+            except OSError:
+                continue
+            yield first + 1
+            return
+    raise SystemExit(f"{len(LANES)} runs are under way on this machine")
 
 
 @contextmanager
@@ -334,16 +352,16 @@ def walk(given: argparse.Namespace) -> int:
     known, report = known_ones(folder_of_paths), Report()
     seed = given.seed or str(int(time.time()))
     print(f"seed {seed}, {given.walkers} walkers, {f'{given.walks} walks each' if given.walks else f'{given.minutes} minutes'}", flush=True)
-    log = open(given.log, "w", encoding="utf-8") if given.log else None
+    log = open(given.log, "w", buffering=1, encoding="utf-8") if given.log else None
     until = time.monotonic() + given.minutes * 60
     lock = threading.Lock()
-    with a_run() as (folder, tell):
+    with a_lane() as port, a_run() as (folder, tell):
         running: dict[int, tuple[subprocess.Popen[str], threading.Thread]] = {}
 
         def start(number: int, turn: int) -> None:
             own = folder / f"{number}-{turn}"
             own.mkdir()
-            words = ["--as-walker", "--folder", str(own), "--port", str((25000 if given.server else 23000) + 80 * number + 40 * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
+            words = ["--as-walker", "--folder", str(own), "--port", str(port + 2 * PORTS * number + PORTS * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
             words += ["--server"] if given.server else []
             words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60)]
             errors = open(own / "errors.log", "w", encoding="utf-8")
@@ -410,12 +428,12 @@ def in_children(given: argparse.Namespace) -> int:
     """Run this same command in groups of their own, each with a folder and a
     share of the paths, and pass on what they say."""
     began, ends = time.monotonic(), []
-    with a_run() as (folder, tell):
+    with a_lane() as port, a_run() as (folder, tell):
         children = []
         for number in range(given.walkers if given.saved else 1):
             own = folder / str(number)
             own.mkdir()
-            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(given.walkers), "--share", str(number), "--folder", str(own)],
+            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(given.walkers), "--share", str(number), "--port", str(port + PORTS * number), "--folder", str(own)],
                                              env=environment(own), start_new_session=True, stdin=subprocess.DEVNULL))
             tell(children[-1].pid)
         try:
@@ -438,7 +456,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
         from walks import server, world
 
         world.build(Path(given.folder))
-        asks = server.Asks(Path(given.folder), 25800 + 40 * given.share)
+        asks = server.Asks(Path(given.folder), given.port)
         try:
             yield lambda steps, wanted, is_known: server.play(asks, steps, wanted, is_known)
         finally:
@@ -449,7 +467,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
     whole = Map.load()
-    with a_stage(Path(given.folder), 23800 + 40 * given.share) as make:
+    with a_stage(Path(given.folder), given.port) as make:
         stage = make()
         yield lambda steps, wanted, is_known: play(stage, whole, steps, wanted, shots, is_known)
         stage.close()
@@ -499,7 +517,7 @@ def main() -> int:
         told.add_argument(name, action="store_true")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)
-    told.add_argument("--port", type=int, default=23000, help=argparse.SUPPRESS)
+    told.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
     told.add_argument("--share", type=int, default=0, help=argparse.SUPPRESS)
     given = told.parse_args()
     if given.sweep:
@@ -517,7 +535,7 @@ def main() -> int:
         if given.teeth:
             from walks.teeth import teeth
 
-            with a_stage(Path(given.folder), 23800) as make:
+            with a_stage(Path(given.folder), given.port) as make:
                 return teeth(make)
         return play_saved(given)
     if not given.minutes and not given.walks:
