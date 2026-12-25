@@ -602,7 +602,7 @@ class Judge:
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             if one.is_sent and (is_waiting or look.busy):
                 continue
-            if not one.is_sent and one.where not in ("any", self.place(look)):
+            if not one.is_sent and one.where != "any" and one.at.partition("?")[0] != look.at.partition("?")[0]:
                 continue
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
@@ -705,12 +705,15 @@ FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$
 
 
 def _comes_up(stage: Stage, fresh: Tab) -> None:
-    """Until the new tab drew its view. One that never does is compared as it is."""
+    """Until the new tab drew its view, and measured it. One that never does
+    is compared as it is."""
     stage.settle(0)
     for _ in range(10):
         if fresh.run("() => __walk.isThere()"):
-            return
+            break
         stage.settle(1)
+    stage.pass_time(0.1, only=fresh)
+    stage.settle(0)
 
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:
