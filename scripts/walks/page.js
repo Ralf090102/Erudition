@@ -306,7 +306,7 @@
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
     const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, told, writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: document.querySelectorAll("form.edit").length,
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};

@@ -576,7 +576,7 @@ class Judge:
                 self.claims.remove(claim)
                 if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done")
-            elif claim.is_held and is_quiet or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
+            elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", is_out=self.place(look) == "out")
             elif self.stage.elapsed - claim.began > 60:
@@ -731,7 +731,7 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
     or selects, nor while a form is open, which only this tab has."""
     if look.writes or judge.place(look) == "out" or any(re.search(r"Approved|Discarded|Saving", text) for text in look.toasts):
         return False
-    return not any(FORM.search(key) for key in look.keys())
+    return not look.forms and not any(FORM.search(key) for key in look.keys())
 
 
 FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")

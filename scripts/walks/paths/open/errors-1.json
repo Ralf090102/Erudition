@@ -1,6 +1,6 @@
 {
   "name": ["errors", "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js", "a file is held"],
-  "also": [["errors", "an error: Cannot read properties of undefined (reading 'split'), in asDay of format.js", "a file is held"], ["errors", "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js", "go"], ["errors", "an error: Cannot read properties of undefined (reading 'split'), in asDay of format.js", "go"]],
+  "also": [["errors", "an error: Cannot read properties of undefined (reading 'split'), in asDay of format.js", "*"], ["errors", "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js", "*"]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

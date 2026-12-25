@@ -59,7 +59,7 @@ class Try:
         if "tab" in step and (tab is None or tab.page.is_closed()):
             return None
         self.at.append({number: look.at for number, look in self.looks.items()})
-        self.judge.step(step, self.looks)
+        self.judge.step({key: value for key, value in step.items() if key != "send"}, self.looks)
         if getattr(self, f"_{step['do']}")(step, tab) is None:
             self.at.pop()
             return None
@@ -109,7 +109,7 @@ class Try:
             self._look(is_quiet=False)
             if self.judge.found:
                 return False
-        if WAITS_FOR_TEXT in self.looks[number].out and any(value for key, value, _ in self.looks[number].fields if key != "#q"):
+        if WAITS_FOR_TEXT in self.looks[number].out and (any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed())):
             return False
         if self.looks[number].out:
             self.judge.found.append(Finding("R4", f"{self.judge.map.place_of(self.looks[number].at)['name']}/the bar", "the page is there again soon after its server is",  # type: ignore[index]

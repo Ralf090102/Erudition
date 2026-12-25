@@ -1,0 +1,15 @@
+{
+  "name": ["R4", "thread/app/Bakery", "press new *"],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 0},
+    {"do": "press", "tab": 0, "k": "save reword 1", "then": 1.2},
+    {"do": "press", "tab": 0, "k": "new reword 1"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the objective that was just added is missing: the older answer came last, and its list took the place of the newer one"
+}

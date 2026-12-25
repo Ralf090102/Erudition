@@ -45,6 +45,8 @@ class Look:
     held: list[tuple[str, str]]
     text: str
     busy: bool = False
+    forms: int = 0
+    """How many forms are open, also behind what lies over the view."""
     now: int = 0
     open: int = 0
     """How many questions the page still waits for."""
