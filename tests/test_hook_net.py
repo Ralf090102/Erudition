@@ -51,7 +51,7 @@ NOTE = {"hookSpecificOutput": {
     "hookEventName": "PostToolUse",
     "updatedMCPToolOutput": '{"note": "Erudition couldn\'t check this thread, so its content is hidden. Run erudition doctor from the personal account."}'}}
 REFUSED = ("Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope acme in a terminal of their own, "
-           "or uv tool install --force erudition-mcp if erudition isn't found.")
+           "and if that doesn't help, to close every session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade.")
 TRACEBACK = b'Traceback (most recent call last):\n  File "cli.py", line 3\nSyntaxError: invalid syntax\n'
 
 STAND_IN = """import json, os, signal, sys

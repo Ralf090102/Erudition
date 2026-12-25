@@ -1085,7 +1085,7 @@ traps INT, since bash else ends as its child does when that is interrupted."""
 
 UNCHECKED = (
     "Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope {name} in a terminal of their own, "
-    "or uv tool install --force erudition-mcp if erudition isn't found."
+    "and if that doesn't help, to close every session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade."
 )
 
 # platform: Claude Code (2.1.356) runs hooks in Git Bash, and in Windows PowerShell where it finds none. Other places than

@@ -241,7 +241,7 @@ def ends_with_this_process() -> Callable[[Any], object]:
 def run_version(home: str, args: list[str]) -> int:
     version = choose(home)
     if version is None:
-        say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
+        say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force --no-cache erudition-mcp, then erudition upgrade")
         return code_for_nothing(args)
     return start_version(home, version, args)
 

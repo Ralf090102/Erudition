@@ -499,7 +499,7 @@ def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_p
 
     assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
     [line] = done.stderr.decode().splitlines()
-    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
+    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force --no-cache erudition-mcp, then erudition upgrade"
 
 
 def nobody_reads(how: str) -> int:
