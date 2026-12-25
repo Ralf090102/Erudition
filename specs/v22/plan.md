@@ -1,6 +1,6 @@
 ---
 version: v22
-status: planning
+status: building
 build: orchestrated
 ---
 
@@ -90,13 +90,13 @@ A list of every open thread; an archive in Erudition; update alerts for other pr
 
 ## Needed from the user
 
-Asked in one go at the sign-off; what was answered is recorded here.
+Asked in one go at the sign-off. **The user agreed to all of it on 2026-12-25**, D8, D20 and D21 included, and wants it built in one go.
 
 1. **Build mode:** orchestrated.
 2. **Reviews:** v21's bar, against 0.24.1. A review fails for one of five things only: an account that sees or does something it shouldn't, lost data, a "done" that isn't true, an everyday case that goes wrong, or anything worse than 0.24.1. A rarer form of a known fault goes to the backlog. Rounds go on without asking while each finds fewer and smaller faults; each round fixes only what was found, and a fresh reviewer reads those fixes.
 3. **Merging and releasing without asking:** every ticket but 01 and 06, and 0.25.0 itself, pinned from the work account.
 4. **One stop:** 01 and 06 aren't released before the user has seen them on a built vault and has said yes. Until then a constant keeps the switch from being turned on. A fix that changes what an account may see or do comes to the user first, too.
-5. **Steps in a personal-account thread that the coordinator starts, on both machines, and no others:** `erudition bootstrap --scope <work account>` after 0.25.0 (the guard's new command in the settings, 02), with its dry run shown first; `erudition doctor` for both accounts; `erudition upgrade` where the Install button can't be used.
+5. **Steps in a personal-account thread that the coordinator starts, on both machines, and no others:** `erudition bootstrap --scope <work account>` after 0.25.0 (the guard's new command in the settings, 02), with its dry run shown first; `erudition doctor` for both accounts; `erudition upgrade` where the Install button can't be used; and one line on each machine, before the build, to see that the login works.
 6. **The user's own:** yes or no to the list of deletions (05); the switch and the pairing on each machine once 0.25.0 runs there (11).
 
 ## Rules for every ticket
@@ -112,4 +112,4 @@ Asked in one go at the sign-off; what was answered is recorded here.
 
 ## Amendments
 
-(none)
+- 2026-12-25: signed off by the user.
