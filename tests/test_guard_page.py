@@ -100,7 +100,7 @@ RUNS = [
     "find ~/.. -not -path '*/.erudition/*' -name x.md",
     "find ~/.. ! -name .erudition -maxdepth 1",
     "find ~/.. -path '*/.erudition' -prune -o -type f -print",
-    "find ~/.. -name .erudition -type d -prune -o -name '*.md' -exec cat {} +",
+    "find ~/.. -name .erudition -type d -prune -o -name '*.md' -exec ls -l {} +",
     r"find ~/.. \( -path '*/.git' -o -path '*/.erudition' \) -prune -o -type f -print",
     "find ~/.. -path '*/.*' -prune -o -type f -print",
     "find ~/.. -path '*/.*' -type d; find ~/.. -path '*/*/*' -newer x",

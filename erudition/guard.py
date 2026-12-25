@@ -17,14 +17,17 @@ tool). It started as a port of mattpocock/skills' git-guardrails-claude-code.
 - a change to where a repo pushes, and a change of access: `erudition access`,
   `zone` or `scope`, the code behind them, `machines.toml` and `access.lock`;
 - the page's login files and those of its door, `erudition ui` started as
-  another account, and the vault read as a whole;
+  another account, and the vault read as a whole, also by a `find` that hands
+  what is in it to a reader and by git that prints what its repo keeps;
 - `tailscale`, but to read: it could lead another machine's way to the page
   through a program of the account's own;
 - code for a shell that can't be read and names one of these.
 
 Each check judges the raw text, as 0.20.0 did, and with `composed` the commands
-that `shellread` finds in it: asked for second, so it can only add a refusal. A
-PowerShell command is judged by the commands that `psread` finds (`to_judge`).
+that `shellread` finds in it: asked for second, so it can only add a refusal.
+Whether Python is started on the code behind a change of access only these tell,
+since a text may name both. A PowerShell command is judged by the commands that
+`psread` finds (`to_judge`).
 """
 
 from __future__ import annotations
@@ -336,7 +339,7 @@ _LONG_TAKE_A_WORD = re.compile(
     r"--(?:user|group|host|prompt|chdir|chroot|unset|signal|kill-after|adjustment|input|output|error|interval|max-(?:args|procs|chars)|delimiter|arg-file|with|from|spec|python|project"
     r"|directory|env-file|index|distribution|format)")
 """None of these stands alone in one of the programs."""
-_LONG_STANDS_ALONE = re.compile(r"--(?:frozen|locked|offline|isolated|quiet|verbose|no-(?:sync|project|config|cache|dev))?")
+_LONG_STANDS_ALONE = re.compile(r"--(?:frozen|locked|offline|isolated|quiet|verbose|null|replace|no-(?:sync|project|config|cache|dev|run-if-empty))?")
 """And these take no word in any. Any other long option without a `=` leaves open which word is the program."""
 _STARTS_IN_ITS_OWN_WAY = frozenset("arch cmd coproc flock gtimeout nocorrect noglob parallel repeat start start-process".split())
 """Those whose words are never taken for a clear read."""
@@ -348,6 +351,9 @@ _WHAT_IT_IS_GIVEN = re.compile(r"\$\{?[@*\d]|[$@]args\b", re.IGNORECASE)
 """What a function was given, by which its words stand elsewhere in the command."""
 _FIND_STARTS = ("-exec", "-execdir", "-ok", "-okdir")
 _PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
+_SHOWS_NOTHING = _ONLY_NAMES | _PRINTS_NO_PATH | frozenset(
+    ": break case chgrp chmod chown continue done esac exit export false fi file for local md5 md5sum read return rm rmdir set sha256sum shasum shift touch true xattr }".split())
+"""The programs and the words of a shell that show nothing of what the files hold whose names they are given."""
 _TO_THE_LAST = frozenset("copy copy-item cp cpi ditto install ln mi move move-item mv rsync scp".split())
 _OPENS_FOLDERS = _TO_THE_LAST | frozenset(
     "7z 7za ack ag bsdtar claude compress-archive diff du fd gtar http.server mount remove-item rg rm robocopy serve tar xcopy zip".split())
@@ -375,6 +381,14 @@ behind a brace or a comma could be an option that the shell takes out of `{-f,-}
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
+_PATCH = r"-[a-zRW]*[pu][a-zRW]*|-c|--cc|-[LU].*|--(?:patch|unified|binary|dd|remerge-diff).*"
+_PRINTS_LINES = {
+    **dict.fromkeys("archive diff difftool fast-export format-patch grep range-diff show".split(), ""),
+    **dict.fromkeys("diff-files diff-index diff-tree log reflog whatchanged".split(), _PATCH), "bundle": "create", "stash": r"-p|--patch.*",
+    "cat-file": r"-p|blob|--(?:batch(?:=.*|-command.*)?|textconv|filters)", "status": r"-\w*v\w*|--verbose"}
+"""The commands of git that print or write lines of the files it keeps, each with the word that asks for it, "" for none."""
+_NO_LINES = re.compile(r"-s|--(?:quiet|no-patch|raw|(?:compact-)?summary|(?:num|short|dir)?stat|name-(?:only|status))(?:=.*)?")
+_GIT_TAKES_A_WORD = re.compile(r"-[GOSo]|--(?:author|committer|grep|output|since|until|after|before)")
 
 _TAKES_NOTHING = frozenset(
     "am apply archive bisect blame branch cat-file check-attr check-ignore checkout cherry cherry-pick clean clone config count-objects describe diff"
@@ -920,13 +934,16 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
     """What only the reader's words show, last code for a shell that can't be read."""
     stands = tuple(dict.fromkeys((_slashed(cwd), _from(cwd, cwd).replace(LIVE, _slashed(cwd))))) if cwd else (LIVE,)
     if (at_home := _HOME.sub("~", command)) != command:
-        for call in (call for whole in reader.scripts(at_home) for call in _calls_of(whole, None, stands)):
-            if refused := _reaches(call, vault):
+        calls = [call for whole in reader.scripts(at_home) for call in _calls_of(whole, None, stands)]
+        led = _leads_git(calls)
+        for call in calls:
+            if refused := _reaches(call, vault, led):
                 return f"{account} {refused}"
     is_named = "tailscale" in command.lower()
     elsewhere = _names_a_change(command) if is_named and _WHAT_IT_IS_GIVEN.search(command) else None
     for whole in reader.scripts(command):
         calls = list(_calls_of(whole, None, stands))
+        led = _leads_git(calls)
         if module := _starts_what_changes_access(command, whole, calls):
             return _NOT_FROM_PYTHON.format(account, module)
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
@@ -942,12 +959,17 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                 return why.format(account)
             if what := _changes_tailscale(call, is_named, elsewhere):
                 return _ONLY_TO_READ.format(account, what)
-            if refused := _reaches(call, vault):
+            if refused := _reaches(call, vault, led):
                 return f"{account} {refused}"
         if what := unread(whole):
             return (f"{account} can't run this: git-guard can't read all of the code it gives a shell, which names "
                     f"{what}: write it without nesting, or as separate commands")
     return None
+
+
+def _leads_git(calls: list[Call]) -> list[str]:
+    """The folders that a variable which one of `calls` sets sends git to."""
+    return [word.partition("=")[2] for call in calls for word in call.args if word.startswith(("GIT_DIR=", "GIT_WORK_TREE="))]
 
 
 def unread(whole: shellread.Script) -> str | None:
@@ -1007,20 +1029,20 @@ def _starts(args: list[str]) -> int:
     """Where the program stands. The word after an option of what starts it may be that option's value (`sudo -u me`), unless
     it is a program that this rule knows: `xargs -I{} rg`."""
     at = shellread.program_at(args)
-    known = _OPENS_FOLDERS | _ONLY_SHOWS | _ONLY_NAMES | {"find", "rgrep"}
+    known = _OPENS_FOLDERS | _ONLY_SHOWS | _ONLY_NAMES | {"find", "git", "rgrep"}
     return next((i for i in range(1, at) if args[i - 1][:1] == "-" and _program(args[i]) in known), at)
 
 
-def _reaches(call: Call, vault: Path | None) -> str | None:
-    """Why `call` is refused for what it reaches of the vault, else None."""
+def _reaches(call: Call, vault: Path | None, led: list[str]) -> str | None:
+    """Why `call` is refused for what it reaches of the vault, else None. `led`: where a variable leads git."""
     at = _starts(call.args)
     name, rest = _program("".join(call.args[at : at + 1])), call.args[at + 1 :]
     folders = [_folders([Pipeline([call.command])], stand) for stand in call.stands]
     starts = [place.as_posix() for each in folders for place in each.known]
     return (_in_its_words(call, at, name, starts, vault) or _in_its_code(call, at, starts, vault)
             or (vault and (not (lists := _only_lists(call, name, rest)) and _from_above(call, name, rest, starts, vault)
-                           or _below(name, rest, call.piped, starts, vault, lists) or (name == "find" and _by_find(
-                rest, call.given, [*starts, *(LIVE for each in folders if each.unknown)], vault)))) or None)
+                           or _below(name, rest, call.piped, starts, vault, lists) or (name == "git" and _by_git(call, at, led, vault))
+                           or (name == "find" and _by_find(call, rest, [*starts, *(LIVE for each in folders if each.unknown)], vault)))) or None)
 
 
 def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path | None) -> str | None:
@@ -1040,7 +1062,7 @@ def _in_its_words(call: Call, at: int, name: str, starts: list[str], vault: Path
 
 def _only_lists(call: Call, name: str, rest: list[str]) -> bool:
     """Whether a program shows names alone, which nothing that may open what it names is given. `_by_find` judges `find`."""
-    return name == "find" or name in _PRINTS_NO_PATH or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[xX]|--exec", word) for word in rest))
+    return name == "find" or name in _PRINTS_NO_PATH or name in _ONLY_NAMES and not call.given and not (name == "fd" and any(re.match(r"-[HIusigalLp01qF]*[xX]|--exec", word) for word in rest))
 
 
 def _who_opens(call: Call, name: str, rest: list[str]) -> tuple[str, list[str]]:
@@ -1107,22 +1129,93 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
         _FROM_ABOVE if not lists and _takes_in_all(name, rest) and _holds_it(start, vault) else None))), None)
 
 
-def _by_find(rest: list[str], given: bool, stands: list[str], vault: Path) -> str | None:
+def _by_git(call: Call, at: int, led: list[str], vault: Path) -> str | None:
+    """Why git is refused for the lines it prints of what the vault's repo keeps, judged by what `_printed` says as any other
+    path is. Of another repo, one in the vault too, it prints none of them."""
+    git = read_git(call.args[at + 1 :], None)
+    if not _prints_lines(git):
+        return None
+    places = [*call.stands]
+    for move in (value for option, value in git.options if option == "-C"):
+        places = [_from(place, way) for place in places for way in (move, *_filled(move, call.loop))]
+    if git.sub == "grep" and "--no-index" in git.rest:
+        return _below("rg", git.rest, False, places, vault)
+    places += [_from(place, way) for place in places for way in (*led, *(value for option, value in git.options if option in _UNPLACEABLE))]
+    own = _parts(_repo_of(asked(os.path.realpath, vault)) or "")
+    for place in (re.sub(r"/\.git(?:/.*)?\Z", "", place) for place in places if LIVE not in place):
+        top = place if _UNSURE.search(place) else _repo_of(place) or ""
+        if top and len(parts := _placed(top)) >= len(own) and all(map(_fits, parts, own)):
+            for path in _printed(git, place, top):
+                if found := _names(path, vault) or (_FROM_ABOVE if _holds_it(path, vault) else None):
+                    return found
+    return None
+
+
+def _repo_of(folder: str) -> str | None:
+    """The top folder of the repo that `folder` is in."""
+    top = _top(Path(_on_disk(os.path.realpath, folder)), set())
+    return top.as_posix() if top else None
+
+
+def _prints_lines(git: GitCall) -> bool:
+    """Whether a command of git prints lines of the files that it keeps, told by its options."""
+    options, asked_by = ["", *takewhile("--".__ne__, git.rest)], _PRINTS_LINES.get(git.sub or "")
+    if git.sub in ("diff", "show") and any(map(_NO_LINES.fullmatch, options)):
+        asked_by = _PATCH
+    return asked_by is not None and any(re.fullmatch(asked_by, option) for option in options)
+
+
+def _printed(git: GitCall, place: str, top: str) -> list[str]:
+    """The paths whose files git prints lines of: those that its words name, else all below `place`, where it stands, for a
+    search or an archive, and for any other command the whole repo at `top`."""
+    at = git.rest.index("--") if "--" in git.rest else len(git.rest)
+    before = _looks_in("grep", git.rest[:at]) if git.sub == "grep" else git.rest[:at]
+    words = [word for option, word in zip(["", *before], before, strict=False)
+             if word[:1] != "-" and word != "blob" and not _GIT_TAKES_A_WORD.fullmatch(option)]
+    named = [word for word in (*(word for word in words if _GLOB.search(word) or _on_disk(os.path.lexists, _from(place, word))), *git.rest[at + 1 :],
+                               *(word.rpartition(":")[2] for word in before if git.sub == "log" and re.match(r"-L.*:", word)))
+             if not re.match(r":(?:[!^]|\(exclude)", word)]
+    kept = [word.partition(":")[2] for word in words if git.sub in ("archive", "cat-file", "diff", "grep", "show") and re.match(r"[^:]*:(?![/!^(])", word)]
+    if named:
+        return [top if word[:1] in (":", LIVE) else _from(place, word) for word in named]
+    if kept and len(kept) == len(words):
+        return [_from(top, f"./{path}") for path in kept]
+    return [place if git.sub in ("archive", "grep") else top]
+
+
+def _by_find(call: Call, rest: list[str], stands: list[str], vault: Path) -> str | None:
     """Whether `find` hands on the page's folder or a file of it: to a program it starts or, when what it prints is
-    `given` to one that may open it, by listing it. From a folder nobody knows, only when a pattern asks for `.erudition`."""
-    starts, tests, limits = _read_find(rest, given)
+    given to one that may open it, by listing it. From a folder nobody knows, only when a pattern asks for `.erudition`.
+    Then whether it hands on what is in the vault, or a folder that holds it, to a program that shows what is in it."""
+    starts, tests, limits = _read_find(rest, (lambda words: True) if call.given else bool)
     if not any(_HANDS_ON.fullmatch(word) for word, _ in tests):
         return None
-    page = [*_slashed(asked(os.path.realpath, vault)).split("/"), ".erudition"]
+    root = _slashed(asked(os.path.realpath, vault)).split("/")
+    page, deep = [*root, ".erudition"], len(root)
     by_name = any(_FIND_BY_NAME.fullmatch(word) and ".erudition" in folded(_glob(value)) for word, value in tests)
     ways = dict.fromkeys(way for word in starts or ["."] for start in _spread(word) for way in _on_the_way(start, stands, page))
-    return next((_HOLD_LOGINS for start, at, is_known in ways if (is_known or by_name) and _hands_on(tests, limits, start, at, page)
-                 and (is_known or not _hands_on(tests, limits, start, at, [*page[:-1], ".another"]))), None)
+    if any((is_known or by_name) and _hands_on(tests, limits, start, at, page, _PAGE_FILES, deep + 1, deep + 1) and (
+            is_known or not _hands_on(tests, limits, start, at, [*root, ".another"], _PAGE_FILES, deep + 1, deep + 1)) for start, at, is_known in ways):
+        return _HOLD_LOGINS
+    froms = [start for word in starts or ["."] for way in (word, *_filled(word, call.loop)) for start in _spread(way)]
+    known = {(start, at) for word in froms for start, at, is_known in _on_the_way(word, stands, root) if is_known}
+    if any(_holds_it(place := _from(stand, _from_home(word)), vault) and len(_placed(place)) >= deep for word in froms for stand in stands):
+        known.add((LIVE, deep + 1))
+    for kind, name, first, folders in (("f", LIVE, deep + 1, deep), ("d", LIVE, 0, deep + 2), ("r", LIVE * 2, deep, deep + 2)) if known else ():
+        def shows(words: list[str], kind: str = kind) -> bool:
+            return kind in call.given or kind in _shown_by(words, call.command.scripts)
+
+        _, tests, limits = _read_find(rest, shows)
+        if any(_HANDS_ON.fullmatch(word) for word, _ in tests) and any(
+                _hands_on(tests, {**limits, "-mindepth": min(limits["-mindepth"], deep + 2 - at)}, start, at, [*root, name], (LIVE * 2,), first, folders)
+                for start, at in known):
+            return _FROM_ABOVE
+    return None
 
 
-def _read_find(rest: list[str], given: bool = False) -> tuple[list[str], list[tuple[str, str]], dict[str, int]]:
-    """Where `find` looks, its tests in order, each with its value, and its limits, which hold wherever they stand. With
-    what it lists `given` to a program, to list a file is to hand it on."""
+def _read_find(rest: list[str], hands: Callable[[list[str]], bool] = bool) -> tuple[list[str], list[tuple[str, str]], dict[str, int]]:
+    """Where `find` looks, its tests in order, each with its value, and its limits, which hold wherever they stand. `hands`
+    says whether to start a program with these words is to hand a file on, and with none, whether to list it is."""
     at, starts, tests, limits = 0, [], [], {"-mindepth": 0, "-maxdepth": _LONGEST_PATH}
     while _FIND_OPTIONS.fullmatch(option := "".join(rest[at : at + 1])):
         tests += [("-depth", "")] if "d" in option else []
@@ -1130,16 +1223,18 @@ def _read_find(rest: list[str], given: bool = False) -> tuple[list[str], list[tu
         at += 2 if option[-1] in "Df" else 1
     starts += (more := list(takewhile(lambda word: word[:1] not in ("-", "(", ")", "!", ","), rest[at:])))
     at += len(more)
+    given = hands([])
     while at < len(rest):
         word, value = _SAME_IN_FIND.get(rest[at], rest[at]), "".join(rest[at + 1 : at + 2])
         at += 1
         if word in ("-exec", "-ok"):
             end = next((i for i in range(at, len(rest)) if rest[i] == ";" or rest[i - 1 : i + 1] == ["{}", "+"]), len(rest))
+            word = word if hands(rest[at:end]) else "-true" if rest[end : end + 1] == ["+"] else "-may"
             value, at = "".join(rest[end : end + 1]), end + 1
         elif _FIND_TAKES.fullmatch(f"{word} {value}"):
             at += 1
         else:
-            value = ""
+            word, value = "-depth" if word == "-delete" and not hands(["rm"]) else word, ""
         value = re.sub(rf"(?<={LIVE})/[^{LIVE}]*", lambda way: posixpath.normpath(way[0]) if "/.." in way[0] else way[0], _from_home(value))
         limits.update({word: int(value)} if word in limits and value.isdecimal() else {})
         tests.append(("-exec", "+") if given and _LISTS.fullmatch(word) else (word, value))
@@ -1191,13 +1286,14 @@ def _on_the_way(start: str, stands: list[str], page: list[str]) -> Iterator[tupl
                 r"[^/]+", lambda part: "." if part[0] == "." else next(found), spelled[cut:]), at, True  # noqa: B023
 
 
-def _hands_on(tests: list[tuple[str, str]], limits: dict[str, int], start: str, at: int, page: list[str]) -> bool:
-    """Whether `find` may hand on the folder that `page` leads to or a file of the page's in it, when `start` spells the
-    first `at` parts of `page`. Each folder on the way is tested too, and may be passed over with all below it."""
+def _hands_on(tests: list[tuple[str, str]], limits: dict[str, int], start: str, at: int, page: list[str], last: tuple[str, ...], first: int, folders: int) -> bool:
+    """Whether `find` may hand on what the parts of `page` lead to, or a file of `last` in it, from the part `first` on, when
+    `start` spells the first `at` of them. Each folder on the way is tested too, and may be passed over with all below it.
+    Behind so many `folders` it is files that are tested."""
     way = list(accumulate([start or "/".join(page[:at]) or "/", *page[at:]], lambda above, name: f"{above.removesuffix('/')}/{name}"))
-    for depth, paths in enumerate([*([path] for path in way), [f"{way[-1].removesuffix('/')}/{file}" for file in _PAGE_FILES]]):
-        ends = [end for path in paths for end in _ends(tests, path, "f" if depth == len(way) else "d")] if depth >= limits["-mindepth"] else []
-        if depth >= len(way) - 1 and any(handed for _, _, handed in ends):
+    for depth, paths in enumerate([*([path] for path in way), [f"{way[-1].removesuffix('/')}/{file}" for file in last]]):
+        ends = [end for path in paths for end in _ends(tests, path, "d" if at + depth <= folders else "f")] if depth >= limits["-mindepth"] else []
+        if at + depth >= first and any(handed for _, _, handed in ends):
             return True
         if depth >= limits["-maxdepth"] or (ends and all(over for _, over, _ in ends)):
             break
@@ -1242,9 +1338,16 @@ def _holds(word: str, value: str, path: str, kind: str) -> set[bool]:
 
 def _like(pattern: str, name: str, any_case: bool) -> set[bool]:
     """Whether a pattern of `find` fits `name`. Both, when only the letter case differs, which the disk may spell otherwise
-    than the command, or a part of either can't be read."""
+    than the command, or a part of either can't be read. A name that ends in LIVE is anything in the vault, deeper than
+    right below it with two: a file that is spelled out is one that may be read, there as by its path."""
     glob = _glob(pattern)
     shown = _slashed(glob.replace(LIVE, "*"))
+    if name[-1:] == LIVE and LIVE not in glob:
+        known, head = folded(name.rstrip(LIVE)), folded(_GLOB.split(shown)[0])
+        if not (known.startswith(head) or head.startswith(known)) or head == folded(shown) and (known or name == LIVE or shown in (".", "..")):
+            return {False}
+        if shown[-1:] == "*" and fnmatchcase(known if any_case else name.rstrip(LIVE), folded(shown) if any_case else shown):
+            return {True}
     fits = {fnmatchcase(folded(name), folded(shown))}
     fits = fits if any_case else {fnmatchcase(name, shown)} | (fits & {True})
     return {True, False} if LIVE in name or (LIVE in glob and True in fits) else fits
@@ -1350,8 +1453,9 @@ class Call:
     once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
     variable moves the git dir or work tree. The reader's segments also say
     which folders they may stand in, whether their shell left the account and
-    whether what they print is given to something that may open what it names, and
-    which words the loops around it go through."""
+    whether what they print is `given` to something that may open what it names
+    (`_shown_by` says what that shows), and which words the loops around it go
+    through."""
 
     program: str
     args: list[str]
@@ -1362,7 +1466,7 @@ class Call:
     stands: tuple[str, ...] = ()
     piped: bool = False
     left: bool = False
-    given: bool = False
+    given: frozenset[str] = frozenset()
     loop: tuple[str, ...] = ()
 
 
@@ -1414,7 +1518,7 @@ def _calls_of(script: shellread.Script, here: Path | None, stands: tuple[str, ..
 
 
 def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = False,
-              given: bool = False) -> Generator[Call, None, tuple[str, ...]]:
+              given: frozenset[str] = frozenset()) -> Generator[Call, None, tuple[str, ...]]:
     """As `_calls`, for PowerShell, where nothing takes a move back: after one, both folders count for all that follows
     but what `&&` joins to it. A command comes once for each folder it may run in. Gives those at the end."""
     sure = stands
@@ -1425,9 +1529,9 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
             args, places, is_left = command.args, sure, left or _leaves_the_account(command.args)
             for stand in sure:
                 here = None if LIVE in stand else Path(stand)
-                opens = args[:1] == ["ls"] and pipeline.commands[at + 1 :]
-                yield Call("", args, here, False, raw, command, (stand,), at > 0, left, any(
-                    not _SHOWS_NAMES.fullmatch("".join(c.args[:1])) for c in opens) if opens else gives)
+                opens = pipeline.commands[at + 1 :] if args[:1] == ["ls"] else []
+                yield Call("", args, here, False, raw, command, (stand,), at > 0, left, gives if not opens else frozenset(
+                    "" for c in opens if not _SHOWS_NAMES.fullmatch("".join(c.args[:1]))))
                 for inner in command.scripts:
                     if type(inner) is shellread.Script:
                         yield from _calls(inner.pipelines, here, (stand,), is_left, gives)
@@ -1444,7 +1548,7 @@ def _in_order(script: shellread.Script, stands: tuple[str, ...], left: bool = Fa
 
 
 def _calls(pipelines: list[Pipeline], here: Path | None, stands: tuple[str, ...] = (LIVE,),
-           left: bool = False, given: bool = False, around: tuple[str, ...] = ()) -> Iterator[Call]:
+           left: bool = False, given: frozenset[str] = frozenset(), around: tuple[str, ...] = ()) -> Iterator[Call]:
     """Every command of a reading, each before those it runs in `$(…)` or hands to a shell. As in `walk`, a plain `cd`
     carries `here` only across `&&`. For `stands` a `cd` counts as done, unless it may not have run (after `||`, in a
     pipe) or its folder isn't there. `given`: what they print comes to a program that may open what it names.
@@ -1490,14 +1594,14 @@ def _loops(loops: list[tuple[str, ...]], args: list[str]) -> list[tuple[str, ...
     return [*loops, tuple(way for word in listed for way in (word, *_filled(word, tuple(chain(*loops)))))[:_MOST_FOLDERS]]
 
 
-def _given_on(pipelines: list[Pipeline], given: bool) -> list[list[bool]]:
-    """For each command, whether what it prints comes to a program that may open what it names. What is printed in a group
-    goes where the group's own output does: `{ …; } | xargs`."""
+def _given_on(pipelines: list[Pipeline], given: frozenset[str]) -> list[list[frozenset[str]]]:
+    """For each command, whether what it prints comes to a program that may open what it names, and what that shows. What is
+    printed in a group goes where the group's own output does: `{ …; } | xargs`."""
     around, told = [given], []
     for pipeline in reversed(pipelines):
-        onward: list[bool] = []
+        onward: list[frozenset[str]] = []
         for command, reader in zip(pipeline.commands[::-1], [None, *pipeline.commands[:0:-1]], strict=True):
-            onward.append(command.feeds or (_takes_on(reader, onward[-1]) if reader else around[-1]))
+            onward.append(_OPENED if command.feeds else _takes_on(reader, onward[-1]) if reader else around[-1])
             closes, opens = command.groups()
             around += onward[-1:] * closes
             del around[max(1, len(around) - opens) :]
@@ -1505,17 +1609,40 @@ def _given_on(pipelines: list[Pipeline], given: bool) -> list[list[bool]]:
     return told[::-1]
 
 
-def _takes_on(command: shellread.Command, gives: bool, in_words: bool = False) -> bool:
-    """Whether a list that `command` reads, or has `in_words`, comes to a program that may open what it names: itself, or
-    one that it `gives` what it prints, when the names are in that."""
+def _takes_on(command: shellread.Command, gives: frozenset[str], in_words: bool = False) -> frozenset[str]:
+    """Whether a list that `command` reads, or has `in_words`, comes to a program that may open what it names, and what is
+    shown of that: by itself, or by those that it `gives` what it prints, when the names are in that."""
     at = shellread.program_at(command.args)
     name, rest = _program("".join(command.args[at : at + 1])), command.args[at + 1 :]
     opens = in_words or name not in _ONLY_SHOWS or command.groups()[1] or any(map(_OPENS_WHAT_IT_READS.search, command.args)) or (
         command.inner and name in ("awk", "sed"))
     options = [word for before, word in zip(["", *rest], takewhile("--".__ne__, rest), strict=False)
                if not _TAKES_A_VALUE.fullmatch(f"{name} {before}")]
-    return name not in ("[", "[[", "test") and bool(opens or (gives and not any(
-        _SAYS_NO_NAME.fullmatch(f"{name} {said}") for said in ("".join(rest), *options))))
+    if name in ("[", "[[", "test"):
+        return frozenset()
+    gives = gives if gives and not any(_SAYS_NO_NAME.fullmatch(f"{name} {said}") for said in ("".join(rest), *options)) else frozenset()
+    return _OPENED.union(gives, _shown_by(command.args, command.scripts) if "xargs" in map(_program, command.args[:at]) else ()) if opens else gives
+
+
+_OPENED = frozenset([""])
+"""That something may open what it is given the name of: all that is known of any program but one that `xargs` starts."""
+
+
+def _shown_by(words: list[str], scripts: list[shellread.Script]) -> set[str]:
+    """What the program that `words` start shows of what it is given the names of: `f` what files hold, `d` all that is in
+    folders, `r` what git keeps of the repo that a folder is in. `scripts`: what a shell among them is told to run."""
+    at, is_clear, _ = _program_behind(words)
+    name, rest = _program("".join(words[at : at + 1])), words[at + 1 :]
+    if name == "git":
+        return {"f", "r"} if _prints_lines(read_git(rest, None)) else set()
+    if shellread.TAKES_CODE.fullmatch(name):
+        inside = [command for script in scripts for pipeline in script.walk() for command in pipeline.commands]
+        reads = any(i not in command.written and not command.words[i].isdigit() for command in inside for i in command.redirects)
+        return {"f", "d", "r"} if not all(script.pipelines for script in scripts or [shellread.Script([])]) else set("f" if reads else "").union(
+            *(_shown_by(command.args, command.scripts) for command in inside))
+    if is_clear and (not name or name in _SHOWS_NOTHING or name == "find" and set(_FIND_STARTS).isdisjoint(rest)):
+        return set()
+    return {"f", "d"} if name == "find" or _takes_in_all(name, rest) or any("/" in word and _GLOB.search(word) for word in rest) else {"f"}
 
 
 @dataclass(frozen=True)
