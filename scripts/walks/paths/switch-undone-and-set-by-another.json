@@ -1,0 +1,11 @@
+{
+  "name": "a server is turned off and on again, and then another program turns it off",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "open fills/servers", "tab": 0, "how": "click"},
+    {"do": "press", "k": "switch server my-notes", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click", "then": 0.6},
+    {"do": "outside", "what": "an account's settings change", "n": 87443, "about": "switch server my-notes of acme"}
+  ]
+}

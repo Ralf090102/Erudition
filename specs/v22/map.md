@@ -109,8 +109,8 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `do move *` | moves an objective to Later, or back to Now | write | objectives, thread, note | open `menu *` |
 | `text reword *` | holds an objective's new words | field | objectives, thread, note | press `menu *`; press `do reword *` |
 | `save reword *` | saves an objective's new words | write | objectives, thread, note | press `menu *`; press `do reword *`; type `text reword *` |
-| `cancel reword *` | leaves an objective as it was | drop | objectives, thread, note | press `menu *`; press `do reword *` |
-| `new *` | adds the words typed for an objective that is gone as a new one | write | objectives, thread, note | another program changed the objective being changed; press `menu 01-Projects/Bakery/*`; press `do reword *`; type `text reword *`; a note's objectives are all removed; press `save reword *` |
+| `cancel reword *` | leaves an objective as it was | drop | objectives, thread, note | press `menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven` or `menu 01-Projects/Bakery/Bakery.md - [ ] A bigger sign` or `menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page`; press `do reword *` |
+| `new *` | adds the words typed for an objective that is gone as a new one | write | objectives, thread, note | another program changed the objective being changed; press `menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven` or `menu 01-Projects/Bakery/Bakery.md - [ ] A bigger sign` or `menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page`; press `do reword *`; type `text reword *`; a note's objectives are all removed; press `save reword *` |
 | `add *` | opens a new objective | edit | project, objectives, thread, note |  |
 | `text add *` | holds a new objective | field | project, objectives, thread, note | press `add *` |
 | `save add *` | adds the objective | write | project, objectives, thread, note | press `add *`; type `text add *` |
@@ -176,8 +176,8 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `#q` | searches while it is typed in | field | home, thread, project |  |
 | `#capture-text` | holds a line for the inbox, which Enter adds | field | home, thread, project, memories |  |
 | `toast *` | takes back what the message says | undo | home, project, memories, thread | type `#capture-text` |
-| `close peek` | closes the note beside the view | show | thread, project, search | press `story *` or `link *` or `hit *` |
-| `open peek` | opens the peeked note as a view | lead | thread, project, search | press `story *` or `link *` or `hit *` |
+| `close peek` | closes the note beside the view | show | thread, project, search | press `story *` or `hit note * * *` |
+| `open peek` | opens the peeked note as a view | lead | thread, project, search | press `story *` or `hit note * * *` |
 | `unknown home` | leads home from an address that names nothing | lead | unknown |  |
 | `again` | loads a view or a part again that couldn't be loaded | ask | home, note, memories, settings appearance, search | an answer that failed; a question for read failed |
 | `copy *` | copies a command | show | home, waiting, health | only the owner has it |
@@ -197,7 +197,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `switch server *` | turns a server off or on in the account's settings | write | thread | an account's settings change; open `open fills/servers` |
 | `setting * * *` | sets a skill to on, name only or off | write | thread | press `open fills/memory`; press `open fills/memory/Skills` |
 | `turn off unused *` | turns off every server the thread never used | write | thread | an unused server is on; open `open fills/servers`; an account's settings change |
-| `back on * *` | turns back on what was turned off here | write | thread | something was turned off; press `open fills/servers`; press `switch server *` or `turn off unused *` |
+| `back on * *` | turns back on what was turned off here | write | thread | something was turned off; press `open fills/servers`; press `switch server my-notes` or `turn off unused *` |
 | `how` | swaps what fills the context for how it got here | show | thread |  |
 | `how *` | opens and closes a turn, or a subagent's window, or leads to a note | show | thread | open `how` |
 | `commands` | shows and hides the thread's commands | show | thread |  |

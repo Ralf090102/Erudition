@@ -1,0 +1,16 @@
+{
+  "name": "the browser asks before a text goes whose save was never answered",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a thread asks", "n": 75206},
+    {"do": "press", "tab": 0, "k": "#to-home", "how": "click"},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "Buy typedx34n11x flour"},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "compact thread-bakery", "how": "Enter"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "reload", "tab": 0},
+    {"do": "go", "at": "#/nowhere", "tab": 0},
+    {"do": "press", "tab": 0, "k": "unknown home", "how": "click"}
+  ]
+}

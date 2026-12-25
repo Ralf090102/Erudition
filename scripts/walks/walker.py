@@ -217,8 +217,10 @@ class Walk:
         if control.more.get("narrow"):
             self.plan.append({"do": "window", "tab": tab, "width": 390, "then": 0})
         place = lot.choice(more.get("from") or more["on"])
+        surely = [more["at"]] if isinstance(more.get("at"), str) else more.get("at", [])
+        surely = [at for at in surely if self.one.bound.get(at.removeprefix("#/thread/"), account) == account] or surely[:1]
         if self.place(tab) != place or more.get("before") or "at" in more:
-            self.plan.append({"do": "go", "tab": tab, "at": more.get("at") or self.address(lot, place, account)})
+            self.plan.append({"do": "go", "tab": tab, "at": lot.choice(surely) if surely else self.address(lot, place, account)})
         for step in more.get("first", []):
             self.plan.append(self._fitted(lot, step, tab))
         if "open" in more:
@@ -325,14 +327,16 @@ class Walk:
         return self._touched(lot, self.tab, self._keys(self.tab))
 
     def _touched(self, lot: random.Random, tab: int, keys: list[str]) -> Step | None:
-        """One kind of control is as likely as another, however often it stands there."""
+        """One kind of control is as likely as another, however often it stands
+        there, and one that was pressed least is likelier."""
         place, kinds = self.place(tab), {}
         for key in dict.fromkeys(keys):
             if control := self.one.map.find(key, place):
                 kinds.setdefault(control, []).append(key)
         if not kinds:
             return None
-        control = lot.choice(sorted(kinds, key=lambda one: one.k))
+        them = {(one.k, self.account(tab)): one for one in sorted(kinds, key=lambda one: one.k)}
+        control = them[self.chooser._least(lot, list(them), 2) if lot.random() < 0.6 else lot.choice(list(them))]
         key = lot.choice(kinds[control])
         return self.typed(lot, tab, key) if control.kind == "field" else self.pressed(lot, tab, key)
 

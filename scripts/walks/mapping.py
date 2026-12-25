@@ -12,7 +12,7 @@ A part holds
   *`). `open` is the control that has to be pressed to see it, `after` what has
   to have happened, `who` whom it is there for, `with` the keys that work it,
   `fills` what is typed in it, `takes` what it accepts of that (anything else
-  stays the person's own text), `at` the address where it surely stands and
+  stays the person's own text), `at` the address where it surely stands, or some, and
   `from` the places to look for it. `before` and `first` are the steps that
   bring it about, before the view is come to and after: `fit` is `[every,
   rest]`, the numbers of an event that will do, `about: "shown"` aims it at

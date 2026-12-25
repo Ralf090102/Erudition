@@ -15,8 +15,10 @@ Run it with the playwright package beside this repo:
   env -u CLAUDE_CONFIG_DIR uv run --with playwright==1.66.1 python scripts/walks/run.py …
 
 `--seed` takes the same steps again, `--walks` ends after so many walks instead
-of minutes, `--first` at the first new failure, `--log` keeps every step. A new failure is written to `found/`; one
-that is known has its path in `paths/open/`, and is counted under it.
+of minutes, `--first` at the first new failure, `--log` keeps every step. A new
+failure is written to `found/`, and to `found/now-and-then/` when it didn't
+fail each time it was played again; one that is known has its path in
+`paths/open/`, and is counted under it.
 
 Everything runs in one temporary folder, with its own home. A small process
 beside this one, the sweeper, waits for the run's end, however it comes, and
