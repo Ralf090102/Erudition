@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 import erudition
 import ui_world
-from erudition import access, home, logline, pending, render
+from erudition import access, door, home, logline, pending, render
 from erudition.manifest import load_manifest
 from ui_world import NOW
 
@@ -455,3 +455,28 @@ def test_home_never_loads_the_mcp_server(vault):
 
     code = "import erudition.home, sys; sys.exit('erudition.server' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], env=os.environ, timeout=60).returncode == 0
+
+
+# --- the machines whose page can be opened (v22/01) -------------------------------------
+
+
+DOOR = "https://desk-pc.tail0000.ts.net:21712"
+
+
+def rows(vault, monkeypatch, viewer: access.AccountView | None = None) -> dict[str, dict]:
+    doc = home.build(ui_world.config(), NOW, home.SeenStore(vault), viewer)
+    assert "tail0000" not in json.dumps(doc)
+    return {row["name"]: {key: row[key] for key in ("has_page", "paired") if key in row} for row in doc["rail"]["machines"]}
+
+
+def test_a_machine_says_whether_its_page_can_be_opened_and_never_where(vault, monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", True)
+    neither, unknown = {"has_page": False, "paired": False}, {"my-laptop": {}, "attic": {"has_page": False, "paired": False}}
+    assert rows(vault, monkeypatch) == {**unknown, "desk-pc": neither, "old-pc": neither}
+    ui_world.with_page(vault, "desk-pc", DOOR)
+    ui_world.paired(vault, "desk-pc", "old-pc")
+    assert rows(vault, monkeypatch) == {**unknown, "desk-pc": {"has_page": True, "paired": True}, "old-pc": {"has_page": False, "paired": True}}
+    seen = rows(vault, monkeypatch, acme(vault))
+    assert seen["my-laptop"] == {} and all(row == {"has_page": name == "desk-pc", "paired": name in ("desk-pc", "old-pc")} for name, row in seen.items() if name != "my-laptop")
+    monkeypatch.setattr(door, "RELEASED", False)
+    assert rows(vault, monkeypatch)["desk-pc"] == neither

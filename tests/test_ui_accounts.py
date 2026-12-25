@@ -8,12 +8,14 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import importlib
 import json
 import os
 import re
 import shutil
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -26,7 +28,21 @@ import ui_world
 from erudition import access, doctor, refusals, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from test_ui_drafts import answer, left_behind
-from test_ui_server import Taken, Ui, quits, result_from, start, state, vault  # noqa: F401  (fixtures)
+from test_ui_server import (  # noqa: F401  (fixtures)
+    OWN_PORTS,
+    Client,
+    OpenDoor,
+    Taken,
+    Ui,
+    _own_doors,
+    open_door,
+    quits,
+    released,
+    result_from,
+    start,
+    state,
+    vault,
+)
 
 DRAFTS = {"b1": "- [[Bakery]] Planned the menu (auto:session, acme) ^b1", "g1x": "- [[Garden]] Pruned (auto:session) ^g1x"}
 
@@ -841,3 +857,387 @@ def test_a_closing_tab_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
     assert leaves(again, beside.key, "/api/capture", CAPTURED)[1]["reason"] == "login"
     approved_without_acme(vault)
     assert leaves(again, theirs.key, "/api/capture", CAPTURED)[1]["reason"] == "access"
+
+
+# --- logins of the door (v22/01) --------------------------------------------------------------
+#
+# `open_door` is tests/test_ui_server.py's: my-laptop with its switch on, and desk-pc paired with it.
+
+
+def looks(tab: Client) -> tuple[int, str | None]:
+    status, text = tab.ask("GET", "/api/home?poll=1")
+    return status, json.loads(text).get("reason")
+
+
+def of_the_door(vault: Path) -> list[str]:
+    return [entry["account"] for entry in kept(vault) if "visit" in entry]
+
+
+def test_a_key_and_a_link_open_only_at_the_door_they_were_given_at(open_door):
+    """At the other port each is refused as one nobody gave, and still stands."""
+    there, here = open_door.tab(), open_door.tab_here()
+    ways, links = open_door.ways_in, {"door": open_door.link(), "page": open_door.server.session.new_token("personal")}
+    ports = {"door": open_door.door, "page": open_door.server.server_port}
+    addresses = {"door": open_door.address, "page": open_door.server.origin}
+    for at, other, key in (("page", "door", there.key), ("door", "page", here.key)):
+        stranger = Client(ports[at], ways[at])
+        assert looks(Client(ports[at], ways[at], key)) == (403, "login")
+        assert stranger.ask("POST", "/api/login", {"token": links[other]})[0] == 403
+        assert stranger.told("/api/hello", {"id": id_of(key), "nonce": NONCE})["proof"] is None
+        for address in addresses.values():
+            goodbye = ("X-Erudition-Leaving", f"{id_of(key)} {proof_for(key, address, 'leaving')}")
+            assert stranger.ask("POST", "/api/bye", {"page": "a"}, goodbye)[0] == 403
+    assert looks(there) == looks(here) == (200, None)
+    for at in ("door", "page"):
+        assert Client(ports[at], ways[at]).told("/api/login", {"token": links[at]})["key"]
+
+
+def removed(opened: OpenDoor) -> None:
+    owner = opened.tab_here()
+    for one in owner.told("/api/machines/state")["paired"]:
+        owner.told("/api/machines/remove", {"id": one["id"]})
+
+
+def off_and_on_again(opened: OpenDoor) -> None:
+    owner, door_was = opened.tab_here(), opened.door
+    owner.told("/api/machines/switch", {"on": False})
+    with pytest.raises(OSError):
+        Client(door_was, []).ask("GET", "/")
+    assert owner.told("/api/machines/switch", {"on": True})["on"] is True and opened.door == door_was
+
+
+def off_and_on_at_once(opened: OpenDoor) -> None:
+    """Two requests that were both let in before either was answered."""
+    for is_on in (False, True):
+        assert opened.server.turn_door({"on": is_on}, ui.Login("personal"))["on"] is is_on
+
+
+def seven_days_on(opened: OpenDoor) -> None:
+    now = time.time()
+    opened.server.session.clock = lambda: now + 7 * DAY + 60
+
+
+@pytest.mark.parametrize("end", [removed, off_and_on_again, off_and_on_at_once, seven_days_on, lambda opened: opened.pairs(opened.visitor)],
+                         ids=["the pairing is removed", "the switch is off", "off and on at once", "seven days", "the visitor is paired anew"])
+def test_a_login_of_the_door_ends_at_its_next_request(open_door, vault, end):
+    """And a link to it that nobody used yet with it. It doesn't come back
+    with the switch."""
+    tab, link, here = open_door.tab(), open_door.link(), open_door.tab_here()
+    assert looks(tab) == (200, None) and of_the_door(vault) == ["personal"]
+    end(open_door)
+    assert looks(tab) == (403, "login") and tab.ask("POST", "/api/login", {"token": link})[0] == 403
+    assert of_the_door(vault) == [] and looks(here) == ((403, "login") if end is seven_days_on else (200, None))
+
+
+def test_a_login_of_the_door_ends_with_its_accounts_place(open_door, vault):
+    acme, personal = open_door.tab("acme"), open_door.tab()
+    approved_without_acme(vault)
+    assert looks(acme) == (403, "access") and looks(personal) == (200, None)
+    assert of_the_door(vault) == ["personal"]
+    answer = open_door.visitor.open("my-laptop", open_door.address, "acme", f"{open_door.server.origin}/", "my-notes")
+    assert (answer.reason, answer.link) == ("account", None)
+
+
+def test_a_login_of_the_door_lives_beside_the_pages_own(open_door, vault):
+    """Through a request at the page's port, a link given there and one that
+    is used, each of which looks at every login, and a server that starts."""
+    tab, unused = open_door.tab("acme"), open_door.link()
+    here = open_door.tab_here()
+    open_door.server.session.new_token("personal")
+    assert looks(here) == looks(tab) == (200, None)
+    for _ in range(2):
+        was = open_door.door
+        open_door.restarts()
+        assert open_door.door == was and looks(here) == looks(tab) == (200, None)
+    assert tab.told("/api/look")["elsewhere"]["visitor"] == "desk-pc"
+    assert Client(open_door.door, open_door.ways_in["door"]).told("/api/login", {"token": unused})["elsewhere"]["visitor"] == "desk-pc"
+
+
+def test_the_owners_server_goes_on_with_the_door_of_a_work_sessions(vault, tmp_path, released):
+    """Whoever starts a server opens the door that the switch says is open;
+    only the owner's own may turn it."""
+    opened = OpenDoor(tmp_path, account="acme")
+    try:
+        opened.server.host.turn_on()
+        opened.pairs(opened.visitor)
+        tab, was = opened.tab("acme"), opened.door
+        assert opened.tab_here().ask("POST", "/api/machines/switch", {"on": False})[0] == 403
+        opened.restarts("personal")
+        assert opened.door == was and looks(tab) == (200, None)
+        assert opened.tab_here().told("/api/machines/state")["on"] is True
+    finally:
+        opened.closes()
+
+
+def test_a_tab_at_the_door_keeps_its_machine_paired(open_door):
+    tab, now = open_door.tab(), time.time()
+    open_door.server.session.clock = lambda: now + 6 * DAY
+    assert looks(tab) == (200, None)
+    assert [one.used for one in open_door.server.host.pairings()] == [dt.date.fromtimestamp(now + 6 * DAY)]
+
+
+def test_a_tab_that_closes_at_the_door_sends_what_it_held(open_door, vault):
+    """An approved draft and a line for the inbox, for the door's address."""
+    draft_today(vault)
+    tab, page = open_door.tab(), open_door.server.origin
+    keyless = Client(open_door.door, open_door.ways_in["door"])
+    assert keyless.told("/api/hello", {"id": id_of(tab.key), "nonce": NONCE})["proof"] == proof_for(tab.key, open_door.address)
+    held = {"approve": ["b1"], "expected": DRAFTS}
+    for origin, status in ((page, 403), (open_door.address, 200)):
+        goodbye = ("X-Erudition-Leaving", f"{id_of(tab.key)} {proof_for(tab.key, origin, 'leaving')}")
+        said = [keyless.ask("POST", path, body, goodbye) for path, body in (("/api/capture", CAPTURED), ("/api/drafts", held), ("/api/bye", {"page": "a"}))]
+        assert [one[0] for one in said] == [status] * 3
+        inbox = "".join(note.read_text(encoding="utf-8") for note in (vault / "00-Inbox").rglob("*.md"))
+        assert (CAPTURED["text"] in inbox, bool(left_behind(vault)["verdicts"])) == (status == 200,) * 2
+    assert json.loads(said[1][1]) == answer(approved=["b1"]) and looks(tab) == (200, None)
+
+
+# --- two machines (v22/01) --------------------------------------------------------------------
+#
+# Two server processes, my-laptop's and desk-pc's, each with a vault of its own, and between them
+# `ui_world`'s made-up tailnet in place of Tailscale. What the real one does is the ticket's check 14.
+
+
+class Browser(Client):
+    """Desk-pc's browser at the address that a link leads to."""
+
+    def __init__(self, tailnet: ui_world.Tailnet, link: str):
+        self.address, _, self.token = link.partition("/#login=")
+        self.name, _, port = self.address.removeprefix("https://").partition(":")
+        super().__init__(int(port), [("Host", f"{self.name}:{port}"), ("Origin", self.address)])
+        self.tailnet = tailnet
+
+    def connect(self) -> http.client.HTTPConnection:
+        connection = http.client.HTTPConnection(self.name, self.port, timeout=20)
+        trusts = ssl.create_default_context(cafile=self.tailnet.trusted)
+        connection.sock = trusts.wrap_socket(ui_world.dialer(self.tailnet.folder, self.tailnet.port)(self.name, self.port, 5), server_hostname=self.name)
+        return connection
+
+    def logs_in(self) -> dict:
+        said = self.told("/api/login", {"token": self.token})
+        self.key = said["key"]
+        return said
+
+
+@pytest.fixture
+def machines(tmp_path, vault, monkeypatch):
+    both = ui_world.Machines(tmp_path, vault, range(*OWN_PORTS), _own_doors()[1])
+    for name, its_vault in both.vaults.items():
+        with monkeypatch.context() as its:
+            its.setenv("ERUDITION_HOST", name)
+            for account in ("personal", "acme"):
+                result_from(its_vault, 1, failed=False, account=account, host=name)
+    yield both
+    both.closes()
+
+
+def of_machine(server: Ui, what: str, **body: object) -> dict:
+    status, text, _ = server.ask("POST", f"/api/machines/{what}", body)
+    assert status == 200, text
+    return json.loads(text)
+
+
+def pairs(machines: ui_world.Machines, host: Ui, visitor: Ui, name: str) -> None:
+    """Desk-pc, say, with my-laptop, as a person does it at both."""
+    assert of_machine(host, "switch", on=True)["why"] is None
+    machines.sync()
+    code = of_machine(host, "code")["code"]
+    assert of_machine(visitor, "pair", machine=name, code=code) == {"reason": None, "detail": None}
+
+
+def test_each_machine_opens_the_others_page_for_whoever_asks(start, machines):
+    ui_world.write(machines.vaults["desk-pc"], "01-Projects/Orchard/Orchard.md", ui_world.project("active", "", "- [ ] Prune\n"))
+    servers = {name: start(env=machines.environment(name)) for name in machines.vaults}
+    for server in servers.values():
+        server.login()
+    for name, other in (("my-laptop", "desk-pc"), ("desk-pc", "my-laptop")):
+        host, visitor, vaults = servers[name], servers[other], machines.vaults
+        assert next(row for row in visitor.home()["rail"]["machines"] if row["name"] == name)["paired"] is False
+        pairs(machines, host, visitor, name)
+        row = next(row for row in visitor.home()["rail"]["machines"] if row["name"] == name)
+        assert (row["has_page"], row["paired"]) == (True, True)
+        for account, projects in (("personal", {"Bakery", "Garden", *(["Orchard"] if name == "desk-pc" else [])}), ("acme", {"Bakery"})):
+            link = of_machine(tab(visitor, vaults[other], account), "open", machine=name)["link"]
+            assert link.startswith(f"https://{name}.{ui_world.TAILNET}:")
+            opened = Browser(machines.tailnet, link)
+            assert opened.logs_in()["elsewhere"] == {"host": name, "visitor": other, "page": f"http://127.0.0.1:{visitor.port}/", "vault": vaults[other].name}
+            there = json.loads(opened.ask("GET", "/api/home")[1])
+            assert {project["name"] for project in there["projects"]["projects"]} == projects and there.get("viewer") == (None if account == "personal" else account)
+            assert opened.ask("POST", "/api/machines/open", {"machine": other})[0] == 403
+    assert {state(vault)["port"] for vault in machines.vaults.values()} == {server.port for server in servers.values()}
+
+
+def test_why_another_machines_page_didnt_open(start, machines):
+    """The seven reasons, each for its cause and in 6 s. A work account is
+    told the reason and no word of the system's."""
+    host, visitor = (start(env=machines.environment(name)) for name in ("my-laptop", "desk-pc"))
+    host.login(), visitor.login()
+    pairs(machines, host, visitor, "my-laptop")
+    acme, seen = tab(visitor, machines.vaults["desk-pc"], "acme"), {}
+    laptop, desk = (machines.tailnet.machine(name) for name in ("my-laptop", "desk-pc"))
+
+    def opens(cause: str, by: Ui = acme) -> None:
+        begun = time.monotonic()
+        said = of_machine(by, "open", machine="my-laptop")
+        assert time.monotonic() - begun < 6 and set(said) == {"link", "reason", "detail"}, cause
+        assert (said["link"] is None) == (said["reason"] is not None) and (by is visitor or said["detail"] is None)
+        seen[cause] = said["reason"]
+
+    opens("nothing")
+    desk.becomes(backend="Stopped")
+    opens("Tailscale is stopped here")
+    desk.becomes(backend="Running")
+    laptop.becomes(online=False)
+    opens("it sleeps")
+    laptop.becomes(online=True)
+    serve = laptop.is_now["serve"]
+    laptop.becomes(serve={**serve, "Web": {at: {"Handlers": {**web["Handlers"], "/x": {"Proxy": "http://127.0.0.1:9"}}} for at, web in serve["Web"].items()}})
+    opens("something else is at the entry too")
+    opens("the same, for the owner", visitor)
+    laptop.becomes(serve=serve)
+    approved_without_acme(machines.vaults["my-laptop"])
+    opens("the account has no access there")
+    of_machine(host, "switch", on=False)
+    opens("it was turned off")
+    laptop.plays("drops")
+    opens("off, on a machine that doesn't say no")
+    laptop.plays()
+    of_machine(host, "switch", on=True)
+    host.process.kill()
+    host.process.wait(10)
+    opens("the page's server crashed")
+    host = start(env=machines.environment("my-laptop")).login()
+    [pairing] = of_machine(host, "state")["paired"]
+    of_machine(host, "remove", id=pairing["id"])
+    opens("the pairing was removed there")
+    opens("and it is known here now")
+    assert seen == {"nothing": None, "Tailscale is stopped here": "here", "it sleeps": "away", "something else is at the entry too": "other", "the same, for the owner": "other",
+                    "the account has no access there": "account", "it was turned off": "off", "off, on a machine that doesn't say no": "off",
+                    "the page's server crashed": "stopped", "the pairing was removed there": "unpaired", "and it is known here now": "unpaired"}
+
+
+def test_who_may_ask_about_other_machines(start, machines):
+    """A work login is told whether the page is open and may open another's;
+    the browser of a thread is its agent's too, and opens none (D20)."""
+    host, visitor = (start(env=machines.environment(name)) for name in ("my-laptop", "desk-pc"))
+    host.login(), visitor.login()
+    pairs(machines, host, visitor, "my-laptop")
+    vault = machines.vaults["desk-pc"]
+    assert of_machine(tab(host, machines.vaults["my-laptop"], "acme"), "state")["paired"] == [], "nothing there says yet that acme is used on desk-pc"
+    of_machine(visitor, "switch", on=True)
+    machines.sync()
+    acme, thread = tab(host, machines.vaults["my-laptop"], "acme"), tab(visitor, vault, "acme", "t-1")
+    assert of_machine(acme, "state") == {"may_change": False, "on": True, "paired": [{"name": "desk-pc"}]}
+    whole = of_machine(host, "state")
+    assert whole["may_change"] is True and whole["address"].startswith("https://my-laptop.") and [one["name"] for one in whole["paired"]] == ["desk-pc"]
+    for what, body in (("switch", {"on": False}), ("code", {}), ("remove", {"id": whole["paired"][0]["id"]}), ("pair", {"machine": "desk-pc", "code": "A" * 8}), ("other", {})):
+        status, text, _ = acme.ask("POST", f"/api/machines/{what}", body)
+        assert status == 403 and "reason" not in json.loads(text), what
+    assert of_machine(host, "state") == whole
+    for page in (thread, tab(visitor, vault, "personal", "t-2")):
+        status, text, _ = page.ask("POST", "/api/machines/open", {"machine": "my-laptop"})
+        assert (status, json.loads(text)["reason"]) == (403, "thread")
+    for name in ("nobody", "desk-pc", "../my-laptop"):
+        assert visitor.ask("POST", "/api/machines/open", {"machine": name})[0] == visitor.ask("POST", "/api/machines/pair", {"machine": name, "code": "A" * 8})[0] == 404
+    assert host.ask("POST", "/api/machines/other", {})[0] == 404 and host.ask("POST", "/api/machines/switch", {"on": 1})[0] == 400
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_while_it_is_off_nothing_changes(start, tmp_path, vault, released):
+    """No door, no call of Tailscale and no word to other machines, however
+    the page is used. Before the release nothing turns it on: neither the
+    page, nor a file that somebody wrote, nor a pairing."""
+    machines = ui_world.Machines(tmp_path, vault, range(*OWN_PORTS), _own_doors()[1], released)
+    try:
+        if not released:
+            switch = {"on": True, "port": _own_doors()[1].start, "name": f"my-laptop.{ui_world.TAILNET}", "entries": [], "pairings": []}
+            ui_world.write(vault, ".erudition/ui-machines.json", json.dumps(switch))
+            ui_world.paired(vault, "desk-pc")
+            ui_world.with_page(vault, "desk-pc", f"https://desk-pc.{ui_world.TAILNET}:{_own_doors()[1].start}")
+        files = {path.name: path.read_bytes() for path in [*vault.glob(".erudition/ui-[mp]*"), *vault.glob("System/health/*")]}
+        server = start(env=machines.environment("my-laptop"), door_look=0.1).login()
+        server.home()
+        for what, body in (("switch", {"on": True}), ("code", {}), ("pair", {"machine": "desk-pc", "code": "A" * 8}), ("open", {"machine": "desk-pc"}), ("state", {})):
+            if not released:
+                status, text, _ = server.ask("POST", f"/api/machines/{what}", body)
+                assert (status, json.loads(text)["reason"]) == (403, "unreleased")
+        if released:
+            assert of_machine(server, "state")["on"] is False and of_machine(server, "code")["code"] is None
+        assert server.home()["rail"]["machines"][0].get("paired") in (None, False)
+        time.sleep(0.5)
+        assert machines.tailnet.machine("my-laptop").asked == [] and machines.tailnet.passed == []
+        for port in _own_doors()[1]:
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", port), 0.2).close()
+        assert {path.name: path.read_bytes() for path in [*vault.glob(".erudition/ui-[mp]*"), *vault.glob("System/health/*")]} == files
+    finally:
+        machines.closes()
+
+
+def is_open(opened: Browser) -> bool:
+    try:
+        return opened.ask("GET", "/api/home?poll=1")[0] == 200
+    except OSError:
+        return False
+
+
+@pytest.mark.parametrize("ends", ["killed", "another version", "the owner takes over"])
+def test_the_door_comes_back_at_its_address(start, machines, ends):
+    """With the server before it slow to leave: it looks once a second whether
+    it was told to stop, and holds the door's port until then. A tab that is
+    open on the other machine goes on."""
+    vault, laptop = machines.vaults["my-laptop"], machines.tailnet.machine("my-laptop")
+    host, visitor = start(env=machines.environment("my-laptop"), tick=1).login(), start(env=machines.environment("desk-pc")).login()
+    pairs(machines, host, visitor, "my-laptop")
+    opened = Browser(machines.tailnet, of_machine(visitor, "open", machine="my-laptop")["link"])
+    opened.logs_in()
+    before, asked = (of_machine(host, "state")["address"], laptop.entries), len(laptop.changes)
+    if ends == "killed":
+        host.process.kill()
+        host.process.wait(10)
+    elif ends == "another version":
+        (vault / ".erudition/ui.json").write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
+    else:
+        quits(host, vault)
+        host = start(env=machines.environment("my-laptop", ".claude-acme"), tick=1).login()
+        ui_world.until(lambda: is_open(opened))
+        assert of_machine(host, "state")["on"] is True and "address" not in of_machine(host, "state")
+    after = start(env=machines.environment("my-laptop")).login()
+    ui_world.until(lambda: is_open(opened))
+    assert (of_machine(after, "state")["address"], laptop.entries) == before and len(laptop.changes) == asked
+    host.ends()
+    assert is_open(opened) and of_machine(visitor, "open", machine="my-laptop")["reason"] is None
+
+
+@pytest.mark.parametrize("argv", [(), ("--background", "--no-open")], ids=["in a terminal", "in the background"])
+def test_a_server_stays_while_other_machines_may_open_its_page(start, machines, argv):
+    host = start(*argv, env=machines.environment("my-laptop"), bye=0.3, unused=1)
+    if argv:
+        ui_world.until(lambda: (machines.vaults["my-laptop"] / ".erudition/ui.json").exists())
+        host.port = state(machines.vaults["my-laptop"])["port"]
+        host.key = tab(host, machines.vaults["my-laptop"], "personal").key
+    else:
+        host.login()
+    of_machine(host, "switch", on=True)
+    host.ask("POST", "/api/bye", {"page": "a"})
+    time.sleep(2)
+    assert host.process.poll() is None and of_machine(host, "switch", on=False)["on"] is False
+    assert host.ends() == 0
+
+
+def test_back_finds_the_server_that_another_page_was_opened_from(start, machines):
+    """The visitor's own, in a terminal: its only tab went to the other
+    machine. One that opened nothing ends."""
+    host = start(env=machines.environment("my-laptop")).login()
+    visitor = start(env=machines.environment("desk-pc"), bye=0.3).login()
+    pairs(machines, host, visitor, "my-laptop")
+    assert of_machine(visitor, "open", machine="my-laptop")["link"]
+    visitor.ask("POST", "/api/bye", {"page": "a"})
+    time.sleep(2)
+    assert visitor.process.poll() is None and visitor.home()["rail"]
+    quits(visitor, machines.vaults["desk-pc"])
+    again = start(env=machines.environment("desk-pc"), bye=0.3).login()
+    of_machine(host, "switch", on=False)
+    assert of_machine(again, "open", machine="my-laptop")["reason"] == "off"
+    again.ask("POST", "/api/bye", {"page": "a"})
+    assert again.ends() == 0

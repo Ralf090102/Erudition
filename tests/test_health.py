@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import erudition
-from erudition import access, doctor, health
+from erudition import access, doctor, door, health
 from erudition.git_utils import run_git, sync_at_stop
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from erudition.vault import Vault
@@ -236,3 +236,100 @@ def test_two_clones_publish_without_a_conflict(synced, capsys, monkeypatch, tmp_
         machines = read_all(vault)
         assert {m.host for m in machines} == {"thisbox", "otherbox"} and machines[0].host == host
         assert all(m.state in ("failed", "warn", "ok") for m in machines), machines
+
+
+# --- where a machine's page is open to the others (v22/01) ------------------------------
+
+
+DOOR = "https://thisbox.tail0000.ts.net:21712"
+
+
+def turned(vault: Path, on: bool) -> None:
+    path = vault / ".erudition" / door.SWITCH
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(door.Switch(on, 21712, "thisbox.tail0000.ts.net", (21712,)).text(), encoding="utf-8")
+
+
+def tells(vault: Path) -> bool:
+    return health.publish_page(vault, Vault(vault).manifest, DEFAULT_MANIFEST_PATH)
+
+
+@pytest.fixture
+def released(monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", True)
+
+
+def test_a_machine_says_where_its_page_is_while_the_switch_is_on(synced, capsys, released):
+    vault = synced["vault"]
+    run_doctor(vault)
+    before = json.loads(summary(vault).read_text(encoding="utf-8"))
+    assert "page" not in before and not tells(vault)
+    turned(vault, True)
+    assert tells(vault) and not tells(vault)
+    said = json.loads(summary(vault).read_text(encoding="utf-8"))
+    assert said == {**before, "page": DOOR}
+    run_doctor(vault)
+    assert json.loads(summary(vault).read_text(encoding="utf-8"))["page"] == DOOR
+    turned(vault, False)
+    assert tells(vault)
+    assert json.loads(summary(vault).read_text(encoding="utf-8")) == before
+
+
+def test_doctor_corrects_what_the_file_says_of_the_page(synced, capsys, released):
+    vault = synced["vault"]
+    turned(vault, True)
+    run_doctor(vault)
+    assert json.loads(summary(vault).read_text(encoding="utf-8"))["page"] == DOOR
+    turned(vault, False)
+    run_doctor(vault)
+    assert "page" not in json.loads(summary(vault).read_text(encoding="utf-8"))
+
+
+def test_the_page_is_told_before_doctor_ever_ran(synced, monkeypatch, released):
+    vault = synced["vault"]
+    turned(vault, True)
+    assert tells(vault)
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    assert health.pages(Vault(vault), DEFAULT_MANIFEST_PATH) == {"thisbox": DOOR}
+    assert {machine.host: machine.state for machine in read_all(vault)}["thisbox"] == "never"
+
+
+@pytest.mark.parametrize("host, sync, says", [("otherbox", False, "isn't synced"), ("attic", True, "doesn't list this machine")])
+def test_where_no_other_machine_would_read_it_there_is_a_reason(scoped, monkeypatch, released, host, sync, says):  # noqa: F811
+    vault = scoped["vault"]
+    manifest(vault, f'\n[hosts.otherbox]\n\n[git_sync]\nenabled = {str(sync).lower()}\n')
+    monkeypatch.setenv("ERUDITION_HOST", host)
+    why = health.why_unheard(vault, Vault(vault).manifest, DEFAULT_MANIFEST_PATH)
+    assert why and says in why
+    turned(vault, True)
+    assert not tells(vault) and not summary(vault, host).exists()
+
+
+@pytest.mark.parametrize("page", ["http://thisbox.tail0000.ts.net:21712", "https://thisbox.tail0000.ts.net:443", "javascript:alert(1)", "https://example.com", 3, None, [DOOR]])
+def test_an_address_that_isnt_a_doors_counts_as_none(synced, capsys, monkeypatch, released, page):
+    vault = synced["vault"]
+    run_doctor(vault)
+    said = json.loads(summary(vault).read_text(encoding="utf-8"))
+    summary(vault).write_text(json.dumps({**said, "page": page}), encoding="utf-8")
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    assert health.pages(Vault(vault), DEFAULT_MANIFEST_PATH) == {}
+    assert {machine.host: machine.state for machine in read_all(vault)}["thisbox"] != "unreadable"
+
+
+def test_the_address_is_in_no_machines_row(synced, capsys, monkeypatch, released):
+    vault = synced["vault"]
+    turned(vault, True)
+    run_doctor(vault)
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    assert DOOR not in str(read_all(vault))
+
+
+def test_before_it_is_released_nobody_is_told_of_a_page(synced, capsys, monkeypatch):
+    vault = synced["vault"]
+    turned(vault, True)
+    run_doctor(vault)
+    said = json.loads(summary(vault).read_text(encoding="utf-8"))
+    assert "page" not in said and not tells(vault)
+    summary(vault).write_text(json.dumps({**said, "page": DOOR}), encoding="utf-8")
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    assert health.pages(Vault(vault), DEFAULT_MANIFEST_PATH) == {}
