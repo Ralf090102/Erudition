@@ -151,7 +151,7 @@ def test_a_command_that_the_guard_did_not_judge_is_refused_with_what_to_do(sessi
     assert ended.code == 2 and lines.count(REFUSED) == 1, ended
     assert all(line in lines for line in err.decode().splitlines())
     if session.shell not in ("powershell", "pwsh"):
-        assert [line for line in lines if line != "Killed"][0] == REFUSED, "dash says itself that its child was killed"
+        assert [line for line in lines if not line.startswith("Killed")][0] == REFUSED, "dash says itself that its child was killed"
 
 
 def test_a_refusal_without_a_word_of_the_guards_is_said_to_be_one(session):

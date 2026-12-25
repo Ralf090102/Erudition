@@ -15,6 +15,7 @@ Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 
 - **Fix 27:** `scripts/transcript_grep.py` has a fixed list of phrases. They come from the vault's own list of terms (`deny_terms` in the manifest) or from an option instead, and the script holds none.
 - **Fix 10 has two halves.** A settings file that couldn't be read is no empty one: `bootstrap` says so and writes nothing. And the manifest is written only when it still is what was read (`write_atomic` takes `was=`).
+- **Part B also** gets two tests that 02's critic missed, since it holds `bootstrap.py`: a hook that differs only in its `shell` counts as another form (`_is_as_written_here`), and the program is started with `exec`, past a shell function named `erudition`.
 - **Fix 23** takes in `erudition.toml` as well: written with PowerShell's `-Encoding utf8`, it ends the server with a traceback, and `doctor` says "no vault found" (seen in v22/04's run on Windows).
 - **Fix 21** takes in only dot folders that hold a `.git`, so that folders like `.claude` stay as they are.
 - **Fix 25** closes three forms: `find <above the vault> … | xargs <reader>`, `find <above the vault> … -exec <reader>`, `git -C <vault> grep` and the other subcommands of git that print what files hold. Each is refused only when it can reach what the account may not read. The harmless neighbours (`find . … | xargs grep` in the account's own repo, `git -C <own repo> grep`) stay allowed and are rows in the test.
