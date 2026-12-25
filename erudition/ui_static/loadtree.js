@@ -38,7 +38,7 @@ function turns(tree, whole) {
     h("p", {class: "small muted key"}, `${GUESS} is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window.`)];
 }
 /* What brings in the text that starts a turn. */
-const ASKED = new Set(["person", "relay", "task"]);
+const ASKED = new Set(["person", "relay", "notice", "task"]);
 
 /* The newest turn stands open until a person folds it. */
 const folded = new Set();
@@ -64,6 +64,7 @@ function started({kind, text, items}) {
   if (kind === "compacted") return "After the compaction";
   if (kind === "task") return text && !text.startsWith("<") ? `Background task: ${text}` : "Background task";
   if (kind === "relay") return ["Another thread", /^\[T3 Code: the agent in T3 thread "([^"]+)/.exec(text ?? "")?.[1]].filter(Boolean).join(": ");
+  if (kind === "notice") return ["T3 Code", text].filter(Boolean).join(": ");
   const words = text || text === "" && items.some(item => item.kind === "image") && "an image";
   return words ? `You: ${words}` : "You";
 }
@@ -130,7 +131,7 @@ function itemRow({item, key}) {
     open ? fileRows(item.files, key) : null, windows(item.own, key));
 }
 
-const BY = {program: "Claude Code", person: "you", relay: "another thread", task: "a background task", model: "the model"};
+const BY = {program: "Claude Code", person: "you", relay: "another thread", notice: "T3 Code", task: "a background task", model: "the model"};
 const hook = event => event ? `hook: ${event}` : "a hook";
 /* Under an item: what brought it in, what likely led there, whether the
    project declares it, and how a subagent in the background stands. */

@@ -1965,12 +1965,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
 
 
 def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: Callable[..., Site]) -> None:
-    """42 turns, the newest three a relayed message with 70 files read, a
-    background task's report and one with no words of its own."""
+    """43 turns, the newest four a relayed message with 70 files read, a
+    background task's report, one with no words of its own and a notice that
+    T3 Code wrote."""
     def long(vault: Path) -> page_world.Transcript:
         log = led(vault)
         for n in range(37):
             log.prompt(f"Step {n}")
+        log.prompt("Pull request #4 (https://example.com/pull/4) was closed without merging, so T3 Code stopped watching it.")
         attach(log, type="queued_command", prompt="<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
                commandMode="task-notification", origin={"kind": "task-notification"})
         attach(log, type="queued_command", prompt="<task-notification>\n<summary>The oven is hot</summary>\n</task-notification>",
@@ -1982,10 +1984,11 @@ def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: 
 
     s, page = how_open(site, world=lambda vault: (led_world(vault), save(vault, long(vault)))[0])
     heads = [head.split(" ", 1)[1].split(" item")[0].rsplit(" ", 1)[0] for head in turn_heads(page)]
-    assert heads[:4] == ["Another thread: Photos", "Background task: The oven is hot", "Background task", "You: Step 36"], heads[:4]
+    assert heads[:5] == ["Another thread: Photos", "Background task: The oven is hot", "Background task",
+                         "T3 Code: Pull request #4 (https://example.com/pull/4) was closed wit\u2026", "You: Step 36"], heads[:5]
     assert len(heads) == 40, len(heads)
     assert page.locator(".how .turn").first.get_by_text("12 more not listed", exact=True).count() == 1, page.locator(".how .turn").first.inner_text()[-200:]
-    assert page.locator(".how").get_by_text("3 earlier turns not listed", exact=True).count() == 1
+    assert page.locator(".how").get_by_text("4 earlier turns not listed", exact=True).count() == 1
 
 
 def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site]) -> None:

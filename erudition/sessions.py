@@ -45,7 +45,8 @@ from erudition.dailynote import _retrying, read_json
 from erudition.manifest import folded, same_path_key
 from erudition.state import _parse as _timestamp
 from erudition.transcript import (
-    _RELAYED, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped,
+    _RELAYED, UNDER_A_NOTICE, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_notice,
+    is_relayed, message_of, unwrapped,
 )
 
 GROWTH_POINTS = 120
@@ -63,6 +64,7 @@ IMAGE_TOKENS = 1600
 NEVER_USED_FROM = 10
 UNSEEN = "Not in the transcript"
 RELAYED = "Message from another thread"
+NOTICE = "Message from T3 Code"
 NAMES_AN_ITEM = 2_000
 NAMES_KEPT = 20_000
 NAME_LIMIT = 400
@@ -228,12 +230,13 @@ class Record:
     (`_Names`); a guess at why it was read.
     A `cause` is `{"turn": <index>, "by"}`, with `by` one of `program`
     (Claude Code attached it), `hook` (with its `event`), `person`, `relay`,
-    `task` and `model` (its reply, or the result of a call it made, with the
-    `skill` the answer followed).
+    `notice`, `task` and `model` (its reply, or the result of a call it made,
+    with the `skill` the answer followed).
     `turns` are those since the latest compaction, each `{"at", "kind",
     "text"}`. The first has the kind `start` or `compacted`, any other
-    `prompt` (a person's), `relay` (a message T3 Code relayed) or `task` (a
-    background task's report), with the item's target as `text`.
+    `prompt` (a person's), `relay` (a message T3 Code relayed), `notice` (one
+    it wrote itself) or `task` (a background task's report), with the item's
+    target as `text`.
     Three are of the whole session, whatever was compacted: `reads`, how
     many times each file came in, by its path as given (through the read
     tools, a shell command, a Grep of one file, or as instructions);
@@ -1464,14 +1467,15 @@ class _ClaudeLog:
     def _opened_with(self, prompt: str) -> None:
         """Keeps the first prompt that a person typed, the first text that
         T3 Code relayed, without its header, the first header that came
-        alone, and the first that asks nothing."""
+        alone, T3 Code's first own notice, and the first that asks nothing."""
         relayed = _RELAYED.match(prompt)
         text = prompt[relayed.end():].strip() if relayed else ""
-        kind = "relayed" if text else "header" if relayed else "no request" if is_no_request(prompt) else "typed"
+        kind = "relayed" if text else "header" if relayed else "notice" if is_notice(prompt) else (
+            "no request" if is_no_request(prompt) else "typed")
         self.opening.setdefault(kind, text or prompt)
 
     def _opening_prompt(self) -> str:
-        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "no request") if kind in self.opening), "")
+        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "notice", "no request") if kind in self.opening), "")
 
     def snapshot(self) -> Record:
         """The record as of now; what is fed later doesn't change it."""
@@ -1711,7 +1715,7 @@ class _ClaudeLog:
     def _user(self, entry: dict[str, Any]) -> None:
         message = _dict(entry.get("message"))
         if "typed" not in self.opening and self._by_a_person(entry) and (prompt := _prompt_text(message.get("content"))):
-            self._opened_with(prompt)
+            self._opened_with(message_of(prompt))
         results = [(call, block) for block in self._blocks(message)
                    if block.get("type") == "tool_result" and isinstance(call := block.get("tool_use_id"), str)]
         for call, block in results:
@@ -1771,16 +1775,24 @@ class _ClaudeLog:
                 self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN, cause)
 
     def _prompted(self, text: str, said: str, at: str) -> dict[str, Any]:
-        """The item of a prompt, a person's or one T3 Code relayed, and its
-        turn when it asks for something."""
+        """The item of a prompt, a person's or one T3 Code relayed or wrote
+        itself, and its turn when it asks for something. A notice that stands
+        above a message has an item of its own, in that message's turn."""
         prompt = _prompt_text(text)
-        relayed = is_relayed(prompt)
-        if not is_no_request(prompt):
+        message = message_of(prompt)
+        relayed, noticed = is_relayed(message), is_notice(message)
+        above, line, under = text.rpartition(UNDER_A_NOTICE) if message != prompt else ("", "", text)
+        says = _one_line(message, ITEM_NAME_LIMIT) if above else said
+        if not is_no_request(message):
             self.record.words |= inputs.prompt_words(prompt)
-            self._turn("relay" if relayed else "prompt", said, at)
+            self._turn("relay" if relayed else "notice" if noticed else "prompt", says, at)
+        if above:
+            self._item(NOTICE, "other", len(above + line), self._cause("notice"), text=said, body=above)
+        if noticed:
+            return self._item(NOTICE, "other", len(under), self._cause("notice"), text=says, body=under)
         self.record.prompts += not relayed
-        return self._item(RELAYED if relayed else "Your prompt", "prompt", len(text),
-                          self._cause("relay" if relayed else "person"), text=said, body=text)
+        return self._item(RELAYED if relayed else "Your prompt", "prompt", len(under),
+                          self._cause("relay" if relayed else "person"), text=says, body=under)
 
     def _reported(self, origin: str, text: str, at: str) -> dict[str, Any]:
         """The item of a text that no person wrote. A background task's

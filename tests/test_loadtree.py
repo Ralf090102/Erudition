@@ -20,6 +20,7 @@ from test_sessions import Log, attached
 from test_sessions_loads import RELAYED, RELAYED_AS, REPORT, REPORTED, TASK, hook
 from test_subagents import put
 from test_subagents import sub as subagents_log
+from test_transcript import T3_NOTICES
 
 import page_world
 import ui_world
@@ -740,3 +741,15 @@ def test_a_file_a_subagents_shell_named_is_told_as_the_sessions_own(world, acme,
         document = tree_with(world, log, view, one=(theirs, "toolu_1"))
         (files,) = [row["files"] for row in rows(document, "files") if row]
         assert subagent_rows(document)[0]["own"][0]["files"] == files == [str(world / taken_for) if told else "a file"]
+
+
+@pytest.mark.parametrize("is_personal", [True, False])
+def test_a_notice_of_t3_code_is_a_turn_of_its_own_kind(world, acme, is_personal):
+    """An account is told that there was one and not what it says, as of any turn."""
+    log = shop(world)
+    log.prompt(T3_NOTICES["a pull request that was merged"])
+    log.answer(1_000)
+    told = tree(world, log, None if is_personal else acme)["turns"][0]
+    says = "Pull request #4 (https://example.com/pull/4) was merged int…"
+    assert (told["kind"], told.get("text")) == ("notice", says if is_personal else None)
+    assert told["items"] == [item("Message from T3 Code", "other", told["tokens"], "notice", **(text(says) if is_personal else {}))]

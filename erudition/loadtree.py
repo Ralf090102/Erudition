@@ -201,7 +201,7 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
     of all of them."""
     rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown, theirs)) for item in turn["items"]])
     largest = set(sorted(range(len(rows)), key=lambda n: ("call" not in rows[n], -rows[n]["tokens"]))[:ROWS_KEPT])
-    says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
+    says = shown.view is None and turn["kind"] in ("prompt", "relay", "notice", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
             "tokens": sum(row["tokens"] for row in rows), "source": "estimate", "count": len(rows),
             "more": max(len(rows) - ROWS_KEPT, 0), "items": [_with_its_window(row, theirs) for n, row in enumerate(rows) if n in largest]}
