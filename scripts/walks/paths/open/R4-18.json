@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "objectives/bar", "show"],
+  "name": ["R4", "objectives, after its project was deleted", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-shop"},

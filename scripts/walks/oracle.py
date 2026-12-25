@@ -58,12 +58,16 @@ class Typed:
     """The note that it is to stand in, where its form names one."""
     is_orphan: bool = False
     """Whether that note went away since."""
+    is_unread: bool = False
+    """Whether another program held it for a while since."""
     is_sent: bool = False
     is_later: bool = False
     """Whether what stood there before, or its form, was on its way to the
     server when this was typed."""
     is_left: bool = False
     """Whether its tab went after it was sent."""
+    left: str = ""
+    """What kept the page from sending it then."""
     is_exact: bool = False
     """Whether the field is to hold just this. It holds only while the person
     does nothing else in that tab."""
@@ -280,6 +284,8 @@ class Judge:
         for rel, text in found.items():
             if text == HELD:
                 found[rel] = self.kept.get(rel, "")
+                for one in self.typed:
+                    one.is_unread |= one.note == rel
         self.kept = found
         return dict(found)
 
@@ -338,12 +344,11 @@ class Judge:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
-        for one in self.typed:
-            one.is_left |= one.tab == tab
-        for claim in self.claims:
-            if claim.tab == tab:
-                claim.is_left = True
-                claim.left = ", before the tab was shut out" if is_barred else ", as its page took the server for gone" if look and "has stopped" in look.out else self._when(claim, look) if look else ""
+        gone = ", before the tab was shut out" if is_barred else ", as its page took the server for gone" if look and "has stopped" in look.out else ""
+        for one in [one for one in self.typed if one.tab == tab]:
+            one.is_left, one.left = True, gone
+        for claim in [claim for claim in self.claims if claim.tab == tab]:
+            claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         for one in self.typed:
@@ -784,6 +789,8 @@ class Judge:
             others = {one.row for one in them if one is not claim and one.tab == claim.tab and one.row not in ("", "said")}
             elsewhere = {text for _, where, text in look.said if where in others and claim.row in ("", "said")}
             """What a row of the settings says of itself, which the page then says to all."""
+            if claim.row == "" and any(where.startswith("set-") and "Not saved" in text for _, where, text in look.said):
+                elsewhere |= {text for _, where, text in look.said if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
             new = claim.heard + [text for _, where, text in look.said if claim.row in ("", where) and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
@@ -871,13 +878,13 @@ class Judge:
                 continue
             if one.is_sent and (is_waiting or look.busy or look.open):
                 continue
-            if one.where != "any" and one.at.partition("?")[0] != look.at.partition("?")[0]:
-                one.is_sent = False  # its answer was read elsewhere: it has to be there when the person comes back
+            if one.where != "any" and one.at != look.at:
+                one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
                 continue
-            gone = ", after its note was renamed or deleted" if one.is_orphan else ", while its save was on its way" if one.is_later else self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
+            gone = ", after its note was renamed or deleted" if one.is_orphan else ", as its note couldn't be read" if one.is_unread else ", while its save was on its way" if one.is_later else one.left or self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
 
     def owed(self) -> list[Typed]:
@@ -956,6 +963,10 @@ def region(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], n
     return part
 
 
+LATE = {"rail/Erudition": 6.0}
+"""What may take longer in every view: day or night chosen in another tab, for which each tab asks every five seconds."""
+
+
 def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     """Whether an open tab shows something else than a new one, once more after
     two seconds, as what works beside the server can take its time."""
@@ -973,7 +984,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             return None
         if not last:
             tab.run("() => __walk.calm()")
-            stage.settle(max([QUIET, *(place.get("late", {}).get(region([one], own, new), 0) for one in found)]))
+            stage.settle(max([QUIET, *({**LATE, **place.get("late", {})}.get(region([one], own, new), 0) for one in found)]))
     name, where, later = place["name"], region(found[:1], own, new), ""
     if not place["follows"] and judge.shown.get(stage.tabs.index(tab)) != look.at:
         tab.run("() => __walk.hide(false)")
@@ -997,6 +1008,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, later = "", ", as its server never says that it changed"
     if name == "home" and {whose for part, whose, text in found if part == "bar" and DAY.fullmatch(text)} == {"the open tab", "a new tab"}:
         where, later = "", ", after its day was over"
+    if name == "objectives" and any("Couldn't be read: There is nothing here to show" in _text(line) for lines in own.values() for line in lines):
+        where, later = "", ", after its project was deleted"
     if where and not later:
         later = alone(found, own, new)
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]

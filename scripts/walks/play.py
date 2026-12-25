@@ -60,8 +60,8 @@ class Try:
         tab = self.stage.tabs[step["tab"]] if "tab" in step and step["tab"] < len(self.stage.tabs) else None
         if "tab" in step and (tab is None or tab.page.is_closed()):
             return None
-        if tab and tab.hidden and step["do"] not in UNSEEN:
-            return None
+        if tab and tab.hidden and step["do"] not in UNSEEN or tab and step["do"] in ("press", "type") and not self._reaches(step, tab):
+            return None  # before the judge hears of it
         self.at.append({number: look.at for number, look in self.looks.items()})
         self.judge.step({key: value for key, value in step.items() if key != "send"}, self.looks)
         if getattr(self, f"_{step['do']}")(step, tab) is None:
@@ -80,6 +80,12 @@ class Try:
             if then >= QUIET and not self.stage.later and not self.judge.found:
                 self._compare(step)
         return True
+
+    def _reaches(self, step: Step, tab: Tab) -> bool:
+        """Whether the control is still there, and nothing lies over it."""
+        if step["do"] == "press" and step.get("how", "click") in ("click", "held"):
+            return tab.run("([k, nth]) => __walk.place(k, nth)", [step["k"], 0]) is not None
+        return step["k"] in self.looks[step["tab"]].keys()
 
     def _look(self, is_quiet: bool) -> None:
         for number, tab in enumerate(self.stage.tabs):

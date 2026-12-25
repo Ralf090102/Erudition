@@ -1,6 +1,6 @@
 {
   "name": ["R1", "objectives/text, after its note was renamed or deleted", ""],
-  "also": [["R1", "*, after its note was renamed or deleted", ""]],
+  "also": [["R1", "objectives/text, as its note couldn't be read", ""], ["R1", "*, after its note was renamed or deleted", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
