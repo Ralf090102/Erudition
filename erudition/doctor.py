@@ -22,7 +22,6 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
@@ -30,9 +29,9 @@ from typing import Callable, Literal
 
 import erudition
 from erudition import access, bootstrap, pins, programs, refusals, summarise, versions
-from erudition.dailynote import WORKDIR, read_json, write_atomic
+from erudition.dailynote import WORKDIR, write_atomic
 from erudition.git_utils import git_output, run_git
-from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
+from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, not_utf8, )
 from erudition.pins import Pin, older
 from erudition.vault import Vault
 
@@ -282,12 +281,12 @@ def check_launcher(r: Report) -> None:
 def check_user_config(r: Report, vault: Path) -> None:
     path = bootstrap.user_config_path(r.home)
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except OSError:
-        r.fail("user_config", f"{path} is missing", BOOTSTRAP)
+        data = bootstrap.read_user_config(r.home)
+    except bootstrap.SettingsError as exc:
+        r.fail("user_config", exc.reason, exc.fix if exc.fix == bootstrap.SHUT else f"fix it, or delete it and run {BOOTSTRAP}")
         return
-    except tomllib.TOMLDecodeError as exc:
-        r.fail("user_config", f"{path} isn't valid TOML ({exc})", f"fix it, or delete it and run {BOOTSTRAP}")
+    if data is None:
+        r.fail("user_config", f"{path} is missing", BOOTSTRAP)
         return
     configured = data.get("vault_path")
     if not configured:
@@ -605,7 +604,11 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
-    settings_env = read_json(config_dir / "settings.json").get("env")
+    try:
+        settings = bootstrap.current_settings(config_dir / "settings.json")
+    except bootstrap.SettingsError:
+        settings = None
+    settings_env = settings.get("env") if isinstance(settings, dict) else None
     settings_env = {str(k): str(v) for k, v in settings_env.items()} if isinstance(settings_env, dict) else {}
     return _identity({**os.environ, **settings_env, "CLAUDE_CONFIG_DIR": str(config_dir)}, repo)
 
@@ -644,7 +647,11 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: boo
     if not rel:
         r.ok("claude_md", "the scope sets no claude_md")
         return
-    wanted = bootstrap._render_scope_claude_md(vault, manifest, scope)
+    try:
+        wanted = bootstrap._render_scope_claude_md(vault, manifest, scope)
+    except UnicodeDecodeError as exc:
+        r.fail("claude_md", f"{rel} {not_utf8(exc)}", "save it as UTF-8")
+        return
     if wanted is None:
         r.fail("claude_md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return

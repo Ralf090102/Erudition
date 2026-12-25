@@ -1159,3 +1159,97 @@ def test_a_file_that_cant_be_replaced_fails_its_step_and_the_run_goes_on(setup, 
     assert exit_code == 1 and _settings(setup) == KEPT
     assert f"❌ settings: can't write {settings} (Read-only file system) → " in out
     assert "✅ skills" in out and "✅ mcp" in out
+
+
+# --- a byte order mark, and files that aren't valid (v22/08, fix 23) ----------
+
+
+MARK = b"\xef\xbb\xbf"
+
+
+def _marked(path):
+    path.write_bytes(MARK + path.read_bytes())
+    return path
+
+
+def test_files_with_a_byte_order_mark_are_read_as_without_and_left(setup, capsys):
+    """PowerShell 5's `Set-Content -Encoding utf8` puts one there. A file isn't
+    written only to take it out."""
+    _run(setup, capsys)
+    files = [_marked(path) for path in (
+        setup["home"] / ".claude" / "settings.json", setup["home"] / ".claude" / "CLAUDE.md",
+        bootstrap.user_config_path(setup["home"]), setup["vault"] / "System" / "machines.toml",
+        setup["vault"] / "System" / "Claude" / "settings.fragment.json")]
+    before = [path.read_bytes() for path in files]
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 0 and "Nothing to change: this machine is already set up." in out, out
+    assert [path.read_bytes() for path in files] == before
+    doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"])])
+    said = capsys.readouterr().out
+    for check in ("host", "user config", "CLAUDE.md", "settings"):
+        assert f"✅ {check}: " in said, said
+
+
+def test_what_bootstrap_writes_back_has_no_byte_order_mark(setup, capsys):
+    """Older releases, and every reader of plain TOML or JSON, stop at one."""
+    _write_settings(setup, KEPT)
+    settings, config = _marked(setup["home"] / ".claude" / "settings.json"), _marked(_user_config_with_more(setup))
+    more = tomllib.loads(config.read_bytes().removeprefix(MARK).decode())
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 0, out
+    assert _settings(setup)["model"] == "opus" and _settings(setup)["attribution"]
+    assert tomllib.loads(config.read_text(encoding="utf-8")) == {**more, "vault_path": setup["vault"].resolve().as_posix()}
+    assert not settings.read_bytes().startswith(MARK)
+
+
+BROKEN = {
+    "no TOML": (b'auto_commit = true\nvault_path = "x\n', r"isn't valid TOML \(.*\(at line 2, column \d+\)\)"),
+    "utf-16": ('vault_path = "x"\n'.encode("utf-16"), r"isn't UTF-8 text \(line 1\)"),
+}
+
+
+@pytest.mark.parametrize(("data", "said"), BROKEN.values(), ids=BROKEN)
+@pytest.mark.parametrize("command", ["bootstrap", "doctor"])
+def test_a_user_config_that_isnt_valid_is_said_where_the_vault_would_come_from(setup, capsys, command, data, said):
+    path = bootstrap.user_config_path(setup["home"])
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+
+    args = ["--home", str(setup["home"])]
+    exit_code = bootstrap.run([*args, "--yes"]) if command == "bootstrap" else doctor.run(args)
+
+    out = capsys.readouterr().out
+    assert exit_code == 1 and re.search(rf"❌ vault: {re.escape(str(path))} {said} → ", out), out
+    assert "no vault found" not in out and path.read_bytes() == data
+
+
+@pytest.mark.parametrize("command", ["bootstrap", "doctor"])
+@pytest.mark.parametrize("why", ["utf-16", "held"])
+def test_a_manifest_that_cant_be_read_is_named(setup, capsys, monkeypatch, command, why):
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 0.05)
+    path = setup["vault"] / "System" / "machines.toml"
+    if why == "utf-16":
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-16")
+    with monkeypatch.context() as patched:
+        if why == "held":
+            _unread(patched, path, 10_000)
+        run = bootstrap.run if command == "bootstrap" else doctor.run
+        exit_code = run(["--vault", str(setup["vault"]), "--home", str(setup["home"])])
+    out = capsys.readouterr().out
+    assert exit_code == 1
+    assert "❌ vault: " + ("System/machines.toml isn't UTF-8 text (line 1). Save it as UTF-8." if why == "utf-16"
+                          else f"can't read {path} (Permission denied) → close the program that has it open") in out
+
+
+@pytest.mark.parametrize(("data", "said"), [
+    ('vault_path = "x"\n'.encode("utf-16"), "isn't UTF-8 text (line 1)"), (b"\xef\xbb\xbfa = 1\nb\n", "isn't valid TOML (")])
+def test_doctor_says_what_is_wrong_with_the_user_config(setup, capsys, data, said):
+    _run(setup, capsys)
+    path = bootstrap.user_config_path(setup["home"])
+    path.write_bytes(data)
+    assert doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"])]) == 1
+    assert f"❌ user config: {path} {said}" in capsys.readouterr().out

@@ -42,7 +42,7 @@ from erudition import access, bootstrap, dailynote, denyrules, lint, logline, su
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under, same_path_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under, same_path_key, text_in
 from erudition.vault import Vault
 
 NAMED = 200
@@ -81,9 +81,14 @@ def _require_personal(vault: Path, what: str) -> None:
 
 
 def _interface(vault: Path) -> Interface | None:
+    """None also for one that isn't valid, which `erudition lint` says. Raises
+    AccessCliError for one in another encoding: that is a file saved wrong a
+    moment ago, and a change planned meanwhile would look in other folders."""
     try:
         return Vault(vault).interface
-    except (InterfaceError, ManifestError):
+    except (InterfaceError, ManifestError) as exc:
+        if isinstance(exc.__cause__, UnicodeDecodeError):
+            raise AccessCliError(str(exc)) from exc
         return None
 
 
@@ -242,8 +247,9 @@ class Digests:
 
 @dataclasses.dataclass(frozen=True, repr=False)
 class ManifestText:
-    """One read of the manifest: its text with `\\n` newlines, the newline
-    the file uses, its bytes, and their digest (None: no file)."""
+    """One read of the manifest: its text with `\\n` newlines and no byte
+    order mark, the newline the file uses, its bytes, and their digest (None:
+    no file)."""
 
     text: str
     newline: str
@@ -274,7 +280,7 @@ def _digest(data: bytes | None) -> str | None:
 
 def _manifest_text(vault: Path) -> ManifestText:
     data = _bytes(vault, DEFAULT_MANIFEST_PATH)
-    text = (data or b"").decode("utf-8")
+    text = text_in(data or b"")
     return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", data or b"", _digest(data))
 
 

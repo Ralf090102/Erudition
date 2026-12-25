@@ -28,7 +28,7 @@ from typing import Any, Callable, Literal, Sequence, get_args
 
 from erudition import access, cli, launcher, programs, review, threads
 from erudition.dailynote import Overtaken, _retrying, bytes_in, read_json, write_atomic
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, not_utf8, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, not_utf8, path_under, text_in
 from erudition.vault import Vault
 
 SHUT = "close the program that has it open, or mend who may read and write it, then run again"
@@ -142,10 +142,10 @@ def _read(path: Path) -> str | None:
 
 
 def text_and_bytes(path: Path) -> tuple[str | None, bytes]:
-    """The text in `path`, its lines ended by "\\n", and its bytes; None and
-    nothing when there is no file. Raises SettingsError for one that is there
-    and can't be read, which is no empty one. A program that holds it for an
-    instant is waited for."""
+    """The text in `path`, its lines ended by "\\n" and without a byte order
+    mark, and its bytes; None and nothing when there is no file. Raises
+    SettingsError for one that is there and can't be read, which is no empty
+    one. A program that holds it for an instant is waited for."""
     from erudition import denyrules
 
     try:
@@ -155,7 +155,7 @@ def text_and_bytes(path: Path) -> tuple[str | None, bytes]:
     except OSError as exc:
         raise SettingsError(f"can't read {path} ({exc.strerror or exc})", SHUT) from exc
     try:
-        return data.decode().replace("\r\n", "\n"), data
+        return text_in(data).replace("\r\n", "\n"), data
     except UnicodeDecodeError as exc:
         raise SettingsError(f"{path} {not_utf8(exc)}", "save it as UTF-8, then run again") from exc
 
@@ -277,11 +277,26 @@ def user_config_path(home: Path) -> Path:
     return home / ".config" / "erudition" / "erudition.toml"
 
 
+def read_user_config(home: Path) -> dict | None:
+    """<home>'s user config, None when there is none. Raises SettingsError for
+    one that can't be read or isn't valid."""
+    path = user_config_path(home)
+    text, _ = text_and_bytes(path)
+    return None if text is None else _toml(path, text)
+
+
+def _toml(path: Path, text: str) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsError(f"{path} isn't valid TOML ({exc})", "fix it by hand, then run again") from exc
+
+
 def user_config(home: Path) -> dict:
     """<home>'s user config; empty when it is missing or can't be read."""
     try:
-        return tomllib.loads(user_config_path(home).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return read_user_config(home) or {}
+    except SettingsError:
         return {}
 
 
@@ -293,12 +308,9 @@ def step_user_config(run: Run, vault: Path) -> None:
     line = f"vault_path = {_toml_string(vault.as_posix())}"
     try:
         current, was = text_and_bytes(path)
-        tomllib.loads(current or "")
+        old = _toml(path, current or "").get("vault_path")
     except SettingsError as exc:
         run.fail("user config", exc.reason, exc.fix)
-        return
-    except tomllib.TOMLDecodeError as exc:
-        run.fail("user config", f"{path} isn't valid TOML ({exc})", "fix it by hand, then run again")
         return
     if current is None:
         new = line + "\n"
@@ -309,7 +321,6 @@ def step_user_config(run: Run, vault: Path) -> None:
     if new == current:
         run.same("user config", f"{path} already points at the vault")
     elif run.dry_run:
-        old = tomllib.loads(current or "").get("vault_path")
         run.plan("user config", f"write vault_path to {path}", [f"vault_path: {f'{old} → ' if old else ''}{vault.as_posix()}"])
     else:
         run.write("user config", path, new, was, f"{path} points at {vault}")
@@ -658,7 +669,7 @@ def _json(text: str):
     """What the JSON `text` holds. Raises ValueError, also for lists and
     objects nested deeper than a settings file needs and Python can walk."""
     try:
-        data = json.loads(text)
+        data = json.loads(text.removeprefix("\ufeff"))
     except RecursionError as exc:
         raise ValueError("nested too deep") from exc
     level = [data]
@@ -821,8 +832,8 @@ def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
     if not rel:
         return set()
     try:
-        return _placeholders(_json((vault / rel).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+        return _placeholders(_json(text_and_bytes(vault / rel)[0] or ""))
+    except (SettingsError, ValueError):
         return set()
 
 
@@ -1381,7 +1392,11 @@ def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, 
     if not rel:
         r.same("CLAUDE.md", "the scope sets no claude_md")
         return
-    text = _render_scope_claude_md(vault, manifest, scope)
+    try:
+        text = _render_scope_claude_md(vault, manifest, scope)
+    except UnicodeDecodeError as exc:
+        r.fail("CLAUDE.md", f"{rel} {not_utf8(exc)}", "save it as UTF-8, then run again")
+        return
     if text is None:
         r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
@@ -1538,20 +1553,30 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
 def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, home: Path, missing: str,
                    bad: str) -> Manifest | None:
     """The vault's manifest, or None after one `vault` fail: no vault (fix
-    `missing`), not a vault or not this account's to open (fix `bad`), or a
-    manifest that doesn't load."""
+    `missing`) or a user config that can't say which, not a vault or not this
+    account's to open (fix `bad`), or a manifest that doesn't load."""
     if vault is None:
-        fail("vault", "no vault found", missing)
+        try:
+            read_user_config(home)
+        except SettingsError as exc:
+            fail("vault", exc.reason, exc.fix)
+        else:
+            fail("vault", "no vault found", missing)
         return None
     why = cli.why_not_opened(vault) or not_a_vault(vault, configured_manifest_path(home))
     if why:
         fail("vault", why, bad)
         return None
+    from erudition import denyrules
+
+    path = vault / DEFAULT_MANIFEST_PATH
     try:
-        return Vault(vault).manifest
+        return denyrules.when_free(lambda: Vault(vault).manifest, path)
     except ManifestError as exc:
         fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
-        return None
+    except OSError as exc:
+        fail("vault", f"can't read {path} ({exc.strerror or exc})", SHUT)
+    return None
 
 
 def _if_set(r: Run, step: str, value: object, apply: Callable[..., None], *args: object) -> None:

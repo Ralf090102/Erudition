@@ -899,3 +899,12 @@ def _history(world, monkeypatch, seed: int, keep_days: int) -> list:
 @pytest.mark.parametrize("seed", range(40))
 def test_dropping_superseded_records_never_changes_what_the_page_shows(world, monkeypatch, seed):
     assert _history(world, monkeypatch, seed, 90) == _history(world, monkeypatch, seed, 10_000)
+
+
+def test_settings_with_a_byte_order_mark_are_changed_and_written_without(world):
+    """The mark that PowerShell 5 puts there; what is written is what Claude Code writes itself."""
+    _settings(world).write_text("\ufeff" + OTHER_KEYS, encoding="utf-8")
+    cs.set_server(_account(world), "claude_ai_Meetings", "off")
+    after = _settings(world).read_text(encoding="utf-8")
+    assert json.loads(after)["permissions"]["deny"] == ["Read(//x/**)", "mcp__claude_ai_Meetings"]
+    assert cs.state(_account(world))["servers"]["claude_ai_Meetings"] == "off"

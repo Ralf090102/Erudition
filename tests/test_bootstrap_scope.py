@@ -785,6 +785,8 @@ def test_identity_reads_the_accounts_git_env(setup, monkeypatch, tmp_path):
     (config / "settings.json").write_text(json.dumps({"env": {"GIT_AUTHOR_EMAIL": "author@work.example"}}),
                                           encoding="utf-8")
     assert doctor.account_identity(setup["vault"], "tundra", config).email == "author@work.example"
+    (config / "settings.json").write_text("\ufeff" + json.dumps({"env": {"GIT_AUTHOR_EMAIL": "marked@work.example"}}), encoding="utf-8")
+    assert doctor.account_identity(setup["vault"], "tundra", config).email == "marked@work.example", "with a byte order mark"
 
 
 def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup, capsys):
@@ -796,6 +798,21 @@ def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup,
     assert not (setup["config"] / "CLAUDE.md").exists()
     code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1 and line in out.splitlines()
+
+
+def test_a_scope_template_in_another_encoding_is_said_with_its_line(setup, capsys):
+    """What was rendered from it before is left."""
+    _run(setup, capsys, "--scope", "tundra")
+    rendered = (setup["config"] / "CLAUDE.md").read_bytes()
+    template = setup["vault"] / "System/Claude/CLAUDE.scope.md"
+    template.write_bytes(template.read_bytes() + "\nfür alle\n".encode("cp1252"))
+    line = template.read_bytes().count(b"\n")
+    said = f"❌ CLAUDE.md: System/Claude/CLAUDE.scope.md isn't UTF-8 text (line {line}) → save it as UTF-8"
+    code, out = _run(setup, capsys, "--scope", "tundra")
+    assert code == 1 and f"{said}, then run again" in out.splitlines(), out
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
+    assert code == 1 and said in out.splitlines(), out
+    assert (setup["config"] / "CLAUDE.md").read_bytes() == rendered
 
 
 @pytest.mark.parametrize(("case", "lines", "code"), [
@@ -915,6 +932,8 @@ def test_bootstrap_makes_one_hook_of_the_two_that_a_way_back_left(setup, capsys,
     _run(setup, capsys, "--scope", "tundra")
 
     assert _settings(setup) == of_0_24_1
+
+
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere every hook runs in sh")

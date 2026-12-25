@@ -1351,6 +1351,21 @@ def test_a_file_that_powershell_saved_its_own_way_ends_no_command_in_a_traceback
     assert world.tree() == before
 
 
+def test_a_manifest_with_a_byte_order_mark_is_changed_as_one_without(world):
+    """The mark isn't written back: older releases, on the vault's other
+    machines too, take a marked manifest for no TOML."""
+    path = world.vault / "System/machines.toml"
+    text = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    after = []
+    for mark in (b"", b"\xef\xbb\xbf"):
+        path.write_bytes(mark + text)
+        assert access_plan.plan_approve(world.vault).lines == (), "the mark is no change of access"
+        assert path.read_bytes() == mark + text
+        access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), approve=False)
+        after.append(path.read_bytes())
+    assert after[0] == after[1] != text
+
+
 def test_a_lock_that_cant_be_replaced_leaves_nothing_approved_and_says_so(world, monkeypatch, capsys):
     """On Windows a program that opened it without sharing its deletion."""
     access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), approve=False)
