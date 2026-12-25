@@ -1034,7 +1034,7 @@ def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | No
         raise Failed("version", said.out.strip() or said.why)
     if problem := _ask_server(new, vault, left("server"), folder):
         raise Failed("server", problem)
-    return [f"{version}'s {fails}" for fails in _compare_doctors(new, old, vault, accounts, left, until, folder)]
+    return [f"{version}'s {fails}" for fails in _compare_doctors(version, new, old, vault, accounts, left, until, folder)]
 
 
 class _Said(NamedTuple):
@@ -1088,8 +1088,22 @@ def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: 
             return lines[-1] if lines else f"{type(exc).__name__}: {exc}"
 
 
+KNOWS_THE_NET = (0, 25, 0)
+
+
+def _the_net_is_new_to(version: str, account: str | None) -> tuple[str, ...]:
+    """What the doctor of a version from before the net under git-guard and
+    thread-filter says of an account whose hooks have it: it calls them
+    missing. They run in that version all the same, and the doctor of the
+    version in use, which knows them, says whether they are there."""
+    if rank(version) >= KNOWS_THE_NET:
+        return ()
+    return (f"hooks: settings.json lacks the --scope {account} hooks",
+            f"reach: the settings don't run the thread filter, so {account} can read every account's threads")
+
+
 def _compare_doctors(
-    new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], left: Callable[[Check], float], until: float, folder: Path,
+    version: str, new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], left: Callable[[Check], float], until: float, folder: Path,
 ) -> list[str]:
     """The version in use is asked only when the new one fails something, and
     then for each account: a doctor's run leaves its result for the page's
@@ -1114,7 +1128,8 @@ def _compare_doctors(
             raise Failed("doctor", f"{name} gives no result: {said[account].why}")
         if known is None and failing:
             alone.append(f"{name} fails this, and that of the version before gives no result to compare: {'; '.join(failing.values())}")
-        if known is not None and (more := [text for key, text in failing.items() if key not in known]):
+        excused = _the_net_is_new_to(version, account)
+        if known is not None and (more := [text for key, text in failing.items() if key not in known and text not in excused]):
             raise Failed("doctor", f"{name}: {'; '.join(more)}")
     for account, one in said.items():
         _keep_result(vault, account, one.out)
