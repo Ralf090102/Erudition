@@ -4357,7 +4357,7 @@
         "name": "Read",
         "kind": "file",
         "tokens": 497,
-        "target": "<code>/Shop-Site/README.md",
+        "target": "./README.md",
         "target_kind": "path",
         "times": 1,
         "by": "model"
