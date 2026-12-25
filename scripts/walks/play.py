@@ -29,6 +29,9 @@ from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
 MOST_TABS = 3
+MOST_WAIT = 30
+"""Seconds: a page whose server is gone asks for it every five, and a walk lets
+four questions in a row fail."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
 
 
@@ -43,7 +46,6 @@ class Try:
     steps: list[Step] = field(default_factory=list)
     at: list[dict[int, str]] = field(default_factory=list)
     """Where each tab was before each step, to begin again from there."""
-    watch: Callable[[str], None] = lambda what: None
 
     def __post_init__(self) -> None:
         self.judge = Judge(self.stage, self.map)
@@ -96,7 +98,7 @@ class Try:
     def _comes_to_rest(self, tab: Tab, number: int) -> bool:
         """Once the page waits for no answer and says no more that its server
         is gone. It is given the time its own next question needs."""
-        for _ in range(16):
+        for _ in range(MOST_WAIT):
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return False
@@ -318,12 +320,13 @@ class Try:
 
 
 def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: Name | None = None, shots: Path | None = None,
-         is_known: Callable[[Name], Any] | None = None) -> tuple[Finding | None, Try]:
+         is_known: Callable[[Name], Any] | None = None, tell: Callable[[int], None] = lambda number: None) -> tuple[Finding | None, Try]:
     """Take these steps in a new world. The first finding, or the first one
-    named `wanted`; what `is_known` is passed over."""
+    named `wanted`; what `is_known` is passed over. `tell` hears of each step."""
     one = Try(stage, whole)
     steps = list(steps)
     for number, step in enumerate(steps):
+        tell(number)
         one.take(step)
         if shots:
             for at, tab in enumerate(stage.tabs):
@@ -338,7 +341,7 @@ def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: Name | None = 
 def first(one: Try, step: Step, wanted: Name | None = None, is_end: bool = False, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
     """The finding of the last step, named after it. The others are dropped."""
     for found in one.judge.found:
-        named = Finding(found.rule, found.place, found.expected, found.seen, "" if ", until " in found.place else "going back" if is_end else name_of(step, one.map))
+        named = found.after("going back" if is_end else name_of(step, one.map))
         if named.name == wanted if wanted else not (is_known and is_known(named.name)):
             one.judge.found.clear()
             return named

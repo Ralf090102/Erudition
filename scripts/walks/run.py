@@ -11,7 +11,7 @@ Run it with the playwright package beside this repo:
   env -u CLAUDE_CONFIG_DIR uv run --with playwright==1.66.1 python scripts/walks/run.py …
 
 `--seed` takes the same steps again, `--walks` ends after so many walks instead
-of minutes, `--log` keeps every step. A new failure is written to `found/`; one
+of minutes, `--first` at the first new failure, `--log` keeps every step. A new failure is written to `found/`; one
 that is known has its path in `paths/open/`, and is counted under it.
 
 Everything runs in one temporary folder, with its own home. A small process
@@ -53,7 +53,7 @@ processes. Above that it is ended and another one begins."""
 LOOK_EVERY = 3.0
 AT_MOST = 900.0
 """Seconds for the saved paths, or for one."""
-SILENT = 30.0
+SILENT = 45.0
 """A walker that says nothing for so long is stuck, and another one begins."""
 CHROMIUM = ["--disable-frame-rate-limit", "--disable-gpu-vsync", "--renderer-process-limit=2", "--lang=en-GB"]
 Known = list[tuple[str, tuple[str, str, str]]]
@@ -245,6 +245,7 @@ class Report:
         self.new: dict[tuple[str, str, str], dict[str, Any]] = {}
         self.unsteady: list[dict[str, Any]] = []
         self.lost: list[str] = []
+        self.is_found = False
         self.last: dict[Any, tuple[float, dict[str, Any]]] = {}
 
     def hear(self, who: Any, one: dict[str, Any], known: Known) -> None:
@@ -275,6 +276,7 @@ class Report:
                 self.unsteady.append(one)
             else:
                 self.new[found.name] = {"found": found, "steps": one["steps"], "count": 1}
+                self.is_found = True
                 print(f"  {time.monotonic() - self.began:6.0f} s  new: {' | '.join(found.name)}, {len(one['steps'])} steps", flush=True)
         if "once" in one:
             self.unsteady.append(one)
@@ -364,7 +366,7 @@ def walk(given: argparse.Namespace) -> int:
         try:
             for number in range(given.walkers):
                 start(number, 0)
-            while running:
+            while running and not (given.first and report.is_found):
                 time.sleep(LOOK_EVERY)
                 them = processes()
                 families = {number: family(them, process.pid) for number, (process, _) in running.items()}
@@ -491,7 +493,7 @@ def main() -> int:
     told.add_argument("--log", default="")
     told.add_argument("--path", default="")
     told.add_argument("--shots", default="")
-    for name in ("--saved", "--teeth", "--server", "--as-walker"):
+    for name in ("--saved", "--teeth", "--server", "--first", "--as-walker"):
         told.add_argument(name, action="store_true")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)

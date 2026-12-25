@@ -3,9 +3,9 @@
     {"name": "health", "is": "#/health.*", "at": "#/health", "what": "each machine's report, and the notes' errors", "follows": true}
   ],
   "controls": [
-    {"k": "fold *", "does": "opens and closes a part", "kind": "show", "on": ["home", "health"]}
   ],
   "left_out": [
+    {"k": "fold *", "why": "`healthPanel` draws it, which no view shows any more; the folds of the other parts have their own line"},
     {"k": "update *", "why": "a line that only holds the focus"},
     {"k": "install *", "why": "stands only where Erudition was installed as a program that can replace itself: the walk runs it from the repo, and an install would ask PyPI. tests/test_updates.py and scripts/ui_checks/home.py go through it"},
     {"k": "install yes *", "why": "as `install *`"},

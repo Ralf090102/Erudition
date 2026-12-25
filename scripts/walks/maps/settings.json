@@ -39,6 +39,12 @@
     {"k": "offer *", "why": "stands only when a zone that opens links to a closed folder outside every zone; tests/test_access_runs.py goes through it"},
     {"k": "licence *", "why": "leads to a text file, which is the browser's own view; leaving the page is walked by a reload and by closing the tab"}
   ],
+  "alone": [
+    {"says": "Access changed since you looked. Look again.", "why": "only this tab had looked"},
+    {"section": "Applied", "why": "what came of it is told to the tab that applied it"},
+    {"says": "No answer came. Try again.", "why": "only this tab had asked"},
+    {"says": "Nothing was approved. *", "why": "only this tab had applied it"}
+  ],
   "named": [
     {"in": "access.js", "by": "key", "k": ["access of", "access plan", "access done", "access waiting"]},
     {"in": "access.js", "by": "all key", "k": ["all *", "all zones *"]},

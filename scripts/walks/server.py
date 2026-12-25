@@ -585,7 +585,7 @@ def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_know
 
 def first(one: Try, wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
     """The finding of the last step, named after it. The others are dropped."""
-    found, one.found = [Finding(each.rule, each.place, each.expected, each.seen, name_of(one.steps[-1])) for each in one.found], []
+    found, one.found = [each.after(name_of(one.steps[-1])) for each in one.found], []
     return next((each for each in found if (each.name == wanted if wanted else not (is_known and is_known(each.name)))), None)
 
 
@@ -649,7 +649,7 @@ class Walker:
             account = stage.tabs[step["tab"]].account if "tab" in step else ""
             for who in [account] if "tab" in step else {tab.account for tab in stage.tabs}:
                 self.done[name_of(step), who] += 1
-            found = [Finding(each.rule, each.place, each.expected, each.seen, name_of(step)) for each in one.found]
+            found = [each.after(name_of(step)) for each in one.found]
             one.found.clear()
             self.say({"step": step, "walk": self.number, "took": time.monotonic() - began, "found": [each.name for each in found]})
             for each in found:

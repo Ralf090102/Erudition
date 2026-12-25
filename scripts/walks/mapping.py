@@ -11,13 +11,15 @@ A part holds
   key as the script writes it, when that says less (`save *` for `save draft
   *`). `open` is the control that has to be pressed to see it, `after` what has
   to have happened, `who` whom it is there for, `with` the keys that work it,
-  `fills` what is typed in it. A `generic` one is walked by its exact ones;
+  `fills` what is typed in it, `at` the
+  address where it surely stands. A `generic` one is walked by its exact ones;
 - `left_out`: `{k, why}`, the controls no walk presses;
 - `named`: `{in, by, k}`: where a script gives a control a key by a name and
   not by a text, the keys that this name can be;
 - `moves` and `around`: `{do, does, …}`, what a person does with the tab, and
   what happens beside it;
-- `alone`: `{k, why}`, the controls whose state only their own tab knows.
+- `alone`: `{k, why}`, `{says, why}` or `{section, why}`, the controls, sentences
+  and sections that only their own tab knows.
 
 `drawn` reads the page's scripts and tells every key that they can give a
 control, so a test can hold the map to them. `specs/v22/map.md` is `render()`."""
@@ -359,7 +361,7 @@ def render(whole: Map) -> str:
     lines += ["## Left out", ""]
     lines += _table(("Control", "Why"), [(_code(k), _cell(why)) for k, why in sorted(whole.left_out.items())])
     lines += ["## What only one tab knows", "", "Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.", ""]
-    lines += _table(("Control", "Why"), [(_code(one["k"]), _cell(one["why"])) for one in whole.alone])
+    lines += _table(("What", "Why"), [(_code(one["k"]) if "k" in one else f"“{_cell(one['says'])}”" if "says" in one else f"the section {_cell(one['section'])}", _cell(one["why"])) for one in whole.alone])
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

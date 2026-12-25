@@ -56,11 +56,20 @@ class Chooser:
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
         lot.shuffle(them)
-        return lot.choice(sorted(them, key=lambda one: self.done[one] + self.missed[one] / 2)[:among])
+        return lot.choice(sorted(them, key=self._weight)[:among])
 
-    def target(self, lot: random.Random) -> tuple[Control, str]:
+    def _weight(self, one: tuple[str, str]) -> float:
+        return self.done[one] + self.missed[one] / 2
+
+    def target(self, lot: random.Random, place: str, here: str) -> tuple[Control, str]:
+        """A control that was pressed least, and by whom: one of the view that
+        is open rather than one that has to be gone to."""
         them = {(one.k, account): one for one in self.controls for account in ("", world.ACCOUNT) if account == "" or one.more.get("who") != "owner"}
-        name = self._least(lot, list(them), 12)
+        near = [name for name, one in them.items() if name[1] == here and place in one.more["on"]]
+        far = self._least(lot, list(them), 12)
+        name = self._least(lot, near, 6) if near and lot.random() < 0.7 else far
+        if self._weight(name) > self._weight(far) + 3:
+            name = far
         return them[name], name[1]
 
     def outside(self, lot: random.Random, place: str, account: str) -> dict[str, Any]:
@@ -129,7 +138,7 @@ class Walk:
 
     def seek(self, lot: random.Random) -> None:
         """Plan the way to a control that was pressed least."""
-        control, account = self.chooser.target(lot)
+        control, account = self.chooser.target(lot, self.place(self.tab), self.account(self.tab) if self.tab < len(self.stage.tabs) else "")
         self.target = (control.k, account)
         self.plan.clear()
         mine = [number for number in self.tabs() if self.account(number) == account and self.lives(number)]
@@ -150,8 +159,8 @@ class Walk:
         if control.more.get("narrow"):
             self.plan.append({"do": "window", "tab": tab, "width": 390, "then": 0})
         place = lot.choice(more.get("from") or more["on"])
-        if self.place(tab) != place or more.get("before"):
-            self.plan.append({"do": "go", "tab": tab, "at": self.address(lot, place, account)})
+        if self.place(tab) != place or more.get("before") or "at" in more:
+            self.plan.append({"do": "go", "tab": tab, "at": more.get("at") or self.address(lot, place, account)})
         for step in more.get("first", []):
             self.plan.append(self._fitted(lot, step, tab))
         if "open" in more:
@@ -317,7 +326,7 @@ class Walk:
             self.plan.extend(self.begin(lot))
         if self.plan:
             is_open = self.plan[0]["do"] == "open"
-            if not is_open and lot.random() < 0.3 and self.taken > 1:
+            if not is_open and lot.random() < 0.2 and self.taken > 1:
                 step: Step | None = self.around(lot)
             else:
                 step = self.next_of_plan(lot)
@@ -326,6 +335,7 @@ class Walk:
         else:
             step = None
         if step is None:
+            kind = "seek" if kind == "move" and lot.random() < 0.5 else kind
             step = {"touch": self.touch, "around": self.around, "move": self.move}.get(kind, lambda lot: None)(lot)
         if step is None:
             self.seek(lot)
@@ -500,7 +510,7 @@ class Walker:
             return False
         steps = walk.one.steps
         last = "going back" if kind == "end" else name_of(steps[-1], self.map) if steps else ""
-        found = [Finding(one.rule, one.place, one.expected, one.seen, "" if ", until " in one.place else last) for one in walk.one.judge.found]
+        found = [one.after(last) for one in walk.one.judge.found]
         walk.one.judge.found.clear()
         self.say({"step": steps[-1] if steps and kind != "end" else None, "walk": self.number, "took": time.monotonic() - started, "found": [one.name for one in found]})
         for one in found:
@@ -530,14 +540,16 @@ class Walker:
         try:
             whole = self.stage
 
+            def tell(number: int) -> None:
+                self.say({"tries": number})
+
             def plays(them: list[Step]) -> tuple[list[Step], Finding] | None:
-                self.say({"tries": len(them)})
-                found, played = play(whole, self.map, them, one.name)
+                found, played = play(whole, self.map, them, one.name, tell=tell)
                 return (played.steps, found) if found else None
 
             begins = (from_here(steps, at, last) for last in (1, 2, 3, 5, 8) if last < len(steps))
             if short := shorten(plays, steps, begins, simpler, self.is_late):
-                held = sum(play(self.stage, self.map, short[0], short[1].name)[0] is not None for _ in range(3))
+                held = sum(play(whole, self.map, short[0], short[1].name, tell=tell)[0] is not None for _ in range(3))
         except Exception as error:  # noqa: BLE001
             self._lose(error)
         if short is None:

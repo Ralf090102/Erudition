@@ -1,5 +1,5 @@
 """What a walk stands on: one world, its server and its clock. There is no
-browser here: `stage.py` adds the tabs, `asker.py` asks the server itself.
+browser here: `stage.py` adds the tabs, `server.py` asks the server itself.
 
 Time stands still between two calls. A process that is warm beside this one
 (`child.py`) forks the server for each start."""

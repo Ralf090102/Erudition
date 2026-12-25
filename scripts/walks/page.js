@@ -66,11 +66,17 @@
   const answers = [], trouble = [], leaks = [];
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
+  /* What a person does; of all other questions some only say that the tab is there. */
+  const WRITES = /^\/api\/(access\/apply|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
+  const OWN = /^\/api\/(bye|changes|count|hello|login|ping)$/;
+  function kindOf(path, body) {
+    if (WRITES.test(path) || path === "/api/objectives" && String(body).includes('"request"')) return "write";
+    return OWN.test(path.split("?")[0]) ? path.startsWith("/api/changes") ? "news" : "own" : "read";
+  }
   /* The first fault that fits this question; it is used up by it, unless it
      holds until a time. */
-  function faultFor(path, method) {
-    const is = one => one.on === "all" || (one.on === "write" ? method === "POST" && !/\/api\/(hello|changes|login)/.test(path)
-      : one.on === "read" ? method === "GET" : one.on === "news" ? path.startsWith("/api/changes") : path.startsWith(one.on));
+  function faultFor(path, body) {
+    const is = one => one.on === "all" || one.on === kindOf(path, body) || one.on.startsWith("/") && path.startsWith(one.on);
     faults = faults.filter(one => one.until === undefined || one.until > now);
     const found = faults.find(is);
     if (found && found.until === undefined) faults.splice(faults.indexOf(found), 1);
@@ -88,8 +94,8 @@
     } finally { asked--; }
   }
   window.fetch = async (url, options = {}) => {
-    const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), method = options.method ?? "GET", signal = options.signal;
-    const fault = faultFor(path, method);
+    const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
+    const fault = faultFor(path, options.body);
     open++;
     try { return await answered(url, options, path, signal, fault); } finally { open--; }
   };
@@ -299,6 +305,9 @@
     return taken;
   }
 
+  /* Whether the page drew its view and waits for no answer. */
+  const isThere = () => open === 0 && document.getElementById("app")?.getAttribute("aria-busy") === "false" && !!document.querySelector("#rail [data-k]");
+
   /* What leads out of the page stays unopened; the page still hears the press. */
   addEventListener("click", event => {
     const link = event.target.closest?.("a[href]");
@@ -315,7 +324,7 @@
     begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },
     jump(ms) { wall += ms; keep(); },
     clock(at, elapsed) { wall = at; now = elapsed; keep(); },
-    advance, look, shows, place, find: (k, nth) => !!find(k, nth),
+    advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     calm() { faults = []; },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },

@@ -203,8 +203,11 @@ class Stage(Ground):
         name = (tab.account, tab.thread)
         fresh, state = self.beside.get(name), tab.run("() => JSON.stringify(history.state)")
         if fresh is None:
-            fresh = self.beside[name] = self.open(tab.account, tab.thread, "new")
-            fresh.page.reload(wait_until="load") if fresh.run("() => !sessionStorage.getItem('key')") else None
+            fresh = self.beside[name] = self.fresh = self.open(tab.account, tab.thread, "new")
+            for _ in range(10):
+                self.settle(0)
+                if fresh.run("() => !!sessionStorage.getItem('key')"):
+                    break
         if fresh.page.viewport_size != tab.page.viewport_size and tab.page.viewport_size:
             fresh.page.set_viewport_size(tab.page.viewport_size)
         fresh.run("([at, state, wall, now]) => { __walk.clock(wall, now); history.replaceState(JSON.parse(state), '', at || '#/'); }",

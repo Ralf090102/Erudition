@@ -13,6 +13,7 @@ or broken as `bin/t3-mode` says."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shutil
@@ -168,7 +169,7 @@ It runs at **220 degrees**, see [[Bakery]] and [[Bakery#Decisions|the decisions]
 print("warm")
 ```
 
-{"".join(f"Paragraph {i} about how the oven behaves in winter." + chr(10) * 2 for i in range(24))}
+{"".join(f"Paragraph {i} about how the oven behaves in winter." + chr(10) * 2 for i in range(90))}
 ## The end
 
 Back to [[Bakery]].
@@ -284,6 +285,32 @@ def said(thread: str, status: str = "completed", questions: tuple[str, ...] = ()
         "link": f"https://app.t3.codes/threads/env-page/{thread}"}})
 
 
+class Goes(page_world.Transcript):
+    """What a session writes later, after what it wrote."""
+
+    def __init__(self, path: Path, at: dt.datetime, n: int):
+        first = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[0])
+        super().__init__(first["sessionId"], Path(first["cwd"]))
+        self.path, self.at, self.calls = path, at.astimezone(dt.timezone.utc), 1000 + n * 10
+
+    def add(self, kind: str, **fields: object) -> None:
+        self.at += dt.timedelta(milliseconds=1)
+        self.lines.append(json.dumps({**self.base, "type": kind, "timestamp": f"{self.at:%Y-%m-%dT%H:%M:%S}.{self.at.microsecond // 1000:03}Z", **fields}))
+
+    def go_on(self) -> None:
+        with open(self.path, "a", encoding="utf-8", newline="\n") as file:
+            file.write("".join(line + "\n" for line in self.lines))
+
+
+def looks_around(home: Path) -> None:
+    """Each session ends with a command that the Story counts as routine."""
+    for path in home.glob(".claude*/projects/-code/*.jsonl"):
+        last = [json.loads(line)["timestamp"] for line in path.read_text(encoding="utf-8").splitlines() if '"timestamp"' in line][-1]
+        log = Goes(path, dt.datetime.fromisoformat(last.replace("Z", "+00:00")), 0)
+        log.tool("Bash", {"command": "ls docs"}, "prices.md", 30_000)
+        log.go_on()
+
+
 def summed_up(log: page_world.Transcript, text: str) -> None:
     """What the compaction before it left of the talk."""
     log.add("user", isCompactSummary=True, message={"role": "user", "content": text})
@@ -364,6 +391,7 @@ def build(root: Path) -> None:
     shop = shop_session(vault).save(home / ".claude")
     _bind(vault, SHOP, shop)
     page_world.subagent(shop, "a1", code / "Shop-Site", reads=[code / "Shop-Site/specs/board.md"], call="toolu_look")
+    looks_around(home)
     for config in (".claude", ".claude-acme"):
         path = home / config / "settings.json"
         held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

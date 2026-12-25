@@ -36,6 +36,7 @@
     {"do": "outside", "what": "a Daily is deleted", "does": "a day's note is deleted", "on": ["home", "waiting", "log", "thread"]},
     {"do": "outside", "what": "a thread goes on", "does": "a session is asked something and works on", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "a thread compacts", "does": "a session compacts", "on": ["thread", "home", "project"]},
+    {"do": "outside", "what": "threads use many tools", "does": "every session uses ten tools it had not used", "on": ["thread"]},
     {"do": "outside", "what": "a thread asks", "does": "a session asks the person something", "on": ["thread", "home", "project", "waiting"]},
     {"do": "outside", "what": "a thread is answered", "does": "the question is answered", "on": ["thread", "home", "project", "waiting"]},
     {"do": "outside", "what": "a thread ends", "does": "T3 Code no longer lists the thread as it did", "on": ["thread", "home", "project"]},

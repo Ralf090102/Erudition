@@ -229,23 +229,6 @@ def _transcript(stage: Stage, thread: str) -> Path | None:
     return path if path.exists() else None
 
 
-class _Goes(world.page_world.Transcript):
-    """What a session writes now, after what it wrote."""
-
-    def __init__(self, path: Path, at: dt.datetime, n: int):
-        first = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[0])
-        super().__init__(first["sessionId"], Path(first["cwd"]))
-        self.path, self.at, self.calls = path, at.astimezone(dt.timezone.utc), 1000 + n * 10
-
-    def add(self, kind: str, **fields: object) -> None:
-        self.at += dt.timedelta(milliseconds=1)
-        self.lines.append(json.dumps({**self.base, "type": kind, "timestamp": f"{self.at:%Y-%m-%dT%H:%M:%S}.{self.at.microsecond // 1000:03}Z", **fields}))
-
-    def go_on(self) -> None:
-        with open(self.path, "a", encoding="utf-8", newline="\n") as file:
-            file.write("".join(line + "\n" for line in self.lines))
-
-
 def _threads() -> list[str]:
     return list(world.THREADS)
 
@@ -275,7 +258,7 @@ def thread_goes_on(stage: Stage, n: int) -> Did | None:
     path = _transcript(stage, thread)
     if path is None:
         return None
-    log = _Goes(path, now(stage), n)
+    log = world.Goes(path, now(stage), n)
     mark = world.HIDDEN if world.THREADS[thread] == "" else world.OWN
     log.prompt(f"Go on with {word(n, 'asked')} {mark}prompt")
     log.tool("mcp__my-notes__read_note", {"path": (world.OVEN, world.BEDS, world.OVEN)[n % 3]}, "x" * 4000, 90_000 + n % 40 * 1000)
@@ -285,11 +268,24 @@ def thread_goes_on(stage: Stage, n: int) -> Did | None:
     return ()
 
 
+def many_tools(stage: Stage, n: int) -> Did | None:
+    """Every thread uses more tools than its list shows at first."""
+    did = False
+    for thread in _threads():
+        if path := _transcript(stage, thread):
+            log = world.Goes(path, now(stage), n)
+            for i in range(10):
+                log.tool(f"mcp__shop__shelf_{i}", {"of": word(n, "shelf")}, "x" * 6000, 60_000 + i * 2000)
+            log.go_on()
+            did = True
+    return () if did else None
+
+
 def thread_compacts(stage: Stage, n: int) -> Did | None:
     path = _transcript(stage, _threads()[n % 3])
     if path is None:
         return None
-    log = _Goes(path, now(stage), n)
+    log = world.Goes(path, now(stage), n)
     log.compaction(150_000, 14_000)
     if n % 4:
         world.summed_up(log, f"So far: {word(n, 'summed')}.")
@@ -303,7 +299,7 @@ def thread_asks(stage: Stage, n: int) -> Did | None:
     path = _transcript(stage, thread)
     if path is None:
         return None
-    log = _Goes(path, now(stage), n)
+    log = world.Goes(path, now(stage), n)
     question = {"questions": [{"question": f"Which flour, {word(n, 'question')}?", "header": "Flour", "options": [], "multiSelect": False}]}
     call = f"toolu_ask{n}"
     log.add("assistant", message={"model": world.page_world.MODEL, "content": [{"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": question}],
@@ -319,7 +315,7 @@ def thread_answered(stage: Stage, n: int) -> Did | None:
         asked = re.findall(r'"id": "(toolu_ask\d+)"', path.read_text(encoding="utf-8")) if path else []
         if path is None or not asked or f'"tool_use_id": "{asked[-1]}"' in path.read_text(encoding="utf-8"):
             continue
-        log = _Goes(path, now(stage), n)
+        log = world.Goes(path, now(stage), n)
         log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": asked[-1], "content": "Rye"}]})
         log.go_on()
         _said(stage, thread, world.said(thread, "running"))
@@ -553,6 +549,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a draft changes": draft_changed,
     "a Daily is deleted": daily_deleted,
     "a thread goes on": thread_goes_on,
+    "threads use many tools": many_tools,
     "a thread compacts": thread_compacts,
     "a thread asks": thread_asks,
     "a thread is answered": thread_answered,

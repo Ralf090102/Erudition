@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 Step = dict[str, Any]
 Name = tuple[str, str, str]
+WHOLE = re.compile(r", (until|before) ")
+"""A place that says by itself when it is so: the last step adds nothing."""
 TRIES = 90
 """How many new worlds one finding may cost to shorten."""
 
@@ -28,6 +30,10 @@ class Finding:
     @property
     def name(self) -> tuple[str, str, str]:
         return self.rule, self.place, self.last
+
+    def after(self, last: str) -> Finding:
+        """The finding with the step that it came with."""
+        return replace(self, last="" if WHOLE.search(self.place) else last)
 
 
 def save(folder: Path, found: Finding, steps: list[Step]) -> Path:

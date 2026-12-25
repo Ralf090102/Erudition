@@ -61,12 +61,6 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `whole log` | leads to the whole Log | lead | home |  |
 | `refresh` | loads Home again | ask | home |  |
 
-## Controls: health
-
-| Control | What it does | Kind | Where | What it needs |
-|---|---|---|---|---|
-| `fold *` | opens and closes a part | show | home, health |  |
-
 ## Controls: memories
 
 | Control | What it does | Kind | Where | What it needs |
@@ -188,7 +182,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `again` | loads a view or a part again that couldn't be loaded | ask | home, note, memories, settings appearance, search | an answer that failed; a question for read failed |
 | `copy *` | copies a command | show | home, waiting, health |  |
 | `sync` | syncs the vault now | ask | home, thread |  |
-| `access sync` | syncs the access that was just approved | ask | settings access | a sync that failed; a change of access waits; go `#/`; go `#/settings/access`; press `access look`; press `access apply` |
+| `access sync` | syncs the access that was just approved | ask | settings access | a sync that failed; a change of access waits; go `#/`; go `#/settings/access`; press `access look`; press `access apply`; only the owner has it |
 | `sync *` | sends changed access files | ask | home | a sync that found changed access files; a change of access waits; press `sync`; only the owner has it |
 
 ## Controls: thread
@@ -199,10 +193,10 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `compact text *` | holds what a compaction should keep | field | home, thread |  |
 | `compact *` | asks T3 Code to compact the thread | write | home, thread |  |
 | `open fills/*` | opens and closes a group, or a part of it, of what fills the context | show | thread |  |
-| `more fills/*` | shows the whole of a long group | show | thread |  |
+| `more fills/*` | shows the whole of a long group | show | thread | a thread used more than eight tools; open `open fills/tools`; threads use many tools |
 | `switch server *` | turns a server off or on in the account's settings | write | thread | open `open fills/servers` |
 | `setting * * *` | sets a skill to on, name only or off | write | thread | open `open fills/system` |
-| `turn off unused *` | turns off every server the thread never used | write | thread | open `open fills/servers` |
+| `turn off unused *` | turns off every server the thread never used | write | thread | an unused server is on; open `open fills/servers`; an account's settings change |
 | `back on * *` | turns back on what was turned off here | write | thread | something was turned off; press `open fills/servers`; press `switch server *` or `turn off unused *` |
 | `how` | swaps what fills the context for how it got here | show | thread |  |
 | `how *` | opens and closes a turn, or a subagent's window, or leads to a note | show | thread | open `how` |
@@ -267,6 +261,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a Daily is deleted | a day's note is deleted | home, waiting, log, thread |
 | a thread goes on | a session is asked something and works on | thread, home, project |
 | a thread compacts | a session compacts | thread, home, project |
+| threads use many tools | every session uses ten tools it had not used | thread |
 | a thread asks | a session asks the person something | thread, home, project, waiting |
 | a thread is answered | the question is answered | thread, home, project, waiting |
 | a thread ends | T3 Code no longer lists the thread as it did | thread, home, project |
@@ -326,6 +321,7 @@ Up to three tabs are open, of the owner and of a work account.
 | `all offers *` | `all *` over more than twenty offers: the same control over a longer list |
 | `all zones *` | `all *` over more than ten zones: the same control over a longer list |
 | `fix *` | `stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each |
+| `fold *` | `healthPanel` draws it, which no view shows any more; the folds of the other parts have their own line |
 | `fold unopened *` | stands only where this machine keeps sessions for 30 days or more and none opened the memory: the walk's world is a day old. Its row is the one of `fold same *` |
 | `install *` | stands only where Erudition was installed as a program that can replace itself: the walk runs it from the repo, and an install would ask PyPI. tests/test_updates.py and scripts/ui_checks/home.py go through it |
 | `install no *` | as `install *` |
@@ -348,6 +344,10 @@ Up to three tabs are open, of the owner and of a work account.
 
 Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.
 
-| Control | Why |
+| What | Why |
 |---|---|
+| “Access changed since you looked. Look again.” | only this tab had looked |
+| the section Applied | what came of it is told to the tab that applied it |
+| “No answer came. Try again.” | only this tab had asked |
+| “Nothing was approved. *” | only this tab had applied it |
 | `compact *` | what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told |

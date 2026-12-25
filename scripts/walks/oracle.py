@@ -463,9 +463,13 @@ class Judge:
 
     def _claim_access(self, tab: int) -> None:
         def tables() -> list[dict[str, Any]]:
-            found = []
+            """What each account is to get, and what it has; nothing where that can't be read."""
+            found: list[dict[str, Any]] = []
             for rel in (world.WANTED, world.APPROVED):
-                whole = tomllib.loads((self.stage.vault / rel).read_text(encoding="utf-8"))
+                try:
+                    whole = tomllib.loads((self.stage.vault / rel).read_text(encoding="utf-8"))
+                except (OSError, tomllib.TOMLDecodeError):
+                    whole = {}
                 found.append({name: {zone["zone"]: sorted(zone["allow"]) for zone in one.get("grants", [])} for name, one in whole.get("accounts", {}).items() if name != "personal"})
             return found
 
@@ -565,13 +569,13 @@ class Judge:
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done")
             elif claim.is_held and is_quiet or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
-                self._hold(claim, claim.holds(), "the page says that it is done")
+                self._hold(claim, claim.holds(), "the page says that it is done", is_out=self.place(look) == "out")
             elif self.stage.elapsed - claim.began > 60:
                 self.claims.remove(claim)
 
-    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk") -> None:
+    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk", is_out: bool = False) -> None:
         if seen is not None:
-            self._say("R2", claim.verb, f"{said}, so {expected}", seen)
+            self._say("R2", f"{claim.verb}, before the tab was shut out" if is_out and claim.is_held else claim.verb, f"{said}, so {expected}", seen)
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
         texts = notes(now)
@@ -630,9 +634,10 @@ def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]
     """What a tab shows and a new one doesn't, and the other way round:
     `(part, whose, line)`. What the map says that only one tab knows is left
     out."""
-    found, alone = [], [pattern(one["k"]) for one in whole.alone]
+    found = []
+    alone = [(at, pattern(one[name])) for one in whole.alone for name, at in (("k", 0), ("says", 1), ("section", 3)) if name in one]
     for part in new:
-        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not any(one.fullmatch(line[0]) for one in alone)] for side in (own, new))
+        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not any(one.fullmatch(line[at]) for at, one in alone)] for side in (own, new))
         if one == other:
             continue
         left = list(other)
@@ -666,9 +671,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         return None
     for last in (False, True):
         with stage.reference(tab, look.at) as fresh:
-            stage.settle(0)
-            if not _open_alike(stage, tab, fresh):
-                return None
+            _comes_up(stage, fresh)
+            _open_alike(stage, tab, fresh)
             own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
             found = differences(own, new, judge.map)
         if not found:
@@ -680,7 +684,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         tab.run("() => __walk.hide(false)")
         stage.settle(QUIET)
         with stage.reference(tab, look.at) as fresh:
-            stage.settle(0)
+            _comes_up(stage, fresh)
             _open_alike(stage, tab, fresh)
             own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
             again = differences(own, new, judge.map)
@@ -692,11 +696,21 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         found, where = others, region(others[:1], own, new)
     else:
         later = ", until the view is entered again"
-    lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in found[:4]]
+    told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
+    lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))
 
 
 FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$")
+
+
+def _comes_up(stage: Stage, fresh: Tab) -> None:
+    """Until the new tab drew its view. One that never does is compared as it is."""
+    stage.settle(0)
+    for _ in range(10):
+        if fresh.run("() => __walk.isThere()"):
+            return
+        stage.settle(1)
 
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:
@@ -710,7 +724,7 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
 FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")
 
 
-def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> bool:
+def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
     """Open and close in the new tab what is open and closed in the other, and
     narrow the list as it is narrowed there."""
     if (narrowed := tab.run("() => __walk.value('filter')")) and fresh.run("() => __walk.value('filter')") is not None:
@@ -722,12 +736,8 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> bool:
             k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
             else k not in own or k.startswith("earlier ") and own[k]["says"] != one["says"])]
         press = [k for k in press if not re.match(r"links as ", k) or k not in own]
-        if not press:
-            return True
-        for k in press[:1]:
-            if not fresh.run("k => __walk.click(k)", k):
-                return True
+        if not press or not fresh.run("k => __walk.click(k)", press[0]):
+            return
         stage.pass_time(0.1, only=fresh)
         stage.settle(0)
-    return True
 

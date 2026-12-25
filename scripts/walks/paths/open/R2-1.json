@@ -1,0 +1,13 @@
+{
+  "name": ["R2", "approve, before the tab was shut out", ""],
+  "also": [["R2", "*, before the tab was shut out", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "press", "tab": 0, "k": "approve d5", "then": 0},
+    {"do": "outside", "what": "the account's access is taken away", "n": 1, "then": 7}
+  ],
+  "expected": "the page says that it is done, so it is so on the disk",
+  "seen": "the draft stands 0 times in the Log and 1 times among what waits"
+}
