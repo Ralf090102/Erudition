@@ -1003,6 +1003,35 @@ def check_the_rails_current_item_follows_the_route(site: Callable[..., Site]) ->
             assert marked.locator(".name").inner_text() == current, (at, marked.inner_text())
 
 
+def check_the_banner_leads_home(site: Callable[..., Site], shots: Path) -> None:
+    """From any view, by mouse and by keyboard. In the menu under 900 px it
+    closes it, as a place does, also when Home is shown already."""
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP)
+    banner = page.locator("#rail").get_by_role("link", name="Erudition", exact=True)
+    for at in ("#/memories", f"#/project/{BAKERY}", "#/thread"):
+        go(page, at)
+        banner.click()
+        page.wait_for_url("**/#/")
+        soon(page, lambda: inner_texts(page.locator("#rail [aria-current=page] .name")) == ["Home"])
+    go(page, "#/log")
+    banner.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/#/")
+    banner.hover()
+    assert banner.evaluate("el => getComputedStyle(el).textDecorationLine") == "none"
+    page.screenshot(path=shots / "banner-hover.png", clip={"x": 0, "y": 0, "width": 240, "height": 150})
+    page.set_viewport_size({"width": 400, "height": 900})
+    for at in ("#/memories", "#/"):
+        go(page, at)
+        page.get_by_role("button", name="Menu", exact=True).click()
+        banner.click()
+        page.locator("#rail").wait_for(state="hidden")
+        page.wait_for_url("**/#/")
+        assert not page.evaluate("document.getElementById('main').inert"), at
+
+
 def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots: Path) -> None:
     """T10: under 900 px the rail is a sheet the header band's menu opens;
     nothing scrolls sideways; Escape and a chosen place close it."""

@@ -217,6 +217,7 @@ export function goRound(panel, event) {
 narrow.addEventListener("change", () => { if (!narrow.matches && R.open) sheet(false, null); });
 $("scrim").addEventListener("click", () => sheet(false));
 $("find").addEventListener("submit", closeOnNarrow);
+$("to-home").addEventListener("click", closeOnNarrow);
 addEventListener("keydown", event => {
   if (event.key === "Escape" && R.open) sheet(false);
   if (event.key === "Tab" && R.open) goRound($("rail"), event);
