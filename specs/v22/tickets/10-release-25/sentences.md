@@ -25,6 +25,13 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 - `bootstrap --dry-run` says what would change in each file.
 - Files saved with a byte order mark are read; Erudition writes them back without it, except for the deny rules in an account's settings.
 
+**08 part C**, at the guard's list
+
+- Instead of "Listings (`ls ~`, `find ~ -name x`) run, and `cd`, `git -C` and Erudition's own commands may name the vault": Listings (`ls ~`, `find ~ -name x`) run, but not a `find` from above the vault that hands what it finds to a program that shows it (`-exec cat`, `| xargs grep`); `-not -path '*/<the vault's folder>/*'` before the other tests leaves the vault out. `cd`, `git -C` and Erudition's own commands may name the vault; git may show its state and history there (`status`, `log --oneline`, `diff --stat`), and lines of its files only for a file or folder that is named (`git show HEAD:<note>`).
+- At the end of the line on access: A command that only names such a module beside the word "python" runs, as a search or a commit message does.
+
+**08 part E** wrote its own sentences into the Recovery section.
+
 ## CLAUDE.md
 
 **01**
@@ -49,3 +56,11 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 - Whoever keeps or judges what is in a file reads it with `bootstrap.text_and_bytes`, which raises for one that can't be read; `_read` is only for a text that is rendered anew. `Run.write` takes the bytes that were read.
 - `bootstrap` writes the manifest only through `access_plan.write_manifest`.
 - A dry run tells keys, counts and hooks, and no value but `vault_path`.
+
+**08 part C**
+
+- Instead of "The checks on the raw text stay, so a new reading only adds refusals": The checks on the raw text stay, so a new reading only adds refusals. The one exception is Python beside a module that changes access: such a command is refused unless every program in it is in `guard._TAKES_TEXT`. A new entry there needs its documentation read (options, config, plugins, hooks, pager) and a row in `tests/test_guard_mentions.py`.
+
+**08 part E**
+
+- `upgrade.MEND` is the one repair that heals every install; the launchers, `bootstrap.UNCHECKED` and `hooks.py` hold it as a text, and a test compares them. uv's cache can be damaged with an install, so whatever is made to repair one goes past it (`--no-cache`).
