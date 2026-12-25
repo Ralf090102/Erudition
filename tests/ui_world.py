@@ -234,3 +234,127 @@ def link_in_a_circle(one: Path, two: Path) -> None:
 def is_link(path: Path) -> bool:
     """Whether something like what `link` makes lies there, wherever it leads."""
     return path.is_symlink() or (sys.platform == "win32" and bool(os.lstat(path).st_reparse_tag))
+
+
+# --- two machines of one tailnet (v22/01) ------------------------------------------------
+
+TAILNET = "tail0000.ts.net"
+OWNER = "someone@example.com"
+STAND_IN = '''\
+"""Stands in for `tailscale`: this machine's part of a made-up tailnet is the
+JSON file it is given, which each change of an entry writes. It answers as
+1.106 does, writes down what it was asked, and plays the states its file names
+in `plays`: `silent` and `denied` for a change, `mute` for any question."""
+import json, os, sys, time
+
+path, asked = sys.argv[1], sys.argv[2:]
+with open(path + ".calls", "a", encoding="utf-8") as log:
+    log.write(json.dumps(asked) + "\\n")
+with open(path, encoding="utf-8") as file:
+    me = json.load(file)
+plays, name = me["plays"], me["name"]
+
+
+def ends(code, said):
+    print(said, file=sys.stderr)
+    sys.exit(code)
+
+
+def answers(document):
+    print(json.dumps(document))
+    sys.exit(0)
+
+
+if "mute" in plays:
+    time.sleep(60)
+if "no daemon" in plays:
+    ends(1, "failed to connect to local Tailscale service; is Tailscale running?")
+if asked == ["status", "--json"]:
+    folder, others = os.path.dirname(path), {}
+    for other in sorted(os.listdir(folder)):
+        if other.endswith(".json") and os.path.join(folder, other) != path:
+            with open(os.path.join(folder, other), encoding="utf-8") as file:
+                peer = json.load(file)
+            others[f"nodekey:{peer['name']}"] = {"HostName": peer["name"], "DNSName": peer["name"] + ".", "UserID": 7, "Online": peer["online"]}
+    answers({"Version": "1.106.4", "BackendState": me["backend"], "MagicDNSSuffix": name.partition(".")[2],
+             "Self": {"HostName": name, "DNSName": name + ".", "UserID": 7, "Online": True, **({"Tags": ["tag:x"]} if "tagged" in plays else {})},
+             "CertDomains": me["certs"], "Peer": others, "User": {"7": {"ID": 7, "LoginName": me["login"]}}})
+if me["backend"] != "Running":
+    ends(1, "Tailscale is stopped.")
+if asked == ["serve", "status", "--json"]:
+    answers(me["serve"])
+if asked[0] != "serve" or not any(word.startswith("--https=") for word in asked):
+    ends(2, "the stand-in knows no such command")
+if "silent" in plays:
+    time.sleep(60)
+if "denied" in plays:
+    ends(1, "sending serve config: Access denied: serve config denied\\n\\nUse 'sudo tailscale serve' to not require root.")
+port = next(word for word in asked if word.startswith("--https=")).partition("=")[2]
+serve, at = me["serve"], f"{name}:{port}"
+if asked[-1] == "off":
+    if at not in serve.get("Web", {}):
+        ends(1, "error: failed to remove web serve: handler does not exist")
+    del serve["Web"][at], serve["TCP"][port]
+else:
+    serve.setdefault("TCP", {})[port] = {"HTTPS": True}
+    serve.setdefault("Web", {}).setdefault(at, {"Handlers": {}})["Handlers"]["/"] = {"Proxy": asked[-1]}
+me["serve"] = {part: held for part, held in serve.items() if held}
+with open(f"{path}.{os.getpid()}", "w", encoding="utf-8") as file:
+    json.dump(me, file)
+os.replace(f"{path}.{os.getpid()}", path)
+if "after" in plays:
+    time.sleep(60)
+print("Available within your tailnet:")
+'''
+
+
+class Tailscale:
+    """One machine's stand-in for `tailscale`, in `folder` with those of its
+    tailnet: what it was asked, and what the machine is and does."""
+
+    def __init__(self, folder: Path, machine: str, login: str = OWNER):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.machine, self.path, self.script = machine, folder / f"{machine}.json", folder / "tailscale.py"
+        self.script.write_text(STAND_IN, encoding="utf-8")
+        name = f"{machine}.{TAILNET}"
+        self._write({"name": name, "login": login, "backend": "Running", "certs": [name], "online": True, "serve": {}, "plays": []})
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        return sys.executable, "-I", str(self.script), str(self.path)
+
+    @property
+    def is_now(self) -> dict:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _write(self, me: dict) -> None:
+        temp = self.path.with_suffix(".new")
+        temp.write_text(json.dumps(me), encoding="utf-8")
+        os.replace(temp, self.path)
+
+    def becomes(self, **changed: object) -> None:
+        self._write({**self.is_now, **changed})
+
+    def plays(self, *parts: str) -> None:
+        self.becomes(plays=list(parts))
+
+    def entry(self, port: int, to: str, host: str = "", **more: object) -> None:
+        """An entry that somebody made in `tailscale serve`, beside those there."""
+        serve = self.is_now["serve"]
+        serve.setdefault("TCP", {})[str(port)] = {"HTTPS": True}
+        serve.setdefault("Web", {})[f"{host or self.is_now['name']}:{port}"] = {"Handlers": {"/": {"Proxy": to}, **more}}
+        self.becomes(serve=serve)
+
+    @property
+    def entries(self) -> dict[str, dict]:
+        """Where each entry leads, by its machine's name and port."""
+        return {at: {path: to.get("Proxy") for path, to in web["Handlers"].items()} for at, web in self.is_now["serve"].get("Web", {}).items()}
+
+    @property
+    def asked(self) -> list[list[str]]:
+        calls = Path(f"{self.path}.calls")
+        return [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+
+    @property
+    def changes(self) -> list[list[str]]:
+        return [words for words in self.asked if words[0] == "serve" and words[1] != "status"]
