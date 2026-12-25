@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -358,3 +359,11 @@ class Tailscale:
     @property
     def changes(self) -> list[list[str]]:
         return [words for words in self.asked if words[0] == "serve" and words[1] != "status"]
+
+
+def until(fact: Callable[[], object], within: float = 20) -> None:
+    """Wait for what another thread or process does."""
+    last = time.monotonic() + within
+    while not fact():
+        assert time.monotonic() < last, "it didn't happen"
+        time.sleep(0.02)

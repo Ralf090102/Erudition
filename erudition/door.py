@@ -1,0 +1,534 @@
+"""The page's door for the owner's other machines, but for the HTTP: the switch,
+the pairings and the codes of the **host**, whose page is opened, and how the
+**visitor**, where the person sits, asks it (v22 D7 to D14, D20).
+
+The page's server has a second listener, the door, that Tailscale's `serve`
+leads to. `ui.py` listens there, says which questions it answers and keeps the
+logins; what it needs to know for that is here. `tailscale.py` is asked for
+everything Tailscale does.
+
+`.erudition/ui-machines.json` is the host's file: the switch, the door's port,
+and the other machines that are paired, each by the hash of its secret.
+`.erudition/ui-paired.json` is the visitor's: the secrets themselves.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import hashlib
+import hmac
+import json
+import os
+import re
+import threading
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Protocol
+
+from erudition import dailynote, tailscale
+from erudition.dailynote import WORKDIR, read_text
+from erudition.tailscale import Me, Tailscale, Unavailable
+
+RELEASED = False
+"""Whether the switch can be turned on at all: not before the user has seen the
+door and the page's half of it together (v22, "Needed" 4)."""
+
+SWITCH = "ui-machines.json"
+PAIRED = "ui-paired.json"
+ID_DIGITS = 16
+"""How much of its key's hash a login or a pairing is named by."""
+UNUSED_DAYS = 30
+NAME_CHARS = 64
+
+BROKEN = "The file that holds the switch and the paired machines can't be read, so this machine's page is closed to other machines. Turn it on again and pair them anew."
+NOT_RELEASED = "This version can't open its page to your other machines yet."
+NO_CERTIFICATE = ("Your tailnet has no HTTPS names, which the page needs. In Tailscale's admin console, under DNS, turn on MagicDNS and "
+                  "HTTPS Certificates, then try again.")
+NONE_FREE = f"None of the ports {tailscale.PORTS[0]} to {tailscale.PORTS[-1]} is free on this machine, so its page stays closed to other machines."
+ENTRY_STAYS = ("This machine's page is closed to other machines. Tailscale didn't take back its entry for it ({why}): the entry is still there, "
+               "leads nowhere now, and is removed at the next start.")
+UNSAVED = "This machine's page is closed to other machines, but that can't be saved ({why}). It is tried again every minute."
+NOT_THERE = "Tailscale took the entry for the page, but it isn't there. Try again."
+TURNED_OFF = "It was turned off again meanwhile."
+HELD = "Another program holds the file with the switch, so this machine's page is closed to other machines. Try again."
+
+
+def hash_of(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def proof(hash: str, word: str, origin: str) -> str:
+    """What only a holder of the key, or of its `hash`, can say to `word` at `origin`."""
+    return hmac.new(bytes.fromhex(hash), f"{word} {origin}".encode(), hashlib.sha256).hexdigest()
+
+
+def same(given: str | None, secret: str) -> bool:
+    return hmac.compare_digest((given or "").encode(errors="replace"), secret.encode())
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace `path` with a file that only this OS user can read, from its first byte."""
+    temp = path.with_name(f".{path.stem}-{os.getpid()}.tmp")
+    temp.unlink(missing_ok=True)
+    try:
+        with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as f:
+            f.write(text)
+        dailynote._retrying(lambda: os.replace(temp, path), temp)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def is_a_name(value: object) -> bool:
+    """What is said of a machine or a folder by another machine: one line that can be shown."""
+    return isinstance(value, str) and 0 < len(value) <= NAME_CHARS and value.isprintable() and value.strip() == value
+
+
+_ORIGIN = re.compile(r"https://((?:[a-z0-9-]{1,63})\.((?:[a-z0-9-]{1,63})\.ts\.net)):([0-9]{5})")
+
+
+@dataclass(frozen=True)
+class Origin:
+    """The address of a door: `https://<name>:<port>`, of a machine that a
+    tailnet names, at a port that a door can have."""
+
+    name: str
+    tailnet: str
+    port: int
+
+    @classmethod
+    def of(cls, text: object) -> Origin | None:
+        """None for any text that isn't exactly one."""
+        found = _ORIGIN.fullmatch(text) if isinstance(text, str) else None
+        return cls(found[1], found[2], int(found[3])) if found and int(found[3]) in tailscale.PORTS else None
+
+    @property
+    def netloc(self) -> str:
+        return f"{self.name}:{self.port}"
+
+    def __str__(self) -> str:
+        return f"https://{self.netloc}"
+
+
+@dataclass(frozen=True)
+class Pairing:
+    """A machine that may open this one's page. Its secret is 256 random bits
+    that it alone holds: the `hash` proves this machine to it and opens nothing."""
+
+    name: str
+    hash: str
+    paired: dt.date
+    used: dt.date
+
+    @property
+    def id(self) -> str:
+        return self.hash[:ID_DIGITS]
+
+    def lives(self, today: dt.date) -> bool:
+        """One whose last use lies ahead by more than midnight explains is from
+        before the clock was set back."""
+        return -1 <= (today - self.used).days < UNUSED_DAYS
+
+
+@dataclass(frozen=True)
+class Switch:
+    """What the host's file says: whether the door is open to other machines,
+    at which `port` and under which `name` of this machine; each port that an
+    entry of ours in Tailscale leads from, or may; and the `pairings`. With a
+    `problem`, a sentence, the file couldn't be read, and it is off."""
+
+    on: bool = False
+    port: int | None = None
+    name: str = ""
+    entries: tuple[int, ...] = ()
+    pairings: tuple[Pairing, ...] = ()
+    problem: str | None = None
+
+    @property
+    def origin(self) -> Origin | None:
+        """The door's address; None while it is off."""
+        return Origin.of(f"https://{self.name}:{self.port}") if self.on else None
+
+    def with_pairing(self, pairing: Pairing) -> Switch:
+        """A machine that is paired anew is there once."""
+        return replace(self, pairings=(*(one for one in self.pairings if one.name != pairing.name), pairing))
+
+    def text(self) -> str:
+        pairings = [{"name": one.name, "hash": one.hash, "paired": one.paired.isoformat(), "used": one.used.isoformat()} for one in self.pairings]
+        return json.dumps({"on": self.on, "port": self.port, "name": self.name, "entries": self.entries, "pairings": pairings}, indent=1) + "\n"
+
+    @classmethod
+    def read(cls, text: str) -> Switch:
+        """Raises ValueError, KeyError, TypeError or RecursionError for a text
+        that isn't whole."""
+        said = json.loads(text)
+        on, port, name, entries, pairings = (said[key] for key in ("on", "port", "name", "entries", "pairings"))
+        if type(on) is not bool or not isinstance(name, str) or not (port is None or _is_a_port(port)):
+            raise ValueError("not a switch")
+        if not isinstance(entries, list) or not all(map(_is_a_port, entries)) or not isinstance(pairings, list):
+            raise ValueError("not a switch")
+        found = cls(on, port, name, tuple(entries), tuple(map(_pairing, pairings)))
+        if on and found.origin is None:
+            raise ValueError("on without an address")
+        return found
+
+
+def _is_a_port(value: object) -> bool:
+    return type(value) is int and value in tailscale.PORTS
+
+
+def _pairing(said: dict[str, Any]) -> Pairing:
+    if not is_a_name(said["name"]) or not re.fullmatch(r"[0-9a-f]{64}", said["hash"]):
+        raise ValueError("not a pairing")
+    return Pairing(said["name"], said["hash"], dt.date.fromisoformat(said["paired"]), dt.date.fromisoformat(said["used"]))
+
+
+class Book:
+    """The host's file. It counts as it is on the disk now: a server that
+    another program took it from under is closed, never open by what it still
+    remembers."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.Lock()
+        self._kept: tuple[tuple[int, ...], Switch] | None = None
+        self._is_ours = True
+
+    def now(self) -> Switch:
+        with self._lock:
+            try:
+                return self._read()
+            except OSError:
+                return Switch(problem=HELD)
+
+    def change(self, how: Callable[[Switch], Switch]) -> Switch:
+        """What `how` makes of the switch, written. Raises OSError when the
+        file is held or can't be written, and whatever `how` raises: then
+        nothing is changed."""
+        with self._lock:
+            if not self._is_ours:
+                raise OSError("this server is stopping")
+            before = self._read()
+            after = replace(how(before), problem=None)
+            if after != before:
+                dailynote.ensure_workdir(self.path.parent)
+                write_private(self.path, after.text())
+                self._kept = None
+            return after
+
+    def forget(self) -> None:
+        """Remove a file that can't be written: what it says must not open the
+        door at the next start."""
+        with self._lock:
+            if self._is_ours:
+                self.path.unlink(missing_ok=True)
+
+    def hand_over(self) -> None:
+        """The next server may already run with the file: nothing more is written."""
+        with self._lock:
+            self._is_ours = False
+
+    def _read(self) -> Switch:
+        """The caller holds the lock."""
+        try:
+            at = self.path.stat()
+        except FileNotFoundError:
+            return Switch()
+        stamp = at.st_mtime_ns, at.st_size, at.st_ino, at.st_ctime_ns
+        if self._kept is None or self._kept[0] != stamp:
+            self._kept = stamp, self._parsed()
+        return self._kept[1]
+
+    def _parsed(self) -> Switch:
+        try:
+            return Switch.read(read_text(self.path))
+        except FileNotFoundError:
+            return Switch()
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return Switch(problem=BROKEN)
+
+
+def in_turn(vault: Path, kept: int | None, ports: Sequence[int], leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
+    """The ports to try, in order: the kept one, or the one the vault's path
+    gives; that one again while the server that has it is `leaving`; and the
+    rest, round the range."""
+    named = hashlib.sha256(os.path.realpath(vault).encode(errors="surrogatepass")).digest()
+    first = kept or ports[int.from_bytes(named) % len(ports)]
+    yield first
+    may_be_free_soon = leaving()
+    while may_be_free_soon:
+        may_be_free_soon = leaving()
+        time.sleep(0.05)
+        yield first
+    at = ports.index(first)
+    yield from (*ports[at + 1:], *ports[:at])
+
+
+def address_of(vault: Path) -> str | None:
+    """Where the vault's page on this machine is open to its owner's others,
+    None while it isn't."""
+    origin = Book(vault / WORKDIR / SWITCH).now().origin if RELEASED else None
+    return str(origin) if origin else None
+
+
+class Cannot(Exception):
+    """What a person asked of the door can't be done; the text says why, to
+    the personal account."""
+
+
+class Entrance(Protocol):
+    """The door's listener. `port` is None while it is closed."""
+
+    @property
+    def port(self) -> int | None: ...
+
+    def open(self, port: int) -> None:
+        """Listen at `port` and nowhere else. Raises OSError when another
+        program holds it."""
+
+    def close(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Seconds. `look`: how often at most Tailscale is asked who this machine
+    is and whether the door's entry stands."""
+
+    look: float = 60
+
+
+class Host:
+    """This machine, whose page others may open. `cannot_tell` says why they
+    wouldn't hear of its address, if so; `tell` has them hear of it, or that
+    there is none any more, and may raise OSError.
+
+    The listener, the file and Tailscale's entry are changed by one thread at
+    a time, but for `turn_off`, which closes the door before it waits for its
+    turn. Nobody gets in by an open listener alone: the file has to say that
+    the switch is on, and at that port."""
+
+    def __init__(self, vault: Path, asked: Tailscale, entrance: Entrance, cannot_tell: Callable[[], str | None], tell: Callable[[], None],
+                 limits: Limits | None = None, clock: Callable[[], float] = time.time):
+        self.vault, self.tailscale, self.entrance, self.cannot_tell, self.tell = vault, asked, entrance, cannot_tell, tell
+        self.limits, self.clock = limits or Limits(), clock
+        self.book = Book(vault / WORKDIR / SWITCH)
+        self.trouble: str | None = None
+        self.is_settled = False
+        """Whether the last look found everything as the switch says."""
+        self._changing, self._telling, self._starting = threading.Lock(), threading.Lock(), threading.Lock()
+        self._times_off = 0
+        self._off_is_unsaved = self._is_told = False
+        self._keeper: threading.Thread | None = None
+        self._due, self._stopping = threading.Event(), threading.Event()
+
+    @property
+    def is_on(self) -> bool:
+        return RELEASED and not self._off_is_unsaved and self.book.now().on
+
+    def begin(self, leaving: Callable[[], bool] = lambda: False) -> None:
+        """At a server's start: open the door again when the file says on, at
+        its port, for which it waits while the server before this one is
+        `leaving`. Tailscale is asked beside the start, never before it."""
+        switch = self.book.now()
+        if not RELEASED or switch == Switch():
+            return
+        for port in in_turn(self.vault, switch.port, tailscale.PORTS, leaving) if switch.on else ():
+            if self._listens(port):
+                break
+        self._keep()
+
+    def finish(self) -> None:
+        """The server ends, and the next one opens the door."""
+        self._stopping.set()
+        self._due.set()
+        self.entrance.close()
+        self.book.hand_over()
+
+    def turn_on(self) -> None:
+        """Raises `Cannot`, and leaves nothing half on."""
+        if not RELEASED:
+            raise Cannot(NOT_RELEASED)
+        began = self._times_off
+        with self._changing:
+            if why := self.cannot_tell():
+                raise Cannot(why)
+            was_on = self.is_on
+            try:
+                port, me = self._lead()
+
+                def on(switch: Switch) -> Switch:
+                    if self._times_off != began:
+                        raise Cannot(TURNED_OFF)
+                    return replace(switch, on=True, port=port, name=me.name)
+
+                self.book.change(on)
+                self._off_is_unsaved = False
+                self._tell()
+                self._sweep()
+                self.trouble, self.is_settled = None, True
+            except (Unavailable, OSError, Cannot) as exc:
+                self.is_settled = False
+                if not was_on:
+                    self._undo(isinstance(exc, Unavailable) and exc.is_silent)
+                raise Cannot(_words(exc)) from None
+            finally:
+                self._keep()
+
+    def _undo(self, is_silent: bool) -> None:
+        """What a try that failed has made so far. An entry that Tailscale is
+        `is_silent` about is the keeper's to look for."""
+        self.entrance.close()
+        with contextlib.suppress(OSError, Unavailable):
+            self.book.change(lambda switch: replace(switch, on=False))
+            if not is_silent:
+                self._sweep()
+
+    def turn_off(self) -> str | None:
+        """Closed at once, whatever else is going on; a sentence when more is
+        left to do than that."""
+        self._times_off += 1
+        self.entrance.close()
+        said = self._save_off()
+        with contextlib.suppress(OSError):
+            self._tell()
+        with self._changing:
+            if self.is_on:
+                return said
+            self.entrance.close()
+            try:
+                self._sweep()
+            except Unavailable as exc:
+                said = said or ENTRY_STAYS.format(why=_words(exc))
+            except OSError as exc:
+                said = said or UNSAVED.format(why=_words(exc))
+            self.trouble, self.is_settled = said, said is None and self._is_told
+            self._keep()
+        return said
+
+    def _save_off(self) -> str | None:
+        """A file that can't be replaced is removed. When it can't be either,
+        this server stays closed and says so."""
+        try:
+            self.book.change(lambda switch: replace(switch, on=False))
+        except OSError as exc:
+            try:
+                self.book.forget()
+            except OSError:
+                self._off_is_unsaved = True
+                return UNSAVED.format(why=_words(exc))
+        self._off_is_unsaved = False
+        return None
+
+    def _tell(self) -> None:
+        """One at a time, so that what is told last is what is so."""
+        with self._telling:
+            self._is_told = False
+            self.tell()
+            self._is_told = True
+
+    def _keep(self) -> None:
+        """Have a thread look every now and then, as long as there is something
+        to keep, and at once when something is left to do."""
+        with self._starting:
+            if not self.is_settled:
+                self._due.set()
+            if self._keeper is None and not self._stopping.is_set():
+                self._keeper = threading.Thread(target=self._run, name="door", daemon=True)
+                self._keeper.start()
+
+    def _run(self) -> None:
+        while True:
+            self._due.wait(self.limits.look)
+            self._due.clear()
+            self.settle()
+            with self._starting:
+                if self._stopping.is_set() or self.is_settled and not self.is_on:
+                    self._keeper = None
+                    return
+
+    def settle(self) -> None:
+        """Bring the listener, Tailscale's entries and what the other machines
+        hear to what the switch says; `trouble` says what stands against it.
+        Tailscale may come up after the server, another program may have taken
+        the port or its entry, and the machine may have a new name."""
+        with self._changing:
+            if self._stopping.is_set():
+                return
+            self.is_settled = False
+            try:
+                if self._off_is_unsaved and (said := self._save_off()):
+                    self.trouble = said
+                    return
+                was = self.book.now()
+                if self.is_on:
+                    port, me = self._lead()
+                    self.book.change(lambda switch: replace(switch, port=port, name=me.name) if switch.on else switch)
+                if not self._is_told or self.book.now().origin != was.origin:
+                    self._tell()
+                self._sweep()
+                self.trouble, self.is_settled = None, True
+            except (Unavailable, OSError) as exc:
+                self.trouble = _words(exc)
+
+    def _listens(self, port: int) -> bool:
+        if self.entrance.port == port:
+            return True
+        try:
+            self.entrance.open(port)
+        except OSError:
+            return False
+        return True
+
+    def _lead(self) -> tuple[int, Me]:
+        """Have an entry of ours lead to the listener, at the port it has or
+        at the next where no other program and nobody else's entry stands. One
+        that would be ours but isn't in the file is of another vault's door."""
+        me = self.tailscale.me()
+        if not me.has_certificate or Origin.of(f"https://{me.name}:{tailscale.PORTS[0]}") is None:
+            raise Unavailable(NO_CERTIFICATE)
+        for port in in_turn(self.vault, self.entrance.port or self.book.now().port, tailscale.PORTS):
+            if not self._listens(port):
+                continue
+            stands, is_known = self.tailscale.entry(port, me.name), port in self.book.now().entries
+            if stands == "another's" or stands != "none" and not is_known:
+                continue
+            if stands != "ours":
+                self._record(port, True)
+                self.tailscale.add(port)
+                if self.tailscale.entry(port, me.name) != "ours":
+                    raise Unavailable(NOT_THERE)
+            return port, me
+        self.entrance.close()
+        raise Unavailable(NONE_FREE)
+
+    def _sweep(self) -> None:
+        """Remove every entry of ours that leads to no open door."""
+        switch = self.book.now()
+        for port in switch.entries:
+            if switch.on and port == switch.port:
+                continue
+            if self._stopping.is_set():
+                return
+            if self._is_ours(port, switch.name):
+                try:
+                    self.tailscale.remove(port)
+                except Unavailable as exc:
+                    if exc.is_silent or self._is_ours(port, switch.name):
+                        raise
+            self._record(port, False)
+
+    def _record(self, port: int, is_there: bool) -> None:
+        """Before an entry is made and once it is gone, so that none is
+        forgotten whenever the server ends."""
+        self.book.change(lambda switch: replace(switch, entries=(*(one for one in switch.entries if one != port), *([port] if is_there else []))))
+
+    def _is_ours(self, port: int, name: str) -> bool:
+        return self.tailscale.entry(port, name) in ("ours", "former")
+
+
+def _words(exc: Exception) -> str:
+    """What a person reads. An error of the system names its kind alone: its
+    text can hold a path."""
+    return f"{exc.strerror or type(exc).__name__}" if isinstance(exc, OSError) else str(exc)
