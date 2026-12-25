@@ -146,6 +146,7 @@ v22's plan never cuts lost data or an account that sees too much.
 | 22 | A repo that no zone claims is open to every work account, its `.env` too, and nothing says so: `erudition access show` will name such repos | small | `access_cli.py` |
 | 23 | On Windows, a manifest or settings file that was edited with PowerShell counts as broken, and the message doesn't say why | small | seven files, one word in each |
 | 24 | An older decision that you reword stays as it was on an open project page | small | `project.py` |
+| 25 | The guard lets a work account's `find ~ … \| xargs grep`, `find ~ … -exec cat` and `git -C <vault> grep` through, which can show your personal notes | a day | `guard.py`, `shellread.py` |
 
 **Side by side**, since no two groups share a file:
 
@@ -195,12 +196,12 @@ What is outdated in the project's eight notes. Nothing is changed there before y
 
 ## Your answer
 
-Date:
+Date: 2026-12-25 ("Yes to all", to the four questions the coordinator put from this list)
 
-Groups to delete:
+Groups to delete: A to H, all 150 points. Done the same day: `specs/backlog.md` holds only what stays.
 
-Lines that stay:
+Lines that stay: none of them.
 
-Fixes 7 and 21 (they change what a work account may do or see):
+Fixes 7 and 21 (they change what a work account may do or see): yes to both, and the three gaps of the guard named above are closed too (fix 25). The repo that no zone claims is shut to work accounts.
 
-The notes in the vault:
+The notes in the vault: yes, as listed.
