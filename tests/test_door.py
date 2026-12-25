@@ -1081,6 +1081,7 @@ def test_who_or_what_stands_in_the_way_is_told_apart(two):
     tries("removed there")
     two.pairs()
     two.serving.closes()
+    two.visitor = two.visits()  # Windows refuses a closed port only after two seconds.
     tries("the page's server is gone")
     two.serves(two.answers)
     assert seen == {"no access there": "account", "Tailscale is stopped here": "here", "Tailscale is silent here": "here", "no such name": "away", "refused": "off",
