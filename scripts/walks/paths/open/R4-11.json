@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "thread/app/How it got here, only a number", "threads use many tools"],
+  "also": [["R4", "thread/app/How it got here, only a number", "*"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "press", "tab": 0, "k": "how"},
+    {"do": "press", "tab": 0, "k": "how compacted 2026-03-10T07:10:00.000Z"},
+    {"do": "outside", "what": "threads use many tools", "n": 307}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows 137k tokens after the compaction, a new tab 189k: the server counts the summary as 11 tokens until it was asked what fills the thread"
+}

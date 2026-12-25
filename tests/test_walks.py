@@ -23,6 +23,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
 from walks import around, run  # noqa: E402
+from walks.oracle import is_number  # noqa: E402
 from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
 
 PATHS = run.PATHS / "server"
@@ -87,6 +88,12 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(tmp_path: Path) -> N
     assert run.which(known, ("R1", "any/#capture-text", "close")) == "R1-1.json"
     assert run.which(known, ("R4", "note, until its tab is shown again", "")) == "R4-2.json"
     assert run.which(known, ("R1", "home/#capture-text", "reload")) is None and run.which(known, ("R4", "note", "")) is None
+
+
+def test_two_tabs_that_differ_in_a_number_alone_are_told_from_others() -> None:
+    lines = [("app", "the open tab", "Tree 40 items"), ("app", "the open tab", "Tree 137k"), ("app", "a new tab", "Tree 189k"), ("app", "a new tab", "Tree 41 items")]
+    assert is_number(lines)
+    assert not is_number([*lines, ("app", "a new tab", "Tree The rest")]) and not is_number(lines[:1])
 
 
 def test_a_new_path_gets_the_next_number_of_its_rule_and_reads_as_it_was_found(tmp_path: Path) -> None:

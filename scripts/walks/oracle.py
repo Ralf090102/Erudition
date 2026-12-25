@@ -649,6 +649,9 @@ class Judge:
                     self.typed.remove(one)
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
+            where = [value for key, value, _ in look.fields if key == one.key]
+            if not where and look.writes:
+                continue  # the view draws its form again once the person is done with another
             if any(one.token in value for _, value, _ in look.fields):
                 if one.is_sent and is_quiet and not is_waiting and not look.busy and not look.open:
                     one.is_sent = False  # it was refused, and is the person's again
@@ -714,6 +717,12 @@ def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]
     return found
 
 
+def is_number(found: list[tuple[str, str, str]]) -> bool:
+    """Whether both tabs show the same but for its numbers."""
+    own, new = (sorted(SMALL.sub("#", text) for _, one, text in found if one == whose) for whose in ("the open tab", "a new tab"))
+    return own == new
+
+
 def region(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> str:
     """Where the first difference is: its part, and the section in it."""
     part, whose, text = found[0]
@@ -758,6 +767,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         found, where = others, region(others[:1], own, new)
     else:
         later = ", until the view is entered again"
+    if where and not later and is_number(found):
+        later = ", only a number"
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))
