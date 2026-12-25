@@ -20,7 +20,7 @@ Fixing (08); new ideas; notes of other projects; anything in the vault that this
 
 ## Files
 
-**May touch:** `specs/backlog.md`, `specs/v22/backlog-list.md` (new).
+**May touch:** `specs/backlog.md`, `specs/v22/backlog-list.md` (new), `specs/v22/backlog-judged.md` (new, the evidence for each verdict).
 **Must not touch:** everything else in the repo.
 
 ## Depends on
