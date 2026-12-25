@@ -934,6 +934,25 @@ def test_bootstrap_makes_one_hook_of_the_two_that_a_way_back_left(setup, capsys,
     assert _settings(setup) == of_0_24_1
 
 
+@pytest.mark.parametrize(("shell", "is_as_written"), [("powershell", False), ("bash", True), ("", True)])
+def test_a_hook_that_differs_only_in_its_shell_is_another_form(setup, capsys, monkeypatch, shell, is_as_written):
+    """The same command in the other shell is no command there. One that names
+    the shell Claude Code takes anyway is the same hook."""
+    monkeypatch.setattr(bootstrap, "_shell_here", lambda: "sh")
+    _run(setup, capsys, "--scope", "tundra")
+    new = _settings(setup)
+    other = json.loads(json.dumps(new))
+    nets = [hook for _, _, hook in _hooks_of(other) if "trap " in hook["command"]]
+    assert len(nets) == 4 and not any("shell" in hook for hook in nets)
+    for hook in nets:
+        hook["shell"] = shell
+    _write_settings(setup, other)
+
+    out = _doctor(setup, capsys, "--scope", "tundra")[1]
+    assert ("(erudition bootstrap --scope tundra renews them)" in out) is not is_as_written, out
+    assert ("✅ hooks: carry --scope tundra" in out) is is_as_written, out
+    _run(setup, capsys, "--scope", "tundra")
+    assert _settings(setup) == (other if is_as_written else new)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere every hook runs in sh")

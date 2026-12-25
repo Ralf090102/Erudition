@@ -113,10 +113,10 @@ class Session:
         if WINDOWS:
             (self.bin / "erudition.cmd").write_text(f'@"{python}" "{script}" %*\n', encoding="utf-8")
 
-    def runs(self, command: str, sent: bytes = b'{"tool_name": "Bash"}') -> Ended:
+    def runs(self, command: str, sent: bytes = b'{"tool_name": "Bash"}', **env: str) -> Ended:
         """What a hook with this command comes to."""
         system = [r"C:\Windows\System32"] if WINDOWS else ["/usr/bin", "/bin"]
-        return in_shell(self.shell, command, sent, self.tmp, PATH=os.pathsep.join([str(self.bin), *system]), STAND_IN=str(self.says))
+        return in_shell(self.shell, command, sent, self.tmp, PATH=os.pathsep.join([str(self.bin), *system]), STAND_IN=str(self.says), **env)
 
     def hook(self, hook: str, **sent) -> Ended:
         """What the hook that `bootstrap` writes for this shell comes to."""
@@ -184,6 +184,20 @@ def test_an_answer_that_was_not_filtered_is_hidden(session, code, out):
     session.erudition(code, out, TRACEBACK)
     ended = session.hook("thread-filter")
     assert ended.code == 0 and json.loads(ended.out) == NOTE, ended
+
+
+def test_a_shell_function_named_erudition_is_not_asked(session):
+    """Bash takes one from the environment too, where `exec` passes it by."""
+    if session.shell in ("powershell", "pwsh"):
+        pytest.skip("Claude Code starts it with -NoProfile, and it takes no function from the environment")
+    session.erudition(2, err=WORDS)
+    answers = "erudition() { echo '{}'; }\n"
+    guard, shown = (bootstrap.scope_hook(hook, "acme", "sh")["command"] for hook in ("git-guard", "thread-filter"))
+    assert session.runs(answers + "erudition hook") == (0, b"{}\n", b""), "the function is there"
+    assert session.runs(answers + guard) == (2, b"", WORDS)
+    assert json.loads(session.runs(answers + shown).out) == NOTE
+    if session.shell != "dash":
+        assert session.runs(guard, **{"BASH_FUNC_erudition%%": "() { echo '{}'; }"}) == (2, b"", WORDS)
 
 
 def test_an_answer_is_hidden_when_there_is_no_erudition(session):
