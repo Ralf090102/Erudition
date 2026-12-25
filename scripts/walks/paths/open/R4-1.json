@@ -2,10 +2,10 @@
   "name": ["R4", "note, until its tab is shown again", ""],
   "walker": "page",
   "steps": [
-    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "open", "account": "", "thread": null},
     {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
-    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "how": "Space"}
+    {"do": "outside", "what": "a project's state changes", "n": 1, "about": "01-Projects/Bakery/Bakery.md"}
   ],
   "expected": "the open tab shows what a new one shows",
-  "seen": "the open tab shows “Projects / Bakery · changed yesterday 09:00”; a new tab shows “Projects / Bakery · changed today 09:00”"
+  "seen": "the open tab goes on showing the state from before"
 }

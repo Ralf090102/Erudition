@@ -1,6 +1,6 @@
 {
   "name": ["R2", "reword, before its answer came", ""],
-  "also": [["R2", "*, before its answer came", ""]],
+  "also": [["R2", "approve, before its answer came", ""], ["R2", "discard, before its answer came", ""], ["R2", "delete, before its answer came", ""], ["R2", "move, before its answer came", ""], ["R2", "save, before its answer came", ""], ["R2", "tick, before its answer came", ""], ["R2", "untick, before its answer came", ""], ["R2", "restore, before its answer came", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

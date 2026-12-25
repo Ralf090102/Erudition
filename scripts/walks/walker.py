@@ -46,6 +46,9 @@ HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
 
+NEXT = ({"do": "wait"}, {"do": "wait"}, {"do": "go"}, {"do": "reload"}, {"do": "close"}, {"do": "hide"})
+"""What a person does just after a change."""
+
 PROJECTS = {"": (world.BAKERY, world.GARDEN, world.MENU), world.ACCOUNT: (world.BAKERY, world.MENU)}
 NOTES = {"": (world.OVEN, world.BAKERY, world.GARDEN, world.BEDS, world.DAILY), world.ACCOUNT: (world.OVEN, world.BAKERY, world.OVEN, world.MENU)}
 FILLS = {
@@ -400,13 +403,25 @@ class Walk:
             self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
             return {**step, "then": lot.choice((0, 1.2, 7.0))}
         self.due.append(step)
-        if one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
+        self._goes_on(lot, step, f"{step['k'].partition(' ')[0]} with {title(one)}")
+        if len(self.due) == 1 and one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
             step["then"] = 0  # who saved goes on writing before it is answered
             self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
         return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
+
+    def _goes_on(self, lot: random.Random, step: Step, what: str) -> None:
+        """What a person does in the tab before their change is answered, or
+        while it still can be undone."""
+        then = dict(self.chooser.met_least(lot, what, list(NEXT)))
+        if then["do"] == "wait":
+            return
+        step["then"] = 0
+        if then["do"] == "go":
+            then["at"] = self.address(lot, lot.choice([place["name"] for place in self.one.map.places if "at" in place]), self.account(step["tab"]))
+        self.due.append({**then, "tab": step["tab"]})
 
     def _unsent(self) -> Typed | None:
         """A text that stands in a field of the tab in hand."""
@@ -515,6 +530,8 @@ class Walk:
                 step["then"] = then
         if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (trouble := self.chooser.trouble(lot, change)):
             return self._in_its_way(lot, step, trouble)
+        if change and lot.random() < 0.15:
+            self._goes_on(lot, step, change)
         return step
 
     def go(self, kind: str, n: int) -> Iterator[str]:

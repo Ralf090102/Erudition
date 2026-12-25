@@ -1,6 +1,6 @@
 {
   "name": ["R2", "reword, while its answer was on its way", ""],
-  "also": [["R2", "*, while its answer was on its way", ""]],
+  "also": [["R2", "undo reword, while its answer was on its way", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

@@ -363,8 +363,9 @@
   Object.defineProperty(document, "hidden", {get: () => hidden, configurable: true});
   Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible", configurable: true});
 
+  /* No listener for "pagehide": Chromium has ended the page's questions by then, and tells the page
+     so after the first listener, which has to be the page's own. */
   addEventListener("beforeunload", () => { leaves = real.Date.now(); keep(); });
-  addEventListener("pagehide", () => leaves || keep());
   Object.defineProperty(window, "__walk", {value: {
     realTimeout: real.setTimeout,
     begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },

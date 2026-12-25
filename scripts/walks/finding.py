@@ -97,6 +97,11 @@ def shorten(plays: Ends, name: Name, steps: list[Step], begins: Iterable[list[St
         left -= 1
         return plays(them, (*name[:2], name[2] if last is None else last))
 
+    def fewest(them: list[Step], last: str | None = None) -> tuple[list[Step], Finding] | None:
+        """The end of a walk can put on again what was left out."""
+        found = ends(them, last)
+        return found if found and len(found[0]) < len(best[0]) else None  # type: ignore[index]
+
     best = next(filter(None, map(ends, begins)), None) or ends(steps)
     if best is None:
         return None
@@ -105,14 +110,14 @@ def shorten(plays: Ends, name: Name, steps: list[Step], begins: Iterable[list[St
         start, was = 0, len(best[0])
         while start < len(best[0]):
             fewer = without(best[0], set(range(start, start + size)))
-            if fewer and (found := ends(fewer)):
+            if fewer and (found := fewest(fewer)):
                 best = found
             else:
                 start += size
         size = size // 2 if size > 1 else 1 if len(best[0]) < was else 0
         if not size and len(best[0]) > 1:
             *before, last = best[0][:-1]
-            if found := ends([*before, {key: value for key, value in last.items() if key != "then"}], ANY):
+            if found := fewest([*before, {key: value for key, value in last.items() if key != "then"}], ANY):
                 best, name, size = found, found[1].name, 1
     for number in range(len(best[0])):
         if number < len(best[0]):

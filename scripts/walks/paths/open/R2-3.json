@@ -1,6 +1,6 @@
 {
   "name": ["R2", "discard, refused after the person went on", ""],
-  "also": [["R2", "*, refused after the person went on", ""]],
+  "also": [["R2", "approve, refused after the person went on", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

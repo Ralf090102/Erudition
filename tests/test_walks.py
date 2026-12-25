@@ -60,6 +60,19 @@ def test_a_walk_that_doesnt_end_so_again_has_no_short_way() -> None:
     assert shorten(lambda them, name: None, ("R4", "note", "wait"), [step("open"), step("wait")]) is None
 
 
+def test_a_step_that_the_walks_end_puts_on_again_is_no_shorter_way() -> None:
+    tries = []
+
+    def plays(them: list[dict], name: tuple[str, str, str]) -> tuple[list[dict], Finding] | None:
+        tries.append(them)
+        played = them if them[-1]["do"] == "go" else [*them, step("go")]
+        return (played, Finding("R1", "text", "", "", "go")) if step("type") in them else None
+
+    steps = [step("open"), step("read"), step("type"), step("window"), step("go")]
+    assert shorten(plays, ("R1", "text", "go"), steps) == ([step("type"), step("go")], Finding("R1", "text", "", "", "go"))
+    assert len(tries) < 20
+
+
 def test_a_step_that_only_lets_time_go_by_is_cut_and_the_one_before_names_the_failure() -> None:
     def plays(them: list[dict], name: tuple[str, str, str]) -> tuple[list[dict], Finding] | None:
         at = next((at for at, one in enumerate(them) if one["do"] == "write"), None)

@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -58,6 +59,9 @@ class Typed:
     is_orphan: bool = False
     """Whether that note went away since."""
     is_sent: bool = False
+    is_later: bool = False
+    """Whether what stood there before, or its form, was on its way to the
+    server when this was typed."""
     is_left: bool = False
     """Whether its tab went after it was sent."""
     is_exact: bool = False
@@ -104,15 +108,17 @@ class Claim:
     again: str = ""
     """What the page says when it is taken back, where that has an Undo of its own."""
     others: int = 0
+    heard: list[str] = field(default_factory=list)
+    """What the page said of it while its end was still to come."""
     """How often another program wrote since, or another tab did something to
     the same: then only what the page says is done is held against the disk."""
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
-NOT_DONE = {
+NOT_DONE = {  # "No answer came, so it isn't known" claims neither
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
-    "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|No answer|Nothing was approved",
+    "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
@@ -251,6 +257,8 @@ class Judge:
     planned: dict[int, tuple[list[dict[str, Any]], bool]] = field(default_factory=dict)
     """The access that waited while a tab asked what it would change, and
     whether that answer is still to come."""
+    syncs: set[int] = field(default_factory=set)
+    """Tabs where a sync was asked for since anything changed."""
     ticks: set[int] = field(default_factory=set)
     """Tabs where a person ticked what no file says yet."""
     before: dict[str, str] = field(default_factory=dict)
@@ -271,6 +279,8 @@ class Judge:
     def step(self, step: dict[str, Any], looks: dict[int, Look]) -> None:
         """Called before the step is taken, with each tab as it is."""
         self.before = self.disk()
+        if step["do"] != "wait":
+            self.syncs.clear()
         if step["do"] == "outside":
             for claim in self.claims:
                 claim.was_so = claim.was_so or not claim.is_past and claim.holds() is None
@@ -291,7 +301,9 @@ class Judge:
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool) -> None:
         there = "\n".join(value for name, value, _ in self.last[tab].fields if name == key) if tab in self.last else ""
         self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
-        self.typed.append(Typed(token, tab, key, at, where, self.in_form.get(tab, "") if key.startswith(("text reword ", "text add ")) else "", is_exact=is_exact))
+        note = self.in_form.get(tab, "") if key.startswith(("text reword ", "text add ")) else ""
+        is_later = any(one.tab == tab and one.is_sent and one.key == key for one in self.typed) or any(one.tab == tab and not one.is_held and key.endswith(f" {one.about}") for one in self.claims)
+        self.typed.append(Typed(token, tab, key, at, where, note, is_exact=is_exact, is_later=is_later))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
@@ -307,10 +319,11 @@ class Judge:
 
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
-        goes with it once the browser asked, and is gone already where the tab
-        was shut out."""
+        goes with it once the browser asked, also what a save left in its
+        field, and is gone already where the tab was shut out."""
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
-        for one in [one for one in self.typed if one.tab == tab and not one.is_sent]:
+        stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
+        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands)]:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
@@ -380,6 +393,8 @@ class Judge:
             self._claim_setting(tab, f"appearance {rest}", control, row="said")
         elif key == "access apply":
             self._claim_access(tab)
+        elif key in ("sync", "access sync") or key.startswith("sync "):
+            self.syncs.add(tab)
         elif key == "access look":
             self.planned[tab] = [], tab not in self.ticks
         elif re.match(r"tick \S+ \S+ \S+$", key):
@@ -393,7 +408,7 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "") -> None:
         self.claims = [one for one in self.claims if (one.tab, one.verb.removeprefix("undo "), one.about) != (tab, verb.removeprefix("undo "), about)]
-        failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "No answer|isn't known|Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
+        failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
         meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
         for one in meanwhile:
             one.others += 1
@@ -612,6 +627,16 @@ class Judge:
 
         self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed")
 
+    def _unsynced(self) -> str:
+        """What the remote doesn't have, as git tells it."""
+        def git(*words: str) -> str:
+            return subprocess.run(["git", "-C", str(self.stage.vault), *words], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL).stdout.strip()
+
+        if changed := git("status", "--porcelain"):
+            return f"not committed: {changed}"
+        here, there = git("rev-parse", "HEAD"), git("ls-remote", "origin", "refs/heads/main").partition("\t")[0]
+        return "" if here == there else f"the remote has {there[:8] or 'nothing'}, and the vault {here[:8]}"
+
     def _undone(self, tab: int, id: str, control: dict[str, Any]) -> None:
         """An Undo is pressed: what it takes back is no claim any more, and
         what was typed for it is to come back where a page gives it back."""
@@ -676,6 +701,10 @@ class Judge:
                 self._say("errors", re.sub(r"\d+", "#", text)[:120], "the page works without an error", text)
                 self.broken.add(tab)
             self._secrets(tab, look, is_quiet)
+            if tab in self.syncs and is_quiet and not look.open and re.search(r"\bSynced (today|yesterday|just|\d)", look.text):
+                self.syncs.discard(tab)
+                if left := self._unsynced():
+                    self._say("R2", "sync", "the page says “Synced”, so the remote has every note as it stands here", left)
             if self.planned.get(tab, ([], False))[1]:
                 them = [*self.planned[tab][0], self._access(world.WANTED)]
                 self.planned[tab] = them, not any(text == "What changes is shown" for _, _, text in look.said)
@@ -730,7 +759,7 @@ class Judge:
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
                         self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
                 continue
-            new = [text for _, where, text in look.said if claim.row in ("", where) and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
+            new = claim.heard + [text for _, where, text in look.said if claim.row in ("", where) and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
@@ -741,6 +770,7 @@ class Judge:
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open):
+                claim.heard = new
                 continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
             if claim.is_past:
                 self.claims.remove(claim)
@@ -816,7 +846,7 @@ class Judge:
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
                 continue
-            gone = ", after its note was renamed or deleted" if one.is_orphan else self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
+            gone = ", after its note was renamed or deleted" if one.is_orphan else ", while its save was on its way" if one.is_later else self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
 
     def owed(self) -> list[Typed]:
@@ -838,7 +868,8 @@ class Judge:
 
 PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not [a-z ]+: )")
 SMALL = re.compile(r"\d+")
-ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$")}
+ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
+         "only when it changed": re.compile(r" · changed .*$")}
 
 
 def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]], whole: Map) -> list[tuple[str, str, str]]:
@@ -938,7 +969,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str
     """What the open tab shows and what the new one does. A text that a field
     refused stays there as its person's own. An objective stays
     where it was ticked until the person goes on: "Show all" counts it there,
-    and it takes the place of another in a list that is cut."""
+    and it takes the place of another in a list that is cut. What a person
+    unfolded can be folded again, also once it is short."""
     own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
     if judge.ticked.get(judge.stage.tabs.index(tab)) == look.at:
         for part, lines in new.items():
@@ -949,6 +981,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str
     if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
         for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
             shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]
+    drawn = {line[0] for line in new["app"]}
+    own["app"] = [line for line in own["app"] if not (line[0].startswith("more ") and line[1] == "Less" and line[0] not in drawn)]
     refused = [one.k for one in judge.map.controls if "takes" in one.more
                and any(line[0] == one.k and not re.search(rf" {one.more['takes']}$", line[1]) for line in own["app"])]
     if refused:

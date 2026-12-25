@@ -182,6 +182,12 @@ def known_ones(folder: Path = PATHS) -> Known:
     return found
 
 
+def spare(minutes: float) -> float:
+    """Seconds after the time is over in which what was found last is still
+    made shorter."""
+    return min(25 + 10 * minutes, 150)
+
+
 def which(known: Known, name: tuple[str, str, str]) -> str | None:
     """The file of the path that this finding is known by."""
     return next((file for file, one in known if all(pattern(said).fullmatch(part) for said, part in zip(one, name, strict=True))), None)
@@ -237,7 +243,7 @@ def as_walker(given: argparse.Namespace) -> None:
     def is_over() -> bool:
         return time.monotonic() > until or bool(given.walks) and walker.number >= given.walks
 
-    rest: Any = (given.seed, lambda name: which(known, name), say, is_over, lambda: time.monotonic() > until + 25)
+    rest: Any = (given.seed, lambda name: which(known, name), say, is_over, lambda: time.monotonic() > until + spare(given.minutes))
     walker: Any
     if given.server:
         from walks import server, world
@@ -409,7 +415,7 @@ def walk(given: argparse.Namespace) -> int:
                 for number, (process, thread, report, began) in list(running.items()):
                     megabytes = sum(one[3] for one in families[number]) // 1024
                     is_too_much = megabytes > MOST_MB or len(families[number]) > MOST_PROCESSES or shutil.disk_usage(folder).free < LEAST_FREE_GB << 30
-                    is_late = not given.walks and time.monotonic() > until + 60
+                    is_late = not given.walks and time.monotonic() > until + spare(given.minutes) + 35
                     is_stuck = time.monotonic() - report.last.get(number, (time.monotonic(),))[0] > SILENT
                     if process.poll() is None and not is_too_much and not is_late and not is_stuck:
                         continue
@@ -508,8 +514,9 @@ def play_saved(given: argparse.Namespace) -> int:
             say = []
             taken = f"{len(one.steps)} of {len(held['steps'])} steps"
             if found is None:
-                say.append(f"{'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
-                if len(one.steps) < len(held["steps"]) and not is_open:
+                is_whole = len(one.steps) >= len(held["steps"])
+                say.append(f"{'FAILS' if not is_whole else 'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
+                if not is_whole:
                     left = iter(one.steps)
                     missing = next(step for step in held["steps"] if step != next(left, None))
                     say.append(f"  this step can't be taken any more: {json.dumps(missing, ensure_ascii=False)}. Say the path anew")

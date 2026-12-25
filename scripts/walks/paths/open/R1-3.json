@@ -1,0 +1,13 @@
+{
+  "name": ["R1", "home/compact, while its save was on its way", ""],
+  "also": [["R1", "*/compact, while its save was on its way", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000},
+    {"do": "press", "tab": 0, "k": "compact thread-shop", "how": "click", "then": 0},
+    {"do": "type", "tab": 0, "k": "compact text thread-shop", "text": "typedx1x"}
+  ],
+  "expected": "“typedx1x”, which was typed, is in its field, on the disk or shown",
+  "seen": "it is nowhere: the answer that the compaction was asked for clears the field"
+}
