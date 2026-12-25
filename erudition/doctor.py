@@ -22,17 +22,16 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
 from erudition import access, bootstrap, pins, programs, refusals, summarise, versions
-from erudition.dailynote import WORKDIR, read_json, write_atomic
+from erudition.dailynote import WORKDIR, write_atomic
 from erudition.git_utils import git_output, run_git
-from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
+from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, not_utf8, )
 from erudition.pins import Pin, older
 from erudition.vault import Vault
 
@@ -282,12 +281,12 @@ def check_launcher(r: Report) -> None:
 def check_user_config(r: Report, vault: Path) -> None:
     path = bootstrap.user_config_path(r.home)
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except OSError:
-        r.fail("user_config", f"{path} is missing", BOOTSTRAP)
+        data = bootstrap.read_user_config(r.home)
+    except bootstrap.SettingsError as exc:
+        r.fail("user_config", exc.reason, exc.fix if exc.fix == bootstrap.SHUT else f"fix it, or delete it and run {BOOTSTRAP}")
         return
-    except tomllib.TOMLDecodeError as exc:
-        r.fail("user_config", f"{path} isn't valid TOML ({exc})", f"fix it, or delete it and run {BOOTSTRAP}")
+    if data is None:
+        r.fail("user_config", f"{path} is missing", BOOTSTRAP)
         return
     configured = data.get("vault_path")
     if not configured:
@@ -334,9 +333,14 @@ def check_mcp(r: Report, name: str) -> None:
 
 def check_claude_md(r: Report, vault: Path, rel: str) -> None:
     path = r.home / ".claude" / "CLAUDE.md"
-    if bootstrap._read(path) == bootstrap.claude_md_text(r.home, vault, rel):
+    try:
+        current, _ = bootstrap.text_and_bytes(path)
+    except bootstrap.SettingsError as exc:
+        r.fail("claude_md", exc.reason, exc.fix)
+        return
+    if current == bootstrap.claude_md_text(r.home, vault, rel):
         r.ok("claude_md", f"imports {rel}")
-    elif path.exists():
+    elif current is not None:
         r.fail("claude_md", f"{path} is not the import of {rel}", BOOTSTRAP)
     else:
         r.fail("claude_md", f"{path} is missing", BOOTSTRAP)
@@ -369,8 +373,8 @@ def check_skills(r: Report, vault: Path, rel: str) -> None:
 
 def _settings(path: Path, fix: str):
     """What the settings.json at `path` holds, or raises SettingsError: it is
-    missing (`fix` mends that) or isn't JSON."""
-    text = bootstrap._read(path)
+    missing (`fix` mends that), can't be read or isn't JSON."""
+    text, _ = bootstrap.text_and_bytes(path)
     if text is None:
         raise bootstrap.SettingsError(f"{path} is missing", fix)
     try:
@@ -513,13 +517,16 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
     settings: dict = {}
+    lock = access.load_lock(vault)
+    root = lock.projects_root(host_key()) if isinstance(lock, access.AccessTable) else None
+    idle = check_hooks_run(r, config_dir, _session_folders(r, vault, root), name, functools.partial(_open_to, vault, name))
     try:
         found = _settings(config_dir / "settings.json", fix)
     except bootstrap.SettingsError as exc:
         r.fail("settings", exc.reason, exc.fix)
     else:
         settings = found if isinstance(found, dict) else {}
-        check_scope_hooks(r, settings, name, fix)
+        check_scope_hooks(r, settings, name, fix, idle)
         check_scope_deny(r, settings, vault, name, fix)
     check_vault_project_hooks(r, vault, name)
     mcp = manifest.bootstrap.mcp_name
@@ -530,7 +537,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
         r.fail("mcp", f"no {mcp} server in {config_dir / '.claude.json'}", fix)
     else:
         r.fail("mcp", f"{mcp} has the wrong command or env", fix)
-    check_reach(r, vault, name, config_dir, settings)
+    check_reach(r, vault, name, config_dir, settings, idle)
     check_version(r, Vault.with_manifest(vault, manifest).pin)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
@@ -597,7 +604,11 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
-    settings_env = read_json(config_dir / "settings.json").get("env")
+    try:
+        settings = bootstrap.current_settings(config_dir / "settings.json")
+    except bootstrap.SettingsError:
+        settings = None
+    settings_env = settings.get("env") if isinstance(settings, dict) else None
     settings_env = {str(k): str(v) for k, v in settings_env.items()} if isinstance(settings_env, dict) else {}
     return _identity({**os.environ, **settings_env, "CLAUDE_CONFIG_DIR": str(config_dir)}, repo)
 
@@ -636,12 +647,20 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: boo
     if not rel:
         r.ok("claude_md", "the scope sets no claude_md")
         return
-    wanted = bootstrap._render_scope_claude_md(vault, manifest, scope)
+    try:
+        wanted = bootstrap._render_scope_claude_md(vault, manifest, scope)
+    except UnicodeDecodeError as exc:
+        r.fail("claude_md", f"{rel} {not_utf8(exc)}", "save it as UTF-8")
+        return
     if wanted is None:
         r.fail("claude_md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
     path = config_dir / "CLAUDE.md"
-    current = bootstrap._read(path)
+    try:
+        current, _ = bootstrap.text_and_bytes(path)
+    except bootstrap.SettingsError as exc:
+        r.fail("claude_md", exc.reason, exc.fix)
+        return
     if current == wanted:
         r.ok("claude_md", f"matches {rel}")
     elif current is None:
@@ -668,7 +687,127 @@ def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: bootst
         r.ok("skills", f"{len(scope.skills)} linked to the vault")
 
 
-def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
+def _managed_folder() -> Path:
+    # platform: Claude Code (2.1.356) takes the settings of whoever manages a machine from here.
+    return {"win32": Path(r"C:\Program Files\ClaudeCode"), "darwin": Path("/Library/Application Support/ClaudeCode")}.get(
+        sys.platform, Path("/etc/claude-code"))
+
+
+def _managed_files() -> list[Path]:
+    """The strongest first."""
+    # platform: Claude Code reads its folder's files over the one beside it, each over those with a name before its own.
+    folder = _managed_folder()
+    return [*sorted((folder / "managed-settings.d").glob("*.json"), reverse=True), folder / "managed-settings.json"]
+
+
+def _first_to_say(files: Mapping[Path, dict], key: str) -> Path | None:
+    """The first of these settings files that sets `key`, when it sets it to true."""
+    path = next((path for path, settings in files.items() if isinstance(settings.get(key), bool)), None)
+    return path if path is not None and files[path][key] else None
+
+
+def _in_the_background(settings: dict) -> tuple[list[str], list[str]]:
+    """Which hooks of Erudition these settings run without waiting for them,
+    and the keys that say so. Nothing waits for one at a session's end, so
+    there it may."""
+    # platform: Claude Code goes on before such a hook has answered, so it can block no call and change no answer.
+    names, keys = set(), set()
+    hooks = settings.get("hooks")
+    for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+        if event == "SessionEnd":
+            continue
+        for hook in (hook for group in (groups if isinstance(groups, list) else []) for hook in bootstrap._group_hooks(group)):
+            command = hook.get("command") if isinstance(hook, dict) else None
+            named = re.search(r"\berudition hook ([a-z-]+)", command) if isinstance(command, str) else None
+            if named and (said := {key for key in ("async", "asyncRewake") if hook.get(key) is True}):
+                names.add(named[1])
+                keys |= said
+    return sorted(names), sorted(keys)
+
+
+def check_hooks_run(
+    r: Report, config_dir: Path, folders: Sequence[Path], account: str | None = None, open_to: Callable[[Path], bool] = lambda folder: True,
+) -> set[str]:
+    """Names each settings file that keeps the hooks from their work: Claude
+    Code then asks neither the guard nor the thread filter, however whole they
+    are. `folders` are those whose own settings count in the sessions opened
+    there; one with something to say is named when it is `open_to` whom this
+    is for. Returns the hooks that do nothing in any session. Only warnings:
+    no upgrade puts these files right."""
+    lost = "so git-guard refuses nothing" + (" and thread-filter hides nothing" if account else "")
+    said: list[str] = []
+
+    def settings_of(paths: Sequence[Path]) -> dict[Path, dict]:
+        read = {}
+        for path in paths:
+            try:
+                settings = bootstrap.current_settings(path)
+            except bootstrap.SettingsError as exc:
+                if path != users:
+                    said.append(f"{exc.reason}, so nobody can tell what it does to the hooks")
+                continue
+            read[path] = settings if isinstance(settings, dict) else {}
+        return read
+
+    def in_the_background(files: Mapping[Path, dict]) -> set[str]:
+        idle: set[str] = set()
+        for path, settings in files.items():
+            names, keys = _in_the_background(settings)
+            if names:
+                marks = " and ".join(f"`{key}`" for key in keys)
+                said.append(f"{path} runs {' and '.join(names)} in the background ({marks}), where a hook can't refuse, hide or add "
+                            f"anything in time: take {marks} out of it")
+                idle |= set(names)
+        return idle
+
+    users = config_dir / "settings.json"
+    managed = settings_of(_managed_files())
+    own = settings_of([users])
+    idle = in_the_background(managed | own)
+    everywhere = _first_to_say(managed, "allowManagedHooksOnly")
+    if everywhere:
+        said.append(f"{everywhere} lets no hook run but those of whoever manages this machine (`allowManagedHooksOnly`), {lost}: "
+                    "ask them to allow Erudition's")
+    elif everywhere := _first_to_say(managed | own, "disableAllHooks"):
+        said.append(f"{everywhere} switches every hook of Claude Code off (`disableAllHooks`), {lost}: set it to false")
+    for folder in folders:
+        before = len(said)
+        nearer = settings_of([folder / ".claude" / name for name in ("settings.local.json", "settings.json")])
+        in_the_background(nearer)
+        if (off := _first_to_say(managed | nearer | own, "disableAllHooks")) in nearer:
+            said.append(f"{off} switches every hook of Claude Code off in the sessions opened in {folder} (`disableAllHooks`), {lost}: set it to false")
+        if len(said) > before and not open_to(folder):
+            del said[before:]
+    for one in said:
+        r.warn("hooks", one)
+    return idle | ({hook for _, _, hook in bootstrap.SCOPE_HOOKS} if everywhere else set())
+
+
+def _session_folders(r: Report, vault: Path, root: Path | None) -> list[Path]:
+    """The vault and the repos in `root`, each once."""
+    from erudition import denyrules
+
+    try:
+        repos = denyrules.repo_folders(root)
+    except (OSError, denyrules.DenyRulesError) as exc:
+        r.warn("hooks", f"can't look for repos in {root} ({exc}), so nobody can tell what their settings do to the hooks")
+        repos = []
+    return [vault, *(folder for folder in repos if not access.same_folder(folder, vault))]
+
+
+def _open_to(vault: Path, name: str, folder: Path) -> bool:
+    """Whether the account may know of this folder: the vault, a repo that no
+    zone claims, or one in a zone it reads."""
+    from erudition import denyrules
+
+    lock = access.load_lock(vault)
+    if folder == vault or not isinstance(lock, access.AccessTable):
+        return folder == vault
+    zone = denyrules.repo_zones(lock, vault, [(folder, denyrules.origin_of(folder))])[folder.name]
+    return zone is None or lock.accounts[name].allows(zone, "read")
+
+
+def check_scope_hooks(r: Report, settings: dict, name: str, fix: str, idle: Collection[str] = ()) -> None:
     unscoped = bootstrap.unscoped_hook_commands(settings.get("hooks", {}), name)
     missing = bootstrap.scope_hooks_missing(settings, name)
     older = dict.fromkeys(one[2] for one in bootstrap.scope_hooks_missing(settings, name, older_too=True) if one not in missing)
@@ -684,7 +823,7 @@ def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
     if older:
         r.warn("hooks", f"settings.json runs {' and '.join(older)} as Erudition wrote them before 0.25.0: a command runs unchecked and a thread "
                         f"is shown whole when Erudition itself is broken or missing ({fix} renews them)")
-    if not missing and not older:
+    if not missing and not older and not idle:
         r.ok("hooks", f"carry --scope {name}")
 
 
@@ -696,11 +835,10 @@ def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
     CLAUDE_CONFIG_DIR; this surfaces them."""
     found: list[str] = []
     for rel in (".claude/settings.json", ".claude/settings.local.json"):
-        text = bootstrap._read(vault / rel)
         try:
-            data = json.loads(text) if text else {}
-        except (ValueError, RecursionError):
-            r.warn("vault_hooks", f"{rel} isn't valid JSON; can't check it", subject=rel)
+            data = bootstrap.current_settings(vault / rel)
+        except bootstrap.SettingsError as exc:
+            r.warn("vault_hooks", f"{exc.reason}; can't check it", subject=rel)
             continue
         hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
         commands = [c for c in bootstrap.unscoped_hook_commands(hooks, name) if "git-guard" not in c]
@@ -736,7 +874,7 @@ def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str
         r.ok("deny", f"{len(wanted)} rule(s) match the approved lock")
 
 
-def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: dict) -> None:
+def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: dict, idle: Collection[str] = ()) -> None:
     """What the account can reach, after running the installed thread filter
     on a made-up answer it must hide. The hooks, deny rules and server have
     their own checks; this one catches an installed command that is too old
@@ -751,6 +889,9 @@ def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: d
     if "thread-filter" in missing:
         r.fail("reach", f"the settings don't run the thread filter, so {name} can read every account's threads",
                f"{BOOTSTRAP} --yes --scope {name}")
+        return
+    if "thread-filter" in idle:
+        r.warn("reach", f"Claude Code doesn't use the thread filter (hooks says why), so {name} can read every account's threads")
         return
     marker = uuid.uuid4().hex
     said = _filtered(r, vault, name, config_dir, threads.sample(marker))
@@ -813,19 +954,12 @@ def _say_other_accounts(r: Report, vault: Path) -> None:
 
 
 def _login(config_dir: Path) -> str:
-    claude = programs.find("claude")
-    if claude is None:
+    if programs.find("claude") is None:
         return "claude not found"
-    try:
-        result = bootstrap.capture([claude, "auth", "status"], bootstrap.claude_env(None, config_dir))
-        data = json.loads(result.stdout) if result.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        data = None
-    if data is None:
+    login = bootstrap.login_of(config_dir)
+    if login is None:
         return "unknown (claude auth status failed)"
-    if not isinstance(data, dict) or not data.get("loggedIn"):
-        return "not logged in"
-    return f"logged in to {data.get('orgName') or 'an unnamed org'}"
+    return f"logged in to {login.get('orgName') or 'an unnamed org'}" if login["loggedIn"] else "not logged in"
 
 
 def _fields(text: str) -> dict[str, str]:
@@ -892,6 +1026,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     check_repo_hooks(r, setup.repo_hooks)
     for step in bootstrap.MERGE_GUARDS:
         check_merge_guard(r, step)
+    check_hooks_run(r, r.home / ".claude", _session_folders(r, vault, manifest.access.projects_root(host_key())))
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 

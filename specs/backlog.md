@@ -41,6 +41,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 - An approval doesn't name every repo that opens: a linked repo's own place outside the projects folder (3 of 260 made-up tables), or one that opens at a later start because the projects folder was away.
 - The search for client names misses one written without its space, with `%20` or `&amp;`, with a curly apostrophe or with bold inside.
+- **`bootstrap`, as in 0.24.1:** two runs in the same second share a backup's name, so the older state can be lost from it; a killed run leaves its temp file beside the settings, and a file that is read-only leaves one at every run; a read-only manifest is told with Windows' own words and the advice to run again.
 
 ## Tests and tools
 

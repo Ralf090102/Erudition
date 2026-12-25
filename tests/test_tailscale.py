@@ -4,6 +4,7 @@ does is seen by check 14 of the ticket alone."""
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 
@@ -152,6 +153,7 @@ def test_the_installed_one_is_found_beside_the_path_too(tmp_path, monkeypatch):
     file.write_text("", encoding="utf-8")
     file.chmod(0o755)
     monkeypatch.setattr(tailscale, "PLACES", (str(place),))
-    assert tailscale.installed() == (str(file),)
+    [found] = tailscale.installed()
+    assert os.path.normcase(found) == os.path.normcase(file), "Windows gives the suffix as PATHEXT has it"
     monkeypatch.setattr(tailscale, "PLACES", ())
     assert tailscale.installed() is None
