@@ -3272,7 +3272,7 @@ def test_each_text_that_names_a_repair_names_the_one_that_works():
     """The launchers and the guard's hook hold it as a text: they can't ask a
     version that is damaged. Any other `--force` install is of one version."""
     package = Path(erudition.__file__).parent
-    texts = {name: " ".join((package / name).read_text(encoding="utf-8").split()) for name in ("launcher/windows.py", "launcher/posix.sh", "bootstrap.py")}
+    texts = {name: " ".join((package / name).read_text(encoding="utf-8").split()) for name in ("launcher/windows.py", "launcher/posix.sh", "bootstrap.py", "hooks.py")}
     assert [name for name, text in texts.items() if text.count(upgrade.MEND) != 1 or text.count("install --force") != 1] == []
     install, then = upgrade.MEND.split(", then ")
     [recovery] = re.findall(r"## Recovery\n.*?\n## ", (package.parent / "README.md").read_text(encoding="utf-8"), re.DOTALL)
