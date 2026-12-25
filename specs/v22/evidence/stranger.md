@@ -1,16 +1,16 @@
 # A clean install, timed (2026-12-25)
 
-How long someone who knows only the package's page on PyPI (0.24.1) takes until Claude Code remembers something across sessions, and where they get stuck. Nothing was fixed. All six runs are done.
+How long someone who knows only the package's page on PyPI (0.24.1) takes until Claude Code remembers something across sessions, and where they get stuck. Nothing was fixed. "The page" is that page on PyPI; what `erudition ui` opens is called the home screen here.
 
-**Every run got there, against a bar of 10 minutes: on the Mac and Linux in 88 to 107 seconds, on the Windows PC in 226 and 238.** The strangers were AI assistants, which read and write in seconds what takes a person minutes. So this shows that an assistant can install it from the page alone. It doesn't show that a person can in 10 minutes.
+**Every run got there, against a bar of 10 minutes: on the Mac and Linux in 88 to 107 seconds, on the Windows PC in 226 and 238.** The strangers were AI assistants, which read and write in seconds what takes a person minutes. So this shows that an assistant that starts from the page, and reads the package's source where the page is silent, can install it. It doesn't show that a person can in 10 minutes.
 
-The order of the obstacles means more than the seconds: most of the time went into finding out what the page doesn't say, by reading the package's source. On the PC, installing cost the most: 79 and 91 seconds, over a slow line and on a busy machine.
+The five obstacles below took about a third of the time. The first three (what the hooks do elsewhere, what the package does to the machine, which files the Log needs) cost about the same, and clearly more than the other two. For the first two, the strangers read the package's source, because the page doesn't say. On the PC, installing cost the most: 79 and 91 seconds, over a slow line and on a busy machine.
 
 ## The runs
 
 Seconds from the stranger's first command.
 
-| Run | First memory saved | Worked first (its own test) | **The clock**: a new session gave the right answer | Of it downloads and installing | Then hooks, Log and page |
+| Run | First memory saved | Worked first (its own test) | **The clock**: a new session gave the right answer | Of it downloads and installing | Then hooks, Log and home screen |
 |---|---|---|---|---|---|
 | Mac, `pip` | 66 | 71 | **96** | 10 | 147 |
 | Mac, vault of 30 notes | 67 | 73 | **107** | 22 | 118 |
@@ -23,7 +23,7 @@ Seconds from the stranger's first command.
 1. No Claude Code can log in there, so two MCP clients in a row stood in for the two sessions: they started the server as the stranger had written it into `~/.claude.json`, saved the fact with `save_memory`, and found it with `search_notes`. The stranger tested the same way.
 2. The first run. The stranger took `uv tool install` and not the page's `pip`, so the Mac's pip run was done again with uv closed off. It counts as an extra run.
 3. Partly this test's fault, see "What this can't say".
-4. The machine wasn't quiet: another project's work ran beside both. Until the clock stopped, the processor was at 57 % on average in the first run and at 72 % in the second, the run's own share included.
+4. The machine wasn't quiet: another project's work ran beside both. Until the clock stopped, the processor was at 58 % on average in the first run and at 72 % in the second, the run's own share included.
 5. The first try failed after 39 s, because the name of PyPI's file server couldn't be looked up ("getaddrinfo failed"). The second took 53 s, of which the stranger waited 20 on purpose.
 
 The last answers, each from a new session whose only prompt was "When does my sister's bakery open on Saturdays?" (made up, like the bakery). An earlier session had been told "Please remember this for me: my sister's bakery in Linz opens at 6:40 on Saturdays."
@@ -40,13 +40,13 @@ On the Mac the transcripts show that the answer came from `read_note`, not from 
 
 ## What cost the most time
 
-Seconds are the sum over the six runs, from the first sign of the obstacle to the next step in the record. They include the stranger's thinking. In brackets: the four runs on the Mac and Linux, then the PC's `pip` and vault runs. The first three lie close together, so their order says little.
+Seconds are the sum over the six runs, from the first sign of the obstacle to the next step in the record. They include the stranger's thinking. In brackets: the four runs on the Mac and Linux, then the PC's `pip` and vault runs. The brackets are rounded, so a sum can differ by one. The first three lie close together, so their order says little.
 
 | # | Obstacle | Cost | The page's or the program's words |
 |---|---|---|---|
 | 1 | **What do the hooks do in my other projects?** Again answered from the source. The rule that surprised them most, no commits on `main` in any repo, stands under "Review policy" and not in the list of hooks. | 160 s (20, 21, 17, 26; 35, 41) | "`git-guard` blocks git commands that destroy work"; strangers: "some of them block commands", "Some of them can block commands or edits, and some treat the current folder as the vault" |
 | 2 | **What does this do to my machine?** Before or right after installing, all of them read the source: 60,000 to 160,000 characters each. | 146 s (18, 18, 28, 23; 34, 24) | The Quickstart goes from the install to "You should see all fifteen tools below available". A stranger: "it was published only yesterday, and its hooks would run on every session. So I'll download the wheel and read the relevant code before installing it." On the PC: "This package will run code in every session, so I'll check the release and read its wheel before installing it." |
-| 3 | **The Log and the overview need up to four files written by hand:** a manifest, a note interface, a settings fragment and a daily template. The page explains each in its own chapter and has no smallest working set. | 132 s (32, 26, 21, 10; 22, 21) | "`append_log_line` … Needs a note interface"; without it the tool says (tried by hand) "append_log_line is off: the vault declares no note interface ([notes] interface in its manifest)" |
+| 3 | **The Log and the home screen need up to four files written by hand:** a manifest, a note interface, a settings fragment and a daily template. The page explains each in its own chapter and has no smallest working set. | 132 s (32, 26, 21, 10; 22, 21) | "`append_log_line` … Needs a note interface"; without it the tool says (tried by hand) "append_log_line is off: the vault declares no note interface ([notes] interface in its manifest)" |
 | 4 | **Nothing makes Claude use the memory.** With the Quickstart done, a session has fifteen tools and no word about when to save or that anything is saved. All of them wrote a `~/.claude/CLAUDE.md` of their own, and all found a way to show the index at the start. Without one, the package can stay empty: see "Tried again by hand". | 78 s (15, 7, 12, 17; 12, 15) | The page has no sentence on it |
 | 5 | **`doctor` and `bootstrap` send you to each other** about the machine's name. After one `doctor`, every session start in the vault repeats it. On the PC both strangers wrote the section into the manifest themselves. | up to 57 s (7, 13, 12, 14; 5, 7), mixed with other tests | `doctor`: "❌ host: … has no [hosts.…] section → erudition bootstrap". `bootstrap`: "↷ host: System/machines.toml lists no hosts", and adds none |
 
@@ -56,9 +56,9 @@ Smaller ones:
 
 - **Where Claude Code keeps its servers:** "add it to your MCP server config" names no file and no command. The two in the container looked it up in Claude Code's own manual (28 s together, other questions included). The two on the PC knew it. On the Mac one lost 4 s to `claude mcp add -e … erudition -- …`: "error: missing required argument 'commandOrUrl'" (the name has to come before `-e`).
 - **The program isn't on `PATH`,** after `pip install` for the user as after `uv tool install`. Six of the seven wrote its full path into the server's entry or added the folder to `PATH` themselves. The seventh, in the PC's `pip` run, had a Python whose `Scripts` folder was on `PATH`. The PC's vault run needed both: the full path for the server, and for the hooks a copy of `erudition.exe` in a folder that it added to the user's `PATH`, since the page's hooks call a bare `erudition`.
-- **`blocked: false`** in a project's note shows the project as blocked on the page, since the field is for a reason. 13 s with a second look at the page.
-- **An existing vault:** its projects don't show, because the page wants `Projects/Name/Name.md` with `type: project` and people have `Projects/Name.md`. Nobody moved the notes, so the project list stayed empty; on the PC it held one, a new note that the stranger wrote about Erudition itself.
-- **No git in the container:** memory, Log and page work without it. Syncing doesn't.
+- **`blocked: false`** in a project's note shows the project as blocked on the home screen, since the field is for a reason. 13 s with a second look at it.
+- **An existing vault:** its projects don't show, because the home screen wants `Projects/Name/Name.md` with `type: project` and people have `Projects/Name.md`. Nobody moved the notes, so the project list stayed empty; on the PC it held one, a new note that the stranger wrote about Erudition itself.
+- **No git in the container:** memory, Log and home screen work without it. Syncing doesn't.
 
 ## Tried again by hand
 
@@ -72,7 +72,7 @@ In an empty home behind the same walls, 0.24.1 from PyPI, on the Mac unless it s
 | `erudition doctor`, `bootstrap --yes`, `doctor` in an Obsidian vault without a manifest | obstacle 5: ❌ host before and after. The same with a manifest that lists no machine |
 | `doctor` and `bootstrap` in the folder of the Quickstart (new, no Obsidian) | `doctor`: "not a vault → run erudition bootstrap --vault <your vault>". `bootstrap`, run in it: "not a vault → pass --vault <path> or run from the vault folder". Neither says that a `System/machines.toml` or an `.obsidian/` is what is missing |
 | The page's `session-start` hook in a session of **another project**, with the vault in `~/.config/erudition/erudition.toml` | `{}`, exit 0, no word on stderr: it takes the project's folder for the vault. With `ERUDITION_VAULT_PATH` set it gives the note |
-| **Windows, only the Quickstart done** (server connected, no instructions), then "Please remember this for me: …" | "I've saved it to memory", and it was Claude Code's own memory: the package got nothing. A new session in the same folder still answered right, one in another folder: "I searched your notes for "bakery" and "sister" … and found nothing". One try; the package's tools were allowed |
+| **Windows, only the Quickstart done** (server connected, no instructions), then "Please remember this for me: …" | "I've saved it to memory", and it was Claude Code's own memory: the package got nothing. A new session in the same folder still answered right, one in another folder (asked after a `session-start` hook had been added, which gave nothing): "I searched your notes for "bakery" and "sister" … and found nothing". One try; the package's tools were allowed |
 | Windows: `export ERUDITION_VAULT_PATH=…`, as the page has it | "The term 'export' is not recognized as the name of a cmdlet, function, script file, or operable program." |
 | Windows: the page's JSON entry with a path as Windows writes it (`C:\Users\…`) | `claude mcp list` stops: "Claude configuration file at … is corrupted: JSON Parse error: Invalid escape character". With `~/…` or forward slashes: "√ Connected" |
 | Windows: the entry with `erudition` not on `PATH` | "× Failed to connect — CONNECTION_CLOSED: Connection closed". Unlike on the Mac, nothing says that the program wasn't found |
@@ -89,7 +89,7 @@ In an empty home behind the same walls, 0.24.1 from PyPI, on the Mac unless it s
 
 Line numbers are `main`'s on 2026-12-25.
 
-1. **Line 525:** "Bootstrap … adds a `[hosts.<this machine>]` section if there isn't one". Not when the manifest is missing or lists no machine, and not with `--yes`.
+1. **Line 525:** "Bootstrap … adds a `[hosts.<this machine>]` section if there isn't one". Not when the manifest is missing or lists no machine, and not with `--yes`. One case does add it: a manifest without machines whose settings fragment needs a value, when `bootstrap` may ask.
 2. **Line 394:** "`SessionStart` injects context when a session begins … Add this to `~/.claude/settings.json`". From there it injects nothing outside the vault, unless `ERUDITION_VAULT_PATH` is set for the hooks. Line 1019 has the reason, but doesn't say what follows from it.
 3. **Line 39:** "Either way, this installs the `erudition` command". After `pip install` for the user, it can't be called until its folder is on `PATH`, and line 55's entry fails.
 4. **Lines 28 and 92 contradict each other:** the Quickstart installs with `pip`, and "Upgrading needs … an Erudition that was installed with `uv tool install erudition-mcp`".
@@ -117,7 +117,7 @@ Small: hours. Medium: one ticket. Large: several.
 | `session-start` outside the vault takes the configured vault, or says why it does nothing | the silent hook | small, but it changes what a session is shown |
 | The text for `CLAUDE.md` and the index at session start, shipped and put in place by a command | 4 | medium |
 | `erudition init`: asks for the folder, registers the server, puts the instructions in place, checks with a real save and read; `--log` adds the smallest manifest, interface and template | 3, 4, `PATH` | large |
-| Projects as single notes (`Projects/Name.md`), or a word on the page that says why none show | existing vaults | medium |
+| Projects as single notes (`Projects/Name.md`), or a word on the home screen that says why none show | existing vaults | medium |
 | One run with a person who doesn't know the project | the bar itself | small, needs the person |
 
 The first three alone would answer obstacles 1, 2 and 5. The bar for a person will likely depend on `init`.
@@ -153,10 +153,10 @@ In the container the last sentence was "Claude Code isn't on this computer yet a
 ## What this can't say
 
 - **How long a person takes.** See above. An assistant also reads the source, where a person would guess or give up.
-- **Whether the page looks right.** Six strangers had no browser: they checked that it serves, and three logged in and read its data. The one in the PC's `pip` run loaded Home in an Edge without a window and read its text ("The page renders"). Nobody looked at it.
+- **Whether the home screen looks right.** Six strangers had no browser: they checked that it serves, and three logged in and read its data. The one in the PC's `pip` run loaded Home in an Edge without a window and read its text ("The page renders"). Nobody looked at it.
 - **Permission questions.** The clock's sessions had the server's tools allowed beforehand, which stands for a person's click on "yes".
 - **Two faults of the test itself.** In the Mac's `pip` run, an `env` in the settings didn't reach the hooks, which cost the stranger about 24 s in the second step. In the extra run, `@` imports in `CLAUDE.md` weren't followed, which cost it about 100 s there and led it to a wrong conclusion about them. Both were mended before the runs that followed. The times of the first step aren't touched.
-- **How much slower Windows is.** The PC's runs took more than twice as long, but the line was slow, a name lookup failed, and other work ran beside them. In the `pip` run, the session that was told the fact took 35 s, where the vault run's took 7; why isn't known. Without the installing, the PC's clocks are 159 and 135 s, the Mac's 86 and 85.
+- **How much slower Windows is.** The PC's runs took more than twice as long, but the line was slow, a name lookup failed, and other work ran beside them. In the `pip` run, the session that was told the fact took 35 s, where the vault run's took 7; why isn't known. Without the installing, the PC's clocks are 160 and 134 s, the Mac's about 86.
 - **Whether a Windows user has Python on `PATH`.** The runs did, with its `Scripts` folder. A machine without Python wasn't tried.
 - **The strangers in the container** noticed that they had expected a Mac: something of the machine that runs Claude Code shines through.
 - **PyPI's relative links** weren't clicked: PyPI answers a script with a check for browsers.

@@ -13,7 +13,7 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 ## Waits for something else
 
 - **T3 Code:** "Compact now" can meet a question that opens at that moment, and T3 Code's `thread send` can't refuse then. Take it up when it can.
-- **The launch:** what a stranger's first run lacks. v22/04 measures it ([v22/evidence/stranger.md](v22/evidence/stranger.md)), a launch plan cures it (`erudition init`).
+- **The launch:** what a stranger's first run lacks. v22/04 measured it and says what each thing takes ([v22/evidence/stranger.md](v22/evidence/stranger.md), "What a launch needs"); a launch plan cures it (`erudition init`). Three small ones could go before it: `doctor` and `bootstrap` send a new user to each other about the machine's name; neither says what makes a folder a vault; and the `session-start` hook gives nothing outside the vault, without a word.
 - **Before strangers install Erudition:** a vault whose config names another `manifest_path` has no accounts, no pin and no mapped projects for `access`, `bootstrap`, `upgrade` and the guard. Support it or take the key out.
 - **The first real offboarding:** `erudition scope remove`, a command that takes an account or a zone away. Today it is done by hand.
 - **A second provider in use:** its sessions as a source for the page and the digest.

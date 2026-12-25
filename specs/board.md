@@ -332,7 +332,7 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 01 | [door](v22/tickets/01-door/prd.md) | ready | – | 1 |
 | 02 | [guard-hook](v22/tickets/02-guard-hook/prd.md) | ready | – | 1 |
 | 03 | [walker](v22/tickets/03-walker/prd.md) | ready | – | 1 |
-| 04 | [stranger](v22/tickets/04-stranger/prd.md) | ready | – | 1 |
+| 04 | [stranger](v22/tickets/04-stranger/prd.md) | done 2026-12-25. Six runs, all far under the 10 minutes: 88 to 107 s on the Mac and Linux, 226 and 238 s on the PC, by assistants, not by people. [Report](v22/evidence/stranger.md): eleven wrong README sentences for 10, what a launch needs for the backlog. The critic found every number of the table in the records and three sentences around them wrong; they are corrected. orchestrated · claude-opus-5-6 · 1 critic round · pass after the corrections · 0 merge conflicts | – | 1 |
 | 05 | [backlog-sort](v22/tickets/05-backlog-sort/prd.md) | done 2026-12-25. 352 points: 130 gone, 37 to fix, 35 kept, 150 deleted on the user's yes. A blind second reader judged 20 points and differed on five, so all 158 first marked for deletion were read again by two more (one on Windows): four of them were gone and five worth a fix. orchestrated · claude-opus-5-6 · 2 rounds of readers · pass · 0 merge conflicts | – | 1 |
 | 06 | [machines-page](v22/tickets/06-machines-page/prd.md) | ready | 01, 03 | 2 |
 | 07 | [groups](v22/tickets/07-groups/prd.md) | ready | 01, 03 | 2 |
