@@ -25,6 +25,8 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - It sometimes takes a side item or the wrap-up for a session's main work, since the last reply is cut first (`erudition/transcript.py:341`). Needs the private eval to judge a change.
 - A next round on its prompt: the outcome says what the result means first, with at most one reference (the owner's preference, 2026-12-11).
 
+- The Story still shows two reads as none: `cat specs/{plan,board}.md` and a `for` loop over files (`erudition/shellfiles.py`). And four rarer texts of T3 Code count as typed prompts: a pull request's watch that Stop ended, a scheduled run's answer above a message, a link that failed or was declined (`erudition/transcript.py`).
+
 ## The guard
 
 The user set its rare forms aside on 2026-12-25, but for three that are being closed (v22/08).

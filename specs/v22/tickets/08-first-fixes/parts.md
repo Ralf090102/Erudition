@@ -11,6 +11,8 @@ The numbers are those of [backlog-list.md](../../backlog-list.md); what each fix
 
 Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 
+**Part A is in wave 1** (2026-12-25). Its critic broke 39 things, 35 of them seen by a test, and failed one of the eight: with fix 21 a clone named with a dot, in a personal repo that a link leads to, would have opened that repo to the account whose clone it is. It counts as little as before now. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts
+
 ## Added after the list
 
 - **Fix 27:** `scripts/transcript_grep.py` has a fixed list of phrases. They come from the vault's own list of terms (`deny_terms` in the manifest) or from an option instead, and the script holds none.
