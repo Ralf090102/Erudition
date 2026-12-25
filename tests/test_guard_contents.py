@@ -37,6 +37,8 @@ def built(tmp_path_factory):
             git(world.vault, "add", "top.md", NOTE)
             git(world.vault, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a message")
         (world.vault / "top.md").write_text("SECRET three\n", encoding="utf-8")
+        git(world.vault, "-c", "user.name=T", "-c", "user.email=t@example.com", "stash", "push", "-q")
+        git(world.vault, "stash", "apply", "-q")
         git(world.vault / "01-Projects" / "Tundra", "init", "-q", "app")
         yield world
 
@@ -62,6 +64,8 @@ GIVEN_ON = [
     f"{FOUND} | xargs cp -t /tmp/x", f"{FOUND} | xargs tar czf x.tgz", f"{FOUND} | xargs python3 x.py", f"{FOUND} | xargs bat -p", f"{FOUND} | xargs perl -ne print",
     "find ~ -type d | xargs -I{} grep -r x {}", "find ~ -maxdepth 1 -type d | xargs grep -r x", "find ~/Projects -maxdepth 1 | xargs -I{} cp -r {} /tmp/x", "find ~ | xargs cat", f"{FOUND} | xargs --null --no-run-if-empty cat", "find ~ -name '*.md' | xargs $PAGER",
     "find ~/Projects -maxdepth 1 -type d | xargs -I{} git -C {} diff",
+    # a list by another program is one too, when folders are opened
+    "ls -d ~/Projects/*/ | xargs -I{} git -C {} log -p -1", "echo ~/Projects/* | xargs -n1 grep -r x", "ls ~/Projects | xargs -I{} grep -r x ~/Projects/{}", "ls -d ~/Projects/* | xargs tar czf x.tgz",
 ]
 STARTED = [
     "find ~ -name '*.md' -exec cat {} +", "find ~ -name '*.md' -exec cat {} \\;", "find ~ -name '*.md' -exec cat {} ';'", "find ~ -name '*.md' -execdir cat {} \\;", "find ~ -name '*.md' -ok cat {} \\;",
@@ -71,6 +75,8 @@ STARTED = [
     "find ~ -name '*.md' -exec sh -c 'while read -r a; do echo \"$a\"; done < \"$1\"' _ {} \\;", "find ~ -name '*.md' -exec sh -c 'x=$(cat \"$1\")' _ {} \\;", "find ~ -name '*.md' -exec sh -c '\"$@\"' _ cat {} \\;",
     "find ~ -type d -exec sh -c 'cat \"$1\"/*' _ {} \\;", "find ~ -name x -exec sh x.sh {} \\;", "find ~ -name .git -type d -exec dirname {} \\; | xargs -I{} git -C {} log -p", "find ~/Projects -maxdepth 2 -name .git | xargs -I{} git --git-dir={} show",
     "find ~ -name top.md -execdir git show \\;", "find ~ -maxdepth 1 -type d -exec find {} -name '*.md' -exec cat {} + \\;", "find ~ -type d -exec grep -r x {} \\;", "find ~ -maxdepth 1 -type d -exec rsync -a {} /tmp/x \\;", "find ~/Projects -maxdepth 1 -type d -exec git -C {} log -p \\;", "find ~/Projects -mindepth 1 -maxdepth 1 -exec tar czf {}.tgz {} \\;",
+    *(f"find ~ -name '*.md' -exec {shell} '{loop}' _ {{}} +" for shell, loop in (
+        ("sh -c", "for f do cat \"$f\"; done"), ("bash -c", "for ((i=0;i<1;i++)) do cat \"$1\"; done"), ("zsh -c", "for f (\"$@\") cat $f"), ("zsh -c", "for f { cat $f }"))),
     "find ~ -not -path '*/node_modules/*' -type f -exec cat {} +", "find ~ -path '*/Code/*' -prune -o -type f -exec cat {} +", "find ~ -name .git -prune -o -type f -exec cat {} +", "find ~ -maxdepth 3 -type f -exec cat {} +",
     "find ~ -name '*.py' -exec wc -l {} +", "find ~ -mtime -1 -exec tail -1 {} +", "cd ~/Projects && find . -type f -exec cat {} +", "find .. ../../../.. -type f -exec cat {} +", "find ~ -path '*/<name>/*' -exec cat {} +",
     "for d in ~ /tmp; do find $d -type f -exec cat {} +; done", "for d in ~/Projects/*; do find \"$d\" -name '*.md' -exec cat {} +; done",
@@ -94,9 +100,11 @@ FINDS_THAT_RUN = [
     "find ~ -name '*.md' | xargs -I{} dirname {} | sort -u", "find ~/Projects -name '*.md' -exec basename {} \\;", "find ~/Projects -maxdepth 1 -type d -exec du -sh {} \\;", "find ~ -type f -size +100M -exec ls -lh {} +",
     "find ~ -name '*.md' | xargs -I{} sh -c 'echo {}'", "find ~ -name '*.md' -exec sh -c 'echo \"$1\"; stat \"$1\"' _ {} \\;", "find ~/Projects -mindepth 1 -maxdepth 1 -type d -exec test -d {}/.git \\; -print", "find ~ -type f > list",
     "find ~ -name .DS_Store -delete", "find ~ -name .DS_Store -exec rm {} +", "find ~ -name .DS_Store -print0 | xargs -0 rm -f", "find ~ -maxdepth 1 -type d -exec find {} -name '*.zip' \\;", "find ~ -name '*.sh' -exec chmod +x {} +", "find ~ -name '*.sh' | xargs -P4 chmod +x",
+    "find ~ -name '*.md' -exec sh -c 'for f do echo \"$f\"; done' _ {} +",
     # folders, given to what opens none
     "find ~/Projects -maxdepth 2 -name .git -type d | xargs -n1 dirname", "find ~/Projects -maxdepth 1 -type d -exec git -C {} status -s \\;", "find ~/Projects -maxdepth 2 -type d -name .git -exec sh -c 'cd \"$1/..\" && git status -s' _ {} \\;",
-    "find ~/Projects -maxdepth 1 -type d | xargs -I{} git -C {} log --oneline -1",
+    "find ~/Projects -maxdepth 1 -type d | xargs -I{} git -C {} log --oneline -1", "ls -d ~/Projects/*/ | xargs -I{} git -C {} log --oneline -1", "ls ~/Projects | xargs -n1 echo", "ls -d ~/Projects/*/ | xargs du -sh",
+    "ls ~/Projects/*/README.md | xargs head -3", "ls -d ~/Projects/Code/*/ | xargs -I{} git -C {} log -p -1",
     # the list can't come as far as the vault
     "find ~ -maxdepth 1 -name '*.zip' -exec unzip -l {} \\;", "find ~ -maxdepth 1 -type f | xargs head -3", "find ~ -maxdepth 2 -name '*.toml' -exec cat {} +", "find ~ -path '*/<name>' -prune -o -type f -exec cat {} +", "find ~/Projects/* -path '*/<name>/*' -prune -o -type f -exec cat {} +",
     "find ~ -name <name> -prune -o -type f -print0 | xargs -0 cat", "find ~ -not -path '*/<name>/*' -type f -exec cat {} +", "find ~ -type f ! -path '*/<name>/*' | xargs grep x", "find ~ -path ~/Projects/Code/\\* -type f -exec cat {} +",
@@ -121,16 +129,18 @@ PRINTS = [
     f"show HEAD~1 HEAD:{NOTE}", "diff", "diff HEAD~1", "diff --exit-code", "diff --stat --patch", "diff -U1 --stat", "diff -- .", "diff -- '*.md'", "log -p", "log -wp -3", "log -u", "log --patch-with-stat", "log -U0", "log --unified=2",
     "log --stat -p", "log -c", "log --cc", "log --binary", "log -S SECRET -p", "reflog -p", "diff-tree -p HEAD", "diff-index -p HEAD", "diff-files -p", "diff-files -u",
     "cat-file --batch --batch-all-objects", "archive HEAD", "archive --format=tar HEAD", "format-patch -1 --stdout", "fast-export HEAD", "difftool -y -x cat HEAD~1", "status -vv",
+    "stash show -p", "stash show -U1", "stash show --unified=1", "stash show --stat --patch", "stash list -p", "stash list -u", "stash list -U0",
 ]
 PRINTS_A_PART = [
     "grep SECRET -- 01-Projects", "grep SECRET -- 01-Projects ':!01-Projects/x'", "grep SECRET 01-Projects/Tundra", "grep -n -e SECRET 01-Projects", "grep SECRET HEAD -- 01-Projects", "grep SECRET HEAD:01-Projects", f"show HEAD:{NOTE}", f"show HEAD~1:{NOTE}", "show HEAD -- 01-Projects",
     "show HEAD 01-Projects", "diff HEAD~1 -- 01-Projects/Tundra", "diff HEAD~1 01-Projects", f"diff HEAD~1:{NOTE} HEAD:{NOTE}", f"log -p -- {NOTE}", "log -p -3 01-Projects/Tundra", "archive HEAD 01-Projects", "archive HEAD:01-Projects",
-    f"blame {NOTE}", f"cat-file -p HEAD:{NOTE}", f"cat-file blob HEAD:{NOTE}", "cat-file -p HEAD:top.md", "log -L1,1:top.md", "log -s -L1,1:top.md -p", "log -p -- '01-Projects/*.md'",
+    f"blame {NOTE}", "blame -L 1,1 top.md", f"blame HEAD~1 -- {NOTE}", "annotate top.md", f"cat-file -p HEAD:{NOTE}", f"cat-file blob HEAD:{NOTE}", "cat-file -p HEAD:top.md", "log -L1,1:top.md", "log -s -L1,1:top.md -p", "log -p -- '01-Projects/*.md'",
 ]
 PRINTS_NONE = [
     "status", "status -s", "log --oneline", "log -3", "log --stat", "log --name-only", "log -S SECRET --oneline", "log -Sup", "log --grep=p -i", "log -n1 --format=%B", "show -s HEAD", "show --stat", "show --name-only", "show --no-patch --format=%H",
     "show HEAD:01-Projects", "diff --stat", "diff --name-only HEAD~1", "diff --quiet", "diff --numstat", "diff --shortstat HEAD~1", "rev-parse HEAD", "branch -a", "ls-files", "ls-tree HEAD", "stash list", "reflog", "cat-file -t HEAD",
     "cat-file -s HEAD:top.md", "cat-file -e HEAD", "cat-file --batch-check --batch-all-objects", "shortlog -sn HEAD", "remote -v", "log --oneline -- 01-Projects", "diff-tree --name-only HEAD", "fetch --dry-run", "tag -l",
+    "stash show", "stash show -u", "stash show --stat", "stash list --oneline", "stash list --stat", "blame no-such-file.md",
 ]
 """Forms of git, told by what the real one prints in the vault of the test: a line of a file from anywhere in it, one from the part that it
 names, or none."""
@@ -188,11 +198,51 @@ def test_more_of_the_vault_than_the_folder_git_stands_in(judged, command):  # no
     refused(judged, command)
 
 
+LISTS = ["git -C <vault> ls-files", "git -C <vault> ls-tree -r HEAD --name-only", "cat list"]
+
+
+@pytest.mark.parametrize("command", [
+    "xargs -I{} git -C <vault> show HEAD:{}", "xargs -I {} git -C <vault> show HEAD:{}", "xargs -I% git -C <vault> show HEAD:%", "xargs -0I{} git -C <vault> show HEAD:{}", "xargs -i git -C <vault> show HEAD:{}", "xargs -J % git -C <vault> log -p -- %",
+    "xargs -I{} git -C <vault> log -p -- {}", "xargs -I{} git -C <vault> diff HEAD~1 -- {}", "xargs -I{} git -C <vault> blame {}", "xargs -I{} git -C <vault> blame -- {}", "xargs -n1 git -C <vault> blame", "xargs -n1 git -C <vault> annotate HEAD --",
+    "xargs -I{} sh -c 'git -C <vault> show HEAD:{}'", "xargs git -C <vault> log -p -3 --", "xargs env -i git -C <vault> blame", "(cd <vault> && xargs -n1 git blame)",
+])
+def test_a_path_that_xargs_puts_in_may_be_any(judged, command):  # noqa: F811
+    for listed in LISTS:
+        refused(judged, f"{listed} | {command}")
+
+
+@pytest.mark.parametrize("command", [
+    "xargs -I{} git -C <vault> status {}", "xargs -I{} git -C <code>/Playground show HEAD:{}", "xargs -n1 git -C <code>/Playground blame", "xargs git -C <vault> add", "xargs -I{} git -C <vault> log --oneline -1 -- {}", "xargs git -C <vault> diff --stat --",
+    "xargs -I{} git -C <vault> grep x -- 01-Projects/{}", "xargs -I% git -C <vault> grep x -- 01-Projects/%", "xargs -I % git -C <vault> grep x -- 01-Projects/%", "xargs -0I% git -C <vault> grep x -- 01-Projects/%",
+])
+def test_one_put_into_git_that_prints_no_line_of_the_vault_runs(judged, command):  # noqa: F811
+    for listed in LISTS:
+        assert judged(f"{listed} | {command}") == (0, "")
+
+
+def test_a_work_tree_alone_leads_git_to_the_vaults_files(judged):  # noqa: F811
+    """The repo is another one, but each file that both have is printed as it is in the vault. The vault's own folder is refused by its name."""
+    for form in ("git --work-tree=<vault>/01-Projects diff", "git --work-tree <vault>/01-Projects diff HEAD", "git -C <code>/Playground --work-tree=<vault>/01-Projects diff"):
+        refused(judged, form)
+    for form in ("git --work-tree=<vault>/01-Projects status", "git --work-tree=<vault>/01-Projects diff --stat", "git --work-tree=<code>/Playground diff"):
+        assert judged(form) == (0, ""), form
+
+
+@pytest.mark.parametrize(("command", "left_out"), [
+    ("find ~ -name '*.ts' | xargs wc -l", "find ~ -name '*.ts' {} | xargs wc -l"), ("find ~/Projects -name '*.ts' -exec cat {} +", "find ~/Projects {} -name '*.ts' -exec cat {} +"), ("find ~/Projects/* -name '*.md' | xargs cat", "find ~/Projects/* {} -name '*.md' | xargs cat"),
+])
+def test_a_refused_find_is_told_how_to_leave_the_vault_out(judged, built, command, left_out):  # noqa: F811
+    said = re.search(r"`(-not -path '[^']*')`", judged(command)[1])
+    assert said and built.vault.name in said[1]
+    assert judged(left_out.replace("{}", said[1], 1)) == (0, "")
+    assert "-not -path" not in judged("grep -r x ~")[1]
+
+
 @pytest.mark.parametrize("command", [
     "cd <vault>/01-Projects/Tundra && git grep x", "git -C <vault>/01-Projects grep x", "cd <vault>/01-Projects/Tundra && git diff -- .", "cd <vault>/01-Projects && git log -p Tundra", "git -C <vault>/01-Projects archive HEAD | tar t",
     f"git --git-dir=<vault>/.git show HEAD:{NOTE}", "git -C <vault> grep -n 'a: b' -- 01-Projects", "git diff --no-index <vault>/01-Projects/Tundra/Tundra.md README.md", "git -C \"$D\" diff", "cd \"$D\" && git show",
     "for d in ~/Projects/Code/*/; do git -C \"$d\" diff; done", "cd ~/Projects && git -C Code/Playground diff", "cd ~ && git -C Projects/Code/Playground show", "git --git-dir=<code>/Playground/.git grep x HEAD", "GIT_DIR=.git git show",
-    "cd <vault> && git status && cd <code>/Playground && git diff", "git -C <vault> log --oneline -3; git diff", "git commit -m 'git -C <vault> grep x is refused'", "cat > notes.md <<'EOF'\ngit -C <vault> show\nEOF",
+    f"git -C <vault> blame -L \"$n,+5\" {NOTE}", "cd <vault> && git status && cd <code>/Playground && git diff", "git -C <vault> log --oneline -3; git diff", "git commit -m 'git -C <vault> grep x is refused'", "cat > notes.md <<'EOF'\ngit -C <vault> show\nEOF",
 ])
 def test_ordinary_git_near_it_runs(judged, command):  # noqa: F811
     assert judged(command) == (0, "")

@@ -310,6 +310,7 @@ _HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json, 
                 "to write text about them, use a file tool")
 _AS_A_WHOLE = ("can't read the vault as a whole from the shell: name one file or folder in it, or use the vault's "
                "own tools (search_notes, read_note)")
+_LEFT_OUT = ". To leave the vault out, put `-not -path '*/{}/*'` before the other tests"
 _FROM_ABOVE = ("can't read the vault as a whole from a folder above it: name the folder you mean, or use the vault's own tools "
                "(search_notes, read_note)")
 _PAGE_FILES = ("ui.json", "ui-logins.json", "ui-machines.json", "ui-paired.json")
@@ -399,12 +400,12 @@ _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
 _PATCH = r"-[a-zRW]*[pu][a-zRW]*|-c|--cc|-[LU].*|--(?:patch|unified|binary|dd|remerge-diff).*"
 _PRINTS_LINES = {
-    **dict.fromkeys("archive diff difftool fast-export format-patch grep range-diff show".split(), ""),
-    **dict.fromkeys("diff-files diff-index diff-tree log reflog whatchanged".split(), _PATCH), "bundle": "create", "stash": r"-p|--patch.*",
+    **dict.fromkeys("annotate archive blame diff difftool fast-export format-patch grep range-diff show".split(), ""),
+    **dict.fromkeys("diff-files diff-index diff-tree log reflog whatchanged".split(), _PATCH), "bundle": "create", "stash": r"-p|--patch.*", "stash list": _PATCH, "stash show": rf"(?!-u\Z)(?:{_PATCH})",
     "cat-file": r"-p|blob|--(?:batch(?:=.*|-command.*)?|textconv|filters)", "status": r"-\w*v\w*|--verbose"}
 """The commands of git that print or write lines of the files it keeps, each with the word that asks for it, "" for none."""
 _NO_LINES = re.compile(r"-s|--(?:quiet|no-patch|raw|(?:compact-)?summary|(?:num|short|dir)?stat|name-(?:only|status))(?:=.*)?")
-_GIT_TAKES_A_WORD = re.compile(r"-[GOSo]|--(?:author|committer|grep|output|since|until|after|before)")
+_GIT_TAKES_A_WORD = re.compile(r"-[GLOSo]|--(?:author|committer|grep|output|since|until|after|before)")
 
 _TAKES_NOTHING = frozenset(
     "am apply archive bisect blame branch cat-file check-attr check-ignore checkout cherry cherry-pick clean clone config count-objects describe diff"
@@ -1169,7 +1170,7 @@ def _from_above(call: Call, name: str, rest: list[str], starts: list[str], vault
         goal = given[-1] if name in _TO_THE_LAST and given[1:] and not any(_NAMES_ITS_GOAL.fullmatch(f"{name} {word}") for word in rest) else None
         paths = [path for word in words if word is not goal for path in (_paths_in(word) if _PLAIN_WORD.fullmatch(word) else [word])
                  if path not in ("/", "~") or word[0] == path or path == "~" and word[:2] == "--"]
-    opens = _takes_in_all(name, rest) or name == "git" and not {"clone", "--no-index"}.isdisjoint(rest)
+    opens = _takes_in_all(name, rest) or name == "git" and not {"clone", "--no-index"}.isdisjoint(rest) or not {"d", "r"}.isdisjoint(call.given)
     paths += [way for word in paths for way in _filled(word, call.loop)]
     return next((_FROM_ABOVE for word in paths for path in _spread(word) if 0 < len(path) < _LONGEST_PATH and name != "for" and (
         not _UNSURE.search(path) or _STARTS_A_PATH.match(_slashed(path))) for start in starts if _holds_it(_from(start, path), vault, opens)), None)
@@ -1199,7 +1200,7 @@ def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Pa
 def _by_git(call: Call, at: int, led: list[str], vault: Path) -> str | None:
     """Why git is refused for the lines it prints of what the vault's repo keeps, judged by what `_printed` says as any other
     path is. Of another repo, one in the vault too, it prints none of them."""
-    git = read_git(call.args[at + 1 :], None)
+    git = read_git(_put_in(call.args[:at], call.args[at + 1 :]), None)
     if not _prints_lines(git):
         return None
     places = [*call.stands]
@@ -1218,6 +1219,14 @@ def _by_git(call: Call, at: int, led: list[str], vault: Path) -> str | None:
     return None
 
 
+def _put_in(before: list[str], words: list[str]) -> list[str]:
+    """The words of a program, LIVE for what `xargs`, when it stands `before` it, puts in: for its mark, else behind them. The usual
+    mark is no path wherever it stands: `xargs -I{} sh -c 'git show {}'`."""
+    mark = next((found[1] or after for word, after in pairwise([*before, ""]) if (found := re.fullmatch(r"-\w*?I(.*)", word))), "{}")
+    put = [word.replace(mark, LIVE) for word in words]
+    return put if put != words or "xargs" not in map(_program, before) else [*words, LIVE]
+
+
 def _repo_of(folder: str) -> str | None:
     """The top folder of the repo that `folder` is in."""
     top = _top(Path(_on_disk(os.path.realpath, folder)), set())
@@ -1226,7 +1235,7 @@ def _repo_of(folder: str) -> str | None:
 
 def _prints_lines(git: GitCall) -> bool:
     """Whether a command of git prints lines of the files that it keeps, told by its options."""
-    options, asked_by = ["", *takewhile("--".__ne__, git.rest)], _PRINTS_LINES.get(git.sub or "")
+    options, asked_by = ["", *takewhile("--".__ne__, git.rest)], _PRINTS_LINES.get(" ".join([git.sub or "", *git.rest[:1]]), _PRINTS_LINES.get(git.sub or ""))
     if git.sub in ("diff", "show") and any(map(_NO_LINES.fullmatch, options)):
         asked_by = _PATCH
     return asked_by is not None and any(re.fullmatch(asked_by, option) for option in options)
@@ -1239,7 +1248,7 @@ def _printed(git: GitCall, place: str, top: str) -> list[str]:
     before = _looks_in("grep", git.rest[:at]) if git.sub == "grep" else git.rest[:at]
     words = [word for option, word in zip(["", *before], before, strict=False)
              if word[:1] != "-" and word != "blob" and not _GIT_TAKES_A_WORD.fullmatch(option)]
-    named = [word for word in (*(word for word in words if _GLOB.search(word) or _on_disk(os.path.lexists, _from(place, word))), *git.rest[at + 1 :],
+    named = [word for word in (*(word for word in words if git.sub in ("annotate", "blame") or _GLOB.search(word) or _on_disk(os.path.lexists, _from(place, word))), *git.rest[at + 1 :],
                                *(word.rpartition(":")[2] for word in before if git.sub == "log" and re.match(r"-L.*:", word)))
              if not re.match(r":(?:[!^]|\(exclude)", word)]
     kept = [word.partition(":")[2] for word in words if git.sub in ("archive", "cat-file", "diff", "grep", "show") and re.match(r"[^:]*:(?![/!^(])", word)]
@@ -1276,7 +1285,7 @@ def _by_find(call: Call, rest: list[str], stands: list[str], vault: Path) -> str
         if any(_HANDS_ON.fullmatch(word) for word, _ in tests) and any(
                 _hands_on(tests, {**limits, "-mindepth": min(limits["-mindepth"], deep + 2 - at)}, start, at, [*root, name], (LIVE * 2,), first, folders)
                 for start, at in known):
-            return _FROM_ABOVE
+            return _FROM_ABOVE + _LEFT_OUT.format(root[-1])
     return None
 
 
