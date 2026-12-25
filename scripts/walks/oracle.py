@@ -728,18 +728,23 @@ def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]
             if line in left:
                 left.remove(line)
             else:
-                found.append((part, "the open tab", " ".join(filter(None, (line[3], line[1], line[2])))))
-        found += [(part, "a new tab", " ".join(filter(None, (line[3], line[1], line[2])))) for line in left]
+                found.append((part, "the open tab", _text(line)))
+        found += [(part, "a new tab", _text(line)) for line in left]
         if not found:
             at = next(i for i, (a, b) in enumerate(zip(one, other, strict=False)) if a != b)
             found.append((part, "the open tab", f"in another order, from “{one[at][1]}” on"))
     return found
 
 
-def is_number(found: list[tuple[str, str, str]]) -> bool:
-    """Whether both tabs show the same but for its numbers."""
-    own, new = (sorted(SMALL.sub("#", text) for _, one, text in found if one == whose) for whose in ("the open tab", "a new tab"))
-    return own == new
+def is_number(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> bool:
+    """Whether both tabs show the same but for its numbers. What isn't in the
+    transcript is a sum's rest, and has a line of its own in the tree."""
+    both = [{SMALL.sub("#", _text(line)) for lines in side.values() for line in lines} for side in (own, new)]
+    return all("Not in the transcript" in text or all(SMALL.sub("#", text) in shown for shown in both) for _, _, text in found)
+
+
+def _text(line: list[str] | tuple[str, ...]) -> str:
+    return " ".join(filter(None, (line[3], line[1], line[2])))
 
 
 def region(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> str:
@@ -747,7 +752,7 @@ def region(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], n
     part, whose, text = found[0]
     lines = own[part] if whose == "the open tab" else new[part]
     for line in lines:
-        if " ".join(filter(None, (line[3], line[1], line[2]))) == text:
+        if _text(line) == text:
             return f"{part}/{line[3]}" if line[3] else part
     return part
 
@@ -786,7 +791,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         found, where = others, region(others[:1], own, new)
     else:
         later = ", until the view is entered again"
-    if where and not later and is_number(found):
+    if where and not later and is_number(found, own, new):
         later = ", only a number"
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
@@ -804,6 +809,9 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str
             for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
                 line[1] = SMALL.sub("#", line[1])
             new[part] = [line for line in lines if line[3] not in cut or line in own[part]]
+    if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
+        for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
+            shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]
     return own, new
 
 

@@ -23,8 +23,9 @@ sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
 from walks import around, run  # noqa: E402
-from walks.oracle import is_number  # noqa: E402
 from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
+from walks.mapping import Map  # noqa: E402
+from walks.oracle import differences, is_number  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -91,9 +92,14 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(tmp_path: Path) -> N
 
 
 def test_two_tabs_that_differ_in_a_number_alone_are_told_from_others() -> None:
-    lines = [("app", "the open tab", "Tree 40 items"), ("app", "the open tab", "Tree 137k"), ("app", "a new tab", "Tree 189k"), ("app", "a new tab", "Tree 41 items")]
-    assert is_number(lines)
-    assert not is_number([*lines, ("app", "a new tab", "Tree The rest")]) and not is_number(lines[:1])
+    def alone(own: list[str], new: list[str]) -> bool:
+        tabs = [{"app": [["", text, "", "Tree"] for text in texts]} for texts in (own, new)]
+        return is_number(differences(*tabs, Map.load()), *tabs)
+
+    assert alone(["40 items", "137k", "Reply"], ["41 items", "189k", "Reply"])
+    assert alone(["2 items", "44k", "Reply", "5k"], ["3 items", "52k", "Not in the transcript", "8k", "Reply", "5k"])
+    assert not alone(["40 items", "Reply"], ["41 items", "Reply", "The rest"])
+    assert not alone(["Reply", "Tool"], ["Tool", "Reply"])
 
 
 def test_a_new_path_gets_the_next_number_of_its_rule_and_reads_as_it_was_found(tmp_path: Path) -> None:

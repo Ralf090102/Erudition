@@ -22,6 +22,9 @@ from walks import world
 from walks.ground import HERE, Ground, Lost
 
 NOW_MS = int(world.ui_world.NOW.timestamp() * 1000)
+KEPT_OPEN = ("commands", "routine", "how")
+"""What a tab remembers to show at a thread. A new tab begins with the same, as
+the server counts some things only once they were asked for."""
 EXPECTED = re.compile(r"Failed to load resource|net::ERR_|^WebSocket|ResizeObserver loop completed")
 """What the browser itself logs about an answer that says no, or a server that
 is gone: both are part of a walk, and the page says them in its own words. And
@@ -221,8 +224,12 @@ class Stage(Ground):
                     break
         if fresh.page.viewport_size != tab.page.viewport_size and tab.page.viewport_size:
             fresh.page.set_viewport_size(tab.page.viewport_size)
-        fresh.run("([at, state, wall, now]) => { __walk.clock(wall, now); history.replaceState(JSON.parse(state), '', at || '#/'); }",
-                  [at, state, NOW_MS + (self.elapsed + self.jumped) * 1000, self.elapsed * 1000])
+        opened = tab.run("names => names.map(name => [name, sessionStorage.getItem(name)])", list(KEPT_OPEN))
+        fresh.run("""([at, state, wall, now, opened]) => {
+            __walk.clock(wall, now);
+            history.replaceState(JSON.parse(state), '', at || '#/');
+            for (const [name, held] of opened) held === null ? sessionStorage.removeItem(name) : sessionStorage.setItem(name, held);
+        }""", [at, state, NOW_MS + (self.elapsed + self.jumped) * 1000, self.elapsed * 1000, opened])
         fresh.page.reload(wait_until="load")
         self.fresh = fresh
         try:
