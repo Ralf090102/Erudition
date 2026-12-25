@@ -48,6 +48,10 @@ class Typed:
     key: str
     at: str
     where: str
+    note: str = ""
+    """The note that it is to stand in, where its form names one."""
+    is_orphan: bool = False
+    """Whether that note went away since."""
     is_sent: bool = False
     is_exact: bool = False
     """Whether the field is to hold just this. It holds only while the person
@@ -195,6 +199,8 @@ class Judge:
     found: list[Finding] = field(default_factory=list)
     last: dict[int, Look] = field(default_factory=dict)
     """Each tab as it was seen last."""
+    in_form: dict[int, str] = field(default_factory=dict)
+    """The note that the form opened last in each tab is about."""
     ticked: dict[int, str] = field(default_factory=dict)
     """Where each tab ticked an objective last."""
     before: dict[str, str] = field(default_factory=dict)
@@ -231,12 +237,15 @@ class Judge:
 
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool) -> None:
         self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent]
-        self.typed.append(Typed(token, tab, key, at, where, is_exact=is_exact))
+        self.typed.append(Typed(token, tab, key, at, where, self.in_form.get(tab, "") if key.startswith(("text reword ", "text add ")) else "", is_exact=is_exact))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
         took out is gone by its doing."""
-        after = "\n".join(notes(self.disk()).values())
+        now = self.disk()
+        for one in self.typed:
+            one.is_orphan |= bool(one.note) and one.note not in now
+        after = "\n".join(notes(now).values())
         self.words = {word: who for word, who in self.words.items() if word in after}
         self.words |= {word: what for word in words}
         for claim in self.claims:
@@ -278,6 +287,8 @@ class Judge:
 
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
         word, _, rest = key.partition(" ")
+        if key.startswith(("add ", "do reword ")):
+            self.in_form[tab] = f"my-vault/{key.removeprefix('add ').removeprefix('do reword ').partition('.md')[0]}.md"
         if word in ("cancel", "drop") and rest:
             self._dropped(tab, rest)
         elif word == "save" or key.startswith("new reword "):
@@ -678,7 +689,8 @@ class Judge:
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
                 continue
-            self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
+            gone = ", after its note was renamed or deleted" if one.is_orphan else ""
+            self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
 
     def owed(self) -> list[Typed]:
         """What was typed elsewhere than where its tab is: it has to be there

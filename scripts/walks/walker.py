@@ -37,6 +37,7 @@ NUMBERS = st.integers(0, 2**48)
 STEPS = 30
 UNDO_MS = 6000
 CHANGES = ("write", "hold", "undo")
+OFTEN = (*CHANGES, "field")
 HOLDS = ("a file is held", "the vault is being written")
 THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
            {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
@@ -64,6 +65,8 @@ class Chooser:
         """How often each change met each trouble on its way, and each typed
         text what threatens it."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
+        self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
+        """What a person's text or a change hangs on is done twice as often."""
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
@@ -71,7 +74,7 @@ class Chooser:
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
-        return self.done[one] + self.missed[one] / 2
+        return (self.done[one] + self.missed[one] / 2) / (2 if one[0] in self.often else 1)
 
     def target(self, lot: random.Random, place: str, here: str) -> tuple[Control, str]:
         """A control that was pressed least, and by whom: one of the view that

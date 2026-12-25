@@ -118,11 +118,15 @@ class Try:
 
     def finish(self) -> None:
         """At the end of a walk each tab goes back to where something was
-        typed and left: it has to be there."""
+        typed and left, or the person there stops typing: it has to be there."""
         for one in self.judge.owed():
-            if self.judge.found:
+            tab = self.stage.tabs[one.tab]
+            if self.judge.found or tab is None or tab.page.is_closed():
                 return
-            self.take({"do": "go", "tab": one.tab, "at": one.at})
+            if not self.take({"do": "go", "tab": one.tab, "at": one.at}):
+                tab.run("() => __walk.calm()")
+                self.stage.settle(THEN)
+                self._look(is_quiet=not self.stage.later)
 
     # --- what a person does -------------------------------------------------------------
 
