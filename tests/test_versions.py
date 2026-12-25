@@ -2920,6 +2920,18 @@ def as_the_sentence_says(machine: BeforeTheMove) -> None:
 
 
 @pytest.mark.timeout(300)
+def test_the_way_back_from_a_damaged_version_is_open_after_the_first_command_too(hurt, capsys):
+    hurt.install("0.10.5")
+    hurt.versions.switch(NEW)
+    hurt.versions.tell(State("installed", "0.10.5", NEW, previous="0.10.5"))
+    as_the_sentence_says(hurt)
+
+    code, out = hurt.upgrade(capsys, "--back")
+
+    assert (code, hurt.says()) == (0, "erudition 0.10.5") and launcher.leads_to(hurt.program.read_bytes(), hurt.home), out
+
+
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize("hurt", HURT, indirect=True)
 def test_what_the_sentence_names_mends_a_damaged_version(hurt, capsys):
     as_the_sentence_says(hurt)
