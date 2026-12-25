@@ -1,12 +1,14 @@
 """Pages that are broken on purpose: each has to fail the rule it breaks, on a
-short path, and no other. So a walk that finds nothing has looked."""
+short path, and no other, and to fail so again when the path is played once
+more. So a walk that finds nothing has looked."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
+from walks.finding import Finding
 from walks.mapping import Map
-from walks.play import Step, Try
+from walks.play import Step, Try, name_of, play
 from walks.stage import Stage
 
 ANSWERS = """(() => {
@@ -18,6 +20,7 @@ ANSWERS = """(() => {
   };
 })()"""
 OPEN: Step = {"do": "open", "account": "", "thread": None}
+SHOP: Step = {"do": "open", "account": "", "thread": "thread-shop"}
 WORK: Step = {"do": "open", "account": "acme", "thread": "thread-bakery"}
 
 TEETH: list[tuple[str, str, str, list[Step]]] = [
@@ -28,6 +31,9 @@ TEETH: list[tuple[str, str, str, list[Step]]] = [
      """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("what draft")) event.stopImmediatePropagation(); }, true)""",
      [OPEN, {"do": "press", "tab": 0, "k": "edit d2"}, {"do": "type", "tab": 0, "k": "what draft d2", "text": "Counted typedx1x"},
       {"do": "press", "tab": 0, "k": "tick d3"}]),
+    ("R1", "a text goes with the view that it was typed in",
+     """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("compact text")) event.stopImmediatePropagation(); }, true)""",
+     [SHOP, {"do": "type", "tab": 0, "k": "compact text thread-shop", "text": "Keep typedx1x flour"}, {"do": "go", "tab": 0, "at": "#/memories"}]),
     ("R2", "a message says that it is done, and nothing is written",
      ANSWERS % """(path, body) => path === "/api/drafts" && {approved: body.approve, discarded: body.discard, gone: [], changed: [], failed: [], warnings: []}""",
      [OPEN, {"do": "press", "tab": 0, "k": "approve d2"}, {"do": "wait", "then": 7.0}]),
@@ -59,25 +65,30 @@ TEETH: list[tuple[str, str, str, list[Step]]] = [
 ]
 
 
+def _found(one: Try, steps: list[Step]) -> Iterator[list[Finding]]:
+    """What each step finds, and what the end of the walk does."""
+    for step in steps:
+        if not one.take(dict(step)):
+            print(f"a step can't be taken: {step}")
+            return
+        yield [each.after(name_of(step, one.map)) for each in one.judge.found]
+    for last in one.finish():
+        yield [each.after(last) for each in one.judge.found]
+
+
 def teeth(make: Callable[[], Stage]) -> int:
     """Play each; 1 when a rule didn't bite, or another did."""
     stage, whole, wrong = make(), Map.load(), 0
     for rule, what, script, steps in [("", "nothing is broken", "", TEETH[1][3]), *TEETH]:
         stage.sabotage = script
         one = Try(stage, whole)
-        for step in steps:
-            if not one.take(dict(step)):
-                one.judge.found.clear()
-                print(f"a step can't be taken: {step}")
-                break
-            if one.judge.found:
-                break
-        said = sorted({found.rule for found in one.judge.found})
-        is_right = said == ([rule] if rule else [])
+        found = next(filter(None, _found(one, steps)), [])
+        said = sorted({each.rule for each in found})
+        is_right = said == ([rule] if rule else []) and all(play(stage, whole, one.steps, each.name)[0] for each in found)
         wrong += not is_right
         print(f"{'ok   ' if is_right else 'WRONG'} {rule or '–':6} {what}: {', '.join(said) or 'nothing found'}", flush=True)
-        for found in one.judge.found if not is_right else []:
-            print(f"      {found}")
+        for each in found if not is_right else []:
+            print(f"      {each}")
     stage.sabotage = ""
     stage.close()
     return int(wrong > 0)

@@ -30,6 +30,9 @@ import ui_world  # noqa: E402
 HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 """What the marks begin with: of what the work account may never see, of what
 one grant lends it, and of its own things, which end with its access."""
+HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "System/machines", "System/access")
+"""Paths the work account may never see, as an answer can name a note without a
+word of what stands in it."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"

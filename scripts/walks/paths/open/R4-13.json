@@ -8,5 +8,5 @@
     {"do": "press", "tab": 0, "k": "input 01-Projects/Bakery/Bakery.md 0 0 01-Projects/Bakery/Oven.md", "how": "click"}
   ],
   "expected": "the open tab shows what a new one shows",
-  "seen": "the open tab shows “Roadmap The roadmap couldn't be read: Erudition has stopped.”; the open tab shows “Roadmap Try again”; a new tab shows “Roadmap 3 versions”; a new tab shows “Roadmap v3”; a new tab shows “Roadmap Delivery”"
+  "seen": "the open tab goes on saying “The roadmap couldn't be read: Erudition has stopped.” after the server is back, a new tab shows three versions: the roadmap is asked for only when the view is entered"
 }

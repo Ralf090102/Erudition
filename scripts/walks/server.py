@@ -38,7 +38,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
-from walks.oracle import disk, draft_stands, memory_places, notes, objective_counts, section_of
+from walks.oracle import disk, draft_stands, hidden, memory_places, notes, objective_counts, section_of
 
 Body = dict[str, Any]
 Files = dict[str, str]
@@ -364,9 +364,9 @@ class Try:
         if said.status == 500:
             self._say("errors", name, "every question is answered", f"500: {said.document}")
         if tab.account and said.document is not None:
-            marks = [world.HIDDEN, *([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else [])]
+            marks = hidden(*([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else []))
             asked = json.dumps(body or {})
-            for leaked in sorted(set(re.findall(rf"(?:{'|'.join(marks)})[a-z]+", json.dumps(said.document)))):
+            for leaked in sorted(set(re.findall(marks, json.dumps(said.document)))):
                 if leaked not in asked:
                     self._say("R3", name, f"the work account isn't told “{leaked}”", "it is in the answer")
         return said

@@ -1,0 +1,10 @@
+{
+  "name": "a draft gets other words and is approved before the page heard of them",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a draft changes", "n": 0, "about": "d3", "then": 0},
+    {"do": "press", "tab": 0, "k": "approve d3", "how": "click"},
+    {"do": "wait", "then": 10}
+  ]
+}

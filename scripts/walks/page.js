@@ -140,6 +140,7 @@
   }
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
+  const forms = () => document.querySelectorAll("form.edit").length;
   /* The walk's own words that any answer told this tab of. */
   const knows = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
   function note(path, status, text, hidden) {
@@ -342,7 +343,7 @@
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
     const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, lost, refused, told, writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: document.querySelectorAll("form.edit").length,
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
@@ -374,6 +375,7 @@
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },
     untold: () => untold,
+    forms,
     knows: () => [...knows],
     /* The server is gone, and with it what it hadn't answered. */
     cut() { cuts.forEach(end => end()); cuts.clear(); },

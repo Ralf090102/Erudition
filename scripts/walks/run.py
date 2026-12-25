@@ -332,7 +332,8 @@ class Report:
         if self.unsteady:
             print(f"\nseen, and not each time on the same steps: {len(self.unsteady)}")
             for one in self.unsteady:
-                print(f"  {' | '.join(Finding(**(one.get('new') or one['once'])).name)}")
+                found = Finding(**(one.get("new") or one["once"]))
+                print(f"  {' | '.join(found.name)}\n          {save(FOUND / 'now-and-then', found, one['steps']).relative_to(HERE.parent.parent)}")
         print(f"\nnew failures: {len(self.new)}")
         for one in self.new.values():
             path = save(FOUND, one["found"], one["steps"])

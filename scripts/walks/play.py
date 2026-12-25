@@ -16,7 +16,7 @@ reads as a story and a saved one still fits when the page changes a little:
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -69,7 +69,9 @@ class Try:
             return None
         self.steps.append(step)
         self.stage.settle(0)
+        before = dict(self.judge.last)
         self._look(is_quiet=False)
+        self.judge.stepped(step, before, self.looks)
         then = step.get("then", THEN)
         if then:
             self.stage.pass_time(then)
@@ -120,17 +122,22 @@ class Try:
                                             f"it still says “{self.looks[number].out[:120]}”"))
         return False
 
-    def finish(self) -> None:
+    def finish(self) -> Iterator[str]:
         """At the end of a walk each tab goes back to where something was
-        typed and left, or the person there stops typing: it has to be there."""
+        typed and left, or the person there stops typing: it has to be there.
+        Yields what was just done, after which a failure is named: a way back
+        is a step of the walk as any other."""
         for one in self.judge.owed():
             tab = self.stage.tabs[one.tab]
-            if self.judge.found or tab is None or tab.page.is_closed():
-                return
-            if not self.take({"do": "go", "tab": one.tab, "at": one.at}):
-                tab.run("() => __walk.calm()")
-                self.stage.settle(THEN)
-                self._look(is_quiet=not self.stage.later)
+            if tab is None or tab.page.is_closed():
+                continue
+            if self.take(step := {"do": "go", "tab": one.tab, "at": one.at}):
+                yield name_of(step, self.map)
+                continue
+            tab.run("() => __walk.calm()")
+            self.stage.settle(THEN)
+            self._look(is_quiet=not self.stage.later)
+            yield "going back"
 
     # --- what a person does -------------------------------------------------------------
 
@@ -347,16 +354,18 @@ def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: Name | None = 
             for at, tab in enumerate(stage.tabs):
                 if tab is not None and not tab.page.is_closed():
                     tab.page.screenshot(path=shots / f"{number + 1:02}-{step['do']}-tab{at}.png")
-        if found := first(one, step, wanted, is_known=is_known):
+        if found := first(one, name_of(step, whole), wanted, is_known):
             return found, one
-    one.finish()
-    return first(one, steps[-1] if steps else {"do": "open"}, wanted, is_end=True, is_known=is_known), one
+    for last in one.finish():
+        if found := first(one, last, wanted, is_known):
+            return found, one
+    return None, one
 
 
-def first(one: Try, step: Step, wanted: Name | None = None, is_end: bool = False, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
+def first(one: Try, last: str, wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
     """The finding of the last step, named after it. The others are dropped."""
     for found in one.judge.found:
-        named = found.after("going back" if is_end else name_of(step, one.map))
+        named = found.after(last)
         if is_it(named.name, wanted) if wanted else not (is_known and is_known(named.name)):
             one.judge.found.clear()
             return named

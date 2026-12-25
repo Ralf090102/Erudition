@@ -517,8 +517,9 @@ class Walk:
             return self._in_its_way(lot, step, trouble)
         return step
 
-    def go(self, kind: str, n: int) -> None:
-        """Take one step of this kind, and count it."""
+    def go(self, kind: str, n: int) -> Iterator[str]:
+        """Take one step of this kind, and count it. Yields its name, and
+        nothing where it wasn't possible."""
         step = self.next(kind, n)
         if step and "tab" in step and step["tab"] < len(self.stage.tabs) and self.stage.tabs[step["tab"]].hidden and step["do"] not in UNSEEN:  # type: ignore[union-attr]
             self.due.appendleft(step)
@@ -550,6 +551,7 @@ class Walk:
             self.tab = len(self.stage.tabs) - 1
         look = self.one.looks.get(self.tab)
         self.new = [key for key in look.keys() if key not in before.get(self.tab, set())] if look and step["do"] in ("press", "type", "key") else []
+        yield name_of(step, self.one.map)
 
     def _counted(self, step: Step, place: str) -> str:
         if step["do"] in ("press", "type"):
@@ -681,32 +683,34 @@ class Walker:
         self.stage = None
 
     def goes_on(self, walk: Walk, kind: str, n: int) -> bool:
-        """One step more; False when the walk is over."""
+        """One step more, or the end; False when the walk is over."""
         started = time.monotonic()
         try:
-            if kind == "end":
-                walk.one.finish()
-            else:
-                walk.go(kind, n)
+            for last in walk.one.finish() if kind == "end" else walk.go(kind, n):
+                found = [one.after(last) for one in walk.one.judge.found]
+                walk.one.judge.found.clear()
+                self.say({"step": walk.one.steps[-1], "walk": self.number, "took": time.monotonic() - started, "found": [one.name for one in found]})
+                started = time.monotonic()
+                if not self._goes_on_after(walk, found):
+                    return False
         except Exception as error:  # noqa: BLE001 — a walk that breaks is told of, and the next one begins
             self._lose(error)
             return False
-        steps = walk.one.steps
-        last = "going back" if kind == "end" else name_of(steps[-1], self.map) if steps else ""
-        found = [one.after(last) for one in walk.one.judge.found]
-        walk.one.judge.found.clear()
-        self.say({"step": steps[-1] if steps and kind != "end" else None, "walk": self.number, "took": time.monotonic() - started, "found": [one.name for one in found]})
+        if kind == "end":
+            self.say({"walked": self.number, "done": [[*name, count] for name, count in self.chooser.done.items()],
+                      "missed": [[*name, count] for name, count in self.chooser.missed.items()], "how": [[*name, count] for name, count in self.chooser.how.items()]})
+        return True
+
+    def _goes_on_after(self, walk: Walk, found: list[Finding]) -> bool:
+        """Tell what was found; what is new ends the walk."""
         for one in found:
             if (one.rule, one.place) in walk.seen:
                 self.say({"again": self.same.get(one.name, one.name)})
                 continue
             walk.seen.add((one.rule, one.place))
             if not self._is_known(one):
-                self._new(one, list(steps), list(walk.one.at))
+                self._new(one, list(walk.one.steps), list(walk.one.at))
                 return False
-        if kind == "end":
-            self.say({"walked": self.number, "done": [[*name, count] for name, count in self.chooser.done.items()],
-                      "missed": [[*name, count] for name, count in self.chooser.missed.items()], "how": [[*name, count] for name, count in self.chooser.how.items()]})
         return True
 
     def _is_known(self, one: Finding) -> bool:
