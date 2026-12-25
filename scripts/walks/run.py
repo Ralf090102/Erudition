@@ -174,11 +174,11 @@ def environment(folder: Path) -> dict[str, str]:
 
 
 def known_ones(folder: Path = PATHS) -> Known:
-    """What is known, each with its file. A `*` in a name stands for anything."""
+    """What is known to both walkers, each with its file. A `*` in a name stands for anything."""
     found = []
-    for path in sorted((folder / "open").glob("*.json")):
+    for path in sorted([*(folder / "open").glob("*.json"), *(folder / "server/open").glob("*.json")]):
         held = json.loads(path.read_text(encoding="utf-8"))
-        found += [(path.name, tuple(name)) for name in [held["name"], *held.get("also", [])]]
+        found += [(path.relative_to(folder).as_posix(), tuple(name)) for name in [held["name"], *held.get("also", [])]]
     return found
 
 
@@ -228,7 +228,7 @@ def as_walker(given: argparse.Namespace) -> None:
         signal.signal(signal.SIGUSR1, where_it_waits)
     folder, port = Path(given.folder), given.port
     until = time.monotonic() + given.minutes * 60 if given.minutes else float("inf")
-    known = known_ones(PATHS / "server" if given.server else PATHS)
+    known = known_ones()
 
     def say(one: dict[str, Any]) -> None:
         sys.stdout.write(json.dumps(one, ensure_ascii=False) + "\n")
@@ -261,8 +261,7 @@ class Report:
 
     def __init__(self, is_server: bool) -> None:
         self.is_server, self.began = is_server, time.monotonic()
-        self.folder = PATHS / "server" if is_server else PATHS
-        self.paths = known_ones(self.folder)
+        self.paths = known_ones()
         self.steps, self.walks, self.peak, self.restarts = 0, 0, 0, 0
         self.took = self.walked = 0.0
         """Seconds: of the steps alone, and of all its walkers' time."""
@@ -329,7 +328,7 @@ class Report:
             print(f"\na walk broke off: {text}")
         print(f"\nknown failures: {sum(self.known.values())}")
         for file, count in self.known.most_common():
-            print(f"  {count:6}  {(self.folder / 'open').relative_to(HERE.parent.parent)}/{file}")
+            print(f"  {count:6}  {(PATHS / file).relative_to(HERE.parent.parent)}")
         if self.unsteady:
             print(f"\nseen, and not each time on the same steps: {len(self.unsteady)}")
             for one in self.unsteady:
@@ -498,7 +497,7 @@ def play_saved(given: argparse.Namespace) -> int:
     folder = PATHS / "server" if given.server else PATHS
     files, failed = [Path(given.path)] if given.path else [*sorted(folder.glob("*.json")), *sorted((folder / "open").glob("*.json"))][given.share::given.walkers], 0
     is_server = given.server or bool(given.path) and json.loads(files[0].read_text(encoding="utf-8")).get("walker") == "server"
-    known = known_ones(PATHS / "server" if is_server else PATHS)
+    known = known_ones()
     began = time.monotonic()
     with a_player(given, is_server) as play:
         for file in files:

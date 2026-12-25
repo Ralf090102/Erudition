@@ -35,7 +35,7 @@ from walks.play import UNSEEN, Try, name_of, net_name, play
 from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
-STEPS = 30
+STEPS = 45
 UNDO_MS = 6000
 CHANGES = ("write", "hold", "undo")
 OFTEN = (*CHANGES, "field")
@@ -69,7 +69,7 @@ class Chooser:
         what threatens it, and each view what happens around it."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
         self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
-        """What a person's text or a change hangs on is done twice as often."""
+        """What a person's text or a change hangs on is done three times as often."""
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
@@ -77,7 +77,7 @@ class Chooser:
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
-        return (self.done[one] + self.missed[one] / 2) / (2 if one[0] in self.often else 1) + (0 if self._is_own(one) else 2)
+        return (self.done[one] + self.missed[one] / 2) / (3 if one[0] in self.often else 1) + (0 if self._is_own(one) else 2)
 
     def _is_own(self, one: tuple[str, str]) -> bool:
         number, of = self.share
@@ -104,7 +104,7 @@ class Chooser:
         this change met least, and mostly nothing once it met them all."""
         them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
         is_new = any(not self.met[change, title(one)] for one in them)
-        return self.met_least(lot, change, them) if lot.random() < (0.6 if is_new else 0.15) else None
+        return self.met_least(lot, change, them) if lot.random() < (0.75 if is_new else 0.15) else None
 
     def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
@@ -484,7 +484,7 @@ class Walk:
         else:
             step = None
         if step is None:
-            kind = "seek" if kind == "move" and lot.random() < 0.5 else kind
+            kind = "seek" if kind in ("move", "around") and lot.random() < 0.5 else kind
             step = {"touch": self.touch, "around": self.around, "move": self.move}.get(kind, lambda lot: None)(lot)
         if step is None:
             self.seek(lot)

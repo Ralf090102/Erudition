@@ -30,7 +30,8 @@
   window.Date = Moved;
   performance.now = () => now - born + 1;
   const later = (run, ms, given, every) => {
-    const id = ++ids, wait = Math.max(Number(ms) || 0, every ? 1 : 0);
+    /* In whole milliseconds: a part of one would be lost beside `now`, and what waits for it would ask for ever. */
+    const id = ++ids, wait = Math.max(Math.ceil(Number(ms) || 0), every ? 1 : 0);
     timers.set(id, {at: now + wait, run: typeof run === "function" ? () => run(...given) : () => {}, every: every ? wait : null, id});
     return id;
   };
@@ -201,7 +202,7 @@
   async function advance(ms, patience = 8000, draws = true) {
     /* A page that has just reloaded runs its scripts first. */
     for (const since = real.Date.now(); document.readyState !== "complete" && real.Date.now() - since < patience;) await new Promise(done => real.setTimeout(done, 1));
-    const end = goal ??= now + ms;
+    const end = goal ??= Math.round(now + ms);
     await quiet(patience);
     await until(end, patience);
     if (draws) {

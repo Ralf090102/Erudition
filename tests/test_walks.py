@@ -86,8 +86,8 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(tmp_path: Path) -> N
     for name, held in {"R1-1": {"name": ["R1", "any/#capture-text", "reload"], "also": [["R1", "any/#capture-text", "close"]]}, "R4-2": {"name": ["R4", "note, until *", ""]}}.items():
         (tmp_path / "open" / f"{name}.json").write_text(json.dumps({**held, "steps": []}), encoding="utf-8")
     known = run.known_ones(tmp_path)
-    assert run.which(known, ("R1", "any/#capture-text", "close")) == "R1-1.json"
-    assert run.which(known, ("R4", "note, until its tab is shown again", "")) == "R4-2.json"
+    assert run.which(known, ("R1", "any/#capture-text", "close")) == "open/R1-1.json"
+    assert run.which(known, ("R4", "note, until its tab is shown again", "")) == "open/R4-2.json"
     assert run.which(known, ("R1", "home/#capture-text", "reload")) is None and run.which(known, ("R4", "note", "")) is None
 
 

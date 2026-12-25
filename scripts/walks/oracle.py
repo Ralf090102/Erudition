@@ -254,7 +254,8 @@ class Judge:
                 self._sent(field.tab, field.edit, looks[step["tab"]])
 
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool) -> None:
-        self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent]
+        there = "\n".join(value for name, value, _ in self.last[tab].fields if name == key) if tab in self.last else ""
+        self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
         self.typed.append(Typed(token, tab, key, at, where, self.in_form.get(tab, "") if key.startswith(("text reword ", "text add ")) else "", is_exact=is_exact))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
@@ -658,8 +659,8 @@ class Judge:
             failed = [text for text in said if claim.failed.search(text)]
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
-            if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and not is_quiet:
-                continue  # its time to undo isn't over, or the words are about the one before
+            if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open):
+                continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
             if claim.is_past:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)

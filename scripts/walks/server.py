@@ -446,7 +446,7 @@ class Try:
             for tab, key in zip(lives, new["keys"], strict=True):
                 for topic, held in tab.held.items():
                     kind, _, about = topic.partition(":")
-                    self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)))
+                    self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)), is_told=bool(held.tag))
                 for what in list(tab.read):
                     kind, _, about = what.partition(" ")
                     self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
@@ -478,10 +478,13 @@ class Try:
                 return said
             time.sleep(0.005)
 
-    def _same(self, kind: str, about: str, own: Answer, new: Answer) -> None:
+    def _same(self, kind: str, about: str, own: Answer, new: Answer, is_told: bool = True) -> None:
+        """`is_told`: whether a page that holds this can hear that it changed."""
         thread = about.split(" ")[0]
         if thread in world.THREADS and around.transcript(self.stage, thread) is None and (own.status != new.status or differs(own.document, new.document)):
             return self._say("R4", f"{kind}, after its transcript was deleted", "what a new server says", "the running server says what stood in it")
+        if not is_told and own.status == new.status == 200 and differs(own.document, new.document):
+            return self._say("R4", f"{kind}, as its server never says that it changed", "what a new server says", differs(own.document, new.document)[1])  # type: ignore[index]
         if own.status != new.status:
             return self._say("R4", kind, f"the answer a new server gives, {new.status}", f"{own.status}: {json.dumps(own.document, ensure_ascii=False)[:160]}")
         if found := differs(own.document, new.document):

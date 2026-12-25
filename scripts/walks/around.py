@@ -288,8 +288,9 @@ def daily_deleted(stage: Stage, n: int) -> Did | None:
 
 def transcript(stage: Stage, thread: str) -> Path | None:
     """Of the session that began in the thread last."""
-    path = Path(json.loads(world.page_world.threadpage._file(stage.vault, thread, ".json").read_text(encoding="utf-8"))["transcript"])
-    return path if path.exists() else None
+    bound = world.page_world.threadpage._file(stage.vault, thread, ".json")
+    path = Path(json.loads(bound.read_text(encoding="utf-8"))["transcript"]) if bound.exists() else None
+    return path if path and path.exists() else None
 
 
 def _account(path: Path) -> str:
@@ -322,13 +323,17 @@ def _said(stage: Stage, thread: str, text: str | None) -> None:
 
 def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     """A session of `account` starts in `thread`: its transcript is what the
-    page reads from here on."""
+    page reads from here on. Written as `threadpage.bind` does, which would
+    drop the walk's other threads by the real date."""
     config = ".claude-acme" if account else ".claude"
     session = f"{zlib.crc32(thread.encode()) % 10**8:08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
     log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
     log.prompt(f"Begin {_mark(account)}begun")
     log.tool("mcp__my-notes__read_note", {"path": world.OVEN if account else world.BEDS}, "x" * 4000, 20_000)
-    world.page_world.threadpage.bind(stage.vault, thread, str(log.save(stage.vault.parent / "home" / config)))
+    threadpage = world.page_world.threadpage
+    threadpage._write(stage.vault, threadpage._file(stage.vault, thread, ".json"), {
+        "thread": thread, "transcript": str(log.save(stage.vault.parent / "home" / config)), "provider": "claude",
+        "at": now(stage).astimezone(dt.timezone.utc).isoformat(timespec="seconds")})
     if stage.pid:
         stage.order("bind", {"account": account or "personal", "thread": thread})
 
