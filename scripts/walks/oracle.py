@@ -810,7 +810,9 @@ class Judge:
                     self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
             elif failed:
                 self.claims.remove(claim)
-                if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
+                of_some = not is_told and claim.toast and any(one is not claim and (one.tab, one.toast) == (claim.tab, claim.toast) for one in them)
+                """Several drafts at once, and the page says of some that they were handled elsewhere, but not of which."""
+                if not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     is_early = look.open or any(claim.done.search(text) for text in new)
                     when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
                     self.unheard[claim.tab, claim.about] = when
