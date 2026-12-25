@@ -268,15 +268,16 @@ def insert_pending(lines: list[str], line: str) -> list[str]:
 
 def drop_empty_pending(lines: list[str]) -> list[str]:
     """`lines` without an empty `## Log (pending)` section; the blank lines
-    left at the join collapse into one (none at the end)."""
+    left at the join collapse into one (none at the end). A file that ended
+    in a line break still does."""
     bounds = section(lines, PENDING)
     if bounds is None or len(_body(lines, *bounds)) > 1:
         return lines
-    start, end = bounds
+    (start, end), ended = bounds, lines[-1] == ""
     del lines[start:end]
     while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
         del lines[start - 1]
         start -= 1
     if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
         lines.insert(start, "")
-    return lines
+    return [*lines, ""] if ended and lines and lines[-1] != "" else lines

@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+import access_world
 from erudition import dailynote
 
 
@@ -169,3 +170,17 @@ def test_a_file_without_a_json_object_reads_as_empty(tmp_path, text):
     path = tmp_path / "record.json"
     path.write_text(text, encoding="utf-8")
     assert dailynote.read_json(path) == {}
+
+
+def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(tmp_path):
+    """Nor does it get one that it hadn't."""
+    world = access_world.build(tmp_path)
+    ends, plain = (world.vault / f"Daily/2026-01-0{day}.md" for day in (5, 6))
+    text = "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)\n- [[Amber]] draft (auto:session, tundra)"
+    ends.write_text(text + "\n", encoding="utf-8")
+    plain.write_text(text, encoding="utf-8")
+    for args in (("approve",), ("purge", "tundra", "--apply")):
+        done = access_world.cli(world, "access", *args, "--yes")
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n"
+    assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)"
