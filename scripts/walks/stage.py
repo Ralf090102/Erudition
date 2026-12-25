@@ -48,6 +48,8 @@ class Look:
     now: int = 0
     open: int = 0
     """How many questions the page still waits for."""
+    told: bool = True
+    """Whether the server answered it since what it may not show changed."""
     writes: bool = False
     """Whether a person is typing or has selected a text, for which the page waits with what is new."""
 

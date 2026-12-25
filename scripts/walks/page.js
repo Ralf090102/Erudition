@@ -61,7 +61,8 @@
   const turn = () => new Promise(done => { waiting.push(done); turns.port2.postMessage(0); });
 
   /* --- the net --- */
-  let open = 0, faults = [], secrets = hides ? new RegExp(hides, "g") : null;
+  /* `told`: the server answered since what this tab may not show changed. */
+  let open = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
   const answers = [], trouble = [], leaks = [];
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
@@ -111,6 +112,7 @@
   function note(path, status, text, hidden) {
     if (status === 500) trouble.push(`${status} for ${path}`);
     if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
+    if (hidden === secrets) told = true;
     if (hidden) for (const found of new Set(text.match(hidden) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
   }
 
@@ -124,7 +126,7 @@
     const text = squeeze(place.textContent);
     if (heard.get(place) === text) return;
     heard.set(place, text);
-    if (text) said.push([Math.round(now), place.id || place.className || place.getAttribute("role"), text]);
+    if (text) said.push([Math.round(now), place.closest(".set")?.id || place.id || place.className || place.getAttribute("role"), text]);
   }
   new MutationObserver(changes => {
     for (const change of changes) {
@@ -289,7 +291,7 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, writes: isWriting(),
+    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, told, writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
@@ -317,7 +319,7 @@
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     calm() { faults = []; },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },
-    secrets(source) { hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
+    secrets(source) { if (source !== hides) told = false; hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
     folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },
     focus(k, nth) { const el = find(k, nth); el?.focus(); return !!el && document.activeElement === el; },
     select(k, nth) {

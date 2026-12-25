@@ -1,0 +1,11 @@
+{
+  "name": "the question whether anything changed is answered late, while things change",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "net", "tab": 0, "how": "slow", "on": "news", "then": 0, "ms": 2500, "times": 2},
+    {"do": "outside", "what": "a Log line is added", "n": 3, "then": 1},
+    {"do": "outside", "what": "a draft is added", "n": 2, "then": 1},
+    {"do": "wait", "then": 8}
+  ]
+}

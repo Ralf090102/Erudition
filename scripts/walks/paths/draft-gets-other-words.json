@@ -1,0 +1,11 @@
+{
+  "name": "a draft gets other words, is approved with them and stands in the Log once",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "edit d3"},
+    {"do": "type", "tab": 0, "k": "what draft d3", "text": "Counted typedx1x pots"},
+    {"do": "press", "tab": 0, "k": "save draft d3"},
+    {"do": "wait", "then": 7}
+  ]
+}

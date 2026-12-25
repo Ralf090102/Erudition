@@ -51,6 +51,8 @@ MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
 """For one walker: its memory with its browser's and its server's, and how many
 processes. Above that it is ended and another one begins."""
 LOOK_EVERY = 3.0
+AT_MOST = 900.0
+"""Seconds for the saved paths, or for one."""
 SILENT = 30.0
 """A walker that says nothing for so long is stuck, and another one begins."""
 CHROMIUM = ["--disable-frame-rate-limit", "--disable-gpu-vsync", "--renderer-process-limit=2", "--lang=en-GB"]
@@ -400,19 +402,28 @@ def walk(given: argparse.Namespace) -> int:
 # --- saved paths --------------------------------------------------------------------------------
 
 
-def in_a_child(given: argparse.Namespace) -> int:
-    """Run this same command in a group of its own, with a folder and a
-    sweeper, and pass on what it says."""
+def in_children(given: argparse.Namespace) -> int:
+    """Run this same command in groups of their own, each with a folder and a
+    share of the paths, and pass on what they say."""
+    began, ends = time.monotonic(), []
     with a_run() as (folder, tell):
-        process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--folder", str(folder)], env=environment(folder), start_new_session=True, stdin=subprocess.DEVNULL)
-        tell(process.pid)
+        children = []
+        for number in range(given.walkers if given.saved else 1):
+            own = folder / str(number)
+            own.mkdir()
+            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(given.walkers), "--share", str(number), "--folder", str(own)],
+                                             env=environment(own), start_new_session=True, stdin=subprocess.DEVNULL))
+            tell(children[-1].pid)
         try:
-            return process.wait(timeout=given.minutes * 60 if given.minutes else 900)
+            ends = [child.wait(timeout=max(0.1, began + AT_MOST - time.monotonic())) for child in children]
         except subprocess.TimeoutExpired:
             print("it took too long")
             return 1
         except KeyboardInterrupt:
             return 130
+    if given.saved:
+        print(f"all played in {time.monotonic() - began:.0f} s, {'and one has failed' if any(ends) else 'as it should be'}")
+    return int(any(ends))
 
 
 @contextmanager
@@ -423,7 +434,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
         from walks import server, world
 
         world.build(Path(given.folder))
-        asks = server.Asks(Path(given.folder), 25800)
+        asks = server.Asks(Path(given.folder), 25800 + 40 * given.share)
         try:
             yield lambda steps, wanted, is_known: server.play(asks, steps, wanted, is_known)
         finally:
@@ -434,7 +445,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
     whole = Map.load()
-    with a_stage(Path(given.folder), 23800) as make:
+    with a_stage(Path(given.folder), 23800 + 40 * given.share) as make:
         stage = make()
         yield lambda steps, wanted, is_known: play(stage, whole, steps, wanted, shots, is_known)
         stage.close()
@@ -444,7 +455,7 @@ def play_saved(given: argparse.Namespace) -> int:
     """Play one path, or all: those in paths/ have to hold, and those in
     paths/open/ are known to fail."""
     folder = PATHS / "server" if given.server else PATHS
-    files, failed = [Path(given.path)] if given.path else [*sorted(folder.glob("*.json")), *sorted((folder / "open").glob("*.json"))], 0
+    files, failed = [Path(given.path)] if given.path else [*sorted(folder.glob("*.json")), *sorted((folder / "open").glob("*.json"))][given.share::given.walkers], 0
     is_server = given.server or bool(given.path) and json.loads(files[0].read_text(encoding="utf-8")).get("walker") == "server"
     known = known_ones(PATHS / "server" if is_server else PATHS)
     began = time.monotonic()
@@ -453,15 +464,19 @@ def play_saved(given: argparse.Namespace) -> int:
             held = json.loads(file.read_text(encoding="utf-8"))
             is_open = file.parent.name in ("open", "found")
             found, one = play(held["steps"], tuple(held["name"]) if is_open else None, None if is_open else lambda name: which(known, name))
+            say = []
             taken = f"{len(one.steps)} of {len(held['steps'])} steps"
             if found is None:
-                print(f"{'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
+                say.append(f"{'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
                 if len(one.steps) < len(held["steps"]) and not is_open:
-                    print("  a step of it can't be taken any more: say the path anew")
+                    left = iter(one.steps)
+                    missing = next(step for step in held["steps"] if step != next(left, None))
+                    say.append(f"  this step can't be taken any more: {json.dumps(missing, ensure_ascii=False)}. Say the path anew")
                     failed += 1
             else:
                 failed += not is_open or bool(given.path)
-                print(f"{'fails, as is known' if is_open and not given.path else 'FAILS'}: {file.name} after {taken}\n  {' | '.join(found.name)}\n  expected: {found.expected}\n  seen: {found.seen}")
+                say.append(f"{'fails, as is known' if is_open and not given.path else 'FAILS'}: {file.name} after {taken}\n  {' | '.join(found.name)}\n  expected: {found.expected}\n  seen: {found.seen}")
+            sys.stdout.write("\n".join([*say, ""]))
             sys.stdout.flush()
     print(f"{len(files)} paths in {time.monotonic() - began:.0f} s, {failed} failed")
     return int(failed > 0)
@@ -481,6 +496,7 @@ def main() -> int:
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)
     told.add_argument("--port", type=int, default=23000, help=argparse.SUPPRESS)
+    told.add_argument("--share", type=int, default=0, help=argparse.SUPPRESS)
     given = told.parse_args()
     if given.sweep:
         sweep(given.sweep)
@@ -493,7 +509,7 @@ def main() -> int:
         signal.signal(signal.SIGINT, signal.default_int_handler)
     if given.path or given.saved or given.teeth:
         if not given.folder:
-            return in_a_child(given)
+            return in_children(given)
         if given.teeth:
             from walks.teeth import teeth
 

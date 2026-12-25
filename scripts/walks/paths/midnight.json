@@ -1,0 +1,13 @@
+{
+  "name": "it gets midnight on three open pages",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 2, "at": "#/log"},
+    {"do": "night"},
+    {"do": "outside", "what": "a Log line is added", "n": 1},
+    {"do": "wait", "then": 3}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "a new version comes while a person writes: the words stay",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "edit d3"},
+    {"do": "type", "tab": 0, "k": "what draft d3", "text": "Counted typedx1x pots"},
+    {"do": "server", "what": "comes back in a new version"},
+    {"do": "wait", "then": 8},
+    {"do": "press", "tab": 0, "k": "save draft d3"},
+    {"do": "wait", "then": 8}
+  ]
+}

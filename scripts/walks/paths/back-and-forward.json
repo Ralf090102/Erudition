@@ -1,0 +1,14 @@
+{
+  "name": "back, forward and a reload lead to the same views",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects%2FBakery%2FBakery.md"},
+    {"do": "go", "tab": 0, "at": "#/search/oven"},
+    {"do": "back", "tab": 0},
+    {"do": "back", "tab": 0},
+    {"do": "forward", "tab": 0},
+    {"do": "reload", "tab": 0},
+    {"do": "wait", "then": 3}
+  ]
+}

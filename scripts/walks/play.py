@@ -214,7 +214,7 @@ class Try:
         assert tab
         tab.asked.clear()
         tab.page.reload(wait_until="load")
-        self.judge.leaves(step["tab"], bool(tab.asked), is_closed=False)
+        self.judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
 
     def _close(self, step: Step, tab: Tab | None) -> bool | None:
@@ -222,7 +222,7 @@ class Try:
         tab.asked.clear()
         tab.page.close(run_before_unload=True)
         tab.page.wait_for_event("close") if not tab.page.is_closed() else None
-        self.judge.leaves(step["tab"], bool(tab.asked), is_closed=True)
+        self.judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
 
     def _hide(self, step: Step, tab: Tab | None) -> bool | None:

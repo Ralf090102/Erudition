@@ -1,0 +1,14 @@
+{
+  "name": "a memory is deleted and brought back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold memory 7557c8072128c68bee439a78d30780ae"},
+    {"do": "press", "tab": 0, "k": "delete 7557c8072128c68bee439a78d30780ae"},
+    {"do": "press", "tab": 0, "k": "sure 7557c8072128c68bee439a78d30780ae"},
+    {"do": "wait", "then": 1},
+    {"do": "press", "tab": 0, "k": "toast 1"},
+    {"do": "wait", "then": 4}
+  ]
+}

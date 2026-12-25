@@ -74,6 +74,8 @@ class Claim:
     """None when it is so on the disk, else what is there instead."""
     undone: Callable[[], str | None]
     """None when nothing of it was done, else what was."""
+    row: str = ""
+    """Where alone the page says it, as each row of the settings does for itself."""
     toast: str = ""
     """What names its toast while it can be undone: only then is it due."""
     began: float = 0
@@ -85,7 +87,7 @@ class Claim:
     done is held against the disk."""
 
 
-NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|is there twice|can't be changed|isn't known|No answer|no answer|has stopped", re.I)
+NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|is there twice|can't be changed|isn't known|No answer|no answer", re.I)
 
 
 def disk(stage: Ground) -> dict[str, str]:
@@ -219,11 +221,13 @@ class Judge:
         for claim in self.claims:
             claim.others += 1
 
-    def leaves(self, tab: int, is_asked: bool, is_closed: bool) -> None:
+    def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
-        goes with it once the browser asked."""
+        goes with it once the browser asked, and is gone already where the tab
+        was shut out."""
+        is_out = look is not None and self.place(look) == "out" or tab in self.ended
         for one in [one for one in self.typed if one.tab == tab and not one.is_sent]:
-            if not is_asked and not one.is_exact:
+            if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
         for claim in self.claims:
@@ -290,9 +294,9 @@ class Judge:
 
     # --- what the page may claim ---------------------------------------------------
 
-    def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "") -> None:
+    def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "") -> None:
         self.claims = [one for one in self.claims if (one.tab, one.verb, one.about) != (tab, verb, about)]
-        self.claims.append(Claim(tab, verb, about, re.compile(done), NOT_DONE, holds, undone, toast, self.stage.elapsed))
+        self.claims.append(Claim(tab, verb, about, re.compile(done), NOT_DONE, holds, undone, row, toast, self.stage.elapsed))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -434,7 +438,7 @@ class Judge:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
-                    lambda: None if held() == was else f"the settings hold {held()!r}")
+                    lambda: None if held() == was else f"the settings hold {held()!r}", row=f"set-{name}")
 
     def set_number(self, tab: int, key: str, value: str) -> None:
         """A number was typed and left: from here on it is a setting."""
@@ -444,7 +448,7 @@ class Judge:
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
-        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None)
+        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}")
 
     def _claim_sign_out(self, tab: int) -> None:
         one = self.stage.tabs[tab]
@@ -522,7 +526,7 @@ class Judge:
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
         for how, marks in (("the answer", look.leaks), ("shown", look.held)):
             for where, mark in marks:
-                if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and self.stage.pid and not look.open:
+                if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     self._say("R3", f"{self.place(look)}/{where}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def forbidden(self, tab: Tab, number: int) -> str:
@@ -544,7 +548,7 @@ class Judge:
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
                         self._hold(claim, claim.holds(), "it said so before the tab went")
                 continue
-            said = [text for _, _, text in look.said] + look.toasts + [look.out]
+            said = [text for _, where, text in look.said if claim.row in ("", where)] + look.toasts + [look.out]
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
