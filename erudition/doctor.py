@@ -669,17 +669,23 @@ def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: bootst
 
 
 def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
-    hooks = {"hooks": settings.get("hooks", {})}
-    unscoped = bootstrap.unscoped_hook_commands(hooks["hooks"], name)
+    unscoped = bootstrap.unscoped_hook_commands(settings.get("hooks", {}), name)
+    missing = bootstrap.scope_hooks_missing(settings, name)
+    older = dict.fromkeys(one[2] for one in bootstrap.scope_hooks_missing(settings, name, older_too=True) if one not in missing)
     if unscoped:
         r.fail("hooks", "runs without --scope (personal mode): " + ", ".join(unscoped), fix)
-    elif bootstrap._merge(hooks, {"hooks": bootstrap.scope_hooks(name)}) == hooks:
-        r.ok("hooks", f"carry --scope {name}")
-    elif bootstrap._merge(hooks, {"hooks": bootstrap.scope_hooks(name, but=bootstrap.NEW_HOOKS)}) == hooks:
-        new = ", ".join(f"{hook} on {matcher or event}" for event, matcher, hook in bootstrap.NEW_HOOKS)
-        r.warn("hooks", f"settings.json lacks {new}, new since this account was set up ({fix} adds it)")
-    else:
+        return
+    if not set(missing) <= set(bootstrap.NEW_HOOKS):
         r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
+        return
+    if missing:
+        new = ", ".join(f"{hook} on {matcher or event}" for event, matcher, hook in missing)
+        r.warn("hooks", f"settings.json lacks {new}, new since this account was set up ({fix} adds it)")
+    if older:
+        r.warn("hooks", f"settings.json runs {' and '.join(older)} as Erudition wrote them before 0.25.0: a command runs unchecked and a thread "
+                        f"is shown whole when Erudition itself is broken or missing ({fix} renews them)")
+    if not missing and not older:
+        r.ok("hooks", f"carry --scope {name}")
 
 
 def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
@@ -741,12 +747,16 @@ def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: d
     if not isinstance(lock, access.AccessTable):
         return
     fix = f"erudition upgrade, then {BOOTSTRAP} --yes --scope {name}"
-    if "thread-filter" in bootstrap.scope_hooks_missing(settings, name):
+    missing, older = ({hook for _, _, hook in bootstrap.scope_hooks_missing(settings, name, older_too=too)} for too in (False, True))
+    if "thread-filter" in missing:
         r.fail("reach", f"the settings don't run the thread filter, so {name} can read every account's threads",
                f"{BOOTSTRAP} --yes --scope {name}")
         return
     marker = uuid.uuid4().hex
     said = _filtered(r, vault, name, config_dir, threads.sample(marker))
+    if said is None and "thread-filter" not in older:
+        r.fail("reach", f"the installed thread filter can't run, so every thread is hidden from {name}, its own included", fix)
+        return
     if said is None or marker in said:
         what = "can't run" if said is None else "let a closed thread through"
         r.fail("reach", f"the installed thread filter {what}, so {name} can read every account's threads", fix)
@@ -776,7 +786,7 @@ def _filtered(r: Report, vault: Path, name: str, config_dir: Path, call: dict) -
         return None
     env = {**bootstrap.claude_env(r.home if r.home_overridden else None, config_dir), "ERUDITION_VAULT_PATH": str(vault)}
     env.pop("ERUDITION_SCOPE", None)
-    argv = [command, *bootstrap.scope_hook_command("thread-filter", name).split()[1:]]
+    argv = [command, *bootstrap.hook_command("thread-filter", name).split()[1:]]
     try:
         done = subprocess.run(argv, input=json.dumps(call), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", env=env, timeout=30)

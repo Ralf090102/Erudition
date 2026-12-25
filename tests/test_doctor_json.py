@@ -599,7 +599,9 @@ def test_an_account_that_an_earlier_version_set_up_is_warned_and_fails_nothing(s
     code, out = _text(scoped, capsys, "--scope", ACCOUNT)
 
     assert code == 0 and [line for line in out.splitlines() if " hooks: " in line and "vault" not in line] == [
-        "⚠️ hooks: settings.json lacks git-guard on PowerShell, new since this account was set up (erudition bootstrap --scope acme adds it)"], out
+        "⚠️ hooks: settings.json lacks git-guard on PowerShell, new since this account was set up (erudition bootstrap --scope acme adds it)",
+        "⚠️ hooks: settings.json runs git-guard and thread-filter as Erudition wrote them before 0.25.0: a command runs unchecked and a thread "
+        "is shown whole when Erudition itself is broken or missing (erudition bootstrap --scope acme renews them)"], out
     _bootstrap(scoped, capsys, "--scope", ACCOUNT)
     assert "✅ hooks: carry --scope acme" in _text(scoped, capsys, "--scope", ACCOUNT)[1].splitlines()
 

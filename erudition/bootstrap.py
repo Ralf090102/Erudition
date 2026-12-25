@@ -15,15 +15,16 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Literal, Sequence, get_args
 
-from erudition import access, cli, programs, review, threads
+from erudition import access, cli, launcher, programs, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
 from erudition.vault import Vault
@@ -435,6 +436,12 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
         run.done("settings", f"merged {rel}")
 
 
+def hook_command(hook: str, name: str | None = None) -> str:
+    """What runs a hook of Erudition, as account `name`: the whole command of
+    a hook in settings.json, but for the two of `_NETS`."""
+    return f"erudition hook {hook}" + (f" --scope {name}" if name else "")
+
+
 REPO_HOOKS = (
     ("SessionStart", "erudition hook repo-start", 300),
     ("Stop", "erudition hook repo-stop", 900),
@@ -515,7 +522,7 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
         run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
 
 
-MERGE_GUARD_COMMAND = "erudition hook git-guard"
+MERGE_GUARD_COMMAND = hook_command("git-guard")
 MERGE_GUARDS = {"merge_guard": (review.MERGE_MATCHER, "the MCP merge tools"), "powershell_guard": ("PowerShell", "the PowerShell tool")}
 """The personal account's git-guard by the step that adds it: its matcher and
 what that takes. The one on Bash comes from the vault's settings fragment."""
@@ -773,7 +780,9 @@ def _toml_string(value: str) -> str:
     return '"' + _NEEDS_ESCAPING.sub(lambda m: f"\\u{ord(m.group()):04x}", escaped) + '"'
 
 
-SCOPE_HOOKS = (
+Hook = tuple[str, str | None, str]
+"""The event, the matcher of the tools it is for, and the name."""
+SCOPE_HOOKS: tuple[Hook, ...] = (
     ("SessionStart", None, "session-start"),
     ("Stop", None, "stop"),
     ("SessionEnd", None, "session-end"),
@@ -886,31 +895,115 @@ def scope_refusal(name: str) -> str:
     )
 
 
-def scope_hook_command(hook: str, name: str) -> str:
-    return f"erudition hook {hook} --scope {name}"
+Shell = Literal["sh", "powershell"]
+
+_NETS: dict[str, dict[Shell, str]] = {
+    "git-guard": {
+        "sh": """trap : INT; trap 'exit 2' 0; exec 3>&1; e=$(exec @RUN@ 2>&1 >&3); case $?$e in 0*) trap - 0;; 2*BLOCKED*) ;; *) echo "@SAID@" >&2;; esac; """
+              """[ -z "$e" ] || printf "%s\\n" "$e" >&2""",
+        "powershell": "try { @RUN@ } catch { }; if ($LASTEXITCODE -in 0, 2) { exit $LASTEXITCODE }; "
+                      """[Console]::Error.WriteLine("@SAID@"); exit 2""",
+    },
+    "thread-filter": {
+        "sh": """n=@NOTE@; trap : INT; trap 'printf "%s\\n" "$n"; exit 0' 0; o=$(exec @RUN@) && case $o in {*) n=$o;; esac""",
+        "powershell": "try { $o = @RUN@ } catch { }; if ($LASTEXITCODE -ne 0 -or -not ($o -like '{*')) { $o = @NOTE@ }; $o; exit 0",
+    },
+}
+"""The hooks of an account whose own failure would let through what they are
+there to stop, and what catches it, whatever of Erudition is broken or
+missing. Claude Code runs a command unless its `git-guard` ends with 2, and
+shows a whole answer unless its `thread-filter` ends with 0 and prints JSON.
+Claude Code puts this text in front of each refusal, so it is short; sh keeps
+back what the guard writes to stderr, so that a traceback comes last, and
+traps INT, since bash else ends as its child does when that is interrupted."""
+
+UNCHECKED = (
+    "Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope {name} in a terminal of their own, "
+    "or uv tool install --force erudition-mcp if erudition isn't found."
+)
+
+# platform: Claude Code (2.1.356) runs hooks in Git Bash, and in Windows PowerShell where it finds none. Other places than
+# platform: these it finds by the first git on the PATH alone, which is not the same one in each terminal.
+GIT_BASH = (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe")
 
 
-def scope_hooks_missing(settings: dict, name: str) -> list[str]:
+def _shell_here() -> Shell:
+    return "powershell" if sys.platform == "win32" and not any(map(os.path.isfile, GIT_BASH)) else "sh"
+
+
+def scope_hook(hook: str, name: str, shell: Shell | None = None) -> dict:
+    """An account's hook as `bootstrap` writes it into settings.json, for the
+    shell that Claude Code runs it with here. PowerShell is asked for by name,
+    since the command isn't one for the Git Bash that may be installed later."""
+    run = hook_command(hook, name)
+    if hook not in _NETS:
+        return {"type": "command", "command": run}
+    shell = shell or _shell_here()
+    note = shlex.quote(launcher.NOTE) if shell == "sh" else "'" + launcher.NOTE.replace("'", "''") + "'"
+    command = _NETS[hook][shell].replace("@RUN@", run).replace("@SAID@", UNCHECKED.format(name=name)).replace("@NOTE@", note)
+    return {"type": "command", "command": command} | ({"shell": "powershell"} if shell == "powershell" else {})
+
+
+def _written(hook: object) -> tuple[str, str] | None:
+    """Which hook of which account this one of a settings.json is, in any form
+    that a version of Erudition wrote it in; None for every other. Whoever
+    changes a form keeps the one before it here: `bootstrap` else adds a
+    second hook beside it."""
+    command = hook.get("command") if isinstance(hook, dict) else None
+    named = re.search(r"erudition hook ([a-z-]+) --scope ([a-z0-9-]+)", command) if isinstance(command, str) else None
+    if named is None:
+        return None
+    what, name = named.groups()
+    forms = [hook_command(what, name), *(scope_hook(what, name, shell)["command"] for shell in get_args(Shell))]
+    return (what, name) if command in forms else None
+
+
+def _is_as_written_here(hook: dict, wanted: dict) -> bool:
+    return hook.get("command") == wanted["command"] and (hook.get("shell") or "bash") == wanted.get("shell", "bash")
+
+
+def scope_hooks_missing(settings: dict, name: str, older_too: bool = False) -> list[Hook]:
     """The SCOPE_HOOKS these settings don't run as scope `name`, or run on
-    other tools: an upgrade changes no settings by itself."""
+    other tools: an upgrade changes no settings by itself. With `older_too`
+    those as well that they run in another form than `scope_hook`'s."""
     hooks = settings.get("hooks")
     hooks = hooks if isinstance(hooks, dict) else {}
 
     def runs(event: str, matcher: str | None, hook: str) -> bool:
-        wanted = scope_hook_command(hook, name)
-        groups = hooks.get(event)
+        wanted, groups = scope_hook(hook, name), hooks.get(event)
         return any(
-            isinstance(group, dict) and (group.get("matcher") or None) == matcher and isinstance(group.get("hooks"), list)
-            and any(isinstance(one, dict) and one.get("command") == wanted for one in group["hooks"])
+            isinstance(group, dict) and (group.get("matcher") or None) == matcher
+            and any(_written(one) == (hook, name) and (not older_too or _is_as_written_here(one, wanted)) for one in _group_hooks(group))
             for group in (groups if isinstance(groups, list) else []))
 
-    return [hook for event, matcher, hook in SCOPE_HOOKS if not runs(event, matcher, hook)]
+    return [one for one in SCOPE_HOOKS if not runs(*one)]
 
 
-def scope_hooks(name: str, but: tuple[tuple[str, str | None, str], ...] = ()) -> dict:
+def _renewed(hooks: dict, name: str) -> dict:
+    """`hooks` with those of account `name` in the form of `scope_hook`, each in
+    its old place, and once where a group has it in two forms: a version from
+    before the net adds its own beside it."""
+
+    def renewed(inner: list) -> list:
+        out: list = []
+        for hook in inner:
+            written = _written(hook)
+            if written is None or written[1] != name:
+                out.append(hook)
+            elif not any(_written(one) == written for one in out):
+                wanted = scope_hook(*written)
+                kept = {key: value for key, value in hook.items() if key != "shell"}
+                out.append(hook if _is_as_written_here(hook, wanted) else kept | wanted)
+        return out
+
+    return {event: [dict(group, hooks=renewed(group["hooks"])) if _group_hooks(group) else group for group in groups]
+            if isinstance(groups, list) else groups for event, groups in hooks.items()}
+
+
+def scope_hooks(name: str) -> dict:
     hooks: dict[str, list] = {}
-    for event, matcher, hook in (one for one in SCOPE_HOOKS if one not in but):
-        group: dict = {"hooks": [{"type": "command", "command": scope_hook_command(hook, name)}]}
+    for event, matcher, hook in SCOPE_HOOKS:
+        group: dict = {"hooks": [scope_hook(hook, name)]}
         if matcher:
             group = {"matcher": matcher, **group}
         hooks.setdefault(event, []).append(group)
@@ -934,8 +1027,10 @@ def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> 
             perms["additionalDirectories"] = [
                 d for d in perms["additionalDirectories"] if not (isinstance(d, str) and _under_vault(d, vault))
             ]
-    generated = {"hooks": scope_hooks(scope.name), "attribution": {"commit": "", "pr": ""}}
-    merged = _merge(_merge(cleaned, fragment), generated)
+    cleaned = _merge(cleaned, fragment)
+    if isinstance(cleaned.get("hooks"), dict):
+        cleaned["hooks"] = _renewed(cleaned["hooks"], scope.name)
+    merged = _merge(cleaned, {"hooks": scope_hooks(scope.name), "attribution": {"commit": "", "pr": ""}})
     if isinstance(merged.get("hooks"), dict):
         merged["hooks"] = _without_unscoped_hooks(merged["hooks"], scope.name)
     return merged
@@ -954,6 +1049,9 @@ def unscoped_hook_commands(hooks: dict, name: str) -> list[str]:
 
 
 def _unscoped_erudition_hook(hook: object, name: str) -> bool:
+    written = _written(hook)
+    if written is not None:
+        return written[1] != name
     command = hook.get("command") if isinstance(hook, dict) else None
     return (
         isinstance(command, str)

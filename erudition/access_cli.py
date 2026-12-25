@@ -124,7 +124,7 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
             f"Deny: {_list(spec.deny)}",
             f"Skills: {_list(spec.skills)}",
             f"CLAUDE.md: {spec.claude_md or 'none'}",
-            "Hooks: " + ", ".join(f"erudition hook {hook}" for _, _, hook in bootstrap.SCOPE_HOOKS),
+            "Hooks: " + ", ".join(bootstrap.hook_command(hook) for _, _, hook in bootstrap.SCOPE_HOOKS),
             f"Commits to: repos {_list([r for z in writable for r in z.repos])}; "
             f"remotes {_list([r for z in writable for r in z.remotes])}",
             f"Config folder: {access.account_config_dir(table, account, host_key()) or 'none set'}",

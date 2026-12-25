@@ -27,6 +27,9 @@ from erudition.launcher import windows
 FILES = ("posix.sh", "windows.py", "t64.exe", "LICENSE-t64.txt")
 _HERE = Path(__file__).resolve().parent
 BRIDGE = "_bridge.py"
+NOTE = windows.NOTE
+"""What `thread-filter` prints in place of an answer that nobody could check: both launchers, the bridge and the
+command in an account's settings.json (`erudition.bootstrap`)."""
 _MARK = b"\n\n# --- Erudition's bridge; above it is the file as uv installed it ---\n"
 _HANDS_ON = b'''
 _main_of_this_install = main
@@ -50,11 +53,11 @@ def main(*given, **named):
                 os._exit(2)
         return _main_of_this_install()
     return instead_of(_main_of_this_install)
-'''.replace(b"@NOTE@", ascii(windows.NOTE).encode())
+'''.replace(b"@NOTE@", ascii(NOTE).encode())
 
 
 def for_posix(home: Path) -> bytes:
-    text = _source("posix.sh").replace("@ASK@", _quoted(windows.ASK), 1).replace("@NOTE@", _quoted(windows.NOTE), 1)
+    text = _source("posix.sh").replace("@ASK@", _quoted(windows.ASK), 1).replace("@NOTE@", _quoted(NOTE), 1)
     text = text.replace("@YES@", str(windows.YES), 1)
     return os.fsencode(text.replace("@HOME@", _quoted(str(home)), 1))
 

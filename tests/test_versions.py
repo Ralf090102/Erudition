@@ -40,6 +40,7 @@ from mcp.client.stdio import stdio_client
 import erudition
 import own_temp
 from erudition import doctor, launch, launcher, pins, upgrade, versions
+from erudition.launcher.windows import rank
 from erudition.versions import State, Versions
 from pace import SLOW, passes
 from test_doctor_json import a_claude, what_bootstrap_takes
@@ -3069,6 +3070,36 @@ def test_a_version_before_that_fails_its_check_is_not_gone_back_to(machine, caps
     assert machine.told() == {"result": "failed", "from": NEW, "to": OLD, "check": "server", "previous": OLD, "held": None}
 
 
+NOT_KNOWN_BEFORE = (("hooks", None, "settings.json lacks the --scope acme hooks", "acme"),
+                    ("reach", None, "the settings don't run the thread filter, so acme can read every account's threads", "acme"))
+"""What 0.24.1's doctor says of git-guard and thread-filter as a later
+`bootstrap` writes them."""
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("was, to, fails, said", [
+    ("0.25.0", "0.24.1", NOT_KNOWN_BEFORE, None),
+    ("0.31.0", "0.18.0", NOT_KNOWN_BEFORE, None),
+    ("0.25.0", "0.24.1", (*NOT_KNOWN_BEFORE, UNREADABLE), "doctor --scope acme: vault_hooks: can't be read"),
+    ("0.25.0", "0.24.1", (("hooks", None, "runs without --scope (personal mode): erudition hook stop", "acme"),),
+     "doctor --scope acme: hooks: runs without --scope (personal mode): erudition hook stop"),
+    ("0.26.0", "0.25.0", NOT_KNOWN_BEFORE[:1], "doctor --scope acme: hooks: settings.json lacks the --scope acme hooks"),
+], ids=["to 0.24.1", "far back", "that fails more", "whose hooks are open", "to one that knows them"])
+def test_a_version_before_may_not_know_the_form_of_the_hooks(machine, capsys, was, to, fails, said):
+    """The hooks are there and refuse all the same: that the version before
+    can't tell keeps nobody from it. Anything else that it fails does."""
+    machine.install(to, fails=fails)
+    machine.install(was)
+    machine.versions.tell(State("installed", to, was, previous=to))
+
+    code, out = machine.upgrade(capsys, "--back")
+
+    begins = f"↷ upgrade: going back from {was} to {to}"
+    assert (code, out) == ((0, went(to, was)) if said is None else (1, [
+        begins, f"❌ upgrade: {to} isn't in use again: its doctor fails what the version before didn't ({said}); {was} is still in use"]))
+    assert machine.says() == f"erudition {was if said else to}"
+
+
 @pytest.mark.timeout(300)
 def test_a_step_back_that_fails_keeps_the_hold(machine, capsys):
     moved_on(machine, capsys, OLD, NEW)
@@ -3505,6 +3536,18 @@ def doctors_say(machine: Machine) -> tuple[set[str], str]:
     return failing, next(one["status"] for one in said["acme"] if one["id"] == "hooks")
 
 
+def refuses_and_lets_through(machine: Machine) -> tuple[int, int]:
+    """What the second account's git-guard ends with, as its settings.json
+    has it and Claude Code runs it: for a command that it may not run, and
+    for one that only looks."""
+    from test_hook_net import FORBIDDEN, HARMLESS, as_claude_code_runs
+
+    settings = json.loads((Path.home() / ".claude-work" / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    [guard] = [hook for group in settings["hooks"]["PreToolUse"] if group["matcher"] == "Bash" for hook in group["hooks"]]
+    said = [as_claude_code_runs(guard, command, machine.world["tmp"]).code for command in (FORBIDDEN, HARMLESS)]
+    return said[0], said[1]
+
+
 def by_itself(machine: Machine, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(machine.program), *args, "--vault", str(machine.world["vault"])], capture_output=True, text=True, encoding="utf-8",
                           timeout=120, cwd=machine.world["tmp"], stdin=subprocess.DEVNULL)
@@ -3555,9 +3598,14 @@ class TestReleases:
         assert doctors_say(machine)[0] == set()
         accounts_are_set_up(machine)
         assert doctors_say(machine) == (set(), "ok")
+        knows_the_net = rank(before) >= (0, 25, 0)
         for back, left in ((before, THIRD), (THIRD, before)):
             assert upgraded(machine, back, "--back") == went(back, left)
-            assert doctors_say(machine)[0] == set()
+            assert doctors_say(machine)[0] == (set() if knows_the_net or back == THIRD else
+                                               {f"{account} {id}: {detail}" for id, _, detail, account in NOT_KNOWN_BEFORE})
+            assert refuses_and_lets_through(machine) == (2, 0), "as this one's bootstrap wrote the hooks"
+        accounts_are_set_up(machine)
+        assert doctors_say(machine) == (set(), "ok")
 
     def test_a_running_server_answers_through_the_upgrades_and_keeps_its_folder(self, released):
         """Two small versions lie between, so that its own is soon too old to be kept."""
