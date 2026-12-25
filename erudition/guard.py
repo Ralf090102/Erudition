@@ -1266,7 +1266,7 @@ def _by_find(call: Call, rest: list[str], stands: list[str], vault: Path) -> str
         return _HOLD_LOGINS
     froms = [start for word in starts or ["."] for way in (word, *_filled(word, call.loop)) for start in _spread(way)]
     known = {(start, at) for word in froms for start, at, is_known in _on_the_way(word, stands, root) if is_known}
-    if any(_holds_it(place := _from(stand, _from_home(word)), vault) and len(_placed(place)) >= deep for word in froms for stand in stands):
+    if any(_holds_it(place := _from(stand, _from_home(word)), vault) and len(_placed(place)) > len(_parts("/".join(root))) for word in froms for stand in stands):
         known.add((LIVE, deep + 1))
     for kind, name, first, folders in (("f", LIVE, deep + 1, deep), ("d", LIVE, 0, deep + 2), ("r", LIVE * 2, deep, deep + 2)) if known else ():
         def shows(words: list[str], kind: str = kind) -> bool:
