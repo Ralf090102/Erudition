@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "thread/app/How it got here", "a note is deleted"],
+  "also": [["R4", "thread/app/How it got here", "a note is renamed"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "how"},
+    {"do": "outside", "what": "a note is deleted", "n": 0}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “declared: always” at a note that isn't there any more, also after the person left the view and came back"
+}

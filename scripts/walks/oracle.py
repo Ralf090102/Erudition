@@ -621,8 +621,8 @@ class Judge:
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
-            elif self.stage.elapsed - claim.began > 60:
-                self.claims.remove(claim)
+            elif self.stage.elapsed - claim.began > (QUIET if not claim.toast and is_quiet and not look.open else 60):
+                self.claims.remove(claim)  # the page says nothing more of it
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
@@ -660,9 +660,10 @@ class Judge:
                 continue
             if one.token in look.text or not is_quiet:
                 continue
-            if one.is_sent and (is_waiting or look.busy):
+            if one.is_sent and (is_waiting or look.busy or look.open):
                 continue
-            if not one.is_sent and one.where != "any" and one.at.partition("?")[0] != look.at.partition("?")[0]:
+            if one.where != "any" and one.at.partition("?")[0] != look.at.partition("?")[0]:
+                one.is_sent = False  # its answer was read elsewhere: it has to be there when the person comes back
                 continue
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
