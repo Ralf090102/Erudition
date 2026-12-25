@@ -9,10 +9,12 @@ import shutil
 import sys
 import textwrap
 import tomllib
+from pathlib import Path
 
 import pytest
 
-from erudition import bootstrap, doctor
+from erudition import bootstrap, denyrules, doctor
+from test_access_runs import really_held
 
 FAKE_CLAUDE = textwrap.dedent(
     """
@@ -929,9 +931,9 @@ def test_a_crash_while_writing_leaves_the_file_whole(setup, capsys, monkeypatch,
     before = path.read_bytes()
     monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("no space left")))
 
-    with pytest.raises(OSError, match="no space left"):
-        _run(setup, capsys, ask=lambda question: str(tmp_path / "Code"))
+    exit_code, out = _run(setup, capsys, ask=lambda question: str(tmp_path / "Code"))
 
+    assert exit_code == 1 and "no space left" in out and "✅ settings" not in out and "✅ host" not in out
     assert path.read_bytes() == before
     assert not [f.name for f in path.parent.iterdir() if f.name.endswith(".tmp")]
 
@@ -951,3 +953,188 @@ def test_settings_keep_their_mode_and_the_link_they_are_behind(setup, capsys):
     assert link.is_symlink() and json.loads(kept.read_text(encoding="utf-8"))["attribution"]
     assert kept.stat().st_mode & 0o777 == 0o600
     assert [f.name for f in kept.parent.iterdir()] == [kept.name]
+
+
+# --- what another program holds or changes (v22/08, fix 10) -------------------
+
+
+KEPT = {"model": "opus", "env": {"MINE": "1"}, "permissions": {"deny": ["Read(//etc/**)"]}}
+
+
+def _unread(monkeypatch, path, times):
+    """`path` is refused to its first `times` readers, as while another program has it open."""
+    left = [times]
+
+    def held(read):
+        def reads(self, *args, **more):
+            if self == path and left[0] > 0:
+                left[0] -= 1
+                raise PermissionError(13, "Permission denied", str(self))
+            return read(self, *args, **more)
+        return reads
+
+    for name in ("read_text", "read_bytes"):
+        monkeypatch.setattr(Path, name, held(getattr(Path, name)))
+
+
+def _user_config_with_more(setup):
+    config = bootstrap.user_config_path(setup["home"])
+    config.parent.mkdir(parents=True)
+    config.write_text('vault_path = "/an/old/place"\nmemory_mirror = "everywhere"\n', encoding="utf-8")
+    return config
+
+
+def test_settings_held_for_an_instant_keep_all_they_had(setup, capsys, monkeypatch):
+    """One read in vain was taken for an empty file, which was then written over."""
+    _write_settings(setup, KEPT)
+    _unread(monkeypatch, setup["home"] / ".claude" / "settings.json", 1)
+
+    exit_code, out = _run(setup, capsys)
+
+    now = _settings(setup)
+    assert now.get("model") == "opus" and now["env"]["MINE"] == "1" and "Read(//etc/**)" in now["permissions"]["deny"], out
+    assert exit_code == (0 if sys.platform == "win32" else 1), out
+
+
+@pytest.mark.parametrize("which", ["settings", "user config", "CLAUDE.md"])
+@pytest.mark.parametrize("why", ["held", "utf-16", "a code page"])
+def test_a_file_that_cant_be_read_is_named_and_left(setup, capsys, monkeypatch, which, why):
+    monkeypatch.setattr(denyrules, "HELD_SECONDS", 0.05)
+    if which == "user config":
+        path = _user_config_with_more(setup)
+    else:
+        _write_settings(setup, KEPT)
+        path = setup["home"] / ".claude" / ("settings.json" if which == "settings" else "CLAUDE.md")
+    if why != "held":
+        path.write_text('{\n "note": "café"\n}\n', encoding="utf-16" if why == "utf-16" else "cp1252")
+    elif which == "CLAUDE.md":
+        path.write_text("# Mine\n", encoding="utf-8")
+    before = path.read_bytes()
+    with monkeypatch.context() as patched:
+        if why == "held":
+            _unread(patched, path, 10_000)
+        exit_code, out = _run(setup, capsys)
+
+    said = f"can't read {path} (Permission denied) → close the program that has it open, or mend who may read and write it, then run again"
+    if why != "held":
+        said = f"{path} isn't UTF-8 text (line {1 if why == 'utf-16' else 2}) → save it as UTF-8, then run again"
+    assert f"❌ {which}: {said}\n" in out
+    assert exit_code == 1 and path.read_bytes() == before
+    assert not list(path.parent.glob(f"{path.name}.bak-*")), "nothing was replaced"
+    assert "already set up" not in out and out.count("Not everything was done") == 1
+
+
+def test_a_run_that_could_do_nothing_doesnt_say_all_is_set_up(setup, capsys):
+    _run(setup, capsys)
+    settings = setup["home"] / ".claude" / "settings.json"
+    settings.write_text(settings.read_text(encoding="utf-8")[:40], encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1 and f"❌ settings: {settings} isn't valid JSON (" in out
+    assert "already set up" not in out
+    assert "\nNot everything was done: put right what is marked ❌ above, then run it again.\n" in out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows shuts a file that is open elsewhere")
+def test_settings_really_held_are_waited_for(setup, capsys):
+    _write_settings(setup, KEPT)
+    with really_held(setup["home"] / ".claude" / "settings.json", 0.4):
+        exit_code, out = _run(setup, capsys)
+    assert exit_code == 0 and "✅ settings" in out, out
+    assert _settings(setup)["model"] == "opus"
+
+
+@pytest.mark.parametrize("which", ["settings", "user config", "CLAUDE.md"])
+def test_what_another_program_saves_meanwhile_is_kept(setup, capsys, monkeypatch, which):
+    """It saves the file while bootstrap's own text for it is on its way to the disk."""
+    if which == "user config":
+        path, theirs = _user_config_with_more(setup), 'vault_path = "/theirs"\n'
+    else:
+        _write_settings(setup, KEPT)
+        path = setup["home"] / ".claude" / ("settings.json" if which == "settings" else "CLAUDE.md")
+        theirs = json.dumps({**KEPT, "theme": "dark"}) if which == "settings" else "# Theirs\n"
+    flushed, saved = os.fsync, []
+
+    def saving(file):
+        flushed(file)
+        if list(path.parent.glob(f".{path.name}.*.tmp")) and not saved:
+            saved.append(path.write_text(theirs, encoding="utf-8"))
+
+    monkeypatch.setattr(os, "fsync", saving)
+    exit_code, out = _run(setup, capsys)
+
+    assert saved and exit_code == 1, out
+    assert f"❌ {which}: {path} was changed by another program meanwhile, so it was left as it is → run it again\n" in out
+    left = path.read_text(encoding="utf-8")
+    assert json.loads(left)["theme"] == "dark" if which == "settings" else left == theirs
+
+
+def test_a_manifest_changed_while_the_questions_stood_is_kept(setup, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    manifest = setup["vault"] / "System" / "machines.toml"
+    theirs = _manifest_text(setup) + "\n[hosts.newbox]\nprojects_root = '/theirs'\n"
+
+    def ask(question):
+        manifest.write_text(theirs, encoding="utf-8")
+        return "/mine"
+
+    exit_code, out = _run(setup, capsys, ask=ask)
+
+    assert exit_code == 1 and _manifest_text(setup) == theirs
+    assert "❌ host: The manifest changed meanwhile; look again. → run erudition bootstrap again\n" in out
+
+
+def test_a_new_host_leaves_the_manifests_line_endings(setup, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    manifest = setup["vault"] / "System" / "machines.toml"
+    before = _manifest_text(setup).encode().replace(b"\n", b"\r\n")
+    manifest.write_bytes(before)
+
+    exit_code, out = _run(setup, capsys, ask=lambda question: "/code")
+
+    after = manifest.read_bytes()
+    assert exit_code == 0 and after.startswith(before) and after.count(b"\n") == after.count(b"\r\n"), out
+
+
+def test_files_with_windows_line_endings_are_already_set_up(setup, capsys):
+    _run(setup, capsys)
+    files = [bootstrap.user_config_path(setup["home"]), *(setup["home"] / ".claude").glob("*.*")]
+    for path in files:
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    before = [path.read_bytes() for path in files]
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 0 and "Nothing to change: this machine is already set up." in out
+    assert [path.read_bytes() for path in files] == before and len(files) >= 3
+
+
+def test_a_user_config_that_isnt_toml_is_left(setup, capsys):
+    """One line of ours in it made it no more valid, and it was called done."""
+    path = _user_config_with_more(setup)
+    path.write_text('vault_path = "/an/old/place"\nmemory_mirror = \n', encoding="utf-8")
+    before = path.read_bytes()
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1 and path.read_bytes() == before
+    assert f"❌ user config: {path} isn't valid TOML (" in out and "(at line 2, " in out
+
+
+def test_a_file_that_cant_be_replaced_fails_its_step_and_the_run_goes_on(setup, capsys, monkeypatch):
+    _write_settings(setup, KEPT)
+    settings = setup["home"] / ".claude" / "settings.json"
+    replaced = os.replace
+
+    def shut(source, target, **more):
+        if Path(target).name == "settings.json":
+            raise OSError(30, "Read-only file system", str(target))
+        replaced(source, target, **more)
+
+    monkeypatch.setattr(os, "replace", shut)
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1 and _settings(setup) == KEPT
+    assert f"❌ settings: can't write {settings} (Read-only file system) → " in out
+    assert "✅ skills" in out and "✅ mcp" in out

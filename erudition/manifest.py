@@ -32,6 +32,12 @@ class ManifestError(RuntimeError):
     """Raised when a vault's manifest exists but can't be read."""
 
 
+def not_utf8(exc: UnicodeDecodeError) -> str:
+    """What is wrong with the file that `exc` is about, by its line."""
+    line = exc.object.count(b"\n", 0, exc.start) + 1
+    return f"isn't UTF-8 text (line {line})"
+
+
 @dataclass(frozen=True)
 class BootstrapSpec:
     """What `erudition bootstrap` sets up. Paths are vault-relative.

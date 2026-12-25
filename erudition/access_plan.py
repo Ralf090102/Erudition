@@ -243,10 +243,11 @@ class Digests:
 @dataclasses.dataclass(frozen=True, repr=False)
 class ManifestText:
     """One read of the manifest: its text with `\\n` newlines, the newline
-    the file uses, and the digest of its bytes (None: no file)."""
+    the file uses, its bytes, and their digest (None: no file)."""
 
     text: str
     newline: str
+    data: bytes
     digest: str | None
 
 
@@ -274,7 +275,7 @@ def _digest(data: bytes | None) -> str | None:
 def _manifest_text(vault: Path) -> ManifestText:
     data = _bytes(vault, DEFAULT_MANIFEST_PATH)
     text = (data or b"").decode("utf-8")
-    return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", _digest(data))
+    return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", data or b"", _digest(data))
 
 
 def _lock(vault: Path) -> tuple[str | None, AccessTable | access.LockProblem]:
@@ -344,9 +345,9 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
     `Changed`; a manifest that isn't valid when read back is put back as it
     was, and one that can't be read is told of with where the change stands.
 
-    Every command here writes the manifest through this function. An editor
-    or a `git pull` takes no lock: one that saves between the comparison and
-    the rename is overwritten."""
+    Every command here writes the manifest through this function, and so does
+    `bootstrap` for a new machine. An editor or a `git pull` takes no lock, so
+    the file is compared once more right before the rename."""
     _require_personal(vault, "change access")
     _checked_table(text)
     path = vault / DEFAULT_MANIFEST_PATH
@@ -354,8 +355,8 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
         original = _manifest_text(vault)
         if original.digest != read:
             raise Changed
-        written = text.replace("\n", original.newline)
-        dailynote.write_atomic(vault, path, written, newline="")
+        written = text.replace("\n", original.newline).encode()
+        _replace(vault, path, written, original.data)
         try:
             denyrules.when_free(lambda: Vault(vault).manifest, path)
         except OSError as exc:
@@ -363,9 +364,16 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
                                  f"but the file can't be read back: {exc.strerror or type(exc).__name__}.") from exc
         except ManifestError as exc:
             if original.digest is not None:
-                dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
+                _replace(vault, path, original.data, written)
             raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
-    return hashlib.sha256(written.encode()).hexdigest()
+    return hashlib.sha256(written).hexdigest()
+
+
+def _replace(vault: Path, manifest: Path, data: bytes, was: bytes) -> None:
+    try:
+        dailynote.write_bytes_atomic(vault, manifest, data, was)
+    except dailynote.Overtaken as exc:
+        raise Changed from exc
 
 
 def _shown(value: object) -> str:

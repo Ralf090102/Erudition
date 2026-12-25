@@ -691,6 +691,24 @@ def test_a_lock_that_appears_in_between_refuses_a_first_approval(tmp_path, monke
         _both(plan)
 
 
+def test_a_manifest_saved_while_ours_is_on_its_way_to_the_disk_is_kept(world, monkeypatch):
+    """An editor takes no lock of ours."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    flushed, saved = os.fsync, []
+
+    def saving(file):
+        flushed(file)
+        if not saved:
+            saved.append(world.manifest.read_bytes() + b"\n# theirs\n")
+            world.manifest.write_bytes(saved[0])
+
+    monkeypatch.setattr(os, "fsync", saving)
+    with pytest.raises(Changed) as caught:
+        _both(plan)
+    assert str(caught.value) == "The manifest changed meanwhile; look again."
+    assert world.manifest.read_bytes() == saved[0]
+
+
 @needs_modes
 @pytest.mark.parametrize("kind", PLANS)
 def test_a_lock_that_cant_be_read_gives_no_plan(world, kind):
@@ -1217,16 +1235,16 @@ def test_a_claude_md_that_cant_be_written_is_a_failure_too(world, monkeypatch):
 
 
 def test_a_manifest_held_right_after_its_write_is_told_of_with_where_the_change_stands(world, monkeypatch):
-    write = dailynote.write_atomic
+    write = dailynote.write_bytes_atomic
     left: list[list[int]] = []
 
-    def then_held(vault, path, text, newline=None):
-        write(vault, path, text, newline)
+    def then_held(vault, path, data, was=None):
+        write(vault, path, data, was)
         if path == world.manifest:
             left.append(refused(monkeypatch, path, 100))
 
     monkeypatch.setattr(denyrules, "HELD_SECONDS", -1.0)
-    monkeypatch.setattr(dailynote, "write_atomic", then_held)
+    monkeypatch.setattr(dailynote, "write_bytes_atomic", then_held)
     with pytest.raises(AccessCliError) as said:
         access_cli.zone_grant(world.vault, "acme", "shared/alpha", "read", yes=True)
     left[0].clear()
