@@ -54,6 +54,18 @@ def _said(command: str) -> list[list[str]]:
             for found in pipeline.commands if found.args]
 
 
+@pytest.mark.parametrize("command, words", [
+    ("for f do cat x; done", [["for", "f"], ["do", "cat", "x"], ["done"]]), ("for ((i=0;i<1;i++)) do cat x; done", [["for"], ["do", "cat", "x"], ["done"]]),
+    ("select f do cat x; done", [["select", "f"], ["do", "cat", "x"], ["done"]]), ("if true; then for f do cat x; done; fi", [["if", "true"], ["then", "for", "f"], ["do", "cat", "x"], ["done"], ["fi"]]),
+    # as zsh takes it too
+    ("for a b do cat x; done", [["for", "a", "b"], ["do", "cat", "x"], ["done"]]), ("for f { cat x; }", [["for", "f"], ["{", "cat", "x"], ["}"]]), ("for f (a b) cat x", [["for", "f", "a", "b"], ["cat", "x"]]),
+    # words like any other
+    ("for f in a do b; do cat x; done", [["for", "f", "in", "a", "do", "b"], ["do", "cat", "x"], ["done"]]), ("echo wait for f do x", [["echo", "wait", "for", "f", "do", "x"]]),
+])
+def test_a_loop_that_names_no_list_ends_where_its_commands_begin(command, words):
+    assert _said(command) == words
+
+
 def _unread(command: str) -> list[str]:
     return [inner.unread for script in shellread.scripts(command) for inner in script.within() if inner.unread]
 
