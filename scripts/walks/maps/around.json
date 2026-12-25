@@ -42,8 +42,8 @@
     {"do": "outside", "what": "a thread ends", "aims": ["thread"], "does": "T3 Code no longer lists the thread as it did", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "a transcript is deleted", "aims": ["thread"], "does": "a session's transcript is deleted", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "sessions read a note that nobody named", "does": "three sessions read a note that the project's inputs don't name", "on": ["project"]},
-    {"do": "outside", "what": "a setting of the page changes", "does": "another tab or server saves a setting", "on": ["settings appearance", "settings home", "settings context", "settings access", "settings machines", "settings about", "home"]},
-    {"do": "outside", "what": "an account's settings change", "does": "an account's own settings turn a server off or on", "on": ["thread"]},
+    {"do": "outside", "what": "a setting of the page changes", "does": "another tab or server saves a setting", "on": ["settings appearance", "settings home", "settings context", "settings access", "settings machines", "settings about", "home", "thread"]},
+    {"do": "outside", "what": "an account's settings change", "aims": ["server"], "does": "an account's own settings turn a server off or on", "on": ["thread"]},
     {"do": "outside", "what": "a memory is written", "does": "a session writes a memory", "on": ["memories"]},
     {"do": "outside", "what": "a memory changes", "aims": ["memory"], "does": "a memory gets another text", "on": ["memories", "search"]},
     {"do": "outside", "what": "a memory is deleted", "aims": ["memory"], "does": "a memory is deleted", "on": ["memories", "search"]},
@@ -65,6 +65,7 @@
     {"do": "outside", "what": "a file is held", "aims": ["note", "draft", "memory"], "does": "another program holds a file for five seconds", "on": ["home", "project", "note", "objectives", "settings home", "settings appearance", "thread"]},
     {"do": "outside", "what": "the vault is being written", "does": "another session holds the Daily's lock for five seconds", "on": ["home", "waiting", "project", "thread"]},
     {"do": "net", "how": "slow", "ms": 3000, "name": "an answer comes after newer ones", "does": "what was read reaches the page three seconds late", "of": "read"},
+    {"do": "net", "how": "held", "ms": 2500, "name": "a question reaches the server after newer ones", "does": "what is to be read is asked two and a half seconds late", "of": "read"},
     {"do": "net", "how": "slow", "ms": 3000, "name": "what was done is answered late", "does": "the server did it at once and its answer takes three seconds", "of": "write"},
     {"do": "net", "how": "held", "ms": 4000, "name": "what is done reaches the server late", "does": "a request to write takes four seconds to get there", "of": "write"},
     {"do": "net", "how": "failed", "name": "what is done never reaches the server", "does": "a request to write fails on its way", "of": "write"},
@@ -79,6 +80,7 @@
     {"do": "server", "what": "starts", "does": "a new server starts at the same address"},
     {"do": "server", "what": "starts again", "does": "the server ends and another starts"},
     {"do": "server", "what": "comes back in a new version", "does": "the server ends and one of another version starts"},
+    {"do": "wait", "name": "two minutes go by", "then": 125, "does": "what counts for some time only gets old", "on": ["thread", "home", "project"]},
     {"do": "night", "does": "it gets midnight, and a new day begins"},
     {"do": "bind", "does": "a session of another account starts in a thread", "on": ["thread", "home"]}
   ]

@@ -194,7 +194,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `compact *` | asks T3 Code to compact the thread | write | home, thread |  |
 | `open fills/*` | opens and closes a group, or a part of it, of what fills the context | show | thread |  |
 | `more fills/*` | shows the whole of a long group | show | thread | a thread used more than eight tools; open `open fills/tools`; threads use many tools |
-| `switch server *` | turns a server off or on in the account's settings | write | thread | open `open fills/servers` |
+| `switch server *` | turns a server off or on in the account's settings | write | thread | an account's settings change; open `open fills/servers` |
 | `setting * * *` | sets a skill to on, name only or off | write | thread | open `open fills/system` |
 | `turn off unused *` | turns off every server the thread never used | write | thread | an unused server is on; open `open fills/servers`; an account's settings change |
 | `back on * *` | turns back on what was turned off here | write | thread | something was turned off; press `open fills/servers`; press `switch server *` or `turn off unused *` |
@@ -267,8 +267,8 @@ Up to three tabs are open, of the owner and of a work account.
 | a thread ends | T3 Code no longer lists the thread as it did | thread, home, project | thread |
 | a transcript is deleted | a session's transcript is deleted | thread, home, project | thread |
 | sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |  |
-| a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home |  |
-| an account's settings change | an account's own settings turn a server off or on | thread |  |
+| a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home, thread |  |
+| an account's settings change | an account's own settings turn a server off or on | thread | server |
 | a memory is written | a session writes a memory | memories |  |
 | a memory changes | a memory gets another text | memories, search | memory |
 | a memory is deleted | a memory is deleted | memories, search | memory |
@@ -290,6 +290,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory |
 | the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |  |
 | an answer comes after newer ones | what was read reaches the page three seconds late |  |  |
+| a question reaches the server after newer ones | what is to be read is asked two and a half seconds late |  |  |
 | what was done is answered late | the server did it at once and its answer takes three seconds |  |  |
 | what is done reaches the server late | a request to write takes four seconds to get there |  |  |
 | what is done never reaches the server | a request to write fails on its way |  |  |
@@ -304,6 +305,7 @@ Up to three tabs are open, of the owner and of a work account.
 | the server starts | a new server starts at the same address |  |  |
 | the server starts again | the server ends and another starts |  |  |
 | the server comes back in a new version | the server ends and one of another version starts |  |  |
+| two minutes go by | what counts for some time only gets old | thread, home, project |  |
 | night | it gets midnight, and a new day begins |  |  |
 | bind | a session of another account starts in a thread | thread, home |  |
 

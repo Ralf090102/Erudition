@@ -33,6 +33,8 @@ MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
 four questions in a row fail."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
+UNSEEN = ("show", "close", "net")
+"""What can happen to a tab that nobody looks at."""
 
 
 @dataclass
@@ -57,6 +59,8 @@ class Try:
         """Take a step and hold the rules. None when it wasn't possible."""
         tab = self.stage.tabs[step["tab"]] if "tab" in step and step["tab"] < len(self.stage.tabs) else None
         if "tab" in step and (tab is None or tab.page.is_closed()):
+            return None
+        if tab and tab.hidden and step["do"] not in UNSEEN:
             return None
         self.at.append({number: look.at for number, look in self.looks.items()})
         self.judge.step({key: value for key, value in step.items() if key != "send"}, self.looks)

@@ -80,6 +80,7 @@ ABOUT = {
     "note": re.compile(r"(?P<note>(?:01-Projects|Daily)/[\w/-]+\.md)(?: - \[ \] .+)?$"),
     "draft": re.compile(r"\b[de]\d+$"),
     "thread": re.compile(r"\bthread-\w+\b"),
+    "server": re.compile(r"switch server (?P<server>\S+)(?: of (?P<account>\w+))?"),
 }
 """What a change can be aimed at, and how `about` names it."""
 
@@ -89,7 +90,7 @@ def subject(said: str, memories: dict[str, str]) -> str:
     `memories` holds the file of each memory by the id that the page uses."""
     if (id := re.search(r"\b[0-9a-f]{32}\b", said)) and id[0] in memories:
         return memories[id[0]]
-    return next((found[0] for kind in ("objective", "note", "draft", "thread") if (found := ABOUT[kind].search(said))), "")
+    return next((found[0] for kind in ("objective", "note", "draft", "thread", "server") if (found := ABOUT[kind].search(said))), "")
 
 
 def kinds(about: str) -> list[str]:
@@ -447,10 +448,12 @@ def look_changed(stage: Stage, n: int) -> Did | None:
 
 
 def account_settings_changed(stage: Stage, n: int) -> Did | None:
-    path = stage.vault.parent / "home" / (".claude", ".claude-acme")[n % 2] / "settings.json"
+    paths = [stage.vault.parent / "home" / config / "settings.json" for config in (".claude", ".claude-acme")]
+    path, entry = paths[n % 2], "mcp__weather"
+    if aimed := ABOUT["server"].match(stage.about):
+        path, entry = paths[aimed["account"] == world.ACCOUNT], f"mcp__{aimed['server']}"
     held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     deny = held.setdefault("permissions", {}).setdefault("deny", [])
-    entry = "mcp__weather"
     deny.remove(entry) if entry in deny else deny.append(entry)
     path.write_text(json.dumps(held, indent=2), encoding="utf-8")
     return ()

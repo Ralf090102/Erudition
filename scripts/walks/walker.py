@@ -30,7 +30,7 @@ from walks.finding import Finding, Name, Step, shorten, without
 from walks.ground import Lost
 from walks.mapping import Control, Map, pattern, title
 from walks.oracle import Typed, memory_places
-from walks.play import Try, name_of, net_name, play
+from walks.play import UNSEEN, Try, name_of, net_name, play
 from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
@@ -62,8 +62,8 @@ class Chooser:
         self.missed: Counter[tuple[str, str]] = Counter()
         self.how: Counter[tuple[str, str]] = Counter()
         self.met: Counter[tuple[str, str]] = Counter()
-        """How often each change met each trouble on its way, and each typed
-        text what threatens it."""
+        """How often each change met each trouble on its way, each typed text
+        what threatens it, and each view what happens around it."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
         self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
         """What a person's text or a change hangs on is done twice as often."""
@@ -87,17 +87,17 @@ class Chooser:
             name = far
         return them[name], name[1]
 
-    def aimed(self, lot: random.Random, about: str, account: str) -> str:
+    def aimed(self, lot: random.Random, about: str, place: str, account: str) -> str:
         """What another program can do to exactly this."""
         kinds = around.kinds(about)
-        return self._least(lot, [(one["what"], account) for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))], 4)[0]
+        return self.met_least(lot, f"{place} as {account}", [one for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))])["what"]
 
     def trouble(self, lot: random.Random, change: str) -> dict[str, Any] | None:
         """What stands in the way of a change that a person makes next: what
         this change met least, and mostly nothing once it met them all."""
         them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
         is_new = any(not self.met[change, title(one)] for one in them)
-        return self.met_least(lot, change, them) if lot.random() < (0.5 if is_new else 0.15) else None
+        return self.met_least(lot, change, them) if lot.random() < (0.6 if is_new else 0.15) else None
 
     def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
@@ -107,12 +107,15 @@ class Chooser:
 
     def outside(self, lot: random.Random, place: str, account: str) -> dict[str, Any]:
         """Something that happens around the page: mostly what matters to the
-        view that is open."""
+        view that is open, and of that what happened there least."""
+        if lot.random() < 0.65 and (them := self.matters(place)):
+            return self.met_least(lot, f"{place} as {account}", them)
         them = [one for one in self.map.around if one["do"] != "server" or one["what"] != "is killed" or lot.random() < 0.3]
-        if lot.random() < 0.65:
-            them = [one for one in them if place in one.get("on", ())] or them
         names = {title(one): one for one in them}
         return names[self._least(lot, [(name, account) for name in names], 8)[0]]
+
+    def matters(self, place: str) -> list[dict[str, Any]]:
+        return [one for one in self.map.around if place in one.get("on", ())]
 
 
 @dataclass
@@ -135,8 +138,8 @@ class Walk:
     held: int = 0
     """The step that had it in hand."""
     seen: set[tuple[str, str]] = field(default_factory=set)
-    due: Step | None = None
-    """What a person is about to do, once its trouble is set."""
+    due: deque[Step] = field(default_factory=deque)
+    """What a person is about to do once its trouble is set, or what happens next beside the page."""
 
     @property
     def stage(self) -> Stage:
@@ -329,13 +332,27 @@ class Walk:
         tab = self.tab if self.tab in tabs else (tabs or [0])[0]
         account = self.account(tab) if tabs else ""
         if (about := self.in_hand(tab)) and lot.random() < 0.4:
-            return {"do": "outside", "what": self.chooser.aimed(lot, about, account), "n": lot.randrange(100_000), "about": about}
+            return {"do": "outside", "what": self.chooser.aimed(lot, about, self.place(tab), account), "n": lot.randrange(100_000), "about": about}
         one = self.chooser.outside(lot, self.place(tab), account)
+        if one["do"] == "net" and one["of"] in ("read", "news"):
+            self._news(lot, tab, account)
+        return self._beside(lot, tab, one)
+
+    def _news(self, lot: random.Random, tab: int, account: str) -> None:
+        """Two things that matter to the view happen next, so that a slow or a
+        lost answer is about something and another one comes after it."""
+        them = [one for one in self.chooser.matters(self.place(tab)) if one["do"] == "outside"]
+        for then in (1.2, 7.0) if them else ():
+            self.due.append({**self._beside(lot, tab, self.chooser.met_least(lot, f"{self.place(tab)} as {account}, late", them)), "then": then})
+
+    def _beside(self, lot: random.Random, tab: int, one: dict[str, Any]) -> Step:
         match one["do"]:
             case "outside":
                 return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000)}
             case "net":
                 return self._net(tab, one)
+            case "wait":
+                return {"do": "wait", "then": one["then"]}
             case "server":
                 return {"do": "server", "what": one["what"]}
             case "bind":
@@ -362,7 +379,7 @@ class Walk:
             self.plan.clear()
             self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
             return {**step, "then": lot.choice((0, 1.2, 7.0))}
-        self.due = step
+        self.due.append(step)
         if one["do"] == "net":
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
@@ -372,6 +389,18 @@ class Walk:
         """A text that stands in a field of the tab in hand."""
         look = self.one.looks.get(self.tab)
         return next((one for one in reversed(self.one.judge.owed()) if look and one.tab == self.tab and any(one.token in value for _, value, _ in look.fields)), None)
+
+    def _undo(self, lot: random.Random) -> Step | None:
+        """Another program changes what a person has just changed, who then
+        takes it back."""
+        undo = next((key for key in self.new if key.startswith(("undo ", "toast "))), None)
+        kinds = around.kinds(self.about) if undo and self.held == self.taken else []
+        aimed = [one for one in self.chooser.map.around if any(kind in kinds for kind in one.get("aims", ()))]
+        if not undo or not aimed or lot.random() > 0.4:
+            return None
+        self.due.append({"do": "press", "tab": self.tab, "k": undo, "how": "click"})
+        what = self.chooser.met_least(lot, f"undo of {' '.join(kinds)} in {self.place(self.tab)}", aimed)["what"]
+        return {"do": "outside", "what": what, "n": lot.randrange(100_000), "about": self.about, "then": lot.choice((0, 1.2))}
 
     def _threat(self, lot: random.Random, typed: Typed) -> Step:
         """Something happens to a text that is typed and not sent: another
@@ -428,13 +457,14 @@ class Walk:
     def next(self, kind: str, n: int) -> Step | None:
         lot = random.Random(f"{self.lot}/{n}/{self.number}/{self.taken}")
         if self.due:
-            step, self.due = self.due, None
-            return step
+            return self.due.popleft()
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
         typed = self._unsent()
         if typed and lot.random() < 0.35:
             step: Step | None = self._threat(lot, typed)
+        elif step := self._undo(lot):
+            return step
         elif self.plan:
             is_open = self.plan[0]["do"] == "open"
             if not is_open and lot.random() < 0.2 and self.taken > 1:
@@ -462,6 +492,9 @@ class Walk:
     def go(self, kind: str, n: int) -> None:
         """Take one step of this kind, and count it."""
         step = self.next(kind, n)
+        if step and "tab" in step and step["tab"] < len(self.stage.tabs) and self.stage.tabs[step["tab"]].hidden and step["do"] not in UNSEEN:  # type: ignore[union-attr]
+            self.due.appendleft(step)
+            step = {"do": "show", "tab": step["tab"], **({"then": step["then"]} if "then" in step else {})}
         self.taken += 1
         if step is None or step.get("tab", 0) >= max(1, len(self.stage.tabs)):
             self.plan.clear()
@@ -474,6 +507,8 @@ class Walk:
             self.plan.clear()
             return
         if step["do"] in ("press", "type") and (about := around.subject(step["k"], memory_places(self.one.judge.before))):
+            if "server" in around.kinds(about):
+                about += f" of {self.one.judge.thread_account(step['tab']) or 'personal'}"
             self.about, self.held = about, self.taken
         name, how = self._counted(step, place), step.get("how", "")
         there = {self.account(number) for number in self.tabs()}
@@ -492,6 +527,8 @@ class Walk:
             return control.k if control else step["k"]
         if step["do"] == "net":
             return net_name(self.one.map, step)
+        if step["do"] == "wait":
+            return next((title(one) for one in self.one.map.around if one["do"] == "wait" and one["then"] == step.get("then")), "wait")
         return title(step)
 
 

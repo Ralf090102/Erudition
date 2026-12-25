@@ -16,9 +16,12 @@
   let wall = 0, now = 0, ids = 0, seed = 1, asked = 0;
   const timers = new Map();
   let hides = "";
-  const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides]));
+  /* `goal`: until when time was to go on as the page reloaded; the new one goes on from there.
+     `leaves`: since when it reloads. Until then the old page's time stands still. */
+  let goal = null, leaves = 0;
+  const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides, goal]));
   const before = JSON.parse(real.get(KEPT) ?? "null");
-  if (before) [wall, now, seed, hides] = before;
+  if (before) [wall, now, seed, hides, goal] = before;
   const born = now;
   class Moved extends real.Date {
     constructor(...given) { if (given.length) super(...given); else super(wall); }
@@ -90,12 +93,20 @@
     cuts.add(() => fail(new TypeError("Failed to fetch")));
     if (signal?.aborted) end(); else signal?.addEventListener("abort", end);
   });
+  /* One question after the other, so that the server hears them in the order
+     they were asked in on each try. One it holds back keeps the others for a
+     second. Which overlap is a fault of the net's to say. */
+  let line = Promise.resolve();
   async function carried(url, options) {
     asked++;
+    const first = line;
+    let isDone;
+    line = new Promise(done => { isDone = done; });
     try {
+      if (!options?.keepalive) await Promise.race([first, new Promise(done => real.setTimeout(done, 1000))]);
       const {signal, ...rest} = options ?? {}, answer = await real.fetch(url, rest), body = await answer.arrayBuffer();
       return {answer, body};
-    } finally { asked--; }
+    } finally { asked--; isDone(); }
   }
   window.fetch = async (url, options = {}) => {
     const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
@@ -171,6 +182,10 @@
     const since = real.Date.now();
     for (let still = 0; still < 3;) {
       await turn();
+      if (leaves) {
+        while (real.Date.now() - leaves < 3000) await new Promise(done => real.setTimeout(done, 5));
+        leaves = 0;
+      }
       if (asked === 0) { still++; continue; }
       still = 0;
       if (real.Date.now() - since > patience) { held = true; return; }
@@ -181,7 +196,9 @@
   /* Until the browser drew once: only then does it tell the page of sizes. */
   const drawnOnce = () => new Promise(done => { real.frame(() => done()); real.setTimeout(done, 100); });
   async function advance(ms, patience = 8000, draws = true) {
-    const end = now + ms;
+    /* A page that has just reloaded runs its scripts first. */
+    for (const since = real.Date.now(); document.readyState !== "complete" && real.Date.now() - since < patience;) await new Promise(done => real.setTimeout(done, 1));
+    const end = goal ??= now + ms;
     await quiet(patience);
     await until(end, patience);
     if (draws) {
@@ -191,6 +208,7 @@
     }
     wall += end - now;
     now = end;
+    goal = null;
     keep();
     return held;
   }
@@ -337,7 +355,8 @@
   Object.defineProperty(document, "hidden", {get: () => hidden, configurable: true});
   Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible", configurable: true});
 
-  addEventListener("pagehide", keep);
+  addEventListener("beforeunload", () => { leaves = real.Date.now(); keep(); });
+  addEventListener("pagehide", () => leaves || keep());
   Object.defineProperty(window, "__walk", {value: {
     realTimeout: real.setTimeout,
     begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },

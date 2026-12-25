@@ -88,6 +88,8 @@ class Claim:
     """Whether its tab went away meanwhile."""
     since: Look | None = None
     """Its tab as it was when it began."""
+    is_past: bool = False
+    """Whether it takes back what was done already."""
     others: int = 0
     """How often another program wrote since, or another tab did something to
     the same: then only what the page says is done is held against the disk."""
@@ -99,6 +101,7 @@ NOT_DONE = {
     "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|No answer|Nothing was approved",
 }
+NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
 
@@ -184,6 +187,8 @@ class Judge:
     map: Map
     typed: list[Typed] = field(default_factory=list)
     claims: list[Claim] = field(default_factory=list)
+    past: list[Claim] = field(default_factory=list)
+    """What was done as the page said, and could still be undone."""
     words: dict[str, str] = field(default_factory=dict)
     """What other programs wrote and must stay, with who did."""
     is_unread: bool = False
@@ -248,7 +253,7 @@ class Judge:
         after = "\n".join(notes(now).values())
         self.words = {word: who for word, who in self.words.items() if word in after}
         self.words |= {word: what for word in words}
-        for claim in self.claims:
+        for claim in self.claims + self.past:
             claim.others += 1
 
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
@@ -330,10 +335,13 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "") -> None:
         self.claims = [one for one in self.claims if (one.tab, one.verb.removeprefix("undo "), one.about) != (tab, verb.removeprefix("undo "), about)]
-        failed = re.compile(NOT_DONE.get(verb, "No answer|isn't known|Not saved"), re.IGNORECASE)
+        failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "No answer|isn't known|Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
         meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
         for one in meanwhile:
             one.others += 1
+        self.past = [one for one in self.past if one.tab != tab or one.about != about][-6:]
+        for one in self.past:
+            one.others += one.verb != "switch"
         self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, row, toast, self.stage.elapsed, since=self.last.get(tab), others=len(meanwhile)))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
@@ -415,10 +423,10 @@ class Judge:
 
     def _claim_memory(self, tab: int, verb: str, id: str) -> None:
         rel = memory_places(self.before).get(id, "")
-        was = self.before.get(rel, "")
+        was = self.before.get(rel)
         tokens = [one.token for one in self.typed if one.tab == tab and one.edit == f"memory {id}"]
         if verb == "delete":
-            self._may_go(was)
+            self._may_go(was or "")
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
             self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else None,
                         lambda: None if self.disk().get(rel) == was else "its file is gone")
@@ -443,18 +451,21 @@ class Judge:
     def _claim_switch(self, tab: int, key: str, control: dict[str, Any]) -> None:
         self._claim(tab, "switch", key, r"for this account from (each|its)", lambda: None, lambda: None)
         words = key.split(" ")
-        account = "home/.claude-acme/settings.json" if self._thread_account(tab) else "home/.claude/settings.json"
+        account = "home/.claude-acme/settings.json" if self.thread_account(tab) else "home/.claude/settings.json"
         if words[0] != "switch":
             return
         entry, is_off = f"mcp__{key.removeprefix('switch server ')}", control["on"] == "true"
 
-        def holds() -> str | None:
-            denied = json.loads(self.disk().get(account, "{}") or "{}").get("permissions", {}).get("deny", [])
-            return None if (entry in denied) == is_off else f"the account's settings {'allow' if is_off else 'deny'} it"
+        def denied(found: dict[str, str]) -> bool:
+            return entry in json.loads(found.get(account, "{}") or "{}").get("permissions", {}).get("deny", [])
 
-        self.claims[-1].holds = holds
+        def stands(as_off: bool) -> str | None:
+            return None if denied(self.disk()) == as_off else f"the account's settings {'allow' if as_off else 'deny'} it"
 
-    def _thread_account(self, tab: int) -> str:
+        was = denied(self.before)
+        self.claims[-1].holds, self.claims[-1].undone = lambda: stands(is_off), lambda: stands(was)
+
+    def thread_account(self, tab: int) -> str:
         one = self.stage.tabs[tab]
         at = one.run("() => location.hash") if one and not one.page.is_closed() else ""
         thread = at.removeprefix("#/thread/") if at.startswith("#/thread/") else one.thread if one else ""
@@ -546,6 +557,10 @@ class Judge:
             if claim.verb == "reword":
                 self.typed = [one for one in self.typed if one.token != claim.about]
                 self.words.pop(claim.about, None)
+        for claim in [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)][-1:]:
+            self.past.remove(claim)
+            self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None)
+            self.claims[-1].is_past, self.claims[-1].others = True, claim.others
         if "Reworded" in says or "Saved" in says:
             self.words = {word: who for word, who in self.words.items() if who != "the page"}
 
@@ -619,7 +634,10 @@ class Judge:
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
                         self._hold(claim, claim.holds(), "it said so before the tab went")
                 continue
-            said = [text for _, where, text in look.said if claim.row in ("", where)] + look.toasts + [look.out]
+            new = [text for _, where, text in look.said if claim.row in ("", where)]
+            old = claim.since.toasts if claim.since else []
+            """What stood there before the person did it, and is about something else."""
+            said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
@@ -628,7 +646,12 @@ class Judge:
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and not is_quiet:
                 continue  # its time to undo isn't over, or the words are about the one before
-            if claim.verb.startswith("undo"):
+            if claim.is_past:
+                self.claims.remove(claim)
+                is_said = any(claim.done.search(text) for text in said)
+                if not failed and (is_said or not claim.others):
+                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", "it is as it was")
+            elif claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
                     self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
@@ -639,6 +662,7 @@ class Judge:
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
+                self.past.append(claim)
             elif self.stage.elapsed - claim.began > (QUIET if not claim.toast and is_quiet and not look.open else 60):
                 self.claims.remove(claim)  # the page says nothing more of it
 
@@ -740,7 +764,7 @@ def is_number(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]]
     """Whether both tabs show the same but for its numbers. What isn't in the
     transcript is a sum's rest, and has a line of its own in the tree."""
     both = [{SMALL.sub("#", _text(line)) for lines in side.values() for line in lines} for side in (own, new)]
-    return all("Not in the transcript" in text or all(SMALL.sub("#", text) in shown for shown in both) for _, _, text in found)
+    return any(SMALL.search(text) for _, _, text in found) and all("Not in the transcript" in text or all(SMALL.sub("#", text) in shown for shown in both) for _, _, text in found)
 
 
 def _text(line: list[str] | tuple[str, ...]) -> str:

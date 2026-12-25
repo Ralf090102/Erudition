@@ -23,7 +23,8 @@ from typing import Any
 from walks import world
 
 HERE = Path(__file__).resolve().parent
-SLICE = 0.5
+SLICE, LONG_SLICE = 0.5, 2.0
+"""How far time goes at once, and how far while much of it is left."""
 
 
 class Lost(Exception):
@@ -147,7 +148,7 @@ class Ground:
         """Let time go on, and what was set to happen `later` happen on the way."""
         until = self.elapsed + seconds
         while True:
-            step = min(SLICE, until - self.elapsed)
+            step = min(LONG_SLICE if until - self.elapsed > 20 else SLICE, until - self.elapsed)
             self.elapsed += step
             self._tell_time()
             for due, act in [one for one in self.later if one[0] <= self.elapsed]:

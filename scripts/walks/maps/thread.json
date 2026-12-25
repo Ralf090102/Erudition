@@ -8,7 +8,7 @@
     {"k": "compact *", "does": "asks T3 Code to compact the thread", "kind": "write", "on": ["home", "thread"]},
     {"k": "open fills/*", "does": "opens and closes a group, or a part of it, of what fills the context", "kind": "show", "on": ["thread"]},
     {"k": "more fills/*", "of": "more *", "does": "shows the whole of a long group", "kind": "show", "on": ["thread"], "after": "a thread used more than eight tools", "first": [{"do": "outside", "what": "threads use many tools"}], "open": "open fills/tools"},
-    {"k": "switch server *", "does": "turns a server off or on in the account's settings", "kind": "write", "on": ["thread"], "open": "open fills/servers"},
+    {"k": "switch server *", "does": "turns a server off or on in the account's settings", "kind": "write", "on": ["thread"], "open": "open fills/servers", "after": "an account's settings change", "before": [{"do": "outside", "what": "an account's settings change", "fit": [1, 0], "then": 0}]},
     {"k": "setting * * *", "does": "sets a skill to on, name only or off", "kind": "write", "on": ["thread"], "open": "open fills/system"},
     {"k": "turn off unused *", "does": "turns off every server the thread never used", "kind": "write", "on": ["thread"], "after": "an unused server is on", "before": [{"do": "outside", "what": "an account's settings change", "fit": [2, 0], "then": 0}, {"do": "outside", "what": "an account's settings change", "fit": [2, 1]}], "open": "open fills/servers"},
     {"k": "back on * *", "does": "turns back on what was turned off here", "kind": "write", "on": ["thread"], "after": "something was turned off", "first": [{"do": "press", "k": "open fills/servers"}, {"do": "press", "k": ["switch server *", "turn off unused *"]}]},

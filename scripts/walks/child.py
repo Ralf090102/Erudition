@@ -6,7 +6,8 @@ on stdin (`{"version": …}`, or one for a server to compare with) and answers w
 where the server listens. A forked server
 
 - has a clock that the walk moves: `datetime.now()` is `ui_world.NOW` plus the
-  time in the shared file, `time.monotonic()` runs on and jumps with it.
+  time in the shared file, `time.monotonic()` jumps with it, and runs on only
+  in a step that takes long (`Deadlines`).
   `time.time()` stays the machine's, since the server compares it with the
   times of files;
 - answers on a second port whether anything still works beside it, so that a
@@ -50,11 +51,37 @@ class Clock:
         return CLOCK.unpack(self.shared[:CLOCK.size])[1]
 
 
+class Deadlines:
+    """What `time.monotonic()` says: the walk's time. The machine's own is
+    left out for the first half second after each move of the walk's clock, or
+    a busy machine would decide how old a thing is. Then it counts, for a lock
+    that is waited for until some time is over."""
+
+    FREE, TINY = 0.5, 1e-5
+    """The time still goes on by `TINY` a second, so that what is later is later."""
+
+    def __init__(self, clock: Clock):
+        self.clock, self.real, self.lock = clock, time.monotonic, threading.Lock()
+        self.before, self.moved_at, self.moved_to = self.real(), self.real(), clock.deadlines()
+
+    def __call__(self) -> float:
+        with self.lock:
+            now, to = self.real(), self.clock.deadlines()
+            if to != self.moved_to:
+                self.before += self._run(now)
+                self.moved_at, self.moved_to = now, to
+            return self.before + to + self._run(now)
+
+    def _run(self, now: float) -> float:
+        ran = now - self.moved_at
+        return ran * self.TINY + max(ran - self.FREE, 0)
+
+
 def move_the_clock(clock: Clock, start: dt.datetime) -> None:
     """Each look at the date is a millionth of a second after the last one, as
     is each file that is written: two things that happen in one step still have
     an order, and no two versions of a file the same time."""
-    real, real_day, monotonic = dt.datetime, dt.date, time.monotonic
+    real, real_day = dt.datetime, dt.date
 
     class Meta(type(real)):  # type: ignore[misc]
         def __instancecheck__(cls, one):
@@ -86,7 +113,7 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
 
     os.replace = written_now
     dt.datetime, dt.date = Moved, MovedDay  # type: ignore[misc]
-    time.monotonic = lambda: monotonic() + clock.deadlines()
+    time.monotonic = Deadlines(clock)  # type: ignore[assignment]
 
 
 def busy(server) -> list[str]:
