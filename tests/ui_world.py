@@ -563,3 +563,16 @@ class _Relayed(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+
+def with_page(vault: Path, host: str, page: str | None) -> None:
+    """That machine's file, as it says that its page is open at `page`."""
+    path = vault / f"System/health/{host}.json"
+    said = json.loads(path.read_text(encoding="utf-8"))
+    said.pop("page", None)
+    path.write_text(json.dumps({**said, **({"page": page} if page else {})}), encoding="utf-8")
+
+
+def paired(vault: Path, *machines: str) -> None:
+    """This machine can open those machines' pages."""
+    write(vault, ".erudition/ui-paired.json", json.dumps({machine: "s" * 43 for machine in machines}))
