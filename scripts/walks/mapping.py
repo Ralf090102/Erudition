@@ -286,3 +286,76 @@ def unmapped(whole: Map, keys: list[Drawn]) -> list[str]:
 def _shape(k: str) -> str:
     """What differs in a key counts once, however many parts it is made of."""
     return re.sub(r"\*( \*)+", "*", k)
+
+
+# --- the map to read ----------------------------------------------------------------------------
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def _code(k: str) -> str:
+    return f"`{_cell(k)}`"
+
+
+def _table(heads: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+    return [f"| {' | '.join(heads)} |", f"|{'---|' * len(heads)}", *(f"| {' | '.join(row)} |" for row in rows), ""]
+
+
+def _said(step: dict[str, Any]) -> str:
+    """A step that makes a control appear, in a few words."""
+    if step["do"] == "outside":
+        return step["what"]
+    if step["do"] == "net":
+        return f"a question for {step['on']} {step['how']}"
+    k = step.get("k", step.get("key", step.get("at", "")))
+    return f"{step['do']} {' or '.join(map(_code, [k] if isinstance(k, str) else k))}"
+
+
+def _seen_when(one: Control) -> str:
+    said = [one.more["after"]] if "after" in one.more else []
+    if "open" in one.more:
+        said.append(f"open {_code(one.more['open'])}")
+    said += [_said(step) for name in ("before", "first") for step in one.more.get(name, ())]
+    if one.more.get("who") == "owner":
+        said.append("only the owner has it")
+    if one.more.get("narrow"):
+        said.append("in a narrow window")
+    return "; ".join(dict.fromkeys(said))
+
+
+def render(whole: Map) -> str:
+    """`specs/v22/map.md`."""
+    lines = ["# The map", "", "<!-- Rendered from scripts/walks/maps/ by `python scripts/walks/mapping.py`. Change the data there, not this file. -->", "",
+             "What a walk goes through (ticket 03, R1): every place of the page, every control by its `data-k`, what a person does with the tab, and what happens beside it. "
+             "`*` stands for what differs in a key. A test holds it to the page's scripts (`tests/test_walk_map.py`).", "", "## Places", ""]
+    lines += _table(("Place", "Address", "What it is", "Read again"), [
+        (one["name"], _code(one["at"]) if "at" in one else "", _cell(one["what"]),
+         ("while it is open" if one["follows"] else "when its tab is shown again") + "".join(f"; {name.split('/')[1]} only when it is entered" for name in one.get("once", ())))
+        for one in whole.places])
+    lines += ["Over them lie the peeked note, a menu, the questions before something is deleted or dropped, a message with its Undo, and an open edit: each comes and goes by a control below.", ""]
+    for part in whole.parts:
+        them = [one for one in part.get("controls", []) if not one.get("generic")]
+        if not them:
+            continue
+        lines += [f"## Controls: {part['part']}", ""]
+        controls = [Control(one["k"], one["does"], one["kind"], part["part"], one) for one in them]
+        lines += _table(("Control", "What it does", "Kind", "Where", "What it needs"), [
+            (_code(one.k), _cell(one.does), one.kind, ", ".join(one.more["on"]), _cell(_seen_when(one))) for one in controls])
+    lines += ["Kinds: " + "; ".join(f"*{name}* {what}" for name, what in KINDS.items()) + ".", "",
+              "Each is pressed with the mouse and with the keyboard; a field is typed in, sent and left unsent.", "", "## What a person does with the tab", ""]
+    lines += _table(("Step", "What it is"), [(one["do"] if one["do"] != "key" else f"key {one['key']}", one["does"]) for one in whole.moves])
+    lines += ["Up to three tabs are open, of the owner and of a work account.", "", "## What happens beside the page", ""]
+    lines += _table(("What", "In other words", "Matters most to"), [
+        (one.get("name") or (f"the server {one['what']}" if one["do"] == "server" else one.get("what", one["do"])), _cell(one["does"]), ", ".join(one.get("on", ()))) for one in whole.around])
+    lines += ["## Left out", ""]
+    lines += _table(("Control", "Why"), [(_code(k), _cell(why)) for k, why in sorted(whole.left_out.items())])
+    lines += ["## What only one tab knows", "", "Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.", ""]
+    lines += _table(("Control", "Why"), [(_code(one["k"]), _cell(one["why"])) for one in whole.alone])
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+if __name__ == "__main__":
+    RENDERED.write_text(render(Map.load()), encoding="utf-8", newline="\n")
+    print(f"{RENDERED.relative_to(REPO)} is as the maps are")

@@ -96,7 +96,7 @@ class Claim:
     done is held against the disk."""
 
 
-NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|can't be changed|isn't known|No answer|no answer|has stopped", re.I)
+NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|is there twice|can't be changed|isn't known|No answer|no answer|has stopped", re.I)
 
 
 def disk(stage: Stage) -> dict[str, str]:
@@ -605,7 +605,7 @@ class Judge:
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             if one.is_sent and (is_waiting or look.busy):
                 continue
-            if not one.is_sent and self.place(look) != one.where:
+            if not one.is_sent and one.where not in ("any", self.place(look)):
                 continue
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:

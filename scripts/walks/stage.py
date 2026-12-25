@@ -126,9 +126,9 @@ class Stage:
         self.context = self.browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Paris",
                                                 locale="en-GB", reduced_motion="reduce")
         self.context.set_default_timeout(20_000)
-        self.context.add_init_script(path=HERE / "page.js")
         if self.sabotage:
             self.context.add_init_script(self.sabotage)
+        self.context.add_init_script(path=HERE / "page.js")
         self.start()
 
     def clear(self) -> None:
@@ -214,10 +214,15 @@ class Stage:
         page.on("console", lambda message: tab.trouble.append(f"the console says: {message.text}")
                 if message.type in ("error", "warning") and not EXPECTED.search(message.text) else None)
         page.on("crash", lambda _: tab.trouble.append("the tab crashed"))
+        page.on("request", lambda request: self._asks_elsewhere(tab, request.url))
         page.on("dialog", lambda dialog: self._answer(tab, dialog))
         page.add_init_script(f"__walk.begin({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000}, {self.lot}, {json.dumps(secrets)})")
         page.goto((said or {})["link"], wait_until="load")
         return tab
+
+    def _asks_elsewhere(self, tab: Tab, url: str) -> None:
+        if not url.startswith((f"{self.origin}/", "data:", "blob:", "about:", "chrome-error:")):
+            tab.trouble.append(f"a request to another host: {url[:100]}")
 
     def _answer(self, tab: Tab, dialog: Dialog) -> None:
         tab.asked.append(dialog.type)

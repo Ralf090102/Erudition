@@ -14,9 +14,12 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from walks import world
-from walks.stage import Stage
+
+if TYPE_CHECKING:
+    from walks.stage import Stage
 
 Did = tuple[str, ...]
 """The words that another program wrote and that nobody took out since."""
