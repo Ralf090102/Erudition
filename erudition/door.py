@@ -21,15 +21,17 @@ import hmac
 import json
 import os
 import re
+import secrets
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 from erudition import dailynote, tailscale
 from erudition.dailynote import WORKDIR, read_text
+from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
 RELEASED = False
@@ -42,6 +44,10 @@ ID_DIGITS = 16
 """How much of its key's hash a login or a pairing is named by."""
 UNUSED_DAYS = 30
 NAME_CHARS = 64
+CODE_SIGNS, CODE_LENGTH = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", 8
+CODE_SECONDS, CODE_TRIES = 600, 5
+_NONCE, _SECRET = re.compile(r"[0-9a-f]{32}"), re.compile(r"[A-Za-z0-9_-]{43}")
+_PAGE = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
 
 BROKEN = "The file that holds the switch and the paired machines can't be read, so this machine's page is closed to other machines. Turn it on again and pair them anew."
 NOT_RELEASED = "This version can't open its page to your other machines yet."
@@ -52,6 +58,9 @@ ENTRY_STAYS = ("This machine's page is closed to other machines. Tailscale didn'
                "leads nowhere now, and is removed at the next start.")
 UNSAVED = "This machine's page is closed to other machines, but that can't be saved ({why}). It is tried again every minute."
 NOT_THERE = "Tailscale took the entry for the page, but it isn't there. Try again."
+BETWEEN = ("Tailscale's entry for this machine's page leads somewhere else, or somewhere else too, so the page is opened to no other machine. "
+           "`tailscale serve status` shows it.")
+OFF = "This machine's page isn't open to your other machines. Turn that on first."
 TURNED_OFF = "It was turned off again meanwhile."
 HELD = "Another program holds the file with the switch, so this machine's page is closed to other machines. Try again."
 
@@ -63,6 +72,13 @@ def hash_of(key: str) -> str:
 def proof(hash: str, word: str, origin: str) -> str:
     """What only a holder of the key, or of its `hash`, can say to `word` at `origin`."""
     return hmac.new(bytes.fromhex(hash), f"{word} {origin}".encode(), hashlib.sha256).hexdigest()
+
+
+def code_proof(code: str, nonce: str, origin: Origin) -> str:
+    """What only a holder of the code can say to `nonce` at `origin`. Eight
+    signs could be tried out against a plain proof, so each try is made slow."""
+    stretched = hashlib.scrypt(code.encode(), salt=f"{nonce} {origin}".encode(), n=2**15, r=8, p=1, maxmem=2**26, dklen=32)
+    return proof(stretched.hex(), nonce, str(origin))
 
 
 def same(given: str | None, secret: str) -> bool:
@@ -130,6 +146,33 @@ class Pairing:
         """One whose last use lies ahead by more than midnight explains is from
         before the clock was set back."""
         return -1 <= (today - self.used).days < UNUSED_DAYS
+
+
+@dataclass(frozen=True)
+class Visit:
+    """What the visitor said when it opened the page: by which `pairing` it
+    came, its name, its own page's address and its vault's folder."""
+
+    pairing: str
+    visitor: str
+    page: str
+    vault: str
+
+
+@dataclass
+class Code:
+    """What a person types at the other machine, once. `made` is the wall
+    clock's: a code from before the clock was set back is over."""
+
+    text: str
+    made: float
+    proofs: int = 0
+    tries: int = 0
+    ended: str = ""
+    by: str | None = None
+
+    def left(self, now: float) -> float:
+        return CODE_SECONDS - (now - self.made) if not self.ended and now >= self.made else 0
 
 
 @dataclass(frozen=True)
@@ -316,7 +359,9 @@ class Host:
     the switch is on, and at that port."""
 
     def __init__(self, vault: Path, asked: Tailscale, entrance: Entrance, cannot_tell: Callable[[], str | None], tell: Callable[[], None],
-                 limits: Limits | None = None, clock: Callable[[], float] = time.time):
+                 limits: Limits | None = None, clock: Callable[[], float] = time.time, pages: Sequence[int] = range(21600, 21700)):
+        """`pages`: the ports at which a visitor's own page can be."""
+        self.name, self.pages = host_key(), pages
         self.vault, self.tailscale, self.entrance, self.cannot_tell, self.tell = vault, asked, entrance, cannot_tell, tell
         self.limits, self.clock = limits or Limits(), clock
         self.book = Book(vault / WORKDIR / SWITCH)
@@ -326,6 +371,9 @@ class Host:
         self._changing, self._telling, self._starting = threading.Lock(), threading.Lock(), threading.Lock()
         self._looking, self._looked_at = threading.Lock(), float("-inf")
         self._me: Me | None = None
+        self._code: Code | None = None
+        self._coding = threading.Lock()
+        self._uses: dict[str, dt.date] = {}
         self._times_off = 0
         self._off_is_unsaved = self._is_told = False
         self._keeper: threading.Thread | None = None
@@ -398,6 +446,8 @@ class Host:
         left to do than that."""
         self._times_off += 1
         self.entrance.close()
+        with self._coding:
+            self._code = None
         said = self._save_off()
         with contextlib.suppress(OSError):
             self._tell()
@@ -514,6 +564,140 @@ class Host:
         self._me = self.tailscale.me()
         return self._me
 
+    def _today(self) -> dt.date:
+        return dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).date()
+
+    def pairings(self) -> list[Pairing]:
+        """The machines that are paired and used, also while it is off."""
+        today = self._today()
+        return [one for one in self.book.now().pairings if one.lives(today)]
+
+    def lives(self, id: str) -> bool:
+        """Whether a login that came by this pairing may go on."""
+        return self.is_on and any(one.id == id for one in self.pairings())
+
+    def remove(self, id: str) -> None:
+        self.book.change(lambda switch: replace(switch, pairings=tuple(one for one in switch.pairings if one.id != id)))
+
+    def used(self, id: str) -> None:
+        """Written once a day; a day that can't be written isn't tried again,
+        and the next one is."""
+        today = self._today()
+        if self._uses.get(id) == today or any(one.id == id and one.used == today for one in self.book.now().pairings):
+            return
+        self._uses[id] = today
+        with contextlib.suppress(OSError):
+            self.book.change(lambda switch: replace(switch, pairings=tuple(replace(one, used=today) if one.id == id else one for one in switch.pairings)))
+
+    def new_code(self) -> str:
+        """For one machine, once, in place of the code before. Raises `Cannot`."""
+        if not self.is_on:
+            raise Cannot(OFF)
+        code = Code("".join(secrets.choice(CODE_SIGNS) for _ in range(CODE_LENGTH)), self.clock())
+        with self._coding:
+            self._code = code
+        return code.text
+
+    @property
+    def code(self) -> dict[str, Any] | None:
+        """What became of the last code, never its text: `open`, `used` `by`
+        a machine, `late` or ended by `tries`; how many seconds it has `left`."""
+        with self._coding:
+            code = self._code
+            if code is None:
+                return None
+            over = self._over(code)
+            return {"state": over or "open", "by": code.by, "left": 0 if over else code.left(self.clock())}
+
+    def _over(self, code: Code) -> str:
+        """Why a code is good no longer, "" for one that is. The caller holds `_coding`."""
+        if not code.ended and code.left(self.clock()) <= 0:
+            code.ended = "late"
+        return code.ended
+
+    def _is_led_here(self) -> bool:
+        """Whether Tailscale's entry at the door's port is ours and nothing
+        else is there. A program that was put between the two would see
+        whatever is said from now on."""
+        switch = self.book.now()
+        try:
+            is_ours = switch.port is not None and self.tailscale.entry(switch.port, self._me.name if self._me else switch.name) == "ours"
+        except Unavailable:
+            is_ours = False
+        if not is_ours:
+            self.trouble = BETWEEN
+        return is_ours
+
+    def asked_to_pair(self, body: Mapping[str, Any], origin: Origin) -> dict[str, Any]:
+        """What another machine asks: first for the proof that this is the
+        machine whose code its person typed, over a `nonce` and the address
+        `origin` it came to; then, with the code, to be paired by a `secret`
+        of its own. A refusal is a `reason`."""
+        if not self._is_led_here():
+            return {"reason": "between"}
+        if "nonce" in body:
+            return self._prove_the_code(body["nonce"], origin)
+        name, secret = body.get("name"), body.get("secret")
+        if not is_a_name(name) or not _is(_SECRET, secret) or name == self.name:
+            return {"reason": "other"}
+        with self._coding:
+            code = self._code
+            if code is None or self._over(code):
+                return {"reason": code.ended if code else "none"}
+            given = body.get("code")
+            if not isinstance(given, str) or not same(given, code.text):
+                code.tries += 1
+                code.ended = "tries" if code.tries >= CODE_TRIES else ""
+                return {"reason": "wrong"}
+            today = self._today()
+            self.book.change(lambda switch: switch.with_pairing(Pairing(str(name), hash_of(str(secret)), today, today)))
+            code.ended, code.by = "used", str(name)
+        return {"paired": True}
+
+    def _prove_the_code(self, nonce: object, origin: Origin) -> dict[str, Any]:
+        """The fifth that is asked for ends the code instead."""
+        if not _is(_NONCE, nonce):
+            return {"reason": "other"}
+        with self._coding:
+            code = self._code
+            if code is None or self._over(code):
+                return {"reason": code.ended if code else "none"}
+            code.proofs += 1
+            if code.proofs >= CODE_TRIES:
+                code.ended = "tries"
+                return {"reason": code.ended}
+        return {"proof": code_proof(code.text, str(nonce), origin)}
+
+    def asked_to_open(self, body: Mapping[str, Any], origin: Origin, token: Callable[[str, Visit], str | None]) -> dict[str, Any]:
+        """What a paired machine asks: first, by its pairing's `id`, for the
+        proof that this is the machine it was paired with; then, with its
+        secret, for a login of one of its accounts. `token` makes one, or None
+        for an account that has no access here."""
+        if not self._is_led_here():
+            return {"reason": "between"}
+        if "nonce" in body:
+            if not _is(_NONCE, body["nonce"]):
+                return {"reason": "other"}
+            known = next((one for one in self.pairings() if one.id == body.get("id")), None)
+            return {"proof": proof(known.hash, body["nonce"], str(origin))} if known else {"reason": "unpaired"}
+        secret = body.get("secret")
+        hash = hash_of(secret) if isinstance(secret, str) else ""
+        known = next((one for one in self.pairings() if same(one.hash, hash)), None)
+        if known is None:
+            return {"reason": "unpaired"}
+        account, visitor, page, vault = (body.get(name) for name in ("account", "visitor", "page", "vault"))
+        if not isinstance(account, str) or not is_a_name(visitor) or not self._is_a_page(page) or not _is_a_folder(vault):
+            return {"reason": "other"}
+        given = token(account, Visit(known.id, str(visitor), str(page), str(vault)))
+        if given is None:
+            return {"reason": "account"}
+        self.used(known.id)
+        return {"token": given}
+
+    def _is_a_page(self, value: object) -> bool:
+        found = _PAGE.fullmatch(value) if isinstance(value, str) else None
+        return found is not None and int(found[1]) in self.pages
+
     def _listens(self, port: int) -> bool:
         if self.entrance.port == port:
             return True
@@ -569,6 +753,14 @@ class Host:
 
     def _is_ours(self, port: int, name: str) -> bool:
         return self.tailscale.entry(port, name) in ("ours", "former")
+
+
+def _is(form: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and form.fullmatch(value) is not None
+
+
+def _is_a_folder(value: object) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 255 and value.isprintable() and not set(value) & set("/\\")
 
 
 def _is_right(origin: Origin, owner: str, posts: bool, headers: Headers) -> bool:

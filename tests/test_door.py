@@ -7,6 +7,7 @@ the real one still does is seen by the ticket's check 14 alone."""
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import json
 import sys
 import threading
@@ -181,7 +182,8 @@ def released(monkeypatch):
 
 
 @pytest.fixture
-def world(tmp_path, released):
+def world(tmp_path, released, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "my-laptop")
     world = World(tmp_path)
     yield world
     world.host.finish()
@@ -509,3 +511,219 @@ def test_an_entry_that_leads_elsewhere_moves_the_door(world):
     ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
     assert world.entrance.port == world.book.port and lets_in(world, headers(world))
     assert world.tailscale.entries[f"my-laptop.{ui_world.TAILNET}:{old}"] == {"/": "http://127.0.0.1:9000"}
+
+
+# --- pairing, at the host -----------------------------------------------------------------
+
+
+NONCE = "0123456789abcdef" * 2
+
+
+@pytest.fixture
+def opened(world):
+    world.host.turn_on()
+    return world
+
+
+def here(world: World) -> door.Origin:
+    found = door.Origin.of(f"https://{world.address}")
+    assert found
+    return found
+
+
+def pairs(world: World, code: str, name: str = "desk-pc", secret: str = SECRET) -> dict:
+    return world.host.asked_to_pair({"code": code, "name": name, "secret": secret}, here(world))
+
+
+def proves(world: World, nonce: str = NONCE) -> dict:
+    return world.host.asked_to_pair({"nonce": nonce}, here(world))
+
+
+def test_a_code_can_be_read_out_and_is_never_the_same(opened):
+    codes = {opened.host.new_code() for _ in range(20)}
+    assert len(codes) == 20
+    assert all(len(code) == 8 and not set(code) - set("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for code in codes)
+
+
+def test_a_code_is_asked_for_only_while_it_is_on(world):
+    with pytest.raises(door.Cannot):
+        world.host.new_code()
+    world.host.turn_on()
+    code = world.host.new_code()
+    origin = here(world)
+    world.host.turn_off()
+    assert "reason" in world.host.asked_to_pair({"nonce": NONCE}, origin)
+    world.host.turn_on()
+    assert pairs(world, code) == {"reason": "none"} and world.book.pairings == ()
+
+
+def test_the_right_code_pairs_a_machine_once(opened):
+    code = opened.host.new_code()
+    assert proves(opened) == {"proof": door.code_proof(code, NONCE, here(opened))}
+    assert pairs(opened, code) == {"paired": True}
+    assert opened.book.pairings == (door.Pairing("desk-pc", door.hash_of(SECRET), dt.date(2026, 3, 9), dt.date(2026, 3, 9)),)
+    assert SECRET not in opened.host.book.path.read_text(encoding="utf-8")
+    assert pairs(opened, code, "old-pc") == proves(opened) == {"reason": "used"}
+    assert opened.host.code == {"state": "used", "by": "desk-pc", "left": 0}
+
+
+def test_two_visitors_with_one_code_at_the_same_moment(opened):
+    code, answers = opened.host.new_code(), []
+    asking = [threading.Thread(target=lambda n=n: answers.append(pairs(opened, code, f"pc-{n}", f"{n}" * 43))) for n in range(6)]
+    for thread in asking:
+        thread.start()
+    for thread in asking:
+        thread.join()
+    assert sorted(map(str, answers)) == ["{'paired': True}", *["{'reason': 'used'}"] * 5] and len(opened.book.pairings) == 1
+
+
+def test_five_wrong_tries_end_a_code(opened):
+    code = opened.host.new_code()
+    wrong = "".join("A" if sign != "A" else "B" for sign in code)
+    assert [pairs(opened, wrong) for _ in range(5)] == [{"reason": "wrong"}] * 5
+    assert pairs(opened, code) == {"reason": "tries"} and opened.book.pairings == () and opened.host.code["state"] == "tries"
+
+
+def test_five_proofs_asked_for_end_a_code(opened):
+    """Each could be taken along to guess the code from."""
+    code = opened.host.new_code()
+    assert [set(proves(opened, f"{n:032x}")) for n in range(5)] == [{"proof"}] * 4 + [{"reason"}]
+    assert pairs(opened, code) == {"reason": "tries"} and opened.book.pairings == ()
+
+
+@pytest.mark.parametrize("later", [601, 86_400, -5])
+def test_a_code_is_good_for_ten_minutes(opened, later):
+    """And no longer when the clock is set back."""
+    code = opened.host.new_code()
+    opened.now += 599
+    assert 0 < opened.host.code["left"] <= 1 and "proof" in proves(opened)
+    opened.now += later - 599
+    assert proves(opened) == pairs(opened, code) == {"reason": "late"} and opened.book.pairings == () and opened.host.code["state"] == "late"
+
+
+def test_a_new_code_ends_the_one_before(opened):
+    old = opened.host.new_code()
+    new = opened.host.new_code()
+    assert pairs(opened, old) == {"reason": "wrong"} and pairs(opened, new) == {"paired": True}
+
+
+@pytest.mark.parametrize("wrong", [{"code": None}, {"name": ""}, {"name": "a\nb"}, {"name": "x" * 65}, {"name": None}, {"secret": "short"}, {"secret": 3},
+                                   {"name": "my-laptop"}])
+def test_what_isnt_a_visitors_request_pairs_nothing(opened, wrong):
+    code = opened.host.new_code()
+    assert opened.host.asked_to_pair({"code": code, "name": "desk-pc", "secret": SECRET, **wrong}, here(opened))["reason"] in ("other", "wrong")
+    assert opened.book.pairings == ()
+
+
+@pytest.mark.parametrize("nonce", ["", "x" * 32, "0" * 31, 5, None])
+def test_a_proof_is_given_for_a_nonce_only(opened, nonce):
+    opened.host.new_code()
+    assert proves(opened, nonce) == {"reason": "other"}
+
+
+def test_paired_anew_the_secret_before_opens_nothing(opened):
+    pairs(opened, opened.host.new_code())
+    pairs(opened, opened.host.new_code(), secret="t" * 43)
+    assert opened.host.asked_to_open({"id": door.hash_of(SECRET)[:16], "nonce": NONCE}, here(opened), token_for) == {"reason": "unpaired"}
+    assert [one.hash for one in opened.book.pairings] == [door.hash_of("t" * 43)]
+
+
+def test_a_code_is_harder_to_guess_than_a_plain_hash():
+    """A program at a wrong address that got a proof could try codes against
+    it. With a plain proof it has all that end in the right five characters in
+    no time; here each try costs a stretch."""
+    alphabet, origin, code = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", door.Origin.of("https://my-laptop.tail0000.ts.net:21712"), "K7PMABCD"
+    plain = door.proof(door.hash_of(code), NONCE, str(origin))
+    begun = time.process_time()
+    tried = next(n for n, end in enumerate(itertools.product(alphabet, repeat=3)) if door.proof(door.hash_of("K7PMA" + "".join(end)), NONCE, str(origin)) == plain)
+    a_plain_try = (time.process_time() - begun) / (tried + 1)
+    begun = time.process_time()
+    door.code_proof(code, NONCE, origin)
+    assert time.process_time() - begun > 500 * a_plain_try
+
+
+# --- opening, at the host -----------------------------------------------------------------
+
+
+ASKED = {"secret": SECRET, "account": "personal", "visitor": "desk-pc", "page": "http://127.0.0.1:21600/", "vault": "my-vault"}
+
+
+def token_for(account: str, visit: door.Visit) -> str | None:
+    return None if account == "gone" else f"token of {account} for {visit}"
+
+
+@pytest.fixture
+def paired(opened):
+    assert pairs(opened, opened.host.new_code()) == {"paired": True}
+    return opened
+
+
+def opens(world: World, **changed: object) -> dict:
+    return world.host.asked_to_open({**ASKED, **changed}, here(world), token_for)
+
+
+def test_the_host_proves_itself_and_then_gives_a_token(paired):
+    id = door.hash_of(SECRET)[:16]
+    first = paired.host.asked_to_open({"id": id, "nonce": NONCE}, here(paired), token_for)
+    assert first == {"proof": door.proof(door.hash_of(SECRET), NONCE, f"https://{paired.address}")}
+    assert opens(paired) == {"token": token_for("personal", door.Visit(id, "desk-pc", "http://127.0.0.1:21600/", "my-vault"))}
+
+
+@pytest.mark.parametrize("changed, reason", [
+    ({"secret": "t" * 43}, "unpaired"), ({"secret": door.hash_of(SECRET)}, "unpaired"), ({"secret": None}, "unpaired"), ({"account": "gone"}, "account"),
+    ({"account": 3}, "other"), ({"visitor": "a\nb"}, "other"), ({"vault": ""}, "other"), ({"vault": "a/b"}, "other"), ({"page": "http://127.0.0.1:21600"}, "other"),
+    *(({"page": page}, "other") for page in ("https://127.0.0.1:21600/", "http://localhost:21600/", "http://127.0.0.1:80/", "http://127.0.0.1:21700/", "javascript:alert(1)",
+                                             "http://127.0.0.1:21600/#login=x", "http://127.0.0.1:021600/", "http://127.0.0.1:21600/\n", None))])
+def test_what_it_refuses(paired, changed, reason):
+    assert opens(paired, **changed) == {"reason": reason}
+
+
+@pytest.mark.parametrize("days, opens_it", [(29, True), (30, False)])
+def test_a_pairing_that_isnt_used_ends(paired, days, opens_it):
+    paired.now += days * 86_400
+    assert ("token" in opens(paired)) is opens_it
+    assert bool(paired.host.pairings()) is opens_it
+    if opens_it:
+        assert paired.book.pairings[0].used == dt.date(2026, 3, 9) + dt.timedelta(days=days) and paired.book.pairings[0].paired == dt.date(2026, 3, 9)
+
+
+def test_removed_at_the_host_it_opens_nothing(paired):
+    [pairing] = paired.host.pairings()
+    assert paired.host.lives(pairing.id)
+    paired.host.remove(pairing.id)
+    assert opens(paired) == {"reason": "unpaired"} and paired.host.pairings() == [] == list(paired.book.pairings) and not paired.host.lives(pairing.id)
+
+
+def test_turning_it_off_keeps_the_pairings(paired):
+    [pairing] = paired.host.pairings()
+    paired.host.turn_off()
+    assert not paired.host.lives(pairing.id)
+    paired.host.turn_on()
+    assert paired.host.lives(pairing.id) and "token" in opens(paired)
+
+
+@pytest.mark.parametrize("put_between", [
+    lambda world: world.tailscale.entry(world.book.port, "http://127.0.0.1:9000"),
+    lambda world: world.tailscale.entry(world.book.port, f"http://127.0.0.1:{world.book.port}", **{"/more": {"Proxy": "http://127.0.0.1:9000"}}),
+    lambda world: world.tailscale.becomes(serve={**world.tailscale.is_now["serve"], "AllowFunnel": {world.address: True}}),
+    lambda world: world.tailscale.becomes(serve={}),
+    lambda world: world.tailscale.plays("mute")])
+def test_with_anything_else_between_tailscale_and_the_door_it_opens_nothing(paired, put_between):
+    paired.host.tailscale.answers_in = 1
+    code = paired.host.new_code()
+    put_between(paired)
+    assert opens(paired) == {"reason": "between"}
+    assert paired.host.asked_to_open({"id": door.hash_of(SECRET)[:16], "nonce": NONCE}, here(paired), token_for) == {"reason": "between"}
+    assert proves(paired) == pairs(paired, code, "old-pc") == {"reason": "between"} and len(paired.book.pairings) == 1
+    assert paired.host.trouble == door.BETWEEN
+
+
+def test_a_use_is_written_once_a_day(paired):
+    [pairing] = paired.host.pairings()
+    before = paired.host.book.path.stat().st_mtime_ns
+    for _ in range(5):
+        paired.host.used(pairing.id)
+    assert paired.host.book.path.stat().st_mtime_ns == before
+    paired.now += 86_400
+    paired.host.used(pairing.id)
+    assert paired.book.pairings[0].used == dt.date(2026, 3, 10)
