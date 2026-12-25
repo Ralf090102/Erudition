@@ -438,8 +438,8 @@ class _Reader:
         return found
 
     def _arithmetic(self, command: Command) -> bool:
-        """Reads the `((…))` that starts here, where `<<` and `#` mean
-        something else, unless it is a subshell that starts with another."""
+        """Reads the `((…))` that starts here, where `<<` and `#` mean something else and a single quote
+        hides no `$(…)`, unless it is a subshell that starts with another."""
         start, depth = self.at, 1
         self.at += 2
         while depth:
@@ -447,6 +447,8 @@ class _Reader:
             if here in ("(", ")"):
                 self.at += 1
                 depth += 1 if here == "(" else -1
+            elif here == "'":
+                self.at += 1
             else:
                 self._piece(command)
         closed = self._peek() == ")"
