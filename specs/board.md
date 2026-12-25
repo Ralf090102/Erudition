@@ -340,3 +340,17 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 09 | [walks](v22/tickets/09-walks/prd.md) | ready | 03, 06, 07, 08 | 4 |
 | 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |
 | 11 | [smoke-run](v22/tickets/11-smoke-run/prd.md) | ready | 10 | 6 |
+
+## v23: a red run means something (tests only, no release; planning, sequential)
+
+Waits for v22 to be closed.
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [fold-files](v23/tickets/01-fold-files/prd.md) | ready | v22 | 1 |
+| 02 | [canary-first-leak](v23/tickets/02-canary-first-leak/prd.md) | ready | 01 | 2 |
+| 03 | [flaky-tests](v23/tickets/03-flaky-tests/prd.md) | ready | v22 | 3 |
+| 04 | [midnight](v23/tickets/04-midnight/prd.md) | ready | 01 | 4 |
+| 05 | [speed-run](v23/tickets/05-speed-run/prd.md) | ready | 01, 04 | 5 |
+| 06 | [new-tests-report](v23/tickets/06-new-tests-report/prd.md) | ready | 05 | 6 |
+| 07 | [real-run](v23/tickets/07-real-run/prd.md) | ready | 01 to 06 | 7 |
