@@ -29,9 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from erudition import dailynote
+from erudition import access, dailynote
 from erudition.interface import Interface
-from erudition.manifest import machine_name
+from erudition.manifest import machine_name, same_path_key
 
 if TYPE_CHECKING:
     from erudition.vaultscan import Scan
@@ -167,7 +167,7 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
         wanted = [(day, interface.daily_path(day)) for day in (today - dt.timedelta(days=back) for back in range(days, -1, -1))]
         return [(day, rel) for day, rel in wanted if (scan.has(rel) if scan else (vault / rel).is_file())]
     out = []
-    for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in vault.rglob("*.md")]:
+    for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in access.notes_under(vault)]:
         day = interface.daily_date(rel)
         if day is not None:
             out.append((day, rel))
@@ -353,9 +353,9 @@ def _resolves(vault: Path, link: str) -> bool:
     name = target if target.endswith(".md") else f"{target}.md"
     if "/" in target and (vault / name).is_file():
         return True
-    return any(
-        ".obsidian" not in path.parts and ".erudition" not in path.parts for path in vault.rglob(Path(name).name)
-    )
+    wanted = same_path_key(Path(name).name)
+    return any(same_path_key(path.name) == wanted and ".obsidian" not in path.parts and ".erudition" not in path.parts
+               for path in access.notes_under(vault))
 
 
 _held = threading.local()
