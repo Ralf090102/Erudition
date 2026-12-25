@@ -217,16 +217,33 @@ _INTERPRETER = re.compile(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
     r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu", re.IGNORECASE)
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
-_TAKES_TEXT = {
-    **dict.fromkeys("[ [[ add-content basename black cat cd chmod cmp column cp cut diff dirname du echo egrep fgrep file for grep head jq ls mkdir mv mypy nl out-file pbcopy printf"
-                    " pytest read readlink realpath rm ruff set-content stat tail tee test touch tr tree uniq wc which -V --version".split(), ""),
-    "fd": r"(?!.*\0(?:-\w*[xX]|--exec))", "find": "", "gh": r"\0(?:api|issue|pr|release)\b", "rg": r"(?!.*\0--pre)", "sort": r"(?!.*\0--co)",
-    "git": r"(?:\0-C\0[^\0]*|\0--no-pager)*\0(?:add|blame|commit|diff|grep|log|rm|show|stash|status|tag)\b(?!.*\0(?:-O|--op))",
-    "sed": r"(?!.*(?<![A-Za-z\d-])[\dgpiImM]*e[\dgpiImM]*(?:[\s;}\0]|\Z))"}
-"""The programs that start no other one with their words, each with how these begin then (a NUL before each): the module of
-`python -m` too, and what `find` starts has words of its own."""
-_MAKES_A_FILE = frozenset("add-content cp ditto dd install ln mv out-file rsync set-content tee".split())
+_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _NAMES_PYTHON = re.compile(rf"(?<=\s-\w){_PYTHON.pattern[2:]}|{_PYTHON.pattern}", re.IGNORECASE)
+_IS_PYTHON = r"\bpython[\d.]*+(?:\.exe)?\b(?![/\\])"
+_NAMES_EITHER = re.compile(rf"{_ADMIN_CODE.pattern}|{_IS_PYTHON}", re.IGNORECASE)
+_OF_THE_SHELL = r"[{}!]|do|done|elif|else|esac|fi|if|then|time|until|while"
+_IN_SED = (rf"\0(?:[\s;{{}}!,$+~\d{LIVE}]|/(?:[^/\\\0]|\\[^\0])*/[IM]*|[pdqQ=DGHNPhnxg]|[sy](?P<by>[^\s\\\0])"
+           r"(?:(?!(?P=by)|\[\^?\]?[^\]\0]*(?P=by))[^\\\0]|\\[^\0])*(?P=by)(?:(?!(?P=by))[^\\\0]|\\[^\0])*(?P=by)[gpiIM\d]*)*")
+_TAKES_TEXT = {
+    **dict.fromkeys("-V --version add-content basename black case cat cd chmod cmp column cp cut date diff dirname du echo false file for head jq ls mkdir mv nl out-file"
+                    " pbcopy pwd readlink realpath rm ruff set-content sleep stat tail tee touch tr true uniq uptime wc which".split(), ""),
+    **dict.fromkeys("[ [[ exit export printf read test wait".split(), r"(?!.*\0\]\]?\0)[^$`]*\Z"),
+    **dict.fromkeys("egrep fgrep grep".split(), r"(?!.*\0(?:-\w*Q|---|--(?:config|filter|pager|query|view)))"),
+    "=": rf"(?:\0(?:{_OF_THE_SHELL}|\w+\+?=[^$`\0]*))*\Z", "fd": r"(?!.*\0(?:-\w*[xX]|--exec))", "find": "", "gh": r"\0(?:api|(?:issue|pr|release)\0(?:comment|create|diff|edit|list|review|view))(?:\0|\Z)",
+    "git": r"(?:\0-C\0[^\0]*|\0--no-pager)*\0(?:add|blame|commit|diff|grep(?!.*\0(?:-\w*O|--op))|log|rm|show|stash|status|tag)(?:\0|\Z)",
+    "mypy": r"(?!.*\0--python-e)", "pytest": rf"(?:\0-k\0[^\0]*|\0(?![^\0]*{_ADMIN_CODE.pattern})[^\0]*)*\Z", "rg": r"(?!.*\0--(?:pre|hostname-bin))",
+    "sed": rf"(?:(?:\0-[nErsuz]*(?:i[^\0]*|e(?=\0))?)*{_IN_SED}(?=\0|\Z))+(?:\0(?!-)[^\0]*)*\Z", "sort": r"(?!.*\0--co)"}
+"""The programs that start no other one with their words, each with how these begin then (a NUL before each): the module of
+`python -m` too, `=` for a command that only sets variables, and what `find` starts has words of its own."""
+_STARTS_BY_ITSELF = frozenset("black gh git mypy pytest rg ruff".split())
+"""Those of them that start what a hook, a setting or a plugin names, or load code from the folder they stand in."""
+_OPTIONS_DO_MORE = re.compile(r"(?:[ef]?grep|fd|find|git\0(?:.*\0)?(?:diff|grep|log|show|stash)|mypy|pytest|rg|ruff|sed|sort|uniq)(?:\0|\Z)", re.DOTALL)
+"""And those that start another one or write a file by an option, which may be in a word that only the shell knows."""
+_KEEPS = re.compile(r"=(?=.*=)|(?:add-content|cp|export|for|mv|out-file|pbcopy|read|set-content|tee)(?:\0|\Z)|sed\0(?:.*\0)?-\w*i|(?:ruff|sort)\0(?:.*\0)?-(?:\w*o|-o)|find\0.*\0-f(?:print|ls)"
+                    rf"|uniq(?:\0-[^\0]+)*\0[^\0]+\0[^\0]|printf\0(?:-v|-?{LIVE})|.*\0--ou", re.DOTALL)
+_SETS_WHAT_RUNS = re.compile(r"\w*(?:path|cmd|preload|libraries)\+?=.*", re.IGNORECASE | re.DOTALL)
+_WHERE_PROGRAMS_LIE = re.compile(r"(?!/(?:usr/)?bin/).*(?:bin|shims)(?:[/\\].*)?", re.IGNORECASE | re.DOTALL)
+_NO_FILE = re.compile(r"\d+|/dev/(?:null|stdout|stderr|tty)")
 _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
@@ -235,7 +252,6 @@ _ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|p
                     r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
 _OTHER_PYTHON = re.compile(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
 _ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
-_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _STARTS_ERUDITION = r"\b(main|link_for|_running_link|run|serve)\b(?!\.__(?:code|doc)__)"
 """What `erudition.cli` and `erudition.ui` run their commands or give a login by: asked only of code that Python is given."""
 _OPENS_THE_DOOR = r"\b(Host|Visitor|Book|Switch|Tailscale)\b"
@@ -606,38 +622,59 @@ def _starts_python(args: list[str]) -> bool:
         {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
 
 
-def _starts_what_changes_access(command: str, whole: shellread.Script, calls: list[Call]) -> str | None:
-    """The module that changes access which one of `calls` may start Python on, or code in `whole` that can't be read."""
+def _starts_what_changes_access(command: str, whole: shellread.Script, reader: ModuleType) -> str | None:
+    """The module that changes access which `command` names beside Python, unless every program in it is known to take what
+    names them for text. What it keeps of that, in a file or a variable, can be run from there in more ways than can be
+    told: beside it stands only what starts nothing and loads no code."""
     everything = re.sub(r"\\\r?\n", "", command)
-    if not _ADMIN_CODE.search(everything):
+    pipelines = [p for script in whole.within() for p in script.walk()]
+    if not (found := _ADMIN_CODE.search(everything)) or not _is_beside_python(everything, [c.args for p in pipelines for c in p.commands], reader):
         return None
-    made = {_program(word) for call in calls for at, word in enumerate(call.command.words)
-            if at in call.command.written or not _MAKES_A_FILE.isdisjoint(map(_program, call.args))} - {"", "null", *"0123456789"}
-    a_made_one = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(re.escape(file).removesuffix(r"\.py") + r"(?:\.py)?" for file in made) if made else r"(?!)")
-    said = [*(script.unread for script in whole.within()), *(_may_run(call, a_made_one) for call in calls)]
-    for text in (everything if LIVE in each else re.sub(r"\\\r?\n", "", each) for each in said):
-        if (found := _ADMIN_CODE.search(text)) and (_NAMES_PYTHON.search(text) or any(_starts_python(call.args) for call in calls)):
-            return found[1]
-    return None
+    kept = starts = False
+    for pipeline in pipelines:
+        said = ""
+        for at, command_ in enumerate(pipeline.commands):
+            closes, opens = command_.groups()
+            level = _as_text(command_)[0] if pipeline.joiner != ";;" else 2
+            keeps = _keeps(command_)
+            own = everything if closes and (keeps or pipeline.commands[at + 1 :]) else " ".join([*command_.words, *command_.texts, _printed_by(command_.inner)])
+            if not level and (_ADMIN_CODE.search(f"{said} {own}") or _runs_the_unknown(command_)):
+                return found[1]
+            said += f" {own}" * bool(level)
+            goes_in = at and (opens or any(script.pipelines for script in command_.scripts)) or closes and (command_.redirects or command_.texts)
+            kept = kept or bool((keeps or goes_in) and (_NAMES_EITHER.search(said) or _may_list_it(said.split())))
+            starts = starts or level < 2 or any(_WHERE_PROGRAMS_LIE.fullmatch(word) for i, word in enumerate(command_.words) if i or "=" in word)
+    return found[1] if kept and starts or any(script.unread for script in whole.within()) else None
 
 
-def _may_run(call: Call, a_made_one: re.Pattern[str]) -> str:
-    """What a call may run as code, or start a program with: nothing when its words are text to it, and `LIVE` when that is
-    for the shell to know, comes from around it or stands in `a_made_one`, a file that the same command makes."""
-    if call.command.is_value or _only_prints(call.command) or all(map(_takes_text, _starting(call.args))):
-        return ""
-    at, is_clear, by = _program_behind(call.args)
-    name, rest = _program("".join(call.args[at : at + 1])), call.args[at + 1 :]
-    if call.command.scripts and shellread.TAKES_CODE.fullmatch(name):
-        return ""
-    is_python = _starts_python(call.args) or bool(_PYTHON.fullmatch(name))
-    runs_code = is_python or not is_clear or name in (".", "source") or bool(_INTERPRETER.fullmatch(name)) or not _RUNS_A_LINE.isdisjoint(by)
-    own = " ".join([*(word for i, word in enumerate(call.command.words) if i not in call.command.written), *call.command.texts])
-    has_none = is_python and not call.command.texts and all(word[:1] == "-" and word[1:2] not in ("c", "m") or word in _ITS_INPUT for word in rest)
-    if has_none or name == "alias" or a_made_one.search(own if runs_code else name) or runs_code and LIVE in own:
-        return LIVE
-    more = [inner.said() for inner in call.command.inner] if runs_code else []
-    return " ".join([own.replace(LIVE, "$"), *more, *[call.raw] * call.piped])
+def _is_beside_python(everything: str, each: list[list[str]], reader: ModuleType) -> bool:
+    """Whether the word `python` stands beside the module's name: anywhere in a line for Bash, and in what PowerShell gives an interpreter."""
+    said = [everything, *map(" ".join, each)] if reader is shellread else [text for text, as_read in to_judge(everything, True, reader) if not as_read]
+    return any(map(_starts_python, each)) or bool(_NAMES_PYTHON.search(" ".join(said)) and (reader is shellread or _ADMIN_CODE.search(" ".join(said))))
+
+
+def _printed_by(pipelines: list[Pipeline]) -> str:
+    """What the commands in a `$(…)` say, those whose words are text to them."""
+    return " ".join(text for top in pipelines for p in top.walk() for c in p.commands if _as_text(c)[0] for text in (*c.words, *c.texts))
+
+
+def _runs_the_unknown(command: shellread.Command) -> bool:
+    """Whether a program that isn't known to take text is given what only the shell or its input knows, or a list of files that
+    may hold the module, or the word `python` when it isn't Python itself."""
+    at, _, by = _program_behind(command.args)
+    name, rest = _program("".join(command.args[at : at + 1])), command.args[at + 1 :]
+    is_python = _starts_python(command.args) or bool(_PYTHON.fullmatch(name))
+    own = [*(word for i, word in enumerate(command.words) if i not in command.written), *command.texts]
+    has_none = is_python and not command.texts and all(word[:1] == "-" and word[1:2] not in ("c", "m") or word in _ITS_INPUT for word in rest)
+    sends_all = not name and any(not _NO_FILE.fullmatch(command.words[i]) for i in command.redirects)
+    return has_none or sends_all or "xargs" in by or LIVE in "".join(own) or _may_list_it(rest) or (
+        not is_python and bool(_NAMES_PYTHON.search(" ".join([*command.args, *command.texts]))))
+
+
+def _may_list_it(words: list[str]) -> bool:
+    """Whether a glob or a brace list among `words` may give the file of a module that changes access."""
+    return any(_fits(part, f"{module}.py") for word in words if not _SPACE.search(word) for each in _spread(word) if each != word or _GLOB.search(word)
+               for part in _parts(each)[-1:] for module in ("access_cli", "access_plan", "accesspage", "scope_cli"))
 
 
 def _starting(args: list[str]) -> list[list[str]]:
@@ -646,14 +683,42 @@ def _starting(args: list[str]) -> list[list[str]]:
     return [args[begin:end] for begin, end in zip([0, *(i + 1 for i in ends)], [*ends, len(args)], strict=True)]
 
 
-def _takes_text(words: list[str]) -> bool:
-    """Whether its words are text or files to the program that `words` start, which is known to start no other one."""
-    at, is_clear, _ = _program_behind(words)
-    name, rest = _program("".join(words[at : at + 1])), words[at + 1 :]
+def _as_text(command: shellread.Command) -> tuple[int, list[str]]:
+    """How far a command's words are text to the programs it starts: 2 when these start nothing and load no code, 1 when that
+    may be, by something other than the words, and 0 when it isn't known. And the words of each, a NUL between two."""
+    if not (command.words or command.texts):
+        return 2, []
+    takes = [_takes_text(part) for part in _starting(command.args)]
+    level = min(level for level, _ in takes) or 2 * (command.is_value or command.args[:1] == ["awk"] and _only_prints(command))
+    if command.scripts and not any(_NAMES_EITHER.search(word) for word in command.args if re.match(r"\w+\+?=", word)):
+        level = max(level, int(bool(shellread.TAKES_CODE.fullmatch(_program("".join(command.args[_program_behind(command.args)[0] :][:1]))))))
+    is_more = command.opened and command.closed or not {"{", "}"}.isdisjoint(command.args[shellread.program_at(command.args) + 1 :])
+    return 0 if is_more else level, [line for _, line in takes]
+
+
+def _keeps(command: shellread.Command) -> bool:
+    """Whether a command puts what it says into a file or a variable."""
+    return command.is_value or any(not _NO_FILE.fullmatch(command.words[i]) for i in command.written) or any(map(_KEEPS.match, _as_text(command)[1]))
+
+
+def _takes_text(words: list[str]) -> tuple[int, str]:
+    """`_as_text` for the words of one program."""
+    at, is_clear, by = _program_behind(words)
+    before, name, rest = words[:at], _program("".join(words[at : at + 1])), words[at + 1 :]
+    if not name or re.fullmatch(_OF_THE_SHELL, name):
+        name, rest = "=", words
+    is_known = name == "=" or not re.search(r"[/\\]", words[at]) or words[at].startswith(("/bin/", "/usr/bin/"))
     if _PYTHON.fullmatch(name):
         name, rest = ("".join(rest[1:2]), rest[2:]) if rest[:1] == ["-m"] else ("".join(rest) if len(rest) == 1 and rest[0][:1] == "-" else "", [])
-    return is_clear and name in _TAKES_TEXT and not any(re.match(r"\w+\+?=", word) and _PYTHON.search(word) for word in words[:at]) and bool(
-        re.match(_TAKES_TEXT[name], "".join(f"\0{word}" for word in rest), re.DOTALL))
+        is_known = name[:1] == "-"
+    line = "".join(f"\0{word}" for word in rest)
+    is_told = "xargs" not in by and not re.search(rf"{LIVE}|\$[=~^]", line) or not _OPTIONS_DO_MORE.match(name + line)
+    is_led = name != "=" and (_ADMIN_CODE.search(" ".join(before)) or any(re.match(r"\w+\+?=", word) and _NAMES_PYTHON.search(word) for word in before))
+    if not (is_clear and is_told and name in _TAKES_TEXT and re.match(_TAKES_TEXT[name], line, re.DOTALL)) or is_led or name == "pytest" and _may_list_it(rest):
+        return 0, name + line
+    is_alone = name == "=" or all(re.fullmatch(rf"{_OF_THE_SHELL}|xargs|-.*|\d+|\{{\}}|%", word, re.DOTALL) for word in before)
+    leads = name in ("=", "export") and any(map(_SETS_WHAT_RUNS.fullmatch, rest))
+    return 2 if is_known and is_alone and not leads and name not in _STARTS_BY_ITSELF else 1, name + line
 
 
 def _uses_erudition(call: Call, command: str) -> str | None:
@@ -878,12 +943,14 @@ def _only_prints(command: shellread.Command) -> bool:
 def _in_code(pipelines: list[Pipeline]) -> bool:
     """True when code given to an interpreter names an access file: in a
     heredoc, here-string or pipe into it, or beside its inline-code option.
-    A line of which all that is known is that it prints gives code to none."""
-    if all(_only_prints(command) for pipeline in pipelines for command in pipeline.commands):
+    A line of which all that is known is that it prints gives code to none, and
+    `python` is a word like any other where all is text and nothing keeps it."""
+    commands = [command for pipeline in pipelines for command in pipeline.commands]
+    if all(map(_only_prints, commands)):
         return False
+    is_text = all(_as_text(command)[0] and not _keeps(command) for command in commands)
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
-            is_text = all(map(_takes_text, _starting(command.args)))
             at = next((n for n, word in enumerate(command.words) if _INTERPRETER.fullmatch(name := _program(word)) and not (is_text and _PYTHON.fullmatch(name))
                        or word.startswith(_ENV_SPLITS)), 0 if _starts_python(command.args) else None)
             if at is None:
@@ -944,7 +1011,7 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
     for whole in reader.scripts(command):
         calls = list(_calls_of(whole, None, stands))
         led = _leads_git(calls)
-        if module := _starts_what_changes_access(command, whole, calls):
+        if module := _starts_what_changes_access(command, whole, reader):
             return _NOT_FROM_PYTHON.format(account, module)
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
                    _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
