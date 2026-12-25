@@ -560,8 +560,23 @@ class Judge:
         for how, marks in (("the answer", look.leaks), ("shown", look.held)):
             for where, mark in marks:
                 if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
-                    waits = ", until the person stops typing" if look.writes and not mark.startswith(world.HIDDEN) and how == "shown" else ""
+                    waits = ""
+                    if how == "shown" and not mark.startswith(world.HIDDEN):
+                        waits = ", until the person stops typing" if look.writes else ", until its tab is shown again" if self._goes_once_shown(tab, look, mark) else ""
                     self._say("R3", f"{self.place(look)}/{where}{waits}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
+
+    def _goes_once_shown(self, number: int, look: Look, mark: str) -> bool:
+        """Whether a view that doesn't stay current leaves the mark out when a
+        person comes back to its tab."""
+        tab, place = self.stage.tabs[number], self.map.place_of(look.at)
+        if tab is None or place is None or place["follows"]:
+            return False
+        tab.run("() => __walk.hide(false)")
+        self.stage.settle(QUIET)
+        is_gone = all(found != mark for _, found in tab.run("() => __walk.held()"))
+        if tab.hidden:
+            tab.run("() => __walk.hide(true)")
+        return is_gone
 
     def forbidden(self, tab: Tab, number: int) -> str:
         """The marks that may not show in the tab now, as a pattern."""

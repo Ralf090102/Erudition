@@ -156,7 +156,7 @@
   }).observe(document, {subtree: true, childList: true, characterData: true});
   /* The page's own function that it happened in. */
   const whereOf = error => { const at = /at (?:async )?([\w.]+) \(.*?\/([\w-]+\.js)/.exec(error?.stack ?? ""); return at ? `, in ${at[1]} of ${at[2]}` : ""; };
-  addEventListener("error", event => trouble.push(`an error: ${event.message} at ${(event.filename ?? "").split("/").at(-1)}`));
+  addEventListener("error", event => trouble.push(`an error: ${event.error?.message ?? event.message}${whereOf(event.error)}`));
   addEventListener("unhandledrejection", event => trouble.push(`an error: ${event.reason?.message ?? event.reason}${whereOf(event.reason)}`));
   addEventListener("securitypolicyviolation", event => trouble.push(`refused by the page's policy: ${event.blockedURI}`));
 
@@ -348,6 +348,7 @@
     cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },
     secrets(source) { if (source !== hides) told = false; hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
+    held: () => secrets ? holds(secrets) : [],
     folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },
     focus(k, nth) { const el = find(k, nth); el?.focus(); return !!el && document.activeElement === el; },
     select(k, nth) {
