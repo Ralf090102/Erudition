@@ -35,6 +35,8 @@ from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
 STEPS = 30
+CHANGES = ("write", "hold", "undo")
+HOLDS = ("a file is held", "the vault is being written")
 HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
@@ -55,6 +57,8 @@ class Chooser:
         self.done: Counter[tuple[str, str]] = Counter()
         self.missed: Counter[tuple[str, str]] = Counter()
         self.how: Counter[tuple[str, str]] = Counter()
+        self.met: Counter[tuple[str, str]] = Counter()
+        """How often each change met each trouble on its way."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
@@ -80,6 +84,15 @@ class Chooser:
         """What another program can do to exactly this."""
         kinds = around.kinds(about)
         return self._least(lot, [(one["what"], account) for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))], 4)[0]
+
+    def trouble(self, lot: random.Random, change: str) -> dict[str, Any]:
+        """What stands in the way of a change that a person makes next: what
+        this change met least."""
+        them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS]
+        lot.shuffle(them)
+        one = min(them, key=lambda one: self.met[change, title(one)])
+        self.met[change, title(one)] += 1
+        return one
 
     def outside(self, lot: random.Random, place: str, account: str) -> dict[str, Any]:
         """Something that happens around the page: mostly what matters to the
@@ -111,6 +124,8 @@ class Walk:
     held: int = 0
     """The step that had it in hand."""
     seen: set[tuple[str, str]] = field(default_factory=set)
+    due: Step | None = None
+    """What a person is about to do, once its trouble is set."""
 
     @property
     def stage(self) -> Stage:
@@ -309,13 +324,31 @@ class Walk:
             case "outside":
                 return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000)}
             case "net":
-                return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for") if key in one}, "then": 0}
+                return self._net(tab, one)
             case "server":
                 return {"do": "server", "what": one["what"]}
             case "bind":
                 thread = lot.choice(list(self.one.bound))
                 return {"do": "bind", "thread": thread, "account": "" if self.one.bound[thread] else world.ACCOUNT}
         return {"do": "night"}
+
+    def _net(self, tab: int, one: dict[str, Any]) -> Step:
+        return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for") if key in one}, "then": 0}
+
+    def _change(self, step: Step) -> str:
+        """The control that this step changes a file with, or ""."""
+        control = self.one.map.find(step["k"], self.place(step["tab"])) if step["do"] in ("press", "type") else None
+        if control is None:
+            return ""
+        fills = control.more.get("fills")
+        return control.k if control.kind in CHANGES or fills in ("hours", "lines", "percent") or step.get("send") and fills != "search" else ""
+
+    def _in_its_way(self, lot: random.Random, step: Step, change: str) -> Step:
+        one = self.chooser.trouble(lot, change)
+        if one["do"] == "net":
+            return self._net(step["tab"], one)
+        about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
+        return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
 
     def move(self, lot: random.Random) -> Step | None:
         """What a person does with the tab itself."""
@@ -350,6 +383,9 @@ class Walk:
 
     def next(self, kind: str, n: int) -> Step | None:
         lot = random.Random(f"{self.lot}/{n}/{self.number}/{self.taken}")
+        if self.due:
+            step, self.due = self.due, None
+            return step
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
         if self.plan:
@@ -372,6 +408,9 @@ class Walk:
             then = lot.choice((0, 0, 0.6, 1.2, None, None, None, None, None, 7.0))
             if then is not None:
                 step["then"] = then
+        if (change := self._change(step)) and lot.random() < 0.25:
+            self.due = step
+            return self._in_its_way(lot, step, change)
         return step
 
     def go(self, kind: str, n: int) -> None:

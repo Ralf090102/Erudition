@@ -182,6 +182,9 @@ class Judge:
     claims: list[Claim] = field(default_factory=list)
     words: dict[str, str] = field(default_factory=dict)
     """What other programs wrote and must stay, with who did."""
+    is_unread: bool = False
+    """Whether nobody can tell who may see what: then a view may keep what it
+    showed, and has to say that it is old."""
     taken: set[str] = field(default_factory=set)
     """What the account lost: "part" of its access, or all of it ("whole")."""
     ended: set[int] = field(default_factory=set)
@@ -272,7 +275,7 @@ class Judge:
         word, _, rest = key.partition(" ")
         if word in ("cancel", "drop") and rest:
             self._dropped(tab, rest)
-        elif word in ("save", "new"):
+        elif word == "save" or key.startswith("new reword "):
             self._sent(tab, rest, look)
         elif word == "approve":
             self._claim_drafts(tab, "approve", [rest], look)
@@ -557,7 +560,8 @@ class Judge:
         """What an account may never see stands nowhere at any moment; what it
         lost just now is gone once the page heard of it."""
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
-        for how, marks in (("the answer", look.leaks), ("shown", look.held)):
+        is_untold = self.is_unread and "Not up to date: " in look.text
+        for how, marks in (("the answer", look.leaks), ("shown", [one for one in look.held if one[1].startswith(world.HIDDEN) or not is_untold])):
             for where, mark in marks:
                 if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     waits = ""
@@ -759,12 +763,16 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
 
 def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str, list[list[str]]], ...]:
     """What the open tab shows and what the new one does. An objective stays
-    where it was ticked until the person goes on, so "Show all" counts it there."""
-    both = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+    where it was ticked until the person goes on: "Show all" counts it there,
+    and it takes the place of another in a list that is cut."""
+    own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
     if judge.ticked.get(judge.stage.tabs.index(tab)) == look.at:
-        for line in (line for shows in both for lines in shows.values() for line in lines if line[0].startswith("all objectives ")):
-            line[1] = SMALL.sub("#", line[1])
-    return both
+        for part, lines in new.items():
+            cut = {line[3] for line in lines if line[0].startswith("all objectives ")}
+            for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
+                line[1] = SMALL.sub("#", line[1])
+            new[part] = [line for line in lines if line[3] not in cut or line in own[part]]
+    return own, new
 
 
 FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$")

@@ -286,10 +286,12 @@ class Try:
         around.date(self.stage, began)
         if step["what"] in ("the account's access is taken away", "the approved access is broken"):
             self.judge.taken.add("whole")
+            self.judge.is_unread = step["what"] == "the approved access is broken"
         elif step["what"] == "a part of its access is taken away":
-            self.judge.taken = {"part"}
+            self.judge.taken, self.judge.is_unread = {"part"}, False
         elif step["what"] == "its access is given back":
             self.judge.taken.clear()
+            self.judge.is_unread = False
         self._guard()
         self.judge.others_wrote(step["what"], wrote)
         return True
