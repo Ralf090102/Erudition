@@ -125,6 +125,7 @@ SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 IS_SO = "it is so on the disk"
+AS_IT_WAS = "it is as it was"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
@@ -255,6 +256,10 @@ class Judge:
     nobody but its person did anything since."""
     shaken: set[int] = field(default_factory=set)
     """Tabs with trouble on their way to the server since they were loaded."""
+    stopped: dict[int, float] = field(default_factory=dict)
+    """When each tab said last that its server has stopped."""
+    bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
+    """Whose session each thread is now."""
     alone_at: float = 0.0
     """When what other programs began is over."""
     planned: dict[int, tuple[list[dict[str, Any]], bool]] = field(default_factory=dict)
@@ -286,7 +291,7 @@ class Judge:
             self.syncs.clear()
         if step["do"] == "outside":
             for claim in self.claims:
-                claim.was_so = claim.was_so or not claim.is_past and claim.holds() is None
+                claim.was_so = claim.was_so or claim.holds() is None
         if step["do"] == "outside":  # what is so already isn't held against the page once another program changes it
             self.claims = [claim for claim in self.claims if not claim.toast or claim.verb.startswith("undo") or claim.holds() is not None]
         if step["do"] in ("press", "type", "key", "go", "back", "forward"):
@@ -306,7 +311,7 @@ class Judge:
         self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
         note = self.in_form.get(tab, "") if key.startswith(("text reword ", "text add ")) else ""
         is_later = any(one.tab == tab and one.is_sent and one.key == key for one in self.typed) or any(one.tab == tab and not one.is_held and key.endswith(f" {one.about}") for one in self.claims)
-        self.typed.append(Typed(token, tab, key, at, where, note, is_exact=is_exact, is_later=is_later))
+        self.typed.append(Typed(token, tab, key, at, where, note, is_orphan=bool(note) and note not in self.disk(), is_exact=is_exact, is_later=is_later))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
@@ -323,11 +328,12 @@ class Judge:
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
         goes with it once the browser asked, also what a save left in its
-        field, and is gone already where the tab was shut out."""
+        field or still waits for its answer, and is gone already where the tab
+        was shut out."""
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
         is_barred = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account) and (self.is_unread or "whole" in self.taken)  # type: ignore[union-attr]
         stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
-        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands)]:
+        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open)]:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
@@ -562,7 +568,7 @@ class Judge:
         one = self.stage.tabs[tab]
         at = one.run("() => location.hash") if one and not one.page.is_closed() else ""
         thread = at.removeprefix("#/thread/") if at.startswith("#/thread/") else one.thread if one else ""
-        return world.THREADS.get(thread or "", "")
+        return self.bound.get(thread or "", "")
 
     def _claim_setting(self, tab: int, key: str, control: dict[str, Any], row: str = "") -> None:
         """`row`: where it is said, when that isn't the setting's own row."""
@@ -712,7 +718,9 @@ class Judge:
                 self._say("errors", re.sub(r"\d+", "#", text)[:120], "the page works without an error", text)
                 self.broken.add(tab)
             self._secrets(tab, look, is_quiet)
-            if tab in self.syncs and is_quiet and not look.open and re.search(r"\bSynced (today|yesterday|just|\d)", look.text):
+            if "has stopped" in look.out:
+                self.stopped[tab] = self.stage.elapsed
+            if tab in self.syncs and is_quiet and not look.open and not look.writes and re.search(r"\bSynced (today|yesterday|just|\d)", look.text):
                 self.syncs.discard(tab)
                 if left := self._unsynced():
                     self._say("R2", "sync", "the page says “Synced”, so the remote has every note as it stands here", left)
@@ -770,7 +778,10 @@ class Judge:
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
                         self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
                 continue
-            new = claim.heard + [text for _, where, text in look.said if claim.row in ("", where) and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
+            others = {one.row for one in them if one is not claim and one.tab == claim.tab and one.row not in ("", "said")}
+            elsewhere = {text for _, where, text in look.said if where in others and claim.row in ("", "said")}
+            """What a row of the settings says of itself, which the page then says to all."""
+            new = claim.heard + [text for _, where, text in look.said if claim.row in ("", where) and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
@@ -778,6 +789,8 @@ class Judge:
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
             failed = [text for text in said if claim.failed.search(text)]
+            if claim.since and any(claim.done.search(text) for text in new) and all(text in claim.since.text for text in failed):
+                failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open):
@@ -787,7 +800,7 @@ class Judge:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)
                 if not failed and (is_said or not claim.others):
-                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", "it is as it was")
+                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS)
             elif claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
@@ -810,12 +823,13 @@ class Judge:
         """What came between the page's word and what it was told of it."""
         if self.place(look) == "out" and claim.is_held:
             return ", before the tab was shut out"
-        if claim.since and look.refused > claim.since.refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
+        is_refused = claim.since and look.refused > claim.since.refused or self.stopped.get(claim.tab, -1) >= claim.began
+        if claim.since and is_refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
             return ", refused after the person went on"
         return ""
 
     def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = IS_SO, when: str = "") -> None:
-        if seen is not None and not (claim.was_so and expected == IS_SO):
+        if seen is not None and not (claim.was_so and expected in (IS_SO, AS_IT_WAS)):
             self._say("R2", f"{claim.verb}{when}", f"{said}, so {expected}", seen)
 
     def _refused(self, about: str) -> str:
@@ -1046,9 +1060,10 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
         stage.pass_time(0.1, only=fresh)
     for _ in range(8):
         own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
+        rows = [tab_.run("() => document.querySelectorAll('#story .story > li').length") for tab_ in (tab, fresh)]
         press = [k for k, one in new.items() if FOLDS.match(k) and (
             k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
-            else k not in own or k.startswith("earlier ") and own[k]["says"] != one["says"])]
+            else k not in own or k == "more story" and rows[1] < rows[0] or k.startswith("earlier ") and own[k]["says"] != one["says"])]
         press = [k for k in press if not re.match(r"links as ", k) or k not in own]
         if not press or not fresh.run("k => __walk.click(k)", press[0]):
             return

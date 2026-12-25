@@ -509,13 +509,22 @@ def play_saved(given: argparse.Namespace) -> int:
     with a_player(given, is_server) as play:
         for file in files:
             held = json.loads(file.read_text(encoding="utf-8"))
-            is_open = file.parent.name in ("open", "found")
-            found, one = play(held["steps"], tuple(held["name"]) if is_open else None, None if is_open else lambda name: which(known, name))
+            is_open = isinstance(held["name"], list)
+            """Whether it was named as a failure: what has to hold says in a sentence what happens in it."""
+            passed: set[str] = set()
+
+            def is_known(name: tuple[str, str, str], passed: set[str] = passed) -> str | None:
+                if by := which(known, name):
+                    passed.add(by)
+                return by
+
+            found, one = play(held["steps"], tuple(held["name"]) if is_open else None, None if is_open else is_known)
             say = []
+            over = f"; passed over what is known by {', '.join(sorted(passed))}" if passed else ""
             taken = f"{len(one.steps)} of {len(held['steps'])} steps"
             if found is None:
                 is_whole = len(one.steps) >= len(held["steps"])
-                say.append(f"{'FAILS' if not is_whole else 'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
+                say.append(f"{'FAILS' if not is_whole else 'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken}{over})")
                 if not is_whole:
                     left = iter(one.steps)
                     missing = next(step for step in held["steps"] if step != next(left, None))

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from walks import around, world
+from walks import around
 from walks.finding import Finding, Name, Step, is_it
 from walks.mapping import Map
 from walks.oracle import QUIET, Judge, differs
@@ -109,13 +109,14 @@ class Try:
             if self.map.place_of(look.at) is None:
                 return False
             if not look.open and not look.out:
-                return not any("again" in control.k.split(" ") for key in look.keys() if (control := self.map.find(key)))
+                drawn = {*look.keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
+                return not any("again" in control.k.split(" ") for key in drawn if (control := self.map.find(key)))
             self.stage.pass_time(1)
             self.stage.settle(0)
             self._look(is_quiet=False)
             if self.judge.found:
                 return False
-        if WAITS_FOR_TEXT in self.looks[number].out and (self.looks[number].open or any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed())):
+        if WAITS_FOR_TEXT in self.looks[number].out and (self.looks[number].open or any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed()) or number in self.judge.shaken):
             return False
         if self.looks[number].out:
             self.judge.found.append(Finding("R4", f"{self.judge.map.place_of(self.looks[number].at)['name']}/the bar", "the page is there again soon after its server is",  # type: ignore[index]
@@ -154,7 +155,7 @@ class Try:
 
     @property
     def bound(self) -> dict[str, str]:
-        return self.__dict__.setdefault("_bound", dict(world.THREADS))
+        return self.judge.bound
 
     def _go(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab

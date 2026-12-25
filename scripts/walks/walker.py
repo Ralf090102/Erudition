@@ -92,8 +92,8 @@ class Chooser:
         them = {(one.k, account): one for one in self.controls for account in ("", world.ACCOUNT) if account == "" or one.more.get("who") != "owner"}
         near = [name for name, one in them.items() if name[1] == here and place in one.more["on"]]
         far = self._least(lot, list(them), 12)
-        name = self._least(lot, near, 6) if near and lot.random() < 0.7 else far
-        if self._weight(name) > self._weight(far) + 3:
+        name = self._least(lot, near, 6) if near and lot.random() < 0.6 else far
+        if self._weight(name) > self._weight(far) + 1:
             name = far
         return them[name], name[1]
 
@@ -140,6 +140,9 @@ class Walk:
     plan: deque[Step] = field(default_factory=deque)
     tab: int = 0
     target: tuple[str, str] | None = None
+    straight: bool = False
+    """Whether nothing comes between on the way to it: some controls are never
+    reached otherwise."""
     new: list[str] = field(default_factory=list)
     """The controls that came with the last step."""
     taken: int = 0
@@ -194,6 +197,7 @@ class Walk:
         """Plan the way to a control that was pressed least."""
         control, account = self.chooser.target(lot, self.place(self.tab), self.account(self.tab) if self.tab < len(self.stage.tabs) else "")
         self.target = (control.k, account)
+        self.straight = self.chooser.missed[self.target] > self.chooser.done[self.target] or lot.random() < 0.3
         self.plan.clear()
         mine = [number for number in self.tabs() if self.account(number) == account and self.lives(number)]
         if not mine:
@@ -500,9 +504,12 @@ class Walk:
             return self.due.popleft()
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
+        self.straight = self.straight and bool(self.plan)
+        if self.straight and (step := self.next_of_plan(lot)):
+            return step
         typed = self._unsent()
         if typed and lot.random() < 0.35:
-            step: Step | None = self._threat(lot, typed)
+            step = self._threat(lot, typed)
         elif typed and lot.random() < 0.4 and (sends := next((key for key in self._keys(typed.tab) if key == f"save {typed.edit}" or key == typed.edit and key.startswith("compact ")), "")):
             step = self.pressed(lot, typed.tab, sends)
         elif step := self._undo(lot):
@@ -556,6 +563,7 @@ class Walk:
             if "server" in around.kinds(about):
                 about += f" of {self.one.judge.thread_account(step['tab']) or 'personal'}"
             self.about, self.held = about, self.taken
+        self._leads_to(step)
         name, how = self._counted(step, place), step.get("how", "")
         if (change := self._change(step, place)) and not change.startswith(("undo ", "toast ")):
             self.made = change
@@ -569,6 +577,18 @@ class Walk:
         look = self.one.looks.get(self.tab)
         self.new = [key for key in look.keys() if key not in before.get(self.tab, set())] if look and step["do"] in ("press", "type", "key") else []
         yield name_of(step, self.one.map)
+
+    def _leads_to(self, step: Step) -> None:
+        """What can only come after this step comes soon after it, often,
+        unless the person is on the way to something."""
+        if self.plan:
+            return
+        lot = random.Random(f"{self.lot}/{self.number}/{self.taken}/after")
+        after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
+        about = step["about"] if step.get("about") in world.THREADS else list(world.THREADS)[step.get("n", 0) % len(world.THREADS)]
+        self.due.extend({"do": "outside", "what": what, "n": lot.randrange(100_000), "about": about} for what in after if lot.random() < 0.6)
+        if step["do"] == "back" and lot.random() < 0.5:
+            self.due.append({"do": "forward", "tab": step["tab"]})
 
     def _counted(self, step: Step, place: str) -> str:
         if step["do"] in ("press", "type"):
