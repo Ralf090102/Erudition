@@ -42,6 +42,7 @@
   "alone": [
     {"says": "Access changed since you looked. Look again.", "why": "only this tab had looked"},
     {"section": "Applied", "why": "what came of it is told to the tab that applied it"},
+    {"says": "No answer came, so it isn't known whether this was done. *", "why": "only this tab had applied it"},
     {"says": "No answer came. Try again.", "why": "only this tab had asked"},
     {"says": "Nothing was approved. *", "why": "only this tab had applied it"}
   ],

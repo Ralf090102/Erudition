@@ -99,7 +99,8 @@
   }
   window.fetch = async (url, options = {}) => {
     const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
-    const fault = faultFor(path, options.body);
+    /* What is sent as the page goes is the browser's to deliver, and nobody is left to be told of it. */
+    const fault = options.keepalive ? undefined : faultFor(path, options.body);
     open++;
     try {
       return await answered(url, options, path, signal, fault);

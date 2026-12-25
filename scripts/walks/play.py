@@ -88,7 +88,7 @@ class Try:
         if not self.stage.pid:
             return
         for number, tab in enumerate(self.stage.tabs):
-            if tab is None or tab.page.is_closed() or tab.hidden or number in self.judge.ended or tab.account and "whole" in self.judge.taken:
+            if tab is None or tab.page.is_closed() or tab.hidden or number in self.judge.ended | self.judge.broken or tab.account and "whole" in self.judge.taken:
                 continue
             if not self._comes_to_rest(tab, number):
                 continue
@@ -216,6 +216,7 @@ class Try:
         assert tab
         tab.asked.clear()
         tab.page.reload(wait_until="load")
+        self.judge.broken.discard(step["tab"])
         self.judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
 

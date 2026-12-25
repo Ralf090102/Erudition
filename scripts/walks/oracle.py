@@ -189,6 +189,9 @@ class Judge:
     """What the account lost: "part" of its access, or all of it ("whole")."""
     ended: set[int] = field(default_factory=set)
     """Tabs whose login was ended by something that happened."""
+    broken: set[int] = field(default_factory=set)
+    """Tabs with an error in a script since they were loaded: what they show
+    after that says nothing new."""
     found: list[Finding] = field(default_factory=list)
     last: dict[int, Look] = field(default_factory=dict)
     """Each tab as it was seen last."""
@@ -546,6 +549,7 @@ class Judge:
         for tab, look in looks.items():
             for text in dict.fromkeys(look.trouble):
                 self._say("errors", re.sub(r"\d+", "#", text)[:120], "the page works without an error", text)
+                self.broken.add(tab)
             self._secrets(tab, look, is_quiet)
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
