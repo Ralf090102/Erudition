@@ -430,8 +430,9 @@ class Host:
         with self._changing:
             if why := self.cannot_tell():
                 raise Cannot(why)
-            was_on = self.is_on
+            was_on = True
             try:
+                was_on = self._is_on(self.book.known())
                 port, me = self._lead()
 
                 def on(switch: Switch) -> Switch:

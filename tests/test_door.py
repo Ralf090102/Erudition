@@ -482,6 +482,26 @@ def test_a_turning_on_that_fails_late_tells_the_other_machines_so(world, monkeyp
     assert not world.host.is_on and world.told[-2:] == [f"https://{world.book.name}:{world.book.port}", None]
 
 
+def test_pressing_on_while_the_file_is_held_doesnt_turn_it_off(world, monkeypatch):
+    """The file comes free right after the first look at it, and Tailscale doesn't answer."""
+    world.host.turn_on()
+    world.host.tailscale.answers_in = 0.5
+    world.tailscale.plays("mute")
+    looks, real = [], door.read_text
+
+    def read(path: Path) -> str:
+        looks.append(path)
+        if len(looks) == 1:
+            raise PermissionError(13, "held")
+        return real(path)
+
+    monkeypatch.setattr(door, "read_text", read)
+    os.utime(world.host.book.path, (1, 1))
+    with pytest.raises(door.Cannot):
+        world.host.turn_on()
+    assert world.host.is_on and world.told == [f"https://{world.address}"]
+
+
 def test_a_server_that_ends_while_tailscale_is_asked_stays_closed(world, monkeypatch):
     world.host.turn_on()
     asked, ended, real = threading.Event(), threading.Event(), tailscale.Tailscale.me
