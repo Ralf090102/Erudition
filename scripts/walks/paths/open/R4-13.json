@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "project/app/Roadmap, until the view is entered again", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "how": "failed", "on": "/api/roadmap", "times": 2, "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "input 01-Projects/Bakery/Bakery.md 0 0 01-Projects/Bakery/Oven.md", "how": "click"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “Roadmap The roadmap couldn't be read: Erudition has stopped.”; the open tab shows “Roadmap Try again”; a new tab shows “Roadmap 3 versions”; a new tab shows “Roadmap v3”; a new tab shows “Roadmap Delivery”"
+}

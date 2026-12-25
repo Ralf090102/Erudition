@@ -22,7 +22,7 @@ import json
 import re
 import tomllib
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from walks import world
@@ -97,6 +97,8 @@ class Claim:
     """Whether it takes back what was done already."""
     was_so: bool = False
     """Whether the disk showed it before another program wrote again."""
+    again: str = ""
+    """What the page says when it is taken back, where that has an Undo of its own."""
     others: int = 0
     """How often another program wrote since, or another tab did something to
     the same: then only what the page says is done is held against the disk."""
@@ -409,6 +411,8 @@ class Judge:
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
                     lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed")
+        if self.place(self.last[tab]) == "project":
+            self.claims[-1].again = "Unticked." if is_ticked else "Ticked."
 
     def _claim_move(self, tab: int, rest: str, says: str) -> None:
         rel, words = self._objective(rest)
@@ -578,6 +582,8 @@ class Judge:
             self.past.remove(claim)
             self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None)
             self.claims[-1].is_past, self.claims[-1].others = True, claim.others
+            if claim.again:
+                self.past.append(replace(claim, done=re.compile(f"^{claim.again}"), again="Ticked." if claim.again == "Unticked." else "Unticked.", holds=claim.undone, undone=claim.holds))
         if "Reworded" in says or "Saved" in says:
             self.words = {word: who for word, who in self.words.items() if who != "the page"}
 
