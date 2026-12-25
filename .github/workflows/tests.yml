@@ -166,12 +166,12 @@ jobs:
             shard.jsonl
 
   tests-summary:
-    # Every test, smoke, locked and upgrade job passed, and in each cell (OS and Python version) the shards together
+    # Every test, smoke, locked, upgrade and walks job passed, and in each cell (OS and Python version) the shards together
     # ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
-    # `locked` and `upgrade` count by their result alone: no shards to add up.
+    # `locked`, `upgrade` and `walks` count by their result alone: no shards to add up.
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
-    needs: [test, smoke, locked, upgrade]
+    needs: [test, smoke, locked, upgrade, walks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -183,10 +183,10 @@ jobs:
         ${{ startsWith(github.head_ref, 'release/') && 'macOS-3.11 macOS-3.15' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Every test, smoke, locked and upgrade job passed
+      - name: Every test, smoke, locked, upgrade and walks job passed
         env:
-          RESULTS: ${{ needs.test.result }} ${{ needs.smoke.result }} ${{ needs.locked.result }} ${{ needs.upgrade.result }}
-        run: test "$RESULTS" = "success success success success"
+          RESULTS: ${{ needs.test.result }} ${{ needs.smoke.result }} ${{ needs.locked.result }} ${{ needs.upgrade.result }} ${{ needs.walks.result }}
+        run: test "$RESULTS" = "success success success success success"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-*
@@ -301,6 +301,31 @@ jobs:
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest -m wheels --timeout=900 --durations=10
+
+  walks:
+    # The page in a real browser on a built vault: every saved path of the walker holds (scripts/walks/paths),
+    # and pages broken on purpose are each found by the rule they break. The random walk that finds new paths
+    # is run by hand (v22 D17); the server's own paths are ordinary tests (tests/test_walks.py).
+    # Playwright isn't in the dev group: only this job, the UI check and the walker need it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev playwright==1.66.1
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: python -m playwright install --with-deps --only-shell chromium
+      - name: The rules find what they are for
+        run: python scripts/walks/run.py --teeth
+      - name: The saved paths
+        run: python scripts/walks/run.py --saved --walkers 3
 
   lint:
     runs-on: ubuntu-latest
