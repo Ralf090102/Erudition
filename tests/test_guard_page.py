@@ -487,7 +487,7 @@ def test_other_code_about_doors_runs(world, capsys, command):
 PATHS = ["tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "'C:\\Program Files\\Tailscale\\tailscale.exe'", "tailscale.exe",
          '"$BIN/tailscale"']
 READS_TAILSCALE = ["", "status", "status --json", "ip", "ip -4", "ping desk-pc", "ping -c 1 $HOST", "version", "serve status", "serve status --json", "funnel status", "whois 100.64.0.9",
-                   "netcheck", "--help", "-h", "serve --help", "up --help", "--version"]
+                   "netcheck", "--help", "-h", "serve --help", "up --help", "--version", "help", "help serve", "--socket=/x status", "--socket /x serve status", "--socket=/x"]
 CHANGES_TAILSCALE = ["serve", "serve 3000", "serve --bg --https=21700 http://127.0.0.1:9", "serve --bg status", "serve --https=21700 off", "serve reset", "serve set-config x", "funnel 3000",
                      "funnel reset", "up", "up --ssh", "down", "set --operator=me", "ssh desk-pc", "cert x.ts.net", "switch other", "logout", "login", "file cp x desk-pc:", "nc desk-pc 22", "configure sysext",
                      "web", "update", "debug prefs", "$DO", "--socket=/x serve 3000", "--socket /x up", "what-comes-next", "serve x --help", "serve localhost:3000 status"]
@@ -517,6 +517,65 @@ def test_tailscale_behind_another_word_is_judged_too(judged, command):
     code, err = judged(command)
     assert code == 2 and "can't run `tailscale" in err, err
     assert judged(command, who="personal") == (0, "")
+
+
+BEHIND = ["sudo", "sudo -n", "sudo -nu me", "sudo --user me", "doas", "doas -u me", "env", "env -i A=1", "env -u B", "xargs", "xargs -0 -n 1", "xargs -I{}", "nohup", "timeout 5", "timeout -k 5 5",
+          "timeout --signal KILL 5", "time", "time -p", "nice", "nice -n 5", "nice -5", "caffeinate", "caffeinate -t 60", "caffeinate -i", "watch", "watch -n 5", "watch -d", "watch --interval 5",
+          "ssh desk-pc", "ssh -p 22 desk-pc", "ssh -tt desk-pc", "ssh -o A=b me@desk-pc sudo", "command", "builtin", "exec", "exec -a x", "stdbuf -oL", "stdbuf -o L", "setsid", "setsid -w", "uv run", "uvx", "pipx run",
+          "parallel", "parallel -j 4", "script -q /dev/null", "script out.txt", "tmux new", "tmux new -d -s x", "tmux -L x split-window -h", "screen", "screen -dmS x", "wsl", "wsl -d Ubuntu", "sudo -n ssh desk-pc",
+          "sudo nohup nice", "$SUDO", "sudo $OPTIONS", "find . -name x -exec", "find . -execdir sudo -n", "then", "do"]
+
+
+@pytest.mark.parametrize("starts", BEHIND)
+def test_what_starts_another_program_starts_tailscale(judged, starts):
+    for words, refused in (("serve 3000", True), ("up", True), ("status", False)):
+        code, err = judged(f"{starts} tailscale {words}")
+        assert (code == 2 and "can't run `tailscale" in err) is refused and (code == 0) is not refused, (words, err)
+
+
+ORDINARY = ["kubectl -n tailscale get pods", "helm -n tailscale get values x", "docker compose up -d tailscale web", "docker compose logs tailscale web", "mv tailscale web"]
+"""Commands about something of that name, which 0.24.1 lets through."""
+
+
+@pytest.mark.parametrize("command", [
+    *ORDINARY, "systemctl restart tailscale", "kubectl --namespace tailscale set image x y", "terraform state mv tailscale web", "cp -r tailscale lock", "ssh tailscale uptime", "ssh -v tailscale ls",
+    "bash -c \"kubectl -n tailscale get pods -l app=$APP\"", "for name in tailscale web; do echo $name; done"])
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_an_ordinary_command_about_something_of_that_name_runs(judged, command, tool):
+    if tool == "Bash" or command in ORDINARY:
+        assert judged(command, tool=tool) == (0, "")
+
+
+@pytest.mark.parametrize("starts", [one for one in BEHIND if one not in ("tmux new -d -s x", "then", "do")])
+def test_and_so_it_does_behind_what_starts_it(judged, starts):
+    for command in ORDINARY:
+        assert judged(f"{starts} {command}") == (0, ""), command
+
+
+@pytest.mark.parametrize("command", [
+    "su me -c 'tailscale serve 3000'", "su -c 'tailscale serve 3000' me", "su - me -c 'cd /x && tailscale up'", "script -qc 'tailscale serve 3000' /dev/null", "parallel ::: 'tailscale serve 3000' ls",
+    "ssh desk-pc 'kubectl -n tailscale get pods; tailscale up'", "sudo -n ssh desk-pc 'cd /x && tailscale up'", "watch 'date; tailscale serve 3000'"])
+def test_a_line_that_a_program_gives_a_shell_is_judged_as_one(judged, command):
+    code, err = judged(command)
+    assert code == 2 and "can't run `tailscale" in err, err
+    assert judged(command.replace("tailscale up", "tailscale status").replace("tailscale serve 3000", "tailscale status")) == (0, "")
+
+
+@pytest.mark.parametrize("code, refused", [
+    ("import subprocess; subprocess.run(['tailscale', 'up'])", True), ("import subprocess; subprocess.Popen(('/usr/bin/tailscale', 'serve', port))", True),
+    ("import os; os.system('tailscale up')", True), ("import os; os.popen('cd /x && tailscale serve 3000')", True), ("import subprocess as s; s.run('tailscale down', shell=True)", True),
+    ("from subprocess import check_output; check_output(['sudo', '-n', 'tailscale', 'serve', '3000'])", True), ("import os; os.execlp('tailscale', 'tailscale', 'up')", True),
+    ("import os; os.spawnvp(os.P_WAIT, 'tailscale', ['tailscale', 'up'])", True), ("import subprocess; words = ['tailscale', 'up']; subprocess.run(words)", True),
+    ("import asyncio; asyncio.create_subprocess_exec('tailscale', 'up')", True), ("eval(x); ['tailscale', 'up']", True), ("def broken(: ['tailscale', 'up']", True),
+    ("import subprocess; t = 'tailscale'; subprocess.run([t, 'up'])", True), ("import os; os.system(f'tailscale serve --bg {port}')", True), ("import pty; pty.spawn(['tailscale', 'up'])", True),
+    ("import subprocess, sys; subprocess.run([sys.executable, '-m', 'pytest']); print(['tailscale', 'up'])", False), ("app.run(); app.spawn(); print(['tailscale', 'up'])", False),
+    ("print(['tailscale', 'up'])", False), ("text = text.replace(\"['tailscale', 'up']\", '')", False), ("import subprocess; subprocess.run(['git', 'diff']); print(['tailscale', 'up'])", False),
+    ("import subprocess; subprocess.run(['tailscale', 'status'])", False), ("import os; os.system('tailscale status')", False), ("import subprocess; subprocess.run(['kubectl', '-n', 'tailscale', 'get', 'pods'])", False),
+    ("import subprocess; subprocess.run(['pytest', '-k', 'tailscale up'])", False), ("print('tailscale up')", False)])
+def test_python_that_starts_it_is_told_from_python_that_holds_its_words(judged, code, refused):
+    for command in (f"python3 - <<'EOF'\n{code}\nEOF", f"uv run python <<'EOF'\n{code}\nEOF"):
+        found, err = judged(command)
+        assert (found == 2 and "can't run `tailscale" in err) is refused and (found == 0) is not refused, err
 
 
 @pytest.mark.parametrize("command", [
@@ -550,7 +609,8 @@ def test_code_that_cant_be_read_and_changes_tailscale_is_refused(judged, words, 
 def test_a_long_run_of_its_words_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
     """As in tests/test_guard_reader.py: what is asked for each word may not go through all the others."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
-    pieces = ["tailscale ", "-n tailscale ", "tailscale --socket ", "tailscale status; ", "$T ", "ssh ", "'tailscale', ", "/tailscale", "erudition import door ", "import erudition.door as d\n", "door.", "ui-"]
+    pieces = ["tailscale ", "-n tailscale ", "tailscale --socket ", "tailscale status; ", "$T ", "ssh ", "'tailscale', ", "/tailscale", "erudition import door ", "import erudition.door as d\n", "door.", "ui-",
+              "kubectl -n tailscale get pods; ", "sudo -n ", "-exec tailscale ", "-exec ssh x ", "s.run('tailscale status')\n", "s.run(['tailscale', 'status']);"]
     slow = {piece: spent for piece in pieces if (spent := _takes(
         lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))), world.work_transcript))) > a_second}
     assert slow == {}
