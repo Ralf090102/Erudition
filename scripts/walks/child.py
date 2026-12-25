@@ -1,0 +1,186 @@
+"""The page's server as a walk runs it.
+
+This process imports the server once and then forks for each start, so that a
+try costs a few milliseconds and not half a second. It reads one order a line
+on stdin (`{"version": …, "env": {…}}`) and answers with one line that says
+where the server listens. A forked server
+
+- has a clock that the walk moves: `datetime.now()` is `ui_world.NOW` plus the
+  time in the shared file, `time.monotonic()` runs on and jumps with it.
+  `time.time()` stays the machine's, since the server compares it with the
+  times of files;
+- answers on a second port whether anything still works beside it, so that a
+  walk knows when all is quiet;
+- is the leader of a process group of its own, and ends when this process ends.
+
+  child.py <run folder> <first port>
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import mmap
+import os
+import signal
+import socket
+import struct
+import sys
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+CLOCK = struct.Struct("dd")
+"""Seconds since the start: for deadlines, and for the date."""
+
+
+class Clock:
+    """The time that the walk's file holds."""
+
+    def __init__(self, path: Path):
+        with open(path, "r+b") as file:
+            self.shared = mmap.mmap(file.fileno(), CLOCK.size)
+        self.asked = 0
+
+    def deadlines(self) -> float:
+        return CLOCK.unpack(self.shared[:CLOCK.size])[0]
+
+    def date(self) -> float:
+        return CLOCK.unpack(self.shared[:CLOCK.size])[1]
+
+
+def move_the_clock(clock: Clock, start: dt.datetime) -> None:
+    """Each look at the date is a millionth of a second after the last one,
+    so two things that happen in one step still have an order."""
+    real, real_day, monotonic = dt.datetime, dt.date, time.monotonic
+
+    class Meta(type(real)):  # type: ignore[misc]
+        def __instancecheck__(cls, one):
+            return isinstance(one, real)
+
+    class DayMeta(type(real_day)):  # type: ignore[misc]
+        def __instancecheck__(cls, one):
+            return isinstance(one, real_day)
+
+    class Moved(real, metaclass=Meta):
+        @classmethod
+        def now(cls, tz=None):
+            clock.asked += 1
+            now = start + dt.timedelta(seconds=clock.date(), microseconds=clock.asked)
+            return now.astimezone(tz) if tz else now.astimezone().replace(tzinfo=None)
+
+    class MovedDay(real_day, metaclass=DayMeta):
+        @classmethod
+        def today(cls):
+            return (start + dt.timedelta(seconds=clock.date())).astimezone().date()
+
+    dt.datetime, dt.date = Moved, MovedDay  # type: ignore[misc]
+    time.monotonic = lambda: monotonic() + clock.deadlines()
+
+
+def busy(server) -> list[str]:
+    """What still works beside the server, by name."""
+    working = []
+    if server.syncer.worker is not None:
+        working.append("sync")
+    if server.t3.asking:
+        working.append("t3")
+    if server.doctor.running:
+        working.append("doctor")
+    if server.walk_splits["asked"] != server.walk_splits["done"] or not server.warmer.queue.empty():
+        working.append("split")
+    for name, one in (("inputs", server.inputs), ("memories", server.tidying)):
+        if any(vars(held).get("queue") for held in (one, *(value for value in vars(one).values() if hasattr(value, "__dict__")))):
+            working.append(name)
+    return working
+
+
+def tell(listener: socket.socket, server) -> None:
+    """Answers each line on the control port with what is at work."""
+    while True:
+        connection, _ = listener.accept()
+        with connection, connection.makefile("rw", encoding="utf-8", newline="\n") as lines:
+            for _ in lines:
+                lines.write(json.dumps(busy(server)) + "\n")
+                lines.flush()
+
+
+def serve(order: dict, first_port: int, answers: int) -> None:
+    """In the forked process: the server, until it is told to stop or killed."""
+    import erudition
+    from erudition import ui
+
+    os.setpgid(0, 0)
+    os.environ.update(order.get("env") or {})
+    erudition.__version__ = order.get("version") or erudition.__version__
+    ui.PORTS = range(first_port, first_port + 40)
+    listener = socket.create_server(("127.0.0.1", 0))
+    made = ui.Server.__init__
+
+    def init(self, *args, **more):
+        made(self, *args, **more)
+        self.walk_splits = {"asked": 0, "done": 0}
+        split = self.warmer.split
+
+        def counted(thread, view):
+            self.walk_splits["asked"] += 1
+            try:
+                return split(thread, view)
+            finally:
+                self.walk_splits["done"] += 1
+
+        self.warmer.split = counted
+        threading.Thread(target=tell, args=(listener, self), daemon=True).start()
+
+    def say(link: str, no_open: bool, opened: str) -> None:
+        said = {"link": link, "pid": os.getpid(), "control": listener.getsockname()[1]}
+        os.write(answers, (json.dumps(said) + "\n").encode())
+
+    ui.Server.__init__, ui._show = init, say
+    limits = ui.Limits(sync_join=0.02, tick=0.2, idle=10**7, no_page=10**7, bye=10**7, unused=10**7, page_silent=3600,
+                       t3_hold=0.8, split_after=order.get("split_after", 1), login=3600, thread_login=3600)
+    code = ui.run(["--no-open"], limits, ("/bin/sh", "-c", "echo '{}'"))
+    os._exit(code)
+
+
+def main() -> None:
+    folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
+    sys.path[:0] = [str(REPO), str(REPO / "tests")]
+    import ui_world
+
+    assert Path.home().is_relative_to(folder), "this home is a real one"
+    time.tzset()
+    move_the_clock(Clock(folder / "clock"), ui_world.NOW)
+    from erudition import pins, threadpage, ui  # noqa: F401
+
+    threadpage.SEND_TIMEOUT = 1.0
+    pins.ask = lambda *_, **__: None
+    answers = os.dup(1)
+    log = os.open(folder / "server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log, 1)
+    os.dup2(log, 2)
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    for line in sys.stdin:
+        if os.fork() == 0:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
+            try:
+                serve(json.loads(line), first_port, answers)
+            except BaseException:  # noqa: BLE001
+                import traceback
+
+                traceback.print_exc()
+                os.write(answers, b'{"failed": true}\n')
+            finally:
+                os._exit(1)
+
+
+def end_with(parent: int) -> None:
+    while os.getppid() == parent:
+        time.sleep(0.5)
+    os.killpg(0, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    main()

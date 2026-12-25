@@ -1,0 +1,721 @@
+"""The four rules of a walk, held against what stands on the disk.
+
+R1  What was typed is never lost: it stands in its field, or on the disk, or
+    the page says that it is dropped and shows it. What another program wrote
+    is as safe from the page.
+R2  "Done" is never false: what the page says is approved, saved, added,
+    deleted, sent or ended is so at that moment, once; what it says failed
+    left everything as it was.
+R3  No account sees what it shouldn't, in the document, in an answer or in the
+    browser's storage. Every hidden place holds a mark (`world.HIDDEN`).
+R4  An open tab equals a new one once all is quiet, but for the focus, the
+    scroll place, what is folded and open edits.
+errors  No error in the console, no answer 500, no request to another host.
+
+The judge reads the vault's files by itself and compares tabs by what they
+draw. It uses nothing of the page's code and nothing of Erudition's."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import tomllib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from walks import world
+from walks.mapping import Map
+from walks.stage import Look, Stage, Tab
+
+RULES = ("R1", "R2", "R3", "R4", "errors")
+QUIET = 2.5
+"""Seconds after which an open tab is as a new one: a question each second,
+and the two seconds that the rule gives."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule: str
+    place: str
+    expected: str
+    seen: str
+    last: str = ""
+    """What the last step was, by its name on the map."""
+
+    @property
+    def name(self) -> tuple[str, str, str]:
+        return self.rule, self.place, self.last
+
+
+@dataclass
+class Typed:
+    """A text that a person typed, and what became of it."""
+
+    token: str
+    tab: int
+    key: str
+    at: str
+    where: str
+    is_sent: bool = False
+    is_exact: bool = False
+    """Whether the field is to hold just this. It holds only while the person
+    does nothing else in that tab."""
+
+    @property
+    def edit(self) -> str:
+        """What the field belongs to, as the form's buttons name it."""
+        if self.key.startswith("compact text "):
+            return "compact " + self.key.removeprefix("compact text ")
+        return self.key if self.key.startswith("#") else self.key.partition(" ")[2]
+
+
+@dataclass
+class Claim:
+    """What the page may say is done, and how the disk shows it."""
+
+    tab: int
+    verb: str
+    about: str
+    done: re.Pattern[str]
+    failed: re.Pattern[str]
+    holds: Callable[[], str | None]
+    """None when it is so on the disk, else what is there instead."""
+    undone: Callable[[], str | None]
+    """None when nothing of it was done, else what was."""
+    toast: str = ""
+    """What names its toast while it can be undone: only then is it due."""
+    began: float = 0
+    is_held: bool = False
+    is_left: bool = False
+    """Whether its tab went away meanwhile."""
+    others: int = 0
+    """How often another program wrote since: then only what the page says is
+    done is held against the disk."""
+
+
+NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|can't be changed|isn't known|No answer|no answer|has stopped", re.I)
+
+
+def disk(stage: Stage) -> dict[str, str]:
+    """Every text that the page may write, by its place. One that is held is
+    left out."""
+    here, found = stage.vault.parent, {}
+    places = [stage.vault.glob("**/*.md"), stage.vault.glob(".erudition/**/*.md"), stage.vault.glob(".erudition/**/*.json"), here.glob("home/.claude*/projects/*/memory/*.md"),
+              here.glob("home/.claude*/settings.json"), here.glob("bin/t3-sent/*")]
+    for path in (path for place in places for path in place):
+        if "/.git/" in path.as_posix() or path.suffix in (".part", ".tmp"):
+            continue
+        try:
+            found[path.relative_to(here).as_posix()] = path.read_text(encoding="utf-8")
+        except PermissionError:
+            found[path.relative_to(here).as_posix()] = HELD
+        except (FileNotFoundError, IsADirectoryError, UnicodeDecodeError):
+            continue
+    return found
+
+
+HELD = "\0held"
+
+
+def notes(found: dict[str, str]) -> dict[str, str]:
+    return {rel: text for rel, text in found.items() if not rel.startswith("my-vault/.erudition/")}
+
+
+def memory_places(found: dict[str, str]) -> dict[str, str]:
+    """Each memory file by the id that the page knows it by."""
+    ids = {}
+    for rel in found:
+        if match := re.fullmatch(r"home/\.claude(-(\w+))?/projects/([^/]+)/memory/(.+\.md)", rel):
+            place, name = f"{match[2] or 'personal'}/{match[3]}", match[4]
+        elif match := re.fullmatch(r"my-vault/Memory/(.+\.md)", rel):
+            place, name = "vault", match[1]
+        else:
+            continue
+        ids[hashlib.sha256(f"{place}\0{name}".encode()).hexdigest()[:32]] = rel
+    return ids
+
+
+def _parts(text: str) -> tuple[str, str]:
+    """A Daily's Log, and what waits in it."""
+    log, _, waiting = text.partition("## Log (pending)")
+    return log, waiting
+
+
+def draft_stands(found: dict[str, str], id: str) -> tuple[int, int]:
+    """How often a draft stands in the Log, and among what waits."""
+    logged = waits = 0
+    line = re.compile(rf"(?m) \^{re.escape(id)}$")
+    for rel, text in found.items():
+        if rel.startswith("my-vault/Daily/"):
+            log, waiting = _parts(text)
+            logged += len(line.findall(log))
+            waits += len(line.findall(waiting))
+    return logged, waits
+
+
+def objective_counts(text: str, words: str) -> tuple[int, int]:
+    """How many lines with these words are open, and how many done."""
+    lines = re.findall(r"(?m)^\s*- \[(.)\] (.+?)(?: ✅ \d{4}-\d\d-\d\d)?$", text)
+    return sum(mark == " " and said == words for mark, said in lines), sum(mark != " " and said == words for mark, said in lines)
+
+
+def section_of(text: str, words: str) -> list[str]:
+    heading, found = "", []
+    for line in text.split("\n"):
+        if match := re.match(r"### (.+)", line):
+            heading = match[1]
+        elif re.match(r"## ", line):
+            heading = ""
+        elif re.match(r"\s*- \[.\] ", line) and words in line:
+            found.append(heading)
+    return found
+
+
+@dataclass
+class Judge:
+    stage: Stage
+    map: Map
+    typed: list[Typed] = field(default_factory=list)
+    claims: list[Claim] = field(default_factory=list)
+    words: dict[str, str] = field(default_factory=dict)
+    """What other programs wrote and must stay, with who did."""
+    taken: set[str] = field(default_factory=set)
+    """What the account lost: "part" of its access, or all of it ("whole")."""
+    ended: set[int] = field(default_factory=set)
+    """Tabs whose login was ended by something that happened."""
+    found: list[Finding] = field(default_factory=list)
+    before: dict[str, str] = field(default_factory=dict)
+
+    # --- a step begins ----------------------------------------------------------
+
+    def step(self, step: dict[str, Any], looks: dict[int, Look]) -> None:
+        """Called before the step is taken, with each tab as it is."""
+        self.before = disk(self.stage)
+        if step["do"] in ("press", "type", "key", "go", "back", "forward"):
+            self.typed = [one for one in self.typed if not (one.is_exact and one.tab == step["tab"])]
+        if step["do"] == "press":
+            look = looks[step["tab"]]
+            control = next((one for one in look.controls if one["k"] == step["k"]), None)
+            if control:
+                self._pressed(step["tab"], step["k"], control, look)
+        elif step["do"] == "type" and step.get("send"):
+            field = next((one for one in self.typed if one.tab == step["tab"] and one.key == step["k"]), None)
+            if field:
+                self._sent(field.tab, field.edit, looks[step["tab"]])
+
+    def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool) -> None:
+        self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent]
+        self.typed.append(Typed(token, tab, key, at, where, is_exact=is_exact))
+
+    def others_wrote(self, what: str, words: Iterable[str]) -> None:
+        """Another program did something: what it wrote is to stay, what it
+        took out is gone by its doing."""
+        after = "\n".join(notes(disk(self.stage)).values())
+        self.words = {word: who for word, who in self.words.items() if word in after or HELD in after}
+        self.words |= {word: what for word in words}
+        for claim in self.claims:
+            claim.others += 1
+
+    def leaves(self, tab: int, is_asked: bool, is_closed: bool) -> None:
+        """The tab reloads or closes by the person's own doing. What was typed
+        goes with it once the browser asked."""
+        for one in [one for one in self.typed if one.tab == tab and not one.is_sent]:
+            if not is_asked and not one.is_exact:
+                self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
+            self.typed.remove(one)
+        for claim in self.claims:
+            if claim.tab == tab:
+                claim.is_left = True
+
+    def _sent(self, tab: int, edit: str, look: Look) -> None:
+        for one in self.typed:
+            if one.tab == tab and one.edit == edit:
+                one.is_sent = True
+        kind, _, about = edit.partition(" ")
+        if edit == "#capture-text":
+            token = next((one.token for one in self.typed if one.tab == tab and one.key == edit), "")
+            if token:
+                self._claim_line(tab, token)
+        elif kind == "draft":
+            self._claim_drafts(tab, "approve", [about], look)
+        elif kind == "memory":
+            self._claim_memory(tab, "save", about)
+        elif kind == "compact":
+            self._claim_compaction(tab, about)
+        elif kind == "reword":
+            self._claim_reword(tab, edit)
+
+    def _dropped(self, tab: int, edit: str) -> None:
+        self.typed = [one for one in self.typed if one.tab != tab or one.edit != edit]
+
+    def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
+        word, _, rest = key.partition(" ")
+        if word in ("cancel", "drop") and rest:
+            self._dropped(tab, rest)
+        elif word in ("save", "new"):
+            self._sent(tab, rest, look)
+        elif word == "approve":
+            self._claim_drafts(tab, "approve", [rest], look)
+        elif word == "discard":
+            self._claim_drafts(tab, "discard", [rest], look)
+        elif key.startswith("bulk "):
+            self._claim_drafts(tab, rest.split(" ")[0], rest.split(" ")[1:], look)
+        elif word == "undo":
+            self._undone(tab, rest, control)
+        elif word == "toast":
+            self._undone(tab, "", control)
+        elif word == "compact" and not key.startswith("compact text"):
+            self._sent(tab, key, look) if any(one.edit == key and one.tab == tab for one in self.typed) else self._claim_compaction(tab, rest)
+        elif word == "objective":
+            self._claim_tick(tab, rest, is_ticked=control["on"] is not True)
+        elif key.startswith("do move "):
+            self._claim_move(tab, key.removeprefix("do move "), control["says"])
+        elif word == "sure" or key.startswith("same sure "):
+            self._claim_memory(tab, "delete", key.split(" ")[-1])
+        elif word in ("switch", "setting"):
+            self._claim_switch(tab, key, control)
+        elif key == "sign out":
+            self._claim_sign_out(tab)
+        elif key == "access apply":
+            self._claim_access(tab)
+        elif key == "access look" or key.startswith("tick "):
+            pass
+        else:
+            place = self.map.find(key)
+            if place is not None and place.part == "settings" and place.kind in ("write", "field"):
+                self._claim_setting(tab, key, control)
+
+    # --- what the page may claim ---------------------------------------------------
+
+    def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "") -> None:
+        self.claims = [one for one in self.claims if (one.tab, one.verb, one.about) != (tab, verb, about)]
+        self.claims.append(Claim(tab, verb, about, re.compile(done), NOT_DONE, holds, undone, toast, self.stage.elapsed))
+
+    def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
+        for one in self.typed:
+            if one.tab == tab and one.edit in {f"draft {id}" for id in ids}:
+                one.is_sent = verb == "approve"
+        if verb == "discard":
+            self.typed = [one for one in self.typed if one.tab != tab or one.edit not in {f"draft {id}" for id in ids}]
+        for id in ids:
+            gone = "\n".join(line for text in notes(self.before).values() for line in text.split("\n") if line.endswith(f" ^{id}"))
+            self._may_go(gone)
+            was = draft_stands(self.before, id)
+
+            def holds(id: str = id, want: tuple[int, int] = (1, 0) if verb == "approve" else (0, 0)) -> str | None:
+                now = draft_stands(disk(self.stage), id)
+                return None if now == want else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
+
+            def undone(id: str = id, was: tuple[int, int] = was) -> str | None:
+                now = draft_stands(disk(self.stage), id)
+                return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
+
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0])
+
+    def _claim_line(self, tab: int, token: str) -> None:
+        def count() -> int:
+            return sum(text.count(token) for rel, text in disk(self.stage).items() if rel.startswith("my-vault/00-Inbox/"))
+
+        self._claim(tab, "add", token, "Added to inbox", lambda: None if count() == 1 else f"the inbox holds it {count()} times",
+                    lambda: None if count() == 0 else f"the inbox holds it {count()} times", toast="Added to inbox")
+
+    def _objective(self, rest: str) -> tuple[str, str]:
+        """The note and the words of an objective, as its control names them."""
+        match = re.match(r"(.+?\.md) (?:- \[.\] )?(.+?)(?: ✅ \d{4}-\d\d-\d\d)?(?: \(\d+\))?$", rest, re.DOTALL)
+        return (f"my-vault/{match[1]}", match[2]) if match else ("", rest)
+
+    def _claim_tick(self, tab: int, rest: str, is_ticked: bool) -> None:
+        rel, words = self._objective(rest)
+        was = objective_counts(self.before.get(rel, ""), words)
+
+        def holds() -> str | None:
+            text = disk(self.stage).get(rel, "")
+            now, step = objective_counts(text, words), 1 if is_ticked else -1
+            claim = next((one for one in self.claims if one.verb == "tick" and one.about == rest), None)
+            if HELD in text or claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
+                return None
+            return None if now == (was[0] - step, was[1] + step) else f"{was} of these lines were open and done, now {now}"
+
+        self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
+                    lambda: None if objective_counts(disk(self.stage).get(rel, ""), words) == was else "the line changed")
+
+    def _claim_move(self, tab: int, rest: str, says: str) -> None:
+        rel, words = self._objective(rest)
+        target = says.removeprefix("Move to ")
+        was = section_of(self.before.get(rel, ""), words)
+
+        def holds() -> str | None:
+            text = disk(self.stage).get(rel, "")
+            now = section_of(text, words)
+            return None if HELD in text or now.count(target) > was.count(target) or target in now and target == "Now" else f"it stands under {now or 'nothing'}"
+
+        self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds,
+                    lambda: None if section_of(disk(self.stage).get(rel, ""), words) == was else "the line moved")
+
+    def _claim_reword(self, tab: int, edit: str) -> None:
+        one = next((one for one in self.typed if one.tab == tab and one.edit == edit), None)
+        if one is None:
+            return
+        for text in notes(self.before).values():
+            for line in text.split("\n"):
+                if re.match(r"\s*- \[.\] ", line):
+                    self._may_go(line)
+
+        def count() -> int:
+            return sum(text.count(one.token) for rel, text in notes(disk(self.stage)).items() if rel.startswith("my-vault/01-Projects/"))
+
+        self._claim(tab, "reword", one.token, r"Reworded\.", lambda: None if count() == 1 else f"the notes hold it {count()} times",
+                    lambda: None if count() == 0 else f"the notes hold it {count()} times")
+
+    def _claim_memory(self, tab: int, verb: str, id: str) -> None:
+        rel = memory_places(self.before).get(id, "")
+        was = self.before.get(rel, "")
+        tokens = [one.token for one in self.typed if one.tab == tab and one.edit == f"memory {id}"]
+        if verb == "delete":
+            self._may_go(was)
+            self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
+            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in disk(self.stage) else None,
+                        lambda: None if disk(self.stage).get(rel) == was else "its file is gone")
+        else:
+            self._claim(tab, verb, id, r"Saved\.", lambda: None if all(token in disk(self.stage).get(rel, "") for token in tokens) else "its file doesn't hold what was typed",
+                        lambda: None if disk(self.stage).get(rel) == was else "its file changed")
+
+    def _sends(self, thread: str) -> int:
+        return sum(text.startswith(f"{thread}\n") for rel, text in disk(self.stage).items() if rel.startswith("bin/t3-sent/"))
+
+    def _claim_compaction(self, tab: int, thread: str) -> None:
+        was, token = self._sends(thread), next((one.token for one in self.typed if one.tab == tab and one.edit == f"compact {thread}"), "")
+
+        def holds() -> str | None:
+            if self._sends(thread) != was + 1:
+                return f"T3 Code was sent {self._sends(thread) - was} messages"
+            last = "\n".join(text for rel, text in disk(self.stage).items() if rel.startswith("bin/t3-sent/"))
+            return None if token in last else "what to keep wasn't sent"
+
+        self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message")
+
+    def _claim_switch(self, tab: int, key: str, control: dict[str, Any]) -> None:
+        self._claim(tab, "switch", key, r"for this account from (each|its)", lambda: None, lambda: None)
+        words = key.split(" ")
+        account = "home/.claude-acme/settings.json" if self._thread_account(tab) else "home/.claude/settings.json"
+        if words[0] != "switch":
+            return
+        entry, is_off = f"mcp__{key.removeprefix('switch server ')}", control["on"] == "true"
+
+        def holds() -> str | None:
+            denied = json.loads(disk(self.stage).get(account, "{}") or "{}").get("permissions", {}).get("deny", [])
+            return None if (entry in denied) == is_off else f"the account's settings {'allow' if is_off else 'deny'} it"
+
+        self.claims[-1].holds = holds
+
+    def _thread_account(self, tab: int) -> str:
+        one = self.stage.tabs[tab]
+        at = one.run("() => location.hash") if one and not one.page.is_closed() else ""
+        thread = at.removeprefix("#/thread/") if at.startswith("#/thread/") else one.thread if one else ""
+        return world.THREADS.get(thread or "", "")
+
+    def _claim_setting(self, tab: int, key: str, control: dict[str, Any]) -> None:
+        one = self.stage.tabs[tab]
+        account = one.account or "personal" if one else "personal"
+        name, _, value = key.partition(" ")
+        wanted: Any = value
+        if name == "accent" or key == "theme":
+            return
+        if name == "open_in_threads":
+            wanted = control["on"] is not True
+        elif not value:
+            return
+        was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
+
+        def held() -> Any:
+            return json.loads(disk(self.stage).get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
+
+        self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
+                    lambda: None if held() == was else f"the settings hold {held()!r}")
+
+    def set_number(self, tab: int, key: str, value: str) -> None:
+        """A number was typed and left: from here on it is a setting."""
+        one = self.stage.tabs[tab]
+        account = one.account or "personal" if one else "personal"
+
+        def held() -> Any:
+            return json.loads(disk(self.stage).get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
+
+        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None)
+
+    def _claim_sign_out(self, tab: int) -> None:
+        one = self.stage.tabs[tab]
+        key = one.run("() => sessionStorage.getItem('key')") if one else None
+        hash = hashlib.sha256((key or "").encode()).hexdigest()
+
+        def lives() -> bool:
+            path = self.stage.vault / ".erudition/ui-logins.json"
+            return path.exists() and hash in path.read_text(encoding="utf-8")
+
+        self._claim(tab, "sign out", "", r"You signed out of this page", lambda: "its login still opens the page" if lives() else None, lambda: None)
+
+    def _claim_access(self, tab: int) -> None:
+        def tables() -> list[dict[str, Any]]:
+            found = []
+            for rel in (world.WANTED, world.APPROVED):
+                whole = tomllib.loads((self.stage.vault / rel).read_text(encoding="utf-8"))
+                found.append({name: {zone["zone"]: sorted(zone["allow"]) for zone in one.get("grants", [])} for name, one in whole.get("accounts", {}).items() if name != "personal"})
+            return found
+
+        was = tables()[1]
+
+        def holds() -> str | None:
+            wanted, approved = tables()
+            return None if wanted == approved else f"{approved} is approved, not {wanted}"
+
+        self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if tables()[1] == was else "the approved access changed")
+
+    def _undone(self, tab: int, id: str, control: dict[str, Any]) -> None:
+        """An Undo is pressed: what it takes back is no claim any more, and
+        what was typed for it is to come back where a page gives it back."""
+        says = control.get("toast") or ""
+        for claim in [one for one in self.claims if one.tab == tab]:
+            is_it = claim.toast == id if id and claim.verb in ("approve", "discard") else bool(claim.done.search(says))
+            if not is_it:
+                continue
+            self.claims.remove(claim)
+            if claim.is_held:
+                self._claim(tab, f"undo {claim.verb}", claim.about, r"$^", lambda: None, claim.undone)
+                self.claims[-1].is_held = True
+            for one in self.typed:
+                if one.is_sent and one.tab == tab and (one.token == claim.about or one.edit == f"draft {claim.about}"):
+                    one.is_sent = False
+            if claim.verb == "reword":
+                self.typed = [one for one in self.typed if one.token != claim.about]
+                self.words.pop(claim.about, None)
+        if "Reworded" in says or "Saved" in says:
+            self.words = {word: who for word, who in self.words.items() if who != "the page"}
+
+    def _may_go(self, text: str) -> None:
+        """The person has these words taken out or changed."""
+        self.words = {word: who for word, who in self.words.items() if word not in text}
+
+    # --- after a step ----------------------------------------------------------------
+
+    def look(self, looks: dict[int, Look], is_quiet: bool) -> None:
+        """Hold R1, R2, R3 and the errors against what each tab shows now.
+        `is_quiet`: time went on since, and nothing is on its way."""
+        now = disk(self.stage)
+        for tab, look in looks.items():
+            for text in dict.fromkeys(look.trouble):
+                self._say("errors", re.sub(r"\d+", "#", text)[:120], "the page works without an error", text)
+            self._secrets(tab, look, is_quiet)
+        self._claims(looks, now, is_quiet)
+        self._typed(looks, now, is_quiet)
+        whole = "\n".join(notes(now).values())
+        if HELD not in whole:
+            for word, who in list(self.words.items()):
+                if word not in whole:
+                    self._say("R1", f"on the disk/{who}", f"“{word}”, which {who if who != 'the page' else 'a person'} wrote, is still in the notes", "it is gone")
+                    del self.words[word]
+
+    def _secrets(self, tab: int, look: Look, is_quiet: bool) -> None:
+        for how, marks in (("the answer", look.leaks), ("shown", look.held)):
+            for where, mark in marks:
+                if mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and self.stage.pid:
+                    self._say("R3", f"{self.place(look)}/{where}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
+
+    def forbidden(self, tab: Tab, number: int) -> str:
+        """The marks that may not show in the tab now, as a pattern."""
+        if number in self.ended or tab.account and "whole" in self.taken:
+            marks = [world.HIDDEN, world.LENT, world.OWN]
+        elif tab.account:
+            marks = [world.HIDDEN, *([world.LENT] if "part" in self.taken else [])]
+        else:
+            return ""
+        return "|".join(f"{mark}[a-z]+" for mark in marks)
+
+    def _claims(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
+        for claim in list(self.claims):
+            look = looks.get(claim.tab)
+            if look is None or claim.is_left:
+                if is_quiet:
+                    self.claims.remove(claim)
+                    if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
+                        self._hold(claim, claim.holds(), "it said so before the tab went")
+                continue
+            said = [text for _, _, text in look.said] + look.toasts + [look.out]
+            if claim.toast and any(claim.done.search(text) for text in said):
+                claim.is_held = True
+            stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
+            if claim.toast and stands or claim.verb.startswith("undo") and not is_quiet:
+                continue
+            failed = [text for text in said if claim.failed.search(text)]
+            if claim.verb.startswith("undo"):
+                self.claims.remove(claim)
+                if not claim.others:
+                    self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
+            elif failed:
+                self.claims.remove(claim)
+                if not claim.others:
+                    self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done")
+            elif claim.is_held and is_quiet or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
+                self.claims.remove(claim)
+                self._hold(claim, claim.holds(), "the page says that it is done")
+            elif self.stage.elapsed - claim.began > 60:
+                self.claims.remove(claim)
+
+    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk") -> None:
+        if seen is not None:
+            self._say("R2", claim.verb, f"{said}, so {expected}", seen)
+
+    def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
+        texts = notes(now)
+        is_held = any(text == HELD for text in texts.values())
+        for one in list(self.typed):
+            look = looks.get(one.tab)
+            if look is None:
+                self.typed.remove(one)
+                continue
+            if one.is_exact:
+                if look.at == one.at and all(value != one.token for key, value, _ in look.fields if key == one.key):
+                    self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the field holds “{one.token}”, as it was typed", "it holds something else")
+                    self.typed.remove(one)
+                continue
+            in_field = any(one.token in value for _, value, _ in look.fields)
+            if in_field:
+                continue
+            if any(one.token in text for text in now.values()):
+                self.typed.remove(one)
+                if any(one.token in text for text in texts.values()):
+                    self.words[one.token] = "the page"
+                continue
+            if one.token in look.text or not is_quiet or is_held:
+                continue
+            is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
+            if one.is_sent and (is_waiting or look.busy):
+                continue
+            if not one.is_sent and self.place(look) != one.where:
+                continue
+            self.typed.remove(one)
+            if self.place(look) == "out" or one.tab in self.ended:
+                continue
+            self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
+
+    def owed(self) -> list[Typed]:
+        """What was typed elsewhere than where its tab is: it has to be there
+        when the tab goes back."""
+        return [one for one in self.typed if not one.is_exact and not one.is_sent]
+
+    def place(self, look: Look) -> str:
+        if look.out or not look.controls and look.text and "Loading" not in look.text:
+            return "out"
+        found = self.map.place_of(look.at)
+        return found["name"] if found else "unknown"
+
+    def _say(self, rule: str, place: str, expected: str, seen: str) -> None:
+        self.found.append(Finding(rule, place, expected, seen))
+
+
+# --- R4 -----------------------------------------------------------------------------------------
+
+PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters)")
+SMALL = re.compile(r"\d+")
+
+
+def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> list[tuple[str, str, str]]:
+    """What a tab shows and a new one doesn't, and the other way round:
+    `(part, whose, line)`."""
+    found = []
+    for part in new:
+        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not PASSING.match(line[2])] for side in (own, new))
+        if one == other:
+            continue
+        left = list(other)
+        for line in one:
+            if line in left:
+                left.remove(line)
+            else:
+                found.append((part, "the open tab", " ".join(filter(None, (line[3], line[1], line[2])))))
+        found += [(part, "a new tab", " ".join(filter(None, (line[3], line[1], line[2])))) for line in left]
+        if not found:
+            at = next(i for i, (a, b) in enumerate(zip(one, other, strict=False)) if a != b)
+            found.append((part, "the open tab", f"in another order, from “{one[at][1]}” on"))
+    return found
+
+
+def region(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> str:
+    """Where the first difference is: its part, and the section in it."""
+    part, whose, text = found[0]
+    lines = own[part] if whose == "the open tab" else new[part]
+    for line in lines:
+        if " ".join(filter(None, (line[3], line[1], line[2]))) == text:
+            return f"{part}/{line[3]}" if line[3] else part
+    return part
+
+
+def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
+    """Whether an open tab shows something else than a new one, once more after
+    two seconds, as what works beside the server can take its time."""
+    stage, place = judge.stage, judge.map.place_of(look.at)
+    if place is None or not _can_be_compared(judge, look):
+        return None
+    for last in (False, True):
+        with stage.reference(tab, look.at) as fresh:
+            stage.settle(0)
+            if not _open_alike(stage, tab, fresh):
+                return None
+            own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+            found = differences(own, new)
+        if not found:
+            return None
+        if not last:
+            stage.settle(QUIET)
+    name, where = place["name"], region(found, own, new)
+    if not place["follows"]:
+        tab.run("() => __walk.hide(false)")
+        stage.settle(QUIET)
+        with stage.reference(tab, look.at) as fresh:
+            stage.settle(0)
+            _open_alike(stage, tab, fresh)
+            again = differences(tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()"))
+        if not again:
+            name, where = f"{name}, until its tab is shown again", ""
+        else:
+            found, where = again, region(again, tab.run("() => __walk.shows()"), new)
+    lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in found[:4]]
+    return Finding("R4", "/".join(filter(None, (name, where))), "the open tab shows what a new one shows", "; ".join(lines))
+
+
+FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$")
+
+
+def _can_be_compared(judge: Judge, look: Look) -> bool:
+    """Not while something is held for its time to undo, nor while a form is
+    open, which only this tab has."""
+    if judge.place(look) == "out" or any(re.search(r"Approved|Discarded|Saving", text) for text in look.toasts):
+        return False
+    return not any(FORM.search(key) for key in look.keys())
+
+
+FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")
+CHOICES = re.compile(r"^(node |link )")
+
+
+def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> bool:
+    """Open and close in the new tab what is open and closed in the other."""
+    for _ in range(8):
+        own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
+        press = [k for k, one in new.items() if FOLDS.match(k) and (
+            k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete ", k)
+            else k not in own or k.startswith("earlier ") and own[k]["says"] != one["says"])]
+        press = [k for k in press if not re.match(r"links as ", k) or k not in own]
+        if not press:
+            return True
+        for k in press[:1]:
+            if not fresh.run("k => __walk.click(k)", k):
+                return True
+        stage.pass_time(0.1, only=fresh)
+        stage.settle(0)
+    return True
+
+
+__all__ = ["Finding", "Judge", "Path", "differs", "disk"]

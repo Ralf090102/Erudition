@@ -1,0 +1,567 @@
+"""What happens beside the page: other programs that write, a session that goes
+on, T3 Code that is slow or gone, access that is taken away.
+
+Each is a function of the stage and of a number, which makes its words its
+own, and is named as in `maps/around.json`. It returns what it wrote, so that
+the oracle can hold the page to leaving that alone, or None when there was
+nothing to do."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+from collections.abc import Callable
+from pathlib import Path
+
+from walks import world
+from walks.stage import Stage
+
+Did = tuple[str, ...]
+"""The words that another program wrote and that nobody took out since."""
+
+
+def now(stage: Stage) -> dt.datetime:
+    return world.ui_world.NOW + dt.timedelta(seconds=stage.elapsed + stage.jumped)
+
+
+def word(n: int, what: str = "news") -> str:
+    """A word that stands nowhere else. It holds the step's number."""
+    return f"{what}x{n}x"
+
+
+def note(stage: Stage, rel: str) -> str | None:
+    path = stage.vault / rel
+    try:
+        return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, PermissionError):
+        return None
+
+
+def write(stage: Stage, rel: str, text: str) -> None:
+    path = stage.vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def change(stage: Stage, rel: str, old: str | re.Pattern[str], new: str) -> bool:
+    text = note(stage, rel)
+    if text is None:
+        return False
+    after = old.sub(new, text, count=1) if isinstance(old, re.Pattern) else text.replace(old, new, 1)
+    if after == text:
+        return False
+    write(stage, rel, after)
+    return True
+
+
+PROJECTS = (world.BAKERY, world.GARDEN, world.MENU)
+OPEN = re.compile(r"(?m)^- \[ \] (?!.*\bx\d+x)(.+)$")
+
+
+def objective_added(stage: Stage, n: int) -> Did | None:
+    rel = PROJECTS[n % 3]
+    said = f"Buy {word(n, 'flour')}"
+    done = change(stage, rel, re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>- [ ] {said}\n")
+    return (word(n, "flour"),) if done else None
+
+
+def objective_ticked(stage: Stage, n: int) -> Did | None:
+    day = now(stage).astimezone().date().isoformat()
+    return () if change(stage, PROJECTS[n % 3], OPEN, rf"- [x] \1 ✅ {day}") else None
+
+
+def objective_reworded(stage: Stage, n: int) -> Did | None:
+    return (word(n, "reworded"),) if change(stage, PROJECTS[n % 3], OPEN, rf"- [ ] \1 {word(n, 'reworded')}") else None
+
+
+def objective_removed(stage: Stage, n: int) -> Did | None:
+    return () if change(stage, PROJECTS[n % 3], re.compile(r"(?m)^- \[ \] .+\n"), "") else None
+
+
+def many_added(stage: Stage, n: int) -> Did | None:
+    lines = "".join(f"- [ ] Bake {word(n, f'loaf{i}')}\n" for i in "abcdefghi")
+    done = change(stage, PROJECTS[n % 3], re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>{lines}")
+    return tuple(word(n, f"loaf{i}") for i in "abcdefghi") if done else None
+
+
+def all_removed(stage: Stage, n: int) -> Did | None:
+    text = note(stage, PROJECTS[n % 3])
+    if not text or not re.search(r"(?m)^- \[ \] ", text):
+        return None
+    write(stage, PROJECTS[n % 3], re.sub(r"(?m)^- \[ \] .+\n", "", text))
+    return ()
+
+
+def state_changed(stage: Stage, n: int) -> Did | None:
+    return (word(n, "state"),) if change(stage, PROJECTS[n % 3], "## State\n", f"## State\nNow {word(n, 'state')}. ") else None
+
+
+def blocked(stage: Stage, n: int) -> Did | None:
+    rel = PROJECTS[n % 3]
+    return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}") else None
+
+
+def decided(stage: Stage, n: int) -> Did | None:
+    done = change(stage, PROJECTS[n % 2], "## Decisions\n", f"## Decisions\n- 2026-03-10: take {word(n, 'decided')}.\n")
+    return (word(n, "decided"),) if done else None
+
+
+def text_changed(stage: Stage, n: int) -> Did | None:
+    rel = (world.OVEN, world.BEDS)[n % 2]
+    text = note(stage, rel)
+    if text is None:
+        return None
+    write(stage, rel, f"{text}\nLater {word(n, 'text')}.\n")
+    return (word(n, "text"),)
+
+
+def note_renamed(stage: Stage, n: int) -> Did | None:
+    rel = (world.OVEN, world.BEDS)[n % 2]
+    path = stage.vault / rel
+    if not path.exists():
+        return None
+    path.rename(path.with_name(f"{path.stem}-{n}.md"))
+    return ()
+
+
+def note_deleted(stage: Stage, n: int) -> Did | None:
+    path = stage.vault / (world.OVEN, world.BEDS, world.MENU)[n % 3]
+    if not path.exists():
+        return None
+    path.unlink()
+    return ()
+
+
+def note_written(stage: Stage, n: int) -> Did | None:
+    folder = ("01-Projects/Bakery", "01-Projects/Garden")[n % 2]
+    write(stage, f"{folder}/Page-{n}.md", f"# Page {n}\n\nAbout the oven, {word(n, 'page')}.\n")
+    return (word(n, "page"),)
+
+
+# --- the Daily -----------------------------------------------------------------------------
+
+
+def _today(stage: Stage) -> str:
+    return f"Daily/{now(stage).astimezone().date().isoformat()}.md"
+
+
+def _add_to(stage: Stage, heading: str, line: str) -> bool:
+    rel = _today(stage)
+    text = note(stage, rel)
+    if text is None:
+        if (stage.vault / rel).exists():
+            return False
+        text = f"---\ntype: daily\n---\n\n# {Path(rel).stem}\n\n## Log\n"
+    if heading not in text.split("\n"):
+        text = f"{text.rstrip()}\n\n{heading}\n"
+    at = text.index(f"\n{heading}\n") + len(heading) + 2
+    write(stage, rel, text[:at] + line + "\n" + text[at:])
+    return True
+
+
+def log_line_added(stage: Stage, n: int) -> Did | None:
+    project = ("Bakery", "Garden", "Menu")[n % 3]
+    who = "session, acme" if n % 3 == 0 else "manual"
+    return (word(n, "logged"),) if _add_to(stage, "## Log", f"- [[{project}]] Did {word(n, 'logged')} ({who}) ^l{n}") else None
+
+
+def draft_added(stage: Stage, n: int) -> Did | None:
+    project, who = (("Bakery", "auto:session, acme"), ("Garden", "auto:session"))[n % 2]
+    long = " because it was asked for so often that nobody could wait any longer" * 6 if n % 3 == 0 else ""
+    return (word(n, "draft"),) if _add_to(stage, "## Log (pending)", f"- [[{project}]] Tried {word(n, 'draft')}{long} ({who}) ^e{n}") else None
+
+
+def _drafts(text: str) -> list[str]:
+    return [line for line in text.partition("## Log (pending)\n")[2].split("\n") if line.startswith("- ")]
+
+
+def draft_settled(stage: Stage, n: int) -> Did | None:
+    """A session approves a draft: its line moves up into the Log."""
+    for rel in (world.DAILY, world.EARLIER):
+        text = note(stage, rel)
+        if text and (drafts := _drafts(text)):
+            line = drafts[n % len(drafts)]
+            rest = text.replace(line + "\n", "", 1)
+            write(stage, rel, rest.replace("## Log\n", f"## Log\n{line.replace('auto:session', 'session')}\n", 1))
+            return ()
+    return None
+
+
+def draft_changed(stage: Stage, n: int) -> Did | None:
+    text = note(stage, world.DAILY)
+    if not text or not (drafts := _drafts(text)):
+        return None
+    line = drafts[n % len(drafts)]
+    write(stage, world.DAILY, text.replace(line, line.replace(" (auto:", f" and {word(n, 'changed')} (auto:", 1), 1))
+    return (word(n, "changed"),)
+
+
+def daily_deleted(stage: Stage, n: int) -> Did | None:
+    path = stage.vault / (world.DAILY, world.EARLIER)[n % 2]
+    if not path.exists():
+        return None
+    path.unlink()
+    return ()
+
+
+# --- sessions and T3 Code ------------------------------------------------------------------
+
+
+def _transcript(stage: Stage, thread: str) -> Path | None:
+    config, session = {**{name: found for name, found in world.page_world.THREADS.items()}, world.SHOP: (".claude", world.TALK)}[thread]
+    path = stage.vault.parent / "home" / config / "projects" / "-code" / f"{session}.jsonl"
+    return path if path.exists() else None
+
+
+class _Goes(world.page_world.Transcript):
+    """What a session writes now, after what it wrote."""
+
+    def __init__(self, path: Path, at: dt.datetime, n: int):
+        first = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[0])
+        super().__init__(first["sessionId"], Path(first["cwd"]))
+        self.path, self.at, self.calls = path, at.astimezone(dt.timezone.utc), 1000 + n * 10
+
+    def add(self, kind: str, **fields: object) -> None:
+        self.at += dt.timedelta(milliseconds=1)
+        self.lines.append(json.dumps({**self.base, "type": kind, "timestamp": f"{self.at:%Y-%m-%dT%H:%M:%S}.{self.at.microsecond // 1000:03}Z", **fields}))
+
+    def go_on(self) -> None:
+        with open(self.path, "a", encoding="utf-8", newline="\n") as file:
+            file.write("".join(line + "\n" for line in self.lines))
+
+
+def _threads() -> list[str]:
+    return list(world.THREADS)
+
+
+def _said(stage: Stage, thread: str, text: str | None) -> None:
+    path = stage.vault.parent / "bin/t3-said" / thread
+    if text is None:
+        path.unlink(missing_ok=True)
+        return
+    path.with_suffix(".part").write_text(text, encoding="utf-8")
+    os.replace(path.with_suffix(".part"), path)
+
+
+def bind(stage: Stage, thread: str, account: str) -> None:
+    """A session of `account` starts in `thread`: its transcript is what the
+    page reads from here on."""
+    config = ".claude-acme" if account else ".claude"
+    session = f"{len(thread):08}-2222-4333-8444-{int(bool(account)) + 5:012}"
+    log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
+    log.prompt(f"Begin {world.OWN if account else world.HIDDEN}begun")
+    log.tool("mcp__my-notes__read_note", {"path": world.OVEN if account else world.BEDS}, "x" * 4000, 20_000)
+    world.page_world.threadpage.bind(stage.vault, thread, str(log.save(stage.vault.parent / "home" / config)))
+
+
+def thread_goes_on(stage: Stage, n: int) -> Did | None:
+    thread = _threads()[n % 3]
+    path = _transcript(stage, thread)
+    if path is None:
+        return None
+    log = _Goes(path, now(stage), n)
+    mark = world.HIDDEN if world.THREADS[thread] == "" else world.OWN
+    log.prompt(f"Go on with {word(n, 'asked')} {mark}prompt")
+    log.tool("mcp__my-notes__read_note", {"path": (world.OVEN, world.BEDS, world.OVEN)[n % 3]}, "x" * 4000, 90_000 + n % 40 * 1000)
+    log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')}"}, "done", 91_000 + n % 40 * 1000)
+    log.go_on()
+    _said(stage, thread, world.said(thread, "running" if n % 2 else "completed"))
+    return ()
+
+
+def thread_compacts(stage: Stage, n: int) -> Did | None:
+    path = _transcript(stage, _threads()[n % 3])
+    if path is None:
+        return None
+    log = _Goes(path, now(stage), n)
+    log.compaction(150_000, 14_000)
+    log.tool("mcp__my-notes__read_note", {"path": world.OVEN}, "x" * 400, 16_000)
+    log.go_on()
+    return ()
+
+
+def thread_asks(stage: Stage, n: int) -> Did | None:
+    thread = _threads()[n % 3]
+    path = _transcript(stage, thread)
+    if path is None:
+        return None
+    log = _Goes(path, now(stage), n)
+    question = {"questions": [{"question": f"Which flour, {word(n, 'question')}?", "header": "Flour", "options": [], "multiSelect": False}]}
+    call = f"toolu_ask{n}"
+    log.add("assistant", message={"model": world.page_world.MODEL, "content": [{"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": question}],
+                                  "usage": {"input_tokens": 60_000}})
+    log.go_on()
+    _said(stage, thread, world.said(thread, "running", (call,)))
+    return ()
+
+
+def thread_answered(stage: Stage, n: int) -> Did | None:
+    for thread in _threads():
+        path = _transcript(stage, thread)
+        asked = re.findall(r'"id": "(toolu_ask\d+)"', path.read_text(encoding="utf-8")) if path else []
+        if path is None or not asked or f'"tool_use_id": "{asked[-1]}"' in path.read_text(encoding="utf-8"):
+            continue
+        log = _Goes(path, now(stage), n)
+        log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": asked[-1], "content": "Rye"}]})
+        log.go_on()
+        _said(stage, thread, world.said(thread, "running"))
+        return ()
+    return None
+
+
+def thread_ends(stage: Stage, n: int) -> Did | None:
+    _said(stage, _threads()[n % 3], None)
+    return ()
+
+
+def transcript_deleted(stage: Stage, n: int) -> Did | None:
+    path = _transcript(stage, _threads()[n % 3])
+    if path is None:
+        return None
+    path.unlink()
+    return ()
+
+
+def note_read_often(stage: Stage, n: int) -> Did | None:
+    """Three sessions of an account read a note no input names."""
+    config, rel = ((".claude-acme", world.MENU), (".claude", world.BEDS))[n % 2]
+    for i in range(3):
+        log = world.page_world.Transcript(f"{n:08}-2222-4333-8444-{i:012}", stage.vault.parent / "code" / "Shop-Site")
+        log.prompt("Look at the cakes")
+        log.tool("mcp__my-notes__read_note", {"path": rel}, "x" * 400, 20_000)
+        log.save(stage.vault.parent / "home" / config)
+    return ()
+
+
+def _t3(mode: str) -> Callable[[Stage, int], Did | None]:
+    def do(stage: Stage, n: int) -> Did | None:
+        folder = stage.vault.parent / "bin"
+        away, here = folder / "t3.away", folder / "t3"
+        if mode == "gone":
+            if not here.exists():
+                return None
+            here.rename(away)
+            return ()
+        if away.exists():
+            away.rename(here)
+        (folder / "t3-mode").write_text(mode + "\n", encoding="utf-8")
+        return ()
+    return do
+
+
+# --- settings, memories, machines ----------------------------------------------------------
+
+
+def look_changed(stage: Stage, n: int) -> Did | None:
+    """Another tab, or another server, saved a setting of the page."""
+    path = stage.vault / world.SETTINGS
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = {}
+    account = ("personal", world.ACCOUNT)[n % 2]
+    name, value = (("appearance", "dark"), ("today_lines", 5 + n % 20), ("idle_hours", n % 12), ("appearance", "light"), ("near_limit", 60 + n % 30))[n % 5]
+    held.setdefault(account, {})[name] = value
+    path.write_text(json.dumps(held), encoding="utf-8")
+    return ()
+
+
+def account_settings_changed(stage: Stage, n: int) -> Did | None:
+    path = stage.vault.parent / "home" / (".claude", ".claude-acme")[n % 2] / "settings.json"
+    held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    deny = held.setdefault("permissions", {}).setdefault("deny", [])
+    entry = "mcp__weather"
+    deny.remove(entry) if entry in deny else deny.append(entry)
+    path.write_text(json.dumps(held, indent=2), encoding="utf-8")
+    return ()
+
+
+def _memories(stage: Stage) -> list[Path]:
+    home = stage.vault.parent / "home"
+    return sorted([*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")])
+
+
+def memory_written(stage: Stage, n: int) -> Did | None:
+    folder = stage.vault.parent / "home" / ((".claude", "-code-garden"), (".claude-acme", "-code-shop"))[n % 2][0] / "projects" / ("-code-garden", "-code-shop")[n % 2] / "memory"
+    folder.mkdir(parents=True, exist_ok=True)
+    mark = world.HIDDEN if n % 2 == 0 else world.OWN
+    (folder / f"noted-{n}.md").write_text(f"---\nname: Noted {n}\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')}.\n", encoding="utf-8")
+    return (word(n, "memory"),)
+
+
+def memory_changed(stage: Stage, n: int) -> Did | None:
+    found = _memories(stage)
+    if not found:
+        return None
+    path = found[n % len(found)]
+    path.write_text(f"{path.read_text(encoding='utf-8')}\nAnd {word(n, 'memory')}.\n", encoding="utf-8")
+    return (word(n, "memory"),)
+
+
+def memory_deleted(stage: Stage, n: int) -> Did | None:
+    found = _memories(stage)
+    if not found:
+        return None
+    found[n % len(found)].unlink()
+    return ()
+
+
+def machine_reports(stage: Stage, n: int) -> Did | None:
+    at = now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.ui_world.machine(stage.vault, ("desk-pc", "old-pc", "attic")[n % 3], at, [["settings"], [], ["skills", "commands"]][n % 3], [], acme=[["skills"], []][n % 2])
+    return ()
+
+
+def theme_file(stage: Stage, n: int) -> Did | None:
+    path = stage.vault / "System/erudition-themes/Dusky.json"
+    if path.exists():
+        path.unlink()
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"name": "Dusky", "canvas": "#15161e", "accent": "#5cc8a8"}', encoding="utf-8")
+    return ()
+
+
+def another_machine(stage: Stage, n: int) -> Did | None:
+    """Another machine pushed a note: the next sync brings it."""
+    if not (stage.root / "w/remote.git").exists():
+        return None
+    other = stage.root / "w" / "other-machine"
+    git = world.page_world.git
+    if not other.exists():
+        branch = git(stage.vault, "branch", "--show-current").strip()
+        git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
+    git(other, "pull", "-q", "--ff-only")
+    path = other / "01-Projects/Garden" / f"From-{n}.md"
+    path.write_text(f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "desk", at=now(stage).timestamp())
+    git(other, "push", "-q")
+    return ()
+
+
+def remote_gone(stage: Stage, n: int) -> Did | None:
+    here, away = stage.root / "w/remote.git", stage.root / "w/remote.away"
+    here.rename(away) if here.exists() else away.rename(here)
+    return ()
+
+
+# --- access, and what is held --------------------------------------------------------------
+
+
+def _approve(stage: Stage, text: str) -> None:
+    world.approve(stage.vault, text)
+
+
+def access_taken(stage: Stage, n: int) -> Did | None:
+    """The account leaves the approved access."""
+    whole = world.manifest(stage.vault.parent / "code")
+    _approve(stage, re.sub(r"(?ms)^\[accounts\.acme\].*?(?=^\[)", "", whole))
+    return ()
+
+
+def access_broken(stage: Stage, n: int) -> Did | None:
+    write(stage, world.APPROVED, "this is [no list\n")
+    return ()
+
+
+def access_lessened(stage: Stage, n: int) -> Did | None:
+    """The grant that lends the Menu is taken back."""
+    _approve(stage, world.manifest(stage.vault.parent / "code", lends_menu=False))
+    return ()
+
+
+def access_given(stage: Stage, n: int) -> Did | None:
+    _approve(stage, world.manifest(stage.vault.parent / "code"))
+    return ()
+
+
+def access_asked(stage: Stage, n: int) -> Did | None:
+    """A change of access waits for a yes, or the one that waits is gone."""
+    text = world.manifest(stage.vault.parent / "code", lends_menu=n % 2 == 0, waits=n % 4 < 2)
+    write(stage, world.WANTED, text)
+    return ()
+
+
+HOLDS = 5.0
+
+
+def note_held(stage: Stage, n: int) -> Did | None:
+    """Another program holds a file for five seconds: nobody can read it."""
+    path = stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
+    if not path.exists() or path.stat().st_mode & 0o600 != 0o600:
+        return None
+    mode = path.stat().st_mode & 0o777
+    path.chmod(0)
+
+    def free() -> None:
+        if path.exists() and path.stat().st_mode & 0o777 == 0:
+            path.chmod(mode)
+
+    stage.patience = 60
+    stage.later.append((stage.elapsed + HOLDS, free))
+    return ()
+
+
+def vault_locked(stage: Stage, n: int) -> Did | None:
+    """Another session writes the vault for five seconds."""
+    lock = stage.vault / ".erudition/log.lock"
+    if lock.exists():
+        return None
+    lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    stage.patience = 60
+    stage.later.append((stage.elapsed + HOLDS, lambda: lock.unlink(missing_ok=True)))
+    return ()
+
+
+OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
+    "an objective is added": objective_added,
+    "many objectives are added": many_added,
+    "an objective is ticked": objective_ticked,
+    "an objective is reworded": objective_reworded,
+    "an objective is removed": objective_removed,
+    "a note's objectives are all removed": all_removed,
+    "a project's state changes": state_changed,
+    "a project is blocked": blocked,
+    "a decision is written": decided,
+    "a note's text changes": text_changed,
+    "a note is renamed": note_renamed,
+    "a note is deleted": note_deleted,
+    "a note is written": note_written,
+    "a Log line is added": log_line_added,
+    "a draft is added": draft_added,
+    "a draft is settled": draft_settled,
+    "a draft changes": draft_changed,
+    "a Daily is deleted": daily_deleted,
+    "a thread goes on": thread_goes_on,
+    "a thread compacts": thread_compacts,
+    "a thread asks": thread_asks,
+    "a thread is answered": thread_answered,
+    "a thread ends": thread_ends,
+    "a transcript is deleted": transcript_deleted,
+    "sessions read a note that nobody named": note_read_often,
+    "a setting of the page changes": look_changed,
+    "an account's settings change": account_settings_changed,
+    "a memory is written": memory_written,
+    "a memory changes": memory_changed,
+    "a memory is deleted": memory_deleted,
+    "a machine reports": machine_reports,
+    "a theme's file comes or goes": theme_file,
+    "another machine pushes": another_machine,
+    "the remote is gone": remote_gone,
+    "T3 Code is slow": _t3("slow"),
+    "T3 Code is silent": _t3("silent"),
+    "T3 Code is gone": _t3("gone"),
+    "T3 Code answers nonsense": _t3("broken"),
+    "T3 Code refuses a message": _t3("refusing"),
+    "T3 Code is well": _t3(""),
+    "the account's access is taken away": access_taken,
+    "a part of its access is taken away": access_lessened,
+    "its access is given back": access_given,
+    "the approved access is broken": access_broken,
+    "a change of access waits": access_asked,
+    "a file is held": note_held,
+    "the vault is being written": vault_locked,
+}

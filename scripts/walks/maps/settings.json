@@ -1,0 +1,48 @@
+{
+  "places": [
+    {"name": "settings appearance", "is": "#/settings(/appearance)?", "at": "#/settings/appearance", "what": "Settings: day or night, accent, theme, motion", "follows": false},
+    {"name": "settings home", "is": "#/settings/home", "at": "#/settings/home", "what": "Settings: what Home shows", "follows": false},
+    {"name": "settings context", "is": "#/settings/context", "at": "#/settings/context", "what": "Settings: the context window", "follows": false},
+    {"name": "settings access", "is": "#/settings/access", "at": "#/settings/access", "what": "Settings: who may do what", "follows": false},
+    {"name": "settings machines", "is": "#/settings/machines", "at": "#/settings/machines", "what": "Settings: every machine", "follows": false},
+    {"name": "settings about", "is": "#/settings/about", "at": "#/settings/about", "what": "Settings: version and sign out", "follows": false}
+  ],
+  "controls": [
+    {"k": "tab *", "does": "leads to a tab of Settings", "kind": "lead", "on": ["settings appearance", "settings access"]},
+    {"k": "appearance *", "of": "* *", "does": "sets day, night or as the system", "kind": "write", "on": ["settings appearance"]},
+    {"k": "motion *", "of": "* *", "does": "sets how much moves", "kind": "write", "on": ["settings appearance"]},
+    {"k": "breakdown_open *", "of": "* *", "does": "sets which groups start open", "kind": "write", "on": ["settings context"]},
+    {"k": "new_versions *", "of": "* *", "does": "sets whether new versions are looked for", "kind": "write", "on": ["settings about"]},
+    {"k": "accent *", "does": "sets the accent to a swatch", "kind": "write", "on": ["settings appearance"]},
+    {"k": "accent hex", "does": "holds the accent as a colour", "kind": "field", "on": ["settings appearance"], "fills": "colour"},
+    {"k": "accent own", "does": "gives the theme its own accent back", "kind": "write", "on": ["settings appearance"], "after": "an accent was set", "first": [{"do": "press", "k": "accent *"}]},
+    {"k": "theme", "does": "chooses a theme", "kind": "write", "on": ["settings appearance"], "with": ["ArrowDown", "ArrowUp"]},
+    {"k": "idle_hours", "does": "sets how long an idle thread stays on Home", "kind": "field", "on": ["settings home"], "fills": "hours"},
+    {"k": "today_lines", "does": "sets how many lines Today shows", "kind": "field", "on": ["settings home"], "fills": "lines"},
+    {"k": "open_in_threads", "does": "sets whether the page opens beside new threads", "kind": "write", "on": ["settings home"]},
+    {"k": "near_limit", "does": "sets when a thread is near its limit", "kind": "field", "on": ["settings context"], "fills": "percent"},
+    {"k": "about health", "does": "leads to Health", "kind": "lead", "on": ["settings about"]},
+    {"k": "sign out", "does": "ends this tab's login", "kind": "leave", "on": ["settings about"]},
+    {"k": "tick * * *", "does": "ticks what an account may do with a zone", "kind": "show", "on": ["settings access"], "who": "owner"},
+    {"k": "access look", "does": "shows what the ticks, or what waits, would change", "kind": "ask", "on": ["settings access"], "who": "owner"},
+    {"k": "access back", "does": "takes the ticks back", "kind": "drop", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "tick acme *"}]},
+    {"k": "access apply", "does": "approves the access that is shown", "kind": "write", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "access look"}]},
+    {"k": "access not now", "does": "leaves access as it is", "kind": "show", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "access look"}]}
+  ],
+  "left_out": [
+    {"k": "access of", "why": "a heading that only holds the focus"},
+    {"k": "access plan", "why": "a heading that only holds the focus"},
+    {"k": "access done", "why": "a heading that only holds the focus"},
+    {"k": "access waiting", "why": "a heading that only holds the focus"},
+    {"k": "all zones *", "why": "`all *` over more than ten zones: the same control over a longer list"},
+    {"k": "all offers *", "why": "`all *` over more than twenty offers: the same control over a longer list"},
+    {"k": "offer *", "why": "stands only when a zone that opens links to a closed folder outside every zone; tests/test_access_runs.py goes through it"},
+    {"k": "licence *", "why": "leads to a text file, which is the browser's own view; leaving the page is walked by a reload and by closing the tab"}
+  ],
+  "named": [
+    {"in": "access.js", "by": "key", "k": ["access of", "access plan", "access done", "access waiting"]},
+    {"in": "access.js", "by": "all key", "k": ["all *", "all zones *"]},
+    {"in": "access.js", "by": "all key(\"offers\")", "k": ["all offers *"]},
+    {"in": "settings.js", "by": "key", "k": ["idle_hours", "today_lines", "near_limit", "open_in_threads"]}
+  ]
+}
