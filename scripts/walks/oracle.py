@@ -841,6 +841,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         found, where = others, region(others[:1], own, new)
     else:
         later = ", until the view is entered again"
+    if any(topic.partition(":")[0] == name for topic in tab.run("() => __walk.untold()")):
+        where, later = "", ", as its server never says that it changed"
     if where and not later:
         later = alone(found, own, new)
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]

@@ -40,6 +40,7 @@
     {"do": "outside", "what": "a thread asks", "aims": ["thread"], "does": "a session asks the person something", "on": ["thread", "home", "project", "waiting"]},
     {"do": "outside", "what": "a thread is answered", "does": "the question is answered", "on": ["thread", "home", "project", "waiting"]},
     {"do": "outside", "what": "a thread ends", "aims": ["thread"], "does": "T3 Code no longer lists the thread as it did", "on": ["thread", "home", "project"]},
+    {"do": "outside", "what": "a thread begins a new session", "aims": ["thread"], "does": "a new session of the same account starts in the thread, as after /clear", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "a transcript is deleted", "aims": ["thread"], "does": "a session's transcript is deleted", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "sessions read a note that nobody named", "does": "three sessions read a note that the project's inputs don't name", "on": ["project"]},
     {"do": "outside", "what": "a setting of the page changes", "does": "another tab or server saves a setting", "on": ["settings appearance", "settings home", "settings context", "settings access", "settings machines", "settings about", "home", "thread"]},

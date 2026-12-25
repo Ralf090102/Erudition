@@ -137,7 +137,10 @@
     Object.defineProperty(given, "url", {value: answer.url});
     return given;
   }
+  /* What the server says it can't tell the page the changes of. */
+  let untold = [];
   function note(path, status, text, hidden) {
+    if (path.startsWith("/api/changes") && status === 200) untold = Object.entries(JSON.parse(text).tags ?? {}).filter(([, tag]) => tag === "").map(([topic]) => topic);
     if (status === 500) trouble.push(`${status} for ${path}`);
     if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
     if (hidden === secrets) told = true;
@@ -366,6 +369,7 @@
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },
+    untold: () => untold,
     /* The server is gone, and with it what it hadn't answered. */
     cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },

@@ -561,6 +561,7 @@ class Try:
 
     def _outside(self, step: Step, _: Tab | None) -> bool | None:
         began = time.time() - 0.01
+        self.stage.about = step.get("about", "")
         if around.OUTSIDE[step["what"]](self.stage, step["n"]) is None:
             return None
         around.date(self.stage, began)
@@ -573,8 +574,6 @@ class Try:
             return None
         self.bound[thread] = account
         around.bind(self.stage, thread, account)
-        if self.stage.pid:
-            self.stage.order("bind", {"account": account or "personal", "thread": thread})
         return True
 
 
@@ -688,7 +687,8 @@ class Walker:
         match kind:
             case "outside":
                 names = [one["what"] for one in self.map.around if one["do"] == "outside"]
-                step = {"do": "outside", "what": self._least(lot, names, "", "{}"), "n": lot.randrange(10**4)}
+                step = {"do": "outside", "what": self._least(lot, names, "", "{}"), "n": lot.randrange(10**4),
+                        **({"about": lot.choice((tabs[tab].shown, tabs[tab].project))} if lot.random() < 0.6 else {})}
             case "read":
                 them = reads(tabs[tab])
                 if tabs[tab].account:
@@ -711,7 +711,8 @@ class Walker:
             case "night":
                 step = {"do": "night"}
             case "bind":
-                step = {"do": "bind", "thread": lot.choice(list(one.bound)), "account": lot.choice(("", world.ACCOUNT))}
+                step = {"do": "bind", "thread": tabs[tab].shown if lot.random() < 0.6 else lot.choice(list(one.bound))}
+                step["account"] = "" if one.bound[step["thread"]] else world.ACCOUNT
         if not stage.pid and lot.random() < 0.6:
             step = {"do": "server", "what": "starts"}
         if step and "then" not in step and lot.random() < 0.25:
@@ -747,6 +748,8 @@ class Walker:
 def simpler(step: Step) -> Iterator[Step]:
     if "then" in step:
         yield {key: value for key, value in step.items() if key != "then"}
+    if "about" in step:
+        yield {key: value for key, value in step.items() if key != "about"}
     if step["do"] == "outside" and step["n"] > 5:
         yield from ({**step, "n": n} for n in range(3))
     if step["do"] == "write" and step["what"].split(" ")[0] in ("approve", "discard", "tick", "untick", "move", "set", "turn", "seen", "sync", "refresh") and "text" in step:

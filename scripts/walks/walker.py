@@ -356,7 +356,8 @@ class Walk:
             case "server":
                 return {"do": "server", "what": one["what"]}
             case "bind":
-                thread = lot.choice(list(self.one.bound))
+                shown = around.subject(self.one.looks[tab].at, {}) if tab in self.one.looks else ""
+                thread = shown if shown in self.one.bound and lot.random() < 0.6 else lot.choice(list(self.one.bound))
                 return {"do": "bind", "thread": thread, "account": "" if self.one.bound[thread] else world.ACCOUNT}
         return {"do": "night"}
 

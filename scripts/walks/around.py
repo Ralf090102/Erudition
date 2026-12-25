@@ -286,9 +286,13 @@ def daily_deleted(stage: Stage, n: int) -> Did | None:
 
 
 def _transcript(stage: Stage, thread: str) -> Path | None:
-    config, session = {**{name: found for name, found in world.page_world.THREADS.items()}, world.SHOP: (".claude", world.TALK)}[thread]
-    path = stage.vault.parent / "home" / config / "projects" / "-code" / f"{session}.jsonl"
+    """Of the session that began in the thread last."""
+    path = Path(json.loads(world.page_world.threadpage._file(stage.vault, thread, ".json").read_text(encoding="utf-8"))["transcript"])
     return path if path.exists() else None
+
+
+def _account(path: Path) -> str:
+    return world.ACCOUNT if ".claude-acme" in path.parts else ""
 
 
 def _threads() -> list[str]:
@@ -309,15 +313,26 @@ def _said(stage: Stage, thread: str, text: str | None) -> None:
     os.replace(path.with_suffix(".part"), path)
 
 
-def bind(stage: Stage, thread: str, account: str) -> None:
+def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     """A session of `account` starts in `thread`: its transcript is what the
     page reads from here on."""
     config = ".claude-acme" if account else ".claude"
-    session = f"{len(thread):08}-2222-4333-8444-{int(bool(account)) + 5:012}"
+    session = f"{len(thread):08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
     log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
     log.prompt(f"Begin {world.OWN if account else world.HIDDEN}begun")
     log.tool("mcp__my-notes__read_note", {"path": world.OVEN if account else world.BEDS}, "x" * 4000, 20_000)
     world.page_world.threadpage.bind(stage.vault, thread, str(log.save(stage.vault.parent / "home" / config)))
+    if stage.pid:
+        stage.order("bind", {"account": account or "personal", "thread": thread})
+
+
+def session_begins(stage: Stage, n: int) -> Did | None:
+    """The person begins anew in a thread, as `/clear` does."""
+    path = _transcript(stage, thread := _thread(stage, n))
+    if path is None:
+        return None
+    bind(stage, thread, _account(path), 10 + n)
+    return ()
 
 
 def thread_goes_on(stage: Stage, n: int) -> Did | None:
@@ -326,7 +341,7 @@ def thread_goes_on(stage: Stage, n: int) -> Did | None:
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
-    mark = world.HIDDEN if world.THREADS[thread] == "" else world.OWN
+    mark = world.OWN if _account(path) else world.HIDDEN
     log.prompt(f"Go on with {word(n, 'asked')} {mark}prompt")
     log.tool("mcp__my-notes__read_note", {"path": (world.OVEN, world.BEDS, world.OVEN)[n % 3]}, "x" * 4000, 90_000 + n % 40 * 1000)
     log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')}"}, "done", 91_000 + n % 40 * 1000)
@@ -626,6 +641,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a thread asks": thread_asks,
     "a thread is answered": thread_answered,
     "a thread ends": thread_ends,
+    "a thread begins a new session": session_begins,
     "a transcript is deleted": transcript_deleted,
     "sessions read a note that nobody named": note_read_often,
     "a setting of the page changes": look_changed,

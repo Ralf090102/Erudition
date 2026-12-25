@@ -265,6 +265,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a thread asks | a session asks the person something | thread, home, project, waiting | thread |
 | a thread is answered | the question is answered | thread, home, project, waiting |  |
 | a thread ends | T3 Code no longer lists the thread as it did | thread, home, project | thread |
+| a thread begins a new session | a new session of the same account starts in the thread, as after /clear | thread, home, project | thread |
 | a transcript is deleted | a session's transcript is deleted | thread, home, project | thread |
 | sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |  |
 | a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home, thread |  |

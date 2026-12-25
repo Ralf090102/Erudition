@@ -317,8 +317,6 @@ class Try:
             if tab is not None and tab.thread == thread and tab.account != account:
                 self.judge.ended.add(number)
         around.bind(self.stage, thread, account)
-        if self.stage.pid:
-            self.stage.order("bind", {"account": account or "personal", "thread": thread})
         self._guard()
         return True
 
