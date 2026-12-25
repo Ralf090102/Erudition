@@ -14,7 +14,7 @@
     {"k": "breakdown_open *", "of": "* *", "does": "sets which groups start open", "kind": "write", "on": ["settings context"]},
     {"k": "new_versions *", "of": "* *", "does": "sets whether new versions are looked for", "kind": "write", "on": ["settings about"]},
     {"k": "accent *", "does": "sets the accent to a swatch", "kind": "write", "on": ["settings appearance"]},
-    {"k": "accent hex", "does": "holds the accent as a colour", "kind": "field", "on": ["settings appearance"], "fills": "colour"},
+    {"k": "accent hex", "does": "holds the accent as a colour", "kind": "field", "on": ["settings appearance"], "fills": "colour", "takes": "#[0-9a-f]{6}"},
     {"k": "accent own", "does": "gives the theme its own accent back", "kind": "write", "on": ["settings appearance"], "after": "an accent was set", "first": [{"do": "press", "k": "accent *"}]},
     {"k": "theme", "does": "chooses a theme", "kind": "write", "on": ["settings appearance"], "with": ["ArrowDown", "ArrowUp"]},
     {"k": "idle_hours", "does": "sets how long an idle thread stays on Home", "kind": "field", "on": ["settings home"], "fills": "hours"},

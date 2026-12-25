@@ -11,8 +11,13 @@ A part holds
   key as the script writes it, when that says less (`save *` for `save draft
   *`). `open` is the control that has to be pressed to see it, `after` what has
   to have happened, `who` whom it is there for, `with` the keys that work it,
-  `fills` what is typed in it, `at` the
-  address where it surely stands. A `generic` one is walked by its exact ones;
+  `fills` what is typed in it, `takes` what it accepts of that (anything else
+  stays the person's own text), `at` the address where it surely stands and
+  `from` the places to look for it. `before` and `first` are the steps that
+  bring it about, before the view is come to and after: `fit` is `[every,
+  rest]`, the numbers of an event that will do, `about: "shown"` aims it at
+  what the tab shows, and `unless` leaves a press out where that is there
+  already. A `generic` one is walked by its exact ones;
 - `left_out`: `{k, why}`, the controls no walk presses;
 - `named`: `{in, by, k}`: where a script gives a control a key by a name and
   not by a text, the keys that this name can be;
@@ -263,9 +268,10 @@ def unmapped(whole: Map, keys: list[Drawn]) -> list[str]:
     known = {_shape(one.k): one.k for one in whole.controls} | {_shape(k): k for k in whole.left_out}
     said, seen, names = [], set(), set()
     for one in keys:
-        if one.k is None:
-            names.add((one.script, one.by))
-            if (one.script, one.by) not in whole.named:
+        by = one.by if one.k is None else one.k
+        if one.k is None or (one.script, by) in whole.named:
+            names.add((one.script, by))
+            if (one.script, by) not in whole.named:
                 said.append(f"{one.script}:{one.line} gives a control the key `{one.by}`: say in `named` of a file in scripts/walks/maps/ which keys that can be")
             continue
         seen.add(_shape(one.k))

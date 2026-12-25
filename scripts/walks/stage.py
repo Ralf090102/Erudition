@@ -47,8 +47,6 @@ class Look:
     leaks: list[tuple[str, str]]
     held: list[tuple[str, str]]
     text: str
-    knows: list[str] = field(default_factory=list)
-    """The walk's words that the server ever told the tab of."""
     busy: bool = False
     forms: int = 0
     """How many forms are open, also behind what lies over the view."""

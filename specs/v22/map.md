@@ -46,7 +46,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `cancel draft *` | closes a draft's form | drop | home, waiting, thread | press `edit d*` |
 | `drop *` | drops what was typed, once asked | drop | home, project, memories | Escape in a form with changed words; press `edit d*` or `add *` or `text memory *`; type `what draft *` or `text *`; key `Escape` |
 | `keep *` | goes on writing, once asked | show | home, project, memories | Escape in a form with changed words; press `edit d*` or `add *` or `text memory *`; type `what draft *` or `text *`; key `Escape` |
-| `more *` | shows the whole of a text that is cut, and cuts it again | show | home, waiting, thread, project |  |
+| `more *` | shows the whole of a text that is cut, and cuts it again | show | home, waiting, thread, project | a text is longer than its place; a project is blocked |
 | `more draft *` | shows the whole of a draft's text | show | home, waiting | a draft with a long text; a draft is added |
 | `all drafts` | shows every draft beside a thread | show | thread |  |
 | `all waiting` | leads to everything that waits | lead | home |  |
@@ -118,7 +118,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `fold later *` | opens what is for later | show | objectives, thread |  |
 | `all objectives *` | shows every objective | show | objectives, thread | more than eight open objectives; many objectives are added |
 | `objectives project *` | leads to the project | lead | objectives |  |
-| `all done *` | shows everything that is done | show | project | more than three objectives are done; an objective is ticked |
+| `all done *` | shows everything that is done | show | project | more than three objectives are done; a note's objectives are all ticked |
 | `decisions *` | opens and closes the earlier decisions | ask | project |  |
 | `fold roadmap *` | opens and closes a version of the roadmap | show | project |  |
 | `links as * *` | shows the links as a list, or as a graph | show | project |  |
@@ -128,7 +128,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `rest * *` | leads to the rest of a section in the note | lead | project |  |
 | `input * *` | opens a declared input | show | project |  |
 | `undeclared *` | opens a note that sessions read and nobody declared | show | project | many sessions read an undeclared note; sessions read a note that nobody named |
-| `earlier *` | loads earlier activity | ask | project |  |
+| `earlier *` | loads earlier activity | ask | project | more than twenty things happened; many Log lines are added |
 | `roadmap again *` | asks for the roadmap again | ask | project | an answer that failed; a question for /api/roadmap failed |
 | `inputs again *` | asks for the inputs again | ask | project | an answer that failed; a question for /api/inputs failed |
 
@@ -180,7 +180,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `open peek` | opens the peeked note as a view | lead | thread, project, search | press `story *` or `link *` or `hit *` |
 | `unknown home` | leads home from an address that names nothing | lead | unknown |  |
 | `again` | loads a view or a part again that couldn't be loaded | ask | home, note, memories, settings appearance, search | an answer that failed; a question for read failed |
-| `copy *` | copies a command | show | home, waiting, health |  |
+| `copy *` | copies a command | show | home, waiting, health | only the owner has it |
 | `sync` | syncs the vault now | ask | home, thread |  |
 | `access sync` | syncs the access that was just approved | ask | settings access | a sync that failed; a change of access waits; go `#/`; go `#/settings/access`; press `access look`; press `access apply`; only the owner has it |
 | `sync *` | sends changed access files | ask | home | a sync that found changed access files; a change of access waits; press `sync`; only the owner has it |
@@ -195,7 +195,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `open fills/*` | opens and closes a group, or a part of it, of what fills the context | show | thread |  |
 | `more fills/*` | shows the whole of a long group | show | thread | a thread used more than eight tools; open `open fills/tools`; threads use many tools |
 | `switch server *` | turns a server off or on in the account's settings | write | thread | an account's settings change; open `open fills/servers` |
-| `setting * * *` | sets a skill to on, name only or off | write | thread | open `open fills/system` |
+| `setting * * *` | sets a skill to on, name only or off | write | thread | press `open fills/memory`; press `open fills/memory/Skills` |
 | `turn off unused *` | turns off every server the thread never used | write | thread | an unused server is on; open `open fills/servers`; an account's settings change |
 | `back on * *` | turns back on what was turned off here | write | thread | something was turned off; press `open fills/servers`; press `switch server *` or `turn off unused *` |
 | `how` | swaps what fills the context for how it got here | show | thread |  |
@@ -203,13 +203,13 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `commands` | shows and hides the thread's commands | show | thread |  |
 | `routine` | shows and hides the routine commands | show | thread | open `commands` |
 | `routine again` | asks for the routine commands again | ask | thread | an answer that failed; open `routine`; press `commands`; a question for /api/routine failed |
-| `more story` | shows more of the story | show | thread |  |
-| `all story` | shows the whole story | show | thread |  |
+| `more story` | shows more of the story | show | thread | more than thirty things happened; a thread works for long |
+| `all story` | shows the whole story | show | thread | more than thirty things happened; a thread works for long |
 | `fold read *` | opens what was read in a row | show | thread |  |
 | `fold unnamed *` | asks what a compaction's summary doesn't name | ask | thread | a thread compacts |
 | `unnamed again *` | asks for it again | ask | thread | an answer that failed; a thread compacts; a question for /api/unnamed failed; press `fold unnamed *` |
 | `story * * *` | opens a note of the story beside it | show | thread |  |
-| `change * *` | shows the whole of a change | show | thread |  |
+| `change * *` | shows the whole of a change | show | thread | a session changed a note in two places; a thread changes a note |
 | `project *` | leads to the thread's project | lead | thread |  |
 
 Kinds: *lead* leads to another view; *show* opens, closes or sorts something on the view; *ask* asks the server for something; *write* changes a file; *hold* is done after its time to undo; *undo* takes back what was just done; *edit* opens a form or a question; *drop* closes a form without saving; *field* takes text; *leave* ends the login.
@@ -244,6 +244,7 @@ Up to three tabs are open, of the owner and of a work account.
 | an objective is added | another program adds an objective to a project's note | project, objectives, thread, note, home | note |
 | many objectives are added | it adds nine of them at once | project, objectives, thread, note, home | note |
 | an objective is ticked | an objective is ticked in the note | project, objectives, thread, note, home | objective |
+| a note's objectives are all ticked | every objective of a note is ticked | project, objectives, thread, note | note |
 | an objective is reworded | an objective gets other words | project, objectives, thread, note, home | objective |
 | an objective is removed | an objective is taken out | project, objectives, thread, note, home | objective |
 | a note's objectives are all removed | a note's open objectives are taken out | project, objectives, thread, note | note |
@@ -255,12 +256,15 @@ Up to three tabs are open, of the owner and of a work account.
 | a note is deleted | a note is deleted | note, project, search, objectives, home | note |
 | a note is written | a new note is written | search, project |  |
 | a Log line is added | a session or the owner logs a line | home, waiting, log, thread, project |  |
+| many Log lines are added | a project gets twenty-two Log lines | project, log |  |
 | a draft is added | a session leaves a draft | home, waiting, log, thread |  |
 | a draft is settled | a session approves a draft | home, waiting, log, thread | draft |
 | a draft changes | a draft gets other words | home, waiting, log, thread | draft |
 | a Daily is deleted | a day's note is deleted | home, waiting, log, thread |  |
 | a thread goes on | a session is asked something and works on | thread, home, project | thread |
 | a thread compacts | a session compacts | thread, home, project | thread |
+| a thread changes a note | a session changes a note in two places | thread, note, project | thread |
+| a thread works for long | a session reads and changes notes for thirty-six steps | thread | thread |
 | threads use many tools | every session uses ten tools it had not used | thread |  |
 | a thread asks | a session asks the person something | thread, home, project, waiting | thread |
 | a thread is answered | the question is answered | thread, home, project, waiting |  |
@@ -319,7 +323,6 @@ Up to three tabs are open, of the owner and of a work account.
 | Control | Why |
 |---|---|
 | `* *` | what `field` and `named` make of their names: each stands on the map under the name its caller gives |
-| `*keep *` | `unopened keep`, as `fold unopened *` |
 | `access done` | a heading that only holds the focus |
 | `access of` | a heading that only holds the focus |
 | `access plan` | a heading that only holds the focus |
@@ -344,6 +347,7 @@ Up to three tabs are open, of the owner and of a work account.
 | `title` | a heading that only holds the focus; pressing it does nothing |
 | `unopened cancel *` | as `fold unopened *` |
 | `unopened delete *` | as `fold unopened *` |
+| `unopened keep *` | as `fold unopened *` |
 | `unopened sure *` | as `fold unopened *` |
 | `update *` | a line that only holds the focus |
 

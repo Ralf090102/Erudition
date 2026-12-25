@@ -32,7 +32,7 @@
     {"k": "unopened delete *", "why": "as `fold unopened *`"},
     {"k": "unopened sure *", "why": "as `fold unopened *`"},
     {"k": "unopened cancel *", "why": "as `fold unopened *`"},
-    {"k": "*keep *", "why": "`unopened keep`, as `fold unopened *`"}
+    {"k": "unopened keep *", "why": "as `fold unopened *`"}
   ],
   "named": [
     {"in": "memories.js", "by": "key(\"sure\")", "k": ["sure *", "same sure *", "unopened sure *"]},
@@ -40,6 +40,7 @@
     {"in": "memories.js", "by": "key(\"edit\")", "k": ["edit *", "same edit *"]},
     {"in": "memories.js", "by": "key(\"delete\")", "k": ["delete *", "same delete *", "unopened delete *"]},
     {"in": "memories.js", "by": "fold at + id", "k": ["fold same *", "fold unopened *"]},
+    {"in": "memories.js", "by": "*keep *", "k": ["same keep *", "unopened keep *"]},
     {"in": "memories.js", "by": "key", "k": ["same keep *"]}
   ]
 }

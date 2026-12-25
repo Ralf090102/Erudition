@@ -242,8 +242,10 @@ class Walk:
             is_target = step.pop("is_target", False)
             unless = step.pop("unless", None)
             tab = step.get("tab", self.tab)
-            if unless and self._fitting(tab, unless):
+            if unless and (self._fitting(tab, unless) or any(pattern(unless).fullmatch(key) for key in self._keys(tab))):
                 continue
+            if step.get("about") == "shown":
+                step["about"] = self.shown(self.tab)
             if step["do"] in ("press", "type"):
                 wanted = step["k"]
                 keys = self._fitting(tab, wanted) if is_target else [key for one in ([wanted] if isinstance(wanted, str) else wanted) for key in self._keys(tab) if pattern(one).fullmatch(key)]
@@ -327,13 +329,18 @@ class Walk:
         key = lot.choice(kinds[control])
         return self.typed(lot, tab, key) if control.kind == "field" else self.pressed(lot, tab, key)
 
+    def shown(self, tab: int) -> str:
+        """The note or the thread that the tab shows."""
+        look = self.one.looks.get(tab)
+        named = around.subject(unquote(look.at), {}) if look else ""
+        return named or self.place(tab) == "thread" and self.stage.tabs[tab].thread or ""  # type: ignore[union-attr]
+
     def in_hand(self, tab: int) -> str:
         """What the person works on: what a control of the last steps was
         about, or else what the tab shows."""
         if self.about and self.taken - self.held <= HELD:
             return self.about
-        look = self.one.looks.get(tab)
-        return around.subject(unquote(look.at), {}) if look else ""
+        return self.shown(tab)
 
     def around(self, lot: random.Random) -> Step:
         """Something happens beside the page."""
@@ -365,7 +372,7 @@ class Walk:
             case "server":
                 return {"do": "server", "what": one["what"]}
             case "bind":
-                shown = around.subject(self.one.looks[tab].at, {}) if tab in self.one.looks else ""
+                shown = self.shown(tab)
                 thread = shown if shown in self.one.bound and lot.random() < 0.6 else lot.choice(list(self.one.bound))
                 return {"do": "bind", "thread": thread, "account": "" if self.one.bound[thread] else world.ACCOUNT}
         return {"do": "night"}
@@ -393,7 +400,7 @@ class Walk:
             self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
             return {**step, "then": lot.choice((0, 1.2, 7.0))}
         self.due.append(step)
-        if one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.5 and (typed := self._unsent()):
+        if one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
             step["then"] = 0  # who saved goes on writing before it is answered
             self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
@@ -481,6 +488,8 @@ class Walk:
         typed = self._unsent()
         if typed and lot.random() < 0.35:
             step: Step | None = self._threat(lot, typed)
+        elif typed and lot.random() < 0.4 and (sends := next((key for key in self._keys(typed.tab) if key == f"save {typed.edit}" or key == typed.edit and key.startswith("compact ")), "")):
+            step = self.pressed(lot, typed.tab, sends)
         elif step := self._undo(lot):
             if step["do"] != "press":
                 return step

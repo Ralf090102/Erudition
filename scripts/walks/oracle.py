@@ -590,7 +590,8 @@ class Judge:
     def _may_go(self, tab: int, text: str) -> None:
         """The person has these words taken out or changed: what stood there as
         their tab was told of it. What another program wrote since stays."""
-        knows = self.last[tab].knows if tab in self.last else []
+        shown = self.stage.tabs[tab] if tab < len(self.stage.tabs) else None
+        knows = shown.run("() => __walk.knows()") if shown else []
         self.words = {word: who for word, who in self.words.items() if word not in text or who != "the page" and word not in knows}
 
     # --- after a step ----------------------------------------------------------------
@@ -763,7 +764,7 @@ class Judge:
 
 # --- R4 -----------------------------------------------------------------------------------------
 
-PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not \w+( to the inbox)?: )")
+PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not [a-z ]+: )")
 SMALL = re.compile(r"\d+")
 ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$")}
 
@@ -860,7 +861,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
 
 
 def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str, list[list[str]]], ...]:
-    """What the open tab shows and what the new one does. An objective stays
+    """What the open tab shows and what the new one does. A text that a field
+    refused stays there as its person's own. An objective stays
     where it was ticked until the person goes on: "Show all" counts it there,
     and it takes the place of another in a list that is cut."""
     own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
@@ -873,6 +875,10 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str
     if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
         for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
             shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]
+    refused = [one.k for one in judge.map.controls if "takes" in one.more
+               and any(line[0] == one.k and not re.search(rf" {one.more['takes']}$", line[1]) for line in own["app"])]
+    if refused:
+        own, new = ({part: [line for line in lines if line[0] not in refused] for part, lines in shows.items()} for shows in (own, new))
     return own, new
 
 

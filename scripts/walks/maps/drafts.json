@@ -21,7 +21,7 @@
     {"k": "keep *", "does": "goes on writing, once asked", "kind": "show", "on": ["home", "project", "memories"], "after": "Escape in a form with changed words", "first": [{"do": "press", "k": ["edit d*", "add *", "text memory *"]}, {"do": "type", "k": ["what draft *", "text *"]}, {"do": "key", "key": "Escape"}]},
     {"k": "save *", "does": "saves a form", "kind": "write", "on": ["home"], "generic": true},
     {"k": "cancel *", "does": "closes a form", "kind": "drop", "on": ["home"], "generic": true},
-    {"k": "more *", "does": "shows the whole of a text that is cut, and cuts it again", "kind": "show", "on": ["home", "waiting", "thread", "project"]},
+    {"k": "more *", "does": "shows the whole of a text that is cut, and cuts it again", "kind": "show", "on": ["home", "waiting", "thread", "project"], "after": "a text is longer than its place", "from": ["home"], "first": [{"do": "outside", "what": "a project is blocked", "fit": [12, 3]}]},
     {"k": "more draft *", "does": "shows the whole of a draft's text", "kind": "show", "on": ["home", "waiting"], "after": "a draft with a long text", "first": [{"do": "outside", "what": "a draft is added", "fit": [6, 0]}]},
     {"k": "all drafts", "does": "shows every draft beside a thread", "kind": "show", "on": ["thread"]},
     {"k": "all *", "does": "shows the whole of a list that is cut", "kind": "show", "on": ["thread", "project", "objectives"], "generic": true},

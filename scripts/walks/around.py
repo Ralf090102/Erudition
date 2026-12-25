@@ -139,6 +139,15 @@ def objective_ticked(stage: Stage, n: int) -> Did | None:
     return () if change(stage, _note(stage, n, PROJECTS), _open(stage), rf"- [x] \1 ✅ {day}") else None
 
 
+def all_ticked(stage: Stage, n: int) -> Did | None:
+    rel, day = _note(stage, n, PROJECTS), now(stage).astimezone().date().isoformat()
+    text = note(stage, rel)
+    if not text or not re.search(r"(?m)^- \[ \] ", text):
+        return None
+    write(stage, rel, re.sub(r"(?m)^- \[ \] (.+)$", rf"- [x] \1 ✅ {day}", text))
+    return ()
+
+
 def objective_reworded(stage: Stage, n: int) -> Did | None:
     done = change(stage, _note(stage, n, PROJECTS), _open(stage), rf"- [ ] \1 {word(n, 'reworded')}")
     return (word(n, "reworded"),) if done else None
@@ -170,7 +179,8 @@ def state_changed(stage: Stage, n: int) -> Did | None:
 
 def blocked(stage: Stage, n: int) -> Did | None:
     rel = _note(stage, n, PROJECTS)
-    return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}") else None
+    long = " as the oven, the counter and the van each wait for the other," * 8 if n % 4 == 3 else ""
+    return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}{long}") else None
 
 
 def decided(stage: Stage, n: int) -> Did | None:
@@ -234,6 +244,12 @@ def log_line_added(stage: Stage, n: int) -> Did | None:
     project = ("Bakery", "Garden", "Menu")[n % 3]
     who = "session, acme" if n % 3 == 0 else "manual"
     return (word(n, "logged"),) if _add_to(stage, "## Log", f"- [[{project}]] Did {word(n, 'logged')} ({who}) ^l{n}") else None
+
+
+def log_filled(stage: Stage, n: int) -> Did | None:
+    """More of a project's lines than its activity shows at first."""
+    project, them = ("Bakery", "Garden", "Menu")[n % 3], tuple(word(n, f"tray{i}") for i in "abcdefghijklmnopqrstuv")
+    return them if all([_add_to(stage, "## Log", f"- [[{project}]] Sold {one} (manual) ^l{n}{i}") for i, one in enumerate(them)]) else None
 
 
 def draft_added(stage: Stage, n: int) -> Did | None:
@@ -406,6 +422,40 @@ def thread_goes_on(stage: Stage, n: int) -> Did | None:
     log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')}"}, "done", 91_000 + n % 40 * 1000)
     log.go_on()
     _said(stage, thread, world.said(thread, "running" if n % 2 else "completed"))
+    return ()
+
+
+def _edited(stage: Stage, log: world.Goes, rel: str, says: str, tokens: int) -> None:
+    edits = [{"old_string": f"Before {says} {i}", "new_string": f"After {says} {i}"} for i in range(2)]
+    log.tool("MultiEdit", {"file_path": str(stage.vault / rel), "edits": edits}, "ok", tokens)
+
+
+def thread_writes(stage: Stage, n: int) -> Did | None:
+    """A session changes a note in two places. The note doesn't get the mark
+    of the session's text, as others may read it."""
+    path = transcript(stage, _thread(stage, n))
+    if path is None:
+        return None
+    rel = world.OVEN if _account(path) else (world.OVEN, world.BEDS)[n % 2]
+    if (text := note(stage, rel)) is None:
+        return None
+    log = world.Goes(path, now(stage), n)
+    _edited(stage, log, rel, f"{word(n, 'edited')} {_mark(_account(path))}edited", 40_000 + n % 40 * 1000)
+    log.go_on()
+    write(stage, rel, f"{text}\nThen {word(n, 'edited')}.\n")
+    return (word(n, "edited"),)
+
+
+def thread_works_long(stage: Stage, n: int) -> Did | None:
+    """More happens in a session than its story shows at first."""
+    path = transcript(stage, _thread(stage, n))
+    if path is None:
+        return None
+    log = world.Goes(path, now(stage), n)
+    for i in range(18):
+        log.tool("mcp__my-notes__read_note", {"path": world.OVEN}, "x" * 400, 40_000 + i * 1000)
+        _edited(stage, log, world.OVEN, f"{word(n, f'round{i}')} {_mark(_account(path))}round", 40_500 + i * 1000)
+    log.go_on()
     return ()
 
 
@@ -679,6 +729,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "an objective is added": objective_added,
     "many objectives are added": many_added,
     "an objective is ticked": objective_ticked,
+    "a note's objectives are all ticked": all_ticked,
     "an objective is reworded": objective_reworded,
     "an objective is removed": objective_removed,
     "a note's objectives are all removed": all_removed,
@@ -690,11 +741,14 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a note is deleted": note_deleted,
     "a note is written": note_written,
     "a Log line is added": log_line_added,
+    "many Log lines are added": log_filled,
     "a draft is added": draft_added,
     "a draft is settled": draft_settled,
     "a draft changes": draft_changed,
     "a Daily is deleted": daily_deleted,
     "a thread goes on": thread_goes_on,
+    "a thread changes a note": thread_writes,
+    "a thread works for long": thread_works_long,
     "threads use many tools": many_tools,
     "a thread compacts": thread_compacts,
     "a thread asks": thread_asks,
