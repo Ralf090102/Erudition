@@ -25,12 +25,16 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - It sometimes takes a side item or the wrap-up for a session's main work, since the last reply is cut first (`erudition/transcript.py:341`). Needs the private eval to judge a change.
 - A next round on its prompt: the outcome says what the result means first, with at most one reference (the owner's preference, 2026-12-11).
 
+- The Story still shows two reads as none: `cat specs/{plan,board}.md` and a `for` loop over files (`erudition/shellfiles.py`). And four rarer texts of T3 Code count as typed prompts: a pull request's watch that Stop ended, a scheduled run's answer above a message, a link that failed or was declined (`erudition/transcript.py`).
+
 ## The guard
 
 The user set its rare forms aside on 2026-12-25, but for three that are being closed (v22/08).
 
 - **What it lets through:** a work account's command that reaches the vault by a way the reader doesn't follow: a folder in a variable or a name built from escapes, `git ls-files | xargs cat`, `os.walk` in code, a loop over `ls`, a heredoc behind `caffeinate`, abbreviated options of git, a program it doesn't know (`rclone`, `rga`, `parallel`), odd Windows spellings such as `C:/../Users/…`, PowerShell built from parts. Tried: all pass, as in 0.22.0. The gravest form is code that starts `erudition access approve` as a program of its own with the account taken out of its environment; it needs intent.
+- **`tailscale` by a hidden name** (v22/01, judged in three reviews): `$SUDO "$TS" up`, `CMD='tailscale up'; $CMD`, `ssh host <<EOF`, `for h in a b; do ssh $h "$TS up"; done`, `$TS --socket=/x up`, `parallel tailscale ::: up`, `osascript`, `trap`, one string for `node` or `ruby`, `pexpect.spawn('tailscale', ['up'])`. A program put between the two machines that way is still found when a page is opened: the host answers only while Tailscale shows the door as the one handler (01's rule 7), not for a page that is already open.
 - **What it refuses without need:** `cd ~/Projects && git clone <url> .`, `rsync -a host:~/ backup/`, `install -d ~/Projects`, `rg -A 2 / src`, counting a vault's notes through `sort`, `awk`, `sed`, `tac` or `tee`, `fd` over the vault, and a commit after `cd $X`.
+- **What it refuses without need about Tailscale:** where a variable or a helper leaves open what runs and `tailscale up` or the like stands in the same command: a Python heredoc that edits such text and starts something through a helper, `$DRY_RUN git commit -m '… tailscale up …'`, `ssh "$HOST" 'docker compose up -d tailscale web'`.
 - **The search of a commit for tokens** doesn't see an alias of git, `git stash pop` or `git apply --index` just before, a UTF-16 file, or a password without a known form.
 
 ## Access and notes

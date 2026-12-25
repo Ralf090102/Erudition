@@ -285,13 +285,18 @@ def _linked_repo(folder: Path) -> Path | None:
 
 
 def repo_folders(root: Path | None) -> list[Path]:
-    """The folders in `root`; none when it isn't there. Raises when `root`
-    can't be asked about: it may hold repos. So may an entry, which counts as
-    a folder then: it has no origin that can be read, so it is personal, and
-    it keeps nobody's other rules back."""
+    """The folders in `root`, but for a program's own, which are named with a
+    dot and hold no `.git`; none when `root` isn't there. Raises when it can't
+    be asked about: it may hold repos. So may an entry, which counts as a
+    folder then: it has no origin that can be read, so it is personal, and it
+    keeps nobody's other rules back."""
+    return [p for p in _folders(root) if not _is_dotted(p) or _kind(p / ".git") != _NOWHERE]
+
+
+def _folders(root: Path | None) -> list[Path]:
     if root is None or _asked(root) != stat.S_IFDIR:
         return []
-    return sorted(p for p in root.iterdir() if not p.name.startswith(".") and _kind(p) in (stat.S_IFDIR, None))
+    return sorted(p for p in root.iterdir() if _kind(p) in (stat.S_IFDIR, None))
 
 
 Survey = list[tuple[Path, "str | None"]]
@@ -701,7 +706,9 @@ class _Worktrees:
         is without one, a repo only by what is at its own place, and not one
         around `real`.
         A clone of a granted repo in it does count, also one that the account
-        made: a deny rule has no exception, so the person's own would close."""
+        made: a deny rule has no exception, so the person's own would close.
+        Not one that is named with a dot, or that only such a link leads to: it
+        isn't worth the whole of `real`."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
         configs = [access.account_config_dir(self.table, account, self.host) for account in self.table.accounts]
         if (own is not None and access.inside(real, own)) or any(
@@ -709,25 +716,31 @@ class _Worktrees:
             return True
         if _holds(_real(Path.home()) / _default_t3_home().name, real):
             return True
-        places = {*self._links.values(), *self._t3_checkouts}
+        places = {*(there for (link, _), there in self._links.items() if not _is_dotted(link)), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
-            places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
+            places |= {folder for folder in repo_folders(real) if not _is_dotted(folder) and _kind(folder / ".git") != _NOWHERE}
         return any(self._granted(place, tools) for place in places if place != real and _holds(real, place))
 
     @functools.cached_property
     def _t3_checkouts(self) -> set[Path]:
+        """But for those that are named with a dot, or of a repo that is."""
         found: set[Path] = set()
         for home in self.t3_homes:
             with contextlib.suppress(DenyRulesError, OSError):
-                found |= {_real(checkout) for checkouts in _checkouts(home).values() for checkout in checkouts}
+                found |= {_real(checkout) for repo, checkouts in _checkouts(home).items() for checkout in checkouts
+                          if not _is_dotted(repo) and not _is_dotted(checkout)}
         return found
 
 
+def _is_dotted(folder: Path) -> bool:
+    return folder.name.startswith(".")
+
+
 def _checkouts(t3_home: Path) -> dict[Path, list[Path]]:
-    """T3 Code's checkouts by the folder of their repo. Raises when its
-    `worktrees` can't be looked through."""
+    """T3 Code's checkouts by the folder of their repo, which has its name,
+    also one with a dot. Raises when its `worktrees` can't be looked through."""
     return {group: [group] if _kind(group / ".git") != _NOWHERE else [
-        f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE] for group in repo_folders(t3_home / "worktrees")}
+        f for f in repo_folders(group) if _kind(f / ".git") != _NOWHERE] for group in _folders(t3_home / "worktrees")}
 
 
 def _holds(folder: Path, place: Path) -> bool:

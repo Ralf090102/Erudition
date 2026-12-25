@@ -1789,7 +1789,7 @@ def opened(page: Page, name: str) -> None:
     page.locator(".how .turn").filter(has=page.locator(".group .name", has_text=name)).locator(":scope > .line .twisty").click()
 
 
-NEWEST = [("Read \u00b7 {code}/Shop-Site/specs/v2/plan.md \u00d72", "the model \u00b7 declared: when planning, version"),
+NEWEST = [("Read \u00b7 ./specs/v2/plan.md \u00d72", "the model \u00b7 declared: when planning, version"),
           ("Edit \u00b7 01-Projects/Bakery/Bakery.md", "the model"), ("The rest (6)", "")]
 FIRST = [("Your prompt \u00b7 Plan the holiday menu and its prices", "you"), ("UserPromptSubmit \u00d72", "hook: UserPromptSubmit"),
          ("cat \u00b7 board.md", "the model \u00b7 hinted by Erudition \u00b7 declared: when planning, version"),
@@ -1810,21 +1810,18 @@ def check_how_it_got_here(site: Callable[..., Site]) -> None:
     toggles = page.locator(".how .turn > .line .twisty")
     assert [toggle.get_attribute("aria-expanded") for toggle in toggles.all()] == ["true", "false", "false"]
 
-    def told(turn: int) -> list[tuple[str, str]]:
-        code = str(s.vault.parent / "code").replace("\\", "/")
-        return [(line.replace(code, "{code}"), under) for line, under in told_rows(page, turn)]
-
-    assert told(0) == NEWEST, told(0)
+    assert told_rows(page, 0) == NEWEST, told_rows(page, 0)
+    assert page.locator(".how a", has_text="plan.md").count() == 0, "a file of the repo is no note"
     opened(page, "Plan the holiday")
-    assert told(1) == FIRST, told(1)
+    assert told_rows(page, 1) == FIRST, told_rows(page, 1)
     for turn in page.locator(".how .turn").all()[:2]:
         parts = turn.locator(":scope > .tree > li > .line").evaluate_all("lines => lines.map(line => Number(line.dataset.tokens))")
         assert sum(parts) == int(turn.locator(":scope > .line").get_attribute("data-tokens") or 0) > 0, parts
     page.locator(".how .twisty", has_text="grep").click()
     files = page.locator(".how li", has=page.locator(".twisty", has_text="grep")).last.locator(":scope > .tree .name")
-    assert [Path(name).name for name in inner_texts(files)] == ["menu.py", "form.py", "cakes.py"], inner_texts(files)
+    assert inner_texts(files) == ["./menu.py", "./form.py", "./cakes.py"] and files.first.locator(".head").count() == 0, inner_texts(files)
     opened(page, "And the photos")
-    assert told(0) == [] and told(1) == FIRST, "a turn a person folded stays folded"
+    assert told_rows(page, 0) == [] and told_rows(page, 1) == FIRST, "a turn a person folded stays folded"
     said = squeeze(page.locator(".how .key").inner_text())
     assert said == ("\u2248 is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window."), said
 
@@ -1965,12 +1962,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
 
 
 def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: Callable[..., Site]) -> None:
-    """42 turns, the newest three a relayed message with 70 files read, a
-    background task's report and one with no words of its own."""
+    """43 turns, the newest four a relayed message with 70 files read, a
+    background task's report, one with no words of its own and a notice that
+    T3 Code wrote."""
     def long(vault: Path) -> page_world.Transcript:
         log = led(vault)
         for n in range(37):
             log.prompt(f"Step {n}")
+        log.prompt("Pull request #4 (https://example.com/pull/4) was closed without merging, so T3 Code stopped watching it.")
         attach(log, type="queued_command", prompt="<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
                commandMode="task-notification", origin={"kind": "task-notification"})
         attach(log, type="queued_command", prompt="<task-notification>\n<summary>The oven is hot</summary>\n</task-notification>",
@@ -1982,10 +1981,11 @@ def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: 
 
     s, page = how_open(site, world=lambda vault: (led_world(vault), save(vault, long(vault)))[0])
     heads = [head.split(" ", 1)[1].split(" item")[0].rsplit(" ", 1)[0] for head in turn_heads(page)]
-    assert heads[:4] == ["Another thread: Photos", "Background task: The oven is hot", "Background task", "You: Step 36"], heads[:4]
+    assert heads[:5] == ["Another thread: Photos", "Background task: The oven is hot", "Background task",
+                         "T3 Code: Pull request #4 (https://example.com/pull/4) was closed wit\u2026", "You: Step 36"], heads[:5]
     assert len(heads) == 40, len(heads)
     assert page.locator(".how .turn").first.get_by_text("12 more not listed", exact=True).count() == 1, page.locator(".how .turn").first.inner_text()[-200:]
-    assert page.locator(".how").get_by_text("3 earlier turns not listed", exact=True).count() == 1
+    assert page.locator(".how").get_by_text("4 earlier turns not listed", exact=True).count() == 1
 
 
 def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site]) -> None:
@@ -2092,12 +2092,13 @@ LONG_CALL = "Read every order of the last nine years and say which cakes were as
 def delegating(vault: Path) -> page_world.Transcript:
     """A session with a subagent of each kind in its last two turns, their
     results far smaller than the file it read beside them. One is in the
-    background, and one stands still since long."""
+    background, one stands still since long, and one is a skill's."""
     log = led(vault)
     log.prompt("Look into the rest")
     log.tool("Read", {"file_path": "every-order.txt"}, "x" * 40_000, 53_900)
     for says in ("Survey the forms", LONG_CALL, "Read every photo"):
         log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 64_000)
+    page_world.called(log, "toolu_skill", "Skill", {"skill": "tidy"}, "x" * 100, 64_050, {"status": "forked", "agentId": "j", "commandName": "tidy"})
     page_world.launched(log, "toolu_oven", "h", "Look at the oven", tokens=64_100)
     log.add("assistant", timestamp="2026-03-10T07:05:00.000Z", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_200}, "content": [
         {"type": "tool_use", "id": "toolu_gone", "name": "Agent", "input": {"description": "Count the trays", "prompt": "p"}}]})
@@ -2128,6 +2129,14 @@ def subagents_world(vault: Path) -> None:
     page_world.subagent(transcript, "h", code, [code / "oven.py"], "toolu_oven", 31_000)
     stands = page_world.subagent(transcript, "i", code, [code / "trays.py"], "toolu_gone", 11_000)
     os.utime(stands, (ui_world.NOW.timestamp() - 40 * 60,) * 2)
+    called_at = next(json.loads(line)["timestamp"] for line in log.lines if "toolu_skill" in line)
+    began_at(page_world.subagent(transcript, "j", code, [code / "shelf.py"], "", 12_000), called_at)
+
+
+def began_at(transcript: Path, when: str) -> None:
+    """Has a made-up transcript begin at this time in place of 07:00."""
+    text = transcript.read_text(encoding="utf-8")
+    transcript.write_text(text.replace("2026-03-10T07:00:00.000Z", when), encoding="utf-8", newline="\n")
 
 
 def windows_of(page: Page, name: str) -> list[str]:
@@ -2166,6 +2175,7 @@ def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
     assert many.locator("li").count() == 60 and many.get_by_text("3 more not listed", exact=True).count() == 1
     assert under(page, "Taste them all") == "still running" and under(page, "Look at the oven") == "the model \u00b7 still running"
     assert under(page, "Count the trays") == "no end known" and under(page, "Survey the forms") == "the model"
+    assert windows_of(page, "Skill \u00b7 tidy") == ["its own window: 12k tokens at most, read 1 file"]
     assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
     assert page.locator(".how .turn").first.locator(":scope > .tree > li").last.locator(".name").first.inner_text() == "Agent \u00b7 Taste them all"
     assert page.locator(".how > *").last.get_attribute("class") == "small muted key"
@@ -2289,7 +2299,8 @@ def check_subagents_from_before_the_last_compaction_are_one_line(site: Callable[
         log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
         save(vault, log)
         for n, call in enumerate([*calls, ""]):
-            page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", str(n), vault.parent / "code/Shop-Site", [], call)
+            alone = page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", str(n), vault.parent / "code/Shop-Site", [], call)
+        alone.write_text(alone.read_text(encoding="utf-8").replace("T07:", "T08:"), encoding="utf-8", newline="\n")
 
     for count, says in ((1, "1 subagent from before the last compaction isn't listed"), (3, "3 subagents from before the last compaction aren't listed")):
         s, page = how_open(site, world=lambda vault, count=count: world(vault, count))
@@ -2381,7 +2392,7 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
             cut = page.evaluate("""() => { const right = document.querySelector('.how').getBoundingClientRect().right + 1;
                 return [...document.querySelectorAll('.how .own span:not(.chevron, .leaf, .name)')]
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
-            assert cut == [] and page.locator(".how .own").count() == 9, (width, cut)
+            assert cut == [] and page.locator(".how .own").count() == 10, (width, cut)
             if width >= 760:
                 panel, story, side = (page.locator(f".sheet > {at}").bounding_box() for at in (".thread-panel", "#story", ".thread-side"))
                 gaps = [below["y"] - above["y"] - above["height"] for above, below in ((panel, story), (story, side))]

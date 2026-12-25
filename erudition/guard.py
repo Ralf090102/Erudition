@@ -16,8 +16,10 @@ tool). It started as a port of mattpocock/skills' git-guardrails-claude-code.
   leave it unknown;
 - a change to where a repo pushes, and a change of access: `erudition access`,
   `zone` or `scope`, the code behind them, `machines.toml` and `access.lock`;
-- the page's login files, `erudition ui` started as another account, and the
-  vault read as a whole;
+- the page's login files and those of its door, `erudition ui` started as
+  another account, and the vault read as a whole;
+- `tailscale`, but to read: it could lead another machine's way to the page
+  through a program of the account's own;
 - code for a shell that can't be read and names one of these.
 
 Each check judges the raw text, as 0.20.0 did, and with `composed` the commands
@@ -32,9 +34,11 @@ import math
 import os
 import posixpath
 import re
+import shlex
 import socket
 import sys
 import time
+import warnings
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -221,8 +225,14 @@ _ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _STARTS_ERUDITION = r"\b(main|link_for|_running_link|run|serve)\b(?!\.__(?:code|doc)__)"
 """What `erudition.cli` and `erudition.ui` run their commands or give a login by: asked only of code that Python is given."""
+_OPENS_THE_DOOR = r"\b(Host|Visitor|Book|Switch|Tailscale)\b"
+"""What `erudition.door` and `erudition.tailscale` open this machine's page to others by, or another machine's."""
 _RUNS_IT = re.compile(r"\berudition\.__main__\b|\brun_module\(\W*erudition\b")
 _IMPORTS_IT = re.compile(r"\berudition\.(?:cli|ui)\s+import\b\s*(\([^()]*|[^\n;(]*)")
+_IMPORTS_THE_DOOR = re.compile(r"\berudition\.(?:door|tailscale)\s+import\b\s*(\([^()]*|[^\n;(]*)")
+_NAMES_THE_DOOR = re.compile(r"\b(?:door|tailscale)\b(?:\s+as\s+(\w+))?")
+_FROM_ERUDITION = re.compile(r"\berudition\s+import\b\s*(\([^()]*|[^\n;(]*)|\berudition\.((?:door|tailscale)\b(?:\s+as\s+\w+)?)")
+_USES_THE_DOOR = re.compile(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_OPENS_THE_DOOR}")
 _LONGEST_CODE = 100_000
 _INLINE_PYTHON = re.compile(r"-[bBdEhiIOPqRsSuvVx]*c(.*)", re.DOTALL)
 _NAMES_IT = re.compile(r"\b(?:cli|ui)\s+as\s+(\w+)|\b(\w+)\s*=(?=[^\n;=]*\berudition\.(?:cli|ui)\b)")
@@ -235,12 +245,29 @@ _CONFIG_OPTIONS = ("-c", "--config-env")
 _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
 _REDIRECT_KEYS = ("remote", "url.", "include")
 _NOT_FROM_PYTHON = "{} can't call erudition's {} from Python: only the personal account changes access"
+_NOT_OPENED_BY_PYTHON = "{} can't use erudition's {} from Python: only the personal account opens a machine's page to another"
 _NOT_STARTED_BY_PYTHON = "{} can't start erudition by its {} from Python: run the `erudition` command itself"
 _ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
 _ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
+_OF_TAILSCALE = ("up|down|set|login|logout|switch|configure|syspolicy|dns|metrics|nc|ssh|funnel|serve|services?|web|file|bugreport|cert|lock|licenses|exit-node"
+                 "|update|appc-routes|wait|completion|debug|drive|id-token|advertise")
+"""The commands of `tailscale` that an account may not run, beside `serve status` and `funnel status`. Not `get`, which only
+reads and is a word of `kubectl -n tailscale get pods`: by its own name it is refused all the same."""
+_READS_TAILSCALE = re.compile(r"(?:(?:status|ip|ping|version|whois|netcheck|help|(?:serve|funnel) status)(?: .*)?|(?:[a-z][a-z-]*+ )?(?:--help|-h)|--version)?", re.DOTALL)
+_STARTED_BY_CODE = re.compile(
+    rf"""["'](?:[^"'\n]*[/\\])?tailscale(?:\.exe)?["']\s*,\s*\[?\s*["']({_OF_TAILSCALE})["'](?!\s*,\s*["']status["'])""", re.IGNORECASE)
+"""How code names a program with its words: `spawn('tailscale', ['up'])`."""
+_NAMES_A_CHANGE = re.compile(
+    rf"""\btailscale(?:\.exe)?(?:[\s"'\\,(\[]+[-/][^\s"'\\,(\[]*)*[\s"'\\,(\[]+((?:{_OF_TAILSCALE})(?![\w-])(?![\s"',]+(?:status|--help|-h)\b)|{LIVE})""", re.IGNORECASE)
+"""`tailscale` with a word behind it that changes something or that nobody knows, as words, in quotes or as a list."""
+_STARTS_A_PROGRAM = re.compile(
+    r"run|Popen|(?:check_)?call|check_output|get(?:status)?output|system|popen|exec[lv]p?e?|(?:posix_)?spawn[lv]?p?e?|(?:create_)?subprocess_\w+|exec|eval|getattr")
+"""The functions by which Python starts a program, runs code that may, or comes by such a function."""
+_ONLY_TO_READ = ("{} can't run `tailscale {}`: only the personal account changes what Tailscale does on a machine. To read, there are `tailscale status`, "
+                 "`ip`, `ping`, `version`, `whois`, `netcheck`, `tailscale serve status` and `funnel status`; to write text about it, use a file tool")
 _GUARDED = (("git", r"\b(?:commit|push|reset|clean|branch|checkout|restore|remote|config)\b"),
-            ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""))
+            ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""), ("tailscale", rf"\b(?:{_OF_TAILSCALE})\b(?!\s+status\b)"))
 _ENCODED = "-EncodedCommand"
 _ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
 _LEAVES_IT = re.compile(
@@ -249,17 +276,19 @@ _SETS_VARIABLES = {"unset", "export", "declare", "typeset", "readonly", "local"}
 _TO_A_FOLDER = re.compile(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
 _IS_PERSONAL = ("can't touch {}: the access files are the personal account's. To name one, give its full path outside "
                 "the vault; to write text about it, use a file tool")
-_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json and ui-logins.json: they hold the page's "
-                "logins. `erudition ui --link` opens this account's page; to write text about them, use a file tool")
+_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json, ui-logins.json, ui-machines.json and ui-paired.json: "
+                "they hold the page's logins and who may open it from another machine. `erudition ui --link` opens this account's page; "
+                "to write text about them, use a file tool")
 _AS_A_WHOLE = ("can't read the vault as a whole from the shell: name one file or folder in it, or use the vault's "
                "own tools (search_notes, read_note)")
 _FROM_ABOVE = ("can't read the vault as a whole from a folder above it: name the folder you mean, or use the vault's own tools "
                "(search_notes, read_note)")
-_PAGE_FILES = ("ui.json", "ui-logins.json")
+_PAGE_FILES = ("ui.json", "ui-logins.json", "ui-machines.json", "ui-paired.json")
+_PAGE_FILE = re.compile(r"\bui(?:-(?:logins|machines|paired))?\.json", re.IGNORECASE)
 _OF_THE_VAULT: dict[tuple[str, ...], str] = {
     (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
     **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
-_OF_THE_PAGE = re.compile(r"\.erudition|\bui(?:-logins)?\.json", re.IGNORECASE)
+_OF_THE_PAGE = re.compile(rf"\.erudition|{_PAGE_FILE.pattern}", re.IGNORECASE)
 _UNSURE = re.compile(rf"(?<!^//)\?|[*\[{LIVE}]")
 _STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
 _LONGEST_PATH = 4096
@@ -286,6 +315,28 @@ _End = tuple["bool | None", bool, bool]
 _ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
 _OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
 _ONLY_NAMES = frozenset("basename df dirname diskutil du echo fd ls print printf pwd readlink realpath stat tmutil tree write-host write-output".split())
+_STARTS_OTHERS = {
+    "sudo": ("ABbEeHiKklNnPSsVv", "CDghpRrTtUu"), "doas": ("Lns", "Cu"), "env": ("iv", "uCP"), "xargs": ("oprtx", "aEIJLnPRsSd"), "timeout": ("fpv", "ks"), "time": ("alpv", "fo"), "nice": ("", "n"),
+    "stdbuf": ("", "ioe"), "exec": ("cl", "a"), "command": ("p", "vV"), "builtin": ("", ""), "nohup": ("", ""), "setsid": ("cfw", ""), "uv": ("nqv", "pwCf"), "uvx": ("nqv", "pwCf"), "pipx": ("", ""),
+    "caffeinate": ("dims", "tw"), "watch": ("bcdegptx", "nqs"), "ssh": ("AaCfGgKkMNnqsTtVvXxYy", "BbcDEeFIiJLlmOoPpQRSWw"), "function": ("", ""),
+    "tmux": ("d", "s"), "screen": ("dm", "S"), "script": ("aeq", ""), "wsl": ("e", "du"), **dict.fromkeys(("csh", "fish", "nu", "powershell", "pwsh", "su", "tcsh", "xonsh"), ("", ""))}
+"""The programs that start the one behind them, each with the letters of its options that stand alone and of those that take
+a word. An option that isn't here leaves open which word is the program."""
+_LONG_TAKE_A_WORD = re.compile(
+    r"--(?:user|group|host|prompt|chdir|chroot|unset|signal|kill-after|adjustment|input|output|error|interval|max-(?:args|procs|chars)|delimiter|arg-file|with|from|spec|python|project"
+    r"|directory|env-file|index|distribution|format)")
+"""None of these stands alone in one of the programs."""
+_LONG_STANDS_ALONE = re.compile(r"--(?:frozen|locked|offline|isolated|quiet|verbose|no-(?:sync|project|config|cache|dev))?")
+"""And these take no word in any. Any other long option without a `=` leaves open which word is the program."""
+_STARTS_IN_ITS_OWN_WAY = frozenset("arch cmd coproc flock gtimeout nocorrect noglob parallel repeat start start-process".split())
+"""Those whose words are never taken for a clear read."""
+_BEHIND_A_WORD = frozenset("function script ssh su timeout tmux".split())
+"""Of the others, those with a word of their own before the program: a name, a file, a host, a time, a command of `tmux`."""
+_RUNS_A_LINE = frozenset("caffeinate csh fish nu powershell pwsh screen script ssh su tcsh tmux watch wsl xonsh".split())
+"""And those that hand a word with blanks to a shell, which the reader leaves as it is."""
+_WHAT_IT_IS_GIVEN = re.compile(r"\$\{?[@*\d]|[$@]args\b", re.IGNORECASE)
+"""What a function was given, by which its words stand elsewhere in the command."""
+_FIND_STARTS = ("-exec", "-execdir", "-ok", "-okdir")
 _PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
 _TO_THE_LAST = frozenset("copy copy-item cp cpi ditto install ln mi move move-item mv rsync scp".split())
 _OPENS_FOLDERS = _TO_THE_LAST | frozenset(
@@ -531,20 +582,195 @@ def _starts_python(args: list[str]) -> bool:
         {"uv", "run"} <= set(map(_program, before)) and not _ITS_INPUT.isdisjoint(before))
 
 
-def _starts_erudition(call: Call, command: str) -> str | None:
-    """The function by which code that Python is given in a call starts erudition's command line or its page, whatever name
-    the code gives the module: read in all of `command` where the code alone doesn't tell what it runs."""
+def _uses_erudition(call: Call, command: str) -> str | None:
+    """Why code that Python is given in a call is refused, for a work account's name to be put in: it starts erudition's
+    command line or its page, or opens the door, whatever name the code gives the module. It is read in all of `command`
+    where the code alone doesn't tell what it runs."""
     at, words = shellread.program_at(call.args), list(pairwise([*call.args, ""]))
     if "erudition" not in command or not _starts_python(call.args) and not any(
             _PYTHON.fullmatch(_program(word)) and (i <= at or after[:1] == "-") for i, (word, after) in enumerate(words)):
         return None
-    inline = [given[1] or after for word, after in words if (given := _INLINE_PYTHON.fullmatch(word))]
-    runs = _what_runs("\n".join(inline or call.command.texts or [call.raw] * call.piped))
+    runs = _what_runs(_given_to_python(call))
     code = command if runs is None else runs
+    if by := _starts_erudition(code):
+        return _NOT_STARTED_BY_PYTHON.format("{}", by)
+    by = _opens_the_door(code)
+    return _NOT_OPENED_BY_PYTHON.format("{}", by) if by else None
+
+
+def _given_to_python(call: Call) -> str:
+    """The code that Python is given in a call: inline, as text, or from the program before it in a pipe."""
+    inline = [given[1] or after for word, after in pairwise([*call.args, ""]) if (given := _INLINE_PYTHON.fullmatch(word))]
+    return "\n".join(inline or call.command.texts or [call.raw] * call.piped)
+
+
+def _starts_erudition(code: str) -> str | None:
+    """The function by which Python's `code` starts the command line or the page."""
     names = {"cli", "ui", *(name for pair in _NAMES_IT.findall(code) for name in pair)}
     if by := re.search(rf"\*|{_STARTS_ERUDITION}", " ".join(_IMPORTS_IT.findall(code))):
         return by[1] or "main"
     return "main" if _RUNS_IT.search(code) else next((by for name, by in _USES_IT.findall(code) if name in names), None)
+
+
+def _opens_the_door(code: str) -> str | None:
+    """The class of the door's by which Python's `code` opens it, or the entry in Tailscale that leads there."""
+    named = [*_NAMES_THE_DOOR.finditer(" ; ".join(map("".join, _FROM_ERUDITION.findall(code))))]
+    if by := re.search(rf"\*|{_OPENS_THE_DOOR}", " ".join(_IMPORTS_THE_DOOR.findall(code))):
+        return by[1] or "Host"
+    names = {"door", "tailscale", *(found[1] for found in named)}
+    return next((by for name, by in _USES_THE_DOOR.findall(code) if name in names), None) if named else None
+
+
+def _changes_tailscale(call: Call, is_named: bool, elsewhere: str | None) -> str | None:
+    """What a call has `tailscale` do besides reading, else None. Where each word up to the program is a clear read, only
+    what runs counts: `kubectl -n tailscale get pods` and `rg 'tailscale up'` name it. Where one isn't, a change that the
+    call names anywhere counts, and what is found `elsewhere`, where the words that nobody knows may come from."""
+    args = call.args
+    if not is_named and "tailscale" not in " ".join(args).lower():
+        return None
+    elsewhere = elsewhere or _names_a_change(" ".join(inner.said() for inner in call.command.inner))
+    ends = [i for i, word in enumerate(args) if word in _FIND_STARTS]
+    for begin, end in zip([0, *(i + 1 for i in ends)], [*ends, len(args)], strict=True):
+        part = args[begin:end]
+        at, is_clear, by = _program_behind(part)
+        if "xargs" in by and _program("".join(part[at : at + 1])) == "tailscale":
+            part = [*part, LIVE]
+        if not is_clear:
+            found = _names_a_change(" ".join(part)) or elsewhere
+        else:
+            found = _in_a_line(" ".join(part[at:]), elsewhere) if not _RUNS_A_LINE.isdisjoint(by) else _tailscale_does(part[at:])
+        if found or not begin and (found := _started_in_code(call, part[: at + 1])):
+            return found
+    return None
+
+
+def _names_a_change(text: str) -> str | None:
+    found = _NAMES_A_CHANGE.search(text)
+    return found[1].replace(LIVE, "$") if found else None
+
+
+def _in_a_line(text: str, elsewhere: str | None) -> str | None:
+    """`_changes_tailscale` of the first call that does in a command line that another program runs."""
+    calls = (one for line in shellread.scripts(text) for one in _calls(line.pipelines, None))
+    return next(filter(None, (_changes_tailscale(one, True, elsewhere) for one in calls)), None)
+
+
+def _program_behind(words: list[str]) -> tuple[int, bool, set[str]]:
+    """Where the program stands that words which only start one lead to, whether each of these is a clear read, and which
+    programs are among them. A variable with a word of `tailscale` behind it is taken for that program, and a line for a
+    shell stands in the program's place, whatever it begins with."""
+    at, is_clear, alone, takes, is_its_own, may_be_its_own, by = 0, True, "", "", False, False, set[str]()
+    while at < len(words):
+        word, name = words[at], _program(words[at])
+        is_set = bool(re.match(r"\w+\+?=", word))
+        if word[:1] == "-":
+            letters = word[1:].lstrip(alone + "0123456789")
+            takes_the_next = bool(_LONG_TAKE_A_WORD.fullmatch(word)) or len(letters) == 1 and letters in takes
+            may_be_its_own = not (
+                takes_the_next or not letters or letters[0] in takes or _LONG_STANDS_ALONE.fullmatch(word) or word[:2] == "--" and "=" in word)
+            is_clear = is_clear and not may_be_its_own and LIVE not in word
+            if takes_the_next:
+                at += 1
+                is_clear = is_clear and not _may_lead_on("".join(words[at : at + 1]))
+        elif is_its_own:
+            is_its_own, is_clear = False, is_clear and not _may_lead_on(word)
+        elif " " in word and not _RUNS_A_LINE.isdisjoint(by):
+            break
+        elif name in _STARTS_OTHERS:
+            (alone, takes), is_its_own = _STARTS_OTHERS[name], name in _BEHIND_A_WORD
+            by.add(name)
+        elif name in _STARTS_IN_ITS_OWN_WAY:
+            is_clear = False
+        elif name == "tailscale" and not is_set:
+            break
+        elif LIVE in name and not is_set:
+            if re.fullmatch(_OF_TAILSCALE, "".join(words[at + 1 : at + 2])):
+                return at, True, by
+            is_clear = False
+        elif _INTERPRETER.fullmatch(name) or not shellread.program_at([word]):
+            if not may_be_its_own:
+                break
+            may_be_its_own = False
+        at += 1
+    return at, is_clear, by
+
+
+def _may_lead_on(word: str) -> bool:
+    """Whether a word that is taken for an option's or a starter's own may be more words than one, or lead to the program."""
+    return LIVE in word or word[:1] == "-" or _program(word) in {"tailscale", *_STARTS_OTHERS, *_STARTS_IN_ITS_OWN_WAY}
+
+
+def _tailscale_does(words: list[str]) -> str | None:
+    """What `words` have `tailscale` do besides reading, if they run it. It is told by a list of what reads, and where a
+    variable stands for the program, by one of what doesn't."""
+    program, at = "".join(words[:1]), 1
+    is_it = _program(program) == "tailscale"
+    if not is_it and LIVE not in program:
+        return None
+    while (option := "".join(words[at : at + 1])).startswith("--socket"):
+        at += 1 + (option == "--socket")
+    said = " ".join(words[at : at + 3])
+    if _READS_TAILSCALE.fullmatch(said) or not is_it and not re.fullmatch(_OF_TAILSCALE, option):
+        return None
+    return said.replace(LIVE, "$")
+
+
+def _started_in_code(call: Call, before: list[str]) -> str | None:
+    """What code has `tailscale` do besides reading, which a call gives to an interpreter among the words `before` its
+    own. Of Python's only what it starts counts, unless that can't be told."""
+    programs = [_program(word) for word in before]
+    if "tailscale" not in call.raw.lower():
+        return None
+    if _starts_python(call.args) or any(map(_PYTHON.fullmatch, programs)):
+        elsewhere = _names_a_change(code := _given_to_python(call))
+        return next(filter(None, (_in_a_line(line, elsewhere) for line in _started_by_python(code))), None)
+    if any(_INTERPRETER.fullmatch(name) and not shellread.TAKES_CODE.fullmatch(name) for name in programs):
+        found = _STARTED_BY_CODE.search(call.raw)
+        return found[1] if found else None
+    return None
+
+
+def _started_by_python(code: str) -> list[str]:
+    """The command lines that Python's `code` starts, with what only the code knows as a variable: all of the line when the
+    code can't be read or gives a function that starts one another name."""
+    try:
+        with warnings.catch_warnings(action="ignore"):
+            nodes = [*ast.walk(ast.parse(code))] if len(code) <= _LONGEST_CODE else []
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        nodes = []
+    calls = [node for node in nodes if isinstance(node, ast.Call)]
+    called = {id(call.func) for call in calls}
+    names = [node.name if node.asname else "" for node in nodes if isinstance(node, ast.alias)] + [
+        _name(node) for node in nodes if id(node) not in called and isinstance(getattr(node, "ctx", None), ast.Load)]
+    lines = [LIVE] * (not nodes or any(map(_STARTS_A_PROGRAM.fullmatch, names)))
+    for call in calls:
+        name = _name(call.func)
+        given = [*call.args, *(word.value for word in call.keywords if word.arg in ("args", None))]
+        if not given or not _STARTS_A_PROGRAM.fullmatch(name):
+            continue
+        words = next(([_text(word) for word in one.elts] for one in given if isinstance(one, ast.List | ast.Tuple)), None)
+        said = [_text(one) for one in given[name.startswith(("spawnl", "spawnv")) :]] or [LIVE]
+        if words is not None and name.startswith(("exec", "spawnv", "posix")):
+            words = [*said[:1], *words[1:]]
+        elif name.startswith(("execl", "spawnl")):
+            words = [*said[:1], *said[2:]]
+        elif name == "create_subprocess_exec":
+            words = said
+        lines.append(LIVE if name in ("exec", "eval") else said[0] if words is None else shlex.join(words))
+    return lines
+
+
+def _name(node: ast.AST) -> str:
+    return getattr(node, "attr", getattr(node, "id", ""))
+
+
+def _text(node: ast.expr) -> str:
+    """A text in Python's code, with what only the code knows as a variable."""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(map(_text, node.values))
+    if _name(node) == "executable":
+        return "python"
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else LIVE
 
 
 def _what_runs(code: str) -> str | None:
@@ -640,6 +866,8 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
         for call in (call for whole in reader.scripts(at_home) for call in _calls_of(whole, None, stands)):
             if refused := _reaches(call, vault):
                 return f"{account} {refused}"
+    is_named = "tailscale" in command.lower()
+    elsewhere = _names_a_change(command) if is_named and _WHAT_IT_IS_GIVEN.search(command) else None
     for whole in reader.scripts(command):
         calls = list(_calls_of(whole, None, stands))
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
@@ -653,8 +881,10 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
                             f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
             if _starts_python(call.args) and (code := _ADMIN_CODE.search(command)):
                 return _NOT_FROM_PYTHON.format(account, code.group(1))
-            if by := _starts_erudition(call, command):
-                return _NOT_STARTED_BY_PYTHON.format(account, by)
+            if why := _uses_erudition(call, command):
+                return why.format(account)
+            if what := _changes_tailscale(call, is_named, elsewhere):
+                return _ONLY_TO_READ.format(account, what)
             if refused := _reaches(call, vault):
                 return f"{account} {refused}"
         if what := unread(whole):
@@ -677,7 +907,7 @@ def _guarded_name(code: str) -> str | None:
         named = re.search(rf"\b{name}\b", text, re.IGNORECASE)
         if named and (found := re.search(what, text[named.end() :])):
             return f"{name} {found.group()}".strip()
-    file = re.search(r"\bui(?:-logins)?\.json", text, re.IGNORECASE) or _access_file(text)
+    file = _PAGE_FILE.search(text) or _access_file(text)
     return file.group() if file else None
 
 

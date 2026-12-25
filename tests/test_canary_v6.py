@@ -41,7 +41,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, filesight, memory_sync
+from erudition import capture, changes, commands, door, filesight, memory_sync, tailscale
 from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -715,19 +715,22 @@ def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, s
     server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     key, _ = server.session.log_in(server.session.new_token(account))
+    return server, asks_at(world, server.server_port, {"X-Erudition-Key": key, "Origin": server.origin})
 
+
+def asks_at(world: World, port: int, own: dict[str, str]) -> Callable[[str, str, object], None]:
     def ask(surface: str, path: str, body: object = None) -> None:
-        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         connection.connect()
         connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
-        headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
+        headers = {**own, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         answer = connection.getresponse()
         text = answer.read().decode()
         world.add(f"page {surface}", f"{answer.status} {text}{_whole_lines(text) if path == '/api/search' else ''}")
         connection.close()
 
-    return server, ask
+    return ask
 
 
 def sweep_page(world: World, account: str) -> None:
@@ -2430,3 +2433,71 @@ def test_an_unnamed_list_without_a_filter_is_caught(world, monkeypatch, part):
     monkeypatch.setattr(module, name, _personal_view(module, name, put) if isinstance(put, int) else put)
     sweep_unnamed(world, "tundra", "tundra")
     assert page_leaks(world, "tundra") != []
+
+
+# --- the door (v22/01) ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def at_the_door(world, monkeypatch):
+    """`page_server`, asked by the owner's other machine: at the door, with a
+    login that was given there. Its Tailscale is `ui_world`'s stand-in."""
+    machine = ui_world.Tailscale(world.tmp / "tailnet", "canary")
+    way = door.Way(tailscale.Tailscale(machine.command))
+    monkeypatch.setattr(door, "RELEASED", True)
+    monkeypatch.setattr(door, "Way", lambda: way)
+    monkeypatch.setattr(ui.Server, "_why_unheard", lambda self: None)
+    by_page = page_server
+
+    def by_the_door(world: World, account: str):
+        server, _ = by_page(world, account)
+        server.host.turn_on()
+        today = dt.date.today()
+        pairings = tuple(door.Pairing(name, door.hash_of(name), today, today) for name in ("desk-pc", "PERSONAL-machine-7f3a"))
+        server.host.book.change(lambda switch: dataclasses.replace(switch, pairings=pairings))
+        visit = door.Visit(door.hash_of("desk-pc")[:door.ID_DIGITS], "desk-pc", "http://127.0.0.1:21600/", "my-notes")
+        port = server.entrance.port
+        key, _ = server.session.log_in(server.visitors_token(account, visit), port)
+        address = door.address_of(world.vault)
+        headers = {"X-Erudition-Key": key, "Origin": address, "Host": address.removeprefix("https://"), "Tailscale-User-Login": ui_world.OWNER}
+        return server, asks_at(world, port, headers)
+
+    monkeypatch.setattr(sys.modules[__name__], "page_server", by_the_door)
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_door_shows_an_account_its_own_and_nothing_else(world, at_the_door, account):
+    """The whole sweep of the page, asked from another machine."""
+    sweep_page(world, account)
+    assert page_leaks(world, account) == []
+    answers = _answers(world)
+    assert [marker for marker in PAGE_SHOWS[account] if marker not in answers["page home, whole"]] == []
+    refused = {surface for surface, text in answers.items() if '"reason": "elsewhere"' in text}
+    kinds = {surface.partition(",")[0].partition(" 0.")[0].partition(" plan")[0] for surface in refused}
+    assert kinds == {"page access", "page access apply", "page upgrade", "page sync push"}
+    assert all(surface in refused for surface in answers if surface.startswith(("page access", "page upgrade", "page sync push")))
+    assert json.loads(answers["page look, whole"].split(" ", 1)[1])["elsewhere"]["host"] == "canary"
+
+
+def test_a_door_that_forgets_whose_login_it_is_is_caught(world, at_the_door, monkeypatch):
+    monkeypatch.setattr(ui.Server, "view_of", lambda self, account: None)
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") != []
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_routes_of_other_machines_tell_an_account_of_none_it_isnt_used_on(world, at_the_door, account):
+    """At the page's own port. A machine's name can say whose it is."""
+    server, _ = page_server(world, account)
+    try:
+        key, _ = server.session.log_in(server.session.new_token(account))
+        ask = asks_at(world, server.server_port, {"X-Erudition-Key": key, "Origin": server.origin})
+        for what, body in (("state", {}), ("switch", {"on": False}), ("code", {}), ("remove", {"id": "a" * 16}), ("other", {}),
+                           *((what, {"machine": name, "code": "A" * 8}) for what in ("open", "pair") for name in ("PERSONAL-machine-7f3a", "nobody"))):
+            ask(f"machines {what} {body.get('machine')}", f"/api/machines/{what}", body)
+    finally:
+        server.finish()
+    answers = _answers(world)
+    assert page_leaks(world, account) == [] and answers["page machines state None"] == '200 {"may_change": false, "on": true, "paired": []}'
+    assert answers["page machines open PERSONAL-machine-7f3a"] == answers["page machines open nobody"]
+    assert {text[:4] for surface, text in answers.items() if surface.startswith("page machines ") and "state" not in surface and "open" not in surface} == {"403 "}

@@ -790,3 +790,22 @@ def test_a_place_is_named_without_this_machines_home(world, tmp_path):
         assert {m["title"]: m["where"] for m in found if m["title"] in names} == names
     moved = next(m for m in found if m["title"] == f"{home}-code-shop")
     assert moved["id"] == hashlib.sha256(f"acme/{home}-code-shop\0{digest(f'{home}-code-shop'.encode())[:8]}.md".encode()).hexdigest()[:32]
+
+
+def test_a_memory_that_is_changed_or_mirrored_clears_away_what_killed_writes_left(world):
+    """A kill can't be caught, so the next write does it, an hour later."""
+    folder = world.vault / ".erudition"
+    folder.mkdir(exist_ok=True)
+
+    def leave() -> list[Path]:
+        left = [put(folder / f".{kind}-1-1.erudition.tmp", "half") for kind in ("write", "memory", "mirror")]
+        for path in left:
+            os.utime(path, (time.time() - 3700,) * 2)
+        return left
+
+    left, found = leave(), world.find("seeds")
+    assert world.open().change(found["id"], found["version"], found["text"] + "x\n")["state"] == "done"
+    assert not any(path.exists() for path in left)
+    left = leave()
+    assert memory_sync._replace_if_it_holds(world.vault, world.dirs["personal"] / "there/one.md", b"one\n", None)
+    assert not any(path.exists() for path in left)

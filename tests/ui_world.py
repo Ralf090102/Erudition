@@ -6,12 +6,22 @@ session, git, account-tagged and odd lines. Every time in it is fixed:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import http.client
 import json
 import os
+import shutil
+import socket
+import ssl
 import sys
+import threading
 import time
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -234,3 +244,404 @@ def link_in_a_circle(one: Path, two: Path) -> None:
 def is_link(path: Path) -> bool:
     """Whether something like what `link` makes lies there, wherever it leads."""
     return path.is_symlink() or (sys.platform == "win32" and bool(os.lstat(path).st_reparse_tag))
+
+
+# --- two machines of one tailnet (v22/01) ------------------------------------------------
+
+TAILNET = "tail0000.ts.net"
+OWNER = "someone@example.com"
+STAND_IN = '''\
+"""Stands in for `tailscale`: this machine's part of a made-up tailnet is the
+JSON file it is given, which each change of an entry writes. It answers as
+1.106 does, writes down what it was asked, and plays the states its file names
+in `plays`: `silent` and `denied` for a change, `mute` for any question."""
+import json, os, sys, time
+
+path, asked = sys.argv[1], sys.argv[2:]
+with open(path + ".calls", "a", encoding="utf-8") as log:
+    log.write(json.dumps(asked) + "\\n")
+with open(path, encoding="utf-8") as file:
+    me = json.load(file)
+plays, name = me["plays"], me["name"]
+
+
+def ends(code, said):
+    print(said, file=sys.stderr)
+    sys.exit(code)
+
+
+def answers(document):
+    print(json.dumps(document))
+    sys.exit(0)
+
+
+if "mute" in plays:
+    time.sleep(60)
+if "no daemon" in plays:
+    ends(1, "failed to connect to local Tailscale service; is Tailscale running?")
+if asked == ["status", "--json"]:
+    folder, others = os.path.dirname(path), {}
+    for other in sorted(os.listdir(folder)):
+        if other.endswith(".json") and os.path.join(folder, other) != path:
+            with open(os.path.join(folder, other), encoding="utf-8") as file:
+                peer = json.load(file)
+            others[f"nodekey:{peer['name']}"] = {"HostName": peer["name"], "DNSName": peer["name"] + ".", "UserID": 7, "Online": peer["online"]}
+    answers({"Version": "1.106.4", "BackendState": me["backend"], "MagicDNSSuffix": name.partition(".")[2],
+             "Self": {"HostName": name, "DNSName": name + ".", "UserID": 7, "Online": True, **({"Tags": ["tag:x"]} if "tagged" in plays else {})},
+             "CertDomains": me["certs"], "Peer": others, "User": {"7": {"ID": 7, "LoginName": me["login"]}}})
+if me["backend"] != "Running":
+    ends(1, "Tailscale is stopped.")
+if asked == ["serve", "status", "--json"]:
+    answers(me["serve"])
+if asked[0] != "serve" or not any(word.startswith("--https=") for word in asked):
+    ends(2, "the stand-in knows no such command")
+if "silent" in plays:
+    time.sleep(60)
+if "denied" in plays:
+    ends(1, "sending serve config: Access denied: serve config denied\\n\\nUse 'sudo tailscale serve' to not require root.")
+port = next(word for word in asked if word.startswith("--https=")).partition("=")[2]
+serve, at = me["serve"], f"{name}:{port}"
+if asked[-1] == "off":
+    if at not in serve.get("Web", {}):
+        ends(1, "error: failed to remove web serve: handler does not exist")
+    del serve["Web"][at], serve["TCP"][port]
+else:
+    serve.setdefault("TCP", {})[port] = {"HTTPS": True}
+    serve.setdefault("Web", {}).setdefault(at, {"Handlers": {}})["Handlers"]["/"] = {"Proxy": asked[-1]}
+me["serve"] = {part: held for part, held in serve.items() if held}
+with open(f"{path}.{os.getpid()}", "w", encoding="utf-8") as file:
+    json.dump(me, file)
+os.replace(f"{path}.{os.getpid()}", path)
+if "after" in plays:
+    time.sleep(60)
+print("Available within your tailnet:")
+'''
+
+
+class Tailscale:
+    """One machine's stand-in for `tailscale`, in `folder` with those of its
+    tailnet: what it was asked, and what the machine is and does."""
+
+    def __init__(self, folder: Path, machine: str, login: str = OWNER):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.machine, self.path, self.script = machine, folder / f"{machine}.json", folder / "tailscale.py"
+        self.script.write_text(STAND_IN, encoding="utf-8")
+        name = f"{machine}.{TAILNET}"
+        self._write({"name": name, "login": login, "backend": "Running", "certs": [name], "online": True, "serve": {}, "plays": []})
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        return sys.executable, "-I", str(self.script), str(self.path)
+
+    @property
+    def is_now(self) -> dict:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _write(self, me: dict) -> None:
+        temp = self.path.with_suffix(".new")
+        temp.write_text(json.dumps(me), encoding="utf-8")
+        os.replace(temp, self.path)
+
+    def becomes(self, **changed: object) -> None:
+        self._write({**self.is_now, **changed})
+
+    def plays(self, *parts: str) -> None:
+        self.becomes(plays=list(parts))
+
+    def entry(self, port: int, to: str, host: str = "", **more: object) -> None:
+        """An entry that somebody made in `tailscale serve`, beside those there."""
+        serve = self.is_now["serve"]
+        serve.setdefault("TCP", {})[str(port)] = {"HTTPS": True}
+        serve.setdefault("Web", {})[f"{host or self.is_now['name']}:{port}"] = {"Handlers": {"/": {"Proxy": to}, **more}}
+        self.becomes(serve=serve)
+
+    @property
+    def entries(self) -> dict[str, dict]:
+        """Where each entry leads, by its machine's name and port."""
+        return {at: {path: to.get("Proxy") for path, to in web["Handlers"].items()} for at, web in self.is_now["serve"].get("Web", {}).items()}
+
+    @property
+    def asked(self) -> list[list[str]]:
+        calls = Path(f"{self.path}.calls")
+        return [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+
+    @property
+    def changes(self) -> list[list[str]]:
+        return [words for words in self.asked if words[0] == "serve" and words[1] != "status"]
+
+
+def until(fact: Callable[[], object], within: float = 20) -> None:
+    """Wait for what another thread or process does."""
+    last = time.monotonic() + within
+    while not fact():
+        assert time.monotonic() < last, "it didn't happen"
+        time.sleep(0.02)
+
+
+class Tailnet:
+    """The network between made-up machines. Each has a stand-in for its
+    `tailscale`, and one relay plays every machine's `tailscale serve`: it
+    speaks TLS with a certificate for the machine that is asked for by name,
+    passes a request to where the machine's entry leads, takes out whatever
+    `Tailscale-*` and `X-Forwarded-*` the caller wrote, writes its own, and
+    leaves `Host` as it is (specs/v22/evidence/connection.md). `login` is
+    whoever asks.
+
+    A program of ours reaches it by `dialer(folder, port)`; a browser by
+    `--host-resolver-rules`, see `browser_rules`."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.login = folder / "tailnet", OWNER
+        self.machines: dict[str, Tailscale] = {}
+        self.passed: list[tuple[str, str, str]] = []
+        """Each request that reached a machine: its name, the path and the body."""
+        self._made_by = _Certificates(folder / "certificates")
+        self.trusted = self._made_by.root
+        self._server = _Relay(self)
+        self.port = self._server.server_address[1]
+        threading.Thread(target=self._server.serve_forever, args=(0.05,), name="tailnet", daemon=True).start()
+
+    def machine(self, name: str) -> Tailscale:
+        """The stand-in of a machine, new or known."""
+        if name not in self.machines:
+            self.machines[name] = Tailscale(self.folder, name)
+        return self.machines[name]
+
+    @property
+    def browser_rules(self) -> str:
+        """For Chromium's `--host-resolver-rules`; the certificates are made
+        up, so it wants `ignore_https_errors` too."""
+        return f"MAP *.{TAILNET}:* 127.0.0.1:{self.port}"
+
+    def closes(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def dialer(folder: Path, port: int) -> Callable[[str, int, float], socket.socket]:
+    """How a program connects to a machine of the `Tailnet` whose relay is at
+    `port`: `folder` holds the stand-ins, which say what is there."""
+    def dial(name: str, at: int, within: float) -> socket.socket:
+        said = next((me for me in _all_of(folder) if me["name"] == name), None)
+        if said is None:
+            raise socket.gaierror(8, "nodename nor servname provided, or not known")
+        is_open = said["backend"] == "Running" and f"{name}:{at}" in said["serve"].get("Web", {})
+        if not said["online"] or not is_open and "drops" in said["plays"]:
+            time.sleep(within)
+            raise TimeoutError("timed out")
+        if not is_open:
+            raise ConnectionRefusedError(61, "Connection refused")
+        return socket.create_connection(("127.0.0.1", port), within)
+
+    return dial
+
+
+def _all_of(folder: Path) -> list[dict]:
+    return [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("*.json")]
+
+
+class _Certificates:
+    """A made-up authority, new for each `Tailnet`, and its certificates."""
+
+    def __init__(self, folder: Path):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        folder.mkdir(parents=True, exist_ok=True)
+        self.folder, self.root = folder, folder / "root.pem"
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.root.write_bytes(self._signed("made-up root", self.key, True))
+        self.contexts: dict[str, ssl.SSLContext] = {}
+
+    def _signed(self, name: str, key: Any, is_root: bool) -> bytes:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+
+        def named(text: str) -> x509.Name:
+            return x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, text)])
+
+        now = dt.datetime.now(dt.timezone.utc)
+        made = (x509.CertificateBuilder().subject_name(named(name[:60])).issuer_name(named("made-up root")).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(days=400)).not_valid_after(now + dt.timedelta(days=400))
+                .add_extension(x509.BasicConstraints(is_root, None), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.key.public_key()), critical=False))
+        if is_root:
+            made = made.add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+        else:
+            made = made.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+        return made.sign(self.key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    def of(self, name: str) -> ssl.SSLContext:
+        """What a server that is `name` shows."""
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        if name not in self.contexts:
+            key, path = ec.generate_private_key(ec.SECP256R1()), self.folder / f"{name}.pem"
+            path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+                             + self._signed(name, key, False))
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(path)
+            self.contexts[name] = context
+        return self.contexts[name]
+
+
+class _Relay(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, tailnet: Tailnet):
+        super().__init__(("127.0.0.1", 0), _Relayed)
+        self.tailnet, self.certificates = tailnet, tailnet._made_by
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(self.certificates.folder / f"{self._shows('nobody')}.pem")
+        self.context.sni_callback = self._asked_for
+
+    def _shows(self, name: str) -> str:
+        self.certificates.of(name)
+        return name
+
+    def _asked_for(self, connection: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+        connection.context = self.certificates.of(str(name))
+        connection.asked_for = name  # type: ignore[attr-defined]
+
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        with contextlib.suppress(OSError):
+            request.settimeout(30)
+            with self.context.wrap_socket(request, server_side=True) as secured:
+                _Relayed(secured, client_address, self)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Whoever hung up is no error of the relay."""
+
+
+class _Relayed(BaseHTTPRequestHandler):
+    server: _Relay
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._pass_on()
+
+    do_POST = do_PUT = do_HEAD = do_OPTIONS = do_GET
+
+    def _pass_on(self) -> None:
+        tailnet, name = self.server.tailnet, getattr(self.connection, "asked_for", None)
+        me = next((me for me in _all_of(tailnet.folder) if me["name"] == name), None)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        entries = {at: web["Handlers"] for at, web in me["serve"].get("Web", {}).items() if at.startswith(f"{name}:") and at != f"{name}:443"} if me else {}
+        handlers = entries.get(self.headers.get("Host") or "") or next(iter(entries.values()), {})
+        to = max((path for path in handlers if self.path.startswith(path)), key=len, default=None)
+        self.close_connection = True
+        if to is None:
+            return self._answers(404, [], b"")
+        tailnet.passed.append((str(name), self.path, body.decode(errors="replace")))
+        theirs = [(key, value) for key, value in self.headers.items() if not key.lower().startswith(("tailscale-", "x-forwarded-"))]
+        own = [("Tailscale-User-Login", tailnet.login), ("Tailscale-User-Name", "Someone"), ("X-Forwarded-For", "100.64.0.9"), ("X-Forwarded-Proto", "https"),
+               ("X-Forwarded-Host", self.headers.get("Host") or "")]
+        back = http.client.HTTPConnection("127.0.0.1", urlsplit(handlers[to]["Proxy"]).port, timeout=30)
+        try:
+            back.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
+            for key, value in [*theirs, *(own if tailnet.login else [])]:
+                back.putheader(key, value)
+            back.endheaders(body)
+            answer = back.getresponse()
+            self._answers(answer.status, answer.getheaders(), answer.read())
+        except OSError:
+            self._answers(502, [], b"")
+        finally:
+            back.close()
+
+    def _answers(self, status: int, headers: list[tuple[str, str]], body: bytes) -> None:
+        self.send_response_only(status)
+        for key, value in headers:
+            if key.lower() not in ("content-length", "connection", "transfer-encoding"):
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+
+def with_page(vault: Path, host: str, page: str | None) -> None:
+    """That machine's file, as it says that its page is open at `page`."""
+    path = vault / f"System/health/{host}.json"
+    said = json.loads(path.read_text(encoding="utf-8"))
+    said.pop("page", None)
+    path.write_text(json.dumps({**said, **({"page": page} if page else {})}), encoding="utf-8")
+
+
+def paired(vault: Path, *machines: str) -> None:
+    """This machine can open those machines' pages."""
+    write(vault, ".erudition/ui-paired.json", json.dumps({machine: "s" * 43 for machine in machines}))
+
+
+SERVES = """\
+import json, os, sys
+if "UI_WORLD_CLOCK" in os.environ:
+    import ui_world
+    ui_world.shift_clock()
+from erudition import ui
+import ui_world
+sys.exit(ui.run(sys.argv[1:], ui.Limits(), (sys.executable, "-c", "print('{}')"), ui_world.its_way()))
+"""
+"""A server of one of the `Machines`, for a check that starts its own."""
+
+
+class Machines:
+    """Two machines of one owner, and the made-up tailnet between them. The
+    vault that a test has built is `my-laptop`'s; `desk-pc` has a copy of it
+    and of the home folder. `environment` is what a server's process is
+    started with there; its code gets the way to the other machine from
+    `its_way`. No git carries files between the two: `sync` stands for that."""
+
+    def __init__(self, tmp: Path, vault: Path, pages: range, doors: range, released: bool = True):
+        self.tailnet, self.pages, self.doors, self.released = Tailnet(tmp), pages, doors, released
+        self.vaults, self.homes = {HOST: vault}, {HOST: Path(os.environ["HOME"])}
+        away = tmp / "desk"
+        left_out = shutil.ignore_patterns("ui*", ".git")
+        self.vaults["desk-pc"] = Path(shutil.copytree(vault, away / "desk-vault", ignore=left_out, symlinks=True))
+        self.homes["desk-pc"] = Path(shutil.copytree(self.homes[HOST], away / "home", symlinks=True))
+        for name in self.vaults:
+            self.tailnet.machine(name)
+
+    def environment(self, name: str, account_folder: str | None = None) -> dict[str, str]:
+        """For a process on that machine, as the personal account or as the
+        one with that folder in its home."""
+        home, me = str(self.homes[name]), self.tailnet.machine(name)
+        way = {"command": me.command, "folder": str(self.tailnet.folder), "relay": self.tailnet.port, "trusted": str(self.tailnet.trusted),
+               "doors": [self.doors.start, self.doors.stop], "released": self.released}
+        others = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
+        return {**others, "HOME": home, "USERPROFILE": home, "ERUDITION_VAULT_PATH": str(self.vaults[name]), "ERUDITION_HOST": name,
+                "UI_TAILNET": json.dumps(way), "UI_PORTS": json.dumps([self.pages.start, self.pages.stop]),
+                "PYTHONPATH": os.pathsep.join((str(Path(__file__).parent), os.environ.get("PYTHONPATH", ""))),
+                **({"CLAUDE_CONFIG_DIR": str(self.homes[name] / account_folder)} if account_folder else {})}
+
+    def sync(self) -> None:
+        """What each machine says of itself reaches the other."""
+        for name, vault in self.vaults.items():
+            said = vault / f"System/health/{name}.json"
+            for other in self.vaults.values():
+                if other != vault and said.exists():
+                    write(other, f"System/health/{name}.json", said.read_text(encoding="utf-8"))
+
+    def closes(self) -> None:
+        self.tailnet.closes()
+
+
+def its_way() -> Any:
+    """For a server's process on one of the `Machines`; None for any other.
+    It turns on what a release would hold."""
+    from erudition import door, tailscale, ui
+
+    said = os.environ.get("UI_TAILNET")
+    ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
+    if said is None:
+        return None
+    way = json.loads(said)
+    tailscale.PORTS, door.RELEASED = range(*way["doors"]), way["released"]
+    return door.Way(tailscale.Tailscale(tuple(way["command"])), dialer(Path(way["folder"]), way["relay"]),
+                    lambda: ssl.create_default_context(cafile=way["trusted"]))
