@@ -87,7 +87,14 @@ class Claim:
     done is held against the disk."""
 
 
-NOT_DONE = re.compile(r"Not (saved|added|deleted|undone|kept)|This draft changed|handled elsewhere|Changed elsewhere|Changed since|changed meanwhile|is there twice|can't be changed|isn't known|No answer|no answer", re.I)
+OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
+NOT_DONE = {
+    "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
+    "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
+    "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|No answer|Nothing was approved",
+}
+"""How the page says that this isn't done. Whose words two claims of a tab
+could be is held against neither."""
 
 
 def disk(stage: Ground) -> dict[str, str]:
@@ -296,7 +303,7 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "") -> None:
         self.claims = [one for one in self.claims if (one.tab, one.verb, one.about) != (tab, verb, about)]
-        self.claims.append(Claim(tab, verb, about, re.compile(done), NOT_DONE, holds, undone, row, toast, self.stage.elapsed))
+        self.claims.append(Claim(tab, verb, about, re.compile(done), re.compile(NOT_DONE.get(verb, "No answer|isn't known|Not saved"), re.IGNORECASE), holds, undone, row, toast, self.stage.elapsed))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -531,7 +538,8 @@ class Judge:
         for how, marks in (("the answer", look.leaks), ("shown", look.held)):
             for where, mark in marks:
                 if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
-                    self._say("R3", f"{self.place(look)}/{where}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
+                    waits = ", until the person stops typing" if look.writes and not mark.startswith(world.HIDDEN) and how == "shown" else ""
+                    self._say("R3", f"{self.place(look)}/{where}{waits}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def forbidden(self, tab: Tab, number: int) -> str:
         """The marks that may not show in the tab now, as a pattern."""
@@ -544,7 +552,8 @@ class Judge:
         return "|".join(f"{mark}[a-z]+" for mark in marks)
 
     def _claims(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
-        for claim in list(self.claims):
+        them = list(self.claims)
+        for claim in them:
             look = looks.get(claim.tab)
             if look is None or claim.is_left:
                 if is_quiet:
@@ -565,7 +574,7 @@ class Judge:
                     self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
             elif failed:
                 self.claims.remove(claim)
-                if not claim.others:
+                if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done")
             elif claim.is_held and is_quiet or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
@@ -678,6 +687,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         if not found:
             return None
         if not last:
+            tab.run("() => __walk.calm()")
             stage.settle(max([QUIET, *(place.get("late", {}).get(region([one], own, new), 0) for one in found)]))
     name, where, later = place["name"], region(found[:1], own, new), ""
     if not place["follows"]:

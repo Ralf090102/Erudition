@@ -371,6 +371,8 @@ def look_changed(stage: Stage, n: int) -> Did | None:
     path = stage.vault / world.SETTINGS
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
+    except PermissionError:
+        return None
     except (OSError, ValueError):
         held = {}
     account = ("personal", world.ACCOUNT)[n % 2]

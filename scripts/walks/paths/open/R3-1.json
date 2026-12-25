@@ -1,0 +1,13 @@
+{
+  "name": ["R3", "home/the document, until the person stops typing", ""],
+  "also": [["R3", "*, until the person stops typing", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1, "then": 0},
+    {"do": "press", "tab": 0, "k": "edit d1"}
+  ],
+  "expected": "nothing of “zql4good”, which this account may not see",
+  "seen": "it stands in the document"
+}

@@ -82,8 +82,10 @@
     if (found && found.until === undefined) faults.splice(faults.indexOf(found), 1);
     return found;
   }
+  const cuts = new Set();
   const never = signal => new Promise((_, fail) => {
     const end = () => fail(signal.reason);
+    cuts.add(() => fail(new TypeError("Failed to fetch")));
     if (signal?.aborted) end(); else signal?.addEventListener("abort", end);
   });
   async function carried(url, options) {
@@ -276,9 +278,15 @@
   /* All that the page holds, as another person at this browser could read it. */
   function holds(pattern) {
     const found = [], look = (where, text) => { for (const one of new Set(String(text).match(pattern) ?? [])) found.push([where, one]); };
-    look("the document", document.documentElement.outerHTML);
+    const typed = els => [...els].map(el => el.value).join("\n");
+    let whole = document.documentElement.outerHTML;
+    for (const form of document.querySelectorAll("form.edit")) {
+      look("an open form", `${form.outerHTML}\n${typed(form.querySelectorAll("input, textarea"))}`);
+      whole = whole.replace(form.outerHTML, "");
+    }
+    look("the document", whole);
     if (location.protocol !== "http:") return found;
-    look("a field", [...document.querySelectorAll("input, textarea")].map(el => el.value).join("\n"));
+    look("a field", typed([...document.querySelectorAll("input, textarea")].filter(el => !el.closest("form.edit"))));
     look("the tab's title or address", `${document.title} ${decodeURIComponent(location.href.replace(/%(?![0-9a-f]{2})/gi, "%25"))}`);
     look("the history entry", JSON.stringify(history.state));
     for (const [name, store] of [["the tab's storage", sessionStorage], ["the browser's storage", localStorage]]) {
@@ -327,6 +335,8 @@
     advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     calm() { faults = []; },
+    /* The server is gone, and with it what it hadn't answered. */
+    cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },
     secrets(source) { if (source !== hides) told = false; hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
     folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },

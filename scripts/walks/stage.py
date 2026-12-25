@@ -143,6 +143,11 @@ class Stage(Ground):
     def open_tabs(self) -> Iterator[Tab]:
         yield from (tab for tab in self.tabs if tab is not None and not tab.page.is_closed())
 
+    def kill(self) -> None:
+        super().kill()
+        for tab in self.open_tabs():
+            tab.run("() => __walk.cut()")
+
     # --- time ----------------------------------------------------------------
 
     def pass_time(self, seconds: float, only: Tab | None = None) -> None:
