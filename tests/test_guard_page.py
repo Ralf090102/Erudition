@@ -539,7 +539,7 @@ ORDINARY = ["kubectl -n tailscale get pods", "helm -n tailscale get values x", "
 
 @pytest.mark.parametrize("command", [
     *ORDINARY, "systemctl restart tailscale", "kubectl --namespace tailscale set image x y", "terraform state mv tailscale web", "cp -r tailscale lock", "ssh tailscale uptime", "ssh -v tailscale ls",
-    "bash -c 'kubectl -n tailscale get pods -l app=web'", "for name in tailscale web; do echo $name; done"])
+    "bash -c \"kubectl -n tailscale get pods -l app=$APP\"", "ssh \"$HOST\" 'kubectl -n tailscale get pods'", "$SUDO kubectl -n tailscale get pods", "for name in tailscale web; do echo $name; done"])
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 def test_an_ordinary_command_about_something_of_that_name_runs(judged, command, tool):
     if tool == "Bash" or command in ORDINARY:

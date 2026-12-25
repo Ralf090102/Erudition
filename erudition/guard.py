@@ -251,8 +251,9 @@ _ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes
 _ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
 _OF_TAILSCALE = ("up|down|set|login|logout|switch|configure|syspolicy|dns|metrics|nc|ssh|funnel|serve|services?|web|file|bugreport|cert|lock|licenses|exit-node"
-                 "|update|appc-routes|wait|completion|debug|drive|get|id-token|advertise")
-"""The commands of `tailscale` that an account may not run, beside `serve status` and `funnel status`."""
+                 "|update|appc-routes|wait|completion|debug|drive|id-token|advertise")
+"""The commands of `tailscale` that an account may not run, beside `serve status` and `funnel status`. Not `get`, which only
+reads and is a word of `kubectl -n tailscale get pods`: by its own name it is refused all the same."""
 _READS_TAILSCALE = re.compile(r"(?:(?:status|ip|ping|version|whois|netcheck|help|(?:serve|funnel) status)(?: .*)?|(?:[a-z][a-z-]*+ )?(?:--help|-h)|--version)?", re.DOTALL)
 _STARTED_BY_CODE = re.compile(
     rf"""["'](?:[^"'\n]*[/\\])?tailscale(?:\.exe)?["']\s*,\s*\[?\s*["']({_OF_TAILSCALE})["'](?!\s*,\s*["']status["'])""", re.IGNORECASE)
