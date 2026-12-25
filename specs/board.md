@@ -341,9 +341,9 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |
 | 11 | [smoke-run](v22/tickets/11-smoke-run/prd.md) | ready | 10 | 6 |
 
-## v23: a red run means something (tests only, no release; planning, sequential)
+## v23: a red run means something (tests only, no release; signed off 2026-12-25, sequential)
 
-Waits for v22 to be closed.
+Nothing is built before v22 is closed (the user).
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|

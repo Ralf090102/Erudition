@@ -1,6 +1,8 @@
 ---
 version: v23
 status: planning
+signed_off: 2026-12-25
+build: sequential
 ---
 
 # v23: a red run means something (tests only; no release of its own)
@@ -49,7 +51,7 @@ Three pull requests: 01 with 02, 03 with 04, 05 with 06.
 | D6 | The report never blocks and writes no comment. Whether it should block is decided at the count of 40 (Q10) | a comment needs a token that can write, which no job that runs a pull request's code may have | a comment on the pull request |
 | D7 | A flaky test that shows a fault in Erudition is cured there, and goes out with the next release (Q11) | the test was right | a test that looks away |
 | D8 | No release (Q7) | nobody who installs Erudition would get anything new | 0.25.1 |
-| D9 | A speed test that misses is measured twice more in the same run, alone, and counts as a miss when all three miss; the summary shows all three (Q12, **open until the sign-off**) | a release has to have a way past a slow moment of GitHub's machine that isn't a raised limit. `pace` takes the best of three runs for the same reason | one try; a rerun by hand |
+| D9 | A speed test that misses is measured twice more in the same run, alone, and counts as a miss when all three miss; the summary shows all three (Q12) | a release has to have a way past a slow moment of GitHub's machine that isn't a raised limit. `pace` takes the best of three runs for the same reason | one try; a rerun by hand |
 
 **Settled by the coordinator** (say so if you disagree):
 
@@ -63,7 +65,7 @@ Fewer tests for the sake of the number; folders; running only the tests a change
 
 ## Needed from the user
 
-Asked at the sign-off:
+Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 included:
 
 1. **Build mode:** sequential.
 2. Merging the three pull requests without asking once their checks are green.
@@ -80,4 +82,4 @@ Asked at the sign-off:
 
 ## Amendments
 
-None yet.
+- 2026-12-25: signed off by the user, who wants nothing built before v22 is closed. `status` stays `planning` until that day. Then: bring this branch up to `main`, set `status: building`, take the midnight entry out of `specs/backlog.md`, and begin with 01.
