@@ -29,7 +29,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, shorten, without
 from walks.ground import Lost
 from walks.mapping import Control, Map, pattern, title
-from walks.oracle import memory_places
+from walks.oracle import Typed, memory_places
 from walks.play import Try, name_of, net_name, play
 from walks.stage import Stage
 
@@ -37,6 +37,8 @@ NUMBERS = st.integers(0, 2**48)
 STEPS = 30
 CHANGES = ("write", "hold", "undo")
 HOLDS = ("a file is held", "the vault is being written")
+THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
+           {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
 HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
@@ -58,7 +60,8 @@ class Chooser:
         self.missed: Counter[tuple[str, str]] = Counter()
         self.how: Counter[tuple[str, str]] = Counter()
         self.met: Counter[tuple[str, str]] = Counter()
-        """How often each change met each trouble on its way."""
+        """How often each change met each trouble on its way, and each typed
+        text what threatens it."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
@@ -88,10 +91,12 @@ class Chooser:
     def trouble(self, lot: random.Random, change: str) -> dict[str, Any]:
         """What stands in the way of a change that a person makes next: what
         this change met least."""
-        them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS]
+        return self.met_least(lot, change, [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS])
+
+    def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
-        one = min(them, key=lambda one: self.met[change, title(one)])
-        self.met[change, title(one)] += 1
+        one = min(them, key=lambda one: self.met[what, title(one)])
+        self.met[what, title(one)] += 1
         return one
 
     def outside(self, lot: random.Random, place: str, account: str) -> dict[str, Any]:
@@ -350,6 +355,32 @@ class Walk:
         about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
         return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
 
+    def _unsent(self) -> Typed | None:
+        """A text that stands in a field of the tab in hand."""
+        look = self.one.looks.get(self.tab)
+        return next((one for one in reversed(self.one.judge.owed()) if look and one.tab == self.tab and any(one.token in value for _, value, _ in look.fields)), None)
+
+    def _threat(self, lot: random.Random, typed: Typed) -> Step:
+        """Something happens to a text that is typed and not sent: another
+        program changes what it is about, or its tab, its server or its day go."""
+        control = self.one.map.find(typed.key, self.place(typed.tab))
+        name = f"{self.place(typed.tab)}: {control.k if control else typed.key}"
+        about = "" if typed.key.startswith("#") else around.subject(typed.key, memory_places(self.one.judge.before)) or self.in_hand(typed.tab)
+        kinds = around.kinds(about)
+        aimed = [one for one in self.chooser.map.around if any(kind in kinds for kind in one.get("aims", ()))]
+        if aimed and lot.random() < 0.5:
+            return {"do": "outside", "what": self.chooser.met_least(lot, name, aimed)["what"], "n": lot.randrange(100_000), "about": about}
+        step = dict(self.chooser.met_least(lot, name, list(THREATS)))
+        if step["do"] in ("server", "night"):
+            return step
+        self.plan.clear()
+        if step["do"] == "go":
+            step["at"] = self.address(lot, lot.choice([place["name"] for place in self.one.map.places if "at" in place]), self.account(typed.tab))
+            self.plan.append({"do": "go", "tab": typed.tab, "at": typed.at or "#/"})
+        elif step["do"] == "hide":
+            self.plan.append({"do": "show", "tab": typed.tab})
+        return {**step, "tab": typed.tab}
+
     def move(self, lot: random.Random) -> Step | None:
         """What a person does with the tab itself."""
         tabs = self.tabs()
@@ -388,10 +419,13 @@ class Walk:
             return step
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
-        if self.plan:
+        typed = self._unsent()
+        if typed and lot.random() < 0.35:
+            step: Step | None = self._threat(lot, typed)
+        elif self.plan:
             is_open = self.plan[0]["do"] == "open"
             if not is_open and lot.random() < 0.2 and self.taken > 1:
-                step: Step | None = self.around(lot)
+                step = self.around(lot)
             else:
                 step = self.next_of_plan(lot)
         elif self.new and lot.random() < (0.35 if not (fields := self._fields(self.new)) else 0.8):

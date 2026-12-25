@@ -203,7 +203,7 @@ class Stage(Ground):
     def type(self, tab: Tab, key: str, text: str) -> bool:
         if not tab.run("([k, nth]) => __walk.focus(k, nth)", [key, 0]):
             return False
-        tab.page.keyboard.press("ControlOrMeta+a")
+        tab.run("() => document.activeElement.select()")
         tab.page.keyboard.insert_text(text)
         return True
 
