@@ -71,23 +71,31 @@ def without(steps: list[Step], out: set[int]) -> list[Step]:
     return left
 
 
-Ends = Callable[[list[Step]], tuple[list[Step], Finding] | None]
+Ends = Callable[[list[Step], Name], tuple[list[Step], Finding] | None]
 """Takes steps in a new world: those that could be taken and what they end in,
-None when that isn't what is looked for."""
+None when that isn't what is looked for (`is_it`)."""
+ANY = "*"
 
 
-def shorten(plays: Ends, steps: list[Step], begins: Iterable[list[Step]] = (), simpler: Callable[[Step], Iterable[Step]] = lambda step: (),
+def is_it(found: Name, wanted: Name) -> bool:
+    """Whether this is what is looked for, `ANY` last step being good enough."""
+    return found[:2] == wanted[:2] and wanted[2] in (ANY, found[2])
+
+
+def shorten(plays: Ends, name: Name, steps: list[Step], begins: Iterable[list[Step]] = (), simpler: Callable[[Step], Iterable[Step]] = lambda step: (),
             is_over: Callable[[], bool] = lambda: False) -> tuple[list[Step], Finding] | None:
     """The fewest steps that still end in what is looked for; None when `steps`
-    don't end in it again. `begins`: shorter ones to try first."""
+    don't end in it again. `begins`: shorter ones to try first. Where it comes
+    without the last step too, which only let time go by, it is named after the
+    one before."""
     left = TRIES
 
-    def ends(them: list[Step]) -> tuple[list[Step], Finding] | None:
+    def ends(them: list[Step], last: str | None = None) -> tuple[list[Step], Finding] | None:
         nonlocal left
         if left <= 0 or is_over():
             return None
         left -= 1
-        return plays(them)
+        return plays(them, (*name[:2], name[2] if last is None else last))
 
     best = next(filter(None, map(ends, begins)), None) or ends(steps)
     if best is None:
@@ -102,6 +110,10 @@ def shorten(plays: Ends, steps: list[Step], begins: Iterable[list[Step]] = (), s
             else:
                 start += size
         size = size // 2 if size > 1 else 1 if len(best[0]) < was else 0
+        if not size and len(best[0]) > 1:
+            *before, last = best[0][:-1]
+            if found := ends([*before, {key: value for key, value in last.items() if key != "then"}], ANY):
+                best, name, size = found, found[1].name, 1
     for number in range(len(best[0])):
         if number < len(best[0]):
             for one in simpler(best[0][number]):

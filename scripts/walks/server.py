@@ -35,7 +35,7 @@ from typing import Any
 from urllib.parse import quote
 
 from walks import around, world
-from walks.finding import Finding, Name, Step, shorten
+from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
 from walks.oracle import disk, draft_stands, memory_places, notes, objective_counts, section_of
@@ -586,7 +586,7 @@ def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_know
 def first(one: Try, wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
     """The finding of the last step, named after it. The others are dropped."""
     found, one.found = [each.after(name_of(one.steps[-1])) for each in one.found], []
-    return next((each for each in found if (each.name == wanted if wanted else not (is_known and is_known(each.name)))), None)
+    return next((each for each in found if (is_it(each.name, wanted) if wanted else not (is_known and is_known(each.name)))), None)
 
 
 def name_of(step: Step) -> str:
@@ -708,19 +708,23 @@ class Walker:
         return lot.choice(sorted(them, key=lambda one: self.done[name.format(one), account])[:6])
 
     def _new(self, stage: Asks, one: Finding, steps: list[Step]) -> None:
-        def plays(them: list[Step]) -> tuple[list[Step], Finding] | None:
+        def plays(them: list[Step], name: Name) -> tuple[list[Step], Finding] | None:
             self.say({"tries": len(them)})
-            found, played = play(stage, them, one.name)
+            found, played = play(stage, them, name)
             return (played.steps, found) if found else None
 
         opened = [step for step in steps if step["do"] == "open"]
         begins = ([*opened, *(step for step in steps[-last:] if step["do"] != "open")] for last in (1, 2, 4))
-        short = shorten(plays, steps, begins, simpler, self.is_late)
+        short = shorten(plays, one.name, steps, begins, simpler, self.is_late)
         self.told.add(one.name)
         if short is None:
             self.say({"once": one.__dict__, "steps": steps})
             return
         path, found = short
+        if found.name != one.name and (found.name in self.told or self.is_known(found.name)):
+            self.say({"again": found.name})
+            return
+        self.told.add(found.name)
         held = sum(play(stage, path, found.name)[0] is not None for _ in range(3))
         self.say({"new": found.__dict__, "steps": path, "held": held, "walk": self.number, "of": len(steps)})
 

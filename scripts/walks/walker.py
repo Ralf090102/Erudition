@@ -543,12 +543,12 @@ class Walker:
             def tell(number: int) -> None:
                 self.say({"tries": number})
 
-            def plays(them: list[Step]) -> tuple[list[Step], Finding] | None:
-                found, played = play(whole, self.map, them, one.name, tell=tell)
+            def plays(them: list[Step], name: Name) -> tuple[list[Step], Finding] | None:
+                found, played = play(whole, self.map, them, name, tell=tell)
                 return (played.steps, found) if found else None
 
             begins = (from_here(steps, at, last) for last in (1, 2, 3, 5, 8) if last < len(steps))
-            if short := shorten(plays, steps, begins, simpler, self.is_late):
+            if short := shorten(plays, one.name, steps, begins, simpler, self.is_late):
                 held = sum(play(whole, self.map, short[0], short[1].name, tell=tell)[0] is not None for _ in range(3))
         except Exception as error:  # noqa: BLE001
             self._lose(error)

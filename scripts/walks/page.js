@@ -334,7 +334,8 @@
     clock(at, elapsed) { wall = at; now = elapsed; keep(); },
     advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
-    calm() { faults = []; },
+    /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
+    calm() { faults = []; document.activeElement?.blur(); },
     /* The server is gone, and with it what it hadn't answered. */
     cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },

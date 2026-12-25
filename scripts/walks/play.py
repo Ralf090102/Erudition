@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from walks import around, world
-from walks.finding import Finding, Name, Step
+from walks.finding import Finding, Name, Step, is_it
 from walks.mapping import Map
 from walks.oracle import QUIET, Judge, differs
 from walks.stage import Look, Stage, Tab
@@ -345,7 +345,7 @@ def first(one: Try, step: Step, wanted: Name | None = None, is_end: bool = False
     """The finding of the last step, named after it. The others are dropped."""
     for found in one.judge.found:
         named = found.after("going back" if is_end else name_of(step, one.map))
-        if named.name == wanted if wanted else not (is_known and is_known(named.name)):
+        if is_it(named.name, wanted) if wanted else not (is_known and is_known(named.name)):
             one.judge.found.clear()
             return named
     one.judge.found.clear()

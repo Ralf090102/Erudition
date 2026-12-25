@@ -449,7 +449,7 @@ class Judge:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
-                    lambda: None if held() == was else f"the settings hold {held()!r}", row=row or f"set-{name}")
+                    lambda: None if held() == was or was is None and held() != wanted else f"the settings hold {held()!r}", row=row or f"set-{name}")
 
     def _chosen_anew(self, name: str, account: str) -> None:
         """What was chosen for this setting before, in any tab, holds no longer."""
@@ -738,10 +738,12 @@ def _comes_up(stage: Stage, fresh: Tab) -> None:
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:
     """Not while something is held for its time to undo, while a person types
-    or selects, nor while a form is open, which only this tab has."""
+    or selects, nor while a form is open, which only this tab has, nor while
+    Home keeps the thread that a person wrote something for."""
     if look.writes or judge.place(look) == "out" or any(re.search(r"Approved|Discarded|Saving", text) for text in look.toasts):
         return False
-    return not look.forms and not any(FORM.search(key) for key in look.keys())
+    keeps_its_thread = judge.place(look) == "home" and any(value for key, value, _ in look.fields if (key or "").startswith("compact text "))
+    return not keeps_its_thread and not look.forms and not any(FORM.search(key) for key in look.keys())
 
 
 FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")

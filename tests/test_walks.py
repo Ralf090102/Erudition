@@ -22,7 +22,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
 from walks import run  # noqa: E402
-from walks.finding import Finding, save, shorten, without  # noqa: E402
+from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -42,17 +42,30 @@ def test_a_walk_is_cut_to_the_steps_that_its_end_needs() -> None:
     steps = [step("open"), *noise[:9], step("open"), *noise[9:], step("write", tab=1), step("read", tab=0), step("read", tab=1)]
     found, tried = Finding("R2", "capture", "", "", "read"), []
 
-    def plays(them: list[dict]) -> tuple[list[dict], Finding] | None:
+    def plays(them: list[dict], name: tuple[str, str, str]) -> tuple[list[dict], Finding] | None:
         tried.append(them)
+        if not them or them[-1]["do"] != "read":
+            return None
         last = max((at for at, one in enumerate(them) if one["do"] == "write"), default=None)
         return (them, found) if last is not None and any(one["do"] == "read" and one["tab"] == them[last]["tab"] for one in them[last:]) else None
 
-    assert shorten(plays, steps) == ([step("open"), step("write", tab=0), step("read", tab=0)], found)
+    assert shorten(plays, found.name, steps) == ([step("open"), step("write", tab=0), step("read", tab=0)], found)
     assert len(tried) < 40
 
 
 def test_a_walk_that_doesnt_end_so_again_has_no_short_way() -> None:
-    assert shorten(lambda them: None, [step("open"), step("wait")]) is None
+    assert shorten(lambda them, name: None, ("R4", "note", "wait"), [step("open"), step("wait")]) is None
+
+
+def test_a_step_that_only_lets_time_go_by_is_cut_and_the_one_before_names_the_failure() -> None:
+    def plays(them: list[dict], name: tuple[str, str, str]) -> tuple[list[dict], Finding] | None:
+        at = next((at for at, one in enumerate(them) if one["do"] == "write"), None)
+        ends = None if at is None else at if "then" not in them[at] else at + 1 if at + 1 < len(them) else None
+        found = Finding("R2", "set", "", "", them[ends]["do"]) if ends is not None else None
+        return (them, found) if found and is_it(found.name, name) else None
+
+    steps = [step("open"), step("read"), step("write", then=0), step("window"), step("read")]
+    assert shorten(plays, ("R2", "set", "window"), steps) == ([step("write")], Finding("R2", "set", "", "", "write"))
 
 
 def test_steps_go_with_their_tab_and_the_tabs_left_keep_theirs() -> None:
