@@ -200,7 +200,8 @@ class SubagentCall(NamedTuple):
     until the subagent's end is known; `agent` is the subagent's id once a
     result said it. `turn` is the index of its turn in `Record.turns` as long
     as the context holds no result of it, then None. `is_compacted`: that
-    result went with a compaction."""
+    result went with a compaction. A skill that ran as a subagent has here
+    from when to when it `ran`: that one's own file names no call."""
 
     name: str
     says: str
@@ -209,6 +210,7 @@ class SubagentCall(NamedTuple):
     agent: str = ""
     is_open: bool = True
     is_compacted: bool = False
+    ran: tuple[str, str] | None = None
 
 
 @dataclass
@@ -1371,7 +1373,8 @@ class _Names:
 class _Call(NamedTuple):
     """A tool call that waits for its result: `compactions` is how many the
     session had when it was made, `opened` what a shell command read,
-    `named_by` what had named its one file, `searched` a Grep's path."""
+    `named_by` what had named its one file, `searched` a Grep's path, `at`
+    when it was made."""
 
     tool: str
     given: dict[str, Any]
@@ -1381,6 +1384,7 @@ class _Call(NamedTuple):
     compactions: int
     searched: str = ""
     shell: ShellCall | None = None
+    at: str = ""
 
 
 class _Brought(NamedTuple):
@@ -1651,7 +1655,7 @@ class _ClaudeLog:
             opened = shell.opened if shell else []
             path = opened[0].path or opened[0].given if len(opened) == 1 else "" if opened else self._read_path(name, given)
             self.tools[call] = _Call(
-                name, given, cause, opened, self.names.of(path) if path else None, self.record.compactions, searched, shell)
+                name, given, cause, opened, self.names.of(path) if path else None, self.record.compactions, searched, shell, self.record.updated)
             if (shell or is_a_search) and not given.get("run_in_background"):
                 self.running[call] = len(self.record.events) - 1
             if self._tool(name):
@@ -1689,6 +1693,10 @@ class _ClaudeLog:
         calls = self.record.subagents
         if call in calls:
             calls[call] = calls[call]._replace(turn=None, agent=_text(said.get("agentId")), is_open=said.get("isAsync") is True)
+        # platform: Claude Code runs some skills as a subagent and says so with `forked` (counted 2026-12-25: 21 of 211). The meta file of that one names no call, and its first record is 0.1 seconds newer than the call at most.
+        elif (made := self.tools.get(call)) and made.tool == "Skill" and said.get("status") == "forked":
+            calls[call] = SubagentCall("Skill", _text(made.given.get("skill")), made.at, None, _text(said.get("agentId")), is_open=False,
+                                       ran=(made.at, self.record.updated))
         # platform: a message to a subagent that had ended resumes it, and the answer to that names it in `resumedAgentId`. It ends with a report again.
         for its_call, one in self._calls_of(_text(said.get("resumedAgentId"))):
             turn = len(self.record.turns) - 1 if one.is_compacted else one.turn
@@ -1811,7 +1819,7 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
-        tool, given, cause, opened, named_by, compactions, searched, shell = made or _Call(
+        tool, given, cause, opened, named_by, compactions, searched, shell, _ = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
         if compactions != self.record.compactions:
             cause, named_by = {**cause, "turn": 0}, None
@@ -1819,7 +1827,7 @@ class _ClaudeLog:
         item = {**self._named(tool, given), "cause": cause, **({"files": files, "shell": shell} if opened else {})}
         if tool.startswith("mcp__"):
             item["tool"] = tool
-        if item["kind"] == "subagent":
+        if made and call in self.record.subagents:
             item["call"] = call
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):

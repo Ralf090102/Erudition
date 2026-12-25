@@ -14,8 +14,9 @@ const GUESS = "\u2248", BETWEEN = " \u00b7 ";
 const total = items => items.reduce((all, item) => all + item.tokens, 0);
 const size = n => [h("span", {class: "num"}, tokens(n)), h("span", {class: "mark", title: "Erudition's estimate"}, GUESS)];
 /* A path the page can open: a note's, as the vault has it. Any other is
-   absolute, or stands for one the viewer may not know. */
-const isNote = path => /\.md$/i.test(path) && !/^(?:[\\/~]|[A-Za-z]:)/.test(path);
+   absolute, begins with `./` in the thread's own checkout, or stands for one
+   the viewer may not know. */
+const isNote = path => /\.md$/i.test(path) && !/^(?:[\\/~]|\.\/|[A-Za-z]:)/.test(path);
 const twisty = (key, isOpen, onclick, ...kids) => h("button", {type: "button", class: "twisty", "aria-expanded": String(isOpen), "data-k": key, onclick},
   h("span", {class: "chevron", "aria-hidden": "true"}), kids);
 
@@ -117,8 +118,10 @@ function labelOf({files, ...item}) {
   if (!files) return named(item);
   return [item.target ?? item.name, files.length > 1 ? plural(files.length, "file") : baseName(files[0])].join(BETWEEN);
 }
+/* A file at the top of the thread's checkout is short enough to stand uncut. */
+const pathOf = label => /^\.\/[^\\/]+$/.test(label) ? h("span", {class: "name", title: label}, label) : nameOf(label);
 const place = (path, label, key) => {
-  const name = nameOf(label);
+  const name = pathOf(label);
   return isNote(path ?? "") ? h("a", {class: name.className, title: label, "aria-label": label, href: address("note", path), "data-k": key}, ...name.childNodes) : name;
 };
 function itemRow({item, key}) {
