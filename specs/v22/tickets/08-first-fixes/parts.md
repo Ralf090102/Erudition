@@ -7,12 +7,14 @@ The numbers are those of [backlog-list.md](../../backlog-list.md); what each fix
 | A, notes and sessions | 21, 14, 15, 20 (the Daily's line break), 1, 9, 3, 27 | `erudition/denyrules.py`, `erudition/dailynote.py`, `erudition/memories.py`, `erudition/memory_sync.py`, `erudition/logline.py`, `erudition/search_index.py`, `erudition/server.py`, `erudition/transcript.py`, `erudition/sessions.py`, `erudition/commands.py`, `erudition/loadtree.py`, `erudition/ui_static/loadtree.js`, `scripts/corrections.py`, `scripts/transcript_grep.py`, `scripts/ui_checks/thread.py` | now |
 | B, set-up and access | 10, 11, 12, 13, 22, 23, 17 | `erudition/bootstrap.py`, `erudition/doctor.py`, `erudition/access_cli.py`, `erudition/access_plan.py`, `erudition/manifest.py`, `erudition/interface.py`, `erudition/config.py`, `erudition/pins.py` | once 02 is merged |
 | C, the guard | 7, 25 | `erudition/guard.py`, `erudition/shellread.py`, `erudition/psread.py` | once 01 is merged |
-| E, a repair that repairs | 28 | `erudition/versions.py`, `erudition/upgrade.py`, `erudition/launcher/windows.py`, `erudition/doctor.py`, `erudition/bootstrap.py` (its sentence only), `README.md` | once part B is merged |
+| E, a repair that repairs | 28 | `erudition/versions.py`, `erudition/upgrade.py`, `erudition/launcher/windows.py`, `erudition/doctor.py`, `erudition/bootstrap.py` (its sentence only), `erudition/hook_start.py` and `erudition/dailynote.py` (the byte order mark only), `README.md` | now |
 | D, the page | rules 1 to 4 of the ticket; 2, 8, 4, 5, 6, 24, 20 (`health.js`), 19, 18 | named when it starts | once 06 and 07 are merged |
 
 Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 
 **Part A is in wave 1** (2026-12-25). Its critic broke 39 things, 35 of them seen by a test, and failed one of the eight: with fix 21 a clone named with a dot, in a personal repo that a link leads to, would have opened that repo to the account whose clone it is. It counts as little as before now. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts. A second reader found the same hole by a link that is named with a dot (4 of 55 layouts); closed too, and a third found no rule lost in 81 worlds.
+
+**Part B is in wave 1** (2026-12-25). Its critic broke about forty things on Windows, all but four of them seen by a test, killed `bootstrap` at each of 22 steps and compared what an account may see with 0.24.1: nothing more. It failed fix 10: while the rename waited for a file that another program held, that program's save was lost and called done. Compared at every try now, as part A does for the vault's files, and each of the seven writes of `bootstrap` has a test that fails when it isn't. The critic of part E reads those lines. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts
 
 ## Added after the list
 
@@ -23,6 +25,8 @@ Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 - **Fix 21** takes in only dot folders that hold a `.git`, so that folders like `.claude` stay as they are.
 - **Fix 25** closes three forms: `find <above the vault> … | xargs <reader>`, `find <above the vault> … -exec <reader>`, `git -C <vault> grep` and the other subcommands of git that print what files hold. Each is refused only when it can reach what the account may not read. The harmless neighbours (`find . … | xargs grep` in the account's own repo, `git -C <own repo> grep`) stay allowed and are rows in the test.
 - **Fix 7** loosens only text: a command that names an access module without starting Python on it passes. Whatever starts it, in any of the forms the tests hold today, stays refused.
+- **Fix 23, what is left** (part E): `hook_start._hooks_out_of_date` is silent about old hooks in a settings file with a byte order mark, and `dailynote.read_json` takes such a file for an empty one.
+- **Fix 19** takes in six tests of `tests/test_memory_mirror.py` that fail in parallel on a Windows PC whose git has no `core.longpaths`: xdist's folder names push their paths past 260 characters. They pass one after another, and on GitHub.
 - **Fix 28** (found by PR #208's upgrade job on 2026-12-25): installing again can bring damage back. Where uv makes hard links (its way on a disk that can't clone, as on GitHub's Ubuntu), an installed file and the one in uv's cache are the same file, so one that is damaged in place (cut short, zeroed, edited) is damaged in the cache too. Measured on the Mac with uv 0.13.13 and 0.14.0, a line added to `hook_guard.py`, then the repair:
 
   | | a new folder from the same wheel, as `erudition upgrade` makes one | `uv tool install --force` | with `--reinstall` too | with `--no-cache` too |

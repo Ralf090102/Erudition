@@ -118,33 +118,33 @@ v22's plan never cuts lost data or an account that sees too much.
 
 | # | What happens today | Size | Files |
 |---|---|---|---|
-| 21 | A personal repo in the projects folder whose name starts with a dot stays open to work accounts. Seen in a run. Closing it changes what an account may see, so it needs your word | small | `denyrules.py` |
-| 10 | `erudition bootstrap` can replace your Claude settings with only its own part, and say that all went well, when another program holds the file for an instant. Seen in a run; only a backup beside it has the rest | a day | `bootstrap.py` |
+| 21 | **Fixed in part A.** A personal repo in the projects folder whose name starts with a dot stays open to work accounts. Seen in a run. Closing it changes what an account may see, so it needs your word | small | `denyrules.py` |
+| 10 | **Fixed in part B.** `erudition bootstrap` can replace your Claude settings with only its own part, and say that all went well, when another program holds the file for an instant. Seen in a run; only a backup beside it has the rest | a day | `bootstrap.py` |
 
 ### The others, what you notice most first
 
 | # | What happens today | Size | Files |
 |---|---|---|---|
-| 1 | Messages that T3 Code writes itself ("Pull request #…", "Continue where you left off") stand in the Story as "Your prompt", and the digest writes drafts from them | a day | `transcript.py`, `sessions.py`, `scripts/corrections.py` |
+| 1 | **Fixed in part A.** Messages that T3 Code writes itself ("Pull request #…", "Continue where you left off") stand in the Story as "Your prompt", and the digest writes drafts from them | a day | `transcript.py`, `sessions.py`, `scripts/corrections.py` |
 | 2 | An open note, Objectives, Memories and Settings keep showing what they first loaded, also to an account whose access was just taken | a day | `ui.py`, `note.js`, `objectives.js`, `memories.js`, `settings.js` |
-| 3 | In "How it got here" a subagent is just "Subagent", and files stand with their whole path | small | `loadtree.py`, `loadtree.js` |
+| 3 | **Fixed in part A.** In "How it got here" a subagent is just "Subagent", and files stand with their whole path | small | `loadtree.py`, `loadtree.js` |
 | 4 | While an update installs, the page says "Erudition has stopped", and Home doesn't mention the install | small | `updates.py`, `home.py`, `server.js`, `health.js`, `waiting.js` |
 | 5 | The last lines of an upgrade leave open what you have to do, and for which account | small | `upgrade.py`, `updates.py` |
 | 6 | The access page doesn't say beside Apply that nothing has changed yet, and offers a Log box where it does nothing | small | `access.js`, `accesspage.py` |
 | 7 | A work session's harmless search is refused because the word "python" and a certain file name stand in one command. It stopped this ticket's own work twice. Needs your word | a day | `guard.py` |
 | 8 | "Keep" on a memory can say "busy" though it was kept | small | `memoryuse.py`, `ui.py` |
-| 9 | The Story shows some housekeeping commands and folds away some that matter | small | `commands.py` |
-| 11 | `erudition doctor` says all is well while Claude Code has every hook switched off, the guard too. Seen in a run | small | `doctor.py` |
-| 12 | `bootstrap` tells an account that was set up long ago to log in, and its dry run hides what it would change | small | `bootstrap.py` |
-| 13 | `erudition zone add` takes a folder that isn't there without a word | small | `access_cli.py` |
-| 14 | A program that was ended in the middle leaves small files behind for good | small | `dailynote.py`, `memories.py`, `memory_sync.py` |
-| 15 | On Windows, a folder link that leads in a circle can break reading the Log and the search | small | `logline.py`, `search_index.py`, `server.py` |
-| 17 | A text made for it can hold up an approval for seconds | small | `access_plan.py` |
+| 9 | **Fixed in part A.** The Story shows some housekeeping commands and folds away some that matter | small | `commands.py` |
+| 11 | **Fixed in part B.** `erudition doctor` says all is well while Claude Code has every hook switched off, the guard too. Seen in a run | small | `doctor.py` |
+| 12 | **Fixed in part B.** `bootstrap` tells an account that was set up long ago to log in, and its dry run hides what it would change | small | `bootstrap.py` |
+| 13 | **Fixed in part B.** `erudition zone add` takes a folder that isn't there without a word | small | `access_cli.py` |
+| 14 | **Fixed in part A.** A program that was ended in the middle leaves small files behind for good | small | `dailynote.py`, `memories.py`, `memory_sync.py` |
+| 15 | **Fixed in part A.** On Windows, a folder link that leads in a circle can break reading the Log and the search | small | `logline.py`, `search_index.py`, `server.py` |
+| 17 | **Fixed in part B.** A text made for it can hold up an approval for seconds | small | `access_plan.py` |
 | 18 | Test runs fill the disk | small | `pyproject.toml`, `scripts/ui_check.py` |
 | 19 | Six tests fail on every Windows run in a virtual environment, and more in a run started in the background, though nothing is wrong | small | `tests/test_ui_server.py` |
-| 20 | A leftover function, and a lost line break at the end of a Daily note after a purge | small | `health.js`, `dailynote.py` |
-| 22 | A repo that no zone claims is open to every work account, its `.env` too, and nothing says so: `erudition access show` will name such repos | small | `access_cli.py` |
-| 23 | On Windows, a manifest or settings file that was edited with PowerShell counts as broken, and the message doesn't say why | small | seven files, one word in each |
+| 20 | **The line break is fixed in part A.** A leftover function, and a lost line break at the end of a Daily note after a purge | small | `health.js`, `dailynote.py` |
+| 22 | **Fixed in part B.** A repo that no zone claims is open to every work account, its `.env` too, and nothing says so: `erudition access show` will name such repos | small | `access_cli.py` |
+| 23 | **Fixed in part B.** On Windows, a manifest or settings file that was edited with PowerShell counts as broken, and the message doesn't say why | small | seven files, one word in each |
 | 24 | An older decision that you reword stays as it was on an open project page | small | `project.py` |
 | 25 | The guard lets a work account's `find ~ … \| xargs grep`, `find ~ … -exec cat` and `git -C <vault> grep` through, which can show your personal notes | a day | `guard.py`, `shellread.py` |
 
