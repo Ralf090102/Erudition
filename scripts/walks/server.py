@@ -280,7 +280,7 @@ def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
                 lambda was, now: None if json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(who, {}).get(name) == value else f"{name} isn't {value} in the file")
     settings = (tab.document(f"settings:{tab.shown}").get("settings") or {})
     place = f"home/{'.claude-acme' if tab.account else '.claude'}/settings.json"
-    for key, state in (settings.get("servers") or {}).items():
+    for key, state in ({"my-notes": "on", "weather": "on", **(settings.get("servers") or {})} if settings else {}).items():  # it names those that are off, or were
         other = "on" if "off" in json.dumps(state) else "off"
         yield f"turn {other} {key}", lambda text, key=key, to=other: Write(
             "/api/context-setting", {"thread": tab.shown, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
@@ -667,6 +667,8 @@ class Walker:
     same: dict[Name, Name] = field(default_factory=dict)
     due: deque[tuple[int, str]] = field(default_factory=deque)
     """What a tab does next, on its way to a button that it seldom has."""
+    later: deque[Step] = field(default_factory=deque)
+    """What can only happen now, beside the server."""
     number: int = 0
 
     def run(self) -> None:
@@ -685,6 +687,7 @@ class Walker:
         lot = random.Random(f"{self.seed}/{self.number}")
         one, seen = Try(stage), set()
         self.due.clear()
+        self.later.clear()
         for at in range(STEPS):
             if self.is_over():
                 return
@@ -698,6 +701,8 @@ class Walker:
             account = stage.tabs[step["tab"]].account if "tab" in step else ""
             for who in [account] if "tab" in step else {tab.account for tab in stage.tabs}:
                 self.done[name_of(step), who] += 1
+            after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
+            self.later.extend({**step, "what": what} for what in after if lot.random() < 0.8)
             found = [each.after(name_of(step)) for each in one.found]
             one.found.clear()
             self.say({"step": step, "walk": self.number, "took": time.monotonic() - began, "found": [each.name for each in found]})
@@ -722,6 +727,8 @@ class Walker:
             if step := self._asked(one, tab, what, lot, at):
                 return step
             self.due.clear()
+        if self.later and lot.random() < 0.6:
+            return self.later.popleft()
         kind = lot.choices(("outside", "read", "write", "again", "show", "server", "wait", "night", "bind"), (36, 20, 20, 2, 5, 5, 6, 1, 5))[0]
         last = one.steps[-1] if one.steps else {}
         if last.get("what") in LATER and lot.random() < 0.3:
