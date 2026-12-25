@@ -12,7 +12,7 @@ The numbers are those of [backlog-list.md](../../backlog-list.md); what each fix
 
 Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 
-**Part A is in wave 1** (2026-12-25). Its critic broke 39 things, 35 of them seen by a test, and failed one of the eight: with fix 21 a clone named with a dot, in a personal repo that a link leads to, would have opened that repo to the account whose clone it is. It counts as little as before now. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts
+**Part A is in wave 1** (2026-12-25). Its critic broke 39 things, 35 of them seen by a test, and failed one of the eight: with fix 21 a clone named with a dot, in a personal repo that a link leads to, would have opened that repo to the account whose clone it is. It counts as little as before now. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts. A second reader found the same hole by a link that is named with a dot (4 of 55 layouts); closed too, and a third found no rule lost in 81 worlds.
 
 ## Added after the list
 
