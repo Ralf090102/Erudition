@@ -171,7 +171,7 @@ class Ground:
     def settle(self, seconds: float = 0.0) -> None:
         """Until nothing is on its way and the server has nothing to do."""
         self.pass_time(seconds)
-        for _ in range(8):
+        for _ in range(4):
             if not self.working():
                 return
             self.rests()

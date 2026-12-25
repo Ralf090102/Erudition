@@ -276,7 +276,10 @@ class Try:
 
     def _outside(self, step: Step, _: Tab | None) -> bool | None:
         began = time.time() - 0.01
-        wrote = around.OUTSIDE[step["what"]](self.stage, step["n"])
+        try:
+            wrote = around.OUTSIDE[step["what"]](self.stage, step["n"])
+        except PermissionError:  # another program can't write what is held either
+            wrote = None
         if wrote is None:
             return None
         around.date(self.stage, began)

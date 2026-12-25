@@ -290,6 +290,8 @@ class Judge:
             self._claim_switch(tab, key, control)
         elif key == "sign out":
             self._claim_sign_out(tab)
+        elif key in ("rail light", "rail dark"):
+            self._claim_setting(tab, f"appearance {rest}", control, row="said")
         elif key == "access apply":
             self._claim_access(tab)
         elif key == "access look" or key.startswith("tick "):
@@ -428,7 +430,8 @@ class Judge:
         thread = at.removeprefix("#/thread/") if at.startswith("#/thread/") else one.thread if one else ""
         return world.THREADS.get(thread or "", "")
 
-    def _claim_setting(self, tab: int, key: str, control: dict[str, Any]) -> None:
+    def _claim_setting(self, tab: int, key: str, control: dict[str, Any], row: str = "") -> None:
+        """`row`: where it is said, when that isn't the setting's own row."""
         one = self.stage.tabs[tab]
         account = one.account or "personal" if one else "personal"
         name, _, value = key.partition(" ")
@@ -440,12 +443,18 @@ class Judge:
         elif not value:
             return
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
+        self._chosen_anew(name, account)
 
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
-                    lambda: None if held() == was else f"the settings hold {held()!r}", row=f"set-{name}")
+                    lambda: None if held() == was else f"the settings hold {held()!r}", row=row or f"set-{name}")
+
+    def _chosen_anew(self, name: str, account: str) -> None:
+        """What was chosen for this setting before, in any tab, holds no longer."""
+        accounts = {number: tab.account or "personal" for number, tab in enumerate(self.stage.tabs) if tab}
+        self.claims = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) != ("set", name, account)]
 
     def set_number(self, tab: int, key: str, value: str) -> None:
         """A number was typed and left: from here on it is a setting."""
@@ -455,6 +464,7 @@ class Judge:
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
+        self._chosen_anew(key, account)
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}")
 
     def _claim_sign_out(self, tab: int) -> None:
