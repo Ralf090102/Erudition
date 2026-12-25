@@ -41,9 +41,9 @@ The **host** is the machine whose page is opened, the **visitor** the one the pe
    - **A login that belongs to a thread opens no other machine** (D20): it is refused, and the page draws the machines as text there.
    - Else the answer says who refused, or why nobody answered:
      - `here`: Tailscale isn't running at the visitor;
-     - `off`: nothing listens there (the switch is off, or Tailscale at the host is without the entry);
+     - `off`: nothing listens there (the switch is off, or Tailscale at the host is without the entry): refused, or no answer while `tailscale status --json` says that the machine is online, since Windows drops the call where macOS refuses it;
      - `stopped`: Tailscale answers and the page's server doesn't (502);
-     - `away`: no answer in 5 s, or no such name;
+     - `away`: no answer in 5 s and Tailscale says that the machine isn't online or doesn't say, or no such name;
      - `unpaired`: the host doesn't know the pairing any more;
      - `account`: the host's approved access doesn't name this account;
      - `other`: anything else, with the system's words for the personal account only.

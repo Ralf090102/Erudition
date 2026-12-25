@@ -14,7 +14,7 @@ Tried before the plan was written, with a throwaway page that held nothing priva
 
 - **In a browser** (Edge, headless, from a page on `http://127.0.0.1`): a link opens the other machine's page in the same tab in 0.2 to 0.4 s without a warning, and Back returns at once, mostly from the browser's own copy of the page. `Origin` isn't sent, `Referer` and `Sec-Fetch-Site: cross-site` are.
 - **Nothing listens at the port:** refused after 2.1 s from the PC, at once on the Mac itself. In a browser: "can't reach this page", and Back works.
-- **No machine at the address:** no answer at all; Python gives up after its own limit (10 s). Refused and absent can be told apart by the error's type. A machine that is known and asleep wasn't tried.
+- **No machine at the address:** no answer at all; Python gives up after its own limit (10 s). On the Mac a closed port refuses, on the PC it stays silent as an absent machine does (its firewall drops the call), so the two are told apart by `tailscale status --json`, which says whether a machine is online. A machine that is known and asleep wasn't tried.
 - **Plain `http:`** to the port: 400.
 
 ## What the page can't rely on

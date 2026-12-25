@@ -74,7 +74,7 @@ The user, 2026-12-25: the scope of five items (in the thread that closed v21), t
 - A group of which Home would show one thread and that has no other open one is an ordinary card with the group's name on it.
 - When T3 Code doesn't answer, the groups known last stand for ten minutes, so that rows don't scatter for a moment's silence.
 - From another machine "Open in Obsidian" opens the vault of the machine you sit at, by the vault's name; the button says so.
-- After a restart of a machine its page is back with its first thread or with `erudition ui`. Until then the other one says "The page on <name> isn't running."
+- After a restart of a machine its page is back with its first thread or with `erudition ui`. Until then the other one says "Erudition isn't running on <name>. Start a thread there, or run `erudition ui`."
 
 ## Non-goals
 
