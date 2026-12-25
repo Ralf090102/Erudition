@@ -663,12 +663,12 @@ def _program_behind(words: list[str]) -> tuple[int, bool, set[str]]:
             letters = word[1:].lstrip(alone + "0123456789")
             takes_the_next = bool(_LONG_TAKE_A_WORD.fullmatch(word)) or len(letters) == 1 and letters in takes
             may_be_its_own = not (takes_the_next or not letters or letters[0] in takes or word == "--" or word[:2] == "--" and "=" in word)
-            is_clear = is_clear and not may_be_its_own and not _may_be_it(word)
+            is_clear = is_clear and not may_be_its_own and LIVE not in word
             if takes_the_next:
                 at += 1
-                is_clear = is_clear and not _may_be_it("".join(words[at : at + 1]))
+                is_clear = is_clear and not _may_lead_on("".join(words[at : at + 1]))
         elif is_its_own:
-            is_its_own, is_clear = False, is_clear and not _may_be_it(word)
+            is_its_own, is_clear = False, is_clear and not _may_lead_on(word)
         elif name in _STARTS_OTHERS:
             (alone, takes), is_its_own = _STARTS_OTHERS[name], name in _BEHIND_A_WORD
             by.add(name)
@@ -688,9 +688,9 @@ def _program_behind(words: list[str]) -> tuple[int, bool, set[str]]:
     return at, is_clear, by
 
 
-def _may_be_it(word: str) -> bool:
-    """Whether a word that is taken for another's may be `tailscale`, or more words than one."""
-    return LIVE in word or _program(word) == "tailscale"
+def _may_lead_on(word: str) -> bool:
+    """Whether a word that is taken for an option's or a starter's own may be more words than one, or lead to the program."""
+    return LIVE in word or word[:1] == "-" or _program(word) in {"tailscale", *_STARTS_OTHERS, *_STARTS_IN_ITS_OWN_WAY}
 
 
 def _tailscale_does(words: list[str]) -> str | None:

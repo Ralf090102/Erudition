@@ -576,7 +576,7 @@ NOT_KNOWN = [("Bash", command) for command in (
     # What a function is given stands elsewhere in the command.
     "go() { sudo \"$@\"; }; go <it>", "retry() { \"$@\" || \"$@\"; }; retry <it>", "on() { ssh desk-pc \"$1\"; }; on 'sudo <it>'", "ssh desk-pc \"$(cat <<'EOF'\n<it>\nEOF\n)\"", "$X \"$(printf '<it>')\"",
     # An option that isn't in the starter's list, and starters that are never a clear read.
-    "sudo --weird x <it>", "ssh --weird desk-pc 'cd /x && <it>'", "xargs -Q me <it>", "xargs -n <it>", "wsl --cd / <it>", "wsl -d Ubuntu --cd / -- <it>", "cmd /c <it>", "cmd //c 'cd x && <it>'", "powershell.exe <it>",
+    "sudo --weird x <it>", "ssh --weird desk-pc 'cd /x && <it>'", "xargs -Q me <it>", "xargs -n <it>", "nice -n ssh desk-pc 'cd /x && <it>'", "watch -n --cd / <it>", "wsl --cd / <it>", "wsl -d Ubuntu --cd / -- <it>", "cmd /c <it>", "cmd //c 'cd x && <it>'", "powershell.exe <it>",
     "powershell -c 'cd x; <it>'", "start /b <it>", "noglob <it>", "repeat 3 <it>", "gtimeout 5 <it>", "xargs --max-lines ssh h <it>", "sudo --shell ssh h <it>", "coproc N { <it>; }", "function f { <it>; }; f", "function f() { <it>; }; f", "su me -c 'cd /x && <it>'", "script -qc '<it>' /dev/null", "tmux send-keys -t x '<it>' Enter",
     "parallel ::: '<it>' ls", "ssh a \"ssh b 'cd /x; <it>'\"", "sudo -u tailscale -n <it>", "bash -c \"$(printf %b 'sudo -n <it>')\"",
     # Python that starts what stands elsewhere in it, or starts it by another name.
@@ -612,10 +612,10 @@ def test_whatever_stands_before_it_in_whatever_order_a_change_is_refused(judged,
 
 
 @in_any_order
-@given(before=st.lists(st.sampled_from([one for one in CLEAR + NOT_CLEAR if one[:3] != "ssh"]), min_size=1, max_size=5), clear=st.lists(st.sampled_from(CLEAR), max_size=5), everyday=st.sampled_from(EVERYDAY), ordinary=st.sampled_from(ORDINARY))
+@given(before=st.lists(st.sampled_from([one for one in CLEAR + NOT_CLEAR if one[:3] != "ssh"]), min_size=1, max_size=5).filter(lambda before: before[-1] != "-n"), clear=st.lists(st.sampled_from(CLEAR), max_size=5), everyday=st.sampled_from(EVERYDAY), ordinary=st.sampled_from(ORDINARY))
 def test_nor_does_an_everyday_command_behind_them_get_refused(judged, before, clear, everyday, ordinary):
     """One with a changing word behind the name runs where each word before it is a clear read. `$SUDO ssh desk-pc` isn't
-    among them: the variable could be `tailscale`, which has an `ssh` of its own."""
+    among them: the variable could be `tailscale`, which has an `ssh` of its own. A last `-n` takes the command's first word."""
     assert judged(" ".join([*before, everyday])) == (0, "")
     assert judged(" ".join([*clear, ordinary])) == (0, "")
 
