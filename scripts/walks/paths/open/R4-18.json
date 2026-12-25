@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "waiting/app, only what is selected", "a Daily is deleted"],
+  "also": [["R4", "*, only what is selected", "*"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "press", "k": "tick d1", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a Daily is deleted", "n": 478}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “1 selected:”; the open tab shows “Approve”; the open tab shows “Discard”"
+}

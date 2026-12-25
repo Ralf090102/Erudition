@@ -350,6 +350,8 @@ class Try:
     """What the account lost: "part" of its access, or all of it ("whole")."""
     bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
     kept: Files = field(default_factory=dict)
+    words: dict[str, Any] | None = None
+    """T3 Code's words as the tabs were told of them last."""
 
     def __post_init__(self) -> None:
         self.stage.anew()
@@ -457,13 +459,19 @@ class Try:
     def _heard(self) -> dict[str, Any] | None:
         """T3 Code's words, once the tabs know them all: they come when they
         come, in real time. None when they never stand still."""
+        def words(heard: dict[str, Any]) -> dict[str, Any]:
+            return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
+
         for _ in range(6):
             heard = self.stage.heard()
+            if words(heard) != self.words:
+                self.words = words(heard)
+                self._goes_on(1.5)  # two questions at one moment get one look at everything
             for tab in self.stage.tabs:
                 self.follow(tab)
             self.stage.rests()
             now = self.stage.heard()
-            if [{**words, "at": 0} for words in (*heard["words"].values(), {"of": list(heard["words"])})] == [{**words, "at": 0} for words in (*now["words"].values(), {"of": list(now["words"])})]:
+            if words(now) == self.words:
                 return now
         return None
 
@@ -481,7 +489,9 @@ class Try:
     def _same(self, kind: str, about: str, own: Answer, new: Answer, is_told: bool = True) -> None:
         """`is_told`: whether a page that holds this can hear that it changed."""
         thread = about.split(" ")[0]
-        if thread in world.THREADS and around.transcript(self.stage, thread) is None and (own.status != new.status or differs(own.document, new.document)):
+        of = [thread] if thread in world.THREADS else world.THREADS if kind in ("home", "active", "project") else ()
+        """Home, the working threads and a project tell of every thread."""
+        if any(around.transcript(self.stage, one) is None for one in of) and (own.status != new.status or differs(own.document, new.document)):
             return self._say("R4", f"{kind}, after its transcript was deleted", "what a new server says", "the running server says what stood in it")
         if not is_told and own.status == new.status == 200 and differs(own.document, new.document):
             return self._say("R4", f"{kind}, as its server never says that it changed", "what a new server says", differs(own.document, new.document)[1])  # type: ignore[index]

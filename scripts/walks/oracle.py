@@ -228,6 +228,9 @@ class Judge:
     claims: list[Claim] = field(default_factory=list)
     past: list[Claim] = field(default_factory=list)
     """What was done as the page said, and could still be undone."""
+    unheard: dict[tuple[int, str], str] = field(default_factory=dict)
+    """Why the page took for failed what was done, by the tab and what it was
+    about: tried again, it fails for the same reason."""
     words: dict[str, str] = field(default_factory=dict)
     """What other programs wrote and must stay, with who did."""
     is_unread: bool = False
@@ -248,8 +251,8 @@ class Judge:
     ticked: dict[int, str] = field(default_factory=dict)
     """Where each tab ticked an objective last."""
     shown: dict[int, str] = field(default_factory=dict)
-    """Where each tab was when the last step was over, as long as nobody but
-    its person did anything since it went there."""
+    """Where each tab was when it showed what a new one shows, as long as
+    nobody but its person did anything since."""
     shaken: set[int] = field(default_factory=set)
     """Tabs with trouble on their way to the server since they were loaded."""
     alone_at: float = 0.0
@@ -322,6 +325,7 @@ class Judge:
         goes with it once the browser asked, also what a save left in its
         field, and is gone already where the tab was shut out."""
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
+        is_barred = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account) and (self.is_unread or "whole" in self.taken)  # type: ignore[union-attr]
         stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
         for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands)]:
             if not is_asked and not one.is_exact and not is_out:
@@ -332,7 +336,7 @@ class Judge:
         for claim in self.claims:
             if claim.tab == tab:
                 claim.is_left = True
-                claim.left = ", as its page took the server for gone" if look and "has stopped" in look.out else ""
+                claim.left = ", before the tab was shut out" if is_barred else ", as its page took the server for gone" if look and "has stopped" in look.out else ""
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         for one in self.typed:
@@ -685,10 +689,17 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
         self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), 0))
-        if mine is None and step["do"] != "wait" or len(looks) > 1 or mine in self.shaken:
+        if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
-        elif mine in looks and self.stage.elapsed >= self.alone_at and (step["do"] in ("open", "reload", "show") or mine in before and before[mine].at != looks[mine].at):
-            self.shown[mine] = looks[mine].at
+        elif mine is not None:
+            self.shown = {tab: at for tab, at in self.shown.items() if tab == mine}
+            if step["do"] in ("open", "reload", "show") or mine in before and mine in looks and before[mine].at != looks[mine].at:
+                self.is_current(mine, looks[mine].at)
+
+    def is_current(self, tab: int, at: str) -> None:
+        """The tab was just read, or compared: it shows what a new one shows."""
+        if self.stage.elapsed >= self.alone_at and tab not in self.shaken:
+            self.shown[tab] = at
 
     # --- after a step ----------------------------------------------------------------
 
@@ -785,7 +796,8 @@ class Judge:
                 self.claims.remove(claim)
                 if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     is_early = look.open or any(claim.done.search(text) for text in new)
-                    when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else ""
+                    when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
+                    self.unheard[claim.tab, claim.about] = when
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", when)
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
@@ -871,6 +883,9 @@ SMALL = re.compile(r"\d+")
 ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
          "only when it changed": re.compile(r" · changed .*$")}
 
+SELECTED = re.compile(r"\b(\d+ selected:|Approve|Discard)$")
+DAY = re.compile(r"(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+")
+
 
 def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]], whole: Map) -> list[tuple[str, str, str]]:
     """What a tab shows and a new one doesn't, and the other way round:
@@ -899,6 +914,8 @@ def alone(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], ne
     """The one thing in which both tabs differ, when that has a name of its
     own. What isn't in the transcript is a sum's rest, and has a line of its
     own in the tree."""
+    if all(whose == "the open tab" and SELECTED.search(text) for _, whose, text in found) and any("selected:" in text for _, _, text in found):
+        return ", only what is selected"
     for name, part in ALONE.items():
         both = [{part.sub("", _text(line)) for lines in side.values() for line in lines} for side in (own, new)]
         if any(part.search(text) for _, _, text in found) and all("Not in the transcript" in text or all(part.sub("", text) in shown for shown in both) for _, _, text in found):
@@ -933,6 +950,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             own, new = _both_show(judge, tab, fresh, look)
             found = differences(own, new, judge.map)
         if not found:
+            judge.is_current(stage.tabs.index(tab), look.at)
             return None
         if not last:
             tab.run("() => __walk.calm()")
@@ -958,6 +976,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         later = ", until the view is entered again"
     if any(topic.partition(":")[0] == name for topic in tab.run("() => __walk.untold()")):
         where, later = "", ", as its server never says that it changed"
+    if name == "home" and {whose for part, whose, text in found if part == "bar" and DAY.fullmatch(text)} == {"the open tab", "a new tab"}:
+        where, later = "", ", after its day was over"
     if where and not later:
         later = alone(found, own, new)
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]

@@ -1,6 +1,6 @@
 {
   "name": ["R2", "discard, as its page took the server for gone", ""],
-  "also": [["R2", "approve, as its page took the server for gone", ""]],
+  "also": [["R2", "approve, as its page took the server for gone", ""], ["R2", "add, as its page took the server for gone", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
