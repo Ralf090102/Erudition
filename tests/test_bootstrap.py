@@ -1091,6 +1091,65 @@ def test_what_another_program_saves_meanwhile_is_kept(setup, capsys, monkeypatch
     assert json.loads(left)["theme"] == "dark" if which == "settings" else left == theirs
 
 
+def saves_after_every_read(monkeypatch, path):
+    """Another program saves `path` each time bootstrap has read it: one more
+    key of settings, one more line of a text. What it saved."""
+    read, saved = bootstrap.text_and_bytes, []
+
+    def reads(asked):
+        found = read(asked)
+        if asked == path:
+            saved.append(f"theirs-{len(saved)}")
+            text = found[0] or ""
+            theirs = json.dumps({**json.loads(text or "{}"), saved[-1]: True}) if path.suffix == ".json" else f"{text}# {saved[-1]}\n"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(theirs, encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(bootstrap, "text_and_bytes", reads)
+    return saved
+
+
+@pytest.mark.parametrize("name, steps", [
+    (".claude/settings.json", ["settings", "hooks", *bootstrap.MERGE_GUARDS]), (".claude/CLAUDE.md", ["CLAUDE.md"]), (".config/erudition/erudition.toml", ["user config"])])
+def test_no_step_writes_over_a_save_made_since_it_read(setup, capsys, monkeypatch, name, steps):
+    path = setup["home"] / name
+    saved = saves_after_every_read(monkeypatch, path)
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1 and re.findall(r"❌ (.+?): .* was changed by another program meanwhile", out) == steps, out
+    assert len(saved) >= len(steps) and all(one in path.read_text(encoding="utf-8") for one in saved)
+
+
+@pytest.mark.parametrize("which", ["settings", "user config", "CLAUDE.md"])
+def test_a_save_made_while_the_rename_is_waited_for_is_kept(setup, capsys, monkeypatch, which):
+    """Windows refuses the rename while the file is open elsewhere; that program saves, then closes it."""
+    if which == "user config":
+        path = _user_config_with_more(setup)
+    else:
+        _write_settings(setup, KEPT)
+        path = setup["home"] / ".claude" / ("settings.json" if which == "settings" else "CLAUDE.md")
+        if which == "CLAUDE.md":
+            path.write_text("# Mine\n", encoding="utf-8")
+    theirs = json.dumps({**KEPT, "theme": "dark"}) if which == "settings" else 'vault_path = "/theirs"\n'
+    replaces, saved = os.replace, []
+
+    def refused_once(source, target, **more):
+        if Path(target).name == path.name and not saved:
+            saved.append(path.write_text(theirs, encoding="utf-8"))
+            raise PermissionError(13, "Permission denied", str(target))
+        return replaces(source, target, **more)
+
+    monkeypatch.setattr(os, "replace", refused_once)
+    exit_code, out = _run(setup, capsys)
+
+    assert saved and exit_code == 1, out
+    assert f"❌ {which}: {path} was changed by another program meanwhile, so it was left as it is → run it again\n" in out
+    left = path.read_text(encoding="utf-8")
+    assert json.loads(left)["theme"] == "dark" if which == "settings" else left == theirs
+
+
 def test_a_manifest_changed_while_the_questions_stood_is_kept(setup, capsys, monkeypatch):
     monkeypatch.setenv("ERUDITION_HOST", "newbox")
     manifest = setup["vault"] / "System" / "machines.toml"

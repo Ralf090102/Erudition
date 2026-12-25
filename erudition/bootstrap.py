@@ -94,10 +94,17 @@ class Run:
 def replace_text(path: Path, text: str, was: bytes) -> None:
     """Replace `path` with `text` in one rename, so no crash and no reader
     ever finds half of it. Raises `Overtaken` when it no longer holds `was`,
-    nothing for a file that wasn't there. Its mode stays; behind a symlink the
-    file it leads to is replaced, not the link."""
+    nothing for a file that wasn't there: asked at every try, since the program
+    that a rename waits for may save before it lets go. Its mode stays; behind
+    a symlink the file it leads to is replaced, not the link."""
     target = Path(os.path.realpath(path))
     temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+
+    def replaces() -> None:
+        if bytes_in(target) != was:
+            raise Overtaken(f"{path} was changed by another program meanwhile")
+        os.replace(temp, target)
+
     try:
         with temp.open("w", encoding="utf-8", newline="\n") as file:
             if target.exists():
@@ -105,9 +112,7 @@ def replace_text(path: Path, text: str, was: bytes) -> None:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
-        if bytes_in(target) != was:
-            raise Overtaken(f"{path} was changed by another program meanwhile")
-        _retrying(lambda: os.replace(temp, target), temp)
+        _retrying(replaces, temp)
     finally:
         temp.unlink(missing_ok=True)
 

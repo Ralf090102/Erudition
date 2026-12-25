@@ -21,6 +21,7 @@ from conftest import approve
 
 from erudition import access, bootstrap, doctor
 from erudition.manifest import DEFAULT_MANIFEST_PATH
+from test_bootstrap import saves_after_every_read
 
 FAKE_CLAUDE = textwrap.dedent(
     """
@@ -359,6 +360,15 @@ def test_changed_template_backs_up_and_replaces_claude_md(setup, capsys):
     _run(setup, capsys, "--scope", "tundra")
     assert (setup["config"] / "CLAUDE.md").read_text(encoding="utf-8") == "New tundra\n"
     assert list(setup["config"].glob("CLAUDE.md.bak-*"))
+
+
+@pytest.mark.parametrize("which", ["settings", "CLAUDE.md"])
+def test_no_step_writes_over_a_save_made_since_it_read(setup, capsys, monkeypatch, which):
+    path = setup["config"] / ("settings.json" if which == "settings" else which)
+    saved = saves_after_every_read(monkeypatch, path)
+    code, out = _run(setup, capsys, "--scope", "tundra")
+    assert code == 1 and f"❌ {which}: {path} was changed by another program meanwhile, so it was left as it is → run it again\n" in out
+    assert saved and all(one in path.read_text(encoding="utf-8") for one in saved)
 
 
 def test_stale_vault_skill_link_removed_others_kept(setup, capsys):
