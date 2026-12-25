@@ -334,8 +334,8 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 03 | [walker](v22/tickets/03-walker/prd.md) | ready | – | 1 |
 | 04 | [stranger](v22/tickets/04-stranger/prd.md) | ready | – | 1 |
 | 05 | [backlog-sort](v22/tickets/05-backlog-sort/prd.md) | ready | – | 1 |
-| 06 | [machines-page](v22/tickets/06-machines-page/prd.md) | ready | 01 | 2 |
-| 07 | [groups](v22/tickets/07-groups/prd.md) | ready | 01 | 2 |
+| 06 | [machines-page](v22/tickets/06-machines-page/prd.md) | ready | 01, 03 | 2 |
+| 07 | [groups](v22/tickets/07-groups/prd.md) | ready | 01, 03 | 2 |
 | 08 | [first-fixes](v22/tickets/08-first-fixes/prd.md) | ready | 05, 06, 07 | 3 |
 | 09 | [walks](v22/tickets/09-walks/prd.md) | ready | 03, 06, 07, 08 | 4 |
 | 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |

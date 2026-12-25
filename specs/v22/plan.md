@@ -38,7 +38,7 @@ The user, 2026-12-25: the scope of five items (in the thread that closed v21), t
 
 ## Order and cut line
 
-- Waves: 01 to 05, then 06 and 07, then 08, then 09, 10, 11.
+- Waves: 01 to 05, then 06 and 07, then 08, then 09, 10, 11. 01, 02 and 03 begin first; 04 and 05 write no code.
 - **No new fix starts after 2027-01-03** (Q14). What 08 and 09 haven't started by then stays in the backlog. Lost data and an account that sees too much are the exception: they are fixed before 0.25.0 goes out, whenever they turn up.
 - 01 and 06 are dropped together if the security review finds something that can't be closed (the user, 2026-12-25: "drop the item if it can't be made safe"). 07 and the rest don't depend on them.
 - 0.24.2 is made only for a bug that can't wait.
@@ -54,7 +54,7 @@ The user, 2026-12-25: the scope of five items (in the thread that closed v21), t
 | D5 | Only threads that Home could show count: those of this machine that the viewer's account may see (Q6, Q12) | a number may not tell of a hidden thread | T3 Code's own count |
 | D6 | A machine's name in the sidebar opens its page in the same tab; the machine's name stands at the top; Back returns. When it can't be reached, the page you are on says so and stays (Q7) | one tab, and never a browser's error page | a new tab |
 | D7 | Another machine is paired once, with a code shown on the machine whose page it is. It ends after 30 days without use, or when it is removed there (Q8) | that page shows the whole vault | trusting every device of the Tailscale account |
-| D8 | **The pairing is kept by the other machine's Erudition, not by its browser.** A click asks the paired machine for a link that works once, within a minute, for that tab | a login kept in a browser for 30 days would be open to every agent that can use that browser, a work account's too; this keeps today's rule of one link, one tab | Q8's wording, "pair the PC's browser" |
+| D8 | **The pairing is kept by the other machine's Erudition, not by its browser.** A click asks the paired machine for a link that works once, within a minute, for that tab | a login kept in a browser for 30 days would be open to every agent that can use that browser, a work account's too; this keeps today's rule of one link, one tab. The price: the pairing's secret lies in a file on the paired machine (`.erudition/ui-paired.json`, readable by the user only), and who takes that file to a machine of the same Tailscale account opens the other's personal page until the pairing is removed | Q8's wording, "pair the PC's browser" |
 | D9 | Each account sees through the other machine what it sees at that machine: a personal page leads to the personal page, a work page to the work page (Q10) | the same accounts and the same approved access hold on both | the personal account only |
 | D10 | Both directions, each with its own switch and its own pairing (Q11) | the user wants both | the Mac's page only |
 | D11 | Off until the personal account turns it on in Settings at that machine. From another machine everything works but changing access, installing or going back a version, the switch and the pairings (scope, Q10) | the riskiest writes stay where the person sits | a setting for what is allowed |
@@ -66,6 +66,8 @@ The user, 2026-12-25: the scope of five items (in the thread that closed v21), t
 | D17 | Saved paths run on every pull request; the random walk is run by hand, before a release | a random red would stop an unrelated pull request | the walk in CI |
 | D18 | Nothing is deleted from the backlog or from Erudition's notes in the vault before the user has said yes to the list (Q15) | their word | deleting by the rule and telling afterwards |
 | D19 | The clean install is measured, and only wrong sentences in the README are fixed. The bar for a launch: under 10 minutes without help (Q16) | v22 finds out what a launch needs, the launch plan does it | building `erudition init` now |
+| D20 | **A tab that belongs to a T3 Code thread opens no other machine:** the machines are links in a page opened with `erudition ui` | when a thread passes to the work account, today's page in it is logged out at once, since its agent shares that browser. This machine can't end a login on the other one, so the owner's page there would stay open to it for up to 7 days | links everywhere, with a login over there that ends unless this machine renews it every few minutes (more to build and to get wrong; a candidate for later) |
+| D21 | **A work account's shell may ask `tailscale` but change nothing with it** | with `tailscale serve` it could put a program between the two machines, which would then see everything the page sends | leaving it to the README |
 
 **Settled by the coordinator** (say so if you disagree):
 
@@ -93,7 +95,7 @@ Asked in one go at the sign-off; what was answered is recorded here.
 1. **Build mode:** orchestrated.
 2. **Reviews:** v21's bar, against 0.24.1. A review fails for one of five things only: an account that sees or does something it shouldn't, lost data, a "done" that isn't true, an everyday case that goes wrong, or anything worse than 0.24.1. A rarer form of a known fault goes to the backlog. Rounds go on without asking while each finds fewer and smaller faults; each round fixes only what was found, and a fresh reviewer reads those fixes.
 3. **Merging and releasing without asking:** every ticket but 01 and 06, and 0.25.0 itself, pinned from the work account.
-4. **One stop:** 01 and 06 aren't released before the user has seen them on a built vault and has said yes. A fix that changes what an account may see or do comes to the user first, too.
+4. **One stop:** 01 and 06 aren't released before the user has seen them on a built vault and has said yes. Until then a constant keeps the switch from being turned on. A fix that changes what an account may see or do comes to the user first, too.
 5. **Steps in a personal-account thread that the coordinator starts, on both machines, and no others:** `erudition bootstrap --scope <work account>` after 0.25.0 (the guard's new command in the settings, 02), with its dry run shown first; `erudition doctor` for both accounts; `erudition upgrade` where the Install button can't be used.
 6. **The user's own:** yes or no to the list of deletions (05); the switch and the pairing on each machine once 0.25.0 runs there (11).
 
@@ -101,7 +103,7 @@ Asked in one go at the sign-off; what was answered is recorded here.
 
 - What shows vault data or another account's work asks `AccountView` and joins the sweep in `tests/test_canary_v6.py`.
 - The shared test files (the canary sweep, `test_ui_routes.py`, `page_world.py`, `ui_world.py`, the recorded fixtures) may be touched by any ticket: each adds its own functions at a file's end, and the coordinator resolves the merge.
-- `README.md`, `DESIGN.md`, `DIRECTION.md`, `CLAUDE.md` and `specs/backlog.md` are changed by 10 only (`specs/backlog.md` also by 05 and 08); a builder returns the sentences it needs there.
+- `README.md`, `DESIGN.md`, `DIRECTION.md` and `CLAUDE.md` are changed by 10 only, `specs/backlog.md` by 05, 08, 09 and 10; a builder returns the sentences it needs there.
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
 - A test, a check or a walk never calls the real `tailscale` or `t3`: stand-ins on a path given to it. The real ones are used only where a check of 01, 06, 07 or 11 says so. No one runs `tailscale serve reset`, touches port 443 of `serve`, or uses `funnel`.
 - A probe that writes runs inside pytest, from a file in the worktree's `tests/`, and asserts that `Path.home()` is a temp one. Generated shell commands run in v21's cage only (`specs/v21/evidence/cage.sb`), with limits on memory, processes and time.

@@ -11,7 +11,7 @@ Every entry of `specs/backlog.md` is judged, so that the file holds only what is
    - **delete:** nobody would ever meet it, or nobody wants it any more. With the reason in a few words.
 2. A **fix** or a **delete** rests on a look at the code or a run, not on the entry alone; a rare fault that costs less to fix than to keep describing is a fix.
 3. **The list for the user** (`specs/v22/backlog-list.md`): first what would be deleted, one plain line each, readable without knowing the code; then the fixes for 08 in the order they would be taken; then how many are gone and how many stay. Outdated parts of Erudition's own project notes in the vault that this work account may write stand in the same list, under a heading of their own, by what they are and without quoting personal notes.
-4. **The user's answer** is recorded in the list with its day: yes, or which ones stay. Then, and not before, the backlog is rewritten: gone and deleted entries out (git keeps them), kept ones by theme instead of by the version that found them, each once. Notes in the vault are changed by the vault's own tools.
+4. **The user's answer** is recorded in the list with its day: yes, or which ones stay. Then, and not before, the backlog is rewritten, from the file as it is at that moment, with every line that 08 or 09 added since the list: gone and deleted entries out (git keeps them), kept ones by theme instead of by the version that found them, each once. Notes in the vault are changed by the vault's own tools.
 5. While the answer is out, 08 may start on the fixes; nothing waits but the deletions.
 
 ## Non-goals

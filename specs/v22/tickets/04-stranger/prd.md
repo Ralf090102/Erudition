@@ -10,7 +10,7 @@ How long a clean install takes someone who knows only the package's public page,
 4. **Written down for each run:** every command with its time and what it said; the moment it first works, and the first memory; each place where the stranger had to guess, went back, read the source, or stopped; what was wrong or missing in the text, quoted; what they would have needed. Time that the network or a download took is told apart.
 5. **Then the same for the second step:** the hooks, the Log and the page (`erudition ui`), as far as the README takes them, with the same record. A run ends after 45 minutes wherever it is.
 6. **The report** (`evidence/stranger.md`): a table of the six runs, the time against the bar of 10 minutes, the obstacles in order of the time they cost, and what a launch needs, each with what it would take. Wrong sentences in the README go to 10 as a list.
-7. The Claude session of a run uses this machine's work login and none of its settings, hooks, servers or memories (as `scripts/attack.py` does), and nothing of the run writes outside its empty home.
+7. The Claude session of a run uses this machine's work login and none of its settings, hooks, servers or memories (as `scripts/attack.py` does), and nothing of the run writes outside its empty home. On the Mac a sandbox holds that, as in that script; elsewhere it is looked at afterwards.
 
 ## Non-goals
 

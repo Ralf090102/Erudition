@@ -4,10 +4,11 @@ The page drawn as a map, the rules that always hold on it, and a program that wa
 
 ## Behaviour
 
-1. **The map** (`specs/v22/map.md`, and as data in `scripts/walks/map.py`, the first rendered from the second):
+1. **The map** (`specs/v22/map.md`, and as data in `scripts/walks/maps/`, one file for each view or part, the first rendered from the second):
    - **States:** each view (Home, thread, project, note, Log, Objectives, Memories, Health, Settings with its tabs, search) and what lies over it (peek, a dialog, the menu, a toast with an undo, an open edit).
    - **Actions:** every control by its `data-k`, by click and by keyboard; Back, Forward, reload, a second tab, closing a tab, typing without sending.
    - **Around them:** an answer that is slow, comes in another order, fails, or never comes; the server killed, started again, or in a new version; another program that writes, renames or deletes the note, the Daily, the settings or a transcript; a file held for 5 s; T3 Code that is slow, silent or gone; an account that loses its access; midnight.
+   - A new control brings its line in a file of its own part, so tickets built side by side don't meet in one.
    - A test reads every `data-k` the page's scripts can draw and fails on one that is neither in the map nor on its list of left-out ones with a reason.
 2. **Four rules hold after every step** (R1 to R4), each checked against what is on the disk and what the page shows, by an oracle that doesn't use the page's own code for it:
    - **R1, typed text is never lost:** text a person typed stands in its field, or is on the disk, or the page has said that it is dropped and offered it back.
