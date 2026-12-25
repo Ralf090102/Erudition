@@ -26,7 +26,7 @@ import ui_world
 from erudition import access, doctor, refusals, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from test_ui_drafts import answer, left_behind
-from test_ui_server import Taken, Ui, quits, result_from, start, state, vault  # noqa: F401  (fixtures)
+from test_ui_server import Client, OpenDoor, Taken, Ui, open_door, quits, released, result_from, start, state, vault  # noqa: F401  (fixtures)
 
 DRAFTS = {"b1": "- [[Bakery]] Planned the menu (auto:session, acme) ^b1", "g1x": "- [[Garden]] Pruned (auto:session) ^g1x"}
 
@@ -841,3 +841,136 @@ def test_a_closing_tab_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
     assert leaves(again, beside.key, "/api/capture", CAPTURED)[1]["reason"] == "login"
     approved_without_acme(vault)
     assert leaves(again, theirs.key, "/api/capture", CAPTURED)[1]["reason"] == "access"
+
+
+# --- logins of the door (v22/01) --------------------------------------------------------------
+#
+# `open_door` is tests/test_ui_server.py's: my-laptop with its switch on, and desk-pc paired with it.
+
+
+def looks(tab: Client) -> tuple[int, str | None]:
+    status, text = tab.ask("GET", "/api/home?poll=1")
+    return status, json.loads(text).get("reason")
+
+
+def of_the_door(vault: Path) -> list[str]:
+    return [entry["account"] for entry in kept(vault) if "visit" in entry]
+
+
+def test_a_key_and_a_link_open_only_at_the_door_they_were_given_at(open_door):
+    """At the other port each is refused as one nobody gave, and still stands."""
+    there, here = open_door.tab(), open_door.tab_here()
+    ways, links = open_door.ways_in, {"door": open_door.link(), "page": open_door.server.session.new_token("personal")}
+    ports = {"door": open_door.door, "page": open_door.server.server_port}
+    addresses = {"door": open_door.address, "page": open_door.server.origin}
+    for at, other, key in (("page", "door", there.key), ("door", "page", here.key)):
+        stranger = Client(ports[at], ways[at])
+        assert looks(Client(ports[at], ways[at], key)) == (403, "login")
+        assert stranger.ask("POST", "/api/login", {"token": links[other]})[0] == 403
+        assert stranger.told("/api/hello", {"id": id_of(key), "nonce": NONCE})["proof"] is None
+        for address in addresses.values():
+            goodbye = ("X-Erudition-Leaving", f"{id_of(key)} {proof_for(key, address, 'leaving')}")
+            assert stranger.ask("POST", "/api/bye", {"page": "a"}, goodbye)[0] == 403
+    assert looks(there) == looks(here) == (200, None)
+    for at in ("door", "page"):
+        assert Client(ports[at], ways[at]).told("/api/login", {"token": links[at]})["key"]
+
+
+def removed(opened: OpenDoor) -> None:
+    owner = opened.tab_here()
+    for one in owner.told("/api/machines/state")["paired"]:
+        owner.told("/api/machines/remove", {"id": one["id"]})
+
+
+def off_and_on_again(opened: OpenDoor) -> None:
+    owner, door_was = opened.tab_here(), opened.door
+    owner.told("/api/machines/switch", {"on": False})
+    with pytest.raises(OSError):
+        Client(door_was, []).ask("GET", "/")
+    assert owner.told("/api/machines/switch", {"on": True})["on"] is True and opened.door == door_was
+
+
+def off_and_on_at_once(opened: OpenDoor) -> None:
+    """Two requests that were both let in before either was answered."""
+    for is_on in (False, True):
+        assert opened.server.turn_door({"on": is_on}, ui.Login("personal"))["on"] is is_on
+
+
+def seven_days_on(opened: OpenDoor) -> None:
+    now = time.time()
+    opened.server.session.clock = lambda: now + 7 * DAY + 60
+
+
+@pytest.mark.parametrize("end", [removed, off_and_on_again, off_and_on_at_once, seven_days_on, lambda opened: opened.pairs(opened.visitor)],
+                         ids=["the pairing is removed", "the switch is off", "off and on at once", "seven days", "the visitor is paired anew"])
+def test_a_login_of_the_door_ends_at_its_next_request(open_door, vault, end):
+    """And a link to it that nobody used yet with it. It doesn't come back
+    with the switch."""
+    tab, link, here = open_door.tab(), open_door.link(), open_door.tab_here()
+    assert looks(tab) == (200, None) and of_the_door(vault) == ["personal"]
+    end(open_door)
+    assert looks(tab) == (403, "login") and tab.ask("POST", "/api/login", {"token": link})[0] == 403
+    assert of_the_door(vault) == [] and looks(here) == ((403, "login") if end is seven_days_on else (200, None))
+
+
+def test_a_login_of_the_door_ends_with_its_accounts_place(open_door, vault):
+    acme, personal = open_door.tab("acme"), open_door.tab()
+    approved_without_acme(vault)
+    assert looks(acme) == (403, "access") and looks(personal) == (200, None)
+    assert of_the_door(vault) == ["personal"]
+    answer = open_door.visitor.open("my-laptop", open_door.address, "acme", f"{open_door.server.origin}/", "my-notes")
+    assert (answer.reason, answer.link) == ("account", None)
+
+
+def test_a_login_of_the_door_lives_beside_the_pages_own(open_door, vault):
+    """Through a request at the page's port, a link given there and one that
+    is used, each of which looks at every login, and a server that starts."""
+    tab, unused = open_door.tab("acme"), open_door.link()
+    here = open_door.tab_here()
+    open_door.server.session.new_token("personal")
+    assert looks(here) == looks(tab) == (200, None)
+    for _ in range(2):
+        was = open_door.door
+        open_door.restarts()
+        assert open_door.door == was and looks(here) == looks(tab) == (200, None)
+    assert tab.told("/api/look")["elsewhere"]["visitor"] == "desk-pc"
+    assert Client(open_door.door, open_door.ways_in["door"]).told("/api/login", {"token": unused})["elsewhere"]["visitor"] == "desk-pc"
+
+
+def test_the_owners_server_goes_on_with_the_door_of_a_work_sessions(vault, tmp_path, released):
+    """Whoever starts a server opens the door that the switch says is open;
+    only the owner's own may turn it."""
+    opened = OpenDoor(tmp_path, account="acme")
+    try:
+        opened.server.host.turn_on()
+        opened.pairs(opened.visitor)
+        tab, was = opened.tab("acme"), opened.door
+        assert opened.tab_here().ask("POST", "/api/machines/switch", {"on": False})[0] == 403
+        opened.restarts("personal")
+        assert opened.door == was and looks(tab) == (200, None)
+        assert opened.tab_here().told("/api/machines/state")["on"] is True
+    finally:
+        opened.closes()
+
+
+def test_a_tab_at_the_door_keeps_its_machine_paired(open_door):
+    tab, now = open_door.tab(), time.time()
+    open_door.server.session.clock = lambda: now + 6 * DAY
+    assert looks(tab) == (200, None)
+    assert [one.used for one in open_door.server.host.pairings()] == [dt.date.fromtimestamp(now + 6 * DAY)]
+
+
+def test_a_tab_that_closes_at_the_door_sends_what_it_held(open_door, vault):
+    """An approved draft and a line for the inbox, for the door's address."""
+    draft_today(vault)
+    tab, page = open_door.tab(), open_door.server.origin
+    keyless = Client(open_door.door, open_door.ways_in["door"])
+    assert keyless.told("/api/hello", {"id": id_of(tab.key), "nonce": NONCE})["proof"] == proof_for(tab.key, open_door.address)
+    held = {"approve": ["b1"], "expected": DRAFTS}
+    for origin, status in ((page, 403), (open_door.address, 200)):
+        goodbye = ("X-Erudition-Leaving", f"{id_of(tab.key)} {proof_for(tab.key, origin, 'leaving')}")
+        said = [keyless.ask("POST", path, body, goodbye) for path, body in (("/api/capture", CAPTURED), ("/api/drafts", held), ("/api/bye", {"page": "a"}))]
+        assert [one[0] for one in said] == [status] * 3
+        inbox = "".join(note.read_text(encoding="utf-8") for note in (vault / "00-Inbox").rglob("*.md"))
+        assert (CAPTURED["text"] in inbox, bool(left_behind(vault)["verdicts"])) == (status == 200,) * 2
+    assert json.loads(said[1][1]) == answer(approved=["b1"]) and looks(tab) == (200, None)
