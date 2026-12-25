@@ -966,7 +966,7 @@ def test_an_interrupted_install_whose_restore_fails_notes_the_manual_line(world,
 
     assert raised.value.__notes__ == [
         f"restoring {INSTALLED} failed too ([Errno 13] Permission denied); "
-        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"]
+        f"repair by hand: uv tool install --force --no-cache erudition-mcp=={PIN}"]
 
 
 def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, monkeypatch):
@@ -982,7 +982,7 @@ def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, 
     assert out[-1] == (
         f"❌ upgrade: install failed (error: boom); restoring {INSTALLED} failed too "
         f"({denied}); "
-        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"
+        f"repair by hand: uv tool install --force --no-cache erudition-mcp=={PIN}"
     )
     assert code == 1
 

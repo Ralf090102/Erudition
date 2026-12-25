@@ -129,6 +129,10 @@ WAIT_SECONDS = 60
 PAGE_STOP_SECONDS = 10
 PAGE_START_TIMEOUT = 60
 LAUNCHER_SECONDS = 2
+MEND = f"uv tool install --force --no-cache {PACKAGE}, then erudition upgrade"
+"""What mends each install, whatever of it is damaged or gone. `--no-cache`:
+where uv makes hard links, as on Windows, a file that was damaged in place is
+damaged in uv's cache too, and `--force` and `--reinstall` bring it back."""
 PAGE_UNKNOWN = "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"
 NEXT = "↷ upgrade: now run erudition doctor; a hook that is new in this version needs erudition bootstrap, once per account"
 
@@ -406,7 +410,7 @@ def replace_install(paths: ToolPaths, version: str, sha256: str, was: str, uv: s
             _restore(paths, shim)
         except OSError as exc:
             return (f"restoring {was} failed too ({exc}); "
-                    f"repair by hand: uv tool install --force {PACKAGE}=={version}")
+                    f"repair by hand: uv tool install --force --no-cache {PACKAGE}=={version}")
         return None
 
     try:
@@ -1051,6 +1055,7 @@ class _Beside:
         if args.to is None and pin.problem:
             print(f"⚠️ upgrade: {pin.problem}")
         self.refuse_what_cannot_begin()
+        self.refuse_to_mend_itself(target)
         if args.check:
             return self.say_what_would_happen(target)
         with _alone(versions):
@@ -1090,6 +1095,7 @@ class _Beside:
                   f"{', downgrading' if older(target, was) else ''}", flush=True)
             try:
                 versions.take(wheel, uv, command(old), self.vault, _scoped_accounts(self.vault))
+                versions.damaged.pop(target, None)
                 self.switch(begun)
             except Failed as why:
                 return self.failed(begun, why, before)
@@ -1245,6 +1251,24 @@ class _Beside:
             raise Refusal(f"the erudition on the PATH is uv's in {here}, and uv puts its programs into {self.paths.bin} now; "
                           f"run it again with UV_TOOL_BIN_DIR={here}")
 
+    def look_for_damage(self) -> None:
+        """Before anything goes by what is in use: a damaged version counts
+        as one that can't run, so a uv tool install that was made to mend it
+        is what is in use, and stays so until there is a whole one again."""
+        if not self.args.back:
+            self.versions.look_for_damage()
+            for version, why in self.versions.damaged.items():
+                print(f"⚠️ upgrade: {version} is damaged: {why}")
+
+    def refuse_to_mend_itself(self, target: str) -> None:
+        """Nothing can take away the folder that it runs from."""
+        from erudition.pins import older
+        from erudition.versions import home_of
+
+        own = _own_version(self.host) if home_of(self.host.prefix) is not None else ""
+        if own in self.versions.damaged and not older(own, target) and not (self.args.older and older(target, own)):
+            raise Refusal(f"{own} is damaged and can't mend itself; close every session, then run {MEND}")
+
     def has_moved(self) -> bool:
         return self.versions.current() is not None or self.on_the_path() in ("launcher", "bridge")
 
@@ -1272,9 +1296,9 @@ class _Beside:
 
         if home_of(self.host.prefix) is not None:
             return _own_version(self.host)
-        if newest := self.versions.newest():
-            return newest
-        raise Refusal(f"no version under {self.versions.folders} can run; install one: uv tool install --force {PACKAGE}")
+        if left := self.versions.newest() or next(iter(self.versions.damaged), None):
+            return left
+        raise Refusal(f"no version under {self.versions.folders} can run; install one: {MEND}")
 
     def tidy(self) -> bool:
         """What every run does first: have `current` name a version, finish a
@@ -1379,8 +1403,6 @@ class _Beside:
     def what_runs(self, in_use: str) -> str:
         """What a new session gets from the `erudition` on the PATH after a run
         that failed, as that says itself: `in_use` when all is as it was."""
-        import erudition
-
         place = self.place
         said = self.said_by(place) if place else in_use.removeprefix("uv's ")
         if said == in_use.removeprefix("uv's "):
@@ -1390,7 +1412,7 @@ class _Beside:
         if self.on_the_path() == "unread":
             return "try again once no other program holds it"
         there = f"{place} doesn't run Erudition now" if place and os.path.lexists(place) else f"there is no {place} now"
-        return f"{there}; this puts one there: uvx --from {PACKAGE}=={erudition.__version__} erudition upgrade"
+        return f"{there}; this puts one there: {MEND}"
 
     def said_by(self, program: Path) -> str | None:
         """The version of Erudition that this program says it is."""
@@ -1530,6 +1552,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:
         beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, uvs_paths(host))
+        beside.look_for_damage()
         return beside.back() if args.back else beside.run(target)
     uv = _uv(host)
     paths = ToolPaths(_uv_dir(uv), _uv_dir(uv, "--bin"))
@@ -1539,6 +1562,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     is_the_tool = access.same_folder(host.prefix, paths.folder)
     source, tool = _source(current) if is_the_tool else None, _tool_in(current)
     beside = _Beside(args, host, versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step), vault, pin, paths, tool)
+    beside.look_for_damage()
     through_uvx = not is_the_tool and _runs_through_uvx(uv, host)
     if (through_uvx or source is not None) and beside.has_moved():
         return beside.back() if args.back else beside.run(target)
