@@ -14,6 +14,7 @@ from __future__ import annotations
 import random
 import time
 import traceback
+import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -54,10 +55,12 @@ FILLS = {
 
 
 class Chooser:
-    """What one walker did how often, which decides what it does next."""
+    """What one walker did how often, which decides what it does next. Of what
+    it did as often, its own share comes first: `share` is its number and how
+    many walk beside each other."""
 
-    def __init__(self, whole: Map):
-        self.map = whole
+    def __init__(self, whole: Map, share: tuple[int, int] = (0, 1)):
+        self.map, self.share = whole, share
         self.done: Counter[tuple[str, str]] = Counter()
         self.missed: Counter[tuple[str, str]] = Counter()
         self.how: Counter[tuple[str, str]] = Counter()
@@ -74,7 +77,11 @@ class Chooser:
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
-        return (self.done[one] + self.missed[one] / 2) / (2 if one[0] in self.often else 1)
+        return (self.done[one] + self.missed[one] / 2) / (2 if one[0] in self.often else 1) + (0 if self._is_own(one) else 2)
+
+    def _is_own(self, one: tuple[str, str]) -> bool:
+        number, of = self.share
+        return zlib.crc32("|".join(one).encode()) % of == number
 
     def target(self, lot: random.Random, place: str, here: str) -> tuple[Control, str]:
         """A control that was pressed least, and by whom: one of the view that
@@ -101,7 +108,7 @@ class Chooser:
 
     def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
-        one = min(them, key=lambda one: self.met[what, title(one)])
+        one = min(them, key=lambda one: self.met[what, title(one)] + (0 if self._is_own((what, title(one))) else 1))
         self.met[what, title(one)] += 1
         return one
 
@@ -577,6 +584,7 @@ class Walker:
     is_over: Callable[[], bool]
     is_late: Callable[[], bool]
     """Whether what was found last may not be shortened any further."""
+    share: tuple[int, int] = (0, 1)
     map: Map = field(default_factory=Map.load)
     same: dict[Name, Name] = field(default_factory=dict)
     """What the same fault was called on another way."""
@@ -586,7 +594,7 @@ class Walker:
     story: Path | None = None
 
     def __post_init__(self) -> None:
-        self.chooser = Chooser(self.map)
+        self.chooser = Chooser(self.map, self.share)
         self.stage: Stage | None = None
 
     def run(self) -> None:

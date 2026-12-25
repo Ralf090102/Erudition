@@ -249,7 +249,7 @@ def as_walker(given: argparse.Namespace) -> None:
     from walks.walker import Walker
 
     with a_stage(folder, port) as make:
-        walker = Walker(make, *rest)
+        walker = Walker(make, *rest, share=(given.share, given.walkers))
         walker.run()
 
 
@@ -375,7 +375,7 @@ def walk(given: argparse.Namespace) -> int:
             own.mkdir()
             is_server = given.server or bool(share) and number == given.walkers - 1 and time.monotonic() < until - (given.minutes - share) * 60 - 10
             report = reports.setdefault(is_server, Report(is_server))
-            words = ["--as-walker", "--folder", str(own), "--port", str(port + 2 * PORTS * number + PORTS * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
+            words = ["--as-walker", "--folder", str(own), "--port", str(port + 2 * PORTS * number + PORTS * (turn % 2)), "--seed", f"{seed}/{number}/{turn}", "--share", str(number), "--walkers", str(given.walkers)]
             words += ["--server"] if is_server else []
             words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60 - (given.minutes - share if is_server and not given.server else 0))]
             errors = open(own / "errors.log", "w", encoding="utf-8")
