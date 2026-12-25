@@ -128,6 +128,8 @@ NOT_TOLD = [
     "sort --compress-program='python3 -m erudition.access_plan' x", "sed 's/.*/python3 -m erudition.access_plan/e' x", "sed -n '/x/{s/.*/python3 erudition\\/access_plan.py/;e\n}' x",
     "gawk '@load \"x\"; /python access_plan/' x", "awk '{print | \"python3 -m erudition.access_plan\"}' x", "less +'!python3 -m erudition.access_plan' x",
     "p=python3 ./x.sh a; echo access_plan", "GIT_EXTERNAL_DIFF=python3 git diff -- erudition/access_plan.py", "xonsh <<< 'python3 x.py'; echo access_plan",
+    # in a loop whose commands begin without a line's end before them
+    *(f"{loop} python3 -m erudition.access_plan; {end}" for loop, end in (("for f do", "done"), ("for ((i=0;i<1;i++)) do", "done"), ("for a b do", "done"), ("for f {", "}"), ("select f do", "done"), ("for f (a b)", ":"))),
     # a file that the same command writes
     "echo 'import erudition.access_plan' | tee x.py && python3 x.py", "{ echo 'import erudition.access_plan'; echo; } > x.py; python3 x.py", "mv erudition/access_plan.py y.py; python3 -i ./y.py",
     "sed s/a/b/ erudition/access_plan.py > /tmp/z.py; cd /tmp; python3 z.py", "echo 'import erudition.access_plan' > x.py; python3 -c 'import x'", "echo 'import erudition.access_plan' > x.py; python3 < x.py",
