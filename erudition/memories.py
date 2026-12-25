@@ -29,7 +29,6 @@ import os
 import re
 import sqlite3
 import sys
-import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -43,7 +42,7 @@ from erudition import logline, search_index
 from erudition.access import PERSONAL, AccountView, normalise
 from erudition.changes import Sources
 from erudition.config import EruditionConfig
-from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
+from erudition.dailynote import WORKDIR, _retrying, read_json, replace_while, write_bytes_atomic
 from erudition.git_utils import commit_write, git_output
 from erudition.lint import parse_frontmatter
 from erudition.memory_sync import END, INDEX, RECORD, START, claude_project_slug, digest
@@ -389,25 +388,7 @@ class Memories:
         """Replace `target` with `data` in one rename if it still holds
         `expected` (None: if nothing is there) at that moment. Agents take no
         lock, so the check runs after the new bytes are on disk."""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        workdir = ensure_workdir(self.vault / WORKDIR)
-        same_volume = os.stat(workdir).st_dev == os.stat(target.parent).st_dev
-        temp = (workdir if same_volume else target.parent) / f".memory-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
-
-        def replace_if_unchanged() -> bool:
-            if _read(target) != expected:
-                return False
-            os.replace(temp, target)
-            return True
-
-        try:
-            with temp.open("wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            return _retrying(replace_if_unchanged, temp)
-        finally:
-            temp.unlink(missing_ok=True)
+        return replace_while(self.vault, target, data, lambda: _read(target) == expected)
 
     def _remove(self, place: Place, path: Path, data: bytes) -> bool:
         """Trash `data`, then take `path` out of the index and the folder.
