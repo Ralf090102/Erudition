@@ -2045,6 +2045,7 @@ def test_an_erudition_whose_own_mcp_is_damaged_blames_no_other_version(machine, 
     machine.install(OLD)
     machine.release(NEW)
     monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setattr(Versions, "_install", lambda *args: pytest.fail("installed what it can't check"))
 
     code, out = machine.upgrade(capsys)
 

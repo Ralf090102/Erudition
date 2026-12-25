@@ -456,6 +456,7 @@ class Versions:
         def tried(place: Path) -> None:
             self.problems.extend(check(version, command(place), old, vault, accounts, self.home))
 
+        _load_mcp()
         try:
             data = self._judged(wheel, holder)
             there = self._stays(version, data, tried)
@@ -1127,21 +1128,30 @@ def _ask(argv: Sequence[str], seconds: float, folder: Path) -> _Said:
     return _Said(done.stdout, upgrade._last_line(done.stderr) or f"exit {done.returncode}", done.returncode)
 
 
-def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
-    """Why the MCP server doesn't answer `initialize` and list its tools, else
-    None. Without a vault it gets an empty one: it doesn't start without."""
+def _load_mcp() -> None:
+    """What asks a version's server. Raises Failed when it can't be loaded:
+    that is damage here, whatever the other version is like."""
     if WINDOWS:
         # platform: uv's program is a zip file at its end and stands on the `sys.path` of what it starts. What `mcp` imports
         # platform: keeps each zip file there open, and Windows then neither replaces nor renames the program (error 32).
         sys.path[:] = [entry for entry in sys.path if not entry.lower().endswith(".exe")]
     try:
-        import anyio
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
-    except Exception as exc:  # noqa: BLE001
+        import anyio  # noqa: F401
+        import mcp.client.stdio  # noqa: F401
+    except Exception as exc:
         from erudition.upgrade import MEND
 
-        return f"this erudition can't ask it, since it is damaged itself ({type(exc).__name__}: {exc}); close every session, then run {MEND}"
+        raise Failed("server", f"this erudition can't ask it, since it is damaged itself ({type(exc).__name__}: {exc}); "
+                               f"close every session, then run {MEND}") from exc
+
+
+def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
+    """Why the MCP server doesn't answer `initialize` and list its tools, else
+    None. Without a vault it gets an empty one: it doesn't start without."""
+    _load_mcp()
+    import anyio
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
 
     async def tools(vault: str, errors: Any) -> int:
         server = StdioServerParameters(command=new[0], args=list(new[1:]), env=os.environ | {"ERUDITION_VAULT_PATH": vault}, cwd=folder)
