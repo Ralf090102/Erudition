@@ -16,6 +16,8 @@ Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
 
 **Part B is in wave 1** (2026-12-25). Its critic broke about forty things on Windows, all but four of them seen by a test, killed `bootstrap` at each of 22 steps and compared what an account may see with 0.24.1: nothing more. It failed fix 10: while the rename waited for a file that another program held, that program's save was lost and called done. Compared at every try now, as part A does for the vault's files, and each of the seven writes of `bootstrap` has a test that fails when it isn't. The critic of part E reads those lines. orchestrated · claude-opus-5-6 · 1 critic round · pass after the fix · 0 merge conflicts
 
+**Part C is in wave 1** (2026-12-26). The coordinator put 80 ways to start Python on an access module and 11,104 commands that a work account ran to the guard before and after: the first version of fix 7 let 22 ways through that were refused before, so its rule was turned round: refused, unless every program in the command is known to take the name as text. Of the recorded commands none is newly refused, and 56 harmless ones run now. The first critic compared 1,491 forms with the real programs on Windows and failed fix 25 (a miscount on Windows, a path that `xargs` gives git, `for f do`); the second passed both and left two small gaps (what follows `esac |`, `log -pS word`), which the coordinator closed; the next critic of part E reads that commit, `28ba433b`.
+
 ## Added after the list
 
 - **Fix 27:** `scripts/transcript_grep.py` has a fixed list of phrases. They come from the vault's own list of terms (`deny_terms` in the manifest) or from an option instead, and the script holds none.
