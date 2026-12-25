@@ -354,8 +354,8 @@ def _resolves(vault: Path, link: str) -> bool:
     if "/" in target and (vault / name).is_file():
         return True
     wanted = same_path_key(Path(name).name)
-    return any(same_path_key(path.name) == wanted and ".obsidian" not in path.parts and ".erudition" not in path.parts
-               for path in access.notes_under(vault))
+    return any(same_path_key(one) == wanted for at, _, names in access.walk(vault)
+               if ".obsidian" not in at.parts and ".erudition" not in at.parts for one in names)
 
 
 _held = threading.local()

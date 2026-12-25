@@ -290,7 +290,7 @@ def repo_folders(root: Path | None) -> list[Path]:
     be asked about: it may hold repos. So may an entry, which counts as a
     folder then: it has no origin that can be read, so it is personal, and it
     keeps nobody's other rules back."""
-    return [p for p in _folders(root) if not p.name.startswith(".") or _kind(p / ".git") != _NOWHERE]
+    return [p for p in _folders(root) if not _is_dotted(p) or _kind(p / ".git") != _NOWHERE]
 
 
 def _folders(root: Path | None) -> list[Path]:
@@ -706,7 +706,8 @@ class _Worktrees:
         is without one, a repo only by what is at its own place, and not one
         around `real`.
         A clone of a granted repo in it does count, also one that the account
-        made: a deny rule has no exception, so the person's own would close."""
+        made: a deny rule has no exception, so the person's own would close.
+        Not one that is named with a dot: it isn't worth the whole of `real`."""
         own = access.account_config_dir(self.table, self.account_id, self.host)
         configs = [access.account_config_dir(self.table, account, self.host) for account in self.table.accounts]
         if (own is not None and access.inside(real, own)) or any(
@@ -716,16 +717,22 @@ class _Worktrees:
             return True
         places = {*self._links.values(), *self._t3_checkouts}
         with contextlib.suppress(DenyRulesError, OSError):
-            places |= {folder for folder in repo_folders(real) if _kind(folder / ".git") != _NOWHERE}
+            places |= {folder for folder in repo_folders(real) if not _is_dotted(folder) and _kind(folder / ".git") != _NOWHERE}
         return any(self._granted(place, tools) for place in places if place != real and _holds(real, place))
 
     @functools.cached_property
     def _t3_checkouts(self) -> set[Path]:
+        """But for those that are named with a dot, or of a repo that is."""
         found: set[Path] = set()
         for home in self.t3_homes:
             with contextlib.suppress(DenyRulesError, OSError):
-                found |= {_real(checkout) for checkouts in _checkouts(home).values() for checkout in checkouts}
+                found |= {_real(checkout) for repo, checkouts in _checkouts(home).items() for checkout in checkouts
+                          if not _is_dotted(repo) and not _is_dotted(checkout)}
         return found
+
+
+def _is_dotted(folder: Path) -> bool:
+    return folder.name.startswith(".")
 
 
 def _checkouts(t3_home: Path) -> dict[Path, list[Path]]:

@@ -1588,7 +1588,15 @@ def _t3_home_said_to_be(monkeypatch, home: Path) -> None:
     monkeypatch.setenv("T3CODE_HOME", str(home))
 
 
+def _t3_checkout_of_a_dotted_repo_in(mono, world, patch):
+    """T3 Code's home is said to be in `mono`, with a checkout of a repo that the account may use."""
+    patch.setenv("T3CODE_HOME", str(mono / "sub"))
+    _t3_worktree(world, clone(world.code, ".tools", REPOS["Playground"]), "one", mono / "sub")
+
+
 HELD_OPEN = {
+    "a clone of the account's own in it, named with a dot": lambda world, mono, patch: clone(mono, ".tools", REPOS["Playground"]),
+    "T3 Code's checkout of a repo named with a dot in it": lambda world, mono, patch: _t3_checkout_of_a_dotted_repo_in(mono, world, patch),
     "nothing": lambda world, mono, patch: None,
     "a third party's repo in it": lambda world, mono, patch: clone(mono, "lib", REPOS["ThirdParty"]),
     "a repo of no account's in it": lambda world, mono, patch: clone(mono, "JAT", REPOS["JAT"]),
