@@ -9,9 +9,11 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import json
+import ssl
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -649,7 +651,7 @@ ASKED = {"secret": SECRET, "account": "personal", "visitor": "desk-pc", "page": 
 
 
 def token_for(account: str, visit: door.Visit) -> str | None:
-    return None if account == "gone" else f"token of {account} for {visit}"
+    return None if account == "gone" else door.hash_of(f"{account} {visit}")[:43]
 
 
 @pytest.fixture
@@ -727,3 +729,278 @@ def test_a_use_is_written_once_a_day(paired):
     paired.now += 86_400
     paired.host.used(pairing.id)
     assert paired.book.pairings[0].used == dt.date(2026, 3, 10)
+
+
+# --- the visitor --------------------------------------------------------------------------
+
+
+class Host:
+    """A program behind a door's entry: ours answers as the page's server
+    does, and another `says` what it likes."""
+
+    def __init__(self, port: int, says):
+        def answers(handler) -> None:
+            body = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])) or b"{}")
+            self.heard.append((handler.path, body))
+            status, answer, *more = says(handler.path, body, handler.headers)
+            data = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+            handler.send_response_only(status)
+            for name, value in more:
+                handler.send_header(name, value)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        self.heard: list[tuple[str, dict]] = []
+        kind = type("Answers", (BaseHTTPRequestHandler,), {"do_POST": answers, "do_GET": answers, "log_message": lambda *_: None})
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), kind)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def closes(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Two:
+    """my-laptop, whose page is opened, and desk-pc, where the person sits."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.tailnet = folder, ui_world.Tailnet(folder)
+        self.desk = self.tailnet.machine("desk-pc")
+        self.world = World.__new__(World)
+        self.world.vault = folder / "vault"
+        self.world.tailscale = self.tailnet.machine("my-laptop")
+        self.world.entrance, self.world.told, self.world.cannot_tell = Entrance(), [], None
+        self.world.now = time.time()
+        self.world.host = self.world.starts()
+        self.world.host.turn_on()
+        self.serving = self.serves(self.answers)
+        self.visitor = self.visits()
+
+    def visits(self, within: float = 5, **changed) -> door.Visitor:
+        way = {"tailscale": tailscale.Tailscale(self.desk.command), "dial": ui_world.dialer(self.tailnet.folder, self.tailnet.port),
+               "trust": lambda: ssl.create_default_context(cafile=self.tailnet.trusted), "within": within}
+        return door.Visitor(self.folder / "desk", door.Way(**{**way, **changed}), "desk-pc")
+
+    def serves(self, says) -> Host:
+        if serving := getattr(self, "serving", None):
+            serving.closes()
+        self.serving = Host(self.world.book.port, says)
+        return self.serving
+
+    def answers(self, path: str, body: dict, headers) -> tuple:
+        origin = self.world.host.lets_in(self.world.book.port, True, headers)
+        if origin is None:
+            return 403, b"no"
+        if path == "/door/pair":
+            return 200, self.world.host.asked_to_pair(body, origin)
+        return 200, self.world.host.asked_to_open(body, origin, token_for)
+
+    @property
+    def address(self) -> str:
+        return f"https://{self.world.address}"
+
+    def pairs(self, code: str | None = None, address: str | None = None) -> door.Answer:
+        return self.visitor.pair("my-laptop", address or self.address, code or self.world.host.new_code())
+
+    def opens(self, address: str | None = None, account: str = "personal") -> door.Answer:
+        return self.visitor.open("my-laptop", address or self.address, account, "http://127.0.0.1:21600/", "my-vault")
+
+    def closes(self) -> None:
+        self.serving.closes()
+        self.world.host.finish()
+        self.tailnet.closes()
+
+
+@pytest.fixture
+def two(tmp_path, released, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "my-laptop")
+    both = Two(tmp_path)
+    yield both
+    both.closes()
+
+
+def test_a_paired_machine_gets_a_link_to_the_page(two):
+    assert two.opens() == door.Answer("unpaired")
+    assert two.pairs() == door.Answer()
+    file = two.folder / "desk/.erudition" / door.PAIRED
+    if sys.platform != "win32":
+        assert file.stat().st_mode & 0o777 == 0o600
+    [secret] = json.loads(file.read_text(encoding="utf-8")).values()
+    assert two.world.book.pairings[0].hash == door.hash_of(secret) and two.world.book.pairings[0].name == "desk-pc"
+    visit = door.Visit(two.world.book.pairings[0].id, "desk-pc", "http://127.0.0.1:21600/", "my-vault")
+    assert two.opens() == door.Answer(link=f"{two.address}/#login={token_for('personal', visit)}")
+    assert door.paired_with(two.folder / "desk") == {"my-laptop"}
+
+
+def test_the_code_as_a_person_types_it(two):
+    code = two.world.host.new_code()
+    assert two.pairs(f" {code[:4].lower()} - {code[4:].lower()} ") == door.Answer()
+
+
+def test_a_wrong_code_is_never_sent(two):
+    """The other machine can't prove that it knows it, so it isn't told it."""
+    code = two.world.host.new_code()
+    wrong = ("A" if code[0] != "A" else "B") + code[1:]
+    assert two.pairs(wrong) == door.Answer("wrong") and two.pairs("no code") == door.Answer("wrong")
+    assert [body.keys() for _, body in two.serving.heard] == [{"nonce"}]
+    assert two.pairs(code) == door.Answer()
+    assert two.pairs(code) == door.Answer("used")
+    two.world.host.new_code()
+    assert [two.pairs(wrong).reason for _ in range(5)] == ["wrong"] * 4 + ["tries"]
+
+
+def test_who_or_what_stands_in_the_way_is_told_apart(two):
+    two.pairs()
+    seen = {}
+
+    def tries(cause: str, address: str | None = None, account: str = "personal") -> None:
+        begun = time.monotonic()
+        seen[cause] = two.opens(address, account).reason
+        assert time.monotonic() - begun < 6, cause
+
+    two.visitor = two.visits(within=1.5)
+    laptop, desk = two.world.tailscale, two.desk
+    tries("no access there", account="gone")
+    desk.becomes(backend="Stopped")
+    tries("Tailscale is stopped here")
+    desk.becomes(backend="Running")
+    desk.plays("mute")
+    tries("Tailscale is silent here")
+    desk.plays()
+    tries("no such name", "https://attic.tail0000.ts.net:21712")
+    serve = laptop.is_now["serve"]
+    laptop.becomes(serve={})
+    tries("refused")
+    laptop.plays("drops")
+    tries("dropped, though it is online")
+    laptop.becomes(online=False)
+    tries("asleep")
+    laptop.becomes(online=True, serve=serve, plays=[])
+    two.serves(lambda path, body, headers: (500, b"{}"))
+    tries("an answer of another kind")
+    two.serves(lambda path, body, headers: time.sleep(3) or (200, {}))
+    tries("no answer once connected")
+    two.serves(two.answers)
+    two.world.host.remove(two.world.host.pairings()[0].id)
+    tries("removed there")
+    two.pairs()
+    two.serving.closes()
+    tries("the page's server is gone")
+    two.serves(two.answers)
+    assert seen == {"no access there": "account", "Tailscale is stopped here": "here", "Tailscale is silent here": "here", "no such name": "away", "refused": "off",
+                    "dropped, though it is online": "off", "asleep": "away", "an answer of another kind": "other", "no answer once connected": "other",
+                    "removed there": "unpaired", "the page's server is gone": "stopped"}
+
+
+def test_a_machine_that_knows_the_pairing_no_more_can_be_paired_again(two):
+    two.pairs()
+    two.world.host.remove(two.world.host.pairings()[0].id)
+    assert two.opens() == door.Answer("unpaired") and door.paired_with(two.folder / "desk") == frozenset()
+    assert two.pairs() == door.Answer() and two.opens().link
+
+
+@pytest.mark.parametrize("address", [
+    "https://my-laptop.tail9999.ts.net:21712", "https://desk-pc.tail0000.ts.net:21712", "https://127.0.0.1:21712", "https://100.64.0.1:21712", "https://[::1]:21712",
+    "http://my-laptop.tail0000.ts.net:21712", "https://my-laptop.tail0000.ts.net:443", "https://my-laptop.tail0000.ts.net", "https://my-laptop.tail0000.ts.net:21712/",
+    "https://my-laptop.tail0000.ts.net:21712@example.com", "https://example.com:21712", "https://my-laptop.tail0000.ts.net.example.com:21712",
+    "https://a.b.tail0000.ts.net:21712", "https://MY-LAPTOP.tail0000.ts.net:21712", "https://my-laptop.tail0000.ts.net:21712\n", "https://my-laptop.tail0000.ts.net:２１７12",
+    "", None, 5])
+def test_it_connects_to_no_other_address(two, address):
+    dialed = []
+    two.pairs()
+    two.visitor = two.visits(dial=lambda *asked: dialed.append(asked))
+    assert two.visitor.open("my-laptop", address, "personal", "http://127.0.0.1:21600/", "my-vault").reason == "other"
+    assert two.visitor.pair("my-laptop", address, "ABCDEFGH").reason == "other" and dialed == []
+
+
+def test_nothing_is_sent_to_who_has_another_names_certificate(two):
+    two.pairs()
+    two.serving.heard.clear()
+    dial = ui_world.dialer(two.tailnet.folder, two.tailnet.port)
+    two.tailnet._made_by.contexts[f"my-laptop.{ui_world.TAILNET}"] = two.tailnet._made_by.of(f"desk-pc.{ui_world.TAILNET}")
+    two.visitor = two.visits(dial=dial)
+    assert two.opens().reason == two.pairs().reason == "other" and two.serving.heard == []
+    two.visitor = two.visits(trust=door.system_trust)
+    del two.tailnet._made_by.contexts[f"my-laptop.{ui_world.TAILNET}"]
+    assert two.opens().reason == "other" and two.serving.heard == []
+
+
+def test_the_environment_changes_neither_whom_it_trusts_nor_its_way(two, monkeypatch, tmp_path):
+    two.pairs()
+    two.serving.heard.clear()
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.setenv(name, str(two.tailnet.trusted))
+    monkeypatch.setenv("SSLKEYLOGFILE", str(tmp_path / "keys"))
+    two.visitor = two.visits(trust=door.system_trust)
+    assert two.opens().reason == "other" and two.serving.heard == [] and not (tmp_path / "keys").exists()
+    for name in ("https_proxy", "HTTPS_PROXY", "http_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    two.visitor = two.visits()
+    assert two.opens().link
+
+
+def test_a_redirect_is_not_followed(two):
+    two.pairs()
+    elsewhere = Host(0, lambda path, body, headers: (200, {}))
+    two.serves(lambda path, body, headers: (307, b"", ("Location", f"http://127.0.0.1:{elsewhere.server.server_address[1]}{path}")))
+    assert two.opens().reason == "other" and two.pairs("ABCDEFGH").reason == "other" and elsewhere.heard == []
+    elsewhere.closes()
+
+
+@pytest.mark.parametrize("answer", [{}, {"proof": None}, {"proof": "0" * 64}, {"proof": 3}, {"token": "x"}, {"paired": True}, [], b"\xff", b"[" * 60_000, b"x" * 9_000_000])
+def test_a_program_in_its_place_gets_a_nonce_and_no_more(two, answer):
+    two.pairs()
+    program = two.serves(lambda path, body, headers: (200, answer))
+    assert two.opens().reason == "other" and two.pairs("ABCDEFGH").reason in ("other", "wrong")
+    assert all(body.keys() <= {"id", "nonce"} for _, body in program.heard) and program.heard
+    assert SECRET not in str(program.heard) and door.paired_with(two.folder / "desk") == {"my-laptop"}
+
+
+def test_one_that_passes_everything_on_from_another_address_gets_no_secret(two):
+    """It holds a machine of the tailnet, and the synced file leads to it."""
+    two.pairs()
+    real, heard = two.serving, []
+    attic = two.tailnet.machine("attic")
+
+    def passes_on(path: str, body: dict, headers) -> tuple:
+        heard.append(body)
+        right = Asks([("Host", two.world.address), ("Origin", two.address), ("Tailscale-User-Login", ui_world.OWNER)])
+        return two.answers(path, body, right)
+
+    between = Host(0, passes_on)
+    port = next(port for port in tailscale.PORTS if port != two.world.book.port)
+    attic.entry(port, f"http://127.0.0.1:{between.server.server_address[1]}")
+    address = f"https://attic.{ui_world.TAILNET}:{port}"
+    assert two.opens(address).reason == "other" and two.pairs(address=address).reason == "wrong"
+    assert [body.keys() for body in heard] == [{"id", "nonce"}, {"nonce"}] and real.heard
+    between.closes()
+
+
+def test_a_link_is_made_of_a_token_alone(two, monkeypatch):
+    two.pairs()
+    monkeypatch.setitem(globals(), "token_for", lambda account, visit: "x&next=https://example.com")
+    assert two.opens().reason == "other"
+
+
+def test_the_hosts_file_alone_opens_nothing(two):
+    two.pairs()
+    [pairing] = two.world.book.pairings
+    ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", json.dumps({"my-laptop": pairing.hash}))
+    assert two.opens().reason in ("unpaired", "other")
+    assert two.world.host.asked_to_open({**ASKED, "secret": pairing.hash}, here(two.world), token_for) == {"reason": "unpaired"}
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{", '{"my-laptop": 3}', '{"my-laptop": "short"}'])
+def test_a_visitors_file_that_is_cut_short_pairs_with_nobody(two, text):
+    two.pairs()
+    ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", text)
+    assert door.paired_with(two.folder / "desk") == frozenset() and two.opens() == door.Answer("unpaired")
+    assert two.pairs() == door.Answer() and two.opens().link
+
+
+def test_it_is_paired_with_nobody_before_it_is_released(two, monkeypatch):
+    two.pairs()
+    monkeypatch.setattr(door, "RELEASED", False)
+    assert door.paired_with(two.folder / "desk") == frozenset()

@@ -6,13 +6,21 @@ session, git, account-tagged and odd lines. Every time in it is fixed:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import http.client
 import json
 import os
+import socket
+import ssl
 import sys
+import threading
 import time
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -367,3 +375,191 @@ def until(fact: Callable[[], object], within: float = 20) -> None:
     while not fact():
         assert time.monotonic() < last, "it didn't happen"
         time.sleep(0.02)
+
+
+class Tailnet:
+    """The network between made-up machines. Each has a stand-in for its
+    `tailscale`, and one relay plays every machine's `tailscale serve`: it
+    speaks TLS with a certificate for the machine that is asked for by name,
+    passes a request to where the machine's entry leads, takes out whatever
+    `Tailscale-*` and `X-Forwarded-*` the caller wrote, writes its own, and
+    leaves `Host` as it is (specs/v22/evidence/connection.md). `login` is
+    whoever asks.
+
+    A program of ours reaches it by `dialer(folder, port)`; a browser by
+    `--host-resolver-rules`, see `browser_rules`."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.login = folder / "tailnet", OWNER
+        self.machines: dict[str, Tailscale] = {}
+        self.passed: list[tuple[str, str, str]] = []
+        """Each request that reached a machine: its name, the path and the body."""
+        self._made_by = _Certificates(folder / "certificates")
+        self.trusted = self._made_by.root
+        self._server = _Relay(self)
+        self.port = self._server.server_address[1]
+        threading.Thread(target=self._server.serve_forever, args=(0.05,), name="tailnet", daemon=True).start()
+
+    def machine(self, name: str) -> Tailscale:
+        """The stand-in of a machine, new or known."""
+        if name not in self.machines:
+            self.machines[name] = Tailscale(self.folder, name)
+        return self.machines[name]
+
+    @property
+    def browser_rules(self) -> str:
+        """For Chromium's `--host-resolver-rules`; the certificates are made
+        up, so it wants `ignore_https_errors` too."""
+        return f"MAP *.{TAILNET}:* 127.0.0.1:{self.port}"
+
+    def closes(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def dialer(folder: Path, port: int) -> Callable[[str, int, float], socket.socket]:
+    """How a program connects to a machine of the `Tailnet` whose relay is at
+    `port`: `folder` holds the stand-ins, which say what is there."""
+    def dial(name: str, at: int, within: float) -> socket.socket:
+        said = next((me for me in _all_of(folder) if me["name"] == name), None)
+        if said is None:
+            raise socket.gaierror(8, "nodename nor servname provided, or not known")
+        is_open = said["backend"] == "Running" and f"{name}:{at}" in said["serve"].get("Web", {})
+        if not said["online"] or not is_open and "drops" in said["plays"]:
+            time.sleep(within)
+            raise TimeoutError("timed out")
+        if not is_open:
+            raise ConnectionRefusedError(61, "Connection refused")
+        return socket.create_connection(("127.0.0.1", port), within)
+
+    return dial
+
+
+def _all_of(folder: Path) -> list[dict]:
+    return [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("*.json")]
+
+
+class _Certificates:
+    """A made-up authority, new for each `Tailnet`, and its certificates."""
+
+    def __init__(self, folder: Path):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        folder.mkdir(parents=True, exist_ok=True)
+        self.folder, self.root = folder, folder / "root.pem"
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.root.write_bytes(self._signed("made-up root", self.key, True))
+        self.contexts: dict[str, ssl.SSLContext] = {}
+
+    def _signed(self, name: str, key: Any, is_root: bool) -> bytes:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+
+        def named(text: str) -> x509.Name:
+            return x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, text)])
+
+        now = dt.datetime.now(dt.timezone.utc)
+        made = (x509.CertificateBuilder().subject_name(named(name[:60])).issuer_name(named("made-up root")).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(days=400)).not_valid_after(now + dt.timedelta(days=400))
+                .add_extension(x509.BasicConstraints(is_root, None), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.key.public_key()), critical=False))
+        if is_root:
+            made = made.add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+        else:
+            made = made.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+        return made.sign(self.key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    def of(self, name: str) -> ssl.SSLContext:
+        """What a server that is `name` shows."""
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        if name not in self.contexts:
+            key, path = ec.generate_private_key(ec.SECP256R1()), self.folder / f"{name}.pem"
+            path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+                             + self._signed(name, key, False))
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(path)
+            self.contexts[name] = context
+        return self.contexts[name]
+
+
+class _Relay(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, tailnet: Tailnet):
+        super().__init__(("127.0.0.1", 0), _Relayed)
+        self.tailnet, self.certificates = tailnet, tailnet._made_by
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(self.certificates.folder / f"{self._shows('nobody')}.pem")
+        self.context.sni_callback = self._asked_for
+
+    def _shows(self, name: str) -> str:
+        self.certificates.of(name)
+        return name
+
+    def _asked_for(self, connection: ssl.SSLObject, name: str | None, _: ssl.SSLContext) -> None:
+        connection.context = self.certificates.of(str(name))
+        connection.asked_for = name  # type: ignore[attr-defined]
+
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        with contextlib.suppress(OSError):
+            request.settimeout(30)
+            with self.context.wrap_socket(request, server_side=True) as secured:
+                _Relayed(secured, client_address, self)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Whoever hung up is no error of the relay."""
+
+
+class _Relayed(BaseHTTPRequestHandler):
+    server: _Relay
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._pass_on()
+
+    do_POST = do_PUT = do_HEAD = do_OPTIONS = do_GET
+
+    def _pass_on(self) -> None:
+        tailnet, name = self.server.tailnet, getattr(self.connection, "asked_for", None)
+        me = next((me for me in _all_of(tailnet.folder) if me["name"] == name), None)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        entries = {at: web["Handlers"] for at, web in me["serve"].get("Web", {}).items() if at.startswith(f"{name}:") and at != f"{name}:443"} if me else {}
+        handlers = entries.get(self.headers.get("Host") or "") or next(iter(entries.values()), {})
+        to = max((path for path in handlers if self.path.startswith(path)), key=len, default=None)
+        self.close_connection = True
+        if to is None:
+            return self._answers(404, [], b"")
+        tailnet.passed.append((str(name), self.path, body.decode(errors="replace")))
+        theirs = [(key, value) for key, value in self.headers.items() if not key.lower().startswith(("tailscale-", "x-forwarded-"))]
+        own = [("Tailscale-User-Login", tailnet.login), ("Tailscale-User-Name", "Someone"), ("X-Forwarded-For", "100.64.0.9"), ("X-Forwarded-Proto", "https"),
+               ("X-Forwarded-Host", self.headers.get("Host") or "")]
+        back = http.client.HTTPConnection("127.0.0.1", urlsplit(handlers[to]["Proxy"]).port, timeout=30)
+        try:
+            back.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
+            for key, value in [*theirs, *(own if tailnet.login else [])]:
+                back.putheader(key, value)
+            back.endheaders(body)
+            answer = back.getresponse()
+            self._answers(answer.status, answer.getheaders(), answer.read())
+        except OSError:
+            self._answers(502, [], b"")
+        finally:
+            back.close()
+
+    def _answers(self, status: int, headers: list[tuple[str, str]], body: bytes) -> None:
+        self.send_response_only(status)
+        for key, value in headers:
+            if key.lower() not in ("content-length", "connection", "transfer-encoding"):
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)

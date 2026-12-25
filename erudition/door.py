@@ -18,14 +18,18 @@ import contextlib
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
 import secrets
+import socket
+import ssl
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -773,3 +777,250 @@ def _words(exc: Exception) -> str:
     """What a person reads. An error of the system names its kind alone: its
     text can hold a path."""
     return f"{exc.strerror or type(exc).__name__}" if isinstance(exc, OSError) else str(exc)
+
+
+def system_trust() -> ssl.SSLContext:
+    """The certificates this machine trusts. `ssl.create_default_context`
+    would also take what `SSL_CERT_FILE` and `SSL_CERT_DIR` name, and write
+    each connection's keys to where `SSLKEYLOGFILE` says."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if sys.platform == "win32":
+        for store in ("CA", "ROOT"):
+            for certificate, encoding, purposes in ssl.enum_certificates(store):
+                if encoding == "x509_asn" and purposes and (purposes is True or ssl.Purpose.SERVER_AUTH.oid in purposes):
+                    with contextlib.suppress(ssl.SSLError):
+                        context.load_verify_locations(cadata=certificate)
+        return context
+    paths = ssl.get_default_verify_paths()
+    file = next((path for path in (paths.openssl_cafile, *_TRUSTED) if path and os.path.isfile(path)), None)
+    folder = paths.openssl_capath if paths.openssl_capath and os.path.isdir(paths.openssl_capath) else None
+    if file or folder:
+        context.load_verify_locations(file, folder)
+    return context
+
+
+# platform: where macOS, Debian and Fedora keep the system's certificates, for a Python that was built to look elsewhere.
+_TRUSTED = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+
+
+def _dial(name: str, port: int, within: float) -> socket.socket:
+    return socket.create_connection((name, port), within)
+
+
+@dataclass(frozen=True)
+class Way:
+    """How this machine reaches another, and what tells it about itself.
+    Whoever starts a server may pass another; no variable and no file can."""
+
+    tailscale: Tailscale = field(default_factory=Tailscale)
+    dial: Callable[[str, int, float], socket.socket] = _dial
+    trust: Callable[[], ssl.SSLContext] = system_trust
+    within: float = 5
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What came of asking another machine: nothing against it, or the
+    `reason`, with the system's words as `detail` for the personal account."""
+
+    reason: str | None = None
+    link: str | None = None
+    detail: str | None = None
+
+
+class _Stopped(Exception):
+    def __init__(self, reason: str, detail: str | None = None):
+        super().__init__(reason)
+        self.answer = Answer(reason, detail=detail)
+
+
+_NO_ADDRESS = "The address in that machine's file isn't one of a page in this machine's tailnet."
+_NOT_IT = "What answers there isn't the machine that this one is paired with."
+_ODD = "The answer isn't one of Erudition's."
+_ELSEWHERE = "On that machine, Tailscale's entry for the page leads somewhere else, or somewhere else too."
+_ENDS_OF_A_CODE = ("none", "used", "late", "tries", "wrong")
+_ANSWER_BYTES = 64 * 1024
+
+
+def _secrets_in(path: Path) -> dict[str, str]:
+    """The secret of each machine that this one is paired with, by its name.
+    What can't be read is no pairing."""
+    try:
+        said = json.loads(read_text(path))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {machine: secret for machine, secret in said.items() if _is(_SECRET, secret)} if isinstance(said, dict) else {}
+
+
+def paired_with(vault: Path) -> frozenset[str]:
+    """The machines whose page can be opened from this one."""
+    return frozenset(_secrets_in(vault / WORKDIR / PAIRED)) if RELEASED else frozenset()
+
+
+class Visitor:
+    """This machine, whose person opens another's page. It connects to no
+    address but that of a door in its own tailnet, and says nothing but a
+    nonce to a machine that hasn't proven itself."""
+
+    def __init__(self, vault: Path, way: Way, name: str):
+        self.path, self.way, self.name = vault / WORKDIR / PAIRED, way, name
+        self._writing = threading.Lock()
+
+    def pair(self, machine: str, address: object, code: str) -> Answer:
+        """Pairs this machine with `machine`, whose door is at `address`, by
+        the `code` that is shown there."""
+        code = re.sub(r"[\s-]", "", code).upper()
+        if len(code) != CODE_LENGTH or set(code) - set(CODE_SIGNS):
+            return Answer("wrong")
+        secret = secrets.token_urlsafe(32)
+
+        def asks(call: _Call) -> None:
+            nonce = secrets.token_hex(16)
+            given = call.ask("/door/pair", {"nonce": nonce}, _ENDS_OF_A_CODE)
+            if not same(given.get("proof"), code_proof(code, nonce, call.origin)):
+                raise _Stopped("wrong")
+            if call.ask("/door/pair", {"code": code, "name": self.name, "secret": secret}, _ENDS_OF_A_CODE) != {"paired": True}:
+                raise _Stopped("other", _ODD)
+
+        answer = self._asks(address, asks)
+        if answer.reason is None:
+            try:
+                self._keep(machine, secret)
+            except OSError as exc:
+                return Answer("other", detail=f"The pairing can't be kept on this machine ({_words(exc)}).")
+        return answer
+
+    def open(self, machine: str, address: object, account: str, page: str, vault: str) -> Answer:
+        """A link to `machine`'s page for `account`, good once and for a
+        minute. `page` and `vault` are this machine's own."""
+        secret = _secrets_in(self.path).get(machine)
+        if secret is None:
+            return Answer("unpaired")
+        hash, given = hash_of(secret), []
+
+        def asks(call: _Call) -> None:
+            nonce = secrets.token_hex(16)
+            proven = call.ask("/door/open", {"id": hash[:ID_DIGITS], "nonce": nonce}, ("unpaired",))
+            if not same(proven.get("proof"), proof(hash, nonce, str(call.origin))):
+                raise _Stopped("other", _NOT_IT)
+            token = call.ask("/door/open", {"secret": secret, "account": account, "visitor": self.name, "page": page, "vault": vault}, ("unpaired", "account")).get("token")
+            if not _is(_SECRET, token):
+                raise _Stopped("other", _ODD)
+            given.append(f"{call.origin}/#login={token}")
+
+        answer = self._asks(address, asks)
+        if answer.reason == "unpaired":
+            with contextlib.suppress(OSError):
+                self._keep(machine, None, secret)
+        return replace(answer, link=given[0]) if answer.reason is None else answer
+
+    def _keep(self, machine: str, secret: str | None, before: str | None = None) -> None:
+        """The machine's secret from now on; None ends the pairing by the
+        secret `before`, if it still is that."""
+        with self._writing:
+            kept = _secrets_in(self.path)
+            if secret is not None:
+                kept[machine] = secret
+            elif kept.get(machine) == before:
+                del kept[machine]
+            dailynote.ensure_workdir(self.path.parent)
+            write_private(self.path, json.dumps(kept, indent=1) + "\n")
+
+    def _asks(self, address: object, asks: Callable[[_Call], None]) -> Answer:
+        """What comes of `asks` in `within` seconds, however slowly the other
+        side answers."""
+        until = time.monotonic() + self.way.within
+        try:
+            me = self.way.tailscale.me(self.way.within)
+        except Unavailable as exc:
+            return Answer("here", detail=str(exc))
+        origin = Origin.of(address)
+        if origin is None or origin.tailnet != me.tailnet or origin.name == me.name:
+            return Answer("other", detail=_NO_ADDRESS)
+        call, ended = _Call(origin, self.way, until), []
+
+        def work() -> None:
+            try:
+                asks(call)
+                ended.append(Answer())
+            except _Stopped as exc:
+                ended.append(exc.answer)
+            except Exception as exc:  # noqa: BLE001
+                ended.append(call.reason_of(exc, me.online.get(origin.name) is True))
+
+        asking = threading.Thread(target=work, name="other machine", daemon=True)
+        asking.start()
+        asking.join(max(until - time.monotonic(), 0))
+        if not ended:
+            call.ends()
+        return ended[0] if ended else call.reason_of(TimeoutError(), me.online.get(origin.name) is True)
+
+
+class _Call:
+    """Requests to one door, each over a connection of its own, until
+    `until`. After that nothing more is sent."""
+
+    def __init__(self, origin: Origin, way: Way, until: float):
+        self.origin, self.way, self.until = origin, way, until
+        self.is_connected = self.is_over = False
+        self._socket: socket.socket | None = None
+
+    def ends(self) -> None:
+        self.is_over = True
+        if self._socket is not None:
+            with contextlib.suppress(OSError):
+                self._socket.close()
+
+    def _left(self) -> float:
+        left = self.until - time.monotonic()
+        if left <= 0 or self.is_over:
+            raise TimeoutError
+        return left
+
+    def ask(self, path: str, body: dict[str, Any], reasons: Sequence[str]) -> dict[str, Any]:
+        """The answer; `_Stopped` for one that gives one of the `reasons` that
+        can be meant here, or none that is known."""
+        said = self._answer(path, json.dumps(body).encode())
+        reason = said.get("reason")
+        if reason is None:
+            return said
+        raise _Stopped(reason) if reason in reasons else _Stopped("other", _ELSEWHERE if reason == "between" else _ODD)
+
+    def _answer(self, path: str, body: bytes) -> dict[str, Any]:
+        self.is_connected = False
+        self._socket = self.way.dial(self.origin.name, self.origin.port, self._left())
+        self.is_connected = True
+        self._socket.settimeout(self._left())
+        self._socket = self.way.trust().wrap_socket(self._socket, server_hostname=self.origin.name)
+        self._socket.settimeout(self._left())
+        connection = http.client.HTTPConnection(self.origin.name, self.origin.port)
+        connection.sock = self._socket
+        try:
+            connection.request("POST", path, body, {"Host": self.origin.netloc, "Origin": str(self.origin), "Content-Type": "application/json", "Connection": "close"})
+            answer = connection.getresponse()
+            if answer.status in (502, 503, 504):
+                raise _Stopped("stopped")
+            if answer.status != 200:
+                raise _Stopped("other", f"It answered with status {answer.status}.")
+            said = json.loads(answer.read(_ANSWER_BYTES))
+        except (ValueError, RecursionError):
+            said = None
+        finally:
+            connection.close()
+        if not isinstance(said, dict):
+            raise _Stopped("other", _ODD)
+        return said
+
+    def reason_of(self, exc: Exception, is_online: bool) -> Answer:
+        """Why nobody answered. Before there is a connection: no such name, or
+        nothing that listens. Windows drops the call where others refuse it,
+        so a machine that is online and silent has nothing listening either."""
+        if self.is_connected:
+            why = f"no answer in {self.way.within:g} seconds" if isinstance(exc, TimeoutError) else type(exc).__name__ if not isinstance(exc, ssl.SSLError) else (
+                getattr(exc, "verify_message", None) or exc.reason or "TLS")
+            return Answer("other", detail=f"The connection to it failed ({why}).")
+        if isinstance(exc, socket.gaierror):
+            return Answer("away")
+        if isinstance(exc, ConnectionRefusedError):
+            return Answer("off")
+        return Answer("off" if isinstance(exc, TimeoutError) and is_online else "away" if isinstance(exc, OSError) else "other")
