@@ -215,6 +215,8 @@ class Judge:
     def step(self, step: dict[str, Any], looks: dict[int, Look]) -> None:
         """Called before the step is taken, with each tab as it is."""
         self.before = self.disk()
+        if step["do"] == "outside":  # what is so already isn't held against the page once another program changes it
+            self.claims = [claim for claim in self.claims if not claim.toast or claim.verb.startswith("undo") or claim.holds() is not None]
         if step["do"] in ("press", "type", "key", "go", "back", "forward"):
             self.typed = [one for one in self.typed if not (one.is_exact and one.tab == step["tab"])]
         if step["do"] == "press":
@@ -342,7 +344,7 @@ class Judge:
                 now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
-            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0])
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}")
 
     def _claim_line(self, tab: int, token: str) -> None:
         def count() -> int:
@@ -611,8 +613,9 @@ class Judge:
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
             failed = [text for text in said if claim.failed.search(text)]
+            is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
-            if claim.toast and stands and not (failed and is_first) or claim.verb.startswith("undo") and not is_quiet:
+            if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and not is_quiet:
                 continue  # its time to undo isn't over, or the words are about the one before
             if claim.verb.startswith("undo"):
                 self.claims.remove(claim)

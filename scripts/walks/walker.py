@@ -35,6 +35,7 @@ from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
 STEPS = 30
+UNDO_MS = 6000
 CHANGES = ("write", "hold", "undo")
 HOLDS = ("a file is held", "the vault is being written")
 THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
@@ -88,10 +89,12 @@ class Chooser:
         kinds = around.kinds(about)
         return self._least(lot, [(one["what"], account) for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))], 4)[0]
 
-    def trouble(self, lot: random.Random, change: str) -> dict[str, Any]:
+    def trouble(self, lot: random.Random, change: str) -> dict[str, Any] | None:
         """What stands in the way of a change that a person makes next: what
-        this change met least."""
-        return self.met_least(lot, change, [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS])
+        this change met least, and mostly nothing once it met them all."""
+        them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
+        is_new = any(not self.met[change, title(one)] for one in them)
+        return self.met_least(lot, change, them) if lot.random() < (0.5 if is_new else 0.15) else None
 
     def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
@@ -348,10 +351,17 @@ class Walk:
         fills = control.more.get("fills")
         return control.k if control.kind in CHANGES or fills in ("hours", "lines", "percent") or step.get("send") and fills != "search" else ""
 
-    def _in_its_way(self, lot: random.Random, step: Step, change: str) -> Step:
-        one = self.chooser.trouble(lot, change)
+    def _in_its_way(self, lot: random.Random, step: Step, one: dict[str, Any]) -> Step:
+        """The trouble, and the change is due after it. A server ends just
+        after the change, and the net is away for longer than a change waits
+        for its Undo."""
+        if one["do"] == "server":
+            self.plan.clear()
+            self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
+            return {**step, "then": lot.choice((0, 1.2, 7.0))}
+        self.due = step
         if one["do"] == "net":
-            return self._net(step["tab"], one)
+            return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
         return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
 
@@ -442,9 +452,8 @@ class Walk:
             then = lot.choice((0, 0, 0.6, 1.2, None, None, None, None, None, 7.0))
             if then is not None:
                 step["then"] = then
-        if (change := self._change(step)) and lot.random() < 0.25:
-            self.due = step
-            return self._in_its_way(lot, step, change)
+        if (change := self._change(step)) and (trouble := self.chooser.trouble(lot, change)):
+            return self._in_its_way(lot, step, trouble)
         return step
 
     def go(self, kind: str, n: int) -> None:

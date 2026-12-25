@@ -143,8 +143,10 @@
     const text = squeeze(place.textContent);
     if (heard.get(place) === text) return;
     heard.set(place, text);
-    if (text) said.push([Math.round(now), place.closest(".set")?.id || place.id || place.className || place.getAttribute("role"), text]);
+    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || place.id || place.className || place.getAttribute("role"), text]);
   }
+  /* The draft in whose item it stands. */
+  const draftOf = place => place.closest(".item")?.querySelector("[data-k^='approve '], [data-k^='save draft ']")?.dataset.k.replace(/^.* /, "draft ");
   new MutationObserver(changes => {
     for (const change of changes) {
       hear(change.target.nodeType === 1 ? change.target : change.target.parentElement);

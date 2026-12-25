@@ -212,8 +212,10 @@ class Try:
             history.go(by);
         })""", by) or None
 
-    def _reload(self, step: Step, tab: Tab | None) -> bool:
+    def _reload(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab
+        if not self.stage.pid:
+            return None
         tab.asked.clear()
         tab.page.reload(wait_until="load")
         self.judge.broken.discard(step["tab"])
