@@ -14,7 +14,7 @@ from pathlib import Path
 
 import own_temp
 import pytest
-from repo_world import build
+from repo_world import SEARCH, build
 
 from erudition import hook_guard, hooks
 
@@ -45,7 +45,6 @@ def world(built, monkeypatch):
     limit is the subject: this machine may be busy."""
     monkeypatch.setenv("HOME", str(built.home))
     monkeypatch.setenv("USERPROFILE", str(built.home))
-    monkeypatch.setattr(hook_guard, "SEARCH", 60.0)
     monkeypatch.setattr(hook_guard, "SECONDS", 60.0)
     assert own_temp.holds(Path.home())
     return built
@@ -447,7 +446,7 @@ def test_a_search_that_takes_too_long_lets_the_commit_go_and_says_so(judged, rep
 
 
 def test_the_search_has_a_second():
-    assert hook_guard.SEARCH == 1
+    assert SEARCH == 1
 
 
 def test_a_search_that_fails_says_no_more_than_the_kind_of_error(judged, repo, monkeypatch):

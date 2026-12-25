@@ -30,8 +30,11 @@ concurrency:
 # minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
 # suite at half the speed or less: a shard took 12 to 19 minutes on 2026-12-22, and one on a slower
 # machine was cancelled at 20 with every test so far passed, so macOS gets 30. With 2 shards all four took
-# 25 to 30 on 2026-12-24 and two were cancelled, hence 4. A hanging test still ends after 5 (--timeout). If a macOS job ends `cancelled` with 0 steps, it ran no test, so rerunning it
-# isn't rerunning a flake. GitHub drops its Intel images in late 2027.
+# 25 to 30 on 2026-12-24 and two were cancelled, hence 4. A hanging test still ends after 5 (--timeout).
+# GitHub loses a Mac now and then (7 of 149 jobs up to 2026-12-25, 3 of them before any test). Such a
+# macOS job, and only such a one, may be rerun on its own, as it says nothing about a test: it ended
+# `cancelled`, the step it was in has no result (one that a test held up ends as `cancelled`), or it has
+# no steps, and GitHub has no log of it. GitHub drops its Intel images in late 2027.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
 # 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
