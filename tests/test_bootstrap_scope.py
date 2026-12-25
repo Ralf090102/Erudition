@@ -805,6 +805,21 @@ def test_bootstrap_makes_one_hook_of_the_two_that_a_way_back_left(setup, capsys,
     assert _settings(setup) == of_0_24_1
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere every hook runs in sh")
+def test_the_net_is_written_for_the_shell_that_windows_has(setup, capsys, monkeypatch, of_0_24_1):
+    """Without Git Bash that is PowerShell, which the hook then asks for."""
+    bash = setup["config"] / "bash.exe"
+    monkeypatch.setattr(bootstrap, "GIT_BASH", (str(bash),))
+    for there, begins, asks_for in ((False, "try { ", "powershell"), (True, "trap ", None)):
+        if there:
+            bash.write_bytes(b"")
+        assert "renews them" in _doctor(setup, capsys, "--scope", "tundra")[1]
+        _run(setup, capsys, "--scope", "tundra")
+        assert "✅ hooks: carry --scope tundra" in _doctor(setup, capsys, "--scope", "tundra")[1]
+        guards = [hook for event, _, hook in _hooks_of(_settings(setup)) if event == "PreToolUse" and "git-guard" in hook["command"]]
+        assert len(guards) == 3 and all(hook["command"].startswith(begins) and hook.get("shell") == asks_for for hook in guards), guards
+
+
 class Killed(BaseException):
     pass
 
