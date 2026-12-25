@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import re
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -285,7 +286,7 @@ def daily_deleted(stage: Stage, n: int) -> Did | None:
 # --- sessions and T3 Code ------------------------------------------------------------------
 
 
-def _transcript(stage: Stage, thread: str) -> Path | None:
+def transcript(stage: Stage, thread: str) -> Path | None:
     """Of the session that began in the thread last."""
     path = Path(json.loads(world.page_world.threadpage._file(stage.vault, thread, ".json").read_text(encoding="utf-8"))["transcript"])
     return path if path.exists() else None
@@ -293,6 +294,12 @@ def _transcript(stage: Stage, thread: str) -> Path | None:
 
 def _account(path: Path) -> str:
     return world.ACCOUNT if ".claude-acme" in path.parts else ""
+
+
+def _mark(account: str) -> str:
+    """What every text of the account's sessions holds, by which a page that
+    may not show it is known to."""
+    return world.OWN if account else world.HIDDEN
 
 
 def _threads() -> list[str]:
@@ -317,9 +324,9 @@ def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     """A session of `account` starts in `thread`: its transcript is what the
     page reads from here on."""
     config = ".claude-acme" if account else ".claude"
-    session = f"{len(thread):08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
+    session = f"{zlib.crc32(thread.encode()) % 10**8:08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
     log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
-    log.prompt(f"Begin {world.OWN if account else world.HIDDEN}begun")
+    log.prompt(f"Begin {_mark(account)}begun")
     log.tool("mcp__my-notes__read_note", {"path": world.OVEN if account else world.BEDS}, "x" * 4000, 20_000)
     world.page_world.threadpage.bind(stage.vault, thread, str(log.save(stage.vault.parent / "home" / config)))
     if stage.pid:
@@ -328,21 +335,68 @@ def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
 
 def session_begins(stage: Stage, n: int) -> Did | None:
     """The person begins anew in a thread, as `/clear` does."""
-    path = _transcript(stage, thread := _thread(stage, n))
+    path = transcript(stage, thread := _thread(stage, n))
     if path is None:
         return None
     bind(stage, thread, _account(path), 10 + n)
     return ()
 
 
+def thread_begins(stage: Stage, n: int) -> Did | None:
+    """A thread that Home didn't know."""
+    thread = f"thread-new-{n % 3}"
+    if world.page_world.threadpage._file(stage.vault, thread, ".json").exists():
+        return None
+    bind(stage, thread, world.ACCOUNT if n % 2 else "", 10 + n)
+    return ()
+
+
+def _at_work(path: Path) -> list[Path]:
+    """The files of the session's subagents that have no end yet."""
+    said = path.read_text(encoding="utf-8")
+    return [one for one in sorted(path.with_suffix("").glob("subagents/agent-b*.jsonl")) if f"<task-id>{one.stem.removeprefix('agent-')}</task-id>" not in said]
+
+
+def subagent_begins(stage: Stage, n: int) -> Did | None:
+    path = transcript(stage, _thread(stage, n))
+    if path is None or path.with_suffix("").joinpath(f"subagents/agent-b{n}.jsonl").exists():
+        return None
+    log = world.Goes(path, now(stage), n)
+    world.page_world.launched(log, f"toolu_b{n}", f"b{n}", f"Look for {_mark(_account(path))}sought {word(n, 'sought')}", tokens=62_000)
+    log.go_on()
+    world.page_world.subagent(path, f"b{n}", Path(log.base["cwd"]), reads=["README.md"], call=f"toolu_b{n}", tokens=2000)
+    return ()
+
+
+def subagent_goes_on(stage: Stage, n: int) -> Did | None:
+    path = transcript(stage, _thread(stage, n))
+    if path is None or not (them := _at_work(path)):
+        return None
+    log = world.Goes(them[n % len(them)], now(stage), n)
+    log.base = {**log.base, "isSidechain": True, "agentId": them[n % len(them)].stem.removeprefix("agent-")}
+    log.tool("Read", {"file_path": f"docs/{_mark(_account(path))}opened/{word(n, 'opened')}.md"}, "x" * 4000, 9_000 + n % 40 * 1000)
+    log.go_on()
+    return ()
+
+
+def subagent_ends(stage: Stage, n: int) -> Did | None:
+    path = transcript(stage, _thread(stage, n))
+    if path is None or not (them := _at_work(path)):
+        return None
+    log = world.Goes(path, now(stage), n)
+    agent = them[n % len(them)].stem.removeprefix("agent-")
+    world.page_world.ends(log, agent, f"toolu_{agent}")
+    log.go_on()
+    return ()
+
+
 def thread_goes_on(stage: Stage, n: int) -> Did | None:
     thread = _thread(stage, n)
-    path = _transcript(stage, thread)
+    path = transcript(stage, thread)
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
-    mark = world.OWN if _account(path) else world.HIDDEN
-    log.prompt(f"Go on with {word(n, 'asked')} {mark}prompt")
+    log.prompt(f"Go on with {word(n, 'asked')} {_mark(_account(path))}prompt")
     log.tool("mcp__my-notes__read_note", {"path": (world.OVEN, world.BEDS, world.OVEN)[n % 3]}, "x" * 4000, 90_000 + n % 40 * 1000)
     log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')}"}, "done", 91_000 + n % 40 * 1000)
     log.go_on()
@@ -354,7 +408,7 @@ def many_tools(stage: Stage, n: int) -> Did | None:
     """Every thread uses more tools than its list shows at first."""
     did = False
     for thread in _threads():
-        if path := _transcript(stage, thread):
+        if path := transcript(stage, thread):
             log = world.Goes(path, now(stage), n)
             for i in range(10):
                 log.tool(f"mcp__shop__shelf_{i}", {"of": word(n, "shelf")}, "x" * 6000, 60_000 + i * 2000)
@@ -364,13 +418,13 @@ def many_tools(stage: Stage, n: int) -> Did | None:
 
 
 def thread_compacts(stage: Stage, n: int) -> Did | None:
-    path = _transcript(stage, _thread(stage, n))
+    path = transcript(stage, _thread(stage, n))
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
     log.compaction(150_000, 14_000)
     if n % 4:
-        world.summed_up(log, f"So far: {word(n, 'summed')}.")
+        world.summed_up(log, f"So far: {word(n, 'summed')} {_mark(_account(path))}summed.")
     log.tool("mcp__my-notes__read_note", {"path": world.OVEN}, "x" * 400, 16_000)
     log.go_on()
     return ()
@@ -378,11 +432,11 @@ def thread_compacts(stage: Stage, n: int) -> Did | None:
 
 def thread_asks(stage: Stage, n: int) -> Did | None:
     thread = _thread(stage, n)
-    path = _transcript(stage, thread)
+    path = transcript(stage, thread)
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
-    question = {"questions": [{"question": f"Which flour, {word(n, 'question')}?", "header": "Flour", "options": [], "multiSelect": False}]}
+    question = {"questions": [{"question": f"Which flour, {word(n, 'question')} {_mark(_account(path))}question?", "header": "Flour", "options": [], "multiSelect": False}]}
     call = f"toolu_ask{n}"
     log.add("assistant", message={"model": world.page_world.MODEL, "content": [{"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": question}],
                                   "usage": {"input_tokens": 60_000}})
@@ -393,7 +447,7 @@ def thread_asks(stage: Stage, n: int) -> Did | None:
 
 def thread_answered(stage: Stage, n: int) -> Did | None:
     for thread in _threads():
-        path = _transcript(stage, thread)
+        path = transcript(stage, thread)
         asked = re.findall(r'"id": "(toolu_ask\d+)"', path.read_text(encoding="utf-8")) if path else []
         if path is None or not asked or f'"tool_use_id": "{asked[-1]}"' in path.read_text(encoding="utf-8"):
             continue
@@ -411,7 +465,7 @@ def thread_ends(stage: Stage, n: int) -> Did | None:
 
 
 def transcript_deleted(stage: Stage, n: int) -> Did | None:
-    path = _transcript(stage, _thread(stage, n))
+    path = transcript(stage, _thread(stage, n))
     if path is None:
         return None
     path.unlink()
@@ -642,6 +696,10 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a thread is answered": thread_answered,
     "a thread ends": thread_ends,
     "a thread begins a new session": session_begins,
+    "a thread begins": thread_begins,
+    "a subagent begins": subagent_begins,
+    "a subagent goes on": subagent_goes_on,
+    "a subagent ends": subagent_ends,
     "a transcript is deleted": transcript_deleted,
     "sessions read a note that nobody named": note_read_often,
     "a setting of the page changes": look_changed,

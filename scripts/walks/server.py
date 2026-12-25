@@ -290,6 +290,8 @@ def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
 
 # --- one try ------------------------------------------------------------------------------------
 
+PROGRESS_AFTER = (12.0, 305.0)
+"""When the server has looked at subagents at work again, and at some that stand still."""
 VOLATILE = {"generated_at"}
 """When a document was built: a new server builds it now."""
 
@@ -403,24 +405,39 @@ class Try:
         if "tab" in step and tab is None or getattr(self, f"_{step['do']}")(step, tab) is None:
             return None
         self.steps.append(step)
-        then, news = step.get("then", THEN), False
         for tab in self.stage.tabs:
             self.follow(tab)
-        while then > 0:
-            goes = 5.0 if then > 20 else min(1.0, then)
-            self.stage.settle(goes)
-            then -= goes
-            news = any([self.follow(tab) for tab in self.stage.tabs])
+        news = self._goes_on(step.get("then", THEN))
         if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
             self.stage.settle(0)
             self._compare(news)
+            for later in PROGRESS_AFTER:
+                if any(one.place.startswith("server: thread/subagents") for one in self.found):
+                    self.found.clear()
+                    self._compare(self._goes_on(later))
         return True
+
+    def _goes_on(self, seconds: float) -> bool:
+        """Time goes on, and the tabs ask as it does. Whether the last question had news."""
+        news = False
+        while seconds > 0:
+            goes = 5.0 if seconds > 20 else min(1.0, seconds)
+            self.stage.settle(goes)
+            seconds -= goes
+            news = any([self.follow(tab) for tab in self.stage.tabs])
+        return news
 
     def _compare(self, news: bool) -> None:
         """Everything the tabs hold with what a new server says of it."""
         if news and any([self.follow(tab) for tab in self.stage.tabs]) and (tab := next((tab for tab in self.stage.tabs if self.follow(tab)), None)):
             return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
         lives = [tab for tab in self.stage.tabs if not tab.is_out]
+        for tab in lives:
+            for what in list(tab.read):
+                kind, _, about = what.partition(" ")
+                tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
+        if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
+            self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
         heard = self._heard() if lives else None
         if heard is None:
             return None
@@ -429,11 +446,10 @@ class Try:
             for tab, key in zip(lives, new["keys"], strict=True):
                 for topic, held in tab.held.items():
                     kind, _, about = topic.partition(":")
-                    self._same(kind, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)))
+                    self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)))
                 for what in list(tab.read):
                     kind, _, about = what.partition(" ")
-                    tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
-                    self._same(kind, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
+                    self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
         finally:
             with suppress(ProcessLookupError):
                 os.killpg(new["pid"], signal.SIGKILL)
@@ -462,7 +478,10 @@ class Try:
                 return said
             time.sleep(0.005)
 
-    def _same(self, kind: str, own: Answer, new: Answer) -> None:
+    def _same(self, kind: str, about: str, own: Answer, new: Answer) -> None:
+        thread = about.split(" ")[0]
+        if thread in world.THREADS and around.transcript(self.stage, thread) is None and (own.status != new.status or differs(own.document, new.document)):
+            return self._say("R4", f"{kind}, after its transcript was deleted", "what a new server says", "the running server says what stood in it")
         if own.status != new.status:
             return self._say("R4", kind, f"the answer a new server gives, {new.status}", f"{own.status}: {json.dumps(own.document, ensure_ascii=False)[:160]}")
         if found := differs(own.document, new.document):

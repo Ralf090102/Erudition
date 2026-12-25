@@ -266,6 +266,10 @@ Up to three tabs are open, of the owner and of a work account.
 | a thread is answered | the question is answered | thread, home, project, waiting |  |
 | a thread ends | T3 Code no longer lists the thread as it did | thread, home, project | thread |
 | a thread begins a new session | a new session of the same account starts in the thread, as after /clear | thread, home, project | thread |
+| a thread begins | a session starts in a thread that Home didn't know | home, thread, project |  |
+| a subagent begins | a session starts a subagent in the background | thread, project | thread |
+| a subagent goes on | a subagent reads more, and its session stands still | thread, project | thread |
+| a subagent ends | a subagent's end is told to its session | thread, project | thread |
 | a transcript is deleted | a session's transcript is deleted | thread, home, project | thread |
 | sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |  |
 | a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home, thread |  |
