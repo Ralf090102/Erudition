@@ -234,6 +234,25 @@ def test_it_keeps_its_port(world):
     assert world.entrance.port == port and world.host.is_on
 
 
+@pytest.mark.parametrize("is_leaving", [True, False])
+def test_a_start_waits_for_the_door_of_the_server_before_it(world, is_leaving):
+    """Which is told to stop and lets go of it as it ends. For a port that
+    anyone else has it doesn't wait: the door moves."""
+    world.host.turn_on()
+    port, looks = world.entrance.port, itertools.count(1)
+    world.host.finish()
+    world.entrance.taken = {port}
+    world.host = world.starts()
+
+    def leaving() -> bool:
+        if next(looks) == 5:
+            world.entrance.taken.clear()
+        return bool(world.entrance.taken)
+
+    world.host.begin(*[leaving] * is_leaving)
+    assert world.host.is_on and (world.entrance.port == port) == is_leaving
+
+
 @pytest.mark.parametrize("changed, says", [
     ({"backend": "Stopped"}, "isn't running"), ({"backend": "NeedsLogin"}, "isn't running"), ({"certs": []}, "HTTPS"), ({"plays": ["no daemon"]}, "isn't running"),
     ({"plays": ["tagged"]}, "no person"), ({"plays": ["denied"]}, "administrator"), ({"plays": ["mute"]}, "didn't answer"), ({"plays": ["silent"]}, "didn't answer"),

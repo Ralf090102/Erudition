@@ -214,13 +214,13 @@ class Ui:
         return self.process.wait(within)
 
 
-def result_from(vault: Path, hours_ago: float, failed: bool = True) -> None:
+def result_from(vault: Path, hours_ago: float, failed: bool = True, account: str = "personal", host: str = ui_world.HOST) -> None:
     """This machine's doctor result, dated from the real clock the server uses."""
     stamp = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours_ago)).strftime(doctor.CACHE_TIME)
     checks = [ui_world.check("skills", "fail" if failed else "ok", "not linked: recipes", "erudition bootstrap")]
-    doctor.write_cache(vault, "personal", {
-        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "checks": checks, "host": ui_world.HOST,
-        "scope": None, "vault": str(vault), "failed": failed})
+    doctor.write_cache(vault, account, {
+        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "checks": checks, "host": host,
+        "scope": None if account == "personal" else account, "vault": str(vault), "failed": failed})
 
 
 @pytest.fixture
@@ -1181,8 +1181,11 @@ class Client:
     def __init__(self, port: int, headers: list[tuple[str, str]], key: str | None = None):
         self.port, self.headers, self.key = port, headers, key
 
+    def connect(self) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+
     def ask(self, method: str, path: str, body: object = None, *more: tuple[str, str], key: str | None = None) -> tuple[int, str]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection = self.connect()
         data = json.dumps({} if body is None else body).encode() if method == "POST" else b""
         try:
             connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
