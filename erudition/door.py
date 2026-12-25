@@ -291,6 +291,12 @@ class Entrance(Protocol):
     def close(self) -> None: ...
 
 
+class Headers(Protocol):
+    """A request's, each as often as it is there."""
+
+    def get_all(self, name: str) -> list[Any] | None: ...
+
+
 @dataclass(frozen=True)
 class Limits:
     """Seconds. `look`: how often at most Tailscale is asked who this machine
@@ -318,6 +324,8 @@ class Host:
         self.is_settled = False
         """Whether the last look found everything as the switch says."""
         self._changing, self._telling, self._starting = threading.Lock(), threading.Lock(), threading.Lock()
+        self._looking, self._looked_at = threading.Lock(), float("-inf")
+        self._me: Me | None = None
         self._times_off = 0
         self._off_is_unsaved = self._is_told = False
         self._keeper: threading.Thread | None = None
@@ -472,6 +480,40 @@ class Host:
             except (Unavailable, OSError) as exc:
                 self.trouble = _words(exc)
 
+    def lets_in(self, port: int, posts: bool, headers: Headers) -> Origin | None:
+        """The door's address, when a request that came in at `port` is from
+        the owner, through Tailscale and at that address; else None. Only the
+        port says that it came from another machine: every header is what the
+        caller wrote, but for those that Tailscale takes out."""
+        if not self.is_on or self.book.now().port != port:
+            return None
+        for me in self._who():
+            origin = Origin.of(f"https://{me.name}:{port}")
+            if origin and _is_right(origin, me.owner, posts, headers):
+                return origin
+        return None
+
+    def _who(self) -> Iterator[Me]:
+        """This machine as it was last known, and then as it is, asked at most
+        once in `look` seconds. A request that comes while the first look is
+        under way waits for it."""
+        known = self._me
+        if known is not None:
+            yield known
+        with self._looking:
+            if self._me is known and time.monotonic() - self._looked_at >= self.limits.look:
+                with contextlib.suppress(Unavailable):
+                    self._ask_who()
+            found = self._me
+        if found is not None and found is not known:
+            yield found
+
+    def _ask_who(self) -> Me:
+        """The caller holds `_looking`."""
+        self._looked_at = time.monotonic()
+        self._me = self.tailscale.me()
+        return self._me
+
     def _listens(self, port: int) -> bool:
         if self.entrance.port == port:
             return True
@@ -485,7 +527,8 @@ class Host:
         """Have an entry of ours lead to the listener, at the port it has or
         at the next where no other program and nobody else's entry stands. One
         that would be ours but isn't in the file is of another vault's door."""
-        me = self.tailscale.me()
+        with self._looking:
+            me = self._ask_who()
         if not me.has_certificate or Origin.of(f"https://{me.name}:{tailscale.PORTS[0]}") is None:
             raise Unavailable(NO_CERTIFICATE)
         for port in in_turn(self.vault, self.entrance.port or self.book.now().port, tailscale.PORTS):
@@ -526,6 +569,12 @@ class Host:
 
     def _is_ours(self, port: int, name: str) -> bool:
         return self.tailscale.entry(port, name) in ("ours", "former")
+
+
+def _is_right(origin: Origin, owner: str, posts: bool, headers: Headers) -> bool:
+    """Each header is there once: of two, another program may read the other."""
+    return (headers.get_all("Host") == [origin.netloc] and headers.get_all("Origin") in ([str(origin)], *([] if posts else [None]))
+            and headers.get_all("Tailscale-User-Login") == [owner] and headers.get_all("Tailscale-Funnel-Request") is None)
 
 
 def _words(exc: Exception) -> str:

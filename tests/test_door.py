@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -171,7 +172,7 @@ class World:
 
     @property
     def address(self) -> str:
-        return f"my-laptop.{ui_world.TAILNET}:{self.book.port}"
+        return f"{self.book.name}:{self.book.port}"
 
 
 @pytest.fixture
@@ -392,3 +393,119 @@ def test_a_crash_after_any_step_leaves_what_the_switch_says(world, monkeypatch, 
     assert world.host.is_on is is_on and (world.entrance.port is not None) is is_on
     assert set(world.tailscale.entries) == {f"my-laptop.{ui_world.TAILNET}:443", *([world.address] if is_on else [])}
     assert (world.told[-1] if world.told else None) == (f"https://{world.address}" if is_on else None)
+
+
+# --- who gets in at all -------------------------------------------------------------------
+
+
+class Asks(list):
+    """A request's headers, each as often as it is there."""
+
+    def get_all(self, name: str, default: object = None) -> object:
+        return [value for key, value in self if key == name] or default
+
+
+def headers(world: World, *without: str, **changed: object) -> Asks:
+    """What a visitor's request carries; `Tailscale_User_Login=(...)` for several."""
+    right = {"Host": world.address, "Origin": f"https://{world.address}", "Tailscale-User-Login": ui_world.OWNER}
+    right |= {name.replace("_", "-"): value for name, value in changed.items()}
+    return Asks((name, one) for name, value in right.items() if name not in without for one in (value if isinstance(value, tuple) else (value,)))
+
+
+def lets_in(world: World, asks: Asks, posts: bool = True, port: int | None = None) -> str | None:
+    found = world.host.lets_in(port or world.book.port, posts, asks)
+    return str(found) if found else None
+
+
+def test_the_owner_gets_in_at_the_address(world):
+    world.host.turn_on()
+    assert lets_in(world, headers(world)) == f"https://{world.address}"
+    assert lets_in(world, headers(world, "Origin"), posts=False) == f"https://{world.address}"
+
+
+@pytest.mark.parametrize("wrong", [
+    {"Host": "127.0.0.1:21712"}, {"Host": "my-laptop.tail0000.ts.net"}, {"Host": "MY-LAPTOP.tail0000.ts.net:21712"}, {"Host": "desk-pc.tail0000.ts.net:21712"},
+    {"Origin": "http://127.0.0.1:21600"}, {"Origin": "null"}, {"Origin": "https://my-laptop.tail0000.ts.net"},
+    {"Tailscale_User_Login": "someone.else@example.com"}, {"Tailscale_User_Login": ""}, {"Tailscale_User_Login": "Someone@example.com"},
+    {"Tailscale_User_Login": (ui_world.OWNER, ui_world.OWNER)}, {"Tailscale_User_Login": (ui_world.OWNER, "someone.else@example.com")},
+    {"Tailscale_Funnel_Request": "?1"}, {"Tailscale_Funnel_Request": ""}])
+def test_nobody_else_does(world, wrong):
+    world.host.turn_on()
+    assert lets_in(world, headers(world, **wrong)) is None
+    twice = headers(world)
+    assert lets_in(world, twice) and lets_in(world, Asks([*twice, ("Host", world.address)])) is None
+    assert lets_in(world, Asks([*twice, ("Origin", "https://" + world.address)])) is None
+
+
+@pytest.mark.parametrize("missing", ["Host", "Origin", "Tailscale-User-Login"])
+def test_nor_a_request_that_lacks_something(world, missing):
+    world.host.turn_on()
+    assert lets_in(world, headers(world, missing)) is None
+
+
+def test_nobody_gets_in_at_another_port_or_while_it_is_off(world):
+    world.host.turn_on()
+    asks, port = headers(world), world.book.port
+    assert lets_in(world, asks, port=port + 1 if port + 1 in tailscale.PORTS else port - 1) is None
+    world.host.turn_off()
+    assert lets_in(world, asks, port=port) is None
+
+
+def test_a_file_that_was_cut_short_lets_nobody_in(world):
+    world.host.turn_on()
+    asks, port = headers(world), world.book.port
+    world.host.book.path.write_text("", encoding="utf-8")
+    assert lets_in(world, asks, port=port) is None and not world.host.is_on
+
+
+def test_who_doesnt_match_has_tailscale_asked_again_once_a_minute(world):
+    """So that neither a renamed machine is shut out for long, nor somebody's
+    requests start a program each."""
+    world.host.turn_on()
+    world.tailscale.becomes(login="new.name@example.com")
+    before = len(world.tailscale.asked)
+    for _ in range(5):
+        assert lets_in(world, headers(world, Tailscale_User_Login="new.name@example.com")) is None
+    assert len(world.tailscale.asked) == before
+    world.host.limits = door.Limits(look=0.2)
+    time.sleep(0.25)
+    assert lets_in(world, headers(world, Tailscale_User_Login="new.name@example.com"))
+    assert lets_in(world, headers(world)) is None
+    assert len([one for one in world.tailscale.asked[before:] if one == ["status", "--json"]]) in (1, 2)
+
+
+def test_tailscale_that_comes_up_after_the_server_is_heard_of(world):
+    world.host.turn_on()
+    world.host.finish()
+    world.tailscale.plays("no daemon")
+    world.host = world.starts(look=0.3)
+    world.host.begin()
+    assert lets_in(world, headers(world)) is None
+    ui_world.until(lambda: world.host.trouble)
+    assert world.host.is_on and "isn't running" in world.host.trouble
+    world.tailscale.plays()
+    ui_world.until(lambda: lets_in(world, headers(world)), within=5)
+    ui_world.until(lambda: world.host.trouble is None, within=5)
+
+
+def test_a_renamed_machine_has_a_new_address_and_no_entry_of_the_old_one(world):
+    world.host = world.starts(look=0.3)
+    world.host.turn_on()
+    old, name = world.address, f"new-laptop.{ui_world.TAILNET}"
+    world.tailscale.becomes(name=name, certs=[name])
+    ui_world.until(lambda: world.book.name == name, within=5)
+    assert world.address.startswith("new-laptop.") and world.address in world.tailscale.entries
+    ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
+    assert lets_in(world, headers(world)) and lets_in(world, headers(world, Host=old, Origin=f"https://{old}")) is None
+
+
+def test_an_entry_that_leads_elsewhere_moves_the_door(world):
+    """The door ends at the port where another program was put in front of it."""
+    world.host = world.starts(look=0.3)
+    world.host.turn_on()
+    old = world.book.port
+    world.tailscale.entry(old, "http://127.0.0.1:9000")
+    ui_world.until(lambda: world.book.port != old, within=5)
+    ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
+    assert world.entrance.port == world.book.port and lets_in(world, headers(world))
+    assert world.tailscale.entries[f"my-laptop.{ui_world.TAILNET}:{old}"] == {"/": "http://127.0.0.1:9000"}
