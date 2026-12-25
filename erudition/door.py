@@ -232,6 +232,10 @@ def _pairing(said: dict[str, Any]) -> Pairing:
     return Pairing(said["name"], said["hash"], dt.date.fromisoformat(said["paired"]), dt.date.fromisoformat(said["used"]))
 
 
+class Held(OSError):
+    """Another program holds the switch's file: nobody can tell what it says."""
+
+
 class Book:
     """The host's file. It counts as it is on the disk now: a server that
     another program took it from under is closed, never open by what it still
@@ -244,11 +248,19 @@ class Book:
         self._is_ours = True
 
     def now(self) -> Switch:
+        try:
+            return self.known()
+        except Held:
+            return Switch(problem=HELD)
+
+    def known(self) -> Switch:
+        """As `now`, for who changes something by it: raises `Held` in place
+        of a switch that is off."""
         with self._lock:
             try:
                 return self._read()
             except OSError:
-                return Switch(problem=HELD)
+                raise Held from None
 
     def change(self, how: Callable[[Switch], Switch]) -> Switch:
         """What `how` makes of the switch, written. Raises OSError when the
@@ -372,7 +384,7 @@ class Host:
         self.trouble: str | None = None
         self.is_settled = False
         """Whether the last look found everything as the switch says."""
-        self._changing, self._telling, self._starting = threading.Lock(), threading.Lock(), threading.Lock()
+        self._changing, self._telling, self._starting, self._opening = threading.Lock(), threading.Lock(), threading.Lock(), threading.Lock()
         self._looking, self._looked_at = threading.Lock(), float("-inf")
         self._me: Me | None = None
         self._code: Code | None = None
@@ -385,7 +397,10 @@ class Host:
 
     @property
     def is_on(self) -> bool:
-        return RELEASED and not self._off_is_unsaved and self.book.now().on
+        return self._is_on(self.book.now())
+
+    def _is_on(self, switch: Switch) -> bool:
+        return RELEASED and not self._off_is_unsaved and switch.on
 
     def begin(self, leaving: Callable[[], bool] = lambda: False) -> None:
         """At a server's start: open the door again when the file says on, at
@@ -401,9 +416,10 @@ class Host:
 
     def finish(self) -> None:
         """The server ends, and the next one opens the door."""
-        self._stopping.set()
+        with self._opening:
+            self._stopping.set()
+            self.entrance.close()
         self._due.set()
-        self.entrance.close()
         self.book.hand_over()
 
     def turn_on(self) -> None:
@@ -437,11 +453,13 @@ class Host:
                 self._keep()
 
     def _undo(self, is_silent: bool) -> None:
-        """What a try that failed has made so far. An entry that Tailscale is
-        `is_silent` about is the keeper's to look for."""
+        """What a try that failed has made so far, and has told. An entry that
+        Tailscale is `is_silent` about is the keeper's to look for."""
         self.entrance.close()
         with contextlib.suppress(OSError, Unavailable):
             self.book.change(lambda switch: replace(switch, on=False))
+            with contextlib.suppress(OSError):
+                self._tell()
             if not is_silent:
                 self._sweep()
 
@@ -464,7 +482,7 @@ class Host:
             except Unavailable as exc:
                 said = said or ENTRY_STAYS.format(why=_words(exc))
             except OSError as exc:
-                said = said or UNSAVED.format(why=_words(exc))
+                said = said or (HELD if isinstance(exc, Held) else UNSAVED.format(why=_words(exc)))
             self.trouble, self.is_settled = said, said is None and self._is_told
             self._keep()
         return said
@@ -506,9 +524,13 @@ class Host:
             self._due.clear()
             self.settle()
             with self._starting:
-                if self._stopping.is_set() or self.is_settled and not self.is_on:
+                if self._stopping.is_set() or self.is_settled and self._is_off():
                     self._keeper = None
                     return
+
+    def _is_off(self) -> bool:
+        switch = self.book.now()
+        return not self._is_on(switch) and switch.problem != HELD
 
     def settle(self) -> None:
         """Bring the listener, Tailscale's entries and what the other machines
@@ -523,11 +545,11 @@ class Host:
                 if self._off_is_unsaved and (said := self._save_off()):
                     self.trouble = said
                     return
-                was = self.book.now()
-                if self.is_on:
+                was = self.book.known()
+                if self._is_on(was):
                     port, me = self._lead()
                     self.book.change(lambda switch: replace(switch, port=port, name=me.name) if switch.on else switch)
-                if not self._is_told or self.book.now().origin != was.origin:
+                if not self._is_told or self.book.known().origin != was.origin:
                     self._tell()
                 self._sweep()
                 self.trouble, self.is_settled = None, True
@@ -573,16 +595,19 @@ class Host:
 
     def pairings(self) -> list[Pairing]:
         """The machines that are paired and used, also while it is off."""
+        return self._living(self.book.now())
+
+    def _living(self, switch: Switch) -> list[Pairing]:
         today = self._today()
-        return [one for one in self.book.now().pairings if one.lives(today)]
+        return [one for one in switch.pairings if one.lives(today)]
 
     def state(self) -> dict[str, Any]:
         """For the person at this machine: the switch as the file has it,
         what stands against it, and who is paired. The days are UTC's."""
         switch = self.book.now()
-        origin = switch.origin if self.is_on else None
+        origin = switch.origin if self._is_on(switch) else None
         paired = [{"id": one.id, "name": one.name, "since": one.paired.isoformat(), "used": one.used.isoformat(),
-                   "ends": (one.used + dt.timedelta(days=UNUSED_DAYS)).isoformat()} for one in self.pairings()]
+                   "ends": (one.used + dt.timedelta(days=UNUSED_DAYS)).isoformat()} for one in self._living(switch)]
         return {"on": origin is not None, "address": str(origin) if origin else None, "trouble": switch.problem or self.trouble, "code": self.code, "paired": paired}
 
     def lives(self, id: str) -> bool:
@@ -635,8 +660,9 @@ class Host:
         switch = self.book.now()
         try:
             is_ours = switch.port is not None and self.tailscale.entry(switch.port, self._me.name if self._me else switch.name) == "ours"
-        except Unavailable:
-            is_ours = False
+        except Unavailable as exc:
+            self.trouble = str(exc)
+            return False
         if not is_ours:
             self.trouble = BETWEEN
         return is_ours
@@ -712,13 +738,17 @@ class Host:
         return found is not None and int(found[1]) in self.pages
 
     def _listens(self, port: int) -> bool:
-        if self.entrance.port == port:
+        """Raises OSError once the server ends: nothing opens after that."""
+        with self._opening:
+            if self._stopping.is_set():
+                raise OSError("this server is stopping")
+            if self.entrance.port == port:
+                return True
+            try:
+                self.entrance.open(port)
+            except OSError:
+                return False
             return True
-        try:
-            self.entrance.open(port)
-        except OSError:
-            return False
-        return True
 
     def _lead(self) -> tuple[int, Me]:
         """Have an entry of ours lead to the listener, at the port it has or
@@ -728,10 +758,10 @@ class Host:
             me = self._ask_who()
         if not me.has_certificate or Origin.of(f"https://{me.name}:{tailscale.PORTS[0]}") is None:
             raise Unavailable(NO_CERTIFICATE)
-        for port in in_turn(self.vault, self.entrance.port or self.book.now().port, tailscale.PORTS):
+        for port in in_turn(self.vault, self.entrance.port or self.book.known().port, tailscale.PORTS):
             if not self._listens(port):
                 continue
-            stands, is_known = self.tailscale.entry(port, me.name), port in self.book.now().entries
+            stands, is_known = self.tailscale.entry(port, me.name), port in self.book.known().entries
             if stands == "another's" or stands != "none" and not is_known:
                 continue
             if stands != "ours":
@@ -745,7 +775,7 @@ class Host:
 
     def _sweep(self) -> None:
         """Remove every entry of ours that leads to no open door."""
-        switch = self.book.now()
+        switch = self.book.known()
         for port in switch.entries:
             if switch.on and port == switch.port:
                 continue
@@ -785,6 +815,8 @@ def _is_right(origin: Origin, owner: str, posts: bool, headers: Headers) -> bool
 def _words(exc: Exception) -> str:
     """What a person reads. An error of the system names its kind alone: its
     text can hold a path."""
+    if isinstance(exc, Held):
+        return HELD
     return f"{exc.strerror or type(exc).__name__}" if isinstance(exc, OSError) else str(exc)
 
 

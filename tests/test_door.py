@@ -6,10 +6,12 @@ the real one still does is seen by the ticket's check 14 alone."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import itertools
 import json
+import os
 import re
 import ssl
 import sys
@@ -385,6 +387,118 @@ def test_off_wins_over_an_on_that_is_still_at_it(world):
     assert refused and not world.host.is_on and world.entrance.port is None and not world.book.on
     world.host.settle()
     assert world.tailscale.entries == {} and world.told[-1:] in ([], [None])
+
+
+@contextlib.contextmanager
+def held(monkeypatch):
+    """The switch's file, by another program, as on Windows: each read waits
+    its time and gets nothing. Yields those that were tried."""
+    tried: list[Path] = []
+
+    def read(path: Path) -> str:
+        tried.append(path)
+        raise PermissionError(13, "held")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(door, "read_text", read)
+        yield tried
+
+
+def test_a_file_that_is_held_through_a_whole_start_opens_the_door_once_it_is_free(world, monkeypatch):
+    world.host.turn_on()
+    world.host.finish()
+    world.host = world.starts(look=0.1)
+    with held(monkeypatch) as tried:
+        world.host.begin()
+        ui_world.until(lambda: len(tried) >= 12)  # it goes on looking
+        assert world.host.state()["trouble"] == door.HELD and world.entrance.port is None
+    ui_world.until(lambda: world.entrance.port == world.book.port, within=5)
+    ui_world.until(lambda: world.host.state()["trouble"] is None, within=5)
+    assert None not in world.told, "nobody knew that it is off"
+
+
+def test_a_file_that_is_held_for_a_while_doesnt_end_the_looking(world, monkeypatch):
+    """Of a door that is open: its entry, when it is lost later, is still
+    mended. The file is another than the one that the server remembers."""
+    world.host = world.starts(look=0.1)
+    world.host.turn_on()
+    port = world.entrance.port
+    with held(monkeypatch) as tried:
+        os.utime(world.host.book.path, (1, 1))
+        ui_world.until(lambda: len(tried) >= 12)  # it goes on looking
+    world.tailscale.becomes(serve={})
+    ui_world.until(lambda: list(world.tailscale.entries) == [world.address], within=5)
+    assert world.entrance.port == port and world.told == [f"https://{world.address}"]
+
+
+def test_nor_does_one_that_is_held_just_after_a_look(world, monkeypatch):
+    world.host = world.starts(look=0.1)
+    looks, settle, real = [], world.host.settle, door.read_text
+
+    def looks_and_the_file_changes() -> None:
+        settle()
+        looks.append(world.host.is_settled)
+        os.utime(world.host.book.path, (len(looks),) * 2)
+
+    def read(path: Path) -> str:
+        if world.host.is_settled:
+            raise PermissionError(13, "held")
+        return real(path)
+
+    monkeypatch.setattr(world.host, "settle", looks_and_the_file_changes)
+    monkeypatch.setattr(door, "read_text", read)
+    world.host.turn_on()
+    ui_world.until(lambda: len(looks) >= 3)
+    assert all(looks)
+
+
+def test_one_look_at_a_held_file_is_all_that_a_question_waits_for(world, monkeypatch):
+    """Each takes five seconds."""
+    world.host.turn_on()
+    fresh = world.starts()
+    with held(monkeypatch) as tried:
+        assert fresh.state() == {"on": False, "address": None, "trouble": door.HELD, "code": None, "paired": []}
+        assert len(tried) == 1
+
+
+def test_a_turning_on_that_fails_late_tells_the_other_machines_so(world, monkeypatch):
+    """At the entry of a former port, which Tailscale won't give up."""
+    world.host.turn_on()
+    former = world.book.port
+    world.host.tailscale.answers_in = 0.5
+    world.tailscale.plays("mute")
+    assert world.host.turn_off()
+    world.tailscale.plays()
+    world.host.finish()
+    world.entrance.taken = {former}
+    world.host = world.starts()
+
+    def refuses(asked, port: int) -> None:
+        raise tailscale.Unavailable("Tailscale refused.")
+
+    monkeypatch.setattr(tailscale.Tailscale, "remove", refuses)
+    with pytest.raises(door.Cannot, match="refused"):
+        world.host.turn_on()
+    assert not world.host.is_on and world.told[-2:] == [f"https://{world.book.name}:{world.book.port}", None]
+
+
+def test_a_server_that_ends_while_tailscale_is_asked_stays_closed(world, monkeypatch):
+    world.host.turn_on()
+    asked, ended, real = threading.Event(), threading.Event(), tailscale.Tailscale.me
+
+    def slowly(*args):
+        asked.set()
+        assert ended.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(tailscale.Tailscale, "me", slowly)
+    looking = threading.Thread(target=world.host.settle)
+    looking.start()
+    assert asked.wait(20)
+    world.host.finish()
+    ended.set()
+    looking.join(20)
+    assert world.entrance.port is None and world.entrance.opened == [world.book.port]
 
 
 def test_turned_on_twice_at_once_it_is_on_once(world):
@@ -766,15 +880,15 @@ def test_turning_it_off_keeps_the_pairings(paired):
     lambda world: world.tailscale.entry(world.book.port, f"http://127.0.0.1:{world.book.port}", **{"/more": {"Proxy": "http://127.0.0.1:9000"}}),
     lambda world: world.tailscale.becomes(serve={**world.tailscale.is_now["serve"], "AllowFunnel": {world.address: True}}),
     lambda world: world.tailscale.becomes(serve={}),
-    lambda world: world.tailscale.plays("mute")])
-def test_with_anything_else_between_tailscale_and_the_door_it_opens_nothing(paired, put_between):
+    lambda world: world.tailscale.plays("mute")], ids=["another program", "a second path", "open to all", "nothing", "no answer"])
+def test_with_anything_else_between_tailscale_and_the_door_it_opens_nothing(request, paired, put_between):
     paired.host.tailscale.answers_in = 1
     code = paired.host.new_code()
     put_between(paired)
     assert opens(paired) == {"reason": "between"}
     assert paired.host.asked_to_open({"id": door.hash_of(SECRET)[:16], "nonce": NONCE}, here(paired), token_for) == {"reason": "between"}
     assert proves(paired) == pairs(paired, code, "old-pc") == {"reason": "between"} and len(paired.book.pairings) == 1
-    assert paired.host.trouble == door.BETWEEN
+    assert paired.host.trouble == ("Tailscale didn't answer in 1 second." if "no answer" in request.node.name else door.BETWEEN)
 
 
 def test_a_use_is_written_once_a_day(paired):
