@@ -144,6 +144,8 @@ class Walk:
     """The draft, note, objective, memory or thread that was in hand last."""
     held: int = 0
     """The step that had it in hand."""
+    made: str = ""
+    """The control that changed something last."""
     seen: set[tuple[str, str]] = field(default_factory=set)
     due: deque[Step] = field(default_factory=deque)
     """What a person is about to do once its trouble is set, or what happens next beside the page."""
@@ -371,12 +373,15 @@ class Walk:
     def _net(self, tab: int, one: dict[str, Any]) -> Step:
         return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for") if key in one}, "then": 0}
 
-    def _change(self, step: Step) -> str:
-        """The control that this step changes a file with, or ""."""
-        control = self.one.map.find(step["k"], self.place(step["tab"])) if step["do"] in ("press", "type") else None
+    def _change(self, step: Step, place: str) -> str:
+        """The control that this step changes a file with, or "": an Undo is one
+        for each change that it takes back."""
+        control = self.one.map.find(step["k"], place) if step["do"] in ("press", "type") else None
         if control is None:
             return ""
         fills = control.more.get("fills")
+        if control.kind == "undo":
+            return f"{control.k} after {self.made}"
         return control.k if control.kind in CHANGES or fills in ("hours", "lines", "percent") or step.get("send") and fills != "search" else ""
 
     def _in_its_way(self, lot: random.Random, step: Step, one: dict[str, Any]) -> Step:
@@ -402,13 +407,15 @@ class Walk:
         return next((one for one in reversed(self.one.judge.owed()) if look and one.tab == self.tab and any(one.token in value for _, value, _ in look.fields)), None)
 
     def _undo(self, lot: random.Random) -> Step | None:
-        """Another program changes what a person has just changed, who then
-        takes it back."""
+        """A person takes back what they have just changed, often after another
+        program changed it too."""
         undo = next((key for key in self.new if key.startswith(("undo ", "toast "))), None)
         kinds = around.kinds(self.about) if undo and self.held == self.taken else []
         aimed = [one for one in self.chooser.map.around if any(kind in kinds for kind in one.get("aims", ()))]
-        if not undo or not aimed or lot.random() > 0.4:
+        if not undo or lot.random() > 0.6:
             return None
+        if not aimed or lot.random() < 0.4:
+            return {"do": "press", "tab": self.tab, "k": undo, "how": "click"}
         self.due.append({"do": "press", "tab": self.tab, "k": undo, "how": "click"})
         what = self.chooser.met_least(lot, f"undo of {' '.join(kinds)} in {self.place(self.tab)}", aimed)["what"]
         return {"do": "outside", "what": what, "n": lot.randrange(100_000), "about": self.about, "then": lot.choice((0, 1.2))}
@@ -475,7 +482,8 @@ class Walk:
         if typed and lot.random() < 0.35:
             step: Step | None = self._threat(lot, typed)
         elif step := self._undo(lot):
-            return step
+            if step["do"] != "press":
+                return step
         elif self.plan:
             is_open = self.plan[0]["do"] == "open"
             if not is_open and lot.random() < 0.2 and self.taken > 1:
@@ -496,7 +504,7 @@ class Walk:
             then = lot.choice((0, 0, 0.6, 1.2, None, None, None, None, None, 7.0))
             if then is not None:
                 step["then"] = then
-        if (change := self._change(step)) and (trouble := self.chooser.trouble(lot, change)):
+        if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (trouble := self.chooser.trouble(lot, change)):
             return self._in_its_way(lot, step, trouble)
         return step
 
@@ -522,6 +530,8 @@ class Walk:
                 about += f" of {self.one.judge.thread_account(step['tab']) or 'personal'}"
             self.about, self.held = about, self.taken
         name, how = self._counted(step, place), step.get("how", "")
+        if (change := self._change(step, place)) and not change.startswith(("undo ", "toast ")):
+            self.made = change
         there = {self.account(number) for number in self.tabs()}
         for one in [account] if "tab" in step else there:
             self.chooser.done[name, one] += 1
