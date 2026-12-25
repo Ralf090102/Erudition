@@ -45,7 +45,11 @@ if "UI_WATCHED" in os.environ:
     watched = os.open(os.environ["UI_WATCHED"], os.O_CREAT | os.O_APPEND | os.O_WRONLY)
     sys.addaudithook(note)
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
-sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
+way = None
+if "UI_TAILNET" in os.environ:
+    import ui_world
+    way = ui_world.its_way()
+sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR, way))
 """
 STUB = """\
 import os, sys
@@ -123,7 +127,8 @@ def keeps_a_port_of_its_own(vault: Path) -> None:
 class Ui:
     """One `erudition ui` process and a client that knows its link."""
 
-    def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False, **limits: float):
+    def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False,
+                 env: dict[str, str] | None = None, **limits: float):
         stub = tmp / "stub.py"
         stub.write_text(STUB, encoding="utf-8")
         self.log = tmp / "doctor-runs.txt"
@@ -133,7 +138,7 @@ class Ui:
             [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
-            env={"UI_PORTS": json.dumps(OWN_PORTS), **os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
+            env={"UI_PORTS": json.dumps(OWN_PORTS), **(env or os.environ), "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
             creationflags=flags)
         self.link, self.key, self.port = "", "", 0
         self.said: list[str] = []

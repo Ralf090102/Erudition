@@ -576,6 +576,15 @@ class Host:
         today = self._today()
         return [one for one in self.book.now().pairings if one.lives(today)]
 
+    def state(self) -> dict[str, Any]:
+        """For the person at this machine: the switch as the file has it,
+        what stands against it, and who is paired. The days are UTC's."""
+        switch = self.book.now()
+        origin = switch.origin if self.is_on else None
+        paired = [{"id": one.id, "name": one.name, "since": one.paired.isoformat(), "used": one.used.isoformat(),
+                   "ends": (one.used + dt.timedelta(days=UNUSED_DAYS)).isoformat()} for one in self.pairings()]
+        return {"on": origin is not None, "address": str(origin) if origin else None, "trouble": switch.problem or self.trouble, "code": self.code, "paired": paired}
+
     def lives(self, id: str) -> bool:
         """Whether a login that came by this pairing may go on."""
         return self.is_on and any(one.id == id for one in self.pairings())

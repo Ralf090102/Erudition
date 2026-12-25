@@ -11,6 +11,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import shutil
 import socket
 import ssl
 import sys
@@ -576,3 +577,71 @@ def with_page(vault: Path, host: str, page: str | None) -> None:
 def paired(vault: Path, *machines: str) -> None:
     """This machine can open those machines' pages."""
     write(vault, ".erudition/ui-paired.json", json.dumps({machine: "s" * 43 for machine in machines}))
+
+
+SERVES = """\
+import json, os, sys
+if "UI_WORLD_CLOCK" in os.environ:
+    import ui_world
+    ui_world.shift_clock()
+from erudition import ui
+import ui_world
+sys.exit(ui.run(sys.argv[1:], ui.Limits(), (sys.executable, "-c", "print('{}')"), ui_world.its_way()))
+"""
+"""A server of one of the `Machines`, for a check that starts its own."""
+
+
+class Machines:
+    """Two machines of one owner, and the made-up tailnet between them. The
+    vault that a test has built is `my-laptop`'s; `desk-pc` has a copy of it
+    and of the home folder. `environment` is what a server's process is
+    started with there; its code gets the way to the other machine from
+    `its_way`. No git carries files between the two: `sync` stands for that."""
+
+    def __init__(self, tmp: Path, vault: Path, pages: range, doors: range, released: bool = True):
+        self.tailnet, self.pages, self.doors, self.released = Tailnet(tmp), pages, doors, released
+        self.vaults, self.homes = {HOST: vault}, {HOST: Path(os.environ["HOME"])}
+        away = tmp / "desk"
+        left_out = shutil.ignore_patterns("ui*", ".git")
+        self.vaults["desk-pc"] = Path(shutil.copytree(vault, away / "desk-vault", ignore=left_out, symlinks=True))
+        self.homes["desk-pc"] = Path(shutil.copytree(self.homes[HOST], away / "home", symlinks=True))
+        for name in self.vaults:
+            self.tailnet.machine(name)
+
+    def environment(self, name: str, account_folder: str | None = None) -> dict[str, str]:
+        """For a process on that machine, as the personal account or as the
+        one with that folder in its home."""
+        home, me = str(self.homes[name]), self.tailnet.machine(name)
+        way = {"command": me.command, "folder": str(self.tailnet.folder), "relay": self.tailnet.port, "trusted": str(self.tailnet.trusted),
+               "doors": [self.doors.start, self.doors.stop], "released": self.released}
+        others = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
+        return {**others, "HOME": home, "USERPROFILE": home, "ERUDITION_VAULT_PATH": str(self.vaults[name]), "ERUDITION_HOST": name,
+                "UI_TAILNET": json.dumps(way), "UI_PORTS": json.dumps([self.pages.start, self.pages.stop]),
+                "PYTHONPATH": os.pathsep.join((str(Path(__file__).parent), os.environ.get("PYTHONPATH", ""))),
+                **({"CLAUDE_CONFIG_DIR": str(self.homes[name] / account_folder)} if account_folder else {})}
+
+    def sync(self) -> None:
+        """What each machine says of itself reaches the other."""
+        for name, vault in self.vaults.items():
+            said = vault / f"System/health/{name}.json"
+            for other in self.vaults.values():
+                if other != vault and said.exists():
+                    write(other, f"System/health/{name}.json", said.read_text(encoding="utf-8"))
+
+    def closes(self) -> None:
+        self.tailnet.closes()
+
+
+def its_way() -> Any:
+    """For a server's process on one of the `Machines`; None for any other.
+    It turns on what a release would hold."""
+    from erudition import door, tailscale, ui
+
+    said = os.environ.get("UI_TAILNET")
+    ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
+    if said is None:
+        return None
+    way = json.loads(said)
+    tailscale.PORTS, door.RELEASED = range(*way["doors"]), way["released"]
+    return door.Way(tailscale.Tailscale(tuple(way["command"])), dialer(Path(way["folder"]), way["relay"]),
+                    lambda: ssl.create_default_context(cafile=way["trusted"]))
