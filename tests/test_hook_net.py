@@ -450,7 +450,9 @@ def test_the_guards_verdict_and_words_are_the_same_with_the_net(tmp_path, monkey
 @pytest.mark.wheels
 @pytest.mark.timeout(600)
 def test_what_the_net_costs(tmp_path, monkeypatch, capsys):
-    """200 hooks, every other one with the net, of this repo's own guard."""
+    """200 hooks, every other one with the net, of this repo's own guard. The
+    fastest of each are held to the limit: what other programs of the machine
+    take is in all the others, and came to more than the net itself."""
     if "CI" in os.environ:
         pytest.skip("a machine of CI's is held to no time")
     world = repo_world.build(tmp_path, monkeypatch)
@@ -463,10 +465,11 @@ def test_what_the_net_costs(tmp_path, monkeypatch, capsys):
             begun = time.perf_counter()
             assert in_shell("sh", form, sent, tmp_path).code == 0
             took[name].append((time.perf_counter() - begun) * 1000)
-    plain, net = (statistics.median(times) for times in took.values())
+    (plain, net), (fastest, with_net) = ([of(times) for times in took.values()] for of in (statistics.median, min))
     with capsys.disabled():
-        print(f"\n200 hooks, the median of each: {plain:.1f} ms as 0.24.1 wrote it, {net:.1f} ms with the net, {net - plain:.1f} ms more")
-    assert net - plain <= (40 if WINDOWS else 5)
+        print(f"\n200 hooks, the median of each: {plain:.1f} ms as 0.24.1 wrote it, {net:.1f} ms with the net, {net - plain:.1f} ms more; "
+              f"the fastest: {fastest:.1f} and {with_net:.1f} ms")
+    assert with_net - fastest <= (40 if WINDOWS else 5)
 
 
 class Model(ThreadingHTTPServer):

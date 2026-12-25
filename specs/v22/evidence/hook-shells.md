@@ -28,7 +28,17 @@ env -u CLAUDE_CONFIG_DIR uv run pytest -q -s -m wheels tests/test_hook_net.py
 
 ### On the Mac
 
-Left for the coordinator: the command above. Its fourth check prints this table's rows for the Mac, its shell first (`$0`, bash's or zsh's version).
+macOS 27.3 with the same Claude Code. It runs a hook with `/bin/sh`, which is bash 3.2.57 there.
+
+| The hook | On the Mac |
+|---|---|
+| ends with 0 | ran |
+| ends with 2 | refused |
+| ends with 1 | **ran** |
+| as 0.24.1 wrote it, no `erudition` | **ran** (127) |
+| with the net: no `erudition`, or a broken one | refused, with the sentence |
+| with the net: one that refuses | refused, its words |
+| with the net: one that says yes | ran |
 
 ## The command, one for each shell
 
@@ -91,7 +101,7 @@ Every 1 let the command through. Half of `hook_guard.py` still compiles, and the
 
 **In PowerShell** the written form ended the same way in all 105 cases: 2 for the guard, 0 and the note for the filter.
 
-On Linux (Ubuntu 24.04, `sh` is dash) the same run gave the same tables but for the one code named above.
+On Linux (Ubuntu 24.04, `sh` is dash) and on the Mac the same run gave the same tables but for one code: with the environment's Python gone a hook of 0.24.1 ends with 127 on Linux and with 126 on the Mac. With the net it is 2.
 
 **The sentence was there each time in sh.** In PowerShell it is missing where the launcher itself ends with 2 over a damaged version: stderr then holds Python's traceback alone, since PowerShell 5.1 can't hold back a program's stderr without garbling it. For the same reason a traceback comes before the sentence there, and after it in sh.
 
@@ -99,7 +109,7 @@ On Linux (Ubuntu 24.04, `sh` is dash) the same run gave the same tables but for 
 
 ## The same words
 
-The 117 recorded commands of `tests/test_guard_reads.py`, each through the real `erudition`: the same exit code and the same words with the net and without it, in Git Bash and in PowerShell.
+The 117 recorded commands of `tests/test_guard_reads.py`, each through the real `erudition`: the same exit code and the same words with the net and without it, in Git Bash, in PowerShell and in the Mac's `sh`.
 
 ## Time
 
@@ -109,9 +119,10 @@ The 117 recorded commands of `tests/test_guard_reads.py`, each through the real 
 |---|---|---|---|
 | Windows, Git Bash | 223 ms | 243 ms | 19 ms (21 ms in another run) |
 | Linux, dash | 101 ms | 101 ms | none |
-| the Mac | | | left for the coordinator; the test fails above 5 ms |
+| the Mac, `sh` is bash 3.2 | 134 and 116 ms | 135 and 119 ms | 1.3 and 2.7 ms in two runs; 6.2, 6.3 and -1.3 ms in three while the machine was busy (load 17 on 10 cores) |
 
 - **On Windows the net starts one more process**, a second `bash.exe`: the shell can only judge the program's end if it is still there, so it can't become the program as it does today. `|| exit 2` costs the same process and 13 ms. Holding back stderr, so that the sentence comes first, is the rest.
+- **On the Mac the machine's other work hid it**, so the test holds the fastest hook of each form to the limit, and the net was measured by itself as well, around a program that does nothing: 400 of each in turn, median 19.6 → 21.6 ms, the fastest 14.7 → 15.8 ms. The net costs 1 to 2 ms; `|| exit 2` costs the same.
 - PowerShell stays there anyway: 217 ms plain, 221 ms with the net, no further process.
 
 ## From 0.24.1, and back
