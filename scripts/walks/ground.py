@@ -112,12 +112,13 @@ class Ground:
         self.control.close()
 
     def working(self) -> list[str]:
-        """What the server still does beside answering."""
+        """What the server still does beside answering. Drafts that wait until
+        a file is free again don't count, as time has to go on for that."""
         if not self.pid:
             return []
         self.lines.write("?\n")
         self.lines.flush()
-        return json.loads(self.lines.readline() or "[]")
+        return [one for one in json.loads(self.lines.readline() or "[]") if one != "drafts" or not self.later]
 
     def rests(self, within: float = 6) -> bool:
         until = time.monotonic() + within

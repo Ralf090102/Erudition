@@ -325,6 +325,7 @@ class Try:
             if tab is not None and tab.thread == thread and tab.account != account:
                 self.judge.ended.add(number)
         around.bind(self.stage, thread, account)
+        self.stage.forget(thread)
         self._guard()
         return True
 

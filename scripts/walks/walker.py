@@ -73,6 +73,8 @@ class Chooser:
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
         self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
         """What a person's text or a change hangs on is done three times as often."""
+        self.owners = {one.k for one in self.controls if one.more.get("who") == "owner"}
+        """What only the owner has is done twice as often, as no other account does it as well."""
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
@@ -80,7 +82,8 @@ class Chooser:
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
-        return (self.done[one] + self.missed[one] / 2) / (3 if one[0] in self.often else 1) + (0 if self._is_own(one) else 2)
+        times = (3 if one[0] in self.often else 1) * (2 if one[0] in self.owners else 1)
+        return (self.done[one] + self.missed[one] / 4) / times + (0 if self._is_own(one) else 2)
 
     def _is_own(self, one: tuple[str, str]) -> bool:
         number, of = self.share
@@ -594,7 +597,7 @@ class Walk:
     def _leads_to(self, step: Step) -> None:
         """What can only come after this step comes soon after it, often,
         unless the person is on the way to something."""
-        if self.plan:
+        if self.plan and step.get("what") != "a subagent begins":
             return
         lot = random.Random(f"{self.lot}/{self.number}/{self.taken}/after")
         after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())

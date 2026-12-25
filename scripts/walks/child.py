@@ -136,7 +136,13 @@ def busy(server) -> list[str]:
     for name, one in (("inputs", server.inputs), ("memories", server.tidying)):
         if any(vars(held).get("queue") for held in (one, *(value for value in vars(one).values() if hasattr(value, "__dict__")))):
             working.append(name)
+    if SETTLES:
+        working.append("drafts")
     return working
+
+
+SETTLES: list[object] = []
+"""The drafts that are being settled: a page that went waits for no answer."""
 
 
 def heard(server) -> dict:
@@ -222,6 +228,7 @@ def notes_refusals(ui, place: Path) -> None:
 
     def noted(self, body, view):
         ids, settled = [*body.get("approve", ()), *body.get("discard", ())], []
+        SETTLES.append(ids)
         try:
             answer = drafts(self, body, view)
             settled = [*answer["approved"], *answer["discarded"]]
@@ -229,6 +236,7 @@ def notes_refusals(ui, place: Path) -> None:
         finally:
             with place.open("a", encoding="utf-8") as lines:
                 lines.writelines(f"{id}\n" for id in ids if id not in settled)
+            SETTLES.pop()
 
     ui._ROUTES["/api/drafts"] = noted
 

@@ -1,6 +1,6 @@
 {
   "name": ["R2", "approve, before the tab was shut out", ""],
-  "also": [["R2", "discard, before the tab was shut out", ""]],
+  "also": [["R2", "discard, before the tab was shut out", ""], ["R2", "add, before the tab was shut out", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

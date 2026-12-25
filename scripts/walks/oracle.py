@@ -343,7 +343,7 @@ class Judge:
         for claim in self.claims:
             if claim.tab == tab:
                 claim.is_left = True
-                claim.left = ", before the tab was shut out" if is_barred else ", as its page took the server for gone" if look and "has stopped" in look.out else ""
+                claim.left = ", before the tab was shut out" if is_barred else ", as its page took the server for gone" if look and "has stopped" in look.out else self._when(claim, look) if look else ""
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         for one in self.typed:
@@ -810,8 +810,8 @@ class Judge:
                     self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
             elif failed:
                 self.claims.remove(claim)
-                of_some = not is_told and claim.toast and any(one is not claim and (one.tab, one.toast) == (claim.tab, claim.toast) for one in them)
-                """Several drafts at once, and the page says of some that they were handled elsewhere, but not of which."""
+                of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
+                """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
                 if not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     is_early = look.open or any(claim.done.search(text) for text in new)
                     when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
@@ -899,8 +899,8 @@ class Judge:
 
 PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not [a-z ]+: )")
 SMALL = re.compile(r"\d+")
-ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
-         "only when it changed": re.compile(r" · changed .*$")}
+ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
+         "only when it changed": re.compile(r" · changed .*$"), "only a number": SMALL}
 
 SELECTED = re.compile(r"\b(\d+ selected:|Approve|Discard)$")
 DAY = re.compile(r"(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+")

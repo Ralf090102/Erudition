@@ -210,6 +210,11 @@ class Stage(Ground):
         tab.page.keyboard.insert_text(text)
         return True
 
+    def forget(self, thread: str) -> None:
+        """The logins of this thread have ended, also those of the tabs that others are compared with."""
+        for name in [name for name in self.beside if name[1] == thread]:
+            self.beside.pop(name).page.close()
+
     @contextmanager
     def reference(self, tab: Tab, at: str) -> Iterator[Tab]:
         """A new tab with the same rights, at the same address, come to from

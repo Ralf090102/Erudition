@@ -390,7 +390,8 @@
       if (text) getSelection().setBaseAndExtent(text, 0, text, Math.min(4, text.length));
       return !!text;
     },
-    value: k => find(k)?.value ?? null,
+    /* Also of a field that a menu lies over. */
+    value: k => (find(k) ?? document.querySelector(`[data-k="${k}"]`))?.value ?? null,
     fill(k, text) { const el = find(k); if (el.value !== text) { el.value = text; el.dispatchEvent(new Event("input", {bubbles: true})); } },
     unselect() { getSelection().removeAllRanges(); },
   }});

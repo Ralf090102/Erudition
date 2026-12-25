@@ -1,5 +1,6 @@
 {
   "name": ["R4", "thread/app/Story", "a thread begins a new session"],
+  "also": [["R4", "thread/app/Story", "go"]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

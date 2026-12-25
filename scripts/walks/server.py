@@ -27,7 +27,7 @@ import re
 import signal
 import time
 import traceback
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -138,6 +138,9 @@ NOT_ASKED = {
 WRITES = ("approve", "discard", "edit", "capture", "add-objective", "tick", "untick", "reword", "move", "change-memory", "delete-memory",
           "restore-memory", "keep-memory", "set", "turn", "undo-setting", "compact", "seen", "sync", "refresh")
 """The first words of what `writes` gives."""
+FIRST = {"change-memory": ("read memories",), "delete-memory": ("read memories",), "restore-memory": ("read memories", "write delete-memory", "read memories"),
+         "keep-memory": ("read memory-tidy",), "undo-setting": ("write turn",)}
+"""What a tab does before it has a button for these."""
 
 
 def reads(tab: Tab) -> dict[str, list[str]]:
@@ -662,6 +665,8 @@ class Walker:
     done: Counter[tuple[str, str]] = field(default_factory=Counter)
     told: set[Name] = field(default_factory=set)
     same: dict[Name, Name] = field(default_factory=dict)
+    due: deque[tuple[int, str]] = field(default_factory=deque)
+    """What a tab does next, on its way to a button that it seldom has."""
     number: int = 0
 
     def run(self) -> None:
@@ -679,6 +684,7 @@ class Walker:
     def _walk(self, stage: Asks) -> None:
         lot = random.Random(f"{self.seed}/{self.number}")
         one, seen = Try(stage), set()
+        self.due.clear()
         for at in range(STEPS):
             if self.is_over():
                 return
@@ -711,6 +717,11 @@ class Walker:
             account = lot.choice(("", world.ACCOUNT))
             return {"do": "open", "account": account, "thread": lot.choice([thread for thread, who in one.bound.items() if who == account] or ["thread-garden"])}
         tab = lot.randrange(len(tabs))
+        if self.due and stage.pid:
+            tab, what = self.due.popleft()
+            if step := self._asked(one, tab, what, lot, at):
+                return step
+            self.due.clear()
         kind = lot.choices(("outside", "read", "write", "again", "show", "server", "wait", "night", "bind"), (36, 20, 20, 2, 5, 5, 6, 1, 5))[0]
         last = one.steps[-1] if one.steps else {}
         if last.get("what") in LATER and lot.random() < 0.3:
@@ -728,10 +739,12 @@ class Walker:
                 them = {kind: abouts for kind, abouts in them.items() if abouts}
                 step = {"do": "read", "tab": tab, "what": lot.choice(them[self._least(lot, list(them), tabs[tab].account, "read {}")])}
             case "write":
-                found: dict[str, list[str]] = {}
-                for what, _ in writes(tabs[tab], 0, one.today()):
-                    found.setdefault(what.partition(" ")[0], []).append(what)
-                step = {"do": "write", "tab": tab, "what": lot.choice(found[self._least(lot, list(found), tabs[tab].account, "write {}")]), "text": f"typedx{at}n{self.number}x", "n": at}
+                what = self._least(lot, sorted({what.partition(" ")[0] for what, _ in writes(tabs[tab], 0, one.today())} | FIRST.keys()), tabs[tab].account, "write {}")
+                step = self._asked(one, tab, f"write {what}", lot, at)
+                if step is None:
+                    first, *then = *FIRST[what], f"write {what}"
+                    self.due.extend((tab, each) for each in then)
+                    step = self._asked(one, tab, first, lot, at)
             case "again":
                 step = {"do": "again", "tab": tab}
             case "show":
@@ -750,6 +763,15 @@ class Walker:
         if step and "then" not in step and lot.random() < 0.25:
             step["then"] = lot.choice((0, 1.0, 7.0))
         return step
+
+    def _asked(self, one: Try, tab: int, what: str, lot: random.Random, at: int) -> Step | None:
+        """A read or a write of that kind, None when the tab has no button for it."""
+        do, _, kind = what.partition(" ")
+        shown = one.stage.tabs[tab]
+        them = reads(shown).get(kind, []) if do == "read" else [what for what, _ in writes(shown, 0, one.today()) if what.partition(" ")[0] == kind]
+        if not them:
+            return None
+        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": f"typedx{at}n{self.number}x", "n": at} if do == "write" else {})}
 
     def _least(self, lot: random.Random, them: list[str], account: str, name: str) -> str:
         lot.shuffle(them)
