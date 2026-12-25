@@ -265,8 +265,9 @@ class Judge:
     planned: dict[int, tuple[list[dict[str, Any]], bool]] = field(default_factory=dict)
     """The access that waited while a tab asked what it would change, and
     whether that answer is still to come."""
-    syncs: set[int] = field(default_factory=set)
-    """Tabs where a sync was asked for since anything changed."""
+    syncs: dict[int, bool] = field(default_factory=dict)
+    """Tabs where a sync was asked for since anything changed, and whether the
+    server took it."""
     ticks: set[int] = field(default_factory=set)
     """Tabs where a person ticked what no file says yet."""
     before: dict[str, str] = field(default_factory=dict)
@@ -404,7 +405,7 @@ class Judge:
         elif key == "access apply":
             self._claim_access(tab)
         elif key in ("sync", "access sync") or key.startswith("sync "):
-            self.syncs.add(tab)
+            self.syncs[tab] = False
         elif key == "access look":
             self.planned[tab] = [], tab not in self.ticks
         elif re.match(r"tick \S+ \S+ \S+$", key):
@@ -720,8 +721,10 @@ class Judge:
             self._secrets(tab, look, is_quiet)
             if "has stopped" in look.out:
                 self.stopped[tab] = self.stage.elapsed
-            if tab in self.syncs and is_quiet and not look.open and not look.writes and re.search(r"\bSynced (today|yesterday|just|\d)", look.text):
-                self.syncs.discard(tab)
+            if tab in self.syncs and any(path == "/api/sync" and status == 200 for path, status in look.answers):
+                self.syncs[tab] = True
+            if self.syncs.get(tab) and is_quiet and not look.open and not look.writes and re.search(r"\bSynced (today|yesterday|just|\d)", look.text):
+                del self.syncs[tab]
                 if left := self._unsynced():
                     self._say("R2", "sync", "the page says “Synced”, so the remote has every note as it stands here", left)
             if self.planned.get(tab, ([], False))[1]:

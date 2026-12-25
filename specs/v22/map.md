@@ -277,7 +277,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a transcript is deleted | a session's transcript is deleted | thread, home, project | thread |
 | sessions read a note that nobody named | three sessions read a note that the project's inputs don't name | project |  |
 | a setting of the page changes | another tab or server saves a setting | settings appearance, settings home, settings context, settings access, settings machines, settings about, home, thread |  |
-| an account's settings change | an account's own settings turn a server off or on | thread | server |
+| an account's settings change | an account's own settings turn a server or a skill off or on | thread | setting |
 | a memory is written | a session writes a memory | memories |  |
 | a memory changes | a memory gets another text | memories, search | memory |
 | a memory is deleted | a memory is deleted | memories, search | memory |
@@ -291,12 +291,12 @@ Up to three tabs are open, of the owner and of a work account.
 | T3 Code answers nonsense | T3 Code answers something that is no answer | thread, home, project |  |
 | T3 Code refuses a message | T3 Code takes no message | thread, home, project |  |
 | T3 Code is well | T3 Code works again | thread, home, project |  |
-| the account's access is taken away | the work account leaves the approved access | home, thread, note, project, memories, search |  |
-| a part of its access is taken away | the note that was lent is lent no more | home, objectives, note, project, search, log |  |
-| its access is given back | the access is as it was | home, thread, project |  |
-| the approved access is broken | the approved access can't be read any more | home, settings access, thread |  |
-| a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting |  |
-| a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory |
+| the account's access is taken away | the work account leaves the approved access | home, thread, note, project, memories, search | access |
+| a part of its access is taken away | the note that was lent is lent no more | home, objectives, note, project, search, log | access |
+| its access is given back | the access is as it was | home, thread, project | access |
+| the approved access is broken | the approved access can't be read any more | home, settings access, thread | access |
+| a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting | access |
+| a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory, setting |
 | the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |  |
 | an answer comes after newer ones | what was read reaches the page three seconds late |  |  |
 | a question reaches the server after newer ones | what is to be read is asked two and a half seconds late |  |  |

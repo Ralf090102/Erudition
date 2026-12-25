@@ -102,9 +102,15 @@ class Chooser:
         kinds = around.kinds(about)
         return self.met_least(lot, f"{place} as {account}", [one for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))])["what"]
 
-    def trouble(self, lot: random.Random, change: str) -> dict[str, Any] | None:
+    def trouble(self, lot: random.Random, change: str, about: str) -> dict[str, Any] | None:
         """What stands in the way of a change that a person makes next: what
-        this change met least, and mostly nothing once it met them all."""
+        this change met least, and mostly nothing once it met them all. Or
+        what they act on is another by now, and they saw it as it was."""
+        kinds = around.kinds(about)
+        aimed = [one for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))]
+        so_far = sum(self.met[f"{change}, as it was", title(one)] for one in aimed)
+        if aimed and lot.random() < (0.4 if so_far < 3 else 0.15):
+            return self.met_least(lot, f"{change}, as it was", aimed)
         them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
         is_new = any(not self.met[change, title(one)] for one in them)
         return self.met_least(lot, change, them) if lot.random() < (0.75 if is_new else 0.15) else None
@@ -346,6 +352,11 @@ class Walk:
         named = around.subject(unquote(look.at), {}) if look else ""
         return named or self.place(tab) == "thread" and self.stage.tabs[tab].thread or ""  # type: ignore[union-attr]
 
+    def _subject(self, step: Step) -> str:
+        """What the control of this step is about, "" when it names nothing."""
+        about = around.subject(step["k"], memory_places(self.one.judge.before)) if step["do"] in ("press", "type") else ""
+        return f"{about} of {self.one.judge.thread_account(step['tab']) or 'personal'}" if "setting" in around.kinds(about) else about
+
     def in_hand(self, tab: int) -> str:
         """What the person works on: what a control of the last steps was
         about, or else what the tab shows."""
@@ -417,7 +428,7 @@ class Walk:
             self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
-        about = around.subject(step["k"], memory_places(self.one.judge.before)) or self.in_hand(step["tab"])
+        about = self._subject(step) or self.in_hand(step["tab"])
         return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
 
     def _goes_on(self, lot: random.Random, step: Step, what: str) -> None:
@@ -539,7 +550,7 @@ class Walk:
             then = lot.choice((0, 0, 0.6, 1.2, None, None, None, None, None, 7.0))
             if then is not None:
                 step["then"] = then
-        if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (trouble := self.chooser.trouble(lot, change)):
+        if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
             return self._in_its_way(lot, step, trouble)
         if change and lot.random() < 0.15:
             self._goes_on(lot, step, change)
@@ -563,9 +574,7 @@ class Walk:
         if not self.one.take(step):
             self.plan.clear()
             return
-        if step["do"] in ("press", "type") and (about := around.subject(step["k"], memory_places(self.one.judge.before))):
-            if "server" in around.kinds(about):
-                about += f" of {self.one.judge.thread_account(step['tab']) or 'personal'}"
+        if about := self._subject(step):
             self.about, self.held = about, self.taken
         self._leads_to(step)
         name, how = self._counted(step, place), step.get("how", "")

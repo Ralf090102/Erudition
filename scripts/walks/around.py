@@ -81,7 +81,8 @@ ABOUT = {
     "note": re.compile(r"(?P<note>(?:01-Projects|Daily)/[\w/-]+\.md)(?: - \[ \] .+)?$"),
     "draft": re.compile(r"\b[de]\d+$"),
     "thread": re.compile(r"\bthread-\w+\b"),
-    "server": re.compile(r"switch server (?P<server>\S+)(?: of (?P<account>\w+))?"),
+    "setting": re.compile(r"(?:switch|setting|back on) (?P<kind>server|skill) (?P<item>\S+)(?: (?!of )[\w-]+)?(?: of (?P<account>\w+))?"),
+    "access": re.compile(r"access (?:look|apply)$"),
 }
 """What a change can be aimed at, and how `about` names it."""
 
@@ -91,7 +92,7 @@ def subject(said: str, memories: dict[str, str]) -> str:
     `memories` holds the file of each memory by the id that the page uses."""
     if (id := re.search(r"\b[0-9a-f]{32}\b", said)) and id[0] in memories:
         return memories[id[0]]
-    return next((found[0] for kind in ("objective", "note", "draft", "thread", "server") if (found := ABOUT[kind].search(said))), "")
+    return next((found[0] for kind in ("objective", "note", "draft", "thread", "setting", "access") if (found := ABOUT[kind].search(said))), "")
 
 
 def kinds(about: str) -> list[str]:
@@ -112,9 +113,16 @@ def _file(stage: Stage) -> Path | None:
         case ["draft"]:
             days = sorted((stage.vault / "Daily").glob("*.md"))
             return next((path for path in days if any(line.endswith(f" ^{stage.about}") for line in path.read_text(encoding="utf-8").split("\n"))), None)
-        case ["thread"] | []:
+        case ["setting"]:
+            return _settings(stage)[stage.about.endswith(f" of {world.ACCOUNT}")]
+        case ["thread"] | ["access"] | []:
             return None
     return stage.vault / _note(stage, 0, PROJECTS)
+
+
+def _settings(stage: Stage) -> list[Path]:
+    """Claude Code's settings of the person and of the account."""
+    return [stage.vault.parent / "home" / config / "settings.json" for config in (".claude", ".claude-acme")]
 
 
 PROJECTS = (world.BAKERY, world.GARDEN, world.MENU)
@@ -572,13 +580,19 @@ def look_changed(stage: Stage, n: int) -> Did | None:
 
 
 def account_settings_changed(stage: Stage, n: int) -> Did | None:
-    paths = [stage.vault.parent / "home" / config / "settings.json" for config in (".claude", ".claude-acme")]
-    path, entry = paths[n % 2], "mcp__weather"
-    if aimed := ABOUT["server"].match(stage.about):
-        path, entry = paths[aimed["account"] == world.ACCOUNT], f"mcp__{aimed['server']}"
+    paths = _settings(stage)
+    aimed = ABOUT["setting"].match(stage.about)
+    path, entry = _file(stage) if aimed else paths[n % 2], f"mcp__{aimed['item'] if aimed else 'weather'}"
+    if path is None or path.exists() and path.stat().st_mode & 0o600 != 0o600:
+        return None
     held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    deny = held.setdefault("permissions", {}).setdefault("deny", [])
-    deny.remove(entry) if entry in deny else deny.append(entry)
+    if aimed and aimed["kind"] == "skill":
+        skills = held.setdefault("skillOverrides", {})
+        to = [state for state in ("on", "name-only", "off") if state != skills.pop(aimed["item"], "on")][n % 2]
+        skills.update({} if to == "on" else {aimed["item"]: to})
+    else:
+        deny = held.setdefault("permissions", {}).setdefault("deny", [])
+        deny.remove(entry) if entry in deny else deny.append(entry)
     path.write_text(json.dumps(held, indent=2), encoding="utf-8")
     return ()
 
