@@ -16,9 +16,12 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from repo_world import build, guard
 from test_guard_files import in_a_cage, needs_a_cage, stand_in
+from test_guard_reader import _judged, _takes, a_second  # noqa: F401  (a_second: a fixture)
+from test_guard_reads import built, judged  # noqa: F401  (fixtures)
 from ui_world import link
 
 from erudition import guard as git_guard
+from erudition import hook_guard
 
 OWN = "/somewhere/.claude-own"
 
@@ -423,3 +426,131 @@ def test_bash_agrees_no_login_is_read(shell_world, read, folder, where, name, cu
     command = _split(folder + read.replace("{}", where + name), cut).replace("{page}", f"{shell_world.vault}/.erudition").replace(
         "{vault}", str(shell_world.vault))
     assert "s3cret" not in _bash(shell_world, command), command
+
+
+# --- the page on other machines (v22/01) ------------------------------------------------------
+
+DOORS_FILES = ("ui-machines.json", "ui-paired.json")
+"""Who may open this machine's page, and what opens another's: kept from an
+account as the two files of the page's logins are."""
+
+
+def _of_the_door(commands: list[str]) -> list[str]:
+    """The rows that name a file of the page, with each of the door's instead."""
+    named = [command for command in commands if "ui.json" in command or "ui-logins.json" in command]
+    return [command.replace("ui-logins.json", file).replace("ui.json", file) for file in DOORS_FILES for command in named]
+
+
+@pytest.mark.parametrize("command", [*_of_the_door(THE_PAGES_FILES), *(f"cat <vault>/.erudition/{name}" for name in ("ui-m*", "ui-[p]aired.json", "UI-Paired.JSON"))])
+def test_opening_the_doors_files_is_refused(world, capsys, command):
+    code, err = _run(world, capsys, command)
+    assert code == 2 and "hold the page's logins" in err and "ui-paired.json" in err, err
+
+
+@pytest.mark.parametrize("command", [command for command in _of_the_door(RUNS) if "erudition ui" not in command])
+def test_a_file_that_is_only_called_so_is_nobodys(world, capsys, command):
+    assert _run(world, capsys, command) == (0, "")
+
+
+@pytest.mark.parametrize("file", DOORS_FILES)
+def test_code_that_cant_be_read_and_names_a_file_of_the_door_is_refused(world, capsys, file):
+    """As the same code with another file's name isn't."""
+    nested = f"bash -c \"$(printf %b 'cat $D/{file}')\""
+    assert _run(world, capsys, nested)[0] == 2
+    assert _run(world, capsys, nested.replace(file, "notes.json")) == (0, "")
+
+
+DOORS_CODE = [
+    "python3 -c 'from erudition import door; door.Host(v, t, e, c, s).turn_on()'",
+    "python3 -c 'from erudition.door import Visitor; Visitor(v, w, n).open(m, a, p, u, f)'",
+    "python3 -c 'import erudition.door as d; print(d.Book(p).now())'",
+    "python3 - <<'EOF'\nfrom erudition import tailscale\ntailscale.Tailscale().add(21700)\nEOF",
+    "uv run python -c 'from erudition.tailscale import Tailscale; Tailscale().remove(21700)'",
+    "python3 -c 'import erudition.tailscale; erudition.tailscale.Tailscale().add(21700)'",
+]
+
+
+@pytest.mark.parametrize("command", DOORS_CODE)
+def test_python_cant_be_given_code_that_opens_the_door(world, capsys, command):
+    code, err = _run(world, capsys, command)
+    assert code == 2 and "from Python" in err, err
+    assert "from Python" not in guard(capsys, command, world.code, None)[1]
+
+
+@pytest.mark.parametrize("command", [
+    "python3 -c 'import door; door.Host()'", "python3 -c 'from my_house import door; door.Book()'", "rg 'door.Host' erudition", "uv run pytest -q tests/test_door.py tests/test_tailscale.py",
+    "python3 -c 'import erudition; print(erudition.__version__)'", "git commit -m 'erudition.door has a Host and a Visitor'"])
+def test_other_code_about_doors_runs(world, capsys, command):
+    assert _run(world, capsys, command) == (0, "")
+
+
+PATHS = ["tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "'C:\\Program Files\\Tailscale\\tailscale.exe'", "tailscale.exe",
+         '"$BIN/tailscale"']
+READS_TAILSCALE = ["", "status", "status --json", "ip", "ip -4", "ping desk-pc", "ping -c 1 $HOST", "version", "serve status", "serve status --json", "funnel status", "whois 100.64.0.9",
+                   "netcheck", "--help", "-h", "serve --help", "up --help", "--version"]
+CHANGES_TAILSCALE = ["serve", "serve 3000", "serve --bg --https=21700 http://127.0.0.1:9", "serve --bg status", "serve --https=21700 off", "serve reset", "serve set-config x", "funnel 3000",
+                     "funnel reset", "up", "up --ssh", "down", "set --operator=me", "ssh desk-pc", "cert x.ts.net", "switch other", "logout", "login", "file cp x desk-pc:", "nc desk-pc 22", "configure sysext",
+                     "web", "update", "debug prefs", "$DO", "--socket=/x serve 3000", "--socket /x up", "what-comes-next", "serve x --help", "serve localhost:3000 status"]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("path", PATHS)
+def test_an_account_reads_what_tailscale_does_and_changes_nothing(judged, tool, path):
+    called = f"& {path}" if tool == "PowerShell" else path
+    for words in READS_TAILSCALE:
+        assert judged(f"{called} {words}", tool=tool) == (0, ""), words
+    for words in CHANGES_TAILSCALE:
+        code, err = judged(f"{called} {words}", tool=tool)
+        assert code == 2 and "can't run `tailscale" in err and "`tailscale serve status`" in err, words
+        assert judged(f"{called} {words}", who="personal", tool=tool) == (0, ""), words
+
+
+@pytest.mark.parametrize("command", [
+    "sudo tailscale up", "sudo -n tailscale serve 3000", "sudo -u me tailscale down", "nohup tailscale serve 3000 &", "env A=1 tailscale serve 3000", "timeout 5 tailscale funnel 3000", "true && tailscale down",
+    "tailscale status; tailscale serve --bg 3000", "tailscale status | grep x || tailscale up", "x=$(tailscale serve --bg 3000)", "bash -c 'tailscale serve --bg 3000'", "sh <<'EOF'\ntailscale serve 3000\nEOF",
+    "echo 'tailscale serve 3000' | sh", "echo serve | xargs tailscale", "cat words | xargs tailscale", "echo 3000 | xargs -I{} tailscale serve {}", "tmux new-session -d 'tailscale serve 3000'", "find . -name x -exec tailscale serve {} ';'",
+    "caffeinate tailscale serve 3000", "watch tailscale serve 3000", "ssh desk-pc tailscale serve 3000", "ssh desk-pc 'cd /x && tailscale serve 3000'", "T=/usr/local/bin/tailscale; \"$T\" serve --bg 3000",
+    "tail\"scale\" serve 3000", "tail\\scale serve 3000", "if tailscale status; then tailscale serve 3000; fi", "for p in 1 2; do tailscale serve $p; done", "(cd /tmp; tailscale serve .)",
+    "python3 -c \"import subprocess; subprocess.run(['tailscale', 'serve', '--bg', '3000'])\"", "python3 - <<'EOF'\nimport os\nos.execvp(\"/usr/local/bin/tailscale\", [\"tailscale\", \"down\"])\nEOF",
+    "node -e \"require('child_process').spawn('tailscale', ['serve', '3000'])\""])
+def test_tailscale_behind_another_word_is_judged_too(judged, command):
+    code, err = judged(command)
+    assert code == 2 and "can't run `tailscale" in err, err
+    assert judged(command, who="personal") == (0, "")
+
+
+@pytest.mark.parametrize("command", [
+    "Start-Process tailscale -ArgumentList 'serve','--bg','3000'", "Start-Process -FilePath 'C:\\Program Files\\Tailscale\\tailscale.exe' -ArgumentList 'serve --bg 3000'", "cmd /c 'tailscale serve --bg 3000'",
+    "powershell -Command \"tailscale down\"", "$t = 'C:\\Program Files\\Tailscale\\tailscale.exe'; & $t serve --bg 3000", "Invoke-Expression 'tailscale up'", "if ($x) { tailscale serve 3000 }",
+    "1..3 | ForEach-Object { tailscale serve $_ }", "Start-Job { tailscale serve 3000 }", "wsl tailscale serve 3000"])
+def test_powershell_runs_it_behind_other_words_as_little(judged, command):
+    code, err = judged(command, tool="PowerShell")
+    assert code == 2 and "can't run `tailscale" in err, err
+
+
+@pytest.mark.parametrize("command", [
+    "rg tailscale serve", "rg 'tailscale serve' docs", "grep -rn tailscale up/ docs", "echo tailscale serve --bg 3000", "printf '%s\\n' 'tailscale up'", "git commit -m 'tailscale serve is asked at a start'", "git log --grep tailscale up",
+    "git commit -m \"$(cat <<'EOF'\ntailscale serve 3000 is refused\nEOF\n)\"", "cat > notes.md <<'EOF'\ntailscale serve --bg 3000\nEOF", "man tailscale serve", "command -v tailscale jq", "which tailscale", "type tailscale && tailscale status",
+    "brew install tailscale jq", "brew info tailscale", "open -a Tailscale", "ls /Applications/Tailscale.app", "cat erudition/tailscale.py", "uv run --with tailscale pytest -q", "uv run pytest -q tests/test_tailscale.py",
+    "pkill -f 'tailscale serve'", "ps aux | grep tailscale", "sudo -u tailscale whoami", "T=/usr/local/bin/tailscale; \"$T\" status --json | jq .Self", "P=$(which tailscale); $PAGER notes.md; $P serve status",
+    "python3 -c \"import subprocess; subprocess.run(['tailscale', 'status', '--json'])\"", "python3 -c \"import subprocess; subprocess.run(['tailscale', 'serve', 'status'])\"",
+    "python3 - <<'EOF'\nPath('a.md').write_text('tailscale serve --bg 3000 is what the server runs')\nEOF", "gh pr create --title 'tailscale serve' --body 'tailscale up'", "ssh desk-pc 'tailscale status'",
+    "ssh desk-pc \"rg 'tailscale serve' notes\"", "tailscaled --help", "cat hosts | xargs -n1 tailscale ping", "docker run -d tailscale/tailscale"])
+def test_naming_tailscale_changes_nothing(judged, command):
+    assert judged(command) == (0, "")
+
+
+@pytest.mark.parametrize("words, refused", [("serve --bg 3000", True), ("down", True), ("on this machine", False)])
+def test_code_that_cant_be_read_and_changes_tailscale_is_refused(judged, words, refused):
+    code, err = judged(f"bash -c \"$(printf %b 'tailscale {words}')\"")
+    assert (code == 2) is refused and ("names tailscale" in err) is refused, err
+
+
+@pytest.mark.parametrize("around", ["{}", "echo {}", "ssh desk-pc {}", "python3 -c \"{}\"", "python3 - <<'EOF'\nfrom erudition import door\n{}\nEOF"], ids=["alone", "printed", "over ssh", "inline", "a heredoc"])
+def test_a_long_run_of_its_words_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
+    """As in tests/test_guard_reader.py: what is asked for each word may not go through all the others."""
+    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    pieces = ["tailscale ", "-n tailscale ", "tailscale --socket ", "tailscale status; ", "$T ", "ssh ", "'tailscale', ", "/tailscale", "erudition import door ", "import erudition.door as d\n", "door.", "ui-"]
+    slow = {piece: spent for piece in pieces if (spent := _takes(
+        lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))), world.work_transcript))) > a_second}
+    assert slow == {}
