@@ -606,9 +606,10 @@ class Judge:
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
-            if claim.toast and stands or claim.verb.startswith("undo") and not is_quiet:
-                continue
             failed = [text for text in said if claim.failed.search(text)]
+            is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
+            if claim.toast and stands and not (failed and is_first) or claim.verb.startswith("undo") and not is_quiet:
+                continue  # its time to undo isn't over, or the words are about the one before
             if claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
