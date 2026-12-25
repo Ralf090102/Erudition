@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import json
+import re
 import ssl
 import sys
 import threading
@@ -20,6 +21,7 @@ import pytest
 
 import ui_world
 from erudition import door, tailscale
+from test_ui_server import _own_doors
 
 SECRET = "s" * 43
 
@@ -540,10 +542,22 @@ def test_an_entry_that_leads_elsewhere_moves_the_door(world):
 NONCE = "0123456789abcdef" * 2
 
 
+def holds_no_secret(vault: Path) -> None:
+    """The host's file: only its owner reads it, and what it says of a
+    visitor is a hash."""
+    file = vault / ".erudition" / door.SWITCH
+    if sys.platform != "win32":
+        assert file.stat().st_mode & 0o777 == 0o600
+    said = json.loads(file.read_text(encoding="utf-8"))
+    assert set(said) == {"on", "port", "name", "entries", "pairings"} and all(set(one) == {"name", "hash", "paired", "used"} for one in said["pairings"])
+    assert all(re.fullmatch("[0-9a-f]{64}", one["hash"]) for one in said["pairings"])
+
+
 @pytest.fixture
 def opened(world):
     world.host.turn_on()
-    return world
+    yield world
+    holds_no_secret(world.vault)
 
 
 def here(world: World) -> door.Origin:
@@ -834,10 +848,13 @@ class Two:
 
 @pytest.fixture
 def two(tmp_path, released, monkeypatch):
+    """At a port of this run's own: something does listen there."""
     monkeypatch.setenv("ERUDITION_HOST", "my-laptop")
+    monkeypatch.setattr(tailscale, "PORTS", _own_doors()[1])
     both = Two(tmp_path)
     yield both
     both.closes()
+    holds_no_secret(both.world.vault)
 
 
 def test_a_paired_machine_gets_a_link_to_the_page(two):
@@ -888,7 +905,7 @@ def test_who_or_what_stands_in_the_way_is_told_apart(two):
     desk.plays("mute")
     tries("Tailscale is silent here")
     desk.plays()
-    tries("no such name", "https://attic.tail0000.ts.net:21712")
+    tries("no such name", f"https://attic.{ui_world.TAILNET}:{two.world.book.port}")
     serve = laptop.is_now["serve"]
     laptop.becomes(serve={})
     tries("refused")
@@ -921,13 +938,15 @@ def test_a_machine_that_knows_the_pairing_no_more_can_be_paired_again(two):
 
 
 @pytest.mark.parametrize("address", [
-    "https://my-laptop.tail9999.ts.net:21712", "https://desk-pc.tail0000.ts.net:21712", "https://127.0.0.1:21712", "https://100.64.0.1:21712", "https://[::1]:21712",
-    "http://my-laptop.tail0000.ts.net:21712", "https://my-laptop.tail0000.ts.net:443", "https://my-laptop.tail0000.ts.net", "https://my-laptop.tail0000.ts.net:21712/",
-    "https://my-laptop.tail0000.ts.net:21712@example.com", "https://example.com:21712", "https://my-laptop.tail0000.ts.net.example.com:21712",
-    "https://a.b.tail0000.ts.net:21712", "https://MY-LAPTOP.tail0000.ts.net:21712", "https://my-laptop.tail0000.ts.net:21712\n", "https://my-laptop.tail0000.ts.net:２１７12",
+    "https://my-laptop.tail9999.ts.net:{port}", "https://desk-pc.tail0000.ts.net:{port}", "https://127.0.0.1:{port}", "https://100.64.0.1:{port}", "https://[::1]:{port}",
+    "http://my-laptop.tail0000.ts.net:{port}", "https://my-laptop.tail0000.ts.net:443", "https://my-laptop.tail0000.ts.net", "https://my-laptop.tail0000.ts.net:{port}/",
+    "https://my-laptop.tail0000.ts.net:{port}@example.com", "https://example.com:{port}", "https://my-laptop.tail0000.ts.net.example.com:{port}",
+    "https://a.b.tail0000.ts.net:{port}", "https://MY-LAPTOP.tail0000.ts.net:{port}", "https://my-laptop.tail0000.ts.net:{port}\n", "https://my-laptop.tail0000.ts.net:{wide}",
     "", None, 5])
 def test_it_connects_to_no_other_address(two, address):
-    dialed = []
+    dialed, port = [], str(two.world.book.port)
+    if isinstance(address, str):
+        address = address.format(port=port, wide="".join(chr(ord(digit) + 0xFEE0) for digit in port))
     two.pairs()
     two.visitor = two.visits(dial=lambda *asked: dialed.append(asked))
     assert two.visitor.open("my-laptop", address, "personal", "http://127.0.0.1:21600/", "my-vault").reason == "other"
@@ -1017,6 +1036,30 @@ def test_a_visitors_file_that_is_cut_short_pairs_with_nobody(two, text):
     ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", text)
     assert door.paired_with(two.folder / "desk") == frozenset() and two.opens() == door.Answer("unpaired")
     assert two.pairs() == door.Answer() and two.opens().link
+
+
+def test_a_visitors_file_that_another_program_holds_forgets_no_machine(two, monkeypatch):
+    """On Windows. Read as an empty one, the next pairing would write the
+    others away, and a machine that is paired would count as one that isn't."""
+    file, others = two.folder / "desk/.erudition" / door.PAIRED, {"garden-pc": "s" * 43}
+    ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", json.dumps(others))
+    reads = door.read_text
+
+    def held(path: Path, *within: float) -> str:
+        if path == file:
+            raise PermissionError(13, "held")
+        return reads(path, *within)
+
+    code = two.world.host.new_code()
+    with monkeypatch.context() as patched:
+        patched.setattr(door, "read_text", held)
+        for answer in (two.pairs(code), two.opens()):
+            assert answer.reason == "other" and "can't be read" in answer.detail and str(file) not in answer.detail
+        with pytest.raises(PermissionError):
+            door.paired_with(two.folder / "desk")
+    assert json.loads(file.read_text(encoding="utf-8")) == others
+    assert two.pairs(code) == door.Answer(), "the code wasn't spent on it"
+    assert two.opens().link and door.paired_with(two.folder / "desk") == {"garden-pc", "my-laptop"}
 
 
 def test_it_is_paired_with_nobody_before_it_is_released(two, monkeypatch):

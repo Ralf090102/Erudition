@@ -248,7 +248,11 @@ class _Home:
         manifest = self.vault / self.manifest_path
         read = {manifest: self.sources.stamp(manifest), **self.sources.stamps(manifest.parent / "health")}
         pages = self.sources.made("pages", read, lambda: frozenset(health.pages(self.declared, self.manifest_path)), self.scan.version)
-        return pages, door.paired_with(self.vault)
+        try:
+            return pages, door.paired_with(self.vault)
+        except OSError as exc:
+            self.sources.part_failed(exc)
+            return pages, ()
 
     def _is_silent(self, results: Collection[health.AccountHealth]) -> bool:
         """Whether the newest of a machine's results is older than

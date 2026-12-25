@@ -848,21 +848,26 @@ _NOT_IT = "What answers there isn't the machine that this one is paired with."
 _ODD = "The answer isn't one of Erudition's."
 _ELSEWHERE = "On that machine, Tailscale's entry for the page leads somewhere else, or somewhere else too."
 _ENDS_OF_A_CODE = ("none", "used", "late", "tries", "wrong")
+_KEEPS_NOT = "The pairing can't be kept on this machine ({why})."
+_HELD = "The file with this machine's pairings can't be read ({why}). Try again."
+_HELD_SECONDS = 1.0
 _ANSWER_BYTES = 64 * 1024
 
 
 def _secrets_in(path: Path) -> dict[str, str]:
     """The secret of each machine that this one is paired with, by its name.
-    What can't be read is no pairing."""
+    A file that isn't whole is no pairing; one that another program holds
+    raises OSError, so that nobody takes it for an empty one."""
     try:
-        said = json.loads(read_text(path))
-    except (OSError, ValueError, RecursionError):
+        said = json.loads(read_text(path, _HELD_SECONDS))
+    except (FileNotFoundError, ValueError, RecursionError):
         return {}
     return {machine: secret for machine, secret in said.items() if _is(_SECRET, secret)} if isinstance(said, dict) else {}
 
 
 def paired_with(vault: Path) -> frozenset[str]:
-    """The machines whose page can be opened from this one."""
+    """The machines whose page can be opened from this one. Raises OSError
+    when that can't be read now."""
     return frozenset(_secrets_in(vault / WORKDIR / PAIRED)) if RELEASED else frozenset()
 
 
@@ -881,6 +886,10 @@ class Visitor:
         code = re.sub(r"[\s-]", "", code).upper()
         if len(code) != CODE_LENGTH or set(code) - set(CODE_SIGNS):
             return Answer("wrong")
+        try:
+            _secrets_in(self.path)
+        except OSError as exc:
+            return Answer("other", detail=_HELD.format(why=_words(exc)))
         secret = secrets.token_urlsafe(32)
 
         def asks(call: _Call) -> None:
@@ -896,13 +905,16 @@ class Visitor:
             try:
                 self._keep(machine, secret)
             except OSError as exc:
-                return Answer("other", detail=f"The pairing can't be kept on this machine ({_words(exc)}).")
+                return Answer("other", detail=_KEEPS_NOT.format(why=_words(exc)))
         return answer
 
     def open(self, machine: str, address: object, account: str, page: str, vault: str) -> Answer:
         """A link to `machine`'s page for `account`, good once and for a
         minute. `page` and `vault` are this machine's own."""
-        secret = _secrets_in(self.path).get(machine)
+        try:
+            secret = _secrets_in(self.path).get(machine)
+        except OSError as exc:
+            return Answer("other", detail=_HELD.format(why=_words(exc)))
         if secret is None:
             return Answer("unpaired")
         hash, given = hash_of(secret), []

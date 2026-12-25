@@ -1640,3 +1640,34 @@ def test_a_new_pairing_and_a_page_that_opens_show_at_the_next_question(vault, ta
     before = settled(page)
     ui_world.with_page(vault, "desk-pc", "https://desk-pc.tail0000.ts.net:21712")
     assert moved(page, before) == {"home"} and row() == (True, True)
+
+
+@pytest.mark.parametrize("held_at", ["the page's file", "the pairings", "the read of the pairings alone"])
+def test_one_of_them_that_nobody_could_open_is_read_at_the_next_question(vault, tab, clock, monkeypatch, held_at):
+    """The document looks before and after whether each file opens; one that
+    was held in between is what the part itself has to report."""
+    monkeypatch.setattr(door, "RELEASED", True)
+    pages, pairings = vault / "System/health/desk-pc.json", vault / ".erudition" / door.PAIRED
+    held, page = Held(monkeypatch), tab(doctor_fresh=float("inf"))
+    settled(page)
+    ui_world.with_page(vault, "desk-pc", "https://desk-pc.tail0000.ts.net:21712")
+    ui_world.paired(vault, "desk-pc")
+    for path in (pages, pairings):
+        os.utime(path, (time.time() - 60,) * 2)  # one as young as a tick is looked into again anyway
+
+    def row() -> tuple[bool, bool]:
+        return next((one["has_page"], one["paired"]) for one in page.load("home")[2]["rail"]["machines"] if one["name"] == "desk-pc")
+
+    def cant(path: Path, *within: float) -> str:
+        raise PermissionError(13, "in use", str(path))
+
+    with monkeypatch.context() as patched:
+        if held_at == "the read of the pairings alone":
+            patched.setattr(door, "read_text", cant)
+        else:
+            held.paths = {pages if held_at == "the page's file" else pairings: 0}
+        page.tags("home")
+        assert row() == ((False, True) if held_at == "the page's file" else (True, False))
+    held.paths = {}
+    page.tags("home")
+    assert row() == (True, True)
