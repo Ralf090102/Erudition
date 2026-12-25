@@ -322,3 +322,21 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | done, in 0.24.0 ([release](v21/evidence/release-24.md)): a commit that holds a token is refused, `erudition ui --link` and code that opens the page are the personal account's, and a work account's search from above the vault is refused. Of 39,592 commands of the past none is judged otherwise by the last fix ([numbers](v21/evidence/guard-checks.md)). orchestrated · claude-opus-5-6 · 2 · fail on one point in the last (an option before the program hid a search), fixed with tests that failed first · 0 | 19, 28, 30 | 13 |
 | 23 | [release-24](v21/tickets/23-release-24/prd.md) | done: 0.24.0 is out (#201) and on both machines ([release](v21/evidence/release-24.md)). Before it, the sweep and the review of access, plans and lint each failed it: 0.23.0 would have refused this version beside a work account (its doctor failed for the new hook; a warning now, and a test upgrades the newest release on PyPI to this one), two offers taken at once (20), and the first commit of a new folder wasn't searched for tokens. All three are fixed, each with a test that failed first | 19, 21, 22, 27, 30; 20 on the user's word | 14 |
 | 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | done, and v21 closed by the user on 2026-12-25 without the day with the page: on 0.24.1 ten of ten new threads showed in an open tab within 1.7 s, on 0.24.0 three of thirteen had been late, so 0.24.1 fixes four causes, all older ([smoke run](v21/evidence/smoke.md)). 0.24.1 (#202) is on both machines by the pin and one click or command on each | the last release that was made | 15 |
+
+## v22: Groups on Home, the other machine's page, a cleaner page (Erudition 0.25.0; signed off 2026-12-25, orchestrated)
+
+One release; no new fix starts after 2027-01-03 (plan).
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [door](v22/tickets/01-door/prd.md) | ready | – | 1 |
+| 02 | [guard-hook](v22/tickets/02-guard-hook/prd.md) | ready | – | 1 |
+| 03 | [walker](v22/tickets/03-walker/prd.md) | ready | – | 1 |
+| 04 | [stranger](v22/tickets/04-stranger/prd.md) | ready | – | 1 |
+| 05 | [backlog-sort](v22/tickets/05-backlog-sort/prd.md) | ready | – | 1 |
+| 06 | [machines-page](v22/tickets/06-machines-page/prd.md) | ready | 01, 03 | 2 |
+| 07 | [groups](v22/tickets/07-groups/prd.md) | ready | 01, 03 | 2 |
+| 08 | [first-fixes](v22/tickets/08-first-fixes/prd.md) | ready | 05, 06, 07 | 3 |
+| 09 | [walks](v22/tickets/09-walks/prd.md) | ready | 03, 06, 07, 08 | 4 |
+| 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |
+| 11 | [smoke-run](v22/tickets/11-smoke-run/prd.md) | ready | 10 | 6 |
