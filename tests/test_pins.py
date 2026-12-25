@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -31,6 +32,7 @@ FLOOR = "0.22.0"
 DOES_NOT_COUNT = "System/pins.toml doesn't count: "
 NO_VERSION = DOES_NOT_COUNT + "its version isn't one like 1.2.3"
 NO_TOML = DOES_NOT_COUNT + "it isn't valid TOML"
+NO_TEXT = DOES_NOT_COUNT + "it isn't UTF-8 text"
 BELOW = DOES_NOT_COUNT + "it names 0.21.0, below the machine manifest's 0.22.0"
 
 
@@ -107,7 +109,12 @@ CASES = {
                    ("fail", "0.22.0 installed, the vault expects 0.23.0")),
     "not a version": (pinned("latest"), FLOOR, "0.22.0", ("0.22.0", "manifest", NO_VERSION), ("warn", f"0.22.0; {NO_VERSION}")),
     "not a version, no floor": (pinned("latest"), None, "0.22.0", (None, None, NO_VERSION), ("warn", f"0.22.0; {NO_VERSION}")),
-    "broken": ("[erudition\nversion = ", FLOOR, "0.22.0", ("0.22.0", "manifest", NO_TOML), ("warn", f"0.22.0; {NO_TOML}")),
+    "broken": ("[erudition\nversion = ", FLOOR, "0.22.0", ("0.22.0", "manifest", f"{NO_TOML} (line 1)"),
+               ("warn", f"0.22.0; {NO_TOML} (line 1)")),
+    "broken at its end": ("[erudition]\nversion = ", FLOOR, "0.22.0", ("0.22.0", "manifest", f"{NO_TOML} (at its end)"),
+                          ("warn", f"0.22.0; {NO_TOML} (at its end)")),
+    "with a byte order mark": ("\ufeff" + pinned("0.23.0").replace("\n", "\r\n"), FLOOR, "0.23.0", ("0.23.0", "file", None),
+                               ("ok", "0.23.0")),
     "beside another table": (f'# ours\n[quokka]\nversion = "9.9.9"\n\n{pinned("0.23.0")}channel = "x"\n', FLOOR, "0.23.0",
                              ("0.23.0", "file", None), ("ok", "0.23.0")),
     "only another table": ('[quokka]\nversion = "9.9.9"\n', FLOOR, "0.22.0", ("0.22.0", "manifest", None), ("ok", "0.22.0")),
@@ -163,6 +170,7 @@ HOSTILE = {
     "nested without end": "x = " + "[" * 9000,
     "not utf-8": b'[erudition]\nversion = "0.23.0"\n# \xff\xfe\n',
     "utf-16": pinned("0.23.0").encode("utf-16"),
+    "a key like a line": f"{pinned('0.23.0')}\"(at line 77, column 1)\" = 1\n\"(at line 77, column 1)\" = 2\n",
     "a nul": b"\x00" * 100,
     "huge": pinned("0.23.0") + "#" * 1_000_000,
     "conflict markers": f"<<<<<<< ours\n{pinned('0.23.0')}=======\n{pinned('0.24.0')}>>>>>>> theirs\n",
@@ -177,7 +185,7 @@ def test_a_hostile_file_leaves_the_floor_and_none_of_its_text(vault, capsys, mon
     pin = Vault(vault).pin
 
     assert (pin.version, pin.source) == (FLOOR, "manifest")
-    assert pin.problem in {NO_VERSION, NO_TOML, DOES_NOT_COUNT + "it is over 16 KB"}
+    assert re.sub(r" \(line [1-5]\)$", "", pin.problem) in {NO_VERSION, NO_TOML, NO_TEXT, DOES_NOT_COUNT + "it is over 16 KB"}
     assert doctors_line(vault) == ("warn", f"{FLOOR}; {pin.problem}")
     assert session_starts(vault, capsys, monkeypatch) == ([], [])
 
@@ -637,6 +645,16 @@ def test_pinning_writes_the_file_once_and_says_so(releases, pypi, capsys):
     assert (len(pypi.asked), (releases / "System/pins.toml").stat().st_mtime_ns) == (asked, written)
 
 
+def test_a_file_with_a_byte_order_mark_is_raised_and_written_without(releases, capsys):
+    """Every release so far takes a marked file for no TOML, on each machine of the vault."""
+    write_pins(releases, "\ufeff# ours\r\n" + pinned("0.23.0").replace("\n", "\r\n"))
+    marked = pins_text(releases)
+    assert pin(capsys, "0.23.0") == (0, ["✅ pin: 0.23.0 is already pinned"])
+    assert pins_text(releases) == marked
+    assert pin(capsys, "0.24.0") == (0, ["✅ pin: 0.24.0 is pinned (was 0.23.0)"])
+    assert pins_text(releases) == "# ours\r\n" + pinned("0.24.0").replace("\n", "\r\n")
+
+
 @pytest.mark.parametrize("version, said", [
     ("0.22.0", "❌ pin: 0.22.0 is below the pin, 0.23.0; to lower that, edit System/pins.toml"),
     ("0.23", "❌ pin: a version is written like 1.2.3, not '0.23'"),
@@ -761,7 +779,7 @@ def test_pinning_changes_the_version_and_nothing_else(releases, capsys, before, 
 MEND = ". Mend or delete it first"
 BY_HAND = "the version in System/pins.toml has to be changed by hand"
 NOT_CHANGED = {
-    "broken": ("<<<<<<< ours\n" + pinned("0.23.0"), NO_TOML + MEND),
+    "broken": ("<<<<<<< ours\n" + pinned("0.23.0"), f"{NO_TOML} (line 1){MEND}"),
     "too long": (pinned("0.23.0") + "#" * 20_000, DOES_NOT_COUNT + "it is over 16 KB" + MEND),
     "a version written over lines": ('[erudition]\nversion = """\n0.22.0"""\n', BY_HAND),
     "no table where ours goes": ('erudition = "0.22.0"\n', BY_HAND),

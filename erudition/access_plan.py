@@ -34,7 +34,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NamedTuple
 
@@ -42,7 +42,7 @@ from erudition import access, bootstrap, dailynote, denyrules, lint, logline, su
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under, same_path_key
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under, same_path_key, text_in
 from erudition.vault import Vault
 
 NAMED = 200
@@ -81,9 +81,14 @@ def _require_personal(vault: Path, what: str) -> None:
 
 
 def _interface(vault: Path) -> Interface | None:
+    """None also for one that isn't valid, which `erudition lint` says. Raises
+    AccessCliError for one in another encoding: that is a file saved wrong a
+    moment ago, and a change planned meanwhile would look in other folders."""
     try:
         return Vault(vault).interface
-    except (InterfaceError, ManifestError):
+    except (InterfaceError, ManifestError) as exc:
+        if isinstance(exc.__cause__, UnicodeDecodeError):
+            raise AccessCliError(str(exc)) from exc
         return None
 
 
@@ -242,11 +247,13 @@ class Digests:
 
 @dataclasses.dataclass(frozen=True, repr=False)
 class ManifestText:
-    """One read of the manifest: its text with `\\n` newlines, the newline
-    the file uses, and the digest of its bytes (None: no file)."""
+    """One read of the manifest: its text with `\\n` newlines and no byte
+    order mark, the newline the file uses, its bytes, and their digest (None:
+    no file)."""
 
     text: str
     newline: str
+    data: bytes
     digest: str | None
 
 
@@ -273,8 +280,8 @@ def _digest(data: bytes | None) -> str | None:
 
 def _manifest_text(vault: Path) -> ManifestText:
     data = _bytes(vault, DEFAULT_MANIFEST_PATH)
-    text = (data or b"").decode("utf-8")
-    return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", _digest(data))
+    text = text_in(data or b"")
+    return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", data or b"", _digest(data))
 
 
 def _lock(vault: Path) -> tuple[str | None, AccessTable | access.LockProblem]:
@@ -344,9 +351,9 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
     `Changed`; a manifest that isn't valid when read back is put back as it
     was, and one that can't be read is told of with where the change stands.
 
-    Every command here writes the manifest through this function. An editor
-    or a `git pull` takes no lock: one that saves between the comparison and
-    the rename is overwritten."""
+    Every command here writes the manifest through this function, and so does
+    `bootstrap` for a new machine. An editor or a `git pull` takes no lock, so
+    the file is compared once more right before the rename."""
     _require_personal(vault, "change access")
     _checked_table(text)
     path = vault / DEFAULT_MANIFEST_PATH
@@ -354,8 +361,8 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
         original = _manifest_text(vault)
         if original.digest != read:
             raise Changed
-        written = text.replace("\n", original.newline)
-        dailynote.write_atomic(vault, path, written, newline="")
+        written = text.replace("\n", original.newline).encode()
+        _replace(vault, path, written, original.data)
         try:
             denyrules.when_free(lambda: Vault(vault).manifest, path)
         except OSError as exc:
@@ -363,9 +370,16 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
                                  f"but the file can't be read back: {exc.strerror or type(exc).__name__}.") from exc
         except ManifestError as exc:
             if original.digest is not None:
-                dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
+                _replace(vault, path, original.data, written)
             raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
-    return hashlib.sha256(written.encode()).hexdigest()
+    return hashlib.sha256(written).hexdigest()
+
+
+def _replace(vault: Path, manifest: Path, data: bytes, was: bytes) -> None:
+    try:
+        dailynote.write_bytes_atomic(vault, manifest, data, was)
+    except dailynote.Overtaken as exc:
+        raise Changed from exc
 
 
 def _shown(value: object) -> str:
@@ -478,6 +492,23 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     return list(found.values())
 
 
+_DIGITS_IN_A_ROW = re.compile(r"\+?[\d ().-]+")
+_PHONE_BEGINS = re.compile(r"(?<![\w.])\+?\(?\d")
+_PHONE_ENDS = re.compile(r"\d(?![\w.])")
+
+
+def _phone_numbers(line: str) -> Iterator[str]:
+    """What in `line` is written like a phone number. A row of digits and of
+    signs that part them holds one at most, from the first digit that may
+    begin it to the last that may end it. One pattern for it all would try
+    each digit as the beginning, up to the row's end each time."""
+    for row in _DIGITS_IN_A_ROW.finditer(line):
+        begins = _PHONE_BEGINS.search(line, row.start(), row.end())
+        ends = [end.start() for end in _PHONE_ENDS.finditer(line[row.start():row.end() + 1])]
+        if begins and ends and row.start() + ends[-1] - begins.end() >= 5:
+            yield line[begins.start():row.start() + ends[-1] + 1]
+
+
 def _phone(match: str) -> bool:
     digits = sum(c.isdigit() for c in match)
     return digits >= 7 and any(c in " ().-" for c in match.strip("+"))
@@ -487,10 +518,12 @@ def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]])
     hits = []
     for number, line in enumerate(text.splitlines(), 1):
         for kind, regex in checks:
-            for match in regex.finditer(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line) if kind == "phone" else line):
-                if kind == "phone" and not _phone(match.group(0)):
-                    continue
-                hits.append(f"{label}:{number}: {kind}: {match.group(0).strip()}")
+            found: Iterable[str]
+            if kind == "phone":
+                found = filter(_phone, _phone_numbers(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line)))
+            else:
+                found = (match.group(0) for match in regex.finditer(line))
+            hits += [f"{label}:{number}: {kind}: {one.strip()}" for one in found]
     return hits
 
 
@@ -599,7 +632,7 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
     checks = [_words("deny term", deny_terms)] if deny_terms else []
     checks += [("email", re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
-               ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
+               ("phone", _DIGITS_IN_A_ROW)]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
     found = Prescan()

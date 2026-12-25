@@ -6,7 +6,7 @@ purge access.
     erudition access suggest <zone>
     erudition access export <zone> <out>
     erudition access purge <account> [--apply] [--yes]
-    erudition zone add <kind>/<name> [--label L] [--notes P ...] [--repos R ...] [--remotes U ...] [--yes]
+    erudition zone add <kind>/<name> [--label L] [--notes P ...] [--repos R ...] [--remotes U ...] [--allow-missing] [--yes]
     erudition zone grant <account> <zone> <actions> [--yes]
     erudition zone revoke <account> <zone> [<actions>]
 
@@ -17,6 +17,7 @@ sections, key order), through a temp file and a rename. The file has one line
 ending afterwards: CRLF when any row had it, else LF. A table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
 written fresh, without the comments it held. A change reaches a
 non-personal account only after `access approve` writes `System/access.lock`.
+`zone add` takes a folder that isn't there only with `--allow-missing`.
 
 Sharing a zone (`zone add shared/…`, `zone grant` on a `shared/*` zone)
 first scans what it would share for personal content; with hits, or files it
@@ -131,6 +132,8 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
             *_linked_not_granted(vault, table, account),
         ]
     lock = access.load_lock(vault)
+    if account != PERSONAL:
+        out += _unclaimed_repos(vault, table if isinstance(lock, access.LockProblem) else lock, account)
     if isinstance(lock, access.LockProblem):
         out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal account is refused)")
     else:
@@ -157,6 +160,20 @@ def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> lis
     linked = [f"  {target} ({kind})" for target, kind in found.kinds().items()
               if kind not in (suggest.UNRESOLVED, suggest.NEVER_GRANTABLE)]
     return ["Linked, not granted:", *linked] if linked else ["Linked, not granted: none"]
+
+
+def _unclaimed_repos(vault: Path, table: AccessTable, account_id: str) -> list[str]:
+    """The repos of this machine that are open to the account since no zone of
+    `table` (the approved one, which the guards judge by) claims them."""
+    try:
+        repos = denyrules.survey(denyrules.judged_root(vault, table, host_key()))
+        zones = denyrules.repo_zones(table, vault, repos)
+    except (denyrules.DenyRulesError, OSError) as exc:
+        return [f"Can't tell which repos of this machine no zone claims: {exc}"]
+    names = sorted((name for name, zone in zones.items() if zone is None), key=str.casefold)
+    return [f"No zone claims these repos of this machine, so {account_id} can read, change and push them, "
+            f"a .env file in one too: {', '.join(names)}. A zone that claims one (`erudition zone add … --repos "
+            "<folder>`) closes it to every account without a grant on it."] if names else []
 
 
 def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
@@ -283,17 +300,35 @@ def suggest_zone(vault: Path, zone: str, ask: Ask = input) -> str:
 
 
 def zone_add(vault: Path, zone: str, label: str | None = None, notes: Sequence[str] = (),
-             repos: Sequence[str] = (), remotes: Sequence[str] = (), yes: bool = False, ask: Ask = input) -> str:
+             repos: Sequence[str] = (), remotes: Sequence[str] = (), allow_missing: bool = False, yes: bool = False,
+             ask: Ask = input) -> str:
     _require_personal(vault, "change access")
     read, data = _live(vault)
     if zone in (data.get("zones") or {}):
         raise AccessCliError(f"Zone {zone} already exists.")
     block = {"label": label, "notes": list(notes), "repos": list(repos), "remotes": list(remotes)}
     new = set_table(read.text, ("zones", zone), {k: v for k, v in block.items() if v or k == "notes"})
-    _ask_to_share(vault, _checked_table(new), zone, yes, ask)
+    table = _checked_table(new)
+    if not allow_missing and (missing := _not_there(vault, table, notes, repos)):
+        raise AccessCliError(f"Nothing changed: {'; '.join(missing)}. Correct the name, or add --allow-missing if that is meant "
+                             "(a folder still to come, or one on another machine).")
+    _ask_to_share(vault, table, zone, yes, ask)
     access_plan.write_manifest(vault, new, read.digest)
     return (f"Added zone {zone}. Grant it with `erudition zone grant <account> {zone} <actions>`, "
             "then run `erudition access approve`.")
+
+
+def _not_there(vault: Path, table: AccessTable, notes: Sequence[str], repos: Sequence[str]) -> list[str]:
+    """What the vault and this machine's projects folder lack of a new zone.
+    Where there is no such folder, nobody can tell of a repo."""
+    from erudition.doctor import _missing
+
+    root = table.projects_root(host_key())
+    here = {access.same_path_key(folder.name) for folder in root.iterdir()} if root and root.is_dir() else None
+    lacks = [repo for repo in repos if here is not None and access.same_path_key(repo) not in here]
+    absent = _missing(vault, notes)
+    return [*([f"the vault has no {', '.join(absent)}"] if absent else []),
+            *([f"{root} has no folder {', '.join(lacks)}"] if lacks else [])]
 
 
 def zone_grant(vault: Path, account: str, zone: str, actions: str, yes: bool = False, ask: Ask = input) -> str:
@@ -602,6 +637,7 @@ _OPTIONS: dict[str, dict] = {
     "--path": {"help": "the full decision for read, write and log on this vault path"},
     "--yes": _FLAG,
     "--apply": _FLAG,
+    "--allow-missing": {**_FLAG, "help": "also take a folder that isn't there"},
     "--notes": _MANY,
     "--repos": _MANY,
     "--remotes": _MANY,
@@ -617,7 +653,7 @@ _ACCESS: Commands = {
     "purge": (purge, "account --apply --yes", "report (and with --apply remove) what an account left in the vault"),
 }
 _ZONE: Commands = {
-    "add": (zone_add, "zone --label --notes --repos --remotes --yes", "declare a zone (a shared zone is scanned first)"),
+    "add": (zone_add, "zone --label --notes --repos --remotes --allow-missing --yes", "declare a zone (a shared zone is scanned first)"),
     "grant": (zone_grant, "account zone actions --yes", "grant an account actions on a zone"),
     "revoke": (zone_revoke, "account zone [actions]", "revoke an account's actions on a zone (all when none given)"),
 }
