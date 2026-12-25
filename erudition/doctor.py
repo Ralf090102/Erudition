@@ -747,12 +747,16 @@ def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: d
     if not isinstance(lock, access.AccessTable):
         return
     fix = f"erudition upgrade, then {BOOTSTRAP} --yes --scope {name}"
-    if any(hook == "thread-filter" for _, _, hook in bootstrap.scope_hooks_missing(settings, name)):
+    missing, older = ({hook for _, _, hook in bootstrap.scope_hooks_missing(settings, name, older_too=too)} for too in (False, True))
+    if "thread-filter" in missing:
         r.fail("reach", f"the settings don't run the thread filter, so {name} can read every account's threads",
                f"{BOOTSTRAP} --yes --scope {name}")
         return
     marker = uuid.uuid4().hex
     said = _filtered(r, vault, name, config_dir, threads.sample(marker))
+    if said is None and "thread-filter" not in older:
+        r.fail("reach", f"the installed thread filter can't run, so every thread is hidden from {name}, its own included", fix)
+        return
     if said is None or marker in said:
         what = "can't run" if said is None else "let a closed thread through"
         r.fail("reach", f"the installed thread filter {what}, so {name} can read every account's threads", fix)

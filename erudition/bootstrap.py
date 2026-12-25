@@ -899,14 +899,14 @@ Shell = Literal["sh", "powershell"]
 
 _NETS: dict[str, dict[Shell, str]] = {
     "git-guard": {
-        "sh": """trap 'exit 2' 0; exec 3>&1; e=$(exec @RUN@ 2>&1 >&3); case $? in 0) trap - 0;; 2) ;; *) echo "@SAID@" >&2;; esac; """
+        "sh": """trap : INT; trap 'exit 2' 0; exec 3>&1; e=$(exec @RUN@ 2>&1 >&3); case $?$e in 0*) trap - 0;; 2*BLOCKED*) ;; *) echo "@SAID@" >&2;; esac; """
               """[ -z "$e" ] || printf "%s\\n" "$e" >&2""",
         "powershell": "try { @RUN@ } catch { }; if ($LASTEXITCODE -in 0, 2) { exit $LASTEXITCODE }; "
                       """[Console]::Error.WriteLine("@SAID@"); exit 2""",
     },
     "thread-filter": {
-        "sh": """n=@NOTE@; trap 'printf "%s\\n" "$n"; exit 0' 0; o=$(exec @RUN@) && n=${o:-$n}""",
-        "powershell": "try { $o = @RUN@ } catch { }; if ($LASTEXITCODE -ne 0 -or -not $o) { $o = @NOTE@ }; $o; exit 0",
+        "sh": """n=@NOTE@; trap : INT; trap 'printf "%s\\n" "$n"; exit 0' 0; o=$(exec @RUN@) && case $o in {*) n=$o;; esac""",
+        "powershell": "try { $o = @RUN@ } catch { }; if ($LASTEXITCODE -ne 0 -or -not ($o -like '{*')) { $o = @NOTE@ }; $o; exit 0",
     },
 }
 """The hooks of an account whose own failure would let through what they are
@@ -914,7 +914,8 @@ there to stop, and what catches it, whatever of Erudition is broken or
 missing. Claude Code runs a command unless its `git-guard` ends with 2, and
 shows a whole answer unless its `thread-filter` ends with 0 and prints JSON.
 Claude Code puts this text in front of each refusal, so it is short; sh keeps
-back what the guard writes to stderr, so that a traceback comes last."""
+back what the guard writes to stderr, so that a traceback comes last, and
+traps INT, since bash else ends as its child does when that is interrupted."""
 
 UNCHECKED = (
     "Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope {name} in a terminal of their own, "

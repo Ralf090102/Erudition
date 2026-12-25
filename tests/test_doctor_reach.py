@@ -59,8 +59,8 @@ def test_settings_without_a_filter_or_a_rule_fail_until_bootstrap(ready, capsys,
     ("print('{}')", "let a closed thread through"),
     ("import json, sys\ncall = json.load(sys.stdin)\nprint(json.dumps({'hookSpecificOutput': "
      "{'updatedMCPToolOutput': call['tool_response']}}))", "let a closed thread through"),
-    ("import sys\nsys.exit('unknown hook: thread-filter')", "can't run"),
-    ("print('usage: erudition')", "can't run"),
+    ("import sys\nsys.exit('unknown hook: thread-filter')", f"can't run, so every thread is hidden from {ACCOUNT}, its own included"),
+    ("print('usage: erudition')", f"can't run, so every thread is hidden from {ACCOUNT}, its own included"),
 ])
 def test_a_wrong_install_fails_until_it_is_replaced(ready, capsys, body, what):
     _install(ready, body)
@@ -70,6 +70,15 @@ def test_a_wrong_install_fails_until_it_is_replaced(ready, capsys, body, what):
     for path in (ready["tmp"] / "bin").glob("erudition*"):
         path.unlink()
     assert _failed(ready, capsys) == []
+
+
+def test_a_filter_that_cannot_run_shows_every_thread_in_the_form_from_before_the_net(ready, capsys):
+    path = ready["config"] / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["hooks"]["PostToolUse"][0]["hooks"] = [{"type": "command", "command": f"erudition hook thread-filter --scope {ACCOUNT}"}]
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    _install(ready, "import sys\nsys.exit(1)")
+    assert _checks(ready, capsys)["reach"]["detail"] == f"the installed thread filter can't run, so {ACCOUNT} can read every account's threads"
 
 
 @pytest.mark.parametrize("text", ["{ not json", "[]", '{"providerInstances": []}', '{"providerInstances": {"a": 1}}', "[" * 200_000, None],
