@@ -233,7 +233,7 @@ class Install:
         self.program = self.bin / ("erudition.exe" if WINDOWS else "erudition")
         self.bin.mkdir(parents=True)
         if kind == "uv's":
-            done = subprocess.run([test_versions.REAL_UV, "tool", "install", "--no-config", "--link-mode", "copy", "--default-index", "https://pypi.org/simple",
+            done = subprocess.run([test_versions.REAL_UV, "tool", "install", "--no-config", "--default-index", "https://pypi.org/simple",
                                    str(wheel)], capture_output=True, text=True, encoding="utf-8", timeout=300, cwd=folder,
                                   env=os.environ | {"UV_TOOL_DIR": str(folder / "tools"), "UV_TOOL_BIN_DIR": str(self.bin)})
             assert done.returncode == 0, done.stderr
@@ -248,6 +248,7 @@ class Install:
         [self.package] = environment.glob("**/site-packages/erudition")
         self.python = environment / ("Scripts/python.exe" if WINDOWS else "bin/python")
         assert own_temp.holds(self.package, self.python, self.program)
+        assert all((self.package / name).stat().st_nlink == 1 for name in FILES), "damage to this one would be damage to the others and to uv's cache"
 
     def damages(self) -> dict[tuple[str, str], Callable[[], AbstractContextManager[None]]]:
         """Each by what it is done to and how."""
@@ -299,6 +300,7 @@ def installs(among_releases, monkeypatch) -> list[Install]:  # noqa: F811
     test_versions.what_bootstrap_takes(world["vault"])
     test_versions.a_claude(tmp / "programs")
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp / "claude-calls.jsonl"))
+    monkeypatch.setenv("UV_LINK_MODE", "copy")
     monkeypatch.setattr(versions, "check", lambda *args: [])
     wheel = tmp / f"erudition_mcp-{test_versions.FIRST}-py3-none-any.whl"
     wheel.write_bytes(world["pypi"].answers[f"/packages/{wheel.name}"])
