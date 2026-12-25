@@ -44,7 +44,7 @@ For any other login: `{"may_change": false, "on", "paired": [{"name"}]}`, and of
 
 Answers `state`, plus `why`: `null`, or the sentence that says why it couldn't be done or what is left to do. 400 when `on` isn't a bool.
 
-- Turning on asks Tailscale several things, 5 s each at most and 20 s for the entry: "Turning on…" can stand for that long. When it fails, `on` is false and nothing is half on.
+- Turning on asks Tailscale several things, 5 s each at most and 20 s for the entry: "Turning on…" can stand for that long. When it fails and the switch was off before, `on` is false and nothing is half on. When it was on already, `on` stays true, and `why` is what to show: the machine goes on looking on its own, and `trouble` says how that stands.
 - Turning off closes the door at once. `on` is then false even when `why` says that Tailscale's entry is still there. It ends the logins of every tab on another machine for good, also when it is turned on again right after. The pairings stay.
 
 The sentences `why` can be, all ready to be shown as they are (`erudition/door.py`, `erudition/tailscale.py`, `health.why_unheard`): Tailscale isn't installed, isn't running, gave no answer, needs an administrator, belongs to a tag; Serve isn't enabled; the tailnet has no HTTPS names; none of the hundred ports is free; the vault isn't synced or the machine isn't listed; the file is held.
@@ -144,7 +144,7 @@ After a reload `/api/look` says it again. `/api/hello` works there as at the pag
 
 ## Routes of the door only
 
-`/door/pair` and `/door/open` are asked by the other machine's server, never by a page. At the page's port they are 404. What is said there is in `Host.asked_to_pair` and `Host.asked_to_open`.
+`/door/pair` and `/door/open` are asked by the other machine's server, never by a page. At the page's port they are 404 with a tab's key, and 403 with `reason: "login"` without one, as every route there. What is said there is in `Host.asked_to_pair` and `Host.asked_to_open`.
 
 ## Two servers with the stand-in between them
 
