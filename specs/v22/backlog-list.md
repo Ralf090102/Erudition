@@ -1,6 +1,6 @@
 # The backlog, sorted (v22/05, 2026-12-25)
 
-The backlog holds 347 points. 121 are done or dropped long ago, 31 are worth fixing (they make 21 fixes), 37 stay, and 158 would be deleted. Nothing is deleted before you say yes. Git keeps the old text either way.
+The backlog holds 352 points. 130 are done or dropped long ago, 37 are worth fixing (they make 23 fixes and one step in the vault), 35 stay, and 150 would be deleted. What would be deleted was read twice. Nothing is deleted before you say yes. Git keeps the old text either way.
 
 Every point with its evidence is in [backlog-judged.md](backlog-judged.md).
 
@@ -47,30 +47,27 @@ Say yes to a whole group, or name the lines that stay. A number in brackets says
 - Four mentions of a desktop app, a phone, and updates for other projects: they stay as one line, "not now". (4)
 - A guard against deleting files, inputs in area notes, and a list of older wishes: each stands elsewhere too. (3)
 
-### C. Checks of versions that are long replaced (10)
+### C. Checks of versions that are long replaced (7)
 
-- Five steps that were left open when versions 0.7 and 0.11 were installed: thirteen or more versions have come since. (5)
-- A reminder to bring the vault's own notes up to version 0.7: they have been since.
+- Four steps that were left open when versions 0.7 and 0.11 were installed: thirteen or more versions have come since. (4)
 - A few old Log lines that name personal notes: nothing leaked, and only you could reword them.
-- One old repo that no account claims: you can see and change that in Settings.
 - Leftovers of the one move to the new way of installing: both your machines have made it. (2)
 
-### D. Tools and tests that only Erudition's builder sees (13)
+### D. Tools and tests that only Erudition's builder sees (11)
 
 - A smaller test suite: it would take twenty hours to prove, and the tests have changed since.
 - Two ways to make the tests a little faster: running them side by side was enough. (2)
 - Tidier code in three places: it works as it is. (3)
-- Tests that fail when started in an unusual way, or with six at once on Windows: started the usual way they pass. (2)
 - A rule about code that misses three spellings: nobody has written one.
 - More tests for cases that already work.
 - The daily run for dependency updates stumbling over an impossible date, or over a change made in the same minute: the next day's run is right again. (2)
 - Two programs in the code that read the same kind of command: both read it correctly.
 
-### E. The page is off for a moment, then right again (32)
+### E. The page is off for a moment, then right again (31)
 
 - Around signing out: a reload that waits while you type, a wrong sentence, silence from a frozen server, a captured line lost with a second tab. Each takes seconds and an odd moment. (4)
 - Lines you are reading move down when new ones arrive: that is what a live list does.
-- Old text after something was deleted or reworded, or after one failed answer: it goes at the next change or visit. (5)
+- Old text after something was deleted, or after one failed answer: it goes at the next change or visit. (4)
 - A tip that closes, a card stretched once, no message for one failed question: you would hover or look again. (3)
 - Some hundredths of a second that a page or a check of the notes takes longer than it must: nobody can see it. (3)
 - A project shown to a work account as missing for some minutes, after its folder couldn't be opened for an instant: it comes back by itself.
@@ -85,31 +82,31 @@ Say yes to a whole group, or name the lines that stay. A number in brackets says
 - Small things in the access table, like a folder that counts as one note: what will change is written out before you press Apply. (3)
 - A link to the page that fails after a step back to an old version: ask for a new one.
 
-### F. Two things in the same instant (20)
+### F. Two things in the same instant (18)
 
-- Another program holds a file, or a program is stopped, in the very second in which Erudition reads or writes: it waits, says so, or is right at the next try, and no note is lost. (10)
+- Another program holds a file, or a program is stopped, in the very second in which Erudition reads or writes: it waits, says so, or is right at the next try, and no note is lost. (9)
 - A disk or a file that is away in just that second, so that a work session could open a personal repo, read a swapped vault or merge without a review until the next turn: it would have to ask in that same second. (4)
 - Two programs that change access at once, after one of them stood still for five seconds: one of the two changes could be lost, and you would have to start both yourself.
 - A fault in a note that you are told of twice: it costs you one line of reading. (3)
-- A new version that a sync brings is announced one session later: the page tells you sooner.
 - A second Ctrl-C while the page's server stops: the next start cleans up.
 
-### G. Set-ups that you don't have (26)
+### G. Set-ups that you don't have (25)
 
 - Folders on a network drive, or written in Windows' rare spellings: you would have had to set one up that way. (7)
 - Home folders with more than 220 letters, or of a user who doesn't exist. (2)
 - Two accounts that swap their folders, a machine that runs under another machine's name, a repo whose address is changed by a side file: you would have to arrange it. (4)
 - Links from one folder into another that make Erudition close more than it must: a work account sees too little then, not too much. (3)
-- Settings files saved in an unusual form, or a list of client names with slips in it: Erudition names the file, or the slip is yours to see. (5)
+- Settings files saved in an unusual form, or a list of client names with slips in it: Erudition names the file, or the slip is yours to see. (4)
 - A file of Erudition changed by hand, or a program started through a link of your own: you do neither. (2)
 - Chains of forty links and more, and a disk made slow on purpose: they were built for a test. (2)
 - The digest run by hand inside a repo that somebody prepared: you never run it there.
 
-### H. Only for someone who sets out to trick Erudition (10)
+### H. Only for someone who sets out to trick Erudition (11)
 
 - A work session that builds a trap by hand to learn whether one hidden file exists, how many there are, or whether two are the same: it learns no name and no content. (4)
 - A work session that prepares a folder so that another repo counts as its own: it could read that folder already. (2)
 - A work session that stops its own guard at the right instant, or writes thousands of steps into one command: it would have to mean to. (2)
+- Somebody who takes over an abandoned package together with its abandoned name on GitHub: a new release waits seven days before Erudition takes it.
 - Google's Slovak voice names, taken for a password: nobody here writes them.
 - Six leftovers of the last look before 0.24: each does no harm or was seen once.
 
@@ -142,11 +139,13 @@ v22's plan never cuts lost data or an account that sees too much.
 | 13 | `erudition zone add` takes a folder that isn't there without a word | small | `access_cli.py` |
 | 14 | A program that was ended in the middle leaves small files behind for good | small | `dailynote.py`, `memories.py`, `memory_sync.py` |
 | 15 | On Windows, a folder link that leads in a circle can break reading the Log and the search | small | `logline.py`, `search_index.py`, `server.py` |
-| 16 | A repo folder that is a link to itself breaks its project's page on older Pythons | small | `roadmap.py` |
 | 17 | A text made for it can hold up an approval for seconds | small | `access_plan.py` |
 | 18 | Test runs fill the disk | small | `pyproject.toml`, `scripts/ui_check.py` |
-| 19 | Six tests fail on every Windows run in a virtual environment, though nothing is wrong | small | `tests/test_ui_server.py` |
+| 19 | Six tests fail on every Windows run in a virtual environment, and more in a run started in the background, though nothing is wrong | small | `tests/test_ui_server.py` |
 | 20 | A leftover function, and a lost line break at the end of a Daily note after a purge | small | `health.js`, `dailynote.py` |
+| 22 | A repo that no zone claims is open to every work account, its `.env` too, and nothing says so: `erudition access show` will name such repos | small | `access_cli.py` |
+| 23 | On Windows, a manifest or settings file that was edited with PowerShell counts as broken, and the message doesn't say why | small | seven files, one word in each |
+| 24 | An older decision that you reword stays as it was on an open project page | small | `project.py` |
 
 **Side by side**, since no two groups share a file:
 
@@ -158,16 +157,17 @@ v22's plan never cuts lost data or an account that sees too much.
 - 7
 - 10, 11 and 12
 - 14 and 15, with the line break of 20
-- 9, 13, 16, 17, 18 and 21: one file or two each, for one builder or several
+- 9, 13 with 22, 17, 18, 21 and 24: one file or two each, for one builder or several
+- 23, after 10, 11, 12 and 17, whose files it touches too
 - 19, after 2 and 8, since 08's start on Windows changes the same test file
 
-7 and 17 are in files that 08 may touch only when the coordinator lists them.
+7, 17 and 23 are in files that 08 may touch only when the coordinator lists them.
 
 **A run on Windows:** 15, 18 (the folders the page's checks leave) and 19.
 
 ## What stays
 
-37 points, which would make 27 short lines: what waits for a day or for something else (2026-12-30, 2027-01-02, 2027-01-06, 2027-02-01, T3 Code, the launch), what is still so but rare, and two lines on the guard, one for what it lets through and one for what it refuses without need.
+35 points, which would make 26 short lines: what waits for a day or for something else (2026-12-30, 2027-01-02, 2027-01-06, 2027-02-01, T3 Code, the launch), what is still so but rare, and two lines on the guard, one for what it lets through and one for what it refuses without need.
 
 ## Where I wasn't sure
 
@@ -175,9 +175,12 @@ v22's plan never cuts lost data or an account that sees too much.
 - **What the guard refuses without need**, such as cloning a repo from inside the projects folder: it stays on the list; it could as well be a fix beside 7.
 - **The assistant that proposes your next work each day:** it stays in two sentences, as it was to wait for 2027-01-02. If you no longer want it, it goes.
 - **Sessions of deleted worktrees that Inputs may leave out:** the entry says so, today's code speaks against it. It stays, with a new count before 2027-01-06.
+- **The repo that no zone claims:** it is open to every work account by design. Claim it for the one that works in it, or shut it; that is yours to say.
 - **What rests on the old entry alone:** most of groups E to H wasn't tried again. The reason there is how rare the entry itself says the case is.
 
 ## Erudition's own notes in the vault
+
+- **The note interface** (the personal account's to change): two sentences are missing, on who last changed a shared note and on the account's tag in a Log line.
 
 What is outdated in the project's eight notes. Nothing is changed there before your yes.
 

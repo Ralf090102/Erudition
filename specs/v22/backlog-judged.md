@@ -30,14 +30,19 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 | 13 | `erudition zone add` takes a path that isn't there without a word | small | `erudition/access_cli.py` | `test_access_cli.py`: the answer names the missing path |
 | 14 | Temp files of a killed run stay for good | small | `erudition/dailynote.py`, `erudition/memories.py`, `erudition/memory_sync.py` | `test_memories.py`: an hour-old leftover of each kind is removed at the next write |
 | 15 | Four walks over the vault still go through Windows' junctions | small | `erudition/logline.py`, `erudition/search_index.py`, `erudition/server.py` | `test_logline.py`: a junction that leads in a circle is not followed (Windows only) |
-| 16 | A repo folder that is a link to itself breaks the project page on older Pythons | small | `erudition/roadmap.py` | `test_roadmap.py`: such a folder is "not here" on 3.11 |
+| 16 | Dropped: the case is caught already (`erudition/roadmap.py:50`; run on 3.11 and 3.13) | | | |
 | 17 | A crafted text stalls the scan before an approval | small | `erudition/access_plan.py` | `test_prescan.py`: 20,000 signs of brackets and digits are read in under 0.1 s |
 | 18 | Test runs fill the disk | small | `pyproject.toml`, `scripts/ui_check.py` | none: one setting, seen by the size of pytest's folder after a run |
-| 19 | Six tests are red on every Windows run inside a virtual environment | small | `tests/test_ui_server.py` | the six themselves, on that machine |
+| 19 | Six tests are red on every Windows run inside a virtual environment, and a suite started with `&` is red on the Mac and Linux | small | `tests/test_ui_server.py` | the six themselves, on that machine; the Ctrl-C tests in a suite started with `&` (the test's child sets its own handler) |
 | 20 | A function nothing calls, and a lost last line break after a purge | small | `erudition/ui_static/health.js`, `erudition/dailynote.py` | `test_access_cli.py`: the Daily still ends in a line break after `access purge` |
 | 21 | A personal repo whose name starts with a dot stays open to work accounts | small | `erudition/denyrules.py` | `test_denyrules.py`: a personal repo named with a dot has its rules |
+| 22 | No command and no page names a repo that is open to every work account because no zone claims it | small | `erudition/access_cli.py` | `test_access_cli.py`: `access show <account>` names this machine's unclaimed repos |
+| 23 | A byte order mark, which Windows' own PowerShell writes, makes the manifest, the note interface and the settings unreadable, and the message doesn't name it | small | `erudition/manifest.py`, `erudition/interface.py`, `erudition/config.py`, `erudition/pins.py`, `erudition/access_plan.py`, `erudition/bootstrap.py`, `erudition/doctor.py` | one test over each reader with a marked file |
+| 24 | An older decision that is reworded stays as it was in an open "All" | small | `erudition/project.py` | `test_project.py`: the project's document changes with any decision (a short hash of them all) |
 
-10 (lost data) and 21 (an account that sees too much) are of the two kinds that v22's plan never cuts. 7 and 17 are in files that ticket 08 may touch only when the coordinator lists them. 7 and 21 change what a work account may do or see, so they wait for the user.
+10 (lost data) and 21 (an account that sees too much) are of the two kinds that v22's plan never cuts. 7 and 17 are in files that ticket 08 may touch only when the coordinator lists them. 7 and 21 change what a work account may do or see, so they wait for the user. 17 and 23 touch `access_plan.py`.
+
+**Read again.** A blind reader judged twenty points; five came out otherwise, so all 158 to delete were read again by two more, one of them on Windows. What they found is worked in below, marked "(second reading)". Along with 6 goes a sentence that the ticks above aren't applied yet; along with 8, that Keep says "There is no such memory" of one that is held; along with 14, making one function of the two check-and-replace ones if that comes out shorter; 21 takes in only dot folders that hold a `.git`.
 
 ## The first four lines
 
@@ -121,8 +126,8 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 - "Windows install, bootstrap and smoke steps" → **gone** · v6/10; `specs/v6/plan.md:144`.
 - "v6/10 step 7 on Windows" → **delete** · a check of version 0.7, whose rules were rewritten in v21/19 and tested on that machine.
 - "v6/10 cross-machine" → **delete** · the same.
-- "v6/09 vault docs" → **delete** · the vault's own notes name zones and `scope_info` by now, as this session's instructions show.
-- "v6/09 on the Mac: confirm" → **delete** · the machine's name was settled in the manifest on 2026-12-25.
+- "v6/09 vault docs" → **fix in the vault** · (second reading) the interface note names neither `touched_by` nor the account's tag on a Log line: two sentences, from the personal account.
+- "v6/09 on the Mac: confirm" → **gone** · (second reading) `erudition/access.py:1035`, and the rerun in v6/10's row of the board; the machine's name was settled in the manifest on 2026-12-25.
 
 ## From the v6 smoke run
 
@@ -132,8 +137,10 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 ## From the v6 Windows smoke run
 
 - "Fixed in 0.7.4" → **gone** · 54b2f70, `erudition/guard.py:337`.
-- "The fresh-eyes probe quoted personal note" → **delete** · old Log lines of 2026-12, for the personal account to rephrase or leave; nothing in the code.
-- "[A repo of the owner's] (owner" → **delete** · unclaimed by design; Settings' access table shows and changes it since v21/20.
+- "The fresh-eyes probe quoted personal note" → **in parts**
+  - the specs → **gone** · (second reading) 32ecb1d.
+  - old Log lines of 2026-12 → **delete** · for the personal account to rephrase or leave.
+- "[A repo of the owner's] (owner" → **fix 22** · (second reading) unclaimed by design, but nothing shows it: the table lists what zones claim (`erudition/accesspage.py:88`), and an approval names a repo only when it opens it (`erudition/access_plan.py:706`). Whether this one is claimed or shut is the user's to say.
 
 ## v7 candidate: 0.8.0
 
@@ -303,7 +310,7 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 
 - "The MCP server reads an `erudition.toml`" → **gone** · v21/05, `erudition/server.py:56`: only for the personal account.
 - "A vault with a `manifest_path`" → **keep** · A vault whose config names another `manifest_path` has no accounts, no pin and no mapped projects for `access`, `bootstrap`, `upgrade` and the guard. Support it or take the key out before strangers install Erudition.
-- "A session-start judges the version pin" → **delete** · one session later it is right, and the page's daily look tells of a new version on its own.
+- "A session-start judges the version pin" → **gone** · (second reading) a0fef36: the pin is read after the pull (`erudition/hook_start.py:89`). The host and an account's brief go by the older manifest on purpose.
 
 ## From v20 planning
 
@@ -359,13 +366,13 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
   - a goodbye to a frozen server → **delete** · needs a server that is alive and answers nothing. Not run.
   - an inbox line whose undo time a sign-out in another tab cuts short → **delete** · a matter of seconds, in two tabs. Not run.
 - "A second Ctrl-C while the page's server" → **delete** · `erudition/ui.py:1771` expects a second one, and the next start recovers from what is left.
-- "The Ctrl-C tests depend on how" → **delete** · CI starts them the right way.
+- "The Ctrl-C tests depend on how" → **fix 19** · (second reading) agents here start suites with `&`. Run: a time-out after 15 s, and none with a handler in the test's child (`tests/test_ui_server.py:33`).
 - "Small leftovers of v21/11's review" → **in parts**
   - an upload time in the year 9999 → **delete** · PyPI sets that time itself. Not run.
   - a push between the clone and the list → **delete** · the next day's run corrects the comment. Not run.
-  - "the same publisher" is the repository's name → **keep** · Dependency updates trust a repository by its name; someone who takes over a PyPI project and registers its abandoned GitHub name anew would pass.
+  - "the same publisher" is the repository's name → **delete** · (second reading) it takes both names of an abandoned package, and a release that stands for seven days. Dependency updates trust a repository by its name; someone who takes over a PyPI project and registers its abandoned GitHub name anew would pass.
 - "Views that follow nothing" → **fix 2** · `erudition/ui_static/app.js:188`; only home, a project and a thread have `follows`.
-- "A line being read moves down" → **delete** · new lines at the top move the older ones; that is what a live list does.
+- "A line being read moves down" → **delete** · new lines at the top move the older ones; that is what a live list does. Its second point, an objective unticked for a moment, needs a load under way at the click, and the next load corrects it.
 - "Small leftovers of v21/02's review" → **in parts**
   - a file that can never be read costs 20 to 70 ms a second → **delete** · nobody notices. Not run.
   - `settings:` stays old when a config folder is deleted → **delete** · the account is gone then. Not run.
@@ -378,7 +385,7 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
   - nothing is said after 15 s when one question fails → **delete** · the next question is answered. Not run.
   - the card of a deleted project → **delete** · a stretched card, once. Not run.
 - "A test run that crosses midnight" → **keep** · A test run that crosses midnight can fail: eight test files read the day when they are loaded. One clock for a whole test would end it.
-- "An old decision that is reworded" → **delete** · right again at the next change or visit. Not run.
+- "An old decision that is reworded" → **fix 24** · (second reading) Run: the list changed, the project's document didn't (`erudition/project.py:100`).
 - "Rare forms the guard's reader leaves open" → **in parts**
   - the vault read by `git grep`, `du -a`, a shell fed by `<(…)`, `source /dev/stdin`, `trap`, a function's own words, quoted `xargs` → **gone** · v21/27. Run: all refused.
   - `git -C <vault> grep`, `git ls-files | xargs cat`, `os.walk`, `caffeinate sh <<E`, abbreviated git options, names built from variables or escapes → **keep** · in the line "What the guard lets through" (see "What still reads the vault from above"). Run: all pass.
@@ -389,7 +396,7 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 - "`test_ui_server.py` has six failures" → **fix 19** · needs a run on Windows.
 - "A repo's file that another program holds open" → **delete** · 5 s on Windows while another program locks a repo's file. Not run.
 - "A project whose repo is a junction" → **in parts**
-  - the link to itself → **fix 16** · `erudition/roadmap.py:48` calls `.resolve()`.
+  - the link to itself → **gone** · (second reading) caught at `erudition/roadmap.py:50`. Run on 3.11 and 3.13.
   - folders written with `\\?\` → **delete** · nobody writes a project's folder that way.
 - "An auto-commit leaves two rare cases" → **delete** · nothing is lost; the next Stop takes them. Not run.
 - "`uv tool upgrade --reinstall erudition-mcp`" → **keep** · `uv tool upgrade --reinstall` fails after an install of Erudition's own, and uv names the setting. Belongs in the README's Recovery section.
@@ -413,15 +420,16 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
   - a crafted text stalls the phone pattern → **fix 17** · Run: 20,000 signs take 0.54 s and the time grows with the square; a bound of 40 in the pattern ends it (`erudition/access_plan.py:602`).
   - a repo behind a disk that isn't mounted → **delete** · right again at the next start. Not run.
   - `.mirror-*` and `.memory-*` leftovers → **fix 14** · `erudition/memory_sync.py:285`, `erudition/memories.py:395`.
-  - T3 Code's home and the memory folder are denied as written, a lost record, `git init` in a linked folder → **delete** · each needs an odd setup. Not run.
-  - `bootstrap` refuses a byte order mark → **delete** · Run: `doctor` says which file and why.
+  - T3 Code's home is denied as written only → **gone** · (second reading) 991e572, `erudition/denyrules.py:766`. Run on Windows with a junction.
+  - the memory folder is denied as written, a lost record, `git init` in a linked folder → **delete** · each needs an odd setup. Not run.
+  - `bootstrap` refuses a byte order mark → **fix 23** · (second reading) as above.
 - "Small ones from v21/22's review" → **delete** · 8 to 17 ms, a home folder of nobody, letters composed two ways.
 - "Two ways a work account's lint still tells" → **delete** · tell only whether a file is there, to someone with a shell who sets it up. Not run.
 - "A vault that is itself replaced" → **delete** · nobody replaces a vault while a command reads it.
 - "A folder that can't be listed is skipped" → **gone** · 299e003, `erudition/lint.py:397`: the lint's answer names the folder.
 - "On Windows a launcher whose Python is gone" → **gone** · taken into v22/02.
 - "Six tests of `tests/test_ui_server.py` fail" → **fix 19** · the same six.
-- "A `current` that another program holds" → **delete** · the next upgrade says it right. Not run.
+- "A `current` that another program holds" → **gone** · (second reading) 593c726 and 7f152e7, `erudition/upgrade.py:1379`.
 - "Ending the guard's launcher alone" → **delete** · it judges one command and ends.
 - "A signal to the guard's launcher" → **delete** · only the session's own user can send one.
 - "A command line with a `\` or a `?`" → **delete** · an old version's folder stays a little longer.
@@ -466,17 +474,19 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 - "Small ones of the PowerShell guard" → **delete** · two readers in the code, a message that says a thing twice. Not run.
 - "More small ones of the deny rules" → **delete** · too much is closed, never too little, or an account was renamed. Not run.
 - "Small ones of an approval (v21/19" → **in parts**
-  - an account taken out of the manifest keeps its last rules → **keep** · in the line of "`erudition scope remove`": an account taken out by hand keeps the access it last had, and the approval doesn't say so. Not run.
+  - an account taken out of the manifest keeps its last rules → **gone** · (second reading) 820935c; `tests/test_access_plan.py:1829`, case "gone": run, passes.
   - links that close a folder too many, an emptied settings file, names that differ in case only → **delete** · nearly all close too much. `.mirror-*` is fix 14. Not run.
 - "More Windows spellings the guard lets through" → **keep** · in the line "What the guard lets through". Run on macOS: `C:/../Users/…` passes. Needs a run on Windows.
-- "The canary's forms run a Windows machine out" → **delete** · only with six workers at once; four hold.
+- "The canary's forms run a Windows machine out" → **gone** · (second reading) 4c7ad0b. Run on Windows with six workers: at most 903 waiting connections of 16,384.
 - "More of the guard's rare forms" → **keep** · in the line "What the guard lets through". Not run.
 - "Small ones of the update button" → **in parts**
   - "Erudition has stopped" during an install, and nothing on Home → **fix 4** · `erudition/ui_static/server.js:45`, `erudition/updates.py:48`.
   - doctor's older line under "To fix" → **delete** · until doctor runs again.
   - "Erudition has stopped." beside Install → **fix 4** · the same text.
 - "Memories asks by a timer of its own" → **fix 2** · `erudition/ui_static/memories.js:40`.
-- "What the first move leaves behind" → **delete** · the move from 0.20 to 0.22, done on both machines (v21/26).
+- "What the first move leaves behind" → **in parts**
+  - a start while `current` is swapped ends with 1 and a call gets through → **gone** · (second reading) taken into v22/02, rule 1.
+  - the rest → **delete** · the move from 0.20 to 0.22, done on both machines (v21/26).
 - "\"Keep\" can say busy though" → **fix 8** · the answer is built after the write (`erudition/ui.py:1594`). Not run.
 - "More small ones of the rules' lint" → **in parts**
   - a held file with a client's name in its title is named in full → **delete** · in the person's own terminal. Not run.
@@ -502,9 +512,12 @@ Every point of `specs/backlog.md` as it stood at 4a03991, found by its first wor
 - "Small ones of the page's server on Windows" → **in parts**
   - `ui-check-*` folders stay → **fix 18** · `scripts/ui_check.py:915`. Needs a run on Windows.
   - six tests that compare a pid → **fix 19** · the same six.
-  - every file held, a byte order mark, a paused server → **delete** · the page waits or says so. Not run.
+  - a byte order mark → **fix 23** · (second reading) as above.
+  - every file held, a paused server → **delete** · the page waits or says so. Not run.
 - "Small ones of links that outlive the server" → **delete** · a held file, a step back to 0.22.0, a clock set back. Not run.
-- "Small ones of the deny rules on Windows" → **delete** · another machine's name, network paths, junctions made on purpose. Not run.
+- "Small ones of the deny rules on Windows" → **in parts**
+  - a manifest with a byte order mark → **fix 23** · (second reading) Run on Windows: `Set-Content -Encoding utf8` writes the mark, and the manifest is "invalid" at line 1.
+  - another machine's name, network paths, junctions made on purpose → **delete** · Not run.
 - "What the first move to 0.22.0 left unclear" → **in parts**
   - `upgrade --back` and uv's old version → **fix 5** · `erudition/upgrade.py:1142`.
   - `zone add` and a path that isn't there → **fix 13** · `erudition/access_cli.py:285`; only `doctor` tells of it.
