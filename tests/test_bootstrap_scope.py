@@ -199,19 +199,20 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
         for group in groups
         for hook in group["hooks"]
     ]
-    for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate", "prompt"):
+    for name in ("session-start", "stop", "session-end", "ticket-gate", "prompt"):
         assert f"erudition hook {name} --scope tundra" in commands
     assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse", "UserPromptSubmit"}
     filters, = settings["hooks"]["PostToolUse"]
-    assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tundra"]
+    assert filters["hooks"] == [bootstrap.scope_hook("thread-filter", "tundra")]
     read = ("thread_read", "thread_search", "thread_wait", "queue", "pending_request", "project_read")
     assert all(re.fullmatch(filters["matcher"], f"mcp__t3-code__t3_{tool}") for tool in read)
     assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
-    assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
-        "Bash": ["erudition hook git-guard --scope tundra"],
-        "PowerShell": ["erudition hook git-guard --scope tundra"],
-        "mcp__.*__(pull_request_merge|merge_pull_request)": ["erudition hook git-guard --scope tundra"],
-        "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tundra"],
+    guard = bootstrap.scope_hook("git-guard", "tundra")
+    assert {g["matcher"]: g["hooks"] for g in settings["hooks"]["PreToolUse"]} == {
+        "Bash": [guard],
+        "PowerShell": [guard],
+        "mcp__.*__(pull_request_merge|merge_pull_request)": [guard],
+        "Edit|Write|NotebookEdit": [{"type": "command", "command": "erudition hook ticket-gate --scope tundra"}],
     }
 
     rule = bootstrap.vault_rule(setup["vault"])
@@ -733,3 +734,114 @@ def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, 
         assert "↷ skills: 0 already linked" in out
     if case == "broken interface":
         assert "Projects: Amber, Tundra" in (config / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+# --- the net under git-guard and thread-filter (v22/02) -----------------------
+
+
+def _as_0_24_1_wrote(settings):
+    """These settings with each hook's command as Erudition up to 0.24.1 has it."""
+    old = json.loads(json.dumps(settings))
+    for event, matcher, hook in bootstrap.SCOPE_HOOKS:
+        group = next(g for g in old["hooks"][event] if g.get("matcher") == matcher)
+        group["hooks"] = [{"type": "command", "command": f"erudition hook {hook} --scope tundra"}]
+    return old
+
+
+def _write_settings(setup, settings):
+    (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+def _hooks_of(settings):
+    return [(event, group.get("matcher"), hook) for event, groups in settings["hooks"].items() for group in groups for hook in group["hooks"]]
+
+
+@pytest.fixture
+def of_0_24_1(setup, capsys):
+    _run(setup, capsys, "--scope", "tundra")
+    new = _settings(setup)
+    old = _as_0_24_1_wrote(new)
+    assert sum(one not in _hooks_of(new) for one in _hooks_of(old)) == 4, "three times the guard, once the filter"
+    _write_settings(setup, old)
+    return new
+
+
+def test_doctor_warns_of_hooks_without_the_net_and_fails_nothing(setup, capsys, of_0_24_1):
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
+    assert code == 0 and "❌" not in out, out
+    [line] = [line for line in out.splitlines() if "hooks: settings.json" in line]
+    assert line.startswith("⚠️ hooks: settings.json runs git-guard and thread-filter as Erudition wrote them before 0.25.0")
+    assert "(erudition bootstrap --scope tundra renews them)" in line
+
+
+def test_bootstrap_puts_the_net_in_the_old_hooks_place(setup, capsys, of_0_24_1):
+    old = _settings(setup)
+    old["hooks"]["PreToolUse"][0]["hooks"] = [{"type": "command", "command": "echo mine"}, {**old["hooks"]["PreToolUse"][0]["hooks"][0], "timeout": 20}]
+    _write_settings(setup, old)
+    of_0_24_1["hooks"]["PreToolUse"][0]["hooks"] = [{"type": "command", "command": "echo mine"}, {**of_0_24_1["hooks"]["PreToolUse"][0]["hooks"][0], "timeout": 20}]
+
+    code, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
+    assert code == 0 and "• settings: would" in out and _settings(setup) == old
+    for says in ("✅ settings: scope hooks", "↷ settings: hooks and fragment already in place"):
+        code, out = _run(setup, capsys, "--scope", "tundra")
+        assert code == 0 and says in out, out
+        assert _settings(setup) == of_0_24_1
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
+    assert code == 0 and "✅ hooks: carry --scope tundra" in out
+
+
+def test_bootstrap_makes_one_hook_of_the_two_that_a_way_back_left(setup, capsys, of_0_24_1):
+    """0.24.1's bootstrap doesn't know the net and adds its own hook beside it."""
+    both = _settings(setup)
+    for (event, matcher, new), (_, _, old) in zip(_hooks_of(of_0_24_1), _hooks_of(both), strict=True):
+        if new != old:
+            next(g for g in both["hooks"][event] if g.get("matcher") == matcher)["hooks"] = [new, old]
+    assert len(_hooks_of(both)) == len(_hooks_of(of_0_24_1)) + 4
+    _write_settings(setup, both)
+    assert "❌" not in _doctor(setup, capsys, "--scope", "tundra")[1]
+
+    _run(setup, capsys, "--scope", "tundra")
+
+    assert _settings(setup) == of_0_24_1
+
+
+class Killed(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["before it", "after it"])
+@pytest.mark.parametrize("write", [1, 2])
+def test_a_bootstrap_that_is_killed_at_a_write_leaves_each_hook_once(setup, capsys, monkeypatch, of_0_24_1, write, before):
+    settings = _settings(setup)
+    settings["permissions"]["deny"].pop()
+    _write_settings(setup, settings)
+    replace, written = os.replace, []
+
+    def until(source, target, **how):
+        if Path(target).name == "settings.json":
+            written.append(target)
+            if before and len(written) == write:
+                raise Killed
+        replace(source, target, **how)
+        if len(written) == write:
+            raise Killed
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", until)
+        with pytest.raises(Killed):
+            _run(setup, capsys, "--scope", "tundra")
+    left = _hooks_of(_settings(setup))
+    assert left == _hooks_of(settings if (write, before) == (1, True) else of_0_24_1)
+
+    code, out = _run(setup, capsys, "--scope", "tundra")
+    assert code == 0 and _settings(setup) == of_0_24_1, out
+
+
+def test_the_net_of_another_account_is_none_of_this_ones(setup, capsys, of_0_24_1):
+    """As after an account got another name: its old hooks would check for an account that isn't there."""
+    other = json.loads(json.dumps(of_0_24_1).replace("--scope tundra", "--scope zeta"))
+    _write_settings(setup, other)
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
+    assert code == 1 and "runs without --scope" in out and "hook thread-filter --scope zeta" in out
+    _run(setup, capsys, "--scope", "tundra")
+    assert _settings(setup) == of_0_24_1
