@@ -1,0 +1,15 @@
+{
+  "name": ["R2", "reword, while its answer was on its way", ""],
+  "also": [["R2", "*, while its answer was on its way", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "press", "tab": 0, "k": "save reword 1"}
+  ],
+  "expected": "the page says “This changed meanwhile.”, so nothing of it was done",
+  "seen": "the notes hold it 1 times: the page's own change came back to it before the answer did, and it takes it for another's"
+}

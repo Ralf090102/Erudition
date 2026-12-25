@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from walks import world
+from walks.child import REFUSED
 from walks.finding import Finding
 from walks.mapping import Map, pattern
 
@@ -53,6 +54,8 @@ class Typed:
     is_orphan: bool = False
     """Whether that note went away since."""
     is_sent: bool = False
+    is_left: bool = False
+    """Whether its tab went after it was sent."""
     is_exact: bool = False
     """Whether the field is to hold just this. It holds only while the person
     does nothing else in that tab."""
@@ -86,10 +89,14 @@ class Claim:
     is_held: bool = False
     is_left: bool = False
     """Whether its tab went away meanwhile."""
+    left: str = ""
+    """What kept the page from sending it as its tab went, as its name says it."""
     since: Look | None = None
     """Its tab as it was when it began."""
     is_past: bool = False
     """Whether it takes back what was done already."""
+    was_so: bool = False
+    """Whether the disk showed it before another program wrote again."""
     others: int = 0
     """How often another program wrote since, or another tab did something to
     the same: then only what the page says is done is held against the disk."""
@@ -103,6 +110,7 @@ NOT_DONE = {
 }
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
+IS_SO = "it is so on the disk"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
@@ -228,6 +236,9 @@ class Judge:
     def step(self, step: dict[str, Any], looks: dict[int, Look]) -> None:
         """Called before the step is taken, with each tab as it is."""
         self.before = self.disk()
+        if step["do"] == "outside":
+            for claim in self.claims:
+                claim.was_so = claim.was_so or not claim.is_past and claim.holds() is None
         if step["do"] == "outside":  # what is so already isn't held against the page once another program changes it
             self.claims = [claim for claim in self.claims if not claim.toast or claim.verb.startswith("undo") or claim.holds() is not None]
         if step["do"] in ("press", "type", "key", "go", "back", "forward"):
@@ -267,9 +278,12 @@ class Judge:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
+        for one in self.typed:
+            one.is_left |= one.tab == tab
         for claim in self.claims:
             if claim.tab == tab:
                 claim.is_left = True
+                claim.left = ", as its page took the server for gone" if look and "has stopped" in look.out else ""
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         for one in self.typed:
@@ -594,8 +608,9 @@ class Judge:
         """What an account may never see stands nowhere at any moment; what it
         lost just now is gone once the page heard of it."""
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
+        shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else look.held  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
-        for how, marks in (("the answer", look.leaks), ("shown", [one for one in look.held if one[1].startswith(world.HIDDEN) or not is_untold])):
+        for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if one[1].startswith(world.HIDDEN) or not is_untold])):
             for where, mark in marks:
                 if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     waits = ""
@@ -611,10 +626,7 @@ class Judge:
             return False
         tab.run("() => __walk.hide(false)")
         self.stage.settle(QUIET)
-        is_gone = all(found != mark for _, found in tab.run("() => __walk.held()"))
-        if tab.hidden:
-            tab.run("() => __walk.hide(true)")
-        return is_gone
+        return all(found != mark for _, found in tab.run("() => __walk.held()"))
 
     def forbidden(self, tab: Tab, number: int) -> str:
         """The marks that may not show in the tab now, as a pattern."""
@@ -634,7 +646,7 @@ class Judge:
                 if is_quiet:
                     self.claims.remove(claim)
                     if claim.is_held and not claim.verb.startswith("undo") and self.stage.pid:
-                        self._hold(claim, claim.holds(), "it said so before the tab went")
+                        self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
                 continue
             new = [text for _, where, text in look.said if claim.row in ("", where) and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
@@ -660,7 +672,9 @@ class Judge:
             elif failed:
                 self.claims.remove(claim)
                 if not claim.others and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
-                    self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", ", before its answer came" if claim.since and look.lost > claim.since.lost else "")
+                    is_early = look.open or any(claim.done.search(text) for text in new)
+                    when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else ""
+                    self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", when)
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
@@ -676,9 +690,14 @@ class Judge:
             return ", refused after the person went on"
         return ""
 
-    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = "it is so on the disk", when: str = "") -> None:
-        if seen is not None:
+    def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = IS_SO, when: str = "") -> None:
+        if seen is not None and not (claim.was_so and expected == IS_SO):
             self._say("R2", f"{claim.verb}{when}", f"{said}, so {expected}", seen)
+
+    def _refused(self, about: str) -> str:
+        """A page that goes sends what waits for its Undo, and hears of no answer."""
+        noted = self.stage.vault.parent / REFUSED
+        return ", refused as the tab went" if noted.exists() and about in noted.read_text(encoding="utf-8").split("\n") else ""
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
         texts = notes(now)
@@ -715,7 +734,7 @@ class Judge:
             self.typed.remove(one)
             if self.place(look) == "out" or one.tab in self.ended:
                 continue
-            gone = ", after its note was renamed or deleted" if one.is_orphan else ""
+            gone = ", after its note was renamed or deleted" if one.is_orphan else self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
 
     def owed(self) -> list[Typed]:
@@ -737,6 +756,7 @@ class Judge:
 
 PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not \w+( to the inbox)?: )")
 SMALL = re.compile(r"\d+")
+ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$")}
 
 
 def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]], whole: Map) -> list[tuple[str, str, str]]:
@@ -762,11 +782,15 @@ def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]
     return found
 
 
-def is_number(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> bool:
-    """Whether both tabs show the same but for its numbers. What isn't in the
-    transcript is a sum's rest, and has a line of its own in the tree."""
-    both = [{SMALL.sub("#", _text(line)) for lines in side.values() for line in lines} for side in (own, new)]
-    return any(SMALL.search(text) for _, _, text in found) and all("Not in the transcript" in text or all(SMALL.sub("#", text) in shown for shown in both) for _, _, text in found)
+def alone(found: list[tuple[str, str, str]], own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> str:
+    """The one thing in which both tabs differ, when that has a name of its
+    own. What isn't in the transcript is a sum's rest, and has a line of its
+    own in the tree."""
+    for name, part in ALONE.items():
+        both = [{part.sub("", _text(line)) for lines in side.values() for line in lines} for side in (own, new)]
+        if any(part.search(text) for _, _, text in found) and all("Not in the transcript" in text or all(part.sub("", text) in shown for shown in both) for _, _, text in found):
+            return f", {name}"
+    return ""
 
 
 def _text(line: list[str] | tuple[str, ...]) -> str:
@@ -817,8 +841,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         found, where = others, region(others[:1], own, new)
     else:
         later = ", until the view is entered again"
-    if where and not later and is_number(found, own, new):
-        later = ", only a number"
+    if where and not later:
+        later = alone(found, own, new)
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))

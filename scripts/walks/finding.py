@@ -12,7 +12,7 @@ from typing import Any
 
 Step = dict[str, Any]
 Name = tuple[str, str, str]
-WHOLE = re.compile(r", (until|before|refused after|after its) ")
+WHOLE = re.compile(r", (until|before|while its|refused after|refused as|after its|as its) ")
 """A place that says by itself when it is so: the last step adds nothing."""
 TRIES = 90
 """How many new worlds one finding may cost to shorten."""

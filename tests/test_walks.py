@@ -25,7 +25,7 @@ from erudition import ui  # noqa: E402
 from walks import around, run  # noqa: E402
 from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map  # noqa: E402
-from walks.oracle import differences, is_number  # noqa: E402
+from walks.oracle import alone, differences  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -91,15 +91,16 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(tmp_path: Path) -> N
     assert run.which(known, ("R1", "home/#capture-text", "reload")) is None and run.which(known, ("R4", "note", "")) is None
 
 
-def test_two_tabs_that_differ_in_a_number_alone_are_told_from_others() -> None:
-    def alone(own: list[str], new: list[str]) -> bool:
+def test_what_two_tabs_differ_in_alone_has_a_name() -> None:
+    def said(own: list[str], new: list[str]) -> str:
         tabs = [{"app": [["", text, "", "Tree"] for text in texts]} for texts in (own, new)]
-        return is_number(differences(*tabs, Map.load()), *tabs)
+        return alone(differences(*tabs, Map.load()), *tabs)
 
-    assert alone(["40 items", "137k", "Reply"], ["41 items", "189k", "Reply"])
-    assert alone(["2 items", "44k", "Reply", "5k"], ["3 items", "52k", "Not in the transcript", "8k", "Reply", "5k"])
-    assert not alone(["40 items", "Reply"], ["41 items", "Reply", "The rest"])
-    assert not alone(["Reply", "Tool"], ["Tool", "Reply"])
+    assert said(["40 items", "137k", "Reply"], ["41 items", "189k", "Reply"]) == ", only a number"
+    assert said(["2 items", "44k", "Reply", "5k"], ["3 items", "52k", "Not in the transcript", "8k", "Reply", "5k"]) == ", only a number"
+    assert said(["the model · declared: always", "5k"], ["the model", "5k"]) == ", only what is declared"
+    assert said(["40 items", "Reply"], ["41 items", "Reply", "The rest"]) == ""
+    assert said(["Reply", "Tool"], ["Tool", "Reply"]) == ""
 
 
 def test_a_new_path_gets_the_next_number_of_its_rule_and_reads_as_it_was_found(tmp_path: Path) -> None:

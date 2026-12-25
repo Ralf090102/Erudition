@@ -48,6 +48,8 @@ MOST_TABS = 3
 MOST_READ = 5
 """How many of the documents it read last a tab still has open."""
 STEPS = 16
+LATER = ("a thread goes on", "a thread asks", "a thread is answered", "a thread ends", "a thread compacts", "T3 Code is gone", "T3 Code is silent", "T3 Code answers nonsense")
+"""After these some time goes by more often: for a while a thread counts as working, and T3 Code's word holds."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ class Tab:
     key: str
     page: str
     project: str
+    viewed: str = ""
+    """Another thread that the owner looks at; any page of the owner's may."""
     held: dict[str, Answer] = field(default_factory=dict)
     """The followed documents by their topics."""
     read: dict[str, Answer] = field(default_factory=dict)
@@ -90,8 +94,12 @@ class Tab:
     is_out: bool = False
     """Whether its login ended by something that happened: it never comes back."""
 
+    @property
+    def shown(self) -> str:
+        return self.viewed or self.thread
+
     def topics(self) -> list[str]:
-        return ["home", "active", f"thread:{self.thread}", f"settings:{self.thread}", f"project:{self.project}"]
+        return ["home", "active", f"thread:{self.shown}", f"settings:{self.shown}", f"project:{self.project}"]
 
     def document(self, topic: str) -> dict[str, Any]:
         found = self.held.get(topic)
@@ -126,21 +134,21 @@ NOT_ASKED = {
     "/api/upgrade": "it installs a version from PyPI", "/api/count": "it only counts, and nothing of a walk shows it to another account",
     "/api/thread": "a tab follows it", "/api/active": "a tab follows it",
 }
+"""Routes of the server that no read or write asks, each with its reason."""
 WRITES = ("approve", "discard", "edit", "capture", "add-objective", "tick", "untick", "reword", "move", "change-memory", "delete-memory",
           "restore-memory", "keep-memory", "set", "turn", "undo-setting", "compact", "seen", "sync", "refresh")
 """The first words of what `writes` gives."""
-"""Routes of the server that no read or write asks, each with its reason."""
 
 
 def reads(tab: Tab) -> dict[str, list[str]]:
     """What the tab can read now, by its kind."""
-    marks = tab.document(f"thread:{tab.thread}").get("story") or {}
+    marks = tab.document(f"thread:{tab.shown}").get("story") or {}
     cuts = [one["at"] for one in marks.get("events", []) if one.get("kind") == "compacted" and one.get("unnamed")]
     found = {
         "note": [world.OVEN, world.BEDS, world.SECRET, world.BAKERY, world.GARDEN, world.MENU, world.DAILY, "01-Projects/Nowhere.md"],
         "objectives": [*NOTES], "decisions": [*NOTES], "roadmap": [*NOTES], "inputs": [*NOTES], "activity": [*NOTES],
         "search": ["oven", "Bakery", "bed", world.HIDDEN, "zzz"], "memories": [""], "memory-tidy": [""], "look": [""], "image": ["01-Projects/Bakery/oven.png"],
-        "load-tree": [tab.thread, *world.THREADS], "routine": [tab.thread, *world.THREADS], "split": [tab.thread], "unnamed": [f"{tab.thread} {at}" for at in cuts],
+        "load-tree": [tab.shown, *world.THREADS], "routine": [tab.shown, *world.THREADS], "split": [tab.shown], "unnamed": [f"{tab.shown} {at}" for at in cuts],
         "access": [""],
     }
     return {kind: [f"{kind} {about}".rstrip() for about in them] for kind, them in found.items()}
@@ -165,7 +173,7 @@ def writes(tab: Tab, n: int, today: str) -> Iterator[tuple[str, Callable[[str], 
     yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
-    yield "compact", lambda text: Write("/api/compact", {"thread": tab.thread, "instructions": text}, lambda answer: "asked" in answer,
+    yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,
                                         lambda was, now: _once(now, "bin/t3-sent/", text))
     tidy = tab.read.get("memory-tidy")
     if tidy and tidy.is_made:
@@ -186,7 +194,7 @@ def _once(now: Files, folder: str, text: str) -> str | None:
 
 
 def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
-    waiting = (tab.document("home").get("needs_you") or {}).get("items", []) + (tab.document(f"thread:{tab.thread}").get("drafts") or [])
+    waiting = (tab.document("home").get("needs_you") or {}).get("items", []) + (tab.document(f"thread:{tab.shown}").get("drafts") or [])
     for one in {one["id"]: one for one in waiting if one.get("kind") == "draft"}.values():
         id, line = one["id"], one["line"]
 
@@ -267,17 +275,17 @@ def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             yield f"set {name} {value}", lambda text, name=name, value=value: Write(
                 "/api/settings", {name: value}, lambda answer: "settings" in answer,
                 lambda was, now: None if json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(who, {}).get(name) == value else f"{name} isn't {value} in the file")
-    settings = (tab.document(f"settings:{tab.thread}").get("settings") or {})
+    settings = (tab.document(f"settings:{tab.shown}").get("settings") or {})
     place = f"home/{'.claude-acme' if tab.account else '.claude'}/settings.json"
     for key, state in (settings.get("servers") or {}).items():
         other = "on" if "off" in json.dumps(state) else "off"
         yield f"turn {other} {key}", lambda text, key=key, to=other: Write(
-            "/api/context-setting", {"thread": tab.thread, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
+            "/api/context-setting", {"thread": tab.shown, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
             lambda was, now: None if (f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))) == (to == "off")
             else f"{key} isn't {to} in {place}")
     for one in settings.get("changed") or []:
         if isinstance(one, dict) and isinstance(one.get("id"), str):
-            yield f"undo-setting {one.get('key', '')}", lambda text, id=one["id"]: Write("/api/context-setting/undo", {"thread": tab.thread, "change": id}, lambda answer: "ok" in answer, lambda was, now: None)
+            yield f"undo-setting {one.get('key', '')}", lambda text, id=one["id"]: Write("/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer, lambda was, now: None)
 
 
 # --- one try ------------------------------------------------------------------------------------
@@ -399,8 +407,9 @@ class Try:
         for tab in self.stage.tabs:
             self.follow(tab)
         while then > 0:
-            self.stage.settle(min(1.0, then))
-            then -= 1.0
+            goes = 5.0 if then > 20 else min(1.0, then)
+            self.stage.settle(goes)
+            then -= goes
             news = any([self.follow(tab) for tab in self.stage.tabs])
         if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
             self.stage.settle(0)
@@ -475,9 +484,12 @@ class Try:
 
     def _show(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab
-        if tab.project == step["path"]:
+        if step["path"] in (tab.project, tab.viewed or tab.thread) or tab.account and step["path"] in world.THREADS:
             return None
-        tab.project = step["path"]
+        if step["path"] in world.THREADS:
+            tab.viewed = step["path"]
+        else:
+            tab.project = step["path"]
         return True
 
     def _read(self, step: Step, tab: Tab | None) -> bool | None:
@@ -668,7 +680,10 @@ class Walker:
             account = lot.choice(("", world.ACCOUNT))
             return {"do": "open", "account": account, "thread": lot.choice([thread for thread, who in one.bound.items() if who == account] or ["thread-garden"])}
         tab = lot.randrange(len(tabs))
-        kind = lot.choices(("outside", "read", "write", "again", "show", "server", "wait", "night", "bind"), (34, 26, 24, 3, 4, 5, 2, 1, 1))[0]
+        kind = lot.choices(("outside", "read", "write", "again", "show", "server", "wait", "night", "bind"), (36, 20, 20, 2, 5, 5, 6, 1, 5))[0]
+        last = one.steps[-1] if one.steps else {}
+        if last.get("what") in LATER and lot.random() < 0.3:
+            kind = "wait"
         step: Step | None = None
         match kind:
             case "outside":
@@ -688,7 +703,7 @@ class Walker:
             case "again":
                 step = {"do": "again", "tab": tab}
             case "show":
-                step = {"do": "show", "tab": tab, "path": lot.choice(NOTES)}
+                step = {"do": "show", "tab": tab, "path": lot.choice((*NOTES, *(world.THREADS if not tabs[tab].account else ())))}
             case "server":
                 step = {"do": "server", "what": lot.choice(("starts again", "comes back in a new version", "is killed"))}
             case "wait":

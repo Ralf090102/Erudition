@@ -3,8 +3,12 @@
   python scripts/walks/run.py --minutes 60 --walkers 4     a random walk; ends 1 when it found something new
   python scripts/walks/run.py --path <file> [--shots <folder>]     one path, with a picture after each step
   python scripts/walks/run.py --saved                      every path in paths/, as CI does; ends 1 when one fails
-  python scripts/walks/run.py --teeth                      four pages broken on purpose: each rule has to find its own
+  python scripts/walks/run.py --teeth                      pages broken on purpose: each rule has to find its own
   python scripts/walks/run.py --server --minutes 5         a random walk of the server alone, without a browser
+
+A sixth of a random walk's time goes to the server alone (`--page` leaves it
+out): a document that it keeps too long looks the same in each tab, and only a
+new server tells.
 
 Run it with the playwright package beside this repo:
 
@@ -253,10 +257,15 @@ def as_walker(given: argparse.Namespace) -> None:
 
 
 class Report:
-    def __init__(self) -> None:
-        self.began = time.monotonic()
+    """What the walks of one kind did: through the page, or with the server alone."""
+
+    def __init__(self, is_server: bool) -> None:
+        self.is_server, self.began = is_server, time.monotonic()
+        self.folder = PATHS / "server" if is_server else PATHS
+        self.paths = known_ones(self.folder)
         self.steps, self.walks, self.peak, self.restarts = 0, 0, 0, 0
-        self.took = 0.0
+        self.took = self.walked = 0.0
+        """Seconds: of the steps alone, and of all its walkers' time."""
         self.done: dict[Any, Counter[tuple[str, str]]] = {}
         self.how: dict[Any, Counter[tuple[str, str]]] = {}
         self.known: Counter[str] = Counter()
@@ -266,7 +275,7 @@ class Report:
         self.is_found = False
         self.last: dict[Any, tuple[float, dict[str, Any]]] = {}
 
-    def hear(self, who: Any, one: dict[str, Any], known: Known) -> None:
+    def hear(self, who: Any, one: dict[str, Any]) -> None:
         self.last[who[0]] = time.monotonic(), one
         if "step" in one:
             self.steps += 1
@@ -279,7 +288,7 @@ class Report:
             self.lost.append(one["lost"])
         if "again" in one:
             name = tuple(one["again"])
-            file = which(known, name)  # type: ignore[arg-type]
+            file = which(self.paths, name)  # type: ignore[arg-type]
             if file:
                 self.known[file] += 1
             elif name in self.new:
@@ -299,15 +308,14 @@ class Report:
         if "once" in one:
             self.unsteady.append(one)
 
-    def tell(self, rows: list[tuple[str, str, bool]], folder: Path) -> bool:
-        """Print it all: `rows` are the ways there are, each with its part and
-        whether only the owner has it. Returns whether something new was found."""
+    def tell(self) -> bool:
+        """Print it all. Returns whether something new was found."""
         from walks.finding import Finding, save
 
-        ran = time.monotonic() - self.began
+        rows = ways(self.is_server)
         done: Counter[tuple[str, str]] = sum(self.done.values(), Counter())
         how: Counter[tuple[str, str]] = sum(self.how.values(), Counter())
-        print(f"\n{self.steps} steps in {self.walks} whole walks, {self.steps / ran * 60:.0f} a minute; {self.peak} MB at most; {self.restarts} walkers begun again, {len(self.lost)} walks broke off")
+        print(f"\n{'the server alone' if self.is_server else 'the page'}: {self.steps} steps in {self.walks} whole walks, {self.steps / max(self.walked, 1) * 60:.0f} a minute for each walker; {self.peak} MB at most; {self.restarts} walkers begun again, {len(self.lost)} walks broke off")
         accounts = ("", "acme")
         print("\nways walked, the owner's and the work account's:")
         for name, part, is_owners in sorted(rows, key=lambda row: (row[1], sum(done[row[0], account] for account in accounts))):
@@ -321,7 +329,7 @@ class Report:
             print(f"\na walk broke off: {text}")
         print(f"\nknown failures: {sum(self.known.values())}")
         for file, count in self.known.most_common():
-            print(f"  {count:6}  {(folder / 'open').relative_to(HERE.parent.parent)}/{file}")
+            print(f"  {count:6}  {(self.folder / 'open').relative_to(HERE.parent.parent)}/{file}")
         if self.unsteady:
             print(f"\nseen, and not each time on the same steps: {len(self.unsteady)}")
             for one in self.unsteady:
@@ -347,23 +355,29 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
     return rows + [(title(one), "around", False) for one in whole.around] + [(title(one), "moves", False) for one in whole.moves]
 
 
+def server_share(given: argparse.Namespace) -> float:
+    """How many minutes the last walker begins with the server alone: a sixth
+    of all there are. What a server keeps too long shows in no other tab of it."""
+    return 0.0 if given.page or given.walks else min(given.minutes * given.walkers / 6, given.minutes / 2, 15)
+
+
 def walk(given: argparse.Namespace) -> int:
-    folder_of_paths = PATHS / "server" if given.server else PATHS
-    known, report = known_ones(folder_of_paths), Report()
     seed = given.seed or str(int(time.time()))
     print(f"seed {seed}, {given.walkers} walkers, {f'{given.walks} walks each' if given.walks else f'{given.minutes} minutes'}", flush=True)
     log = open(given.log, "w", buffering=1, encoding="utf-8") if given.log else None
-    until = time.monotonic() + given.minutes * 60
+    until, share, reports = time.monotonic() + given.minutes * 60, server_share(given), {}
     lock = threading.Lock()
     with a_lane() as port, a_run() as (folder, tell):
-        running: dict[int, tuple[subprocess.Popen[str], threading.Thread]] = {}
+        running: dict[int, tuple[subprocess.Popen[str], threading.Thread, Report, float]] = {}
 
         def start(number: int, turn: int) -> None:
             own = folder / f"{number}-{turn}"
             own.mkdir()
+            is_server = given.server or bool(share) and number == given.walkers - 1 and time.monotonic() < until - (given.minutes - share) * 60 - 10
+            report = reports.setdefault(is_server, Report(is_server))
             words = ["--as-walker", "--folder", str(own), "--port", str(port + 2 * PORTS * number + PORTS * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
-            words += ["--server"] if given.server else []
-            words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60)]
+            words += ["--server"] if is_server else []
+            words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60 - (given.minutes - share if is_server and not given.server else 0))]
             errors = open(own / "errors.log", "w", encoding="utf-8")
             process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                        text=True, encoding="utf-8", env=environment(own), start_new_session=True)
@@ -373,25 +387,26 @@ def walk(given: argparse.Namespace) -> int:
                 assert process.stdout
                 for line in process.stdout:
                     with lock:
-                        report.hear((number, turn), json.loads(line), known)
+                        report.hear((number, turn), json.loads(line))
                         if log:
                             log.write(json.dumps({"walker": number, "turn": turn, **json.loads(line)}, ensure_ascii=False) + "\n")
 
             thread = threading.Thread(target=listen, daemon=True)
             thread.start()
-            running[number] = process, thread
+            running[number] = process, thread, report, time.monotonic()
             report.last[number] = time.monotonic(), {"begins": "its first walk"}
 
         turns = Counter[int]()
         try:
             for number in range(given.walkers):
                 start(number, 0)
-            while running and not (given.first and report.is_found):
+            while running and not (given.first and any(report.is_found for report in reports.values())):
                 time.sleep(LOOK_EVERY)
                 them = processes()
-                families = {number: family(them, process.pid) for number, (process, _) in running.items()}
-                report.peak = max(report.peak, sum(one[3] for each in families.values() for one in each) // 1024)
-                for number, (process, thread) in list(running.items()):
+                families = {number: family(them, one[0].pid) for number, one in running.items()}
+                for report in reports.values():
+                    report.peak = max(report.peak, sum(one[3] for each in families.values() for one in each) // 1024)
+                for number, (process, thread, report, began) in list(running.items()):
                     megabytes = sum(one[3] for one in families[number]) // 1024
                     is_too_much = megabytes > MOST_MB or len(families[number]) > MOST_PROCESSES or shutil.disk_usage(folder).free < LEAST_FREE_GB << 30
                     is_late = not given.walks and time.monotonic() > until + 60
@@ -404,21 +419,25 @@ def walk(given: argparse.Namespace) -> int:
                     end_all(str(folder / f"{number}-{turns[number]}"), [process.pid])
                     process.wait()
                     thread.join(5)
+                    report.walked += time.monotonic() - began
                     del running[number]
-                    if process.returncode and not is_late:
+                    is_lost = bool(process.returncode) and not is_late
+                    if is_lost:
                         said = (folder / f"{number}-{turns[number]}" / "errors.log").read_text(encoding="utf-8")[-1500:]
                         if log:
                             log.write(json.dumps({"walker": number, "errors": said}) + "\n")
                         report.lost.append(f"walker {number} took {megabytes} MB in {len(families[number])} processes" if is_too_much
                                            else f"walker {number} was stuck at {json.dumps(report.last[number][1], ensure_ascii=False)}\n{said}" if is_stuck else said or f"walker {number} ended with {process.returncode}")
+                    if not given.walks and until - time.monotonic() > 20 and report.restarts < 40:
+                        report.restarts += is_lost
                         shutil.rmtree(folder / f"{number}-{turns[number]}", ignore_errors=True)
-                        if not given.walks and until - time.monotonic() > 20 and report.restarts < 40:
-                            report.restarts += 1
-                            turns[number] += 1
-                            start(number, turns[number])
+                        turns[number] += 1
+                        start(number, turns[number])
         except KeyboardInterrupt:
             print("\nended early", flush=True)
-    return int(report.tell(ways(given.server), folder_of_paths))
+        for _, _, report, began in running.values():
+            report.walked += time.monotonic() - began
+    return int(any([report.tell() for _, report in sorted(reports.items())]))
 
 
 # --- saved paths --------------------------------------------------------------------------------
@@ -513,7 +532,7 @@ def main() -> int:
     told.add_argument("--log", default="")
     told.add_argument("--path", default="")
     told.add_argument("--shots", default="")
-    for name in ("--saved", "--teeth", "--server", "--first", "--as-walker"):
+    for name in ("--saved", "--teeth", "--server", "--page", "--first", "--as-walker"):
         told.add_argument(name, action="store_true")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)

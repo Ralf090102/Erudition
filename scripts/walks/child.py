@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
+REFUSED = "refused"
+"""The file beside the vault with the drafts that the server didn't settle."""
 CLOCK = struct.Struct("dd")
 """Seconds since the start: for deadlines, and for the date."""
 
@@ -116,6 +118,10 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
     time.monotonic = Deadlines(clock)  # type: ignore[assignment]
 
 
+def is_split_under_way(server) -> bool:
+    return server.walk_splits["asked"] != server.walk_splits["done"] or not server.warmer.queue.empty()
+
+
 def busy(server) -> list[str]:
     """What still works beside the server, by name."""
     working = []
@@ -125,7 +131,7 @@ def busy(server) -> list[str]:
         working.append("t3")
     if server.doctor.running:
         working.append("doctor")
-    if server.walk_splits["asked"] != server.walk_splits["done"] or not server.warmer.queue.empty():
+    if is_split_under_way(server):
         working.append("split")
     for name, one in (("inputs", server.inputs), ("memories", server.tidying)):
         if any(vars(held).get("queue") for held in (one, *(value for value in vars(one).values() if hasattr(value, "__dict__")))):
@@ -190,6 +196,41 @@ def counted(server) -> None:
             server.walk_splits["done"] += 1
 
     server.warmer.split = one
+
+
+def waits_for_others(ui) -> None:
+    """A document that is asked for while T3 Code is being asked, or while a
+    thread is split, waits a moment for that, once for each word of T3 Code:
+    else a busy machine decides which of the two comes first. A slow T3 Code is
+    a disturbance of its own."""
+    ask, waited = ui.Server.ask, set()
+
+    def after(self, *given, **more):
+        until = time.perf_counter() + 0.5
+        while time.perf_counter() < until and (is_split_under_way(self) or any(one not in waited for one in list(self.t3.asking.values()))):
+            time.sleep(0.002)
+        waited.update(self.t3.asking.values())
+        return ask(self, *given, **more)
+
+    ui.Server.ask = after
+
+
+def notes_refusals(ui, place: Path) -> None:
+    """Each draft that the server didn't settle goes into a file: a page that
+    is going sends its last approvals and hears of no answer."""
+    drafts = ui._ROUTES["/api/drafts"]
+
+    def noted(self, body, view):
+        ids, settled = [*body.get("approve", ()), *body.get("discard", ())], []
+        try:
+            answer = drafts(self, body, view)
+            settled = [*answer["approved"], *answer["discarded"]]
+            return answer
+        finally:
+            with place.open("a", encoding="utf-8") as lines:
+                lines.writelines(f"{id}\n" for id in ids if id not in settled)
+
+    ui._ROUTES["/api/drafts"] = noted
 
 
 def limits_of_a_walk(**more):
@@ -265,6 +306,8 @@ def serve(order: dict, first_port: int, answers: int) -> None:
         os.write(answers, (json.dumps(said) + "\n").encode())
 
     ui.Server.__init__, ui._show = init, say
+    waits_for_others(ui)
+    notes_refusals(ui, Path.home().parent / REFUSED)
     code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
     os._exit(code)
 

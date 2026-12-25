@@ -1,0 +1,14 @@
+{
+  "name": ["R2", "discard, as its page took the server for gone", ""],
+  "also": [["R2", "*, as its page took the server for gone", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d2", "then": 1.2},
+    {"do": "wait", "then": 1.2},
+    {"do": "reload", "tab": 0}
+  ],
+  "expected": "it said so before the tab went, so it is so on the disk",
+  "seen": "the draft stands 0 times in the Log and 1 times among what waits: a page that takes its server for gone sends nothing as it goes, and lets the tab go without asking"
+}

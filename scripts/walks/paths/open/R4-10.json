@@ -1,6 +1,6 @@
 {
-  "name": ["R4", "thread/app/How it got here", "a note is deleted"],
-  "also": [["R4", "thread/app/How it got here", "a note is renamed"]],
+  "name": ["R4", "thread/app/How it got here, only what is declared", "a note is deleted"],
+  "also": [["R4", "thread/app/How it got here, only what is declared", "*"]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
