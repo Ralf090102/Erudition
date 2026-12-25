@@ -3,7 +3,9 @@ around them, kept as data in `maps/*.json`, one file a part of the page.
 
 A part holds
 - `places`: `{name, at, what, follows}`. `follows` is false for a view that is
-  read again only when its tab is shown again;
+  read again only when its tab is shown again, and `once` names the sections
+  that are read only when the view is entered, `late` those that may take
+  longer than others, with the seconds;
 - `controls`: `{k, does, kind, on, …}`. `k` is the `data-k` with `*` for what
   differs, `kind` one of `KINDS`, `on` the places it stands on. `of` names the
   key as the script writes it, when that says less (`save *` for `save draft
@@ -13,7 +15,9 @@ A part holds
 - `left_out`: `{k, why}`, the controls no walk presses;
 - `named`: `{in, by, k}`: where a script gives a control a key by a name and
   not by a text, the keys that this name can be;
-- `around`: `{do, does, …}`, what happens beside the controls.
+- `moves` and `around`: `{do, does, …}`, what a person does with the tab, and
+  what happens beside it;
+- `alone`: `{k, why}`, the controls whose state only their own tab knows.
 
 `drawn` reads the page's scripts and tells every key that they can give a
 control, so a test can hold the map to them. `specs/v22/map.md` is `render()`."""
@@ -101,6 +105,14 @@ class Map:
     @cached_property
     def around(self) -> list[dict[str, Any]]:
         return self._all("around")
+
+    @cached_property
+    def alone(self) -> list[dict[str, Any]]:
+        return self._all("alone")
+
+    @cached_property
+    def moves(self) -> list[dict[str, Any]]:
+        return self._all("moves")
 
     @cached_property
     def named(self) -> dict[tuple[str, str], list[str]]:

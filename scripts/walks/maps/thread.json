@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "thread", "is": "#/thread(/.*)?", "at": "#/thread/{thread}", "what": "a thread: how full it is, what fills it, its story, its project", "follows": true}
+    {"name": "thread", "is": "#/thread(/.*)?", "at": "#/thread/{thread}", "what": "a thread: how full it is, what fills it, its story, its project", "follows": true, "late": {"app/How it got here": 6}}
   ],
   "controls": [
     {"k": "mark *", "does": "shows what a point of the ridge stands for", "kind": "show", "on": ["home", "thread"]},
@@ -28,6 +28,9 @@
   ],
   "left_out": [
     {"k": "share", "why": "a figure that only holds the focus; pressing it does nothing"}
+  ],
+  "alone": [
+    {"k": "compact *", "why": "what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told"}
   ],
   "named": [
     {"in": "context.js", "by": "key", "k": ["open fills/*"]},

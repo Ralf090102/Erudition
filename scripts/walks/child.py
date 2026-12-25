@@ -75,6 +75,14 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
         def today(cls):
             return (start + dt.timedelta(seconds=clock.date())).astimezone().date()
 
+    replace = os.replace
+
+    def written_now(source, target, **more):
+        at = start.timestamp() + clock.date()
+        os.utime(source, (at, at))
+        replace(source, target, **more)
+
+    os.replace = written_now
     dt.datetime, dt.date = Moved, MovedDay  # type: ignore[misc]
     time.monotonic = lambda: monotonic() + clock.deadlines()
 

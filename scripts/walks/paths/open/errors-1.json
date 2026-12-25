@@ -1,0 +1,10 @@
+{
+  "name": ["errors", "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js", "a file is held"],
+  "world": "scripts/walks/world.py",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a file is held", "n": 1}
+  ],
+  "expected": "the page works without an error",
+  "seen": "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js"
+}

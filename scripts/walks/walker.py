@@ -91,6 +91,8 @@ class Walk:
     one: Try
     chooser: Chooser
     number: int
+    lot: str
+    say: Callable[[dict[str, Any]], None]
     plan: deque[Step] = field(default_factory=deque)
     tab: int = 0
     target: tuple[str, str] | None = None
@@ -296,7 +298,7 @@ class Walk:
             return self._opened(lot, lot.choice(("", world.ACCOUNT)))
         tab = self.tab = lot.choice(tabs)
         is_hidden = self.stage.tabs[tab].hidden  # type: ignore[union-attr]
-        them = {name: one for one in self.one.map._all("moves") if (name := title(one)) not in ("show" if not is_hidden else "hide", "wait")}
+        them = {name: one for one in self.one.map.moves if (name := title(one)) not in ("show" if not is_hidden else "hide", "wait")}
         one = them[self.chooser._least(lot, [(name, self.account(tab)) for name in them], 5)[0]]
         step: Step = {"do": one["do"], "tab": tab}
         match one["do"]:
@@ -321,7 +323,7 @@ class Walk:
     # --- doing it ------------------------------------------------------------------------------
 
     def next(self, kind: str, n: int) -> Step | None:
-        lot = random.Random(f"{n}/{self.number}/{self.taken}")
+        lot = random.Random(f"{self.lot}/{n}/{self.number}/{self.taken}")
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
         if self.plan:
@@ -349,8 +351,10 @@ class Walk:
         """Take one step of this kind, and count it."""
         step = self.next(kind, n)
         self.taken += 1
-        if step is None:
+        if step is None or step.get("tab", 0) >= max(1, len(self.stage.tabs)):
+            self.plan.clear()
             return
+        self.say({"begins": step})
         before = {number: set(look.keys()) for number, look in self.one.looks.items()}
         account = self.account(step["tab"]) if "tab" in step else ""
         place = self.place(step["tab"]) if "tab" in step else ""
@@ -422,16 +426,18 @@ def simpler(step: Step) -> Iterator[Step]:
         yield {**step, "thread": None}
 
 
-def shorten(stage: Stage, whole: Map, steps: list[Step], at: list[dict[int, str]], wanted: Name, tries: int = TRIES) -> tuple[list[Step], Finding] | None:
+def shorten(stage: Stage, whole: Map, steps: list[Step], at: list[dict[int, str]], wanted: Name,
+            is_over: Callable[[], bool] = lambda: False, say: Callable[[dict[str, Any]], None] = lambda one: None) -> tuple[list[Step], Finding] | None:
     """The fewest steps that still end in `wanted`; None when the walk itself
     doesn't end in it again."""
-    left = tries
+    left = TRIES
 
     def ends(them: list[Step]) -> tuple[list[Step], Finding] | None:
         nonlocal left
-        if left <= 0:
+        if left <= 0 or is_over():
             return None
         left -= 1
+        say({"tries": len(them)})
         found, one = play(stage, whole, them, wanted)
         return (one.steps, found) if found else None
 
@@ -470,13 +476,16 @@ class Walker:
 
     make_stage: Callable[[], Stage]
     seed: str
-    known: dict[Name, str]
-    """What is known, by its name, with the file that holds it."""
+    is_known: Callable[[Name], Any]
+    """Whether a failure of this name has its path already."""
     say: Callable[[dict[str, Any]], None]
     is_over: Callable[[], bool]
+    is_late: Callable[[], bool]
+    """Whether what was found last may not be shortened any further."""
     map: Map = field(default_factory=Map.load)
     same: dict[Name, Name] = field(default_factory=dict)
     """What the same fault was called on another way."""
+    told: set[Name] = field(default_factory=set)
     number: int = 0
     lost: int = 0
     story: Path | None = None
@@ -533,7 +542,7 @@ class Walker:
         for _ in range(3):
             try:
                 self.stage = self.stage or self.make_stage()
-                return Walk(Try(self.stage, self.map), self.chooser, self.number)
+                return Walk(Try(self.stage, self.map), self.chooser, self.number, self.seed, self.say)
             except Exception as error:  # noqa: BLE001
                 self._lose(error)
         raise Lost("no world can be set up")
@@ -559,12 +568,12 @@ class Walker:
             return False
         steps = walk.one.steps
         last = "going back" if kind == "end" else name_of(steps[-1], self.map) if steps else ""
-        found = [Finding(one.rule, one.place, one.expected, one.seen, "" if "until its tab" in one.place else last) for one in walk.one.judge.found]
+        found = [Finding(one.rule, one.place, one.expected, one.seen, "" if ", until " in one.place else last) for one in walk.one.judge.found]
         walk.one.judge.found.clear()
         self.say({"step": steps[-1] if steps and kind != "end" else None, "walk": self.number, "took": time.monotonic() - started, "found": [one.name for one in found]})
         for one in found:
             if (one.rule, one.place) in walk.seen:
-                self.say({"again": self.same.get(one.name, one.name), "known": True})
+                self.say({"again": self.same.get(one.name, one.name)})
                 continue
             walk.seen.add((one.rule, one.place))
             if not self._is_known(one):
@@ -577,37 +586,29 @@ class Walker:
 
     def _is_known(self, one: Finding) -> bool:
         name = self.same.get(one.name, one.name)
-        if name in self.known:
-            self.say({"again": name, "known": True})
+        if name in self.told or self.is_known(name):
+            self.say({"again": name})
             return True
         return False
 
     def _new(self, one: Finding, steps: list[Step], at: list[dict[int, str]]) -> None:
+        """Shorten it, and play the short path three times more."""
         assert self.stage
+        short, held = None, 0
         try:
-            short = shorten(self.stage, self.map, steps, at, one.name)
+            if short := shorten(self.stage, self.map, steps, at, one.name, self.is_late, self.say):
+                held = sum(play(self.stage, self.map, short[0], short[1].name)[0] is not None for _ in range(3))
         except Exception as error:  # noqa: BLE001
             self._lose(error)
-            short = None
         if short is None:
-            self.same[one.name] = one.name
-            self.known[one.name] = ""
+            self.told.add(one.name)
             self.say({"once": one.__dict__, "steps": steps})
             return
         path, found = short
         self.same[one.name] = found.name
-        is_known = found.name in self.known
-        self.known.setdefault(found.name, "")
-        self.say({"again" if is_known else "new": found.name if is_known else found.__dict__, "steps": path, "walk": self.number, "of": len(steps)})
-
-
-def load(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def names(folder: Path) -> dict[Name, str]:
-    """What each saved path in `folder` ends in, with its file."""
-    return {tuple(one["name"]): path.name for path in sorted(folder.glob("*.json")) for one in [load(path)]}
+        is_known = found.name in self.told or self.is_known(found.name)
+        self.told.add(found.name)
+        self.say({"again": found.name} if is_known else {"new": found.__dict__, "steps": path, "held": held, "walk": self.number, "of": len(steps)})
 
 
 def save(folder: Path, found: Finding, steps: list[Step]) -> Path:

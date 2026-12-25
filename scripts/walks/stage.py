@@ -61,6 +61,8 @@ class Look:
     now: int = 0
     open: int = 0
     """How many questions the page still waits for."""
+    writes: bool = False
+    """Whether a person is typing or has selected a text, for which the page waits with what is new."""
 
     def keys(self) -> list[str]:
         return [control["k"] for control in self.controls]

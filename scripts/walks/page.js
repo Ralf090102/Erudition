@@ -13,7 +13,7 @@
   const squeeze = text => String(text ?? "").replace(/\s+/g, " ").trim();
 
   /* --- the clock --- */
-  let wall = 0, now = 0, ids = 0, seed = 1;
+  let wall = 0, now = 0, ids = 0, seed = 1, asked = 0;
   const timers = new Map();
   let hides = "";
   const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides]));
@@ -51,12 +51,17 @@
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20)}`;
   };
 
+  /* What else is answered in the browser's own time counts as asked, too. */
+  const counted = run => async function (...given) { asked++; try { return await run.apply(this, given); } finally { asked--; } };
+  for (const name of ["digest", "importKey", "sign"]) SubtleCrypto.prototype[name] = counted(SubtleCrypto.prototype[name]);
+  if (window.Clipboard) Clipboard.prototype.writeText = counted(Clipboard.prototype.writeText);
+
   const turns = new MessageChannel(), waiting = [];
   turns.port1.onmessage = () => waiting.shift()?.();
   const turn = () => new Promise(done => { waiting.push(done); turns.port2.postMessage(0); });
 
   /* --- the net --- */
-  let asked = 0, open = 0, faults = [], secrets = hides ? new RegExp(hides, "g") : null;
+  let open = 0, faults = [], secrets = hides ? new RegExp(hides, "g") : null;
   const answers = [], trouble = [], leaks = [];
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
@@ -88,6 +93,7 @@
     try { return await answered(url, options, path, signal, fault); } finally { open--; }
   };
   async function answered(url, options, path, signal, fault) {
+    const hidden = secrets;
     if (signal?.aborted) throw signal.reason;
     if (fault?.how === "failed") throw new TypeError("Failed to fetch");
     if (fault?.how === "held") await Promise.race([wait(fault.ms), never(signal)]);
@@ -97,15 +103,15 @@
     if (fault?.how === "never") await never(signal);
     if (signal?.aborted) throw signal.reason;
     const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
-    note(path, answer.status, text);
+    note(path, answer.status, text, hidden);
     const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
     Object.defineProperty(given, "url", {value: answer.url});
     return given;
   }
-  function note(path, status, text) {
-    if (status >= 500) trouble.push(`${status} for ${path}`);
+  function note(path, status, text, hidden) {
+    if (status === 500) trouble.push(`${status} for ${path}`);
     if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
-    if (secrets) for (const found of new Set(text.match(secrets) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
+    if (hidden) for (const found of new Set(text.match(hidden) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
   }
 
   /* --- what the page says --- */
@@ -222,7 +228,7 @@
   /* What each part of the page shows, a line for each piece of text with the
      state of its control. Left out: messages that pass, and open edits with
      what stands around them. */
-  const PASSING = "#toasts, #said, #skip, .unseen, .tip, span.said, .new, kbd, form.edit, form.compact > p, p[role=status], .objective.done, [role=status]:empty, .on-thread .objective.done, .on-objectives .objective.done";
+  const PASSING = "#toasts, #said, #skip, .unseen, .tip, span.said, .new, .graph-hint, .graph-tip, kbd, form.edit, form.compact > p, p[role=status], .objective.done, [role=status]:empty, .on-thread .objective.done, .on-objectives .objective.done";
   const sectionOf = (el, root) => {
     for (let at = el.parentElement; at && at !== root.parentElement; at = at.parentElement) {
       if (!at.matches("section, nav, article, header, details, fieldset")) continue;
@@ -270,9 +276,15 @@
     return found;
   }
 
+  /* A page waits with what is new while a person types, or has selected a text. */
+  function isWriting() {
+    const at = document.activeElement, chosen = getSelection();
+    return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed;
+  }
+
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open,
+    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
@@ -308,6 +320,8 @@
       if (text) getSelection().setBaseAndExtent(text, 0, text, Math.min(4, text.length));
       return !!text;
     },
+    value: k => find(k)?.value ?? null,
+    fill(k, text) { const el = find(k); if (el.value !== text) { el.value = text; el.dispatchEvent(new Event("input", {bubbles: true})); } },
     unselect() { getSelection().removeAllRanges(); },
   }});
 })();

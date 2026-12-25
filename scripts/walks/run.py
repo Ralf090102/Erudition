@@ -1,0 +1,460 @@
+"""Walk through the page at random, play a saved path, or test the walker itself.
+
+  python scripts/walks/run.py --minutes 60 --walkers 4     a random walk; ends 1 when it found something new
+  python scripts/walks/run.py --path <file> [--shots <folder>]     one path, with a picture after each step
+  python scripts/walks/run.py --saved                      every path in paths/, as CI does; ends 1 when one fails
+  python scripts/walks/run.py --teeth                      four pages broken on purpose: each rule has to find its own
+  python scripts/walks/run.py --server --minutes 5         the server alone, without a browser
+
+Run it with the playwright package beside this repo:
+
+  env -u CLAUDE_CONFIG_DIR uv run --with playwright==1.66.1 python scripts/walks/run.py …
+
+`--seed` takes the same steps again, `--walks` ends after so many walks instead
+of minutes, `--log` keeps every step. A new failure is written to `found/`; one
+that is known has its path in `paths/open/`, and is counted under it.
+
+Everything runs in one temporary folder, with its own home. A small process
+beside this one, the sweeper, waits for the run's end, however it comes, and
+then ends what is left and removes the folder."""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path[0] = str(HERE.parent)
+
+from walks.mapping import Map, pattern  # noqa: E402
+
+PATHS, OPEN, FOUND = HERE / "paths", HERE / "paths" / "open", HERE / "found"
+FOLDER = "erudition-walk-"
+MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
+"""For one walker: its memory with its browser's and its server's, and how many
+processes. Above that it is ended and another one begins."""
+LOOK_EVERY = 3.0
+SILENT = 30.0
+"""A walker that says nothing for so long is stuck, and another one begins."""
+CHROMIUM = ["--disable-frame-rate-limit", "--disable-gpu-vsync", "--renderer-process-limit=2", "--lang=en-GB"]
+Known = list[tuple[str, tuple[str, str, str]]]
+
+
+# --- the sweeper ------------------------------------------------------------------------
+
+
+def processes() -> list[tuple[int, int, int, int, str]]:
+    """Every process: its number, its parent's, its group's, its memory in KB, its command."""
+    said = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,rss=,command="], capture_output=True, text=True, errors="replace", check=False).stdout
+    found = [line.split(None, 4) for line in said.splitlines()]
+    return [(int(one[0]), int(one[1]), int(one[2]), int(one[3]), one[4]) for one in found if len(one) == 5]
+
+
+def family(them: list[tuple[int, int, int, int, str]], top: int) -> list[tuple[int, int, int, int, str]]:
+    """A process with all that it started."""
+    inside = {top}
+    while more := {one[0] for one in them if one[1] in inside} - inside:
+        inside |= more
+    return [one for one in them if one[0] in inside]
+
+
+def end_all(folder: str, groups: list[int]) -> None:
+    """End these groups and whatever else runs in the folder."""
+    for _ in range(50):
+        for group in groups:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        left = [one[0] for one in processes() if folder in one[4] and one[0] not in (os.getpid(), os.getppid())]
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.1)
+
+
+def sweep(folder: str) -> None:
+    """The sweeper: told of each group on a line, it waits until the run is
+    over, also when that was killed, and leaves nothing of it."""
+    for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, signal.SIG_IGN)
+    groups = [int(line) for line in sys.stdin]
+    assert Path(folder).name.startswith(FOLDER)
+    for _ in range(20):
+        end_all(folder, groups)
+        for root, names, _files in os.walk(folder):
+            for name in [root, *(os.path.join(root, name) for name in names)]:
+                if not os.path.islink(name):
+                    os.chmod(name, 0o700)
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            return
+        time.sleep(0.2)
+
+
+@contextmanager
+def a_run() -> Iterator[tuple[Path, Callable[[int], None]]]:
+    """The run's folder, and how to tell the sweeper of a group."""
+    folder = Path(tempfile.mkdtemp(prefix=FOLDER)).resolve()
+    sweeper = subprocess.Popen([sys.executable, str(HERE / "run.py"), "--sweep", str(folder)], stdin=subprocess.PIPE, text=True, start_new_session=True)
+    assert sweeper.stdin
+
+    def tell(group: int) -> None:
+        sweeper.stdin.write(f"{group}\n")  # type: ignore[union-attr]
+        sweeper.stdin.flush()  # type: ignore[union-attr]
+
+    try:
+        yield folder, tell
+    finally:
+        sweeper.stdin.close()
+        while True:
+            try:
+                sweeper.wait()
+                break
+            except KeyboardInterrupt:
+                continue
+
+
+# --- one walker, in a process of its own ----------------------------------------------------
+
+
+def environment(folder: Path) -> dict[str, str]:
+    """What a walker's process gets: nothing of an account, and a place for
+    its temporary files in the run's folder."""
+    browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(
+        Path.home() / ("Library/Caches/ms-playwright" if sys.platform == "darwin" else ".cache/ms-playwright"))
+    kept = {name: value for name, value in os.environ.items() if not name.startswith(("ERUDITION", "CLAUDE", "T3"))}
+    (folder / "tmp").mkdir(parents=True, exist_ok=True)
+    return {**kept, "PLAYWRIGHT_BROWSERS_PATH": browsers, "TMPDIR": str(folder / "tmp"), "PYTHONDONTWRITEBYTECODE": "1", "TZ": "Europe/Paris"}
+
+
+def known_ones() -> Known:
+    """What is known, each with its file. A `*` in a name stands for anything."""
+    found = []
+    for path in sorted(OPEN.glob("*.json")):
+        held = json.loads(path.read_text(encoding="utf-8"))
+        found += [(path.name, tuple(name)) for name in [held["name"], *held.get("also", [])]]
+    return found
+
+
+def which(known: Known, name: tuple[str, str, str]) -> str | None:
+    """The file of the path that this finding is known by."""
+    return next((file for file, one in known if all(pattern(said).fullmatch(part) for said, part in zip(one, name, strict=True))), None)
+
+
+@contextmanager
+def a_stage(folder: Path, port: int) -> Iterator[Callable[[], Any]]:
+    """Makes stages, one after another, in one browser."""
+    from playwright.sync_api import sync_playwright
+
+    from walks import world
+    from walks.stage import Stage
+
+    world.build(folder)
+    with sync_playwright() as playwright:
+        browsers: list[Any] = []
+
+        def make() -> Stage:
+            for old in browsers:
+                with suppress(Exception):
+                    old.close()
+            browsers[:] = [playwright.chromium.launch(args=CHROMIUM)]
+            return Stage(folder, browsers[0], port)
+
+        try:
+            yield make
+        finally:
+            for one in browsers:
+                one.close()
+
+
+def where_it_waits(*_: Any) -> None:
+    """Playwright waits in a loop of its own and leaves the walk's own calls in
+    a greenlet, where no traceback shows them."""
+    for one in gc.get_objects():
+        if type(one).__name__ == "greenlet" and (frame := one.gr_frame):
+            traceback.print_stack(frame)
+    sys.stderr.flush()
+
+
+def as_walker(given: argparse.Namespace) -> None:
+    """Walk until the time is over, and tell the runner of each step on a line."""
+    from walks.walker import Walker
+
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, where_it_waits)
+    folder, port = Path(given.folder), given.port
+    until = time.monotonic() + given.minutes * 60 if given.minutes else float("inf")
+    known = known_ones()
+
+    def say(one: dict[str, Any]) -> None:
+        sys.stdout.write(json.dumps(one, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    with a_stage(folder, port) as make:
+        walker = Walker(make, given.seed, lambda name: which(known, name), say, lambda: time.monotonic() > until or bool(given.walks) and walker.number >= given.walks,
+                        lambda: time.monotonic() > until + 25)
+        walker.run()
+
+
+# --- the runner -------------------------------------------------------------------------------
+
+
+class Report:
+    def __init__(self) -> None:
+        self.began = time.monotonic()
+        self.steps, self.walks, self.peak, self.restarts = 0, 0, 0, 0
+        self.took = 0.0
+        self.done: dict[Any, Counter[tuple[str, str]]] = {}
+        self.how: dict[Any, Counter[tuple[str, str]]] = {}
+        self.known: Counter[str] = Counter()
+        self.new: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self.unsteady: list[dict[str, Any]] = []
+        self.lost: list[str] = []
+        self.last: dict[Any, tuple[float, dict[str, Any]]] = {}
+
+    def hear(self, who: Any, one: dict[str, Any], known: Known) -> None:
+        self.last[who[0]] = time.monotonic(), one
+        if "step" in one:
+            self.steps += 1
+            self.took += one["took"]
+        if "done" in one:
+            self.walks += 1
+            self.done[who] = Counter({(name, account): count for name, account, count in one["done"]})
+            self.how[who] = Counter({(name, how): count for name, how, count in one["how"]})
+        if "lost" in one:
+            self.lost.append(one["lost"])
+        if "again" in one:
+            name = tuple(one["again"])
+            file = which(known, name)  # type: ignore[arg-type]
+            if file:
+                self.known[file] += 1
+            elif name in self.new:
+                self.new[name]["count"] += 1  # type: ignore[index]
+        if "new" in one:
+            from walks.oracle import Finding
+
+            found = Finding(**one["new"])
+            if found.name in self.new:
+                self.new[found.name]["count"] += 1
+            elif one["held"] < 3:
+                self.unsteady.append(one)
+            else:
+                self.new[found.name] = {"found": found, "steps": one["steps"], "count": 1}
+                print(f"  {time.monotonic() - self.began:6.0f} s  new: {' | '.join(found.name)}, {len(one['steps'])} steps", flush=True)
+        if "once" in one:
+            self.unsteady.append(one)
+
+    def tell(self, whole: Map, known: Known) -> bool:
+        """Print it all. Returns whether something new was found."""
+        from walks.oracle import Finding
+        from walks.walker import save, title
+
+        ran = time.monotonic() - self.began
+        done: Counter[tuple[str, str]] = sum(self.done.values(), Counter())
+        how: Counter[tuple[str, str]] = sum(self.how.values(), Counter())
+        print(f"\n{self.steps} steps in {self.walks} whole walks, {self.steps / ran * 60:.0f} a minute; {self.peak} MB at most; {self.restarts} walkers begun again, {len(self.lost)} walks broke off")
+        accounts = ("", "acme")
+        print("\nways walked, the owner's and the work account's:")
+        rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")]
+        rows += [(title(one), "around", False) for one in whole.around] + [(title(one), "moves", False) for one in whole.moves]
+        for name, part, is_owners in sorted(rows, key=lambda row: (row[1], sum(done[row[0], account] for account in accounts))):
+            counts = [done[name, account] for account in accounts]
+            ways = ", ".join(f"{way} {count}" for (one, way), count in how.most_common() if one == name)
+            print(f"  {part:9} {name:52} {counts[0]:6} {'     –' if is_owners else f'{counts[1]:6}'}  {ways}")
+        never = [name for name, _, is_owners in rows for account in accounts if not done[name, account] and not (is_owners and account)]
+        print(f"\n{len(never)} ways not walked by one of them" + (": " + ", ".join(sorted(set(never))) if never else ""))
+        for text in dict.fromkeys(line.strip().split("\n")[0 if "was stuck" in line else -1] for line in self.lost):
+            print(f"\na walk broke off: {text}")
+        print(f"\nknown failures: {sum(self.known.values())}")
+        for file, count in self.known.most_common():
+            print(f"  {count:6}  {OPEN.relative_to(HERE.parent.parent)}/{file}")
+        if self.unsteady:
+            print(f"\nseen, and not each time on the same steps: {len(self.unsteady)}")
+            for one in self.unsteady:
+                print(f"  {' | '.join(Finding(**(one.get('new') or one['once'])).name)}")
+        print(f"\nnew failures: {len(self.new)}")
+        for one in self.new.values():
+            path = save(FOUND, one["found"], one["steps"])
+            print(f"  {one['count']:6}  {' | '.join(one['found'].name)}\n          {path.relative_to(HERE.parent.parent)}\n          expected: {one['found'].expected}\n          seen: {one['found'].seen}")
+        return bool(self.new)
+
+
+def walk(given: argparse.Namespace) -> int:
+    whole, known, report = Map.load(), known_ones(), Report()
+    seed = given.seed or str(int(time.time()))
+    print(f"seed {seed}, {given.walkers} walkers, {f'{given.walks} walks each' if given.walks else f'{given.minutes} minutes'}", flush=True)
+    log = open(given.log, "w", encoding="utf-8") if given.log else None
+    until = time.monotonic() + given.minutes * 60
+    lock = threading.Lock()
+    with a_run() as (folder, tell):
+        running: dict[int, tuple[subprocess.Popen[str], threading.Thread]] = {}
+
+        def start(number: int, turn: int) -> None:
+            own = folder / f"{number}-{turn}"
+            own.mkdir()
+            words = ["--as-walker", "--folder", str(own), "--port", str(23000 + 80 * number + 40 * (turn % 2)), "--seed", f"{seed}/{number}/{turn}"]
+            words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60)]
+            errors = open(own / "errors.log", "w", encoding="utf-8")
+            process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                                       text=True, encoding="utf-8", env=environment(own), start_new_session=True)
+            tell(process.pid)
+
+            def listen() -> None:
+                assert process.stdout
+                for line in process.stdout:
+                    with lock:
+                        report.hear((number, turn), json.loads(line), known)
+                        if log:
+                            log.write(json.dumps({"walker": number, "turn": turn, **json.loads(line)}, ensure_ascii=False) + "\n")
+
+            thread = threading.Thread(target=listen, daemon=True)
+            thread.start()
+            running[number] = process, thread
+
+        turns = Counter[int]()
+        try:
+            for number in range(given.walkers):
+                start(number, 0)
+            while running:
+                time.sleep(LOOK_EVERY)
+                them = processes()
+                families = {number: family(them, process.pid) for number, (process, _) in running.items()}
+                report.peak = max(report.peak, sum(one[3] for each in families.values() for one in each) // 1024)
+                for number, (process, thread) in list(running.items()):
+                    megabytes = sum(one[3] for one in families[number]) // 1024
+                    is_too_much = megabytes > MOST_MB or len(families[number]) > MOST_PROCESSES or shutil.disk_usage(folder).free < LEAST_FREE_GB << 30
+                    is_late = not given.walks and time.monotonic() > until + 60
+                    is_stuck = time.monotonic() - report.last.get(number, (time.monotonic(),))[0] > SILENT
+                    if process.poll() is None and not is_too_much and not is_late and not is_stuck:
+                        continue
+                    if is_stuck and process.poll() is None:
+                        process.send_signal(signal.SIGUSR1)
+                        time.sleep(0.5)
+                    end_all(str(folder / f"{number}-{turns[number]}"), [process.pid])
+                    process.wait()
+                    thread.join(5)
+                    del running[number]
+                    if process.returncode and not is_late:
+                        said = (folder / f"{number}-{turns[number]}" / "errors.log").read_text(encoding="utf-8")[-1500:]
+                        if log:
+                            log.write(json.dumps({"walker": number, "errors": said}) + "\n")
+                        report.lost.append(f"walker {number} took {megabytes} MB in {len(families[number])} processes" if is_too_much
+                                           else f"walker {number} was stuck at {json.dumps(report.last[number][1], ensure_ascii=False)}\n{said}" if is_stuck else said or f"walker {number} ended with {process.returncode}")
+                        shutil.rmtree(folder / f"{number}-{turns[number]}", ignore_errors=True)
+                        if not given.walks and until - time.monotonic() > 20 and report.restarts < 40:
+                            report.restarts += 1
+                            turns[number] += 1
+                            start(number, turns[number])
+        except KeyboardInterrupt:
+            print("\nended early", flush=True)
+    return int(report.tell(whole, known))
+
+
+# --- saved paths --------------------------------------------------------------------------------
+
+
+def in_a_child(given: argparse.Namespace) -> int:
+    """Run this same command in a group of its own, with a folder and a
+    sweeper, and pass on what it says."""
+    with a_run() as (folder, tell):
+        process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--folder", str(folder)], env=environment(folder), start_new_session=True, stdin=subprocess.DEVNULL)
+        tell(process.pid)
+        try:
+            return process.wait(timeout=given.minutes * 60 if given.minutes else 900)
+        except subprocess.TimeoutExpired:
+            print("it took too long")
+            return 1
+        except KeyboardInterrupt:
+            return 130
+
+
+def play_saved(given: argparse.Namespace) -> int:
+    """Play one path, or all: those in paths/ have to hold, and those in
+    paths/open/ are known to fail."""
+    from walks.play import play
+
+    whole, known, failed = Map.load(), known_ones(), 0
+    files = [Path(given.path)] if given.path else [*sorted(PATHS.glob("*.json")), *sorted(OPEN.glob("*.json"))]
+    shots = Path(given.shots) if given.shots else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    began = time.monotonic()
+    with a_stage(Path(given.folder), 23800) as make:
+        stage = make()
+        for file in files:
+            held = json.loads(file.read_text(encoding="utf-8"))
+            is_open = file.parent.name in ("open", "found")
+            found, one = play(stage, whole, held["steps"], tuple(held["name"]) if is_open else None, shots,
+                              None if is_open else lambda name: which(known, name))
+            taken = f"{len(one.steps)} of {len(held['steps'])} steps"
+            if found is None:
+                print(f"{'holds now, so it can move up' if is_open else 'holds'}: {file.name}, {held['name'] if isinstance(held['name'], str) else ' | '.join(held['name'])} ({taken})")
+                if len(one.steps) < len(held["steps"]) and not is_open:
+                    print("  a step of it can't be taken any more: say the path anew")
+                    failed += 1
+            else:
+                failed += not is_open or bool(given.path)
+                print(f"{'fails, as is known' if is_open and not given.path else 'FAILS'}: {file.name} after {taken}\n  {' | '.join(found.name)}\n  expected: {found.expected}\n  seen: {found.seen}")
+            sys.stdout.flush()
+        stage.close()
+    print(f"{len(files)} paths in {time.monotonic() - began:.0f} s, {failed} failed")
+    return int(failed > 0)
+
+
+def main() -> int:
+    told = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    told.add_argument("--minutes", type=float, default=0)
+    told.add_argument("--walkers", type=int, default=2)
+    told.add_argument("--walks", type=int, default=0)
+    told.add_argument("--seed", default="")
+    told.add_argument("--log", default="")
+    told.add_argument("--path", default="")
+    told.add_argument("--shots", default="")
+    for name in ("--saved", "--teeth", "--server", "--as-walker"):
+        told.add_argument(name, action="store_true")
+    told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
+    told.add_argument("--folder", default="", help=argparse.SUPPRESS)
+    told.add_argument("--port", type=int, default=23000, help=argparse.SUPPRESS)
+    given = told.parse_args()
+    if given.sweep:
+        sweep(given.sweep)
+        return 0
+    if given.as_walker:
+        as_walker(given)
+        return 0
+    if given.path or given.saved or given.teeth or given.server:
+        if not given.folder:
+            return in_a_child(given)
+        if given.teeth:
+            from walks.teeth import teeth
+
+            with a_stage(Path(given.folder), 23800) as make:
+                return teeth(make)
+        return play_saved(given)
+    if not given.minutes and not given.walks:
+        told.error("say how long: --minutes, or --walks")
+    return walk(given)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

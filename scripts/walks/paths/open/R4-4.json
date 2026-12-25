@@ -1,0 +1,11 @@
+{
+  "name": ["R4", "search, until its tab is shown again", ""],
+  "world": "scripts/walks/world.py",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/search/oven"},
+    {"do": "outside", "what": "a note is renamed", "n": 2}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab leads to a note that isn't there any more"
+}

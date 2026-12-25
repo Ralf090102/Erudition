@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from walks import world
-from walks.mapping import Map
+from walks.mapping import Map, pattern
 from walks.stage import Look, Stage, Tab
 
 RULES = ("R1", "R2", "R3", "R4", "errors")
@@ -188,12 +188,23 @@ class Judge:
     """Tabs whose login was ended by something that happened."""
     found: list[Finding] = field(default_factory=list)
     before: dict[str, str] = field(default_factory=dict)
+    kept: dict[str, str] = field(default_factory=dict)
+
+    def disk(self) -> dict[str, str]:
+        """Every text the page may write. One that another program holds is as
+        it was read last: nobody can change it now."""
+        found = disk(self.stage)
+        for rel, text in found.items():
+            if text == HELD:
+                found[rel] = self.kept.get(rel, "")
+        self.kept = found
+        return dict(found)
 
     # --- a step begins ----------------------------------------------------------
 
     def step(self, step: dict[str, Any], looks: dict[int, Look]) -> None:
         """Called before the step is taken, with each tab as it is."""
-        self.before = disk(self.stage)
+        self.before = self.disk()
         if step["do"] in ("press", "type", "key", "go", "back", "forward"):
             self.typed = [one for one in self.typed if not (one.is_exact and one.tab == step["tab"])]
         if step["do"] == "press":
@@ -213,8 +224,8 @@ class Judge:
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
         took out is gone by its doing."""
-        after = "\n".join(notes(disk(self.stage)).values())
-        self.words = {word: who for word, who in self.words.items() if word in after or HELD in after}
+        after = "\n".join(notes(self.disk()).values())
+        self.words = {word: who for word, who in self.words.items() if word in after}
         self.words |= {word: what for word in words}
         for claim in self.claims:
             claim.others += 1
@@ -306,18 +317,18 @@ class Judge:
             was = draft_stands(self.before, id)
 
             def holds(id: str = id, want: tuple[int, int] = (1, 0) if verb == "approve" else (0, 0)) -> str | None:
-                now = draft_stands(disk(self.stage), id)
+                now = draft_stands(self.disk(), id)
                 return None if now == want else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
             def undone(id: str = id, was: tuple[int, int] = was) -> str | None:
-                now = draft_stands(disk(self.stage), id)
+                now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
             self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0])
 
     def _claim_line(self, tab: int, token: str) -> None:
         def count() -> int:
-            return sum(text.count(token) for rel, text in disk(self.stage).items() if rel.startswith("my-vault/00-Inbox/"))
+            return sum(text.count(token) for rel, text in self.disk().items() if rel.startswith("my-vault/00-Inbox/"))
 
         self._claim(tab, "add", token, "Added to inbox", lambda: None if count() == 1 else f"the inbox holds it {count()} times",
                     lambda: None if count() == 0 else f"the inbox holds it {count()} times", toast="Added to inbox")
@@ -332,15 +343,15 @@ class Judge:
         was = objective_counts(self.before.get(rel, ""), words)
 
         def holds() -> str | None:
-            text = disk(self.stage).get(rel, "")
+            text = self.disk().get(rel, "")
             now, step = objective_counts(text, words), 1 if is_ticked else -1
             claim = next((one for one in self.claims if one.verb == "tick" and one.about == rest), None)
-            if HELD in text or claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
+            if claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
                 return None
             return None if now == (was[0] - step, was[1] + step) else f"{was} of these lines were open and done, now {now}"
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
-                    lambda: None if objective_counts(disk(self.stage).get(rel, ""), words) == was else "the line changed")
+                    lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed")
 
     def _claim_move(self, tab: int, rest: str, says: str) -> None:
         rel, words = self._objective(rest)
@@ -348,12 +359,12 @@ class Judge:
         was = section_of(self.before.get(rel, ""), words)
 
         def holds() -> str | None:
-            text = disk(self.stage).get(rel, "")
+            text = self.disk().get(rel, "")
             now = section_of(text, words)
-            return None if HELD in text or now.count(target) > was.count(target) or target in now and target == "Now" else f"it stands under {now or 'nothing'}"
+            return None if now.count(target) > was.count(target) or target in now and target == "Now" else f"it stands under {now or 'nothing'}"
 
         self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds,
-                    lambda: None if section_of(disk(self.stage).get(rel, ""), words) == was else "the line moved")
+                    lambda: None if section_of(self.disk().get(rel, ""), words) == was else "the line moved")
 
     def _claim_reword(self, tab: int, edit: str) -> None:
         one = next((one for one in self.typed if one.tab == tab and one.edit == edit), None)
@@ -365,7 +376,7 @@ class Judge:
                     self._may_go(line)
 
         def count() -> int:
-            return sum(text.count(one.token) for rel, text in notes(disk(self.stage)).items() if rel.startswith("my-vault/01-Projects/"))
+            return sum(text.count(one.token) for rel, text in notes(self.disk()).items() if rel.startswith("my-vault/01-Projects/"))
 
         self._claim(tab, "reword", one.token, r"Reworded\.", lambda: None if count() == 1 else f"the notes hold it {count()} times",
                     lambda: None if count() == 0 else f"the notes hold it {count()} times")
@@ -377,14 +388,14 @@ class Judge:
         if verb == "delete":
             self._may_go(was)
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
-            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in disk(self.stage) else None,
-                        lambda: None if disk(self.stage).get(rel) == was else "its file is gone")
+            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else None,
+                        lambda: None if self.disk().get(rel) == was else "its file is gone")
         else:
-            self._claim(tab, verb, id, r"Saved\.", lambda: None if all(token in disk(self.stage).get(rel, "") for token in tokens) else "its file doesn't hold what was typed",
-                        lambda: None if disk(self.stage).get(rel) == was else "its file changed")
+            self._claim(tab, verb, id, r"Saved\.", lambda: None if all(token in self.disk().get(rel, "") for token in tokens) else "its file doesn't hold what was typed",
+                        lambda: None if self.disk().get(rel) == was else "its file changed")
 
     def _sends(self, thread: str) -> int:
-        return sum(text.startswith(f"{thread}\n") for rel, text in disk(self.stage).items() if rel.startswith("bin/t3-sent/"))
+        return sum(text.startswith(f"{thread}\n") for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
 
     def _claim_compaction(self, tab: int, thread: str) -> None:
         was, token = self._sends(thread), next((one.token for one in self.typed if one.tab == tab and one.edit == f"compact {thread}"), "")
@@ -392,7 +403,7 @@ class Judge:
         def holds() -> str | None:
             if self._sends(thread) != was + 1:
                 return f"T3 Code was sent {self._sends(thread) - was} messages"
-            last = "\n".join(text for rel, text in disk(self.stage).items() if rel.startswith("bin/t3-sent/"))
+            last = "\n".join(text for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
             return None if token in last else "what to keep wasn't sent"
 
         self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message")
@@ -406,7 +417,7 @@ class Judge:
         entry, is_off = f"mcp__{key.removeprefix('switch server ')}", control["on"] == "true"
 
         def holds() -> str | None:
-            denied = json.loads(disk(self.stage).get(account, "{}") or "{}").get("permissions", {}).get("deny", [])
+            denied = json.loads(self.disk().get(account, "{}") or "{}").get("permissions", {}).get("deny", [])
             return None if (entry in denied) == is_off else f"the account's settings {'allow' if is_off else 'deny'} it"
 
         self.claims[-1].holds = holds
@@ -431,7 +442,7 @@ class Judge:
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
         def held() -> Any:
-            return json.loads(disk(self.stage).get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
+            return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
                     lambda: None if held() == was else f"the settings hold {held()!r}")
@@ -442,7 +453,7 @@ class Judge:
         account = one.account or "personal" if one else "personal"
 
         def held() -> Any:
-            return json.loads(disk(self.stage).get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
+            return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None)
 
@@ -503,7 +514,7 @@ class Judge:
     def look(self, looks: dict[int, Look], is_quiet: bool) -> None:
         """Hold R1, R2, R3 and the errors against what each tab shows now.
         `is_quiet`: time went on since, and nothing is on its way."""
-        now = disk(self.stage)
+        now = self.disk()
         for tab, look in looks.items():
             for text in dict.fromkeys(look.trouble):
                 self._say("errors", re.sub(r"\d+", "#", text)[:120], "the page works without an error", text)
@@ -511,16 +522,18 @@ class Judge:
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
         whole = "\n".join(notes(now).values())
-        if HELD not in whole:
-            for word, who in list(self.words.items()):
-                if word not in whole:
-                    self._say("R1", f"on the disk/{who}", f"“{word}”, which {who if who != 'the page' else 'a person'} wrote, is still in the notes", "it is gone")
-                    del self.words[word]
+        for word, who in list(self.words.items()):
+            if word not in whole:
+                self._say("R1", f"on the disk/{who}", f"“{word}”, which {who if who != 'the page' else 'a person'} wrote, is still in the notes", "it is gone")
+                del self.words[word]
 
     def _secrets(self, tab: int, look: Look, is_quiet: bool) -> None:
+        """What an account may never see stands nowhere at any moment; what it
+        lost just now is gone once the page heard of it."""
+        never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
         for how, marks in (("the answer", look.leaks), ("shown", look.held)):
             for where, mark in marks:
-                if mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and self.stage.pid:
+                if never and mark.startswith(world.HIDDEN) or how == "the answer" or is_quiet and self.stage.pid and not look.open:
                     self._say("R3", f"{self.place(look)}/{where}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def forbidden(self, tab: Tab, number: int) -> str:
@@ -569,7 +582,6 @@ class Judge:
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
         texts = notes(now)
-        is_held = any(text == HELD for text in texts.values())
         for one in list(self.typed):
             look = looks.get(one.tab)
             if look is None:
@@ -588,7 +600,7 @@ class Judge:
                 if any(one.token in text for text in texts.values()):
                     self.words[one.token] = "the page"
                 continue
-            if one.token in look.text or not is_quiet or is_held:
+            if one.token in look.text or not is_quiet:
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             if one.is_sent and (is_waiting or look.busy):
@@ -617,16 +629,17 @@ class Judge:
 
 # --- R4 -----------------------------------------------------------------------------------------
 
-PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters)")
+PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not \w+( to the inbox)?: )")
 SMALL = re.compile(r"\d+")
 
 
-def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]]) -> list[tuple[str, str, str]]:
+def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]], whole: Map) -> list[tuple[str, str, str]]:
     """What a tab shows and a new one doesn't, and the other way round:
-    `(part, whose, line)`."""
-    found = []
+    `(part, whose, line)`. What the map says that only one tab knows is left
+    out."""
+    found, alone = [], [pattern(one["k"]) for one in whole.alone]
     for part in new:
-        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not PASSING.match(line[2])] for side in (own, new))
+        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not any(one.fullmatch(line[0]) for one in alone)] for side in (own, new))
         if one == other:
             continue
         left = list(other)
@@ -664,48 +677,56 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             if not _open_alike(stage, tab, fresh):
                 return None
             own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
-            found = differences(own, new)
+            found = differences(own, new, judge.map)
         if not found:
             return None
         if not last:
-            stage.settle(QUIET)
-    name, where = place["name"], region(found, own, new)
+            stage.settle(max([QUIET, *(place.get("late", {}).get(region([one], own, new), 0) for one in found)]))
+    name, where, later = place["name"], region(found[:1], own, new), ""
     if not place["follows"]:
         tab.run("() => __walk.hide(false)")
         stage.settle(QUIET)
         with stage.reference(tab, look.at) as fresh:
             stage.settle(0)
             _open_alike(stage, tab, fresh)
-            again = differences(tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()"))
+            own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+            again = differences(own, new, judge.map)
         if not again:
-            name, where = f"{name}, until its tab is shown again", ""
+            where, later = "", ", until its tab is shown again"
         else:
-            found, where = again, region(again, tab.run("() => __walk.shows()"), new)
+            found, where = again, region(again[:1], own, new)
+    elif others := [one for one in found if region([one], own, new) not in place.get("once", ())]:
+        found, where = others, region(others[:1], own, new)
+    else:
+        later = ", until the view is entered again"
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in found[:4]]
-    return Finding("R4", "/".join(filter(None, (name, where))), "the open tab shows what a new one shows", "; ".join(lines))
+    return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))
 
 
 FORM = re.compile(r"(what|outcome|text) (draft|memory|reword|add) |^access back$")
 
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:
-    """Not while something is held for its time to undo, nor while a form is
-    open, which only this tab has."""
-    if judge.place(look) == "out" or any(re.search(r"Approved|Discarded|Saving", text) for text in look.toasts):
+    """Not while something is held for its time to undo, while a person types
+    or selects, nor while a form is open, which only this tab has."""
+    if look.writes or judge.place(look) == "out" or any(re.search(r"Approved|Discarded|Saving", text) for text in look.toasts):
         return False
     return not any(FORM.search(key) for key in look.keys())
 
 
 FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")
-CHOICES = re.compile(r"^(node |link )")
 
 
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> bool:
-    """Open and close in the new tab what is open and closed in the other."""
+    """Open and close in the new tab what is open and closed in the other, and
+    narrow the list as it is narrowed there."""
+    if (narrowed := tab.run("() => __walk.value('filter')")) and fresh.run("() => __walk.value('filter')") is not None:
+        fresh.run("text => __walk.fill('filter', text)", narrowed)
+        stage.pass_time(0.1, only=fresh)
     for _ in range(8):
         own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
         press = [k for k, one in new.items() if FOLDS.match(k) and (
-            k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete ", k)
+            k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
             else k not in own or k.startswith("earlier ") and own[k]["says"] != one["says"])]
         press = [k for k in press if not re.match(r"links as ", k) or k not in own]
         if not press:

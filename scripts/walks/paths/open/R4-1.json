@@ -1,0 +1,11 @@
+{
+  "name": ["R4", "note, until its tab is shown again", ""],
+  "world": "scripts/walks/world.py",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "how": "Space"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “Projects / Bakery · changed yesterday 09:00”; a new tab shows “Projects / Bakery · changed today 09:00”"
+}

@@ -15,6 +15,7 @@ reads as a story and a saved one still fits when the page changes a little:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,7 @@ from walks.oracle import QUIET, Finding, Judge, Typed, differs
 from walks.stage import Look, Stage, Tab
 
 Step = dict[str, Any]
+Name = tuple[str, str, str]
 THEN = 3.0
 MOST_TABS = 3
 
@@ -99,7 +101,7 @@ class Try:
             if self.map.place_of(look.at) is None:
                 return False
             if not look.open and not look.out:
-                return not any(key == "again" or " again" in key for key in look.keys())
+                return not any("again" in control.k.split(" ") for key in look.keys() if (control := self.map.find(key)))
             self.stage.pass_time(1)
             self.stage.settle(0)
             self._look(is_quiet=False)
@@ -199,7 +201,7 @@ class Try:
 
     def _through(self, tab: Tab | None, by: int) -> bool | None:
         assert tab
-        return tab.run("""by => new Promise(done => {
+        return tab.run("""by => (by < 0 ? navigation.canGoBack : navigation.canGoForward) && new Promise(done => {
             const end = came => { removeEventListener('hashchange', came_); done(came); }, came_ = () => end(true);
             addEventListener('hashchange', came_);
             __walk.realTimeout(() => end(false), 60);
@@ -269,9 +271,11 @@ class Try:
         return True
 
     def _outside(self, step: Step, _: Tab | None) -> bool | None:
+        began = time.time() - 0.01
         wrote = around.OUTSIDE[step["what"]](self.stage, step["n"])
         if wrote is None:
             return None
+        around.date(self.stage, began)
         if step["what"] in ("the account's access is taken away", "the approved access is broken"):
             self.judge.taken.add("whole")
         elif step["what"] == "a part of its access is taken away":
@@ -311,9 +315,10 @@ class Try:
                 tab.run("source => __walk.secrets(source)", self.judge.forbidden(tab, number))
 
 
-def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: tuple[str, str, str] | None = None, shots: Path | None = None) -> tuple[Finding | None, Try]:
+def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: Name | None = None, shots: Path | None = None,
+         is_known: Callable[[Name], Any] | None = None) -> tuple[Finding | None, Try]:
     """Take these steps in a new world. The first finding, or the first one
-    named `wanted`."""
+    named `wanted`; what `is_known` is passed over."""
     one = Try(stage, whole)
     steps = list(steps)
     for number, step in enumerate(steps):
@@ -322,17 +327,17 @@ def play(stage: Stage, whole: Map, steps: Iterable[Step], wanted: tuple[str, str
             for at, tab in enumerate(stage.tabs):
                 if tab is not None and not tab.page.is_closed():
                     tab.page.screenshot(path=shots / f"{number + 1:02}-{step['do']}-tab{at}.png")
-        if found := first(one, step, wanted):
+        if found := first(one, step, wanted, is_known=is_known):
             return found, one
     one.finish()
-    return first(one, steps[-1] if steps else {"do": "open"}, wanted, is_end=True), one
+    return first(one, steps[-1] if steps else {"do": "open"}, wanted, is_end=True, is_known=is_known), one
 
 
-def first(one: Try, step: Step, wanted: tuple[str, str, str] | None = None, is_end: bool = False) -> Finding | None:
+def first(one: Try, step: Step, wanted: Name | None = None, is_end: bool = False, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
     """The finding of the last step, named after it. The others are dropped."""
     for found in one.judge.found:
-        named = Finding(found.rule, found.place, found.expected, found.seen, "" if "until its tab" in found.place else "going back" if is_end else name_of(step, one.map))
-        if wanted is None or named.name == wanted:
+        named = Finding(found.rule, found.place, found.expected, found.seen, "" if ", until " in found.place else "going back" if is_end else name_of(step, one.map))
+        if named.name == wanted if wanted else not (is_known and is_known(named.name)):
             one.judge.found.clear()
             return named
     one.judge.found.clear()

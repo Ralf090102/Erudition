@@ -1,0 +1,11 @@
+{
+  "name": ["R4", "memories, until its tab is shown again", ""],
+  "world": "scripts/walks/world.py",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 7},
+    {"do": "outside", "what": "a memory is written", "n": 4}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab doesn't list the memory"
+}

@@ -56,6 +56,15 @@ def change(stage: Stage, rel: str, old: str | re.Pattern[str], new: str) -> bool
     return True
 
 
+def date(stage: Stage, since: float) -> None:
+    """What was written since then is from now, as the walk's clock says it."""
+    here, at = stage.vault.parent, now(stage).timestamp()
+    for place in ("my-vault/**/*.md", "my-vault/.erudition/**/*.json", "home/**/*.md", "home/**/*.json*", "my-vault/System/**/*"):
+        for path in here.glob(place):
+            if ".git" not in path.parts and path.stat().st_mtime > since and path.is_file():
+                os.utime(path, (at, at))
+
+
 PROJECTS = (world.BAKERY, world.GARDEN, world.MENU)
 OPEN = re.compile(r"(?m)^- \[ \] (?!.*\bx\d+x)(.+)$")
 
@@ -451,15 +460,18 @@ def remote_gone(stage: Stage, n: int) -> Did | None:
 # --- access, and what is held --------------------------------------------------------------
 
 
-def _approve(stage: Stage, text: str) -> None:
+def _approve(stage: Stage, text: str) -> Did | None:
+    """None while another session writes the vault: this one would wait."""
+    if (stage.vault / ".erudition/log.lock").exists():
+        return None
     world.approve(stage.vault, text)
+    return ()
 
 
 def access_taken(stage: Stage, n: int) -> Did | None:
     """The account leaves the approved access."""
     whole = world.manifest(stage.vault.parent / "code")
-    _approve(stage, re.sub(r"(?ms)^\[accounts\.acme\].*?(?=^\[)", "", whole))
-    return ()
+    return _approve(stage, re.sub(r"(?ms)^\[accounts\.acme\].*?(?=^\[)", "", whole))
 
 
 def access_broken(stage: Stage, n: int) -> Did | None:
@@ -469,13 +481,11 @@ def access_broken(stage: Stage, n: int) -> Did | None:
 
 def access_lessened(stage: Stage, n: int) -> Did | None:
     """The grant that lends the Menu is taken back."""
-    _approve(stage, world.manifest(stage.vault.parent / "code", lends_menu=False))
-    return ()
+    return _approve(stage, world.manifest(stage.vault.parent / "code", lends_menu=False))
 
 
 def access_given(stage: Stage, n: int) -> Did | None:
-    _approve(stage, world.manifest(stage.vault.parent / "code"))
-    return ()
+    return _approve(stage, world.manifest(stage.vault.parent / "code"))
 
 
 def access_asked(stage: Stage, n: int) -> Did | None:

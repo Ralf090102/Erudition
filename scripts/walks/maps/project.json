@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "project", "is": "#/project/.*", "at": "#/project/{project}", "what": "a project: why, state, objectives, decisions, roadmap, inputs, activity, links", "follows": true},
+    {"name": "project", "is": "#/project/.*", "at": "#/project/{project}", "what": "a project: why, state, objectives, decisions, roadmap, inputs, activity, links", "follows": true, "once": ["app/Inputs", "app/Roadmap"]},
     {"name": "objectives", "is": "#/objectives.*", "at": "#/objectives", "what": "the open objectives of every project", "follows": false}
   ],
   "controls": [
