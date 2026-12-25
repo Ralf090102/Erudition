@@ -8,6 +8,7 @@ doctor before the records existed; the text must stay byte-identical to them.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import subprocess
@@ -624,8 +625,8 @@ def test_an_account_that_lacks_an_older_hook_still_fails(scoped, capsys, event):
     (_mcp_env_changed, ACCOUNT, "❌ mcp: eru has the wrong command or env → erudition bootstrap --scope acme"),
     (_no_skills_dir, ACCOUNT, "❌ skills: the manifest has no [bootstrap] skills_dir → add it"),
     (_hooks_removed, ACCOUNT, "❌ hooks: settings.json lacks the --scope acme hooks → erudition bootstrap --scope acme"),
-    (_vault_settings_not_json, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
-    (_vault_settings_too_deep, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
+    (_vault_settings_not_json, ACCOUNT, "⚠️ vault hooks: {vault} isn't valid JSON (*); can't check it"),
+    (_vault_settings_too_deep, ACCOUNT, "⚠️ vault hooks: {vault} isn't valid JSON (nested too deep); can't check it"),
     (_lock_gone_after_the_scope_was_read, ACCOUNT,
      f"❌ deny: {access.LOCK_PATH} is missing → run `erudition access approve` as the personal account"),
     (_every_zone_entry_exists, None, "✅ zones: 2 zone(s), every notes path exists"),
@@ -645,4 +646,5 @@ def test_each_broken_part_gets_its_own_line(scoped, capsys, monkeypatch, breaks,
 
     _, out = _text(scoped, capsys, *(["--scope", scope] if scope else []))
 
-    assert expected in out.splitlines(), out
+    expected = expected.replace("{vault}", str(scoped["vault"] / ".claude" / "settings.json"))
+    assert [line for line in out.splitlines() if fnmatch.fnmatchcase(line, expected.replace("[", "[[]"))], out
