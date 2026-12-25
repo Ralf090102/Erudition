@@ -947,19 +947,12 @@ def _say_other_accounts(r: Report, vault: Path) -> None:
 
 
 def _login(config_dir: Path) -> str:
-    claude = programs.find("claude")
-    if claude is None:
+    if programs.find("claude") is None:
         return "claude not found"
-    try:
-        result = bootstrap.capture([claude, "auth", "status"], bootstrap.claude_env(None, config_dir))
-        data = json.loads(result.stdout) if result.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        data = None
-    if data is None:
+    login = bootstrap.login_of(config_dir)
+    if login is None:
         return "unknown (claude auth status failed)"
-    if not isinstance(data, dict) or not data.get("loggedIn"):
-        return "not logged in"
-    return f"logged in to {data.get('orgName') or 'an unnamed org'}"
+    return f"logged in to {login.get('orgName') or 'an unnamed org'}" if login["loggedIn"] else "not logged in"
 
 
 def _fields(text: str) -> dict[str, str]:

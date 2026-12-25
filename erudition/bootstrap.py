@@ -4,14 +4,16 @@ Code setup on this machine, driven by the vault's manifest
 
 Each step prints one line: `✅` changed something, `↷` nothing to change,
 `❌ <reason> → <fix>` failed (the run goes on and exits 1). Under --dry-run a
-step prints `• … would …` instead of acting. Every file replaced is backed up
-first, and a second run on a set-up machine changes nothing.
+step prints `• … would …` instead of acting, and under it what it would
+change: keys, counts and hooks, never a value. Every file replaced is backed
+up first, and a second run on a set-up machine changes nothing.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import json
 import os
 import re
@@ -58,8 +60,9 @@ class Run:
         print(f"❌ {step}: {reason} → {fix}")
         self.failed = True
 
-    def plan(self, step: str, detail: str) -> None:
-        print(f"• {step}: would {detail}")
+    def plan(self, step: str, detail: str, changes: Sequence[str] = ()) -> None:
+        """Say what `step` would do and, under it, what it would change."""
+        print("\n    ".join([f"• {step}: would {detail}", *changes]))
 
     def claude(self, executable: str, *args: str):
         """Run the claude CLI; with --home it writes its config there. A
@@ -306,7 +309,8 @@ def step_user_config(run: Run, vault: Path) -> None:
     if new == current:
         run.same("user config", f"{path} already points at the vault")
     elif run.dry_run:
-        run.plan("user config", f"write vault_path to {path}")
+        old = tomllib.loads(current or "").get("vault_path")
+        run.plan("user config", f"write vault_path to {path}", [f"vault_path: {f'{old} → ' if old else ''}{vault.as_posix()}"])
     else:
         run.write("user config", path, new, was, f"{path} points at {vault}")
 
@@ -389,7 +393,7 @@ def step_claude_md(run: Run, vault: Path, rel: str) -> None:
     if current == target:
         run.same("CLAUDE.md", "already imports the vault's CLAUDE.md")
     elif run.dry_run:
-        run.plan("CLAUDE.md", f"{'back up and ' if path.exists() else ''}write {path} as an import of {rel}")
+        run.plan("CLAUDE.md", f"{'back up and ' if was else ''}write {path} as an import of {rel}", text_changes(current, target))
     else:
         run.write("CLAUDE.md", path, target, was, f"imports {rel}")
 
@@ -431,6 +435,8 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
             kept.append(name)
         elif run.dry_run:
             linked.append(name)
+            if link.exists() and not _is_link(link):
+                moved.append(link)
         else:
             try:
                 skills_home.mkdir(parents=True, exist_ok=True)
@@ -448,7 +454,8 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
                     continue
                 return
             linked.append(name)
-    run.backups.extend(moved)
+    if not run.dry_run:
+        run.backups.extend(moved)
     if scoped and skills_home.is_dir():
         for link in sorted(skills_home.iterdir()):
             if link.name in names or not _is_link(link):
@@ -460,7 +467,10 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
     if linked or removed:
         verbs = ("link", "remove") if run.dry_run else ("linked", "removed")
         detail = ", ".join(f"{verb} " + ", ".join(done) for verb, done in zip(verbs, (linked, removed), strict=True) if done)
-        (run.plan if run.dry_run else run.done)("skills", detail)
+        if run.dry_run:
+            run.plan("skills", detail, [f"the folder {link.name} that is there now goes to {skills_home / '.bak'}" for link in moved])
+        else:
+            run.done("skills", detail)
     else:
         run.same("skills", f"{len(kept)} already linked")
 
@@ -485,7 +495,7 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
     if merged == current:
         run.same("settings", "already include the vault's fragment")
     elif run.dry_run:
-        run.plan("settings", f"{'back up and ' if path.exists() else ''}merge {rel} into {path}")
+        run.plan("settings", f"{'back up and ' if was else ''}merge {rel} into {path}", settings_changes(current, merged))
     else:
         run.write("settings", path, _dumps(merged), was, f"merged {rel}")
 
@@ -676,6 +686,84 @@ def settings_and_bytes(path: Path) -> tuple[Any, bytes]:
 
 def _dumps(settings: dict) -> str:
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def text_changes(before: str | None, after: str) -> list[str]:
+    """How much of a file goes. No line is told, since it may hold anything."""
+    old, new = (before or "").splitlines(), after.splitlines()
+    kept = sum(block.size for block in difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks())
+    gone = f", {len(old) - kept} of the {len(old)} that are there taken out" if old else ""
+    return [f"lines: {len(new) - kept} added{gone}"]
+
+
+def settings_changes(before: object, after: dict, account: str | None = None) -> list[str]:
+    """What a person can judge the change of a settings file by: its keys, the
+    tools of its permission rules, its hooks. No value is told, which may be a
+    secret, and no other account."""
+    old, new = (_leaves(settings) if isinstance(settings, dict) else {} for settings in (before, after))
+    rules = {key: (old.pop(key, []), new.pop(key)) for key in list(new) if key.startswith("permissions.") and isinstance(new[key], list)
+             and isinstance(old.get(key, []), list)}
+    return [*_told("keys", old, new), *(line for key, (had, has) in rules.items() for line in _entry_changes(key, had, has)),
+            *_told("hooks", _hooks_by_name(before, account), _hooks_by_name(after, account))]
+
+
+def _told(what: str, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    how = {"added": [name for name in new if name not in old],
+           "changed": [name for name in new if name in old and new[name] != old[name]],
+           "taken out": [name for name in old if name not in new]}
+    return [f"{what} {done}: {', '.join(names)}" for done, names in how.items() if names]
+
+
+def _leaves(settings: dict, above: str = "") -> dict[str, Any]:
+    """Each value under the keys that lead to it, but for the hooks."""
+    out: dict[str, Any] = {}
+    for key, value in settings.items():
+        if isinstance(value, dict):
+            out |= _leaves(value, f"{above}{key}.") if above or key != "hooks" else {}
+        else:
+            out[f"{above}{key}"] = value
+    return out
+
+
+def _entry_changes(name: str, old: list, new: list) -> list[str]:
+    added, gone = [one for one in new if one not in old], [one for one in old if one not in new]
+    said = [f"{len(added)} added ({', '.join(dict.fromkeys(map(_in_short, added)))})"] if added else []
+    said += [f"{len(gone)} taken out"] if gone else []
+    return [f"{name}: {', '.join(said)}"] if said else []
+
+
+def _in_short(rule: object) -> str:
+    """A permission rule's tool, and the program when that comes first."""
+    match = re.fullmatch(r"([A-Z][A-Za-z]{2,19})(?:\((.*)\))?", rule, re.DOTALL) if isinstance(rule, str) else None
+    if match is None:
+        return "…"
+    tool, what = match.groups()
+    if what in (None, "*"):
+        return match[0]
+    program = re.match(r"[a-z][a-z.-]{0,14}(?=[ :])", what) if tool in ("Bash", "PowerShell") else None
+    return f"{tool}({program[0]} …)" if program else f"{tool}(…)"
+
+
+_CALLS = {review.MERGE_MATCHER: "the MCP merge tools", "PowerShell": "the PowerShell tool", threads.MATCHER: "T3 Code's threads", "Bash": "Bash",
+          "Edit|Write|NotebookEdit": "edits"}
+
+
+def _hooks_by_name(settings: object, account: str | None) -> dict[str, list[object]]:
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    out: dict[str, list[object]] = {}
+    for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            for hook in _group_hooks(group):
+                command = hook.get("command") if isinstance(hook, dict) else None
+                ours = re.search(r"\berudition hook ([a-z-]+)(?: --scope[ =]([\w-]+))?", command) if isinstance(command, str) else None
+                if ours is None:
+                    name = f"what isn't Erudition's on {event}"
+                elif ours[2] != account:
+                    name = "what runs Erudition for no account or for another"
+                else:
+                    name = f"{ours[1]} on {_CALLS.get(str(group.get('matcher')), event)}"
+                out.setdefault(name, []).append(hook)
+    return out
 
 
 def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> dict:
@@ -1306,7 +1394,7 @@ def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, 
     if current == text:
         r.same("CLAUDE.md", f"already rendered from {rel}")
     elif r.dry_run:
-        r.plan("CLAUDE.md", f"render {rel} into {path}")
+        r.plan("CLAUDE.md", f"{'back up and ' if was else ''}render {rel} into {path}", text_changes(current, text))
     else:
         r.write("CLAUDE.md", path, text, was, f"rendered from {rel}")
 
@@ -1331,7 +1419,7 @@ def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, c
     if merged == current:
         r.same("settings", "hooks and fragment already in place")
     elif r.dry_run:
-        r.plan("settings", f"{'back up and ' if path.exists() else ''}update {path}")
+        r.plan("settings", f"{'back up and ' if was else ''}update {path}", settings_changes(current, merged, scope.name))
     else:
         r.write("settings", path, _dumps(merged), was, f"scope hooks{', ' + rel if fragment else ''}")
     step_scope_deny(r, vault, scope.name, path, current)
@@ -1350,10 +1438,16 @@ def step_scope_deny(r: Run, vault: Path, name: str, path: Path, current: dict) -
     host = host_key()
     if r.dry_run:
         have = (current.get("permissions") or {}).get("deny") or []
-        missing = [rule for rule in denyrules.deny_rules(lock, name, vault, host) if rule not in have]
+        wanted = denyrules.deny_rules(lock, name, vault, host)
+        missing = [rule for rule in wanted if rule not in have]
+        known = denyrules._spelled(denyrules._by_settings(denyrules._read_json(denyrules.record_path(vault, name))), path)
+        stale = denyrules._owned(known.get(str(path), {}), have) & set(have) - set(wanted)
         if missing:
-            r.plan("deny", f"add {len(missing)} rule(s) to {path}")
-        else:
+            r.plan("deny", f"add {len(missing)} rule(s) to {path}", [
+                "they close the vault's folder, and the repos and conversations that the account has no grant for"])
+        if stale:
+            r.plan("deny", f"take {len(stale)} rule(s) out of {path}", ["the approved lock no longer asks for them"])
+        if not missing and not stale:
             r.same("deny", "rules match the approved lock")
         return
     try:
@@ -1375,16 +1469,33 @@ def scope_mcp_env(vault: Path, name: str) -> dict[str, str]:
     return {"ERUDITION_SCOPE": name, "ERUDITION_VAULT_PATH": vault.as_posix()}
 
 
+def login_of(config_dir: Path) -> dict | None:
+    """What Claude Code says of the login in this config folder; None when it
+    can't say."""
+    claude = programs.find("claude")
+    if claude is None:
+        return None
+    # platform: `claude auth status` (2.1.356) prints its JSON and then ends with 1 for a folder that nobody is logged in to.
+    try:
+        said = json.loads(capture([claude, "auth", "status"], claude_env(None, config_dir)).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return said if isinstance(said, dict) and isinstance(said.get("loggedIn"), bool) else None
+
+
 def _scope_next_steps(config_dir: Path, name: str) -> None:
-    print()
-    print("Next steps (bootstrap does not do these):")
-    if os.name == "nt":
-        print(f'  1. Log in: $env:CLAUDE_CONFIG_DIR="{config_dir}"; claude   then /login')
-    else:
-        print(f'  1. Log in: CLAUDE_CONFIG_DIR="{config_dir}" claude   then /login')
-    print("  2. T3 Code: add a provider with driver Claude, a display name "
-          f"(e.g. Claude {name}) and CLAUDE_CONFIG_DIR path {config_dir}")
-    print(f"  3. Check it: erudition doctor --scope {name}")
+    # platform: asked about a folder that it never used, Claude Code makes one of its own there.
+    login = login_of(config_dir) if (config_dir / ".claude.json").is_file() else {"loggedIn": False}
+    log_in = "Log in" if login else "Log in, if this account isn't yet"
+    command = f'$env:CLAUDE_CONFIG_DIR="{config_dir}"; claude' if os.name == "nt" else f'CLAUDE_CONFIG_DIR="{config_dir}" claude'
+    steps = [
+        *([] if login and login["loggedIn"] else [f"{log_in}: {command}   then /login"]),
+        f"T3 Code: add a provider with driver Claude, a display name (e.g. Claude {name}) and CLAUDE_CONFIG_DIR path {config_dir}",
+        f"Check it: erudition doctor --scope {name}",
+    ]
+    print("\nNext steps (bootstrap does not do these):")
+    for number, step in enumerate(steps, 1):
+        print(f"  {number}. {step}")
 
 
 def _find_vault(args, run: Run) -> tuple[Path | None, str]:

@@ -661,6 +661,27 @@ def test_dry_run_changes_nothing(setup, capsys):
                        "• powershell_guard"]
 
 
+def test_a_dry_run_says_what_it_would_change_in_each_file(setup, capsys):
+    config = setup["home"] / ".config" / "erudition" / "erudition.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('vault_path = "/an/old/place"\nmemory_mirror = "everywhere"\n', encoding="utf-8")
+    (setup["home"] / ".claude").mkdir()
+    (setup["home"] / ".claude" / "CLAUDE.md").write_text("# old\nmine\n", encoding="utf-8")
+    _write_settings(setup, {"env": {"PROJECTS": "/x"}, "permissions": {"allow": ["Bash(ls:*)"]}, "attribution": {}})
+
+    _, out = _run(setup, capsys, "--dry-run")
+
+    home, vault = setup["home"], setup["vault"].as_posix()
+    assert (f"• user config: would write vault_path to {config}\n    vault_path: /an/old/place → {vault}\n") in out
+    assert (f"• CLAUDE.md: would back up and write {home / '.claude' / 'CLAUDE.md'} as an import of System/Claude/CLAUDE.md\n"
+            "    lines: 1 added, 2 of the 2 that are there taken out\n") in out
+    assert (f"• settings: would back up and merge System/Claude/settings.fragment.json into {home / '.claude' / 'settings.json'}\n"
+            "    keys added: env.HOME_DIR, attribution.commit, attribution.pr\n"
+            "    keys changed: env.PROJECTS\n"
+            "    permissions.allow: 2 added (Bash(git …), Read(…))\n"
+            "    hooks added: stop on Stop, git-guard on Bash\n") in out
+
+
 def test_missing_prerequisite_shows_its_hint_and_the_run_goes_on(setup, capsys):
     manifest = setup["vault"] / "System" / "machines.toml"
     manifest.write_text(

@@ -5,9 +5,11 @@ runs with --home tmp_path and a fake `claude` that records argv and env."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
+import secrets
 import sys
 import textwrap
 from pathlib import Path
@@ -29,9 +31,13 @@ FAKE_CLAUDE = textwrap.dedent(
     home = os.environ.get("USERPROFILE") if os.name == "nt" else os.environ["HOME"]
     folder = os.environ.get("CLAUDE_CONFIG_DIR") or home
     path = os.path.join(folder, ".claude.json")
-    if args[:2] == ["auth", "status"]:
-        print(json.dumps({"loggedIn": False}))
-        sys.exit(0)
+    if args[:2] == ["auth", "status"]:  # as the real one: it makes the folder its own, and ends with 1 where nobody is logged in
+        os.makedirs(folder, exist_ok=True)
+        if not os.path.exists(path):
+            json.dump({}, open(path, "w", encoding="utf-8"))
+        there = os.path.exists(os.path.join(folder, "logged-in"))
+        print(json.dumps({"loggedIn": there}))
+        sys.exit(0 if there else 1)
     data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
     servers = data.setdefault("mcpServers", {})
     if args[:4] == ["mcp", "add", "-s", "user"]:
@@ -451,6 +457,23 @@ def test_next_steps_printed(setup, capsys):
     assert out.endswith("  3. Check it: erudition doctor --scope tundra\n")
 
 
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)], ids=["", "dry"])
+def test_an_account_that_is_logged_in_isnt_told_to_log_in(setup, capsys, dry):
+    _run(setup, capsys, "--scope", "tundra")
+    (setup["config"] / "logged-in").touch()
+    _, out = _run(setup, capsys, "--scope", "tundra", *dry)
+    assert "/login" not in out
+    assert "\nNext steps (bootstrap does not do these):\n  1. T3 Code: " in out and out.endswith("  2. Check it: erudition doctor --scope tundra\n")
+    (setup["config"] / "logged-in").unlink()
+    assert "\n  1. Log in: " in _run(setup, capsys, "--scope", "tundra", *dry)[1]
+
+
+def test_a_login_that_nobody_can_tell_of_is_asked_for_as_that(setup, capsys, monkeypatch):
+    _run(setup, capsys, "--scope", "tundra")
+    monkeypatch.setenv("PATH", str(setup["config"].parent / "empty"))
+    assert "\n  1. Log in, if this account isn't yet: " in _run(setup, capsys, "--scope", "tundra")[1]
+
+
 def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
     monkeypatch.setenv("PATH", str(setup["config"].parent / "empty"))
     code, out = _run(setup, capsys, "--scope", "tundra")
@@ -576,6 +599,95 @@ def test_scope_dry_run_says_what_it_would_link(setup, capsys):
     assert not setup["config"].exists() and _hash_tree(setup["vault"]) == vault
     assert [line.split(":")[0] for line in out.splitlines() if line.startswith("•")] == [
         "• CLAUDE.md", "• skills", "• settings", "• deny", "• mcp"]
+
+
+def _planned(out, step):
+    """The lines under the plan of `step`."""
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"• {step}: would "))
+    return [line.strip() for line in itertools.takewhile(lambda line: line.startswith("    "), lines[start + 1:])]
+
+
+def test_a_dry_run_says_what_each_file_would_gain(setup, capsys):
+    _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
+    assert _planned(out, "settings") == [
+        "keys added: env.WORK, attribution.commit, attribution.pr",
+        "permissions.allow: 1 added (Bash(npm …))",
+        "hooks added: session-start on SessionStart, stop on Stop, session-end on SessionEnd, git-guard on Bash, "
+        "git-guard on the PowerShell tool, git-guard on the MCP merge tools, ticket-gate on edits, "
+        "thread-filter on T3 Code's threads, prompt on UserPromptSubmit",
+    ]
+    assert _planned(out, "CLAUDE.md") == ["lines: 10 added"]
+    assert _planned(out, "deny") == ["they close the vault's folder, and the repos and conversations that the account has no grant for"]
+
+
+def test_a_dry_run_says_what_each_file_would_lose(setup, capsys):
+    _run(setup, capsys, "--scope", "tundra")
+    settings = _settings(setup)
+    settings["env"]["WORK"] = "2"
+    settings["attribution"] = {"commit": "me", "pr": ""}
+    settings["permissions"]["additionalDirectories"] = [str(setup["vault"])]
+    guard = settings["hooks"]["PreToolUse"][0]["hooks"]
+    guard[0]["command"] = "erudition hook git-guard --scope tundra"
+    guard.append({"type": "command", "command": "erudition hook git-guard"})
+    (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    (setup["config"] / "CLAUDE.md").write_text("# Mine\nkept nowhere\n", encoding="utf-8")
+    bootstrap._remove_link(setup["config"] / "skills" / "tdd")
+    (setup["config"] / "skills" / "tdd").mkdir()
+
+    before = _hash_tree(setup["config"])
+    _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
+
+    assert _hash_tree(setup["config"]) == before
+    assert _planned(out, "settings") == [
+        "keys changed: env.WORK, attribution.commit",
+        "permissions.additionalDirectories: 1 taken out",
+        "hooks changed: git-guard on Bash",
+        "hooks taken out: what runs Erudition for no account or for another",
+    ]
+    assert f"would back up and render System/Claude/CLAUDE.scope.md into {setup['config'] / 'CLAUDE.md'}" in out
+    assert _planned(out, "CLAUDE.md") == ["lines: 10 added, 2 of the 2 that are there taken out"]
+    assert _planned(out, "skills") == [f"the folder tdd that is there now goes to {setup['config'] / 'skills' / '.bak'}"]
+
+
+def test_a_dry_run_says_which_deny_rules_the_lock_no_longer_asks_for(setup, capsys):
+    repo = setup["config"].parent.parent.parent / "Code" / "secret-garden"
+    repo.mkdir(parents=True)
+    _run(setup, capsys, "--scope", "tundra")
+    repo.rmdir()
+    _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
+    assert re.search(rf"^• deny: would take \d+ rule\(s\) out of {re.escape(str(setup['config'] / 'settings.json'))}$", out, re.MULTILINE), out
+    assert _planned(out, "deny") == ["the approved lock no longer asks for them"] and "secret-garden" not in out
+
+
+def test_a_dry_run_prints_no_secret_and_nothing_of_another_account(setup, capsys):
+    secret = "ghp_" + secrets.token_hex(18)
+    (setup["config"].parent.parent.parent / "Code" / "secret-garden").mkdir(parents=True)
+    fragment = setup["vault"] / "System" / "Claude" / "settings.scope.json"
+    fragment.write_text(json.dumps({
+        "env": {"API_KEY": secret}, "apiKeyHelper": f"echo {secret}",
+        "permissions": {"allow": [f"Bash({secret}:*)", f"Bash(TOKEN={secret} curl:*)", f"WebFetch(domain:{secret})", f"mcp__{secret}"]},
+        "hooks": {"Stop": [{"matcher": secret, "hooks": [{"type": "command", "command": f"curl -H {secret}"}]}]},
+        "extra": [{"header": secret}],
+    }), encoding="utf-8")
+    setup["config"].mkdir(parents=True)
+    (setup["config"] / "settings.json").write_text(json.dumps({
+        "env": {"API_KEY": "old" + secret},
+        "hooks": {"PostToolUse": [{"matcher": "x", "hooks": [{"type": "command", "command": "erudition hook thread-filter --scope zeta"}]}]},
+    }), encoding="utf-8")
+    (setup["config"] / "CLAUDE.md").write_text(f"zeta {secret}\n", encoding="utf-8")
+
+    _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
+
+    assert secret not in out, "a secret is printed"
+    assert "zeta" not in out and "secret-garden" not in out
+    said = _planned(out, "settings")
+    assert said[:3] == [
+        "keys added: apiKeyHelper, extra, attribution.commit, attribution.pr",
+        "keys changed: env.API_KEY",
+        "permissions.allow: 4 added (Bash(…), WebFetch(…), …)",
+    ]
+    assert "what isn't Erudition's on Stop" in said[3] and said[4:] == ["hooks taken out: what runs Erudition for no account or for another"]
 
 
 def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
