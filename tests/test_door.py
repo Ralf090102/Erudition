@@ -6,6 +6,7 @@ the real one still does is seen by the ticket's check 14 alone."""
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import itertools
 import json
@@ -102,6 +103,21 @@ def test_a_file_that_another_program_holds_is_closed_until_it_can_be_read(book, 
         with pytest.raises(PermissionError):
             fresh.change(lambda switch: switch)
     assert fresh.now().on
+
+
+def test_a_held_file_isnt_taken_for_what_it_said_before(book, monkeypatch):
+    """It was turned off since this server last read it, and nobody can tell."""
+    book.change(lambda _: door.Switch(True, 21712, "a.tail0000.ts.net", (21712,)))
+    assert book.now().on
+    door.Book(book.path).change(lambda switch: dataclasses.replace(switch, on=False))
+
+    def held(path: Path) -> str:
+        raise PermissionError(13, "held")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(door, "read_text", held)
+        assert not book.now().on and book.now().problem == door.HELD
+    assert not book.now().on and book.now().problem is None
 
 
 def test_changes_at_once_lose_none(book):
@@ -525,15 +541,23 @@ def test_a_renamed_machine_has_a_new_address_and_no_entry_of_the_old_one(world):
 
 
 def test_an_entry_that_leads_elsewhere_moves_the_door(world):
-    """The door ends at the port where another program was put in front of it."""
+    """The door ends at the port where another program was put in front of it,
+    and what stands there stays."""
     world.host = world.starts(look=0.3)
     world.host.turn_on()
     old = world.book.port
     world.tailscale.entry(old, "http://127.0.0.1:9000")
-    ui_world.until(lambda: world.book.port != old, within=5)
+    ui_world.until(lambda: world.book.port != old and old not in world.book.entries, within=5)
     ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
     assert world.entrance.port == world.book.port and lets_in(world, headers(world))
     assert world.tailscale.entries[f"my-laptop.{ui_world.TAILNET}:{old}"] == {"/": "http://127.0.0.1:9000"}
+
+
+def test_turning_it_off_leaves_an_entry_that_took_its_port_meanwhile(world):
+    world.host.turn_on()
+    world.tailscale.entry(world.book.port, "http://127.0.0.1:9000")
+    assert world.host.turn_off() is None
+    assert world.tailscale.entries == {world.address: {"/": "http://127.0.0.1:9000"}} and world.book.entries == ()
 
 
 # --- pairing, at the host -----------------------------------------------------------------
@@ -963,6 +987,29 @@ def test_nothing_is_sent_to_who_has_another_names_certificate(two):
     two.visitor = two.visits(trust=door.system_trust)
     del two.tailnet._made_by.contexts[f"my-laptop.{ui_world.TAILNET}"]
     assert two.opens().reason == "other" and two.serving.heard == []
+
+
+def as_the_systems(monkeypatch, root: Path) -> None:
+    """The made-up authority as the one certificate that this machine trusts."""
+    if sys.platform == "win32":
+        certificate = ssl.PEM_cert_to_DER_cert(root.read_text(encoding="ascii"))
+        monkeypatch.setattr(ssl, "enum_certificates", lambda store: [(certificate, "x509_asn", True)] if store == "ROOT" else [])
+        return
+    paths = ssl.get_default_verify_paths()
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: paths._replace(openssl_cafile=str(root), openssl_capath=None))
+
+
+def test_a_certificate_the_system_trusts_is_good_for_its_own_name_only(two, monkeypatch):
+    """Of what a release trusts: any machine of any tailnet has a certificate
+    that the system trusts, so the name in it tells the host from the others."""
+    as_the_systems(monkeypatch, two.tailnet.trusted)
+    two.visitor = two.visits(trust=door.system_trust)
+    assert two.pairs() == door.Answer() and two.opens().link
+    two.serving.heard.clear()
+    two.tailnet._made_by.contexts[f"my-laptop.{ui_world.TAILNET}"] = two.tailnet._made_by.of(f"desk-pc.{ui_world.TAILNET}")
+    for answer in (two.opens(), two.pairs()):
+        assert answer.reason == "other" and "certificate is not valid for" in answer.detail
+    assert two.serving.heard == []
 
 
 def test_the_environment_changes_neither_whom_it_trusts_nor_its_way(two, monkeypatch, tmp_path):
