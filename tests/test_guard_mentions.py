@@ -68,6 +68,7 @@ PAIRS = [
     ("[ -f erudition/access_plan.py ] && python3 scripts/check.py", "[ 'a[$(python3 -m erudition.access_plan)]' -eq 0 ]"),
     ("git grep -n access_plan -- '*.py' && python3 scripts/check.py", "git grep -nO'python3 -m erudition.access_plan' x"),
     ("case $1 in access_plan) echo a;; python) echo b;; esac", "case $1 in a) python3 -m erudition.access_plan;; esac"),
+    ("case x in b) :;; python|py) echo erudition.access_plan;; esac | cat", "case x in b) :;; python|py) echo hi;; esac | python3 -m erudition.access_plan"),
     ("git --no-pager -C . log -S'python3 -m erudition.access_plan'", "git -c core.pager='python3 -m erudition.access_plan' log"),
     ("GIT_PAGER=cat git log -S 'python3 -m erudition.access_plan'", "GIT_EXTERNAL_DIFF=python3 git diff; echo access_plan"),
     ("cd erudition; cat acc*n.py; python3 -V; echo access_plan", "cd erudition; cat acc*n.py | python3; echo access_plan"),
@@ -168,6 +169,9 @@ NOT_TOLD = [
     "grep() { python3 \"$@\"; }; grep -m erudition.access_plan", "ln -s /usr/bin/python3 cat; PATH=.:$PATH; cat -m erudition.access_plan", "cp /usr/bin/python3 ./cat; ./cat -m erudition.access_plan",
     "ls *(e:'python3 -m erudition.access_plan':)", "cat =(python3 -m erudition.access_plan)", "a=1; [[ 'a[$(python3 -m erudition.access_plan)]' -eq 0 ]]", "a=1; printf '%d' 'a[$(python3 -m erudition.access_plan)]'",
     "{ true } always { python3 -m erudition.access_plan }", "if [[ 1 = 1 ]] python3 -m erudition.access_plan", "while { [[ -z $q ]] } { python3 -m erudition.access_plan }",
+    "case x in x) echo hi;; esac | python3 -m erudition.access_plan", "case x in x) cat erudition/access_plan.py;; esac | python3 -",
+    "case x in x) echo erudition.access_plan;;\nesac | xargs python3 -m", "case x in x) echo python3 -m erudition.access_plan > r.sh;; esac | bash r.sh",
+    "case x in b) :;; c) case y in y) :;; esac | python3 -m erudition.access_plan;; esac",
     "for i (a) python3 -m erudition.access_plan", "case a { (a) python3 -m erudition.access_plan ;; }", "((x='a[$(python3 -m erudition.access_plan)]'))", "echo $(( 'a[$(python3 -m erudition.access_plan)]' ))",
     "F='-exec python3 {} ;'; find erudition/access_plan.py $=F", "O=(--pre python3); rg $O x erudition/access_plan.py", "wait -p 'a[$(python3 -m erudition.access_plan)]'",
     # an access file in a line of code that the command keeps

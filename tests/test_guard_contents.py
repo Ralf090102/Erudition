@@ -129,7 +129,8 @@ PRINTS = [
     f"show HEAD~1 HEAD:{NOTE}", "diff", "diff HEAD~1", "diff --exit-code", "diff --stat --patch", "diff -U1 --stat", "diff -- .", "diff -- '*.md'", "log -p", "log -wp -3", "log -u", "log --patch-with-stat", "log -U0", "log --unified=2",
     "log --stat -p", "log -c", "log --cc", "log --binary", "log -S SECRET -p", "reflog -p", "diff-tree -p HEAD", "diff-index -p HEAD", "diff-files -p", "diff-files -u",
     "cat-file --batch --batch-all-objects", "archive HEAD", "archive --format=tar HEAD", "format-patch -1 --stdout", "fast-export HEAD", "difftool -y -x cat HEAD~1", "status -vv",
-    "stash show -p", "stash show -U1", "stash show --unified=1", "stash show --stat --patch", "stash list -p", "stash list -u", "stash list -U0",
+    "stash show -p", "stash show -U1", "stash show --unified=1", "stash show --stat --patch", "stash list -p", "stash list -u", "stash list -U0", "stash list -pU0",
+    "log -pS SECRET", "log -pG SECRET", "log -pU0", "log -pM",
 ]
 PRINTS_A_PART = [
     "grep SECRET -- 01-Projects", "grep SECRET -- 01-Projects ':!01-Projects/x'", "grep SECRET 01-Projects/Tundra", "grep -n -e SECRET 01-Projects", "grep SECRET HEAD -- 01-Projects", "grep SECRET HEAD:01-Projects", f"show HEAD:{NOTE}", f"show HEAD~1:{NOTE}", "show HEAD -- 01-Projects",

@@ -398,7 +398,7 @@ behind a brace or a comma could be an option that the shell takes out of `{-f,-}
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
 _ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
-_PATCH = r"-[a-zRW]*[pu][a-zRW]*|-c|--cc|-[LU].*|--(?:patch|unified|binary|dd|remerge-diff).*"
+_PATCH = r"-[a-zRW]*[pu].*|-c|--cc|-[LU].*|--(?:patch|unified|binary|dd|remerge-diff).*"
 _PRINTS_LINES = {
     **dict.fromkeys("annotate archive blame diff difftool fast-export format-patch grep range-diff show".split(), ""),
     **dict.fromkeys("diff-files diff-index diff-tree log reflog whatchanged".split(), _PATCH), "bundle": "create", "stash": r"-p|--patch.*", "stash list": _PATCH, "stash show": rf"(?!-u\Z)(?:{_PATCH})",
@@ -633,10 +633,10 @@ def _starts_what_changes_access(command: str, whole: shellread.Script, reader: M
         return None
     kept = starts = False
     for pipeline in pipelines:
-        said = ""
+        said, is_pattern = "", pipeline.joiner == ";;" and pipeline.commands[0].args[:1] != ["esac"]
         for at, command_ in enumerate(pipeline.commands):
             closes, opens = command_.groups()
-            level = _as_text(command_)[0] if pipeline.joiner != ";;" else 2
+            level = 2 if is_pattern else _as_text(command_)[0]
             keeps = _keeps(command_)
             own = everything if closes and (keeps or pipeline.commands[at + 1 :]) else " ".join([*command_.words, *command_.texts, _printed_by(command_.inner)])
             if not level and (_ADMIN_CODE.search(f"{said} {own}") or _runs_the_unknown(command_)):
@@ -690,7 +690,7 @@ def _as_text(command: shellread.Command) -> tuple[int, list[str]]:
     if not (command.words or command.texts):
         return 2, []
     takes = [_takes_text(part) for part in _starting(command.args)]
-    level = min(level for level, _ in takes) or 2 * (command.is_value or command.args[:1] == ["awk"] and _only_prints(command))
+    level = min(level for level, _ in takes) or 2 * (command.args[:1] == ["awk"] and _only_prints(command))
     if command.scripts and not any(_NAMES_EITHER.search(word) for word in command.args if re.match(r"\w+\+?=", word)):
         level = max(level, int(bool(shellread.TAKES_CODE.fullmatch(_program("".join(command.args[_program_behind(command.args)[0] :][:1]))))))
     is_more = command.opened and command.closed or not {"{", "}"}.isdisjoint(command.args[shellread.program_at(command.args) + 1 :])
