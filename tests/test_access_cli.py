@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, make_repo, tree
+from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, git, make_repo, tree
 
 from erudition import access, access_cli, denyrules, refusals
 from erudition.manifest import load_manifest
@@ -121,6 +121,47 @@ def test_show_lists_zones_lock_and_the_path_decision(approved):
     assert f"  read ✗ zone {decision.zone}: {decision.rule}" in out
     assert "Refusals (last 7 days): 0" in out
     assert "Zones: every zone (the personal account holds every grant)" in _ok(cli(approved, "access", "show", "personal"))
+
+
+OPEN = "No zone claims these repos of this machine, so tundra can read, change and push them, a .env file in one too: "
+
+
+def _unclaimed(world, name):
+    make_repo(world.code / name, {"README.md": name})
+    git(world.code / name, "remote", "add", "origin", f"https://github.com/somebody/{name}.git")
+
+
+def test_show_names_the_repos_that_are_open_since_no_zone_claims_them(approved):
+    assert OPEN not in _ok(cli(approved, "access", "show", "tundra")), "every repo here is claimed or the person's own"
+    make_repo(approved.code / "no-origin", {"README.md": "mine"})
+    for name in ("oak", "elm"):
+        _unclaimed(approved, name)
+    lines = _ok(cli(approved, "access", "show", "tundra")).splitlines()
+    assert [line for line in lines if line.startswith("No zone")] == [
+        f"{OPEN}elm, oak. A zone that claims one (`erudition zone add … --repos <folder>`) closes it to every account without a grant on it."]
+    assert "oak" not in _ok(cli(approved, "access", "show", "personal"))
+
+
+def test_show_judges_open_repos_by_what_is_approved(approved):
+    """A zone that waits for its approval closes nothing yet."""
+    _unclaimed(approved, "oak")
+    _ok(cli(approved, "zone", "add", "professional/oak", "--repos", "oak"))
+    assert f"{OPEN}oak. " in _ok(cli(approved, "access", "show", "tundra"))
+    _ok(cli(approved, "access", "approve", "--yes"))
+    assert OPEN not in _ok(cli(approved, "access", "show", "tundra"))
+
+
+def test_show_says_when_it_cant_tell_which_repos_are_open(approved, monkeypatch):
+    for key, value in env(approved).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+    def refused(root):
+        raise denyrules.DenyRulesError(f"can't read {root}: refused")
+
+    monkeypatch.setattr(denyrules, "survey", refused)
+    out = access_cli.show(approved.vault, "tundra")
+    assert f"\nCan't tell which repos of this machine no zone claims: can't read {approved.code}: refused\n" in out
 
 
 def test_show_counts_refusals_by_rule_and_path(approved):

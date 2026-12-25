@@ -132,6 +132,8 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
             *_linked_not_granted(vault, table, account),
         ]
     lock = access.load_lock(vault)
+    if account != PERSONAL:
+        out += _unclaimed_repos(vault, table if isinstance(lock, access.LockProblem) else lock, account)
     if isinstance(lock, access.LockProblem):
         out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal account is refused)")
     else:
@@ -158,6 +160,20 @@ def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> lis
     linked = [f"  {target} ({kind})" for target, kind in found.kinds().items()
               if kind not in (suggest.UNRESOLVED, suggest.NEVER_GRANTABLE)]
     return ["Linked, not granted:", *linked] if linked else ["Linked, not granted: none"]
+
+
+def _unclaimed_repos(vault: Path, table: AccessTable, account_id: str) -> list[str]:
+    """The repos of this machine that are open to the account since no zone of
+    `table` (the approved one, which the guards judge by) claims them."""
+    try:
+        repos = denyrules.survey(denyrules.judged_root(vault, table, host_key()))
+        zones = denyrules.repo_zones(table, vault, repos)
+    except (denyrules.DenyRulesError, OSError) as exc:
+        return [f"Can't tell which repos of this machine no zone claims: {exc}"]
+    names = sorted((name for name, zone in zones.items() if zone is None), key=str.casefold)
+    return [f"No zone claims these repos of this machine, so {account_id} can read, change and push them, "
+            f"a .env file in one too: {', '.join(names)}. A zone that claims one (`erudition zone add … --repos "
+            "<folder>`) closes it to every account without a grant on it."] if names else []
 
 
 def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
