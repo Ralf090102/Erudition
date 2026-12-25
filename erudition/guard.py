@@ -325,7 +325,9 @@ a word. An option that isn't here leaves open which word is the program."""
 _LONG_TAKE_A_WORD = re.compile(
     r"--(?:user|group|host|prompt|chdir|chroot|unset|signal|kill-after|adjustment|input|output|error|interval|max-(?:args|procs|chars)|delimiter|arg-file|with|from|spec|python|project"
     r"|directory|env-file|index|distribution|format)")
-"""None of these stands alone in one of the programs. Any other long option without a `=` leaves it open too."""
+"""None of these stands alone in one of the programs."""
+_LONG_STANDS_ALONE = re.compile(r"--(?:frozen|locked|offline|isolated|quiet|verbose|no-(?:sync|project|config|cache|dev))?")
+"""And these take no word in any. Any other long option without a `=` leaves open which word is the program."""
 _STARTS_IN_ITS_OWN_WAY = frozenset("arch cmd coproc flock gtimeout nocorrect noglob parallel repeat start start-process".split())
 """Those whose words are never taken for a clear read."""
 _BEHIND_A_WORD = frozenset("function script ssh su timeout tmux".split())
@@ -655,7 +657,8 @@ def _in_a_line(text: str, elsewhere: str | None) -> str | None:
 
 def _program_behind(words: list[str]) -> tuple[int, bool, set[str]]:
     """Where the program stands that words which only start one lead to, whether each of these is a clear read, and which
-    programs are among them. A variable with a word of `tailscale` behind it is taken for that program."""
+    programs are among them. A variable with a word of `tailscale` behind it is taken for that program, and a line for a
+    shell stands in the program's place, whatever it begins with."""
     at, is_clear, alone, takes, is_its_own, may_be_its_own, by = 0, True, "", "", False, False, set[str]()
     while at < len(words):
         word, name = words[at], _program(words[at])
@@ -663,13 +666,16 @@ def _program_behind(words: list[str]) -> tuple[int, bool, set[str]]:
         if word[:1] == "-":
             letters = word[1:].lstrip(alone + "0123456789")
             takes_the_next = bool(_LONG_TAKE_A_WORD.fullmatch(word)) or len(letters) == 1 and letters in takes
-            may_be_its_own = not (takes_the_next or not letters or letters[0] in takes or word == "--" or word[:2] == "--" and "=" in word)
+            may_be_its_own = not (
+                takes_the_next or not letters or letters[0] in takes or _LONG_STANDS_ALONE.fullmatch(word) or word[:2] == "--" and "=" in word)
             is_clear = is_clear and not may_be_its_own and LIVE not in word
             if takes_the_next:
                 at += 1
                 is_clear = is_clear and not _may_lead_on("".join(words[at : at + 1]))
         elif is_its_own:
             is_its_own, is_clear = False, is_clear and not _may_lead_on(word)
+        elif " " in word and not _RUNS_A_LINE.isdisjoint(by):
+            break
         elif name in _STARTS_OTHERS:
             (alone, takes), is_its_own = _STARTS_OTHERS[name], name in _BEHIND_A_WORD
             by.add(name)

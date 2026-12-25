@@ -558,11 +558,21 @@ def test_and_so_it_does_behind_what_starts_it(judged, starts):
 
 @pytest.mark.parametrize("command", [
     "su me -c 'tailscale serve 3000'", "su -c 'tailscale serve 3000' me", "su - me -c 'cd /x && tailscale up'", "script -qc 'tailscale serve 3000' /dev/null", "parallel ::: 'tailscale serve 3000' ls",
-    "ssh desk-pc 'kubectl -n tailscale get pods; tailscale up'", "sudo -n ssh desk-pc 'cd /x && tailscale up'", "watch 'date; tailscale serve 3000'"])
+    "ssh desk-pc 'kubectl -n tailscale get pods; tailscale up'", "sudo -n ssh desk-pc 'cd /x && tailscale up'", "watch 'date; tailscale serve 3000'",
+    # One that begins with an assignment, holds a variable for the program, or ends in the name of a starter.
+    "ssh desk-pc 'TS_AUTHKEY=abc tailscale up'", "ssh mac 'PATH=/opt/homebrew/bin:$PATH tailscale serve 3000'", "ssh desk-pc 'PORT=3000; tailscale serve 3000 $PORT'", "watch 'A=1 tailscale serve 3000'",
+    "ssh desk-pc 'DEBIAN_FRONTEND=noninteractive apt-get install -y tailscale && sudo tailscale up --ssh'", "caffeinate ssh desk-pc 'A=1 tailscale up'", "ssh desk-pc 'tailscale up > /tmp/time'",
+    "python3 -c \"import subprocess; subprocess.run(['ssh', 'desk-pc', 'A=1 tailscale up'])\""])
 def test_a_line_that_a_program_gives_a_shell_is_judged_as_one(judged, command):
     code, err = judged(command)
     assert code == 2 and "can't run `tailscale" in err, err
     assert judged(command.replace("tailscale up", "tailscale status").replace("tailscale serve 3000", "tailscale status")) == (0, "")
+
+
+@pytest.mark.parametrize("line", ["$TS <it>", "$TS status || $TS <it>", "cd /x && sudo $TS <it>"])
+def test_so_is_a_line_with_the_program_in_a_variable(judged, line):
+    said = f'TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale; ssh mac "{line}"'
+    assert [judged(said.replace("<it>", words))[0] for words in ("up", "serve --bg 3000", "status", "serve status")] == [2, 2, 0, 0]
 
 
 def _python(code: str) -> str:
@@ -596,7 +606,7 @@ def test_where_the_program_isnt_known_a_change_anywhere_in_the_call_is_refused(j
         assert (code == 2) is refused and ("tailscale" in err) is refused, (words, err)
 
 
-CLEAR = ["sudo -n", "sudo -nu me", "doas -u me", "env A=1", "env -i A=$B", "nohup", "timeout -k 5 5", "nice -5", "time -p", "ssh -tt desk-pc", "ssh -p 22 desk-pc", "watch -n 5", "caffeinate -t 60", "uv run", "xargs -0 -n 1", "stdbuf -oL"]
+CLEAR = ["sudo -n", "sudo -nu me", "doas -u me", "env A=1", "env -i A=$B", "nohup", "timeout -k 5 5", "nice -5", "time -p", "ssh -tt desk-pc", "ssh -p 22 desk-pc", "watch -n 5", "caffeinate -t 60", "uv run", "uv run --frozen --quiet", "xargs -0 -n 1", "stdbuf -oL"]
 NOT_CLEAR = ["$SUDO", "\"${OPTS[@]}\"", "$DRY_RUN", "ssh $OPTS desk-pc", "sudo -u $U", "-n", "-x", "-u me", "-o A=b", "--cd /", "--weird", "--user me", "tmux new", "wsl", "cmd /c"]
 EVERYDAY = ["kubectl get pods -n tailscale", "docker compose logs -f tailscale", "systemctl restart tailscale", "rg tailscale docs", "git commit -m 'about tailscale'", "mv tailscale old", "tailscale status", "tailscale serve status"]
 """Of these, none has a changing word behind the name."""
