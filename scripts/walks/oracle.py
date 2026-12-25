@@ -838,7 +838,7 @@ class Judge:
 
 PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |Loading$|\d+ of \d+ characters|Not [a-z ]+: )")
 SMALL = re.compile(r"\d+")
-ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$")}
+ALONE = {"only a number": SMALL, "only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$")}
 
 
 def differences(own: dict[str, list[list[str]]], new: dict[str, list[list[str]]], whole: Map) -> list[tuple[str, str, str]]:

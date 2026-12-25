@@ -115,7 +115,7 @@ class Try:
             self._look(is_quiet=False)
             if self.judge.found:
                 return False
-        if WAITS_FOR_TEXT in self.looks[number].out and (any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed())):
+        if WAITS_FOR_TEXT in self.looks[number].out and (self.looks[number].open or any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed())):
             return False
         if self.looks[number].out:
             self.judge.found.append(Finding("R4", f"{self.judge.map.place_of(self.looks[number].at)['name']}/the bar", "the page is there again soon after its server is",  # type: ignore[index]
