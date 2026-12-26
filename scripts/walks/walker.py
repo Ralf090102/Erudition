@@ -31,7 +31,7 @@ from walks.finding import Finding, Name, Step, shorten, without
 from walks.ground import Lost
 from walks.mapping import Control, Map, pattern, title
 from walks.oracle import Typed, memory_places
-from walks.play import UNSEEN, Try, name_of, net_name, play
+from walks.play import THEN, UNSEEN, Try, name_of, net_name, play
 from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
@@ -436,20 +436,22 @@ class Walk:
             return f"{control.k} after {self.made}"
         return control.k if control.kind in CHANGES or fills in ("hours", "lines", "percent") or step.get("send") and fills != "search" else ""
 
-    def _in_its_way(self, lot: random.Random, step: Step, one: dict[str, Any]) -> Step:
+    def _in_its_way(self, lot: random.Random, step: Step, change: str, one: dict[str, Any]) -> Step:
         """The trouble, and the change is due after it. A server ends just
         after the change, and the net is away for longer than a change waits
         for its Undo."""
         control = self.one.map.find(step["k"], self.place(step["tab"]))
-        lets_be = control is not None and (control.kind == "hold" or "asks" in control.more) and lot.random() < 0.5
+        is_first = self.chooser.met[change, title(one)] + self.chooser.met[f"{change}, as it was", title(one)] < 2
+        lets_be = is_first or lot.random() < 0.3  # what the trouble does by itself is seen before anything comes on top
+        is_held = control is not None and (control.kind == "hold" or "asks" in control.more)
         """The change is sent only after its Undo, and its answer comes after that."""
         if one["do"] == "server":
             self.plan.clear()
-            self.plan.extend([{"do": "server", "what": "is killed", **({"then": LONG} if lets_be else {})}, {"do": "server", "what": "starts"}])
+            self.plan.extend([{"do": "server", "what": "is killed", **({"then": LONG} if lets_be and is_held else {})}, {"do": "server", "what": "starts"}])
             return {**step, "then": lot.choice((0, 1.2) if lets_be else (0, 1.2, 7.0))}
         self.due.append(step)
         if lets_be:
-            step["then"] = LONG
+            step["then"] = LONG if is_held or one.get("how") in ("slow", "held") else THEN
         else:
             self._goes_on(lot, step, f"{step['k'].partition(' ')[0]} with {title(one)}")
         if one["do"] == "net":
@@ -457,7 +459,11 @@ class Walk:
                 one = {**one, "times": control.more["asks"]}  # else the second asking hides the first one's end
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = self._subject(step) or self.in_hand(step["tab"])
-        return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}
+        outside = {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {})}
+        if is_held and one["what"] in HOLDS:  # it lasts five seconds, and the change is sent after six
+            self.due[self.due.index(step)] = {**outside, **({"then": step["then"]} if "then" in step else {})}
+            return {**step, "then": 2.0}
+        return {**outside, "then": 0}
 
     def _goes_on(self, lot: random.Random, step: Step, what: str) -> None:
         """What a person does in the tab before their change is answered, or
@@ -476,7 +482,10 @@ class Walk:
         return next((one for one in reversed(self.one.judge.owed()) if look and one.tab == self.tab and any(one.token in value for _, value, _ in look.fields)), None)
 
     def _written(self, step: Step) -> str:
-        """The field whose text this step saves, "" when it saves none."""
+        """The field whose text this step saves and that stays while it is
+        saved, "" when there is none: a draft's form goes at once."""
+        if " draft " in step["k"]:
+            return ""
         if step["do"] == "type":
             return step["k"] if step.get("send") else ""
         look, edit = self.one.looks.get(step["tab"]), step["k"].partition(" ")[2]
@@ -589,7 +598,7 @@ class Walk:
             self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken}x and more"}])
             return self._net(step["tab"], lot.choice([one for one in self.one.map.around if one["do"] == "net" and one["of"] == "write" and one["how"] in ("slow", "held")]))
         if change and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
-            return self._in_its_way(lot, step, trouble)
+            return self._in_its_way(lot, step, change, trouble)
         if change and lot.random() < 0.15:
             self._goes_on(lot, step, change)
         return step
