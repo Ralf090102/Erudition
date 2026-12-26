@@ -205,7 +205,8 @@ def test_uvs_own_install_of_a_release_can_be_updated_from_the_page(machine, tmp_
 @pytest.mark.parametrize("row", ROWS)
 def test_what_can_be_installed_waits_on_you(machine, row, account):
     """The first two rows alone. It comes once: doctor's check that says the
-    same with a command waits only while this doesn't."""
+    same with a command waits only where this doesn't and the version it asks
+    for isn't in use yet."""
     build, state, line, button = ROWS[row]
     build(machine)
     failed = [ui_world.check(id, "fail", "what it found", "erudition upgrade") for id in ("version", "skills")]
@@ -215,7 +216,53 @@ def test_what_can_be_installed_waits_on_you(machine, row, account):
     assert found == ([(line, state, button)] if state in ("ready", "failed") else [])
     assert waiting["totals"]["update"] == len(found)
     checks = [item["title"] for item in waiting["items"] if item["kind"] == "check" and item["title"].endswith("failed on this machine")]
-    assert checks == [*([] if found else ["Version failed on this machine"]), "Skills failed on this machine"]
+    assert checks == [*(["Version failed on this machine"] if row == "held back" else []), "Skills failed on this machine"]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_doctors_older_line_on_the_version_goes_once_that_is_in_use(machine, account):
+    """Its next run is hours away, and it asked for what has happened since.
+    The page of a machine says one thing of it in every place, also where the
+    line was a warning: the version was held back, and then installed."""
+    def says(status: str, by: str = NOW) -> dict:
+        ui_world.doctor_result(machine.vault, [ui_world.check("version", status, f"{by} installed, the vault expects {NEXT}", "erudition upgrade"),
+                                               ui_world.check("skills", "fail", "not linked", "erudition bootstrap")], account=account, by=by)
+        page = machine.page(account)
+        here = next(one for one in page["health"]["machines"] if one["this_machine"])
+        mine = here["accounts"][account]
+        return {"to fix": [problem["name"] for problem in page["health"]["problems"] if problem["account"] == account],
+                "the machine": mine["failed"] + mine["warned"], "rail": page["rail"]["counts"]["health_to_fix"]}
+
+    machine.pins(NEXT)
+    for status in ("fail", "warn"):
+        said = says(status)
+        assert (sorted(said["to fix"]), sorted(said["the machine"])) == (["Skills", "Version"], ["Skills", "Version"]), status
+        machine.has(NEXT)
+        machine.uses(NEXT)
+        now = says(status)
+        assert (now["to fix"], now["the machine"], now["rail"]) == (["Skills"], ["Skills"], said["rail"] - 1), status
+        machine.uses(NOW)
+
+
+def test_a_machine_whose_only_trouble_was_the_version_is_fine_once_that_is_in_use(machine):
+    machine.pins(NEXT)
+    ui_world.doctor_result(machine.vault, [ui_world.check("version", "fail", f"{NOW} installed, the vault expects {NEXT}", "erudition upgrade")], by=NOW)
+    state = lambda: next(one["state"] for one in machine.page()["health"]["machines"] if one["this_machine"])  # noqa: E731
+    assert state() == "failed"
+    machine.has(NEXT)
+    machine.uses(NEXT)
+    assert state() == "ok"
+
+
+def test_what_doctor_says_of_the_version_that_is_in_use_stays(machine):
+    """A pin that can't be read is no version that is in use, and what the
+    version in use found itself is news."""
+    machine.pins(NEXT)
+    machine.has(NEXT)
+    machine.uses(NEXT)
+    warned = ui_world.check("version", "warn", f"{NEXT}; the pin's file can't be read")
+    ui_world.doctor_result(machine.vault, [warned], by=NEXT)
+    assert [problem["name"] for problem in machine.page()["health"]["problems"]] == ["Version"]
 
 
 # --- a click (eval 2) -------------------------------------------------------

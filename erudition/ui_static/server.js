@@ -8,6 +8,9 @@ import {S, $, edits} from "./state.js";
 import {time} from "./format.js";
 
 const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500, MISSED = 3;
+/* As long as `erudition upgrade` waits at most for the page's server to end
+   and for the next one to start (upgrade.py), and a little more. */
+const INSTALL_MS = 90_000;
 const CHANGES = "/api/changes", PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
 
 export function kept(name) {
@@ -61,6 +64,12 @@ const OTHER = () => `Another program uses Erudition's address. ${again()}`;
 const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't answer. ${S.loadedAt ? `This page is from ${time(S.loadedAt)}. ` : ""}${again()}`
   : !S.key ? `Erudition has stopped. ${again()}`
   : `Erudition has stopped. This page ${S.loadedAt ? `is from ${time(S.loadedAt)} and ` : ""}comes back by itself.`;
+/* A tab that saw an install begin (health.js keeps the version) knows why its
+   server is away, for as long as an install takes that away. A server that is
+   away for longer has stopped, whatever began. */
+let answered = performance.now();
+const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
+const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
 const UPDATED = "Erudition was updated. This page reloads once your text is saved.";
 /* The bar at the top. The same words aren't put there twice: a screen reader
    would say them again at each try. */
@@ -68,11 +77,12 @@ function tell(text) {
   if ($("gone").textContent !== text) $("gone").textContent = text;
   if ($("gone").hidden !== !text) $("gone").hidden = !text;
 }
-function setGone(why) {
+function setGone(why, isCalm = !why) {
   S.gone = !!why;
-  $("gone").classList.toggle("calm", !why);
+  $("gone").classList.toggle("calm", isCalm);
   tell(why || (updated ? UPDATED : ""));
 }
+const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
 export function sayOnly(text) {
   S.out = true;
   const line = document.createElement("p");
@@ -150,6 +160,7 @@ async function hello() {
     return false;
   }
   farewell = `${id} ${leaving}`;
+  answered = performance.now();
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
   if (said.version !== VERSION) updated ??= setInterval(renew, SAVED_MS);
@@ -178,13 +189,13 @@ async function shown(answering) {
 }
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
-/* No answer: the page says that the server has stopped. A question of
+/* No answer: the page says why the server is away. A question of
    live.js is one of many, and so is a load it gave up waiting for: only the
    third in a row that nobody answers says so. What a person asked for says it
    at once. */
 let missed = 0;
 function unanswered(isOneOfMany) {
-  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setGone(STOPPED());
+  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setAway();
   return null;
 }
 /* The answer, or null when there is none and the page says why. What a page
@@ -213,6 +224,7 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
   }
   if (isNobody(answer)) return unanswered(path === CHANGES);
   missed = 0;
+  answered = performance.now();
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
     if (reason === "access" || reason === "login") {
@@ -231,7 +243,7 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
 export const call = (path, body, keepalive) => shown(read(path, body, undefined, keepalive));
 export async function read(path, body, limit, keepalive) {
   const answer = await ask(path, body, keepalive, keepalive, limit);
-  if (!answer) return {error: S.gone ? "Erudition has stopped" : "no answer"};
+  if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
   const given = await answer.json().catch(() => null);
   if (answer.ok && !given) return {error: "no answer"};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};

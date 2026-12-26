@@ -35,7 +35,8 @@ const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
 
 /* `asking` is the button whose question is open, and at which `place`: once
    the button is for another version, nobody asked that. `told` is such a
-   button too, and why pressing it came to nothing. */
+   button too, and why pressing it came to nothing; `unanswered` when that was
+   because no server was there, which is over once one answers. */
 const U = {asking: null, sending: false, told: null};
 const isFor = (kept, place, button) => kept?.place === place && kept.ask === button?.ask;
 const yesTo = button => button.ask.split("?")[0];
@@ -54,6 +55,9 @@ export function updatePart(update, place) {
         btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
     isFor(U.told, place, button) ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
 }
+/* That an install runs, beside what waits: nobody has to do anything, and the
+   message at the foot of the page that said it goes. */
+export const installing = home => home?.update?.state === "installing" ? h("p", {class: "installing"}, here(home.update.line)) : null;
 function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;
@@ -75,7 +79,7 @@ async function install() {
   const {to, place, ask} = U.asking, said = await call("/api/upgrade", {to});
   if (said.update?.state === "installing") keep("installing", said.update.to);
   if (!said.error) await refresh();
-  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`} : null});
+  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`, unanswered: !said.status} : null});
   passFocus(said.error ? `install ${to} ${place}` : `update ${place}`, `${to} ${place}`);
   if (said.update && place === "waiting") notify(said.update.line);
   draw();
@@ -87,6 +91,7 @@ const VERSION_HERE = () => document.querySelector("meta[name=version]")?.content
 function outcome() {
   const update = homeDoc()?.update, awaited = kept("installing");
   if (!update?.line || homeFailed()) return;
+  if (U.told?.unanswered) U.told = null;
   if (update.state === "installing") return keep("installing", update.to);
   if (!awaited || update.installed === awaited && VERSION_HERE() !== awaited) return;
   keep("installing", null);
@@ -158,10 +163,13 @@ function report(panel, running) {
     h("section", {}, h("h2", {class: "section-label"}, "Machines"), h("div", {class: "machine-table"}, table(panel.machines.map(machine => machineRow(machine, panel)))), apart(panel)),
     h("section", {}, h("h2", {class: "section-label"}, "Notes"), h("p", {}, lintLine(panel).replace(/^Notes: (.)/, (_, first) => first.toUpperCase()))));
 }
+/* A server that has just started takes a while to read the vault: until then
+   the page says the one thing that it knows itself. */
+const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION_HERE()}.`), muted("Loading"));
 export function view(el) {
   const home = homeDoc();
   el.append(...[home?.health ? report(home.health, home.doctor_running)
-    : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity).filter(Boolean));
+    : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : early()].flat(Infinity).filter(Boolean));
 }
 export function band() {
   const panel = homeDoc()?.health;

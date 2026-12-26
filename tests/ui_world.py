@@ -105,11 +105,11 @@ def check(id: str, status: str, detail: str, fix: str | None = None) -> dict:
     return {"id": id, "status": status, "subject": None, "detail": detail, "fix": fix}
 
 
-def doctor_result(vault: Path, checks: list[dict], hours_ago: float = 2, account: str = "personal") -> None:
-    """A cached doctor result of this machine, as a run leaves it."""
+def doctor_result(vault: Path, checks: list[dict], hours_ago: float = 2, account: str = "personal", by: str = "0.13.0") -> None:
+    """A cached doctor result of this machine, as a run of the version `by` leaves it."""
     stamp = (NOW - dt.timedelta(hours=hours_ago)).astimezone(dt.timezone.utc).strftime(doctor.CACHE_TIME)
     doctor.write_cache(vault, account, {
-        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "host": HOST, "scope": None,
+        "schema": 1, "erudition": by, "generated_at": stamp, "host": HOST, "scope": None,
         "vault": str(vault), "checks": checks, "failed": any(c["status"] == "fail" for c in checks)})
 
 

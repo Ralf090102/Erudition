@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import erudition
-from erudition import ui
+from erudition import ui, upgrade
 from test_ui_server import start, vault  # noqa: F401  (fixtures)
 
 FOLDER = Path(ui.__file__).parent / "ui_static"
@@ -159,6 +159,12 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
             for name in re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", text, re.MULTILINE)
             if len(re.findall(rf"\b{name}\b", text)) == 1 and (file, name) not in named
             and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
+
+
+def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
+    """After that it says that Erudition has stopped, which is wrong before."""
+    said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))
+    assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
 
 def test_no_script_exports_what_nothing_uses():

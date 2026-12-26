@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 
 import pace
 from ui_check import *  # noqa: F403
-from ui_checks.views import read_on
+from update_world import NEXT, NOW
+from ui_checks.views import INSTALLING, Installed, read_on, ready, says_update
 
 from erudition import lint
 
@@ -424,6 +425,78 @@ def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> No
     assert len(reloads) == 1 and page.url == f"{s.origin}/#/search" and not page.locator("#gone").is_visible()
     assert page.evaluate("document.querySelector('meta[name=version]').content") == "99.0.0"
     without_a_server(s)
+
+
+def pressed_install(page: Page) -> None:
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+
+
+def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[..., Site], shots: Path) -> None:
+    """The tab that saw the install begin says so in the bar, as calmly as it
+    says that a new version waits, and on Home for as long as it runs. A
+    server that doesn't come back has stopped, though an install took it."""
+    here = Installed(site(shop, page_world), ready)
+    s, page = here.s, here.tab("#/")
+    says = page.locator("#needs .installing")
+    pressed_install(page)
+    toast(page, INSTALLING).wait_for(state="detached", timeout=20_000)
+    assert says.inner_text() == INSTALLING and page.locator("#needs").get_by_text("ready to install").count() == 0
+    shots_at(page, shots, "installing-home")
+    go(page, "#/waiting")
+    page.locator("#app .installing").get_by_text(INSTALLING).wait_for()
+
+    s.kill()
+    bar(page, INSTALLING).wait_for(timeout=7_000)
+    assert "calm" in (page.locator("#gone").get_attribute("class") or "")
+    shots_at(page, shots, "installing-bar")
+    no_findings(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("#capture-text").fill("Buy string")
+    page.locator("#capture-text").press("Enter")
+    toast(page, "Not added to the inbox: Erudition is being updated.").wait_for(timeout=12_000)
+    assert page.get_by_text("Erudition has stopped").count() == 0
+
+    s.context.clock.run_for(95_000)
+    bar(page, "Erudition has stopped. This page is from").wait_for(timeout=7_000)
+    assert "calm" not in (page.locator("#gone").get_attribute("class") or "")
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    without_a_server(s)
+
+
+def check_no_answer_to_the_install_button_is_said_until_the_server_is_back(site: Callable[..., Site]) -> None:
+    here = Installed(site(shop, page_world), ready)
+    page = here.tab()
+    page.get_by_role("button", name="Install", exact=True).click()
+    here.s.kill()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+    said = page.locator("#app .update").get_by_text("Erudition has stopped.")
+    said.wait_for()
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    said.wait_for(state="detached", timeout=3_000)
+    says_update(page, f"Erudition {NEXT} is ready to install.")
+    page.get_by_role("button", name="Install", exact=True).wait_for()
+    assert here.machine.ran() == []
+    without_a_server(here.s)
+
+
+def check_health_says_its_version_before_the_vault_is_read(site: Callable[..., Site], shots: Path) -> None:
+    """As after an update: a server that has just started takes seconds."""
+    s, held = site(shop, page_world), []
+    s.page.route("**/api/home*", held.append)
+    s.page.goto(f"{s.origin}/#/health")
+    s.page.reload()
+    line = s.page.locator("#health").get_by_text(f"This page runs Erudition {ui.erudition.__version__}.")
+    line.wait_for()
+    shots_at(s.page, shots, "health-early")
+    s.page.unroute("**/api/home*")
+    for route in held:
+        with maybe_given_up():
+            route.continue_()
+    s.page.get_by_role("heading", name="Machines").wait_for()
+    assert line.count() == 0
 
 
 def check_a_reload_that_takes_its_time_is_asked_for_once(site: Callable[..., Site]) -> None:
