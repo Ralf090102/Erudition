@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -19,12 +20,14 @@ from playwright.sync_api import Browser, BrowserContext, Dialog, Page
 from playwright.sync_api import Error as PlaywrightError
 
 from walks import world
-from walks.ground import HERE, Ground, Lost
+from walks.ground import BROWSERS_OWN, HERE, Ground, Lost
 
 NOW_MS = int(world.ui_world.NOW.timestamp() * 1000)
 KEPT_OPEN = ("commands", "routine", "how")
 """What a tab remembers to show at a thread. A new tab begins with the same, as
 the server counts some things only once they were asked for."""
+DELIVERED = 2.0
+"""Seconds in which the browser delivers what a page sent as it went."""
 EXPECTED = re.compile(r"Failed to load resource|net::ERR_|^WebSocket|ResizeObserver loop completed")
 """What the browser itself logs about an answer that says no, or a server that
 is gone: both are part of a walk, and the page says them in its own words. And
@@ -47,16 +50,27 @@ class Look:
     leaks: list[tuple[str, str]]
     held: list[tuple[str, str]]
     text: str
+    rows: list[tuple[str, str]] = field(default_factory=list)
+    """What each row of the settings says of itself now."""
     busy: bool = False
     forms: int = 0
     """How many forms are open, also behind what lies over the view."""
     now: int = 0
+    stopped: int | None = None
+    """When it said last that its server has stopped."""
     open: int = 0
     """How many questions the page still waits for."""
-    lost: int = 0
-    """How many changes it asked for and never heard of, though they may be made."""
-    refused: int = 0
-    """How many it was told aren't made, or not all of them."""
+    sent: list[dict[str, Any]] = field(default_factory=list)
+    """Each change that it asked for since it was loaded, and its end: "done",
+    "refused", "failed" where it never left, "lost" where nobody heard of it."""
+    known: dict[str, int] = field(default_factory=dict)
+    """When each question that had a good answer was asked last, by its path and what it was about."""
+    missed: dict[str, int] = field(default_factory=dict)
+    """The same of those that had none."""
+    waits: list[tuple[str, bool]] = field(default_factory=list)
+    """The questions that it waits for, and whether the net will never answer them."""
+    barrier: str = ""
+    """What the next change would meet on its way to the server, as a step says it."""
     told: bool = True
     """Whether the server answered it since what it may not show changed."""
     writes: bool = False
@@ -77,12 +91,19 @@ class Tab:
     """Whether the person says yes when the browser asks if they mean to leave."""
     asked: list[str] = field(default_factory=list)
     hidden: bool = False
+    is_away: bool = False
+    """Whether the browser shows a page of its own here, as no server was there to load this one from."""
 
     def run(self, script: str, given: Any = None) -> Any:
+        if self.is_away:
+            return None
         for _ in range(20):
             try:
                 return self.page.evaluate(script, given)
             except PlaywrightError as error:
+                if self.page.url.startswith("chrome-error:"):  # the page loaded itself again, and no server was there
+                    self.is_away = True
+                    return None
                 if "navigat" not in str(error) and "destroyed" not in str(error):
                     raise
                 self.page.wait_for_load_state("load")
@@ -100,6 +121,8 @@ class Stage(Ground):
         """The new tab that is compared just now: time goes on in no other of `beside`."""
         self.sabotage = ""
         """A script every page runs first: a fault put in on purpose."""
+        self.sent_off, self.sent_at = 0, 0.0
+        """How much pages sent to this server as they went, and when the last did, by the real clock."""
         self.only: Tab | None = None
         """The one tab that time goes on in, when it does so in one."""
 
@@ -129,14 +152,41 @@ class Stage(Ground):
         said = self.order("login-link", {"account": account or "personal", "thread": thread})
         tab = Tab(self.context.new_page(), account, thread, name)
         page = tab.page
-        page.on("console", lambda message: tab.trouble.append(f"the console says: {message.text}")
-                if message.type in ("error", "warning") and not EXPECTED.search(message.text) else None)
+        page.on("console", lambda message: self._hears(tab, message.type, message.text))
         page.on("crash", lambda _: tab.trouble.append("the tab crashed"))
         page.on("request", lambda request: self._asks_elsewhere(tab, request.url))
         page.on("dialog", lambda dialog: self._answer(tab, dialog))
         page.add_init_script(f"__walk.begin({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000}, 1, {json.dumps(secrets)})")
         page.goto((said or {})["link"], wait_until="load")
         return tab
+
+    def reload(self, tab: Tab) -> None:
+        """Without a server the browser shows a page of its own, and the clock
+        that the tab keeps stands still until it is loaded again."""
+        tab.page.add_init_script(f"__walk.catchUp({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000})")
+        tab.is_away = False
+        try:
+            tab.page.reload(wait_until="load")
+        except PlaywrightError as error:
+            if self.pid or "net::ERR" not in str(error):
+                raise
+            tab.is_away = True
+
+    def _hears(self, tab: Tab, kind: str, text: str) -> None:
+        if text == "walk: the page's last words":
+            self.sent_off, self.sent_at = self.sent_off + 1, time.monotonic()
+        elif kind in ("error", "warning") and not EXPECTED.search(text):
+            tab.trouble.append(f"the console says: {text}")
+
+    def working(self) -> list[str]:
+        """Also what a page sent as it went, which the browser delivers on its own."""
+        them = super().working()
+        if self.pid and self.sent_off and time.monotonic() - self.sent_at < DELIVERED:
+            self.lines.write("left\n")
+            self.lines.flush()
+            if json.loads(self.lines.readline()) < self.sent_off:
+                them.append("the last words of a page")
+        return them
 
     def _asks_elsewhere(self, tab: Tab, url: str) -> None:
         if not url.startswith((f"{self.origin}/", "data:", "blob:", "about:", "chrome-error:")):
@@ -154,6 +204,7 @@ class Stage(Ground):
 
     def kill(self) -> None:
         super().kill()
+        self.sent_off = 0
         for tab in self.open_tabs():
             tab.run("() => __walk.cut()")
 
@@ -177,7 +228,10 @@ class Stage(Ground):
     # --- looking and acting --------------------------------------------------
 
     def look(self, tab: Tab) -> Look:
-        found = Look(**tab.run("() => __walk.look()"))
+        shown = tab.run("() => __walk.look()")
+        if shown is None:
+            return Look(BROWSERS_OWN, "", "", [], [], [], [], [], [], [], [], "")
+        found = Look(**shown)
         found.trouble = [text for text in found.trouble + tab.trouble if not EXPECTED.search(text)]
         tab.trouble = []
         return found
