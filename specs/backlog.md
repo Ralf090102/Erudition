@@ -45,13 +45,18 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 ## Another machine's page
 
-From the security review of v22/01 and 06. None of them shows an account more than it may see.
+From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.
 
 - **A pairing can be ended by a stranger's "no".** A program that stands in the place of the other machine's stopped page and answers "not paired" makes this machine forget the pairing; it has to be paired again. Keeping it isn't enough: Settings offers "Enter a code" only for a machine that isn't paired, and after a real removal there the other machine can't prove itself any more.
 - **A program on the same machine can use up a pairing code**, by guessing or by asking for its proofs. The person makes a new code.
 - With a stolen copy of the host's file and a changed address in the synced vault, a program can catch the visitor's secret. It opens nothing without the owner's own Tailscale login.
 - After the switch is turned off, a tab that is open on the other machine keeps showing what it had, under the banner that says the page doesn't answer. Its login is dead.
 - The answer that refuses a stranger of the same tailnet names Erudition in its `Server` header.
+- **Codes:** where two tabs at the host each show a code within five seconds, the first keeps showing its own, which is "wrong" at the other machine (the server could give each code an id). A second tab that types the code in once more is told "used already", though the machine is paired. A code half typed for a machine that then leaves the list has no field any more, but a reload still asks about unsaved text.
+- **A half-typed inbox line is lost** by Back, then the browser's Forward, then the strip's link; also when the visitor's own login ended meanwhile, and with the scroll position when the way there takes over ten seconds (the last one read in the code, not seen).
+- Why a switch couldn't be turned is gone if one leaves the Machines tab before the answer.
+- Once the login on the other machine has ended there is a sentence but no link back; the browser's Back needs one press for each view that was opened there.
+- "Paired machines" tells days in UTC: before 08:00 in Manila the last use reads as yesterday's (read in the code, not seen).
 
 ## Tests and tools
 
