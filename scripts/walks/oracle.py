@@ -91,6 +91,9 @@ class Typed:
         return self.key if self.key.startswith("#") else self.key.partition(" ")[2]
 
     def is_whole_in(self, text: str) -> bool:
+        """An outcome holds no link of its own (`logline.py`)."""
+        if self.key.startswith("outcome "):
+            return plain(self.text.replace("[[", "[").replace("]]", "]")) in plain(text.replace("[[", "[").replace("]]", "]"))
         return plain(self.text) in plain(text)
 
     def is_shown_in(self, text: str) -> bool:
@@ -99,9 +102,8 @@ class Typed:
 
 
 def plain(text: str) -> str:
-    """A text without what a field, a form or a file may set anew in it: an
-    outcome holds no link (`logline.py`)."""
-    return re.sub(r"\s+", " ", text.replace("→", "->").replace("[[", "[").replace("]]", "]")).strip()
+    """A text without what a field, a form or a file may set anew in it."""
+    return re.sub(r"\s+", " ", text.replace("→", "->")).strip()
 
 
 def bare(text: str) -> str:
@@ -1306,11 +1308,14 @@ class Judge:
     def _refused(self, about: str) -> str:
         """A page that goes sends what waits for its Undo, and hears of no
         answer. The server has a reason to refuse a draft whose words are other
-        ones by now, that is gone or held, or whose new text names a project."""
+        ones by now, that is gone or held, whose project has no note any more,
+        or whose new text names a project."""
         noted = self.stage.vault.parent / REFUSED
         if not noted.exists() or about not in noted.read_text(encoding="utf-8").split("\n"):
             return ""
-        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(self.disk(), about)[1] == 0 or about in self.names_a_project or self.stage.elapsed - self.unread_at < 15
+        now, line = self.disk(), re.compile(rf"(?m)^- \[\[(.+?)\]\].* \^{about}$")
+        is_orphan = any(f"my-vault/01-Projects/{name}/{name}.md" not in now for text in now.values() for name in line.findall(text))
+        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(now, about)[1] == 0 or is_orphan or about in self.names_a_project or self.stage.elapsed - self.unread_at < 15
         return ", refused as the tab went" + ("" if has_reason else ", for no reason")
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:

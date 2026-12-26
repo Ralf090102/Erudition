@@ -352,6 +352,12 @@ def apart_from(threads: set[str], document: Any) -> Any:
     return document
 
 
+def splits_first(read: Iterable[str]) -> list[str]:
+    """What a tab read, as it is asked for again: how a thread came to be is
+    told in the numbers of its split, once there is one."""
+    return sorted(read, key=lambda what: not what.startswith("split "))
+
+
 class Asks(Ground):
     """The ground, and the tabs that ask its server."""
 
@@ -490,7 +496,7 @@ class Try:
             return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
         lives = [tab for tab in self.stage.tabs if not tab.is_out]
         for tab in lives:
-            for what in list(tab.read):
+            for what in splits_first(tab.read):
                 kind, _, about = what.partition(" ")
                 tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
         if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
@@ -504,7 +510,7 @@ class Try:
                 for topic, held in tab.held.items():
                     kind, _, about = topic.partition(":")
                     self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)), is_told=bool(held.tag))
-                for what in list(tab.read):
+                for what in splits_first(tab.read):
                     kind, _, about = what.partition(" ")
                     self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
         finally:
