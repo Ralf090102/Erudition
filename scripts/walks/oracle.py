@@ -878,7 +878,7 @@ class Judge:
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
 
-        self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted else f"the settings hold {held()!r}, not {wanted!r}",
+        self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted or held() is None and wanted == ledger.UNSET[name] else f"the settings hold {held()!r}, not {wanted!r}",
                     lambda: None if held() == was or was is None and held() != wanted else f"the settings hold {held()!r}", row=row or f"set-{name}",
                     rights=ledger.setting(tab, account, name, self.before.get(f"my-vault/{world.SETTINGS}", "")))
 

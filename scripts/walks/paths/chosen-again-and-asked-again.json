@@ -7,6 +7,7 @@
     {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "typedx1x", "send": true},
     {"do": "open", "account": "", "thread": null},
     {"do": "go", "tab": 1, "at": "#/settings"},
-    {"do": "press", "tab": 1, "k": "motion system", "how": "click"}
+    {"do": "press", "tab": 1, "k": "motion system", "how": "click"},
+    {"do": "press", "tab": 1, "k": "theme", "how": "ArrowUp"}
   ]
 }

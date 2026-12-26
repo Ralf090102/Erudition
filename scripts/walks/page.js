@@ -354,7 +354,10 @@
     const card = el.closest("section.card");
     return el.closest(BLOCK) ?? (card && [...card.children].every(one => one.matches("h2, form.edit")) ? card : el);
   };
-  const openForms = () => [...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, ""));
+  /* A project shows one thing that waits, and a draft that is edited keeps that place (`firstOf` in project.js): a new tab has another one there. */
+  const FIRST = ".first-wait";
+  const openForms = () => [...[...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, "")),
+    ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : []];
   /* `mine`: the objectives that a person ticked in the tab. They stay there, and a new tab leaves them out.
      `edited`: the forms that are open in the tab, by their edits' names. */
   function shows(mine = [], edited = []) {
@@ -362,6 +365,7 @@
     const isTicked = el => el.matches(".objective.done") && ticked.has(squeeze(el.querySelector("label span")?.textContent));
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
+      if (name === FIRST) document.querySelectorAll(FIRST).forEach(el => aside.add(el));
       const [kind, id] = [name.split(" ")[0], name.replace(/^\S+ /, "")];
       for (const el of document.querySelectorAll("[data-k]")) {
         const key = el.dataset.k;
