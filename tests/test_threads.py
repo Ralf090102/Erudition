@@ -634,7 +634,7 @@ def test_a_session_starts_without_t3(world, capsys, monkeypatch, t3):
     assert time.monotonic() - begun < 15, "a stuck t3 held the session up"
 
 
-@pytest.mark.parametrize("change, told", [(None, False), ("gone", True), ("matcher", True), ("other account", True)])
+@pytest.mark.parametrize("change, told", [(None, False), ("gone", True), ("matcher", True), ("other account", True), ("no net", True)])
 def test_a_session_says_when_the_settings_lack_a_hook(world, capsys, change, told):
     settings = {"hooks": copy.deepcopy(bootstrap.scope_hooks("acme"))}
     group = settings["hooks"]["PostToolUse"][0]
@@ -644,6 +644,8 @@ def test_a_session_says_when_the_settings_lack_a_hook(world, capsys, change, tol
         group["matcher"] = "mcp__t3-code__t3_thread_read"
     elif change == "other account":
         group["hooks"][0]["command"] = "erudition hook thread-filter --scope zeta"
+    elif change == "no net":
+        group["hooks"][0]["command"] = "erudition hook thread-filter --scope acme"
     ui_world.write(world.home, ".claude-acme/settings.json", json.dumps(settings))
     text = session_start(world, capsys, world.code / "Work-App")
     assert ("run `erudition bootstrap --yes --scope acme` from the personal account" in text) is told

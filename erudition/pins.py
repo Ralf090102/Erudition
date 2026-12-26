@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from erudition import dailynote
+from erudition.manifest import not_utf8, text_in
 
 if TYPE_CHECKING:
     from erudition.config import EruditionConfig
@@ -126,9 +127,17 @@ def _tables(data: bytes) -> dict[str, Any]:
     """What the file says, each float in its own words: `nan` isn't even
     equal to itself, and two readings of the file are compared."""
     try:
-        return tomllib.loads(data.decode(), parse_float=str)
-    except (ValueError, RecursionError):
-        raise _DoesNotCount("it isn't valid TOML") from None
+        return tomllib.loads(text_in(data), parse_float=str)
+    except UnicodeDecodeError as exc:
+        raise _DoesNotCount(f"it {not_utf8(exc)}") from None
+    except (ValueError, RecursionError) as exc:
+        raise _DoesNotCount(f"it isn't valid TOML{_where(exc)}") from None
+
+
+def _where(exc: Exception) -> str:
+    """The line an error of `tomllib` ends with. The rest of it can quote the file."""
+    found = re.search(r" \((?:at (line [0-9]+), column [0-9]+|at end of document)\)\Z", str(exc))
+    return f" ({found[1] or 'at its end'})" if found else ""
 
 
 def _bytes(path: Path) -> bytes | None:
@@ -456,7 +465,7 @@ def _plan(vault: Vault, version: str) -> tuple[Pin, str | None]:
         tables = _tables(data)
     except _DoesNotCount as why:
         raise _Refusal(f"❌ pin: {PATH} doesn't count: {why}. Mend or delete it first") from None
-    text = _with_version(data.decode(), tables, version)
+    text = _with_version(text_in(data), tables, version)
     if text is None:
         raise _Refusal(f"❌ pin: the version in {PATH} has to be changed by hand")
     return now, text

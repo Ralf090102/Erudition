@@ -499,7 +499,23 @@ def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_p
 
     assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
     [line] = done.stderr.decode().splitlines()
-    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
+    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force --no-cache erudition-mcp, then erudition upgrade"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere a version's Python is a link, and the shell that starts it is gone by then")
+@pytest.mark.parametrize("args, code", [(("--version",), 127), (GUARD[0], 2), (FILTER[0], 0)], ids=["a command", "the guard", "the filter"])
+def test_a_version_whose_python_is_cut_short_names_the_repair(tmp_path, form, args, code):
+    machine = Machine(tmp_path, form, "0.22.0")
+    machine.switch("0.22.0")
+    python = machine.versions / "0.22.0" / "Scripts" / "python.exe"
+    python.write_bytes(python.read_bytes()[: python.stat().st_size * 2 // 3])
+
+    done = machine.run(*args, stdin=b"hook input")
+
+    assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
+    [line] = done.stderr.decode().splitlines()
+    assert line.startswith(f"erudition: the {'bridge' if form == 'bridge' else 'launcher'} failed (OSError: ") and line.endswith(
+        "); to mend it, close every session, then run uv tool install --force --no-cache erudition-mcp, then erudition upgrade"), line
 
 
 def nobody_reads(how: str) -> int:

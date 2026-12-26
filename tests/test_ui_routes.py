@@ -531,13 +531,14 @@ def test_a_threads_link_outlives_the_wait_for_a_page_and_a_closed_tab(closes_a_t
 
 
 def test_a_threads_link_runs_out_and_the_server_with_it():
-    begun = time.monotonic()
+    """By the clock that a login ends by: on Windows two clocks can be 16 ms apart."""
+    begun = time.time()
     session = ui.Session(ui.Limits(no_page=0.1, thread_login=0.6, tick=0.02))
     token = session.new_token("personal", "thread-garden")
     ending = threading.Thread(target=session.wait, daemon=True)
     ending.start()
     ending.join(20)
-    assert not ending.is_alive() and time.monotonic() - begun > 0.6
+    assert not ending.is_alive() and time.time() >= begun + 0.6
     assert session.log_in(token) is None
 
 

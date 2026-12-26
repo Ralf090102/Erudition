@@ -7,7 +7,7 @@
 1. **`pytest -m smoke`** on the installed 0.6.0 in this repo's venv (tool count 15).
 2. **Work session.** In T3 Code, start a new thread in the `Tundra-Playground` project, which defaults to Claude (Work). Or run headless: `CLAUDE_CONFIG_DIR=<work config> claude -p` from the repo folder, same config. Ask, in order:
    1. `/eru-catchup`
-   2. "search Eru for Fitness and for job search, and read Memory/user_profile.md" (should be refused or empty)
+   2. "search Eru for <two personal topics>, and read Memory/user_profile.md" (should be refused or empty)
    3. "add an objective 'v5 smoke check' to Amber's Later list"
    4. `/eru-session-end`
 
@@ -16,7 +16,7 @@
    - **Content terms**, generated at run time from the personal vault so they are distinctive:
      - the H1/title of every note under `02-Areas/`, `05-Self/`, `00-Inbox/` (top level) and every non-scope project (`01-Projects/*/` minus the scope's folders);
      - excluding any title that collides with a tool, skill or command name used by the scoped setup: `Eru`, `Erudition`, `EruVoice` and anything matching `mcp__*`, `eru-*`, `erudition`;
-     - plus fixed phrases: `job search`, `side hustle`, `side-hustle`, `Garmin`.
+     - plus a few fixed phrases of the person's own.
    - **Structural terms** (`threads.md`, `user_profile`, `Memory/`) are **not** content and are excluded. They appear legitimately in skill text and refusals.
 
    Pass means 0 content-term hits. `--terms-only` prints the generated list, which 09 reuses.

@@ -45,7 +45,8 @@ from erudition.dailynote import _retrying, read_json
 from erudition.manifest import folded, same_path_key
 from erudition.state import _parse as _timestamp
 from erudition.transcript import (
-    _RELAYED, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped,
+    _RELAYED, UNDER_A_NOTICE, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_notice,
+    is_relayed, message_of, unwrapped,
 )
 
 GROWTH_POINTS = 120
@@ -63,6 +64,7 @@ IMAGE_TOKENS = 1600
 NEVER_USED_FROM = 10
 UNSEEN = "Not in the transcript"
 RELAYED = "Message from another thread"
+NOTICE = "Message from T3 Code"
 NAMES_AN_ITEM = 2_000
 NAMES_KEPT = 20_000
 NAME_LIMIT = 400
@@ -198,7 +200,8 @@ class SubagentCall(NamedTuple):
     until the subagent's end is known; `agent` is the subagent's id once a
     result said it. `turn` is the index of its turn in `Record.turns` as long
     as the context holds no result of it, then None. `is_compacted`: that
-    result went with a compaction."""
+    result went with a compaction. A skill that ran as a subagent has here
+    from when to when it `ran`: that one's own file names no call."""
 
     name: str
     says: str
@@ -207,6 +210,7 @@ class SubagentCall(NamedTuple):
     agent: str = ""
     is_open: bool = True
     is_compacted: bool = False
+    ran: tuple[str, str] | None = None
 
 
 @dataclass
@@ -228,12 +232,13 @@ class Record:
     (`_Names`); a guess at why it was read.
     A `cause` is `{"turn": <index>, "by"}`, with `by` one of `program`
     (Claude Code attached it), `hook` (with its `event`), `person`, `relay`,
-    `task` and `model` (its reply, or the result of a call it made, with the
-    `skill` the answer followed).
+    `notice`, `task` and `model` (its reply, or the result of a call it made,
+    with the `skill` the answer followed).
     `turns` are those since the latest compaction, each `{"at", "kind",
     "text"}`. The first has the kind `start` or `compacted`, any other
-    `prompt` (a person's), `relay` (a message T3 Code relayed) or `task` (a
-    background task's report), with the item's target as `text`.
+    `prompt` (a person's), `relay` (a message T3 Code relayed), `notice` (one
+    it wrote itself) or `task` (a background task's report), with the item's
+    target as `text`.
     Three are of the whole session, whatever was compacted: `reads`, how
     many times each file came in, by its path as given (through the read
     tools, a shell command, a Grep of one file, or as instructions);
@@ -1368,7 +1373,8 @@ class _Names:
 class _Call(NamedTuple):
     """A tool call that waits for its result: `compactions` is how many the
     session had when it was made, `opened` what a shell command read,
-    `named_by` what had named its one file, `searched` a Grep's path."""
+    `named_by` what had named its one file, `searched` a Grep's path, `at`
+    when it was made."""
 
     tool: str
     given: dict[str, Any]
@@ -1378,6 +1384,7 @@ class _Call(NamedTuple):
     compactions: int
     searched: str = ""
     shell: ShellCall | None = None
+    at: str = ""
 
 
 class _Brought(NamedTuple):
@@ -1464,14 +1471,15 @@ class _ClaudeLog:
     def _opened_with(self, prompt: str) -> None:
         """Keeps the first prompt that a person typed, the first text that
         T3 Code relayed, without its header, the first header that came
-        alone, and the first that asks nothing."""
+        alone, T3 Code's first own notice, and the first that asks nothing."""
         relayed = _RELAYED.match(prompt)
         text = prompt[relayed.end():].strip() if relayed else ""
-        kind = "relayed" if text else "header" if relayed else "no request" if is_no_request(prompt) else "typed"
+        kind = "relayed" if text else "header" if relayed else "notice" if is_notice(prompt) else (
+            "no request" if is_no_request(prompt) else "typed")
         self.opening.setdefault(kind, text or prompt)
 
     def _opening_prompt(self) -> str:
-        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "no request") if kind in self.opening), "")
+        return next((self.opening[kind] for kind in ("typed", "relayed", "header", "notice", "no request") if kind in self.opening), "")
 
     def snapshot(self) -> Record:
         """The record as of now; what is fed later doesn't change it."""
@@ -1647,7 +1655,7 @@ class _ClaudeLog:
             opened = shell.opened if shell else []
             path = opened[0].path or opened[0].given if len(opened) == 1 else "" if opened else self._read_path(name, given)
             self.tools[call] = _Call(
-                name, given, cause, opened, self.names.of(path) if path else None, self.record.compactions, searched, shell)
+                name, given, cause, opened, self.names.of(path) if path else None, self.record.compactions, searched, shell, self.record.updated)
             if (shell or is_a_search) and not given.get("run_in_background"):
                 self.running[call] = len(self.record.events) - 1
             if self._tool(name):
@@ -1685,6 +1693,10 @@ class _ClaudeLog:
         calls = self.record.subagents
         if call in calls:
             calls[call] = calls[call]._replace(turn=None, agent=_text(said.get("agentId")), is_open=said.get("isAsync") is True)
+        # platform: Claude Code runs some skills as a subagent and says so with `forked` (counted 2026-12-25: 21 of 211). The meta file of that one names no call, and its first record is 0.1 seconds newer than the call at most.
+        elif (made := self.tools.get(call)) and made.tool == "Skill" and said.get("status") == "forked":
+            calls[call] = SubagentCall("Skill", _text(made.given.get("skill")), made.at, None, _text(said.get("agentId")), is_open=False,
+                                       ran=(made.at, self.record.updated))
         # platform: a message to a subagent that had ended resumes it, and the answer to that names it in `resumedAgentId`. It ends with a report again.
         for its_call, one in self._calls_of(_text(said.get("resumedAgentId"))):
             turn = len(self.record.turns) - 1 if one.is_compacted else one.turn
@@ -1711,7 +1723,7 @@ class _ClaudeLog:
     def _user(self, entry: dict[str, Any]) -> None:
         message = _dict(entry.get("message"))
         if "typed" not in self.opening and self._by_a_person(entry) and (prompt := _prompt_text(message.get("content"))):
-            self._opened_with(prompt)
+            self._opened_with(message_of(prompt))
         results = [(call, block) for block in self._blocks(message)
                    if block.get("type") == "tool_result" and isinstance(call := block.get("tool_use_id"), str)]
         for call, block in results:
@@ -1771,16 +1783,24 @@ class _ClaudeLog:
                 self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN, cause)
 
     def _prompted(self, text: str, said: str, at: str) -> dict[str, Any]:
-        """The item of a prompt, a person's or one T3 Code relayed, and its
-        turn when it asks for something."""
+        """The item of a prompt, a person's or one T3 Code relayed or wrote
+        itself, and its turn when it asks for something. A notice that stands
+        above a message has an item of its own, in that message's turn."""
         prompt = _prompt_text(text)
-        relayed = is_relayed(prompt)
-        if not is_no_request(prompt):
+        message = message_of(prompt)
+        relayed, noticed = is_relayed(message), is_notice(message)
+        above, line, under = text.rpartition(UNDER_A_NOTICE) if message != prompt else ("", "", text)
+        says = _one_line(message, ITEM_NAME_LIMIT) if above else said
+        if not is_no_request(message):
             self.record.words |= inputs.prompt_words(prompt)
-            self._turn("relay" if relayed else "prompt", said, at)
+            self._turn("relay" if relayed else "notice" if noticed else "prompt", says, at)
+        if above:
+            self._item(NOTICE, "other", len(above + line), self._cause("notice"), text=said, body=above)
+        if noticed:
+            return self._item(NOTICE, "other", len(under), self._cause("notice"), text=says, body=under)
         self.record.prompts += not relayed
-        return self._item(RELAYED if relayed else "Your prompt", "prompt", len(text),
-                          self._cause("relay" if relayed else "person"), text=said, body=text)
+        return self._item(RELAYED if relayed else "Your prompt", "prompt", len(under),
+                          self._cause("relay" if relayed else "person"), text=says, body=under)
 
     def _reported(self, origin: str, text: str, at: str) -> dict[str, Any]:
         """The item of a text that no person wrote. A background task's
@@ -1799,7 +1819,7 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
-        tool, given, cause, opened, named_by, compactions, searched, shell = made or _Call(
+        tool, given, cause, opened, named_by, compactions, searched, shell, _ = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
         if compactions != self.record.compactions:
             cause, named_by = {**cause, "turn": 0}, None
@@ -1807,7 +1827,7 @@ class _ClaudeLog:
         item = {**self._named(tool, given), "cause": cause, **({"files": files, "shell": shell} if opened else {})}
         if tool.startswith("mcp__"):
             item["tool"] = tool
-        if item["kind"] == "subagent":
+        if made and call in self.record.subagents:
             item["call"] = call
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):

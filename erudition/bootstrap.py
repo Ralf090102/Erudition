@@ -4,29 +4,34 @@ Code setup on this machine, driven by the vault's manifest
 
 Each step prints one line: `✅` changed something, `↷` nothing to change,
 `❌ <reason> → <fix>` failed (the run goes on and exits 1). Under --dry-run a
-step prints `• … would …` instead of acting. Every file replaced is backed up
-first, and a second run on a set-up machine changes nothing.
+step prints `• … would …` instead of acting, and under it what it would
+change: keys, counts and hooks, never a value. Every file replaced is backed
+up first, and a second run on a set-up machine changes nothing.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Any, Callable, Literal, Sequence, get_args
 
-from erudition import access, cli, programs, review, threads
-from erudition.dailynote import _retrying, read_json, write_atomic
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
+from erudition import access, cli, launcher, programs, review, threads
+from erudition.dailynote import Overtaken, _retrying, bytes_in, read_json, write_atomic
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, not_utf8, path_under, text_in
 from erudition.vault import Vault
+
+SHUT = "close the program that has it open, or mend who may read and write it, then run again"
 
 
 class Run:
@@ -55,8 +60,9 @@ class Run:
         print(f"❌ {step}: {reason} → {fix}")
         self.failed = True
 
-    def plan(self, step: str, detail: str) -> None:
-        print(f"• {step}: would {detail}")
+    def plan(self, step: str, detail: str, changes: Sequence[str] = ()) -> None:
+        """Say what `step` would do and, under it, what it would change."""
+        print("\n    ".join([f"• {step}: would {detail}", *changes]))
 
     def claude(self, executable: str, *args: str):
         """Run the claude CLI; with --home it writes its config there. A
@@ -65,24 +71,40 @@ class Run:
         to the scope's folder."""
         return capture([executable, *args], claude_env(self.home if self.home_overridden else None, self.config_dir))
 
-    def write(self, path: Path, text: str) -> None:
-        """Replace `path`; an existing file is first copied aside as
-        <name>.bak-<stamp>, once a run: a second step's write keeps the
-        backup of what was there before the first."""
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def write(self, step: str, path: Path, text: str, was: bytes, detail: str) -> None:
+        """Replace `path`, which held `was` when `text` was made from it, and
+        say `detail`; or fail the step and leave the file. An existing file is
+        first copied aside as <name>.bak-<stamp>, once a run: a second step's
+        write keeps the backup of what was there before the first."""
         target = path.with_name(f"{path.name}.bak-{self.stamp}")
-        if path.exists() and target not in self.backups:
-            shutil.copy2(path, target)
-            self.backups.append(target)
-        replace_text(path, text)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if was and target not in self.backups and bytes_in(path) == was:
+                shutil.copy2(path, target)
+                self.backups.append(target)
+            replace_text(path, text, was)
+        except Overtaken:
+            self.fail(step, f"{path} was changed by another program meanwhile, so it was left as it is", "run it again")
+        except OSError as exc:
+            self.fail(step, f"can't write {path} ({exc.strerror or exc})", SHUT)
+        else:
+            self.done(step, detail)
 
 
-def replace_text(path: Path, text: str) -> None:
+def replace_text(path: Path, text: str, was: bytes) -> None:
     """Replace `path` with `text` in one rename, so no crash and no reader
-    ever finds half of it. Its mode stays; behind a symlink the file it leads
-    to is replaced, not the link."""
+    ever finds half of it. Raises `Overtaken` when it no longer holds `was`,
+    nothing for a file that wasn't there: asked at every try, since the program
+    that a rename waits for may save before it lets go. Its mode stays; behind
+    a symlink the file it leads to is replaced, not the link."""
     target = Path(os.path.realpath(path))
     temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+
+    def replaces() -> None:
+        if bytes_in(target) != was:
+            raise Overtaken(f"{path} was changed by another program meanwhile")
+        os.replace(temp, target)
+
     try:
         with temp.open("w", encoding="utf-8", newline="\n") as file:
             if target.exists():
@@ -90,7 +112,7 @@ def replace_text(path: Path, text: str) -> None:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
-        _retrying(lambda: os.replace(temp, target), temp)
+        _retrying(replaces, temp)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -115,10 +137,32 @@ def claude_env(home: Path | None, config_dir: Path | None) -> dict[str, str]:
 
 
 def _read(path: Path) -> str | None:
+    """None also for a file that can't be read: only for a text that is
+    rendered anew each time. Whoever keeps what is in a file, or says what it
+    lacks, asks `text_and_bytes`."""
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
+
+
+def text_and_bytes(path: Path) -> tuple[str | None, bytes]:
+    """The text in `path`, its lines ended by "\\n" and without a byte order
+    mark, and its bytes; None and nothing when there is no file. Raises
+    SettingsError for one that is there and can't be read, which is no empty
+    one. A program that holds it for an instant is waited for."""
+    from erudition import denyrules
+
+    try:
+        data = denyrules.when_free(path.read_bytes, path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, b""
+    except OSError as exc:
+        raise SettingsError(f"can't read {path} ({exc.strerror or exc})", SHUT) from exc
+    try:
+        return text_in(data).replace("\r\n", "\n"), data
+    except UnicodeDecodeError as exc:
+        raise SettingsError(f"{path} {not_utf8(exc)}", "save it as UTF-8, then run again") from exc
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
@@ -163,7 +207,13 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
     if run.dry_run:
         run.plan("host", f"ask for {', '.join(fields)} and {action}")
         return manifest
+    from erudition import access_plan
 
+    try:
+        read = access_plan._manifest_text(vault)
+    except (access_plan.AccessCliError, UnicodeError) as exc:
+        run.fail("host", str(exc), "run erudition bootstrap again")
+        return manifest
     answers = {}
     for field in fields:
         answer = _ask_field(run, manifest, key, field, required=field in needed)
@@ -174,8 +224,7 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
         if answer:
             answers[field] = answer
     lines = [f"{field} = {_toml_string(value)}" for field, value in answers.items()]
-    path = vault / DEFAULT_MANIFEST_PATH
-    text = path.read_text(encoding="utf-8")
+    text = read.text
     if section is None:
         if text and not text.endswith("\n"):
             text += "\n"
@@ -188,7 +237,11 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
                      f"add them to [hosts.{key}] in {DEFAULT_MANIFEST_PATH} by hand")
             return manifest
         new = inserted
-    write_atomic(vault, path, new, newline="\n")
+    try:
+        access_plan.write_manifest(vault, new, read.digest)
+    except (access_plan.AccessCliError, OSError) as exc:
+        run.fail("host", str(exc), "run erudition bootstrap again")
+        return manifest
     run.done("host", action.replace("add", "added", 1))
     return Vault(vault).manifest
 
@@ -229,11 +282,26 @@ def user_config_path(home: Path) -> Path:
     return home / ".config" / "erudition" / "erudition.toml"
 
 
-def user_config(home: Path) -> dict:
-    """<home>'s user config; empty when it is missing or isn't TOML."""
+def read_user_config(home: Path) -> dict | None:
+    """<home>'s user config, None when there is none. Raises SettingsError for
+    one that can't be read or isn't valid."""
+    path = user_config_path(home)
+    text, _ = text_and_bytes(path)
+    return None if text is None else _toml(path, text)
+
+
+def _toml(path: Path, text: str) -> dict:
     try:
-        return tomllib.loads(user_config_path(home).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsError(f"{path} isn't valid TOML ({exc})", "fix it by hand, then run again") from exc
+
+
+def user_config(home: Path) -> dict:
+    """<home>'s user config; empty when it is missing or can't be read."""
+    try:
+        return read_user_config(home) or {}
+    except SettingsError:
         return {}
 
 
@@ -243,7 +311,12 @@ def step_user_config(run: Run, vault: Path) -> None:
     """
     path = user_config_path(run.home)
     line = f"vault_path = {_toml_string(vault.as_posix())}"
-    current = _read(path)
+    try:
+        current, was = text_and_bytes(path)
+        old = _toml(path, current or "").get("vault_path")
+    except SettingsError as exc:
+        run.fail("user config", exc.reason, exc.fix)
+        return
     if current is None:
         new = line + "\n"
     elif re.search(r"^vault_path\s*=.*$", current, re.MULTILINE):
@@ -253,10 +326,9 @@ def step_user_config(run: Run, vault: Path) -> None:
     if new == current:
         run.same("user config", f"{path} already points at the vault")
     elif run.dry_run:
-        run.plan("user config", f"write vault_path to {path}")
+        run.plan("user config", f"write vault_path to {path}", [f"vault_path: {f'{old} → ' if old else ''}{vault.as_posix()}"])
     else:
-        run.write(path, new)
-        run.done("user config", f"{path} points at {vault}")
+        run.write("user config", path, new, was, f"{path} points at {vault}")
 
 
 MCP_COMMAND = ["erudition"]
@@ -329,13 +401,17 @@ def step_claude_md(run: Run, vault: Path, rel: str) -> None:
         return
     target = claude_md_text(run.home, vault, rel)
     path = run.home / ".claude" / "CLAUDE.md"
-    if _read(path) == target:
+    try:
+        current, was = text_and_bytes(path)
+    except SettingsError as exc:
+        run.fail("CLAUDE.md", exc.reason, exc.fix)
+        return
+    if current == target:
         run.same("CLAUDE.md", "already imports the vault's CLAUDE.md")
     elif run.dry_run:
-        run.plan("CLAUDE.md", f"{'back up and ' if path.exists() else ''}write {path} as an import of {rel}")
+        run.plan("CLAUDE.md", f"{'back up and ' if was else ''}write {path} as an import of {rel}", text_changes(current, target))
     else:
-        run.write(path, target)
-        run.done("CLAUDE.md", f"imports {rel}")
+        run.write("CLAUDE.md", path, target, was, f"imports {rel}")
 
 
 def claude_md_text(home: Path, vault: Path, rel: str) -> str:
@@ -375,6 +451,8 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
             kept.append(name)
         elif run.dry_run:
             linked.append(name)
+            if link.exists() and not _is_link(link):
+                moved.append(link)
         else:
             try:
                 skills_home.mkdir(parents=True, exist_ok=True)
@@ -392,7 +470,8 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
                     continue
                 return
             linked.append(name)
-    run.backups.extend(moved)
+    if not run.dry_run:
+        run.backups.extend(moved)
     if scoped and skills_home.is_dir():
         for link in sorted(skills_home.iterdir()):
             if link.name in names or not _is_link(link):
@@ -404,7 +483,10 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
     if linked or removed:
         verbs = ("link", "remove") if run.dry_run else ("linked", "removed")
         detail = ", ".join(f"{verb} " + ", ".join(done) for verb, done in zip(verbs, (linked, removed), strict=True) if done)
-        (run.plan if run.dry_run else run.done)("skills", detail)
+        if run.dry_run:
+            run.plan("skills", detail, [f"the folder {link.name} that is there now goes to {skills_home / '.bak'}" for link in moved])
+        else:
+            run.done("skills", detail)
     else:
         run.same("skills", f"{len(kept)} already linked")
 
@@ -421,7 +503,7 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
     path = run.home / ".claude" / "settings.json"
     try:
         fragment = filled_fragment(run.home, vault, rel, host)
-        current = current_settings(path)
+        current, was = settings_and_bytes(path)
     except SettingsError as exc:
         run.fail("settings", exc.reason, exc.fix)
         return
@@ -429,10 +511,15 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
     if merged == current:
         run.same("settings", "already include the vault's fragment")
     elif run.dry_run:
-        run.plan("settings", f"{'back up and ' if path.exists() else ''}merge {rel} into {path}")
+        run.plan("settings", f"{'back up and ' if was else ''}merge {rel} into {path}", settings_changes(current, merged))
     else:
-        run.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
-        run.done("settings", f"merged {rel}")
+        run.write("settings", path, _dumps(merged), was, f"merged {rel}")
+
+
+def hook_command(hook: str, name: str | None = None) -> str:
+    """What runs a hook of Erudition, as account `name`: the whole command of
+    a hook in settings.json, but for the two of `_NETS`."""
+    return f"erudition hook {hook}" + (f" --scope {name}" if name else "")
 
 
 REPO_HOOKS = (
@@ -497,7 +584,7 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
     manifest says `repo_hooks = false`."""
     path = run.home / ".claude" / "settings.json"
     try:
-        current = current_settings(path)
+        current, was = settings_and_bytes(path)
         if not isinstance(current, dict):
             raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
         new = with_repo_hooks(current, wanted)
@@ -511,11 +598,10 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
     elif run.dry_run:
         run.plan("hooks", f"{'add' if wanted else 'remove'} {names} in {path}")
     else:
-        run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
-        run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
+        run.write("hooks", path, _dumps(new), was, f"{'added' if wanted else 'removed'} {names}")
 
 
-MERGE_GUARD_COMMAND = "erudition hook git-guard"
+MERGE_GUARD_COMMAND = hook_command("git-guard")
 MERGE_GUARDS = {"merge_guard": (review.MERGE_MATCHER, "the MCP merge tools"), "powershell_guard": ("PowerShell", "the PowerShell tool")}
 """The personal account's git-guard by the step that adds it: its matcher and
 what that takes. The one on Bash comes from the vault's settings fragment."""
@@ -558,7 +644,7 @@ def step_merge_guard(run: Run, step: str) -> None:
     tools = MERGE_GUARDS[step][1]
     path = run.home / ".claude" / "settings.json"
     try:
-        current = current_settings(path)
+        current, was = settings_and_bytes(path)
         if not isinstance(current, dict):
             raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
         new = with_merge_guard(current, step)
@@ -570,8 +656,7 @@ def step_merge_guard(run: Run, step: str) -> None:
     elif run.dry_run:
         run.plan(step, f"add git-guard on {tools} in {path}")
     else:
-        run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
-        run.done(step, f"added git-guard on {tools}")
+        run.write(step, path, _dumps(new), was, f"added git-guard on {tools}")
 
 
 class SettingsError(Exception):
@@ -589,7 +674,7 @@ def _json(text: str):
     """What the JSON `text` holds. Raises ValueError, also for lists and
     objects nested deeper than a settings file needs and Python can walk."""
     try:
-        data = json.loads(text)
+        data = json.loads(text.removeprefix("\ufeff"))
     except RecursionError as exc:
         raise ValueError("nested too deep") from exc
     level = [data]
@@ -603,19 +688,107 @@ def _json(text: str):
 
 def current_settings(path: Path):
     """What the settings.json at `path` holds; {} when it is missing or empty."""
-    text = _read(path)
+    return settings_and_bytes(path)[0]
+
+
+def settings_and_bytes(path: Path) -> tuple[Any, bytes]:
+    """`current_settings` and the bytes that say it."""
+    text, data = text_and_bytes(path)
     try:
-        return _json(text) if text else {}
+        return _json(text) if text else {}, data
     except ValueError as exc:
         raise SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again") from exc
 
 
+def _dumps(settings: dict) -> str:
+    return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def text_changes(before: str | None, after: str) -> list[str]:
+    """How much of a file goes. No line is told, since it may hold anything."""
+    old, new = (before or "").splitlines(), after.splitlines()
+    kept = sum(block.size for block in difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks())
+    gone = f", {len(old) - kept} of the {len(old)} that are there taken out" if old else ""
+    return [f"lines: {len(new) - kept} added{gone}"]
+
+
+def settings_changes(before: object, after: dict, account: str | None = None) -> list[str]:
+    """What a person can judge the change of a settings file by: its keys, the
+    tools of its permission rules, its hooks. No value is told, which may be a
+    secret, and no other account."""
+    old, new = (_leaves(settings) if isinstance(settings, dict) else {} for settings in (before, after))
+    rules = {key: (old.pop(key, []), new.pop(key)) for key in list(new) if key.startswith("permissions.") and isinstance(new[key], list)
+             and isinstance(old.get(key, []), list)}
+    return [*_told("keys", old, new), *(line for key, (had, has) in rules.items() for line in _entry_changes(key, had, has)),
+            *_told("hooks", _hooks_by_name(before, account), _hooks_by_name(after, account))]
+
+
+def _told(what: str, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    how = {"added": [name for name in new if name not in old],
+           "changed": [name for name in new if name in old and new[name] != old[name]],
+           "taken out": [name for name in old if name not in new]}
+    return [f"{what} {done}: {', '.join(names)}" for done, names in how.items() if names]
+
+
+def _leaves(settings: dict, above: str = "") -> dict[str, Any]:
+    """Each value under the keys that lead to it, but for the hooks."""
+    out: dict[str, Any] = {}
+    for key, value in settings.items():
+        if isinstance(value, dict):
+            out |= _leaves(value, f"{above}{key}.") if above or key != "hooks" else {}
+        else:
+            out[f"{above}{key}"] = value
+    return out
+
+
+def _entry_changes(name: str, old: list, new: list) -> list[str]:
+    added, gone = [one for one in new if one not in old], [one for one in old if one not in new]
+    said = [f"{len(added)} added ({', '.join(dict.fromkeys(map(_in_short, added)))})"] if added else []
+    said += [f"{len(gone)} taken out"] if gone else []
+    return [f"{name}: {', '.join(said)}"] if said else []
+
+
+def _in_short(rule: object) -> str:
+    """A permission rule's tool, and the program when that comes first."""
+    match = re.fullmatch(r"([A-Z][A-Za-z]{2,19})(?:\((.*)\))?", rule, re.DOTALL) if isinstance(rule, str) else None
+    if match is None:
+        return "…"
+    tool, what = match.groups()
+    if what in (None, "*"):
+        return match[0]
+    program = re.match(r"[a-z][a-z.-]{0,14}(?=[ :])", what) if tool in ("Bash", "PowerShell") else None
+    return f"{tool}({program[0]} …)" if program else f"{tool}(…)"
+
+
+_CALLS = {review.MERGE_MATCHER: "the MCP merge tools", "PowerShell": "the PowerShell tool", threads.MATCHER: "T3 Code's threads", "Bash": "Bash",
+          "Edit|Write|NotebookEdit": "edits"}
+
+
+def _hooks_by_name(settings: object, account: str | None) -> dict[str, list[object]]:
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    out: dict[str, list[object]] = {}
+    for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            for hook in _group_hooks(group):
+                command = hook.get("command") if isinstance(hook, dict) else None
+                ours = re.search(r"\berudition hook ([a-z-]+)(?: --scope[ =]([\w-]+))?", command) if isinstance(command, str) else None
+                if ours is None:
+                    name = f"what isn't Erudition's on {event}"
+                elif ours[2] != account:
+                    name = "what runs Erudition for no account or for another"
+                else:
+                    name = f"{ours[1]} on {_CALLS.get(str(group.get('matcher')), event)}"
+                out.setdefault(name, []).append(hook)
+    return out
+
+
 def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> dict:
     """The vault's settings fragment with its placeholders filled for this machine."""
+    text, _ = text_and_bytes(vault / rel)
+    if text is None:
+        raise SettingsError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment")
     try:
-        fragment = _json((vault / rel).read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise SettingsError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment") from exc
+        fragment = _json(text)
     except ValueError as exc:
         raise SettingsError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}") from exc
 
@@ -664,8 +837,8 @@ def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
     if not rel:
         return set()
     try:
-        return _placeholders(_json((vault / rel).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+        return _placeholders(_json(text_and_bytes(vault / rel)[0] or ""))
+    except (SettingsError, ValueError):
         return set()
 
 
@@ -773,7 +946,9 @@ def _toml_string(value: str) -> str:
     return '"' + _NEEDS_ESCAPING.sub(lambda m: f"\\u{ord(m.group()):04x}", escaped) + '"'
 
 
-SCOPE_HOOKS = (
+Hook = tuple[str, str | None, str]
+"""The event, the matcher of the tools it is for, and the name."""
+SCOPE_HOOKS: tuple[Hook, ...] = (
     ("SessionStart", None, "session-start"),
     ("Stop", None, "stop"),
     ("SessionEnd", None, "session-end"),
@@ -886,31 +1061,115 @@ def scope_refusal(name: str) -> str:
     )
 
 
-def scope_hook_command(hook: str, name: str) -> str:
-    return f"erudition hook {hook} --scope {name}"
+Shell = Literal["sh", "powershell"]
+
+_NETS: dict[str, dict[Shell, str]] = {
+    "git-guard": {
+        "sh": """trap : INT; trap 'exit 2' 0; exec 3>&1; e=$(exec @RUN@ 2>&1 >&3); case $?$e in 0*) trap - 0;; 2*BLOCKED*) ;; *) echo "@SAID@" >&2;; esac; """
+              """[ -z "$e" ] || printf "%s\\n" "$e" >&2""",
+        "powershell": "try { @RUN@ } catch { }; if ($LASTEXITCODE -in 0, 2) { exit $LASTEXITCODE }; "
+                      """[Console]::Error.WriteLine("@SAID@"); exit 2""",
+    },
+    "thread-filter": {
+        "sh": """n=@NOTE@; trap : INT; trap 'printf "%s\\n" "$n"; exit 0' 0; o=$(exec @RUN@) && case $o in {*) n=$o;; esac""",
+        "powershell": "try { $o = @RUN@ } catch { }; if ($LASTEXITCODE -ne 0 -or -not ($o -like '{*')) { $o = @NOTE@ }; $o; exit 0",
+    },
+}
+"""The hooks of an account whose own failure would let through what they are
+there to stop, and what catches it, whatever of Erudition is broken or
+missing. Claude Code runs a command unless its `git-guard` ends with 2, and
+shows a whole answer unless its `thread-filter` ends with 0 and prints JSON.
+Claude Code puts this text in front of each refusal, so it is short; sh keeps
+back what the guard writes to stderr, so that a traceback comes last, and
+traps INT, since bash else ends as its child does when that is interrupted."""
+
+UNCHECKED = (
+    "Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope {name} in a terminal of their own, "
+    "and if that doesn't help, to close every session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade."
+)
+
+# platform: Claude Code (2.1.356) runs hooks in Git Bash, and in Windows PowerShell where it finds none. Other places than
+# platform: these it finds by the first git on the PATH alone, which is not the same one in each terminal.
+GIT_BASH = (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe")
 
 
-def scope_hooks_missing(settings: dict, name: str) -> list[str]:
+def _shell_here() -> Shell:
+    return "powershell" if sys.platform == "win32" and not any(map(os.path.isfile, GIT_BASH)) else "sh"
+
+
+def scope_hook(hook: str, name: str, shell: Shell | None = None) -> dict:
+    """An account's hook as `bootstrap` writes it into settings.json, for the
+    shell that Claude Code runs it with here. PowerShell is asked for by name,
+    since the command isn't one for the Git Bash that may be installed later."""
+    run = hook_command(hook, name)
+    if hook not in _NETS:
+        return {"type": "command", "command": run}
+    shell = shell or _shell_here()
+    note = shlex.quote(launcher.NOTE) if shell == "sh" else "'" + launcher.NOTE.replace("'", "''") + "'"
+    command = _NETS[hook][shell].replace("@RUN@", run).replace("@SAID@", UNCHECKED.format(name=name)).replace("@NOTE@", note)
+    return {"type": "command", "command": command} | ({"shell": "powershell"} if shell == "powershell" else {})
+
+
+def _written(hook: object) -> tuple[str, str] | None:
+    """Which hook of which account this one of a settings.json is, in any form
+    that a version of Erudition wrote it in; None for every other. Whoever
+    changes a form keeps the one before it here: `bootstrap` else adds a
+    second hook beside it."""
+    command = hook.get("command") if isinstance(hook, dict) else None
+    named = re.search(r"erudition hook ([a-z-]+) --scope ([a-z0-9-]+)", command) if isinstance(command, str) else None
+    if named is None:
+        return None
+    what, name = named.groups()
+    forms = [hook_command(what, name), *(scope_hook(what, name, shell)["command"] for shell in get_args(Shell))]
+    return (what, name) if command in forms else None
+
+
+def _is_as_written_here(hook: dict, wanted: dict) -> bool:
+    return hook.get("command") == wanted["command"] and (hook.get("shell") or "bash") == wanted.get("shell", "bash")
+
+
+def scope_hooks_missing(settings: dict, name: str, older_too: bool = False) -> list[Hook]:
     """The SCOPE_HOOKS these settings don't run as scope `name`, or run on
-    other tools: an upgrade changes no settings by itself."""
+    other tools: an upgrade changes no settings by itself. With `older_too`
+    those as well that they run in another form than `scope_hook`'s."""
     hooks = settings.get("hooks")
     hooks = hooks if isinstance(hooks, dict) else {}
 
     def runs(event: str, matcher: str | None, hook: str) -> bool:
-        wanted = scope_hook_command(hook, name)
-        groups = hooks.get(event)
+        wanted, groups = scope_hook(hook, name), hooks.get(event)
         return any(
-            isinstance(group, dict) and (group.get("matcher") or None) == matcher and isinstance(group.get("hooks"), list)
-            and any(isinstance(one, dict) and one.get("command") == wanted for one in group["hooks"])
+            isinstance(group, dict) and (group.get("matcher") or None) == matcher
+            and any(_written(one) == (hook, name) and (not older_too or _is_as_written_here(one, wanted)) for one in _group_hooks(group))
             for group in (groups if isinstance(groups, list) else []))
 
-    return [hook for event, matcher, hook in SCOPE_HOOKS if not runs(event, matcher, hook)]
+    return [one for one in SCOPE_HOOKS if not runs(*one)]
 
 
-def scope_hooks(name: str, but: tuple[tuple[str, str | None, str], ...] = ()) -> dict:
+def _renewed(hooks: dict, name: str) -> dict:
+    """`hooks` with those of account `name` in the form of `scope_hook`, each in
+    its old place, and once where a group has it in two forms: a version from
+    before the net adds its own beside it."""
+
+    def renewed(inner: list) -> list:
+        out: list = []
+        for hook in inner:
+            written = _written(hook)
+            if written is None or written[1] != name:
+                out.append(hook)
+            elif not any(_written(one) == written for one in out):
+                wanted = scope_hook(*written)
+                kept = {key: value for key, value in hook.items() if key != "shell"}
+                out.append(hook if _is_as_written_here(hook, wanted) else kept | wanted)
+        return out
+
+    return {event: [dict(group, hooks=renewed(group["hooks"])) if _group_hooks(group) else group for group in groups]
+            if isinstance(groups, list) else groups for event, groups in hooks.items()}
+
+
+def scope_hooks(name: str) -> dict:
     hooks: dict[str, list] = {}
-    for event, matcher, hook in (one for one in SCOPE_HOOKS if one not in but):
-        group: dict = {"hooks": [{"type": "command", "command": scope_hook_command(hook, name)}]}
+    for event, matcher, hook in SCOPE_HOOKS:
+        group: dict = {"hooks": [scope_hook(hook, name)]}
         if matcher:
             group = {"matcher": matcher, **group}
         hooks.setdefault(event, []).append(group)
@@ -934,8 +1193,10 @@ def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> 
             perms["additionalDirectories"] = [
                 d for d in perms["additionalDirectories"] if not (isinstance(d, str) and _under_vault(d, vault))
             ]
-    generated = {"hooks": scope_hooks(scope.name), "attribution": {"commit": "", "pr": ""}}
-    merged = _merge(_merge(cleaned, fragment), generated)
+    cleaned = _merge(cleaned, fragment)
+    if isinstance(cleaned.get("hooks"), dict):
+        cleaned["hooks"] = _renewed(cleaned["hooks"], scope.name)
+    merged = _merge(cleaned, {"hooks": scope_hooks(scope.name), "attribution": {"commit": "", "pr": ""}})
     if isinstance(merged.get("hooks"), dict):
         merged["hooks"] = _without_unscoped_hooks(merged["hooks"], scope.name)
     return merged
@@ -954,6 +1215,9 @@ def unscoped_hook_commands(hooks: dict, name: str) -> list[str]:
 
 
 def _unscoped_erudition_hook(hook: object, name: str) -> bool:
+    written = _written(hook)
+    if written is not None:
+        return written[1] != name
     command = hook.get("command") if isinstance(hook, dict) else None
     return (
         isinstance(command, str)
@@ -1133,18 +1397,26 @@ def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, 
     if not rel:
         r.same("CLAUDE.md", "the scope sets no claude_md")
         return
-    text = _render_scope_claude_md(vault, manifest, scope)
+    try:
+        text = _render_scope_claude_md(vault, manifest, scope)
+    except UnicodeDecodeError as exc:
+        r.fail("CLAUDE.md", f"{rel} {not_utf8(exc)}", "save it as UTF-8, then run again")
+        return
     if text is None:
         r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
     path = config_dir / "CLAUDE.md"
-    if _read(path) == text:
+    try:
+        current, was = text_and_bytes(path)
+    except SettingsError as exc:
+        r.fail("CLAUDE.md", exc.reason, exc.fix)
+        return
+    if current == text:
         r.same("CLAUDE.md", f"already rendered from {rel}")
     elif r.dry_run:
-        r.plan("CLAUDE.md", f"render {rel} into {path}")
+        r.plan("CLAUDE.md", f"{'back up and ' if was else ''}render {rel} into {path}", text_changes(current, text))
     else:
-        r.write(path, text)
-        r.done("CLAUDE.md", f"rendered from {rel}")
+        r.write("CLAUDE.md", path, text, was, f"rendered from {rel}")
 
 
 def scope_fragment_rel(manifest: Manifest) -> str:
@@ -1159,7 +1431,7 @@ def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, c
     path = config_dir / "settings.json"
     try:
         fragment = filled_fragment(r.home, vault, rel, host) if (vault / rel).is_file() else {}
-        current = current_settings(path)
+        current, was = settings_and_bytes(path)
     except SettingsError as exc:
         r.fail("settings", exc.reason, exc.fix)
         return
@@ -1167,10 +1439,9 @@ def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, c
     if merged == current:
         r.same("settings", "hooks and fragment already in place")
     elif r.dry_run:
-        r.plan("settings", f"{'back up and ' if path.exists() else ''}update {path}")
+        r.plan("settings", f"{'back up and ' if was else ''}update {path}", settings_changes(current, merged, scope.name))
     else:
-        r.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
-        r.done("settings", f"scope hooks{', ' + rel if fragment else ''}")
+        r.write("settings", path, _dumps(merged), was, f"scope hooks{', ' + rel if fragment else ''}")
     step_scope_deny(r, vault, scope.name, path, current)
 
 
@@ -1187,10 +1458,16 @@ def step_scope_deny(r: Run, vault: Path, name: str, path: Path, current: dict) -
     host = host_key()
     if r.dry_run:
         have = (current.get("permissions") or {}).get("deny") or []
-        missing = [rule for rule in denyrules.deny_rules(lock, name, vault, host) if rule not in have]
+        wanted = denyrules.deny_rules(lock, name, vault, host)
+        missing = [rule for rule in wanted if rule not in have]
+        known = denyrules._spelled(denyrules._by_settings(denyrules._read_json(denyrules.record_path(vault, name))), path)
+        stale = denyrules._owned(known.get(str(path), {}), have) & set(have) - set(wanted)
         if missing:
-            r.plan("deny", f"add {len(missing)} rule(s) to {path}")
-        else:
+            r.plan("deny", f"add {len(missing)} rule(s) to {path}", [
+                "they close the vault's folder, and the repos and conversations that the account has no grant for"])
+        if stale:
+            r.plan("deny", f"take {len(stale)} rule(s) out of {path}", ["the approved lock no longer asks for them"])
+        if not missing and not stale:
             r.same("deny", "rules match the approved lock")
         return
     try:
@@ -1212,16 +1489,33 @@ def scope_mcp_env(vault: Path, name: str) -> dict[str, str]:
     return {"ERUDITION_SCOPE": name, "ERUDITION_VAULT_PATH": vault.as_posix()}
 
 
+def login_of(config_dir: Path) -> dict | None:
+    """What Claude Code says of the login in this config folder; None when it
+    can't say."""
+    claude = programs.find("claude")
+    if claude is None:
+        return None
+    # platform: `claude auth status` (2.1.356) prints its JSON and then ends with 1 for a folder that nobody is logged in to.
+    try:
+        said = json.loads(capture([claude, "auth", "status"], claude_env(None, config_dir)).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return said if isinstance(said, dict) and isinstance(said.get("loggedIn"), bool) else None
+
+
 def _scope_next_steps(config_dir: Path, name: str) -> None:
-    print()
-    print("Next steps (bootstrap does not do these):")
-    if os.name == "nt":
-        print(f'  1. Log in: $env:CLAUDE_CONFIG_DIR="{config_dir}"; claude   then /login')
-    else:
-        print(f'  1. Log in: CLAUDE_CONFIG_DIR="{config_dir}" claude   then /login')
-    print("  2. T3 Code: add a provider with driver Claude, a display name "
-          f"(e.g. Claude {name}) and CLAUDE_CONFIG_DIR path {config_dir}")
-    print(f"  3. Check it: erudition doctor --scope {name}")
+    # platform: asked about a folder that it never used, Claude Code makes one of its own there.
+    login = login_of(config_dir) if (config_dir / ".claude.json").is_file() else {"loggedIn": False}
+    log_in = "Log in" if login else "Log in, if this account isn't yet"
+    command = f'$env:CLAUDE_CONFIG_DIR="{config_dir}"; claude' if os.name == "nt" else f'CLAUDE_CONFIG_DIR="{config_dir}" claude'
+    steps = [
+        *([] if login and login["loggedIn"] else [f"{log_in}: {command}   then /login"]),
+        f"T3 Code: add a provider with driver Claude, a display name (e.g. Claude {name}) and CLAUDE_CONFIG_DIR path {config_dir}",
+        f"Check it: erudition doctor --scope {name}",
+    ]
+    print("\nNext steps (bootstrap does not do these):")
+    for number, step in enumerate(steps, 1):
+        print(f"  {number}. {step}")
 
 
 def _find_vault(args, run: Run) -> tuple[Path | None, str]:
@@ -1264,20 +1558,30 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
 def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, home: Path, missing: str,
                    bad: str) -> Manifest | None:
     """The vault's manifest, or None after one `vault` fail: no vault (fix
-    `missing`), not a vault or not this account's to open (fix `bad`), or a
-    manifest that doesn't load."""
+    `missing`) or a user config that can't say which, not a vault or not this
+    account's to open (fix `bad`), or a manifest that doesn't load."""
     if vault is None:
-        fail("vault", "no vault found", missing)
+        try:
+            read_user_config(home)
+        except SettingsError as exc:
+            fail("vault", exc.reason, exc.fix)
+        else:
+            fail("vault", "no vault found", missing)
         return None
     why = cli.why_not_opened(vault) or not_a_vault(vault, configured_manifest_path(home))
     if why:
         fail("vault", why, bad)
         return None
+    from erudition import denyrules
+
+    path = vault / DEFAULT_MANIFEST_PATH
     try:
-        return Vault(vault).manifest
+        return denyrules.when_free(lambda: Vault(vault).manifest, path)
     except ManifestError as exc:
         fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
-        return None
+    except OSError as exc:
+        fail("vault", f"can't read {path} ({exc.strerror or exc})", SHUT)
+    return None
 
 
 def _if_set(r: Run, step: str, value: object, apply: Callable[..., None], *args: object) -> None:
@@ -1335,8 +1639,10 @@ def _summary(run: Run, next_step: str | None = "Next: run `erudition doctor`.") 
         print("Dry run: nothing was changed.")
     elif run.changed:
         print("Changed: " + ", ".join(run.changed) + ".")
-    else:
+    elif not run.failed:
         print("Nothing to change: this machine is already set up.")
+    if run.failed:
+        print("Not everything was done: put right what is marked ❌ above, then run it again.")
     for path in run.backups:
         print(f"Backup: {path}")
     if next_step:

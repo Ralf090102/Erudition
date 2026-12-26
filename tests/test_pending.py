@@ -204,7 +204,9 @@ def test_find_heading_is_exact():
     (lambda lines: insert_pending(lines, "- L"), ["## Log", "- a", "## Notes"],
      ["## Log", "- a", "", "## Log (pending)", "- L", "", "## Notes"]),
     (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", "", "## Notes"], ["## Log", "- a", "", "## Notes"]),
-    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", ""], ["## Log", "- a"]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", ""], ["## Log", "- a", ""]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)"], ["## Log", "- a"]),
+    (drop_empty_pending, ["## Log (pending)", ""], []),
     (drop_empty_pending, ["## Log", "- a", "## Log (pending)", "## Notes"], ["## Log", "- a", "", "## Notes"]),
 ])
 def test_the_pending_section_keeps_one_blank_line_before_a_heading(change, before, after):

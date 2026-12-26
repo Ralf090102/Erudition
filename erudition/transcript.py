@@ -10,9 +10,9 @@ line that doesn't parse is skipped.
 
 Only what the user and the main agent did counts: subagent (sidechain)
 records, thinking, attachments and turns the user didn't write (a compaction's
-summary, a message T3 Code relayed) never reach a Session. A tool result is
-read only to learn whether an `append_log_line` call wrote its line
-(`tool_use_id`, `is_error`, `content`, checked 2026-12-09 on Claude Code
+summary, a message T3 Code relayed or wrote itself) never reach a Session. A
+tool result is read only to learn whether an `append_log_line` call wrote its
+line (`tool_use_id`, `is_error`, `content`, checked 2026-12-09 on Claude Code
 2.1.339). Erudition's tool reports a failure as ordinary text, so only a
 result that confirms the line (`Logged to …`, `Already logged: …`) counts.
 """
@@ -39,6 +39,23 @@ _DROP_BLOCKS = re.compile(
 )
 # platform: only this first line tells a message T3 Code relayed from a typed one; no field does (checked 2026-12-22).
 _RELAYED = re.compile(r"\[T3 Code: [^\n]*\bnot (?:from )?the user\b[^\n]*\]")
+# platform: T3 Code writes these into a thread as user turns without that line, and no field tells either: its own sentences do (its build of 2026-12-22 and 685 real ones; the second is an older build's).
+_ENDED = r"\[(?:completed|failed|cancelled|interrupted)\]"
+_NOTICE = re.compile("|".join((
+    rf'Delegated task (?:"[^\n]*" )?{_ENDED}(?: in child thread \S+)? \(…[^\s)]*\)[:.]',
+    rf"Delegated task node:\S+ [^\n]*{_ENDED}[:.]",
+    r"Delegated task \S+ (?:reached a terminal state\. Use task_status |[^\n]*\. (?:Use|Read it with) t3_pending_request )",
+    r"Delegated tasks? finished\. (?:Read the result with|Call) task_status ",
+    r"The thread you launched, [^\n]+, ended: [a-z]+\. Read it with t3_thread_read ",
+    r"Update on pull request #\d+ \(https?://\S+\), which T3 Code is watching for you:",
+    r"Pull request #\d+ \(https?://\S+\) was [^\n]+, so T3 Code stopped watching it\.",
+    r"Note: the (?:T3 server restarted|agent runtime process exited), and this background work was cancelled ",
+    r"Continue where you left off\. Your last turn was cut short, so a command or other action it started ",
+    r"The user linked [^\n]+ with \S+ access\. Pass environmentId ",
+    r"Context handoff \([a-z]+_[a-z_/, ]*\)(?::\n|\. \d+ handoff records; )",
+)))
+# platform: T3 Code puts a message under this line when a text of its own goes out in the same turn.
+UNDER_A_NOTICE = "\n\nUser message:\n"
 # platform: Claude Code records an interruption, alone in its turn, and its own context commands as user turns.
 _NO_REQUEST = re.compile(r"\[Request interrupted by user(?: for [^\]\n]*)?\]\s*\Z|/(?:compact|context)(?!\S)")
 
@@ -117,7 +134,7 @@ def _take(session: Session, record: dict) -> None:
         if record.get("isMeta") or record.get("isCompactSummary"):
             return
         _log_results(session, content)
-        prompt = _prompt_text(content)
+        prompt = message_of(_prompt_text(content))
         if _asked_by_the_user(prompt):
             session.prompts.append(prompt)
             session.worked()
@@ -134,7 +151,20 @@ def _take(session: Session, record: dict) -> None:
 
 
 def _asked_by_the_user(prompt: str) -> bool:
-    return bool(prompt) and not is_relayed(prompt) and not is_no_request(prompt)
+    return bool(prompt) and not (is_relayed(prompt) or is_notice(prompt) or is_no_request(prompt))
+
+
+def message_of(prompt: str) -> str:
+    """The prompt (as `_prompt_text` gives it) without the notice of T3
+    Code's that stands above a message in the same turn. A notice alone stays."""
+    return prompt.rpartition(UNDER_A_NOTICE)[2].strip() if is_notice(prompt) else prompt
+
+
+def is_notice(prompt: str) -> bool:
+    """Whether the prompt begins with what T3 Code writes by itself: a
+    delegate's or a launched thread's end, a pull request's news, a restart,
+    a linked machine, a thread handed over."""
+    return bool(_NOTICE.match(prompt))
 
 
 def is_relayed(prompt: str) -> bool:

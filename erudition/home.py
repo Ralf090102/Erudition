@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap, updates
+from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, door, health, lint, logline, pending, pins, refusals, render, roadmap, updates
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -238,6 +238,21 @@ class _Home:
             self.declared, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
         return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
                 for machine in found]
+
+    def _other_pages(self) -> tuple[Collection[str], Collection[str]]:
+        """The machines whose page is open to their owner's others, and those
+        that this one is paired with. No page is told an address."""
+        self.sources.file(self.vault / dailynote.WORKDIR / door.PAIRED)
+        if not self.has_manifest:
+            return (), ()
+        manifest = self.vault / self.manifest_path
+        read = {manifest: self.sources.stamp(manifest), **self.sources.stamps(manifest.parent / "health")}
+        pages = self.sources.made("pages", read, lambda: frozenset(health.pages(self.declared, self.manifest_path)), self.scan.version)
+        try:
+            return pages, door.paired_with(self.vault)
+        except OSError as exc:
+            self.sources.part_failed(exc)
+            return pages, ()
 
     def _is_silent(self, results: Collection[health.AccountHealth]) -> bool:
         """Whether the newest of a machine's results is older than
@@ -498,6 +513,7 @@ class _Home:
         """The side rail: counts, the viewer's projects with their threads
         and objectives, its machines, whose page it is, and what couldn't
         be found for its threads."""
+        pages, paired = self._other_pages()
         return {
             "counts": {"memories": len(live.memories), "log_today": self._log_today(), "health_to_fix": self._to_fix(),
                        "new": len(self.new_items(live)), "waiting": waiting.get("total", 0),
@@ -505,7 +521,8 @@ class _Home:
             "projects": [self._rail_project(entry, live.rows) for entry in self._rail_entries()],
             "machines": [{"name": machine.host, "this_machine": machine.this_machine, "state": machine.state,
                           "threads": sum(row["machine"] == machine.host for row in live.rows) if machine.this_machine else None,
-                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
+                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None),
+                          **({} if machine.this_machine else {"has_page": machine.host in pages, "paired": machine.host in paired})}
                          for machine in self.machines],
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
             "capture": self.sources.value("inbox", functools.partial(

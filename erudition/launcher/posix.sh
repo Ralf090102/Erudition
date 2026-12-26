@@ -97,7 +97,7 @@ if [ -n "$e_newest" ]; then
   say "$e_home/current names no installed version; running $e_newest"
   become "$e_newest" "$@"
 fi
-say "no version under $e_home/versions can run; install one: uv tool install --force erudition-mcp"
+say "no version under $e_home/versions can run; install one: uv tool install --force --no-cache erudition-mcp, then erudition upgrade"
 exit 127
 '''
 # platform: a start that began with uv's program while this file took its place has Python open the file again.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import time
 
 import pytest
 from hypothesis import settings
@@ -25,6 +26,20 @@ from erudition.manifest import load_manifest
 settings.register_profile("ci", max_examples=50, deadline=None)
 settings.register_profile("deep", max_examples=500, deadline=None)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+
+
+def far_from_midnight(now: float) -> str:
+    """The time zone for a run that begins at `now`, as `TZ` spells it: UTC, or eight hours east of it, where it is morning,
+    when the day in UTC ends within four hours. Only these two: tests with a fixed time in UTC fail in some others."""
+    return "UTC0" if now % 86400 < 20 * 3600 else "<east>-08"
+
+
+# Tests read the day when they are loaded, and what Erudition writes later has the day of then: a run that crossed midnight
+# failed (CI, 2026-12-26). The workers take over the zone that the first process chose. Windows has no `tzset`.
+if hasattr(time, "tzset") and "PYTEST_XDIST_WORKER" not in os.environ:
+    os.environ["TZ"] = far_from_midnight(time.time())
+    time.tzset()
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):

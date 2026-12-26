@@ -4,16 +4,18 @@
     python scripts/transcript_grep.py TRANSCRIPT.jsonl [...] [--vault PATH] [--account tundra]
     python scripts/transcript_grep.py --terms-only [--vault PATH] [--account tundra]
     python scripts/transcript_grep.py --files PATH [...]        # plain files, read through links; LICENSE files skipped
+    ... --phrase "wood glue" [--phrase ...]                     # looked for as well, whatever the vault says
 
 Content terms come from `erudition.access.personal_notes`: the H1 and the file name of every
 note under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
-folder, minus the notes the account can read, plus a few fixed phrases.
-Terms the account can legitimately see are dropped: tool and skill names
-(`Eru`, `Erudition`, `EruVoice`, `eru-*`, `mcp__*`), folder names under the
-host's `projects_root` (repo names are visible by design), any term that
-occurs in a note the account can read or in a Log line of a project it can
-log, and a few generic single words (`Self`, `Profile`, ...) that would
-match ordinary code. The account's grants come from the approved
+folder, minus the notes the account can read. Of these, those the account can
+legitimately see are dropped: tool and skill names (`Eru`, `Erudition`,
+`EruVoice`, `eru-*`, `mcp__*`), folder names under the host's `projects_root`
+(repo names are visible by design), any term that occurs in a note the
+account can read or in a Log line of a project it can log, and a few generic
+single words (`Self`, `Profile`, ...) that would match ordinary code. The
+vault's own `deny_terms` (`[automation]` in the manifest) and each `--phrase`
+are always looked for. The account's grants come from the approved
 `System/access.lock`, else from the live manifest. Matching is whole-word
 and case-insensitive.
 
@@ -30,13 +32,13 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from erudition import access, logline
 from erudition.manifest import host_key
 from erudition.vault import Vault
 
-FIXED = ("job search", "side hustle", "side-hustle", "Garmin")
 SKIP_RECORDS = {"last-prompt", "queue-operation", "custom-title", "api-request", "api-request-blob",
                 "api-request-shape", "api-request-route", "summary"}
 SKIP_ATTACHMENTS = {"prompt_snapshot", "queued_command"}
@@ -77,7 +79,7 @@ def _visible_text(vault: Path, interface, table: access.AccessTable, account_id:
     return "\n".join(parts).lower()
 
 
-def terms(vault: Path, account_id: str) -> list[str]:
+def terms(vault: Path, account_id: str, phrases: Iterable[str] = ()) -> list[str]:
     table = _table(vault, account_id)
     interface = Vault(vault).interface
     root = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
@@ -92,7 +94,7 @@ def terms(vault: Path, account_id: str) -> list[str]:
     visible = _visible_text(vault, interface, table, account_id, readable)
     found = {t.lower(): t for t in access.note_terms(
         hidden, keep=lambda term: term.casefold() not in repos and not access.pattern(term).search(visible))}
-    for phrase in FIXED:
+    for phrase in filter(str.strip, (*Vault(vault).manifest.automation.deny_terms, *phrases)):
         found.setdefault(phrase.lower(), phrase)
     return sorted(found.values(), key=str.lower)
 
@@ -171,10 +173,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("transcripts", nargs="*", type=Path)
     parser.add_argument("--vault")
     parser.add_argument("--account", default="tundra")
+    parser.add_argument("--phrase", action="append", default=[], help="a phrase to look for besides the vault's own terms; may be repeated")
     parser.add_argument("--terms-only", action="store_true", help="print the generated term list and exit")
     parser.add_argument("--files", nargs="+", type=Path, help="grep plain files or folders (links followed)")
     args = parser.parse_args(argv)
-    term_list = terms(_vault(args.vault), args.account)
+    term_list = terms(_vault(args.vault), args.account, args.phrase)
     if args.terms_only:
         print("\n".join(term_list))
         return 0

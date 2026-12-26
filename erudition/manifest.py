@@ -32,6 +32,20 @@ class ManifestError(RuntimeError):
     """Raised when a vault's manifest exists but can't be read."""
 
 
+def text_in(data: bytes) -> str:
+    """The text of a file that a person may have saved. A byte order mark
+    before it, as PowerShell 5's `Set-Content -Encoding utf8` writes one, is
+    no part of it. What Erudition writes back has none: TOML and JSON know
+    none, and every release before 0.25.0 stops at it."""
+    return data.decode("utf-8-sig")
+
+
+def not_utf8(exc: UnicodeDecodeError) -> str:
+    """What is wrong with the file that `exc` is about, by its line."""
+    line = exc.object.count(b"\n", 0, exc.start) + 1
+    return f"isn't UTF-8 text (line {line})"
+
+
 @dataclass(frozen=True)
 class BootstrapSpec:
     """What `erudition bootstrap` sets up. Paths are vault-relative.
@@ -118,7 +132,9 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
     if not path.is_file():
         return Manifest()
     try:
-        data = tomllib.loads(path.read_bytes().decode())
+        data = tomllib.loads(text_in(path.read_bytes()))
+    except UnicodeDecodeError as exc:
+        raise ManifestError(f"{manifest_path} {not_utf8(exc)}. Save it as UTF-8.") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ManifestError(f"Can't read the machine manifest {path}: {exc}") from exc
     from erudition.access import PERSONAL, refuse_legacy

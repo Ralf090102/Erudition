@@ -70,13 +70,13 @@ _VALUE_FLAGS = {
 }
 _SHELL_WORDS = frozenset("if then else elif while until do ! { time nohup".split())
 _RUNS_NOTHING = frozenset(
-    "cd export set unset source . read wait trap true false : test [ [[ fi done } esac case in for select function return exit "
+    "cd pushd popd export set unset source . read wait trap true false : test [ [[ fi done } esac case in for select function return exit "
     "continue break".split())
 _ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=.*", re.DOTALL)
 
 ROUTINE = frozenset(
     "ls cat head tail grep egrep fgrep rg find sed awk wc sort cut tr uniq echo printf mkdir cp mv touch chmod ln which pwd date "
-    "sleep ps jq diff cmp basename dirname realpath stat file tree".split())
+    "sleep ps jq diff cmp basename dirname realpath stat file tree du od type".split())
 ROUTINE_GIT = frozenset(
     "status diff log show add fetch pull switch checkout branch merge worktree remote tag rev-parse ls-files blame".split())
 _NEVER_ROUTINE = {program: tuple(options.split()) for program, options in {
@@ -95,13 +95,13 @@ _NEVER_ROUTINE = {program: tuple(options.split()) for program, options in {
     "git switch": "-f --force -C --force-create -m --merge --orphan --discard-changes",
     "git branch": "-d -D --delete -m -M --move -C -f --force",
     "git tag": "-d --delete -f --force",
-    "git merge": "--abort",
-    "git pull": "-r --rebase -f --force --upload-pack",
+    "git merge": "--abort --quit -X --strategy-option -s --strategy --autostash",
+    "git pull": "-r --rebase -f --force --upload-pack -X --strategy-option -s --strategy --autostash",
     "git fetch": "-f --force --upload-pack",
     "git worktree": "-f --force -B",
 }.items()}
-"""The options of a routine program that destroy work, write a file or run
-what the command doesn't show, in each of their spellings."""
+"""The options of a routine program that destroy work, put it aside, write a
+file or run what the command doesn't show, in each of their spellings."""
 _NEVER_ROUTINE_GIT = ("-c", "--config-env", "--exec-path")
 _REMOTE_LOOKS = ("show", "get-url")
 _WORKTREE_LOSES = ("remove", "prune")
@@ -413,7 +413,8 @@ def _is_a_name(plain: str) -> bool:
 def is_routine(command: str) -> bool:
     """Whether every part of the command runs a program of `ROUTINE`, git
     with a word of `ROUTINE_GIT`, or nothing, and none has a form that can
-    destroy work or hides a write. One that can't be read isn't routine."""
+    destroy work, hides a write or prints every variable. One that can't be
+    read isn't routine."""
     parts = _judged(command)
     return any(not is_a_mark(part.words[0]) for part, _ in parts) and all(is_so for _, is_so in parts)
 
@@ -472,8 +473,10 @@ def _is_routine_part(part: Command) -> bool:
     told = _past_starters(words)
     if not _starts_plainly(words[: len(words) - len(told)], told[0] if told else ""):
         return False
-    if not told or told[0] in _RUNS_NOTHING or is_a_mark(told[0]):
-        return not told or told[0] != FUNCTION and _tells_only_the_shell(told)
+    if not told:
+        return "env" not in words
+    if told[0] in _RUNS_NOTHING or is_a_mark(told[0]):
+        return told[0] != FUNCTION and _tells_only_the_shell(told)
     program, given = _own_name(told[0]), told[1:]
     if program == "git":
         return not any(BRACE in word for word in told) and _is_routine_git(told)
@@ -495,14 +498,15 @@ def _starts_plainly(before: list[str], program: str) -> bool:
 
 def _tells_only_the_shell(words: list[str]) -> bool:
     """Whether one of the shell's own words changes nothing that a later
-    program acts on."""
+    program acts on, and doesn't print every variable, a token's too."""
     word, given = words[0], words[1:]
     if is_a_mark(word):
         return not given
     if word == "export":
-        return all(one.startswith("-") or _ONLY_HOW_IT_LOOKS.fullmatch(one.partition("=")[0]) for one in given)
+        names = [one.partition("=")[0] for one in given if not one.startswith("-")]
+        return bool(names) and all(map(_ONLY_HOW_IT_LOOKS.fullmatch, names))
     if word == "set":
-        return "allexport" not in given and not _has_option(given, ("-a", "-k"))
+        return bool(given) and "allexport" not in given and not _has_option(given, ("-a", "-k"))
     return word not in _RUNS_WHAT_IT_HOLDS and not (
         word in ("for", "select", "read", "unset") and any(map(_PROGRAMS_HEED.fullmatch, given)))
 

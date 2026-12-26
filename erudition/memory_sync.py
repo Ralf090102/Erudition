@@ -14,13 +14,12 @@ import hashlib
 import json
 import os
 import re
-import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from erudition import logline
-from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
+from erudition.dailynote import WORKDIR, read_json, replace_while, write_bytes_atomic
 from erudition.git_utils import committed_lines, knows_content
 
 RECORD = ".erudition-mirror.json"
@@ -276,29 +275,12 @@ class _Mirror:
 
 def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes | None) -> bool:
     """Replace `target` with `data` in one rename if it holds `expected`
-    (None: if nothing is there) at that moment. The check is part of what is
-    retried, so waiting for a file in use never overwrites what its writer
-    left there."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    workdir = ensure_workdir(vault / WORKDIR)
-    same_volume = os.stat(workdir).st_dev == os.stat(target.parent).st_dev
-    temp = (workdir if same_volume else target.parent) / f".mirror-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
-
-    def replace() -> bool:
+    (None: if nothing is there) at that moment. A link never does."""
+    def holds() -> bool:
         there = os.path.lexists(target)
-        if there != (expected is not None) or there and (target.is_symlink() or target.read_bytes() != expected):
-            return False
-        os.replace(temp, target)
-        return True
+        return there == (expected is not None) and (not there or not target.is_symlink() and target.read_bytes() == expected)
 
-    try:
-        with temp.open("wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        return _retrying(replace, temp)
-    finally:
-        temp.unlink(missing_ok=True)
+    return replace_while(vault, target, data, holds)
 
 
 @dataclass

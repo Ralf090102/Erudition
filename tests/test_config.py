@@ -1,6 +1,7 @@
 """Unit tests for erudition/config.py — resolution order, not the server itself."""
 
 import os
+import re
 import sys
 
 import pytest
@@ -269,3 +270,37 @@ def test_manifest_path_from_config_file(tmp_path):
         tmp_path, f'vault_path = "{tmp_path.as_posix()}"\nmanifest_path = "machines.toml"\n'
     )
     assert load_config().manifest_path == "machines.toml"
+
+
+def _config_file(tmp_path, monkeypatch, where: str, data: bytes):
+    path = {"user": tmp_path / "home/.config/erudition/erudition.toml", "working folder": tmp_path / "erudition.toml",
+            "ERUDITION_CONFIG": tmp_path / "elsewhere.toml"}[where]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    if where == "ERUDITION_CONFIG":
+        monkeypatch.setenv("ERUDITION_CONFIG", str(path))
+    return path
+
+
+WHERE = pytest.mark.parametrize("where", ["user", "working folder", "ERUDITION_CONFIG"])
+
+
+@WHERE
+def test_a_config_file_with_a_byte_order_mark_is_read_as_without(tmp_path, monkeypatch, where):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _config_file(tmp_path, monkeypatch, where, f'\ufeffvault_path = "{vault.as_posix()}"\r\nauto_commit = true\r\n'.encode())
+    config = load_config()
+    assert (config.vault_path, config.auto_commit) == (vault.resolve(), True)
+
+
+@WHERE
+@pytest.mark.parametrize(("data", "said"), [
+    (b'auto_commit = true\nvault_path = "x\n', r"^Can't read {path}: .*\(at line 2, column \d+\)$"),
+    ("auto_commit = true\n# für\n".encode("cp1252"), r"^{path} isn't UTF-8 text \(line 2\)\. Save it as UTF-8\.$"),
+    ('vault_path = "x"\n'.encode("utf-16"), r"^{path} isn't UTF-8 text \(line 1\)\. Save it as UTF-8\.$"),
+], ids=["no TOML", "a code page", "utf-16"])
+def test_a_config_file_that_isnt_valid_is_named_with_its_line(tmp_path, monkeypatch, where, data, said):
+    path = _config_file(tmp_path, monkeypatch, where, data)
+    with pytest.raises(EruditionConfigError, match=said.replace("{path}", re.escape(str(path)))):
+        load_config()

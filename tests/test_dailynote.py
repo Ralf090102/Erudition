@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+import access_world
 from erudition import dailynote
 
 
@@ -109,13 +110,14 @@ def test_a_link_laid_where_the_temp_file_goes_is_never_written_through(tmp_path,
 def test_a_write_removes_what_a_killed_one_left_an_hour_ago_and_nothing_else(tmp_path):
     """By the clock of the disk they are on, which stamps the write as well."""
     workdir = dailynote.ensure_workdir(tmp_path / ".erudition")
-    ages = {".write-1-1.erudition.tmp": 3700, ".write-2-1.erudition.tmp": 3500, ".mirror-3-1.erudition.tmp": 3700,
-            "deny-acme.json": 3700, ".write-notes.md": 3700}
+    left = {f".{kind}-1-1.erudition.tmp" for kind in ("write", "mirror", "memory")}
+    ages = {**dict.fromkeys(left, 3700), **{name.replace("-1-1", "-2-1"): 3500 for name in left},
+            "deny-acme.json": 3700, ".write-notes.md": 3700, ".other-1-1.erudition.tmp": 3700}
     for name, age in ages.items():
         (workdir / name).write_text("left", encoding="utf-8")
         os.utime(workdir / name, (time.time() - age,) * 2)
     dailynote.write_atomic(tmp_path, tmp_path / "Note.md", "new\n")
-    assert {p.name for p in workdir.iterdir()} == {".gitignore", *ages} - {".write-1-1.erudition.tmp"}
+    assert {p.name for p in workdir.iterdir()} == {".gitignore", *ages} - left
     assert (tmp_path / "Note.md").read_text(encoding="utf-8") == "new\n"
 
 
@@ -168,3 +170,24 @@ def test_a_file_without_a_json_object_reads_as_empty(tmp_path, text):
     path = tmp_path / "record.json"
     path.write_text(text, encoding="utf-8")
     assert dailynote.read_json(path) == {}
+
+
+def test_a_json_file_with_a_byte_order_mark_is_read(tmp_path):
+    """PowerShell 5 writes the mark with `Set-Content -Encoding utf8`."""
+    path = tmp_path / "settings.json"
+    path.write_text('{"name": "Günter"}', encoding="utf-8-sig")
+    assert dailynote.read_json(path) == {"name": "Günter"}
+
+
+def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(tmp_path):
+    """Nor does it get one that it hadn't."""
+    world = access_world.build(tmp_path)
+    ends, plain = (world.vault / f"Daily/2026-01-0{day}.md" for day in (5, 6))
+    text = "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)\n- [[Amber]] draft (auto:session, tundra)"
+    ends.write_text(text + "\n", encoding="utf-8")
+    plain.write_text(text, encoding="utf-8")
+    for args in (("approve",), ("purge", "tundra", "--apply")):
+        done = access_world.cli(world, "access", *args, "--yes")
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n"
+    assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)"

@@ -22,7 +22,10 @@ import secrets
 import stat
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+
+from erudition.manifest import text_in
 
 WORKDIR = ".erudition"
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
@@ -101,17 +104,34 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
 
 
 def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None = None) -> None:
-    """`write_atomic` for bytes; `target` may lie outside the vault. A file
-    that is replaced keeps its mode. With `was`, what the caller read there
-    (`bytes_in`), it is replaced only while it still holds that: raises
-    `Overtaken` when a program that takes no lock of ours saved it since."""
+    """`write_atomic` for bytes; `target` may lie outside the vault. With
+    `was`, what the caller read there (`bytes_in`), it is replaced only while
+    it still holds that: raises `Overtaken` when a program that takes no lock
+    of ours saved it since."""
     target = Path(os.path.realpath(target))
+    if not replace_while(vault, target, data, lambda: was is None or bytes_in(target) == was):
+        raise Overtaken(f"{target} was changed by another program meanwhile")
+
+
+def replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool]) -> bool:
+    """Replace `target` with `data` in one rename, if `may_go()` says so of
+    what is there at that moment; whether it did. It is asked once the new
+    bytes are on disk, and again at every try, so waiting for a file in use
+    never overwrites what its writer left there. A file that is replaced
+    keeps its mode."""
     target.parent.mkdir(parents=True, exist_ok=True)
     workdir = ensure_workdir(Path(vault) / WORKDIR)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
     temp = temp_dir / f".write-{secrets.token_hex(16)}.erudition.tmp"
     mode = _mode_of(target)
     fresh = _opened_anew(temp, 0o666 if mode is None else mode)
+
+    def replaced() -> bool:
+        if not may_go():
+            return False
+        os.replace(temp, target)
+        return True
+
     try:
         with fresh as f:
             if sys.platform != "win32" and mode is not None:
@@ -120,12 +140,11 @@ def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None
             f.flush()
             os.fsync(f.fileno())
             written = os.fstat(f.fileno()).st_mtime
-        if was is not None and bytes_in(target) != was:
-            raise Overtaken(f"{target} was changed by another program meanwhile")
-        _retrying(lambda: os.replace(temp, target), temp)
+        is_replaced = _retrying(replaced, temp)
     finally:
         temp.unlink(missing_ok=True)
     _drop_leftovers(temp_dir, written)
+    return is_replaced
 
 
 def bytes_in(target: Path) -> bytes:
@@ -153,19 +172,21 @@ def _opened_anew(path: Path, mode: int) -> io.BufferedWriter:
 
 def _drop_leftovers(folder: Path, now: float) -> None:
     """Remove the temp files that killed writes left in `folder` more than an
-    hour before `now`, which is by the clock of the same disk."""
-    with contextlib.suppress(OSError):
-        for left in folder.glob(".write-*.erudition.tmp"):
-            with contextlib.suppress(OSError):
-                if now - left.stat().st_mtime > _LEFT_SECONDS:
-                    left.unlink()
+    hour before `now`, which is by the clock of the same disk: a write renames
+    its own within seconds. Two of the names are those of releases before 0.25."""
+    for name in (".write-*", ".memory-*", ".mirror-*"):
+        with contextlib.suppress(OSError):
+            for left in folder.glob(f"{name}.erudition.tmp"):
+                with contextlib.suppress(OSError):
+                    if now - left.stat().st_mtime > _LEFT_SECONDS:
+                        left.unlink()
 
 
 def read_json(path: Path) -> dict:
     """The JSON object in `path`; empty when the file is missing, unreadable,
     nested too deep to read or holds anything else."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text_in(path.read_bytes()))
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -249,15 +270,16 @@ def insert_pending(lines: list[str], line: str) -> list[str]:
 
 def drop_empty_pending(lines: list[str]) -> list[str]:
     """`lines` without an empty `## Log (pending)` section; the blank lines
-    left at the join collapse into one (none at the end)."""
+    left at the join collapse into one (none at the end). A file that ended
+    in a line break still does."""
     bounds = section(lines, PENDING)
     if bounds is None or len(_body(lines, *bounds)) > 1:
         return lines
-    start, end = bounds
+    (start, end), ended = bounds, lines[-1] == ""
     del lines[start:end]
     while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
         del lines[start - 1]
         start -= 1
     if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
         lines.insert(start, "")
-    return lines
+    return [*lines, ""] if ended and lines and lines[-1] != "" else lines
