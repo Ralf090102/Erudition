@@ -15,7 +15,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
@@ -79,7 +79,7 @@ def test_of_show_and_the_list_the_word_that_was_asked_for_later_counts():
     assert [one.thread for one in groups.known(["one", "two"], now=120)] == ["one"]
 
 
-def test_who_else_is_open_is_known_only_from_a_list_of_the_last_ten_minutes():
+def test_who_else_is_open_is_known_only_from_a_list_and_until_it_wasnt_given_for_ten_minutes():
     """A thread that no list names, a subagent's or an archived one, is never
     one of the others that are open."""
     groups = threadgroups.Groups(600)
@@ -88,20 +88,28 @@ def test_who_else_is_open_is_known_only_from_a_list_of_the_last_ten_minutes():
     assert {(one.is_open, one.is_told) for one in groups.known(["one", "two"], now=1)} == {(False, False)}
     groups.hear_list("p-page", {"one": word()}, at=2)
     assert [(one.thread, one.is_open, one.is_told) for one in groups.known(["one", "two"], now=602)] == [("one", True, True), ("two", False, True)]
-    groups.hear("one", word(), at=600)
-    assert [(one.thread, one.is_open, one.is_told) for one in groups.known(["one"], now=603)] == [("one", False, False)]
+    for at in (700, 1200):
+        groups.asked(at, "p-page")
+        groups.hear("one", word(), at)
+    assert [[(one.is_open, one.is_told) for one in groups.known(["one"], now)] for now in (1299, 1301)] == [[(True, True)], [(False, False)]]
+    groups.hear_list("p-page", {"one": word()}, at=1310)
+    assert groups.known(["one"], now=9999) == (Known("one", "bread", "Bread week", True, True),)
 
 
 def test_what_t3_code_said_last_stands_for_ten_minutes_of_its_silence_and_not_longer():
+    """While nobody asks it for anything it isn't silent."""
     groups = threadgroups.Groups(600)
     groups.hear("one", word(), at=0)
     groups.hear_list("p-page", {"one": word()}, at=10)
-    assert groups.known(["one"], now=10 + 9 * 60) and not groups.known(["one"], now=10 + 11 * 60)
+    groups.asked(5000)
+    groups.asked(5500)
+    assert groups.known(["one"], now=5000 + 9 * 60) and not groups.known(["one"], now=5000 + 11 * 60)
 
 
 def test_the_first_word_after_a_long_silence_brings_nothing_old_back():
     groups = threadgroups.Groups(600)
     groups.hear_list("p-page", {"one": word(), "two": word()}, at=0)
+    groups.asked(10)
     groups.hear("one", word(), at=700)
     assert [(one.thread, one.is_told) for one in groups.known(["one", "two"], now=701)] == [("one", False)]
     assert groups.project_of("two") == "p-page", "whose list to ask for is known for good"
@@ -175,9 +183,20 @@ class Tab(Page):
     def told(self) -> None:
         """Wait until T3 Code was asked about every thread and for every list
         that is due."""
-        t3, now = self.server.t3, time.monotonic()
         self.home()
-        until(lambda: t3.refreshed_at > now - t3.limits.t3_every and t3.lists.next_at > time.monotonic() and not t3.asking and t3.kept)
+        until(lambda: self.server.t3.kept and self.rests())
+
+    def rests(self, wants_lists: bool = True) -> bool:
+        """Nothing is asked of T3 Code now, no round is due, and no list."""
+        t3, now = self.server.t3, time.monotonic()
+        return not t3.asking and t3.refreshed_at > now - t3.limits.t3_every and (t3.lists.next_at > now or not wants_lists)
+
+    def stays_open(self, clock: Clock, seconds: int, step: int = 4) -> None:
+        """Time goes by while the tab asks as one does that is looked at."""
+        for _ in range(0, seconds, step):
+            clock.passes(step)
+            self.home()
+            until(self.rests)
 
 
 def until(holds: Callable[[], object]) -> None:
@@ -233,6 +252,7 @@ class World:
         if is_bound:
             log = Session(next(self.numbers), cwd, title or f"About {name}", ago, tokens)
             path = log.save(personal_config_dir().parent / (".claude" if account == "personal" else f".claude-{account}"))
+            written_at(path, 1)
             threadpage.bind(self.vault, name, str(path))
         self.says[name] = {"folder": str(cwd), "group": {"id": group, "name": NAMES.get(group, group)} if group else None, **says}
         self.tell()
@@ -246,12 +266,45 @@ class World:
         return [asked.read_text(encoding="utf-8") for asked in (self.root / "bin/t3-listed").glob("*")]
 
 
+def written_at(transcript: Path, minutes_ago: float) -> None:
+    """A file from this very moment is looked at again and again."""
+    at = time.time() - minutes_ago * 60
+    os.utime(transcript, (at, at))
+
+
 NAMES: dict[str | None, str] = {"bread": "Bread week", "cakes": "Cakes"}
 
 
 @pytest.fixture
 def world(vault) -> World:
     return World(vault)
+
+
+class T3Code:
+    """T3 Code's answers to the page's server, from the world and without a
+    program. `asked` is every program that would have been started and when,
+    `works` the threads in a turn, and `lost` the lists it doesn't give."""
+
+    def __init__(self, world: World, page: Tab, works: Collection[str] = (), lost: Collection[str] = ()):
+        self.world, self.works, self.lost = world, works, lost
+        self.asked: list[tuple[str, str, float]] = []
+        page.server.t3.ask, page.server.t3.lists.ask = self.show, self.list
+
+    def show(self, thread: str) -> threadpage.T3Said:
+        self.asked.append(("show", thread, time.monotonic()))
+        return said_of(self.world, thread, "running" if thread in self.works else "completed")
+
+    def list(self, place: str) -> dict[str, Word] | None:
+        self.asked.append(("list", place, time.monotonic()))
+        words = {name: word_in(self.world, name) for name in self.world.says}
+        projects = {word.project for name, word in words.items() if place in (word.project, self.world.says[name].get("folder"))} | {place} & {"p-page"}
+        return None if place in self.lost or not projects else {name: word for name, word in words.items() if word.project in projects}
+
+    def lists(self) -> list[str]:
+        return [what for kind, what, _ in self.asked if kind == "list"]
+
+    def shows(self) -> list[str]:
+        return [what for kind, what, _ in self.asked if kind == "show"]
 
 
 def row_of(document: dict, group: str = "bread") -> dict | None:
@@ -391,11 +444,36 @@ def test_the_groups_known_last_stand_for_ten_minutes_of_silence_and_then_the_car
     before = row_of(page.home())
     assert before and before["total"] == 3
     page.server.t3.ask, page.server.t3.lists.ask = lambda thread: None, lambda place: None
-    clock.passes(9 * 60)
+    page.stays_open(clock, 9 * 60, step=12)
     assert row_of(page.home()) == before
-    clock.passes(2 * 60)
+    page.stays_open(clock, 2 * 60, step=12)
     document = page.home()
     assert document["grouped"] == [] and {"one", "two"} <= {row["thread"] for row in document["threads"]}
+
+
+def test_a_tab_that_is_looked_at_again_has_its_groups_at_once_and_asks_for_the_lists(world, tab, clock):
+    """Rules 10 and 11: a tab that only pings asks for no list, and that is no
+    silence of T3 Code's, also when a thread's turn has it asked again."""
+    world.thread("one")
+    world.thread("quiet", ago=500, folder="Tools", projectId="p-tools")
+    page = tab(t3_settles=0)
+    t3_code = T3Code(world, page)
+    page.told()
+    before = row_of(page.home())
+    assert before and [one["thread"] for one in before["more"]] == ["quiet"]
+    until(page.rests)
+    clock.passes(16)
+    t3_code.asked.clear()
+    for minutes in (15, 15):
+        os.utime(threadpage.lookup(world.vault, "one").transcript)
+        for _ in range(minutes):
+            clock.passes(60)
+            assert page.ask("/api/ping", {"page": "p", "thread": None}) == (200, {"ok": True})
+            until(lambda: page.rests(wants_lists=False))
+        assert "one" in t3_code.shows()
+    assert t3_code.lists() == []
+    assert row_of(page.home()) == before
+    until(lambda: {"p-page", "p-tools"} <= set(t3_code.lists()))
 
 
 def test_a_t3_code_too_old_to_know_of_groups_leaves_every_card_alone(world, tab):
@@ -443,82 +521,127 @@ def test_a_quiet_thread_that_left_its_group_is_gone_by_the_lists_word_though_sho
     world.thread("two")
     page = tab(t3_settles=0)
     page.told()
-    clock.passes(16)
+    clock.passes(61)
     page.told()
     assert (row_of(page.home()) or {})["total"] == 2
     shown = len(list((world.root / "bin/t3-shown").iterdir()))
     world.says["two"]["group"] = None
     world.tell()
-    clock.passes(16)
+    clock.passes(61)
     page.home()
     until(lambda: (row_of(page.home()) or {}).get("total") == 1)
     assert len(list((world.root / "bin/t3-shown").iterdir())) == shown, "both are quiet: only the list was asked for"
 
 
 def test_a_thread_that_joins_leaves_or_renames_a_group_shows_so_in_a_page_that_is_open(world, tab, clock):
-    """Rule 10, by the clock: within 20 s for one on Home, 60 s for the others."""
-    world.thread("one")
-    world.thread("two")
-    world.thread("quiet", None, ago=500)
+    """Rule 10, by the clock: within 20 s for one that works, by `show` alone,
+    and within 70 s for a quiet one, also of another project."""
+    works = world.thread("works", ago=3)
+    world.thread("idle")
+    world.thread("quiet", None, ago=600)
     world.thread("far", ago=500, folder="Tools", projectId="p-tools")
-    page = tab()
+    page = tab(t3_settles=0)
+    t3_code = T3Code(world, page, works=[works])
     page.told()
-    assert [one["thread"] for one in (row_of(page.home()) or {})["more"]] == ["far"]
-    for name in ("one", "two", "far"):
+
+    def shown() -> tuple:
+        row = row_of(page.home())
+        assert row
+        return row["name"], row["threads"], [one["thread"] for one in row["more"]]
+
+    assert shown() == ("Bread week", ["works", "idle"], ["far"])
+    page.stays_open(clock, 20)
+    asked = t3_code.lists()
+    for name in world.says:
         world.says[name]["group"] = {"id": "bread", "name": "Rye week"}
-    world.says["quiet"]["group"] = {"id": "bread", "name": "Rye week"}
-    world.tell()
-    clock.passes(20)
-    page.home()
-    until(lambda: (row_of(page.home()) or {})["name"] == "Rye week")
-    until(lambda: len((row_of(page.home()) or {})["more"]) == 2)
-    world.says["far"]["settled"] = True
-    world.tell()
-    clock.passes(60)
-    page.home()
-    until(lambda: [one["thread"] for one in (row_of(page.home()) or {})["more"]] == ["quiet"])
+    page.stays_open(clock, 20)
+    assert shown() == ("Rye week", ["works", "idle"], ["far"]) and t3_code.lists() == asked
+    page.stays_open(clock, 48)
+    assert shown() == ("Rye week", ["works", "idle"], ["far", "quiet"])
+    world.says["far"]["settled"], world.says["idle"]["group"] = True, None
+    page.stays_open(clock, 68)
+    assert shown() == ("Rye week", ["works"], ["quiet"])
 
 
 # --- how often T3 Code is asked for its lists --------------------------------------------------------------
 
 
 def test_lists_are_asked_for_one_at_a_time_as_often_as_their_threads_matter_and_never_without_a_page(world, tab, clock):
-    """Check 7: two projects with a thread on Home, one without, one whose
-    threads are older than two weeks. A minute goes by in steps of a second."""
-    for n, (project, ago) in enumerate((("p-a", 5), ("p-a", 500), ("p-b", 6), ("p-c", 500), ("p-old", 15 * 24 * 60))):
-        name = world.thread(f"t{n}", folder=f"Repo-{project}", projectId=project, ago=ago)
-        if ago > 14 * 24 * 60:
-            long_ago = time.time() - ago * 60
-            bound = threadpage.lookup(world.vault, name)
-            assert bound
-            os.utime(bound.transcript, (long_ago, long_ago))
-    page = tab()
-    lists, asked, at_once = page.server.t3.lists, [], []
-    real = lists.ask
+    """Rule 10, for a page of acme's: once a minute for the project of a thread
+    on its Home and for that of a quiet thread in a group there, every ten
+    minutes for any other of the last two weeks, those of the owner's Home
+    too, whose page was closed."""
+    for name, account, project, group, ago in (
+            ("home", "acme", "p-home", "bread", 5), ("beside", "acme", "p-beside", "bread", 500), ("quiet", "acme", "p-quiet", "cakes", 400),
+            ("owners", "personal", "p-owners", "bread", 5), ("old", "acme", "p-old", None, 15 * 24 * 60)):
+        world.thread(name, group, account=account, folder=f"Repo-{project}", projectId=project, ago=ago)
+        if name == "old":
+            written_at(threadpage.lookup(world.vault, name).transcript, ago)
+    page = tab("acme")
+    t3_code, at_once, closes = T3Code(world, page), [], []
 
-    def ask(place: str) -> object:
+    def one_at_a_time(place: str) -> object:
         at_once.append(1)
-        asked.append((place, sum(at_once)))
+        assert sum(at_once) == 1
+        for close in closes:
+            close()
         try:
-            return real(place)
+            return t3_code.list(place)
         finally:
             at_once.append(-1)
 
+    page.server.t3.lists.ask = one_at_a_time
+    page.beside("personal").home()
     page.told()
-    lists.ask = ask
-    for _ in range(60):
-        clock.passes(1)
-        page.home()
-        until(lambda: lists.next_at > time.monotonic() and not page.server.t3.asking)
-    count = {place: sum(one == place for one, _ in asked) for place, _ in asked}
-    assert count.keys() == {"p-a", "p-b", "p-c", "p-page"}, "the world's own two threads are p-page's"
-    assert (count["p-a"], count["p-b"]) == (4, 4) and count["p-c"] in (1, 0) and {number for _, number in asked} == {1}
-    asked.clear()
-    assert page.ask("/api/bye", {"page": "nobody's", "thread": None})[0] == 200
+    page.stays_open(clock, 16)
+    t3_code.asked.clear()
+    page.stays_open(clock, 10 * 60)
+    lists = t3_code.lists()
+    assert {place: lists.count(place) for place in lists} == {"p-home": 10, "p-beside": 10, "p-quiet": 1, "p-owners": 1, "p-page": 10}
+    t3_code.asked.clear()
+    clock.passes(601)
+    page.told()
+    assert (set(t3_code.lists()[:3]), set(t3_code.lists()[3:])) == ({"p-home", "p-beside", "p-page"}, {"p-quiet", "p-owners"}), "what is on Home goes first"
+    t3_code.asked.clear()
+    clock.passes(601)
+    closes.append(lambda: page.ask("/api/bye", {"page": "nobody's", "thread": None}))
+    page.home()
+    until(lambda: t3_code.lists() and not page.server.t3.asking)
     clock.passes(3600)
-    lists.wake.set()
-    time.sleep(0.3)
-    assert not asked
+    page.server.t3.lists.wake.set()
+    time.sleep(0.2)
+    assert len(t3_code.lists()) == 1, "the page was closed while the first was asked for"
+
+
+def test_what_ten_minutes_of_a_page_ask_of_t3_code(world, tab, clock, capsys):
+    """Check 7: every program that is started for six projects, two of them
+    with a thread on Home, of which one works; the others' threads are from
+    three days ago. A tab that is looked at asks each four seconds here."""
+    for n, name in enumerate(("thread-garden", "thread-bakery")):
+        world.says[name] = {"folder": str(world.root / "code" / ("Garden", "Shop-Site")[n])}
+    works = world.thread("works", None, projectId="p-works", folder="Repo-w")
+    for transcript in personal_config_dir().parent.rglob("*.jsonl"):
+        written_at(transcript, 1)
+    for n in range(4):
+        name = world.thread(f"far-{n}", None, projectId=f"p-{n}", folder=f"Repo-{n}", ago=3 * 24 * 60)
+        written_at(threadpage.lookup(world.vault, name).transcript, 3 * 24 * 60)
+
+    def started_by(tabs: int, path: str) -> tuple[int, int, int]:
+        page = tab(t3_settles=0)
+        t3_code = T3Code(world, page, works=[works])
+        for _ in range(0, 600, 4):
+            for n in range(tabs):
+                assert page.ask(path, {"page": f"p{n}", "thread": None, "have": {"active": "", "home": ""}})[0] == 200
+            until(lambda: not tabs or page.rests(wants_lists=path == "/api/changes"))
+            clock.passes(4)
+        return len(t3_code.lists()), len(t3_code.shows()), t3_code.shows().count(works)
+
+    started = {"an open page": started_by(1, "/api/changes"), "three tabs": started_by(3, "/api/changes"),
+               "a page that only pings": started_by(1, "/api/ping"), "none": started_by(0, "")}
+    with capsys.disabled():
+        print("\nstarted in ten minutes (lists, shows, shows of the thread that works):", started)
+    assert {what: lists for what, (lists, _, _) in started.items()} == {"an open page": 24, "three tabs": 24, "a page that only pings": 0, "none": 0}
+    assert started["none"] == (0, 0, 0) and all(37 <= of_works <= shows <= 41 for shows, of_works in (counts[1:] for what, counts in started.items() if what != "none"))
 
 
 def test_the_list_of_a_thread_that_works_on_home_is_asked_for_however_old_its_transcript_is(world, tab, clock):
@@ -527,33 +650,34 @@ def test_the_list_of_a_thread_that_works_on_home_is_asked_for_however_old_its_tr
     (world.root / "bin/t3-status").write_text("running", encoding="utf-8")
     page = tab()
     page.told()
-    bound = threadpage.lookup(world.vault, name)
-    assert bound
-    long_ago = time.time() - 15 * 24 * 3600
-    os.utime(bound.transcript, (long_ago, long_ago))
+    written_at(threadpage.lookup(world.vault, name).transcript, 15 * 24 * 60)
     page.home()
     asked = page.server.t3.lists.asked["p-w"]
-    clock.passes(16)
+    clock.passes(61)
     assert name in [row["thread"] for row in page.home()["threads"]]
     until(lambda: page.server.t3.lists.asked["p-w"] > asked)
 
 
-def test_a_folder_that_names_no_project_is_asked_for_ever_less_often(world, tab, clock):
-    """And a folder that is gone isn't asked for at all."""
-    world.thread("lost", None, folder="Nowhere", ago=500, archived=True)
+def test_a_list_that_isnt_given_is_asked_for_ever_less_often_and_never_more_often_than_one_that_is(world, tab, clock):
+    """Two projects with a thread on Home and two without, one of each never
+    given; and a folder that is gone isn't asked for at all."""
+    for name, project, ago in (("near", "p-near", 5), ("near-lost", "p-near-lost", 6), ("far", "p-far", 48 * 60), ("far-lost", "p-far-lost", 48 * 60)):
+        world.thread(name, None, projectId=project, folder=project, ago=ago)
     world.thread("gone", None, folder="Merged", ago=500, archived=True)
     (world.root / "code/Merged").rmdir()
     page = tab()
-    asked = []
-    page.server.t3.ask = lambda thread: None
-    page.server.t3.lists.ask = lambda place: asked.append(Path(place).name) or (None if "Nowhere" in place else {})
-    page.home()
-    lists = page.server.t3.lists
-    for _ in range(20):
-        until(lambda: lists.next_at > time.monotonic() and not page.server.t3.asking)
+    t3_code = T3Code(world, page, lost=["p-near-lost", "p-far-lost", str(world.root / "code/p-near-lost"), str(world.root / "code/p-far-lost")])
+    assert page.ask("/api/settings", {"idle_hours": 24})[0] == 200
+    page.told()
+    for _ in range(150):
         clock.passes(60)
         page.home()
-    assert "Merged" not in asked and asked.count("Nowhere") <= 6 < asked.count("Shop-Site")
+        until(page.rests)
+    at = {place: [round(when / 60) for kind, what, when in t3_code.asked if kind == "list" and what.endswith(place)] for place in ("p-near", "p-near-lost", "p-far", "p-far-lost")}
+    gaps = {place: [after - before for before, after in itertools.pairwise(when)] for place, when in at.items()}
+    assert set(gaps["p-near"][1:]) == {1} and gaps["p-near-lost"][-6:] == [10] * 6 and gaps["p-near-lost"][:4] == sorted(gaps["p-near-lost"][:4])
+    assert set(gaps["p-far"]) == {10} and gaps["p-far-lost"][-3:] == [20, 40, 80]
+    assert not [place for place in t3_code.lists() if "Merged" in place]
 
 
 # --- folded and open ---------------------------------------------------------------------------------------

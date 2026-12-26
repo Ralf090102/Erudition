@@ -171,7 +171,7 @@ class Limits:
     t3_again: float = 2
     t3_hold: float = 0.8
     t3_lists: float = 60
-    t3_lists_failed: float = 600
+    t3_lists_far: float = 600
     t3_lists_written: float = 14 * 24 * 3600
     t3_groups: float = 600
     split_after: float = 0
@@ -429,7 +429,6 @@ class T3Watch:
                 self.worker.start()
         if time.monotonic() - self.refreshed_at > self.limits.t3_every:
             self.wake.set()
-        self.lists.wanted()
 
     def is_wanted(self) -> bool:
         """Whether a page is open that asked for something lately."""
@@ -478,6 +477,7 @@ class T3Watch:
         """The last page closed: ask nothing until one asks for something."""
         with self.lock:
             self.asked_at = float("-inf")
+            self.lists.viewers.clear()
 
     def stop(self) -> None:
         self.stopped.set()
@@ -567,6 +567,7 @@ class T3Watch:
         while True:
             thread, began = self._next(), time.monotonic()
             try:
+                self.groups.asked(began)
                 found = None if self.stopped.is_set() else self.ask(thread)
                 if found is not None and found.grouping is not None:
                     self.groups.hear(thread, found.grouping, began)
@@ -580,6 +581,8 @@ class T3Watch:
                     self.asking.pop(thread).set()
 
 
+MOST_SELDOM = 10
+"""How many times as seldom a list is asked for that T3 Code never gives."""
 LISTS = "the lists"
 """What `T3Watch.asking` holds while lists are asked for; no thread's id has a
 space in it."""
@@ -588,22 +591,26 @@ space in it."""
 class T3Lists:
     """T3 Code's lists of the projects whose threads are bound here: they say
     which quiet threads of a group are open, and that one left its group long
-    before `T3Watch` asks about it again. They are asked for beside the server
-    while a page is open, one at a time: each `t3_every` seconds for a project
-    with a thread on Home, each `t3_lists` seconds for any other that a session
-    wrote in for the last `t3_lists_written`.
+    before `T3Watch` asks about it again. One costs about a second of processor
+    time. They are asked for beside the server, one at a time, while a page is
+    looked at: such a page asks for something each second, a hidden one only
+    pings. Each `t3_lists` seconds for a project with a thread on Home or in a
+    group that is shown there, each `t3_lists_far` seconds for any other that a
+    session wrote in for the last `t3_lists_written`.
 
     A list is asked for by the project's id once T3 Code said it, before that
     by the folder a session began in, if it is still there: one list names the
     project of all its threads. One that T3 Code doesn't give is asked for half
-    as often each time, on Home each `t3_lists` seconds at least, elsewhere
-    each `t3_lists_failed`. A failure is said as `T3Watch` says one."""
+    as often each time, down to `MOST_SELDOM`. A failure is said as `T3Watch`
+    says one."""
 
     def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
         self.watch, self.ask = watch, ask
         self.wake = threading.Event()
         self.worker: threading.Thread | None = None
         self.next_at = float("-inf")
+        self.viewers: dict[str, float] = {}
+        """The accounts with a page that is looked at, and when it asked last."""
         self.asked: dict[str, tuple[float, int]] = {}
         """When each list was asked for last, by its project's id or a folder,
         and how often in a row it wasn't given."""
@@ -611,19 +618,29 @@ class T3Lists:
         self.projects: dict[str, str] = {}
         """The id of the project that a folder was found to be in."""
 
-    def wanted(self) -> None:
-        """A page asked for something."""
+    def wanted(self, account: str = access.PERSONAL) -> None:
+        """A page of `account` asked for more than a ping does."""
         with self.watch.lock:
+            self.viewers[account] = now = time.monotonic()
             if self.worker is None:
                 self.worker = threading.Thread(target=self._run, name="t3 lists", daemon=True)
                 self.worker.start()
-        if time.monotonic() >= self.next_at:
+        if now >= self.next_at:
             self.wake.set()
+
+    def lately(self) -> set[str]:
+        """The accounts whose page is looked at."""
+        now = time.monotonic()
+        with self.watch.lock:
+            return {account for account, at in self.viewers.items() if now - at <= self.watch.limits.t3_every}
+
+    def is_wanted(self) -> bool:
+        return not self.watch.stopped.is_set() and bool(self.lately())
 
     def _run(self) -> None:
         failing = False
         while not self.watch.stopped.is_set():
-            if self.watch.is_wanted():
+            if self.is_wanted():
                 try:
                     self.refresh()
                     failing = False
@@ -633,13 +650,13 @@ class T3Lists:
                         print(f"erudition ui: asking T3 Code for its lists failed ({type(exc).__name__}); "
                               "asking again each round.", file=sys.stderr, flush=True)
                     failing = True
-            self.wake.wait(max(self.next_at - time.monotonic(), 0) if self.watch.is_wanted() else self.watch.limits.t3_every)
+            self.wake.wait(max(self.next_at - time.monotonic(), 0) if self.is_wanted() else self.watch.limits.t3_every)
             self.wake.clear()
 
     def refresh(self) -> None:
-        """Ask for every list that is due, those with a thread on Home first,
-        and find when the next one is. `T3Watch.asking` holds it from before
-        `next_at` moves until the last answer is kept."""
+        """Ask for every list that is due, those near Home first, and find when
+        the next one is. `T3Watch.asking` holds it from before `next_at` moves
+        until the last answer is kept."""
         with self.watch.lock:
             answered = self.watch.asking[LISTS] = threading.Event()
         try:
@@ -654,27 +671,26 @@ class T3Lists:
         long T3 Code takes to answer."""
         limits = self.watch.limits
         self.next_at = look_again = time.monotonic() + limits.t3_every
-        threads = self.watch.threads.on_home_or_written_in(limits.t3_lists_written, self.watch.lately())
+        threads = self.watch.threads.near_home_or_written_in(limits.t3_lists_written, self.lately())
         while True:
             due, now = self._due_at(threads), time.monotonic()
             late = [place for place, (_, at) in due.items() if at <= now]
-            if not late or now >= look_again or not self.watch.is_wanted():
+            if not late or now >= look_again or not self.is_wanted():
                 self.next_at = min([look_again, *(at for _, at in due.values())])
                 return
             self._ask_for(min(late, key=lambda place: (not due[place][0], due[place][1])))
 
     def _due_at(self, threads: list[tuple[threadpage.Bound, bool]]) -> dict[str, tuple[bool, float]]:
-        """Each list to ask for, whether a thread of it is on Home, and when
+        """Each list to ask for, whether a thread of it is near Home, and when
         it is due."""
         limits, places = self.watch.limits, dict[str, bool]()
-        for bound, is_on_home in threads:
+        for bound, is_near in threads:
             if place := self._place_of(bound):
-                places[place] = places.get(place, False) or is_on_home
+                places[place] = places.get(place, False) or is_near
         due = {}
-        for place, is_on_home in places.items():
+        for place, is_near in places.items():
             asked, failed = self.asked.get(place, (float("-inf"), 0))
-            every, longest = (limits.t3_every, limits.t3_lists) if is_on_home else (limits.t3_lists, limits.t3_lists_failed)
-            due[place] = is_on_home, asked + (min(every * 2 ** min(failed, 16), max(every, longest)))
+            due[place] = is_near, asked + (limits.t3_lists if is_near else limits.t3_lists_far) * min(2 ** min(failed, MOST_SELDOM), MOST_SELDOM)
         return due
 
     def _place_of(self, bound: threadpage.Bound) -> str | None:
@@ -688,6 +704,7 @@ class T3Lists:
 
     def _ask_for(self, place: str) -> None:
         began = time.monotonic()
+        self.watch.groups.asked(began, place)
         words = self.ask(place)
         if words is None:
             self.asked[place] = began, self.asked.get(place, (began, 0))[1] + 1
@@ -2220,6 +2237,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/memory-tidy": Server.memories_to_tidy, "/api/memory-keep": Server.keep_memory,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
+_ASKS_FOR_NOTHING = ("/api/ping", "/api/bye")
 _LEAVING = ("/api/bye", "/api/capture", "/api/drafts")
 """What a tab still sends as it closes or reloads, without its key."""
 _MACHINES: dict[str, Callable[[Server, dict[str, Any], Login], dict[str, Any]]] = {
@@ -2520,6 +2538,8 @@ class Handler(BaseHTTPRequestHandler):
         view = self.server.view_of(self.login.account)
         self.server.session.used()
         self.server.t3.asked(self.login.account)
+        if urlsplit(self.path).path not in _ASKS_FOR_NOTHING:
+            self.server.t3.lists.wanted(self.login.account)
         return view
 
     def _json(self, document: dict[str, Any] | changes.Document, status: int = 200, tag: str | None = None) -> None:
