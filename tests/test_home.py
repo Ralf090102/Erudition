@@ -136,8 +136,8 @@ def test_the_document(vault):
          "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "next_count": 2, "board": None},
         {"name": "Bakery", "note": note("01-Projects/Bakery/Bakery.md"), "status": "paused",
          "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}
-    assert {key: doc[key] for key in ("schema", "generated_at", "host", "erudition")} == {
-        "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
+    assert {key: doc[key] for key in ("schema", "generated_at", "day", "host", "erudition")} == {
+        "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "day": "2026-03-10", "host": "my-laptop", "erudition": erudition.__version__}
 
 
 def acme(vault) -> access.AccountView:
@@ -157,7 +157,7 @@ def test_the_document_of_a_work_account(vault):
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
     assert {key: value for key, value in doc.items() if key not in ("rail", "waiting", "about")} == {
         "update": FROM_SOURCE,
-        "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
+        "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "day": "2026-03-10", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [
             {"kind": "check", "title": "Settings failed on this machine", "note": None, "command": None, "host": "my-laptop",

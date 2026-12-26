@@ -774,6 +774,9 @@ def test_an_hour_moves_nothing_and_midnight_moves_home(vault, tab, clock, accoun
     clock.passes(hours=3, seconds=1)
     assert "home" in moved(page, before) and documents.built == built + len(TOPICS)
     assert page.load("home")[2]["rail"]["counts"]["log_today"] == 0
+    before = settled(page)
+    clock.passes(days=1)
+    assert "home" in moved(page, before), "the page says which day it is, also after one in which nothing happened"
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)

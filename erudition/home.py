@@ -105,6 +105,7 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
+        "day": now.date().isoformat(),
         "host": host_key(),
         "erudition": erudition.__version__,
         "needs_you": home.panel(home.needs_you),

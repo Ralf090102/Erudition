@@ -12,6 +12,8 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R4-22`, `R4-23`, `R4-24` | A note, Home beside a thread and a project whose one load failed said so until something else changed | A load that failed by the server's fault, or got no answer, is tried again after 1.5 s and then ever more seldom, up to once a minute. A failure that names its own tag isn't: its tag changes once it is over |
 | `R4-19` | What a view shows beside its document (all decisions, a roadmap, the inputs, earlier activity, how a context came to be, a search) was asked for once | Each such answer is told to `live.beside`, which asks again in the same way while the view shows it. A refusal stands |
 | `R4-5` | The inputs and the roadmap of a project that stays open were those of the moment it was opened | They are asked for again once a minute, and nothing is drawn when the answer is the same |
+| `R4-16` | The moment at which Home's document was made isn't part of its tag, so after a quiet night the page had nothing to load and stayed at the day before | The document names its day |
+| `R4-27` | A view is drawn when a document changes, and an age changes without one | A view that shows ages says them (`ages`), and is drawn anew within ten seconds once they read otherwise |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 

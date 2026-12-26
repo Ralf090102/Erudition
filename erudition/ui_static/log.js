@@ -35,7 +35,7 @@ const asked = () => S.route.params.get("find")?.toLowerCase().match(/[\p{L}\p{N}
 function wholeLog(home) {
   const panel = home.activity;
   if (panel.state !== "ok") return h("section", {id: "log"}, stateText(panel, "activity"));
-  const today = home.generated_at.slice(0, 10), wanted = S.route.params.get("day"), words = asked();
+  const today = home.day, wanted = S.route.params.get("day"), words = asked();
   const days = panel.days.map(day => {
     const rows = day.projects.flatMap(group => (group.lines.length ? group.lines : [null])
       .map((line, at, lines) => entry(line, group, at === 0, at === lines.length - 1 || !line, day.date === wanted ? words : null)));

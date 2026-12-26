@@ -165,7 +165,7 @@ function today(home) {
   if (!home) return part(H.error ? bad(`This part couldn't be read: ${H.error}.`)
     : h("ol", {class: "timeline untimed", "aria-hidden": "true"}, [1, 2, 3, 4, 5, 6].map(() => h("li", {}, h("div", {}, h("i", {class: "skeleton"}), h("i", {class: "skeleton short"}))))));
   if (home.activity?.state !== "ok") return part(stateText(home.activity ?? {state: "error", message: null}, "activity"));
-  const date = home.generated_at.slice(0, 10), lines = linesOf(home.activity, date);
+  const date = home.day, lines = linesOf(home.activity, date);
   if (lines.length) return part(timeline(lines.slice(0, home.settings?.today_lines ?? 12)));
   const before = linesOf(home.activity, dayBefore(date)).slice(0, YESTERDAY_LINES);
   return part(muted("Nothing in the Log today."), before.length ? [h("h3", {class: "day"}, "Yesterday"), timeline(before)] : null);
@@ -190,7 +190,7 @@ function band() {
   const home = S.home, rail = home?.rail && home.rail.state !== "error" ? home.rail : null;
   const waiting = total(home);
   const open = Array.isArray(rail?.projects) ? rail.projects.reduce((sum, project) => sum + Math.max(0, (project.total ?? 0) - (project.done ?? 0)), 0) : null;
-  return {place: "Home", name: longDay(home ? home.generated_at.slice(0, 10) : dayOf(new Date())), counts: [
+  return {place: "Home", name: longDay(home?.day ?? dayOf(new Date())), counts: [
     {label: "Working", said: "Threads working", value: known(H.active ? H.active.filter(row => row.state === "working").length : null)},
     {label: "Waiting", said: "Waiting on you", value: known(waiting), accent: waiting > 0},
     {label: "Open", said: "Objectives open", value: known(open)},

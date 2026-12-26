@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "health", "is": "#/health.*", "at": "#/health", "what": "each machine's report, and the notes' errors", "follows": true}
+    {"name": "health", "is": "#/health.*", "at": "#/health", "what": "each machine's report, and the notes' errors", "follows": true, "late": {"app/Notes": 11}}
   ],
   "controls": [
   ],
