@@ -358,7 +358,7 @@ Up to three tabs are open, of the owner and of a work account.
 | `code show` | as `machine pages` |
 | `enter` | a heading that only holds the focus |
 | `fix *` | `stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each |
-| `fold *` | `healthPanel` draws it, which no view shows any more; the folds of the other parts have their own line |
+| `fold *` | `dom.js` draws it for every view; each fold that a view shows has its own line |
 | `fold unopened *` | stands only where this machine keeps sessions for 30 days or more and none opened the memory: the walk's world is a day old. Its row is the one of `fold same *` |
 | `install *` | stands only where Erudition was installed as a program that can replace itself: the walk runs it from the repo, and an install would ask PyPI. tests/test_updates.py and scripts/ui_checks/home.py go through it |
 | `install no *` | as `install *` |

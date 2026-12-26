@@ -2076,7 +2076,8 @@
     }
    ],
    "cut": false,
-   "open": "<vault>/01-Projects/Bakery/Oven.md"
+   "open": "<vault>/01-Projects/Bakery/Oven.md",
+   "objectives": null
   }
  },
  {
@@ -2306,7 +2307,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -2352,7 +2354,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -2361,7 +2364,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -2370,7 +2374,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -2379,6 +2384,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -2559,7 +2568,8 @@
      }
     ],
     "total": 6,
-    "page": 0
+    "page": 0,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [
@@ -2653,7 +2663,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -2699,7 +2710,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -2708,7 +2720,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -2717,7 +2730,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -2726,6 +2740,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -2869,7 +2887,8 @@
    "activity": {
     "items": [],
     "total": 6,
-    "page": 1
+    "page": 1,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [

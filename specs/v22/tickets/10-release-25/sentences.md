@@ -47,6 +47,10 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 **08 part E** wrote its own sentences into the Recovery section.
 
+**08 part D2**, near "Update on the page"
+
+- The last lines of an upgrade name each account that still needs `erudition bootstrap`, or say that there is nothing to do.
+
 ## CLAUDE.md
 
 **01**
@@ -90,6 +94,18 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - `upgrade.MEND` is the one repair that heals every install; the launchers, `bootstrap.UNCHECKED` and `hooks.py` hold it as a text, and a test compares them. uv's cache can be damaged with an install, so whatever is made to repair one goes past it (`--no-cache`).
 
+**08 part D1**
+
+- A name on `changes.Sources.value` stands for one thing in every builder: documents of one moment share it. A new document joins `test_documents_of_one_look_are_what_each_is_alone`.
+- The look is followed in every view (`settings.followed`). Home carries `access_mark` and `machines_mark`, which say only that the owner's table or machines may have changed.
+- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. A note, Objectives and Memories use it; a project and a thread wait for the end of typing.
+
+**08 part D2**
+
+- `tests/conftest.py` empties a passed test's folders 60 seconds after it, so `tmp_path_retention_policy` isn't set. Use `short_path` for paths that Windows has to open.
+- `scripts/ui_check.py` has a second process that deletes its run's folder however it ends.
+- What an upgrade says at its end comes from `upgrade.left_to_do`.
+
 ## DESIGN.md
 
 **06**
@@ -100,7 +116,12 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
 
+**08 part D2**
+
+- The bar is `panel` with `panel-text` also while an update that this tab saw begin installs.
+
 ## From 09 and 03, for CLAUDE.md
 
 - Whoever writes something by what a file of `.erudition/` holds (that file with a change, a note, a commit) reads it with `dailynote.json_to_change`, which waits for a file that another program holds and raises `Held`; `read_json` takes such a file for empty, and is for what is only shown.
 - A fault that `scripts/walks/` finds gets a path in `paths/open/` and an entry in `known.json`; its name says rule, view and a cause that `oracle.py` checks, never `*` for a view. Whoever cures it moves its path up to `paths/`: `run.py --saved` is red while an open path holds.
+

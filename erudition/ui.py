@@ -32,6 +32,7 @@ import dataclasses
 import datetime as dt
 import errno
 import functools
+import hashlib
 import html
 import itertools
 import json
@@ -58,7 +59,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, door, health, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, shellfiles, syncing, themes
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, shellfiles
+from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
@@ -115,6 +117,8 @@ _ACCOUNT_WARNINGS = {"done": _STEP_FAILED, "refused": "Nothing was changed: this
 _OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
 _WHOSE_THREAD = "The list of accounts can't be read, so whose thread this is can't be told. Try again."
 _NOTE_TYPES = ("project", "area")
+_SEARCH_INDEX = "search.db"
+"""`search_index`'s file, which knows what links to a note."""
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
 _NOT_LET_IN = "This page is open to its owner only, from another machine of theirs that is paired with this one."
@@ -1355,6 +1359,8 @@ class Server(_Listener):
                               door.Limits(look=limits.door_look), lambda: self.session.clock(), PORTS)
         self.visitor = door.Visitor(config.vault_path, way, self.host.name)
         self.session.stays = lambda: self.host.is_on
+        self.turns: dict[object, bool] = {}
+        self.salt = secrets.token_bytes(16)
         self.host.begin(leaving)
         self.session.restore(self._ended_meanwhile)
         self.entrance.serves()
@@ -1462,12 +1468,20 @@ class Server(_Listener):
             return None
         return self.session.new_token(account, visit=visit, at=self.entrance.port)
 
+    @property
+    def turns_to(self) -> bool | None:
+        """What the switch is being set to at this moment."""
+        return ([None, *self.turns.values()])[-1]
+
     def machines(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
         """The switch and the paired machines. Who can't change them learns
-        whether it is on, and of the machines those its account is used on."""
+        whether it is on, and of the machines those its account is used on.
+        `turning` is what the switch is being set to at this moment, and
+        `is_held` says that nobody can tell now which machines are paired."""
         state, may_change = self.host.state(), self.may_change_access(login)
         if may_change:
-            return {"may_change": True, **state, "cannot": self._why_unheard()}
+            return {"may_change": True, **state, "cannot": self._why_unheard(), "turning": self.turns_to,
+                    "is_held": state["trouble"] == door.HELD and not state["paired"]}
         known = self._known_machines(self.view_of(login.account))
         return {"may_change": False, "on": state["on"], "paired": [{"name": one["name"]} for one in state["paired"] if one["name"] in known]}
 
@@ -1481,14 +1495,19 @@ class Server(_Listener):
         on, why = body.get("on"), None
         if not isinstance(on, bool):
             raise Refused(400, "on is true or false.")
-        if on:
-            try:
-                self.host.turn_on()
-            except door.Cannot as exc:
-                why = str(exc)
-        else:
-            why = self.host.turn_off()
-            self.session.end_visits()
+        turn = object()
+        self.turns[turn] = on
+        try:
+            if on:
+                try:
+                    self.host.turn_on()
+                except door.Cannot as exc:
+                    why = str(exc)
+            else:
+                why = self.host.turn_off()
+                self.session.end_visits()
+        finally:
+            del self.turns[turn]
         return {**self.machines(body, login), "why": why}
 
     def new_code(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
@@ -1499,8 +1518,15 @@ class Server(_Listener):
             return {"code": None, "seconds": 0, "why": str(exc)}
 
     def unpair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
-        self.host.remove(_text(body, "id", _ID_CHARS))
-        return self.machines(body, login)
+        """Remove a pairing; `why` says why it stays."""
+        id, why = _text(body, "id", _ID_CHARS), None
+        try:
+            self.host.remove(id)
+        except PermissionError:
+            why = door.HELD
+        except OSError as exc:
+            why = f"That can't be saved ({exc.strerror or type(exc).__name__}). Try again."
+        return {**self.machines(body, login), "why": why}
 
     def pair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
         """Pair this machine with the one that shows the code."""
@@ -1602,9 +1628,10 @@ class Server(_Listener):
 
     def _builder(self, topic: str, view: AccountView | None) -> changes.Builder:
         kind, _, about = topic.partition(":")
-        whole = {"home": self._home, "active": self._active}.get(topic)
+        whole = {"home": self._home, "active": self._active, "objectives": self._objectives, "memories": self._memories_listed,
+                 "memory-tidy": self._to_tidy, "look": self._look}.get(topic)
         by_kind: dict[str, Callable[[changes.Sources, AccountView | None, str], dict[str, Any]]] = {
-            "thread": self._thread, "project": self._project, "settings": self._thread_settings}
+            "thread": self._thread, "project": self._project, "settings": self._thread_settings, "note": self._note}
         of_one = by_kind.get(kind) if about else None
         if whole is None and of_one is None:
             raise Refused(400, f"There's no topic {topic[:64]}.")
@@ -1658,7 +1685,18 @@ class Server(_Listener):
             sources.file(vault / WORKDIR / threadpage.COUNTS)
             document["counts"] = threadpage.counts(vault, viewer, sources.now.date())
             document["access_here"] = self.started_as == access.PERSONAL
+            if document["access_here"]:
+                document["access_mark"] = accesspage.mark(vault, self.config.manifest_path, sources)
+            if door.RELEASED:
+                document["machines_mark"] = self._machines_mark(sources)
         return document
+
+    def _machines_mark(self, sources: changes.Sources) -> str:
+        """Another word once the owner's `machines` may say something else. It
+        tells nothing but that, since another machine's page has it too."""
+        found = sources.stamp(self.host.book.path), sources.value(
+            "the machine pages", lambda: (self.host.trouble, self.turns_to, {**(self.host.code or {}), "left": None}))
+        return hashlib.blake2b(repr(found).encode(), key=self.salt, digest_size=8).hexdigest()
 
     def _live(self, view: AccountView | None, sources: changes.Sources) -> home.Live:
         """What the rail and Waiting on you read beside the vault."""
@@ -1744,6 +1782,44 @@ class Server(_Listener):
             raise Refused(400, str(exc)) from None
         return {**document, "grouped": self._grouped(rows, view, sources, [], document["path"])}
 
+    def _note(self, sources: changes.Sources, view: AccountView | None, path: str) -> dict[str, Any]:
+        """The note, where it lies, and the objectives to tick of a project's
+        or an area's, None for any other. One that is there and can't be read
+        now is another failure than one that isn't there."""
+        vault = self.config.vault_path
+        rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
+        sources.file(vault / WORKDIR / _SEARCH_INDEX)
+        try:
+            note = reader.note(vault, rel, view, sources.scan)
+        except reader.NoNote:
+            raise TimeoutError("another program holds the note") from None
+        has_objectives = any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
+        return {**note, "open": home.note_link(vault, note["path"])["open"],
+                "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
+
+    def _objectives(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        return project.all_objectives(self.config, view, sources.now, sources)
+
+    def _memories_listed(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        """Every memory, the trash, and what is new since the viewer's mark."""
+        problems: list[dict[str, str]] = []
+        found, store = self._memories(view, problems, sources), home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
+        sources.file(store.path)
+        sources.folder(found.trash_dir)
+        listing, trash = found.listing(), found.trash()
+        for one in trash:
+            sources.changes_at(dt.datetime.fromisoformat(one["deleted"]) + memories.KEEP + dt.timedelta(seconds=1))
+        live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
+        new = home.new_since(self.config, sources.now, view, live, sources)
+        return {"memories": listing, "trash": trash, "new": new, "problems": problems}
+
+    def _to_tidy(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        return self.tidying.answer(view, sources)
+
+    def _look(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        sources.folder(self.config.vault_path / themes.FOLDER)
+        return self._with_look(self._settings(view, sources), view)
+
     def _look_now(self, view: AccountView | None) -> tuple[changes.Sources, AccountView | None]:
         """What an answer nobody keeps is made of, and the viewer with it."""
         sources = changes.Sources(self.documents.look())
@@ -1786,10 +1862,8 @@ class Server(_Listener):
     def compact(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return self.threads.compact(_text(body, "thread", _THREAD_CHARS), _text(body, "instructions", empty=True), view)
 
-    def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        sources, view = self._look_now(view)
-        note = reader.note(self.config.vault_path, _text(body, "path"), view, sources.scan)
-        return {**note, "open": home.note_link(self.config.vault_path, note["path"])["open"]}
+    def note(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask(f"note:{_text(body, 'path')}", view, follows=follows)
 
     def search(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         query, project, archive = body.get("query"), body.get("project"), body.get("archive", False)
@@ -1852,7 +1926,9 @@ class Server(_Listener):
         its folder's sessions work on, as the account may see it, and the
         first project that can't be found goes to `problems`."""
         sources = sources or changes.Sources()
-        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view, sources.lock), view,
+        lock = sources.lock
+        folders = sources.value("config folders", lambda: threadpage.config_dirs(self.config.vault_path, view, lock))
+        return memoryuse.Listed(self.config, folders, view,
                                  project_of=(lambda cwd: self._memory_project(cwd, view, problems, sources.scan))
                                  if problems is not None else None, sources=sources)
 
@@ -1868,9 +1944,12 @@ class Server(_Listener):
             return None
         return threadpage._project_row(note, view)
 
-    def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def objectives(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> dict[str, Any] | changes.Document:
         """Read, or with a `request` change, the objectives of a project or
-        area note. Any other note is answered as one that isn't there."""
+        area note. Any other note is answered as one that isn't there. Without
+        a `path` they are those of every project of the viewer."""
+        if not body:
+            return self.ask("objectives", view, follows=follows)
         path, request = _text(body, "path"), body.get("request")
         if not isinstance(request, dict | None):
             raise Refused(400, "request is an object.")
@@ -1912,16 +1991,8 @@ class Server(_Listener):
             return False
         return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
 
-    def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        """Every memory, the trash, and what is new since the viewer's mark."""
-        problems: list[dict[str, str]] = []
-        sources, view = self._look_now(view)
-        found = self._memories(view, problems, sources)
-        listing = found.listing()
-        store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
-        live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
-        new = home.new_since(self.config, sources.now, view, live, sources)
-        return {"memories": listing, "trash": found.trash(), "new": new, "problems": problems}
+    def all_memories(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask("memories", view, follows=follows)
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Mark what is new as seen up to `at`, the newest memory the page
@@ -1968,12 +2039,14 @@ class Server(_Listener):
         self.remembered.clear()
         return self._changed(answer, view)
 
-    def memories_to_tidy(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def memories_to_tidy(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         """The viewer's memories that nearly repeat each other, and those that
         no thread of its opened."""
-        return self.tidying.document(view)
+        if not follows:
+            self.tidying.shelves.look_again()
+        return self.tidying.put_in_order(view, self.ask("memory-tidy", view, follows=follows))
 
-    def keep_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def keep_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any] | changes.Document:
         """Keep the memory or group `id` out of what there is to tidy, or no
         longer; `all` with false keeps none any longer."""
         keep = body.get("keep")
@@ -2007,7 +2080,7 @@ class Server(_Listener):
     def upgrade(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Installs the version `to` that a button named, in a process that
         stops this server and starts the new one, and answers with this
-        machine's row as it is then."""
+        machine's row as it is then, None when that can't be told."""
         to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
         pin = Vault.of(self.config).pin.version
         try:
@@ -2018,7 +2091,10 @@ class Server(_Listener):
             refusals.record(vault, account=view.account if view else access.PERSONAL, action="upgrade", path="", zone=None,
                             rule=f"back to {to}", surface="ui")
             raise Refused(403, "Only the personal account goes back to an older version.") from None
-        return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        try:
+            return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        except (OSError, ValueError):
+            return {"update": None}
 
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the
@@ -2048,10 +2124,10 @@ class Server(_Listener):
         threadpage.fold_group(self.config.vault_path, view.account if view else access.PERSONAL, group, is_open)
         return {"ok": True}
 
-    def look(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def look(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         """The account's theme in both appearances, the themes it may pick,
         and its settings."""
-        return self._with_look(threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL), view)
+        return self.ask("look", view, follows=follows)
 
     def _with_look(self, kept: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """A kept theme the account may no longer use is named as the one it gets."""
@@ -2220,10 +2296,10 @@ def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView 
     return view and dataclasses.replace(view, scan=sources.scan)
 
 
-_Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
-_FOLLOWED: dict[str, Callable[[Server, dict[str, Any], AccountView | None, bool], dict[str, Any] | changes.Document]] = {
-    "/api/thread": Server.thread, "/api/active": Server.active, "/api/project": Server.project}
-"""The documents a page follows, beside those it loads with a GET."""
+_Route = Callable[..., dict[str, Any] | changes.Document]
+_FOLLOWED = frozenset({"/api/thread", "/api/active", "/api/project", "/api/note", "/api/objectives", "/api/memories", "/api/memory-tidy"})
+"""The documents a page follows, beside `/api/look` and those it loads with a
+GET: these routes take `follows`."""
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/routine": Server.routine, "/api/unnamed": Server.unnamed,
@@ -2446,15 +2522,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._machines(path)
         body = self._document()
         if path == "/api/look":
-            return self._json({**self.server.look(body, view), "elsewhere": self._elsewhere()})
+            look = self.server.look(body, view, self._follows())
+            return self._json({**look.content, "elsewhere": self._elsewhere()}, tag=look.tag)
         if path == "/api/refresh":
             session.seen()
             return self._json(self.server.refresh(view))
         if path in _ROUTES:
             try:
-                if path in _FOLLOWED:
-                    return self._json(_FOLLOWED[path](self.server, body, view, self._follows()))
-                return self._json(_ROUTES[path](self.server, body, view))
+                follows = {"follows": True} if path in _FOLLOWED and self._follows() else {}
+                return self._json(_ROUTES[path](self.server, body, view, **follows))
             except TimeoutError:
                 raise Refused(503, _VAULT_BUSY) from None
         if path not in ("/api/ping", "/api/bye", "/api/changes"):

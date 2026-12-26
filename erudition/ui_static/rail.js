@@ -62,7 +62,7 @@ export function tabTitle(part) {
 
 /* --- the rail --- */
 
-const VERSION = /^(\d+)\.(\d+)\./;
+const VERSION = /^\d+(\.\d+)+\S*$/;
 const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}` : S.route.name;
 
 /* Drawn again only when what it shows changed; the focus stays on the same
@@ -73,8 +73,8 @@ export function drawRail() {
   if (key === R.railKey) return;
   R.railKey = key;
   if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
-  const version = VERSION.exec(R.doc?.erudition ?? "");
-  $("version").textContent = version ? `${version[1]}.${version[2]}` : "";
+  const version = R.doc?.erudition ?? "";
+  $("version").textContent = VERSION.test(version) ? version : "";
   keepFocus($("rail-body"), () => [places(data?.counts ?? {}), data?.projects?.length ? projects(data.projects) : null,
     data?.machines?.length ? machines(data.machines) : null, account(data?.account, appearance)]);
 }

@@ -7,7 +7,7 @@
    of every other view. The note itself stays one click away, in the note
    reader. */
 
-import {S, $, address, draw, drawSoon, edits, passFocus} from "./state.js";
+import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
@@ -17,7 +17,7 @@ import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
-import {adder, feed, unsaved} from "./objectives.js";
+import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
@@ -52,7 +52,7 @@ export const load = (route = S.route) => bring(route);
 async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
   const path = pathOf(route), from = S.changes, at = asOf();
-  const [said, goals] = await both(path, limit);
+  const said = await loading(topicOf(path), read("/api/project", {path}, limit));
   if (from !== S.changes || !said) return;
   if (said.error) {
     P.failures.set(path, said);
@@ -61,18 +61,13 @@ async function bring(route, limit = undefined) {
     const before = P.docs.get(path);
     P.docs.set(path, said);
     P.askedAt.set(path, at);
-    if (goals && !goals.error) feed(path, goals, from);
+    if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
     if (S.open.has(decisionsKey(path))) readDecisions(path);
   }
   drawSoon();
-}
-function both(path, limit) {
-  const project = read("/api/project", {path}, limit);
-  const goals = project.then(said => said.objectives ? read("/api/objectives", {path}, limit) : null);
-  return loading(topicOf(path), goals.then(() => project)).then(async said => [said, await goals]);
 }
 const topicOf = path => `project:${path}`;
 /* An address without a path names no project to ask about. */
@@ -81,7 +76,7 @@ export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(rou
   P.docs.delete(pathOf(route));
   drawSoon();
 }}];
-const sameActivity = (one, other) => one.total === other.total && JSON.stringify(one.items) === JSON.stringify(other.items);
+const sameActivity = (one, other) => one.stamp === other.stamp;
 /* A new line on top moves every later line down a page: the earlier pages
    already open are read again, so none is lost or shown twice. */
 async function reread(path, doc) {
@@ -286,6 +281,7 @@ function waitingCard(doc) {
   return [gone, h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
     more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null)];
 }
+/* An objective comes with its text once and what its line holds around it. */
 function objectives(doc) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
   if (!list || !list.items.length) {
@@ -293,7 +289,10 @@ function objectives(doc) {
       control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
-  const items = list.items.map((item, at) => ({...item, key: `${path} ${keys[at]}`, done: ticks.get(item.line) ?? item.done}));
+  const items = list.items.map((item, at) => {
+    const line = lineOf(item);
+    return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
+  });
   P.goals = items;
   const next = items.find(item => !item.done && !item.in_thread);
   const open = items.filter(item => !item.done), done = items.filter(item => item.done);
@@ -337,7 +336,7 @@ function roadmap(path) {
     error ? unread("roadmap", error, () => readRoadmap(path), `roadmap again ${path}`) : null,
     given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
     versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: /^building$/i.test(version.status) ? "now" : null}, aVersion(path, version))))
-      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
+      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? here("The repo isn't on this machine.") : "No roadmap yet.") : null);
 }
 function aVersion(path, version) {
   const key = versionKey(path, version.name), line = h("span", {class: "version"}, h("b", {}, version.name), " ", h("span", {class: "name"}, plain(version.title ?? "")), " ",
@@ -370,7 +369,7 @@ function inputs(path) {
   const aside = given && (isReady ? `Last ${given.days} days, ${plural(given.sessions, "session")}` : `Reading sessions: ${given.done} of ${given.of}`);
   return h("section", {class: "inputs", "aria-label": "Inputs"}, head("Inputs", aside ? h("span", {class: "mono muted"}, aside) : null),
     error ? unread("inputs", error, () => readInputs(path), `inputs again ${path}`) : null,
-    given ? [given.repo === "away" ? h("p", {class: "muted"}, "The repo isn't on this machine.") : null,
+    given ? [given.repo === "away" ? h("p", {class: "muted"}, here("The repo isn't on this machine.")) : null,
       given.inputs.length ? h("ul", {class: "bare declared"}, given.inputs.map((one, at) => anInput(one, given, `${path} ${at}`))) : h("p", {class: "muted"}, "This note declares no inputs."),
       isReady && given.undeclared.length ? h("div", {}, h("h3", {class: "mono muted"}, "Read often, not declared"),
         h("ul", {class: "bare undeclared"}, given.undeclared.map(one => h("li", {class: "file"}, named(one.path, one.name, `undeclared ${path}`), figure(`in ${plural(one.sessions, "session")}`), size(one)))),

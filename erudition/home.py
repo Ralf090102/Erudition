@@ -50,6 +50,8 @@ _LINE_TIME = re.compile(r"- (?:\[\[[^\]]+\]\] )?([01]?\d|2[0-3]):([0-5]\d)\b")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
 _BEFORE_ANY_RESULT = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 _AFTER = dt.timedelta(milliseconds=1)
+_VERSION = "version"
+"""Doctor's check of the installed version against the vault's."""
 
 
 class PanelOff(Exception):
@@ -237,7 +239,24 @@ class _Home:
         found = self.sources.made("machines", read, lambda: health.read_all(
             self.declared, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
         return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
-                for machine in found]
+                for machine in map(self._with_the_version_in_use, found)]
+
+    def _with_the_version_in_use(self, machine: health.MachineHealth) -> health.MachineHealth:
+        """This machine without doctor's line on the version, once the one
+        that the vault wants is in use: a run before that asked for it, and
+        the next run can be hours away."""
+        wanted, accounts = self.pin, dict(machine.accounts)
+        if not machine.this_machine or not wanted or not any(_VERSION in (*entry.failed, *entry.warned) for entry in accounts.values()):
+            return machine
+        if pins.older(self.update["installed"], wanted):
+            return machine
+        for name, entry in accounts.items():
+            doc = doctor.read_cached(self.vault, machine.host, name)
+            is_from_before = isinstance(doc, dict) and pins.older(str(doc.get("erudition")), wanted)
+            if _VERSION in entry.failed or is_from_before:
+                accounts[name] = dataclasses.replace(entry, failed=[check for check in entry.failed if check != _VERSION],
+                                                     warned=[check for check in entry.warned if check != _VERSION])
+        return dataclasses.replace(machine, accounts=accounts, state=_state_of(accounts.values()))
 
     def _other_pages(self) -> tuple[Collection[str], Collection[str]]:
         """The machines whose page is open to their owner's others, and those
@@ -327,12 +346,12 @@ class _Home:
     def _problems(self, machine: health.MachineHealth, status: doctor.Status) -> Iterator[dict[str, Any]]:
         """This machine's checks with `status`, with the detail and fix the
         shared summary leaves out."""
-        for account in machine.accounts:
+        for account, entry in machine.accounts.items():
             doc = doctor.read_cached(self.vault, machine.host, account)
             if not isinstance(doc, dict):
                 continue
             for check in doc["checks"]:
-                if check["status"] == status:
+                if check["status"] == status and (check["id"] != _VERSION or _VERSION in (*entry.failed, *entry.warned)):
                     yield {"account": account, "name": _check_name(check["id"]), "status": status,
                            "detail": check.get("detail"), "fix": check.get("fix"), "checked_at": doc["generated_at"]}
 
@@ -349,7 +368,7 @@ class _Home:
 
     def _waits_as_an_update(self, problem: dict[str, Any]) -> bool:
         """Whether doctor's check says what `_update` says with a button."""
-        return problem["name"] == _check_name("version") and self.update["state"] in updates.WAIT
+        return problem["name"] == _check_name(_VERSION) and self.update["state"] in updates.WAIT
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
         for project in self.project_entries:
@@ -659,9 +678,7 @@ class _AccountHome(_Home):
         return own
 
     def _state(self, entry: health.AccountHealth) -> health.State:
-        if self._is_silent([entry]):
-            return "silent"
-        return "failed" if entry.failed else "warn" if entry.warned else "ok"
+        return "silent" if self._is_silent([entry]) else _state_of([entry])
 
     def _problems(self, machine: health.MachineHealth, status: doctor.Status) -> Iterator[dict[str, Any]]:
         """By name only: a check's detail and fix can quote the whole
@@ -834,6 +851,10 @@ def _item(kind: str, title: str, detail: str | None, note: dict[str, str] | None
 def _link_name(target: str) -> str:
     """The note name a link shows: no folder, alias or heading."""
     return lint.link_target(target).rsplit("/", 1)[-1]
+
+
+def _state_of(results: Collection[health.AccountHealth]) -> health.State:
+    return "failed" if any(entry.failed for entry in results) else "warn" if any(entry.warned for entry in results) else "ok"
 
 
 def _check_name(check: str) -> str:

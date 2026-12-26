@@ -14,7 +14,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, muted, bad, stateText, failed, doItThere} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
-import {updatePart} from "./health.js";
+import {installing, updatePart} from "./health.js";
 import {t3Link} from "./format.js";
 
 const KINDS = {
@@ -92,7 +92,7 @@ export function waitingPart(home, error, skip = null, filled = !skip) {
   listing(drafts);
   const gone = editsWithout(needs(home).filter(item => item.kind === "draft"), true);
   const onlyAbove = shown.length < visible(panel).length;
-  return part(gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, filled))
+  return part(installing(home), gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, filled))
     : gone.length ? null : h("p", {class: "muted"}, onlyAbove ? "Only the thread above waits on you." : "Nothing waits on you."));
 }
 function skeleton() {
@@ -135,7 +135,7 @@ export function view(el, route) {
   });
   el.append(...[
     project ? h("p", {class: "small muted only"}, `Only ${project}. `, h("a", {href: address("waiting"), "data-k": "every project"}, "Show every project")) : null,
-    editsWithout(needs(home).filter(item => item.kind === "draft"), true), bulkBar(drafts),
+    installing(home), editsWithout(needs(home).filter(item => item.kind === "draft"), true), bulkBar(drafts),
     groups.length ? h("div", {class: "waiting-all"}, groups) : h("p", {class: "muted"}, project ? `Nothing waits on you for ${project}.` : "Nothing waits on you."),
   ].flat(Infinity).filter(Boolean));
 }

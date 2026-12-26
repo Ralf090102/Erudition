@@ -66,14 +66,31 @@ class World:
         assert done.returncode == 0, done.stderr
 
 
+ON_A_PC = r"C:\Users\some.surname\AppData\Local\Temp\pytest-{}-some.surname\pytest-123\popen-gw12".format("of")
+"""Where pytest's workers make the folders of their tests on Windows, and how
+long that is. No test looks for this name: they ask `own_temp`."""
+LONGEST = 259
+"""platform: git for Windows opens no longer path unless `core.longpaths` is on, which it isn't by itself."""
+
+
+def there(path: Path, base: Path) -> str:
+    """`path`, had this run its folder on a PC. The name that Claude Code
+    gives a project's folder holds the project's whole path once more."""
+    slug = memory_sync.claude_project_slug
+    return str(path).replace(str(base), ON_A_PC).replace(slug(base), slug(Path(ON_A_PC)))
+
+
 @pytest.fixture
-def world(tmp_path, monkeypatch, capsys):
+def world(short_path, monkeypatch, capsys):
+    tmp = short_path
     for name in VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-    monkeypatch.chdir(tmp_path)
-    return World(tmp_path, monkeypatch, capsys)
+    monkeypatch.setenv("HOME", str(tmp / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp / "home"))
+    monkeypatch.chdir(tmp)
+    yield World(tmp, monkeypatch, capsys)
+    long = {path: len(path) for path in (there(path, tmp.parent) for path in tmp.rglob("*")) if len(path) > LONGEST}
+    assert not long, long
 
 
 def snapshot(folder: Path) -> dict[str, bytes]:
