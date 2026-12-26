@@ -30,17 +30,17 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Collection, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    programs, shellfiles, subagents, summarise, themes, threads,
+    programs, shellfiles, subagents, summarise, themes, threadgroups, threads,
 )
 from erudition.access import AccountView
-from erudition.changes import Sources, Stamp
+from erudition.changes import Sources, Stamp, stamp
 from erudition.config import EruditionConfig
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, folded, host_key, same_path_key
 from erudition.transcript import _inside, _pure
@@ -77,6 +77,8 @@ NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
 WAITING = "The thread is waiting on a question."
 NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
+OPEN_GROUPS = "open_groups"
+OPEN_GROUPS_KEPT = 50
 ANSWERED = "A question opened just as it was sent and took the text as its answer; nothing was compacted."
 COMPACT_CHARS = 500
 SEND_TIMEOUT = 20.0
@@ -315,10 +317,14 @@ def bare_title(title: str) -> str:
     return _SKILL_WORDS.sub("", title).strip()
 
 
+def _t3_command() -> str | None:
+    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
+    return programs.find(os.environ.get("T3CODE_CLI_PATH") or "t3")
+
+
 def _t3(thread: str) -> str | None:
     """T3 Code's command, when there is one and `thread` can be one of its threads."""
-    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
-    command = programs.find(os.environ.get("T3CODE_CLI_PATH") or "t3")
+    command = _t3_command()
     return command if command and T3_THREAD_ID.fullmatch(thread) else None
 
 
@@ -326,13 +332,28 @@ def _t3(thread: str) -> str | None:
 class T3Said:
     """T3 Code's word on a thread: its `status`, how many requests it holds
     open (`pending`, questions and approvals), the ids of the open questions,
-    its `link`, and when it was asked (`time.monotonic`)."""
+    its `link`, and when it was asked (`time.monotonic`). The rest is its word
+    on the thread's group (`threadgroups.Word`), with `is_open` None when T3
+    Code is too old to have one."""
 
     status: str
     pending: int
     questions: tuple[str, ...]
     link: str | None
     at: float
+    project: str | None = None
+    group: str | None = None
+    group_name: str = ""
+    is_open: bool | None = None
+
+    @property
+    def grouping(self) -> threadgroups.Word | None:
+        return None if self.is_open is None else threadgroups.Word(self.project, self.group, self.group_name, self.is_open)
+
+    def undated(self) -> T3Said:
+        """What a thread's row and page show of it: the same word heard again
+        changes nothing there, and neither does a group."""
+        return T3Said(self.status, self.pending, self.questions, self.link, 0.0)
 
 
 def t3_thread(thread: str) -> T3Said | None:
@@ -353,7 +374,33 @@ def t3_thread(thread: str) -> T3Said | None:
     if type(count) is not int or not isinstance(status, str) or not isinstance(asked, list):
         return None
     return T3Said(status, count, tuple(id for id in asked if isinstance(id, str)),
-                  link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
+                  link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic(), *(threadgroups.word_of(found) or ()))
+
+
+T3_PROJECT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,127}")
+_READ_BY_CMD = re.compile(r'["%&|<>^!]|[\x00-\x1f]')
+
+
+def t3_list(project: str) -> dict[str, threadgroups.Word] | None:
+    """T3 Code's word on each thread that it lists for `project`: its id, or
+    the whole path of a folder in it; None when it doesn't say."""
+    command = _t3_command()
+    if command is None or not (T3_PROJECT_ID.fullmatch(project) or shellfiles.is_whole(project)):
+        return None
+    # platform: Windows gives the arguments of a `.cmd`, as npm installs T3 Code's, to `cmd`, which reads these signs also between quotes.
+    if os.name == "nt" and _READ_BY_CMD.search(project):
+        return None
+    try:
+        # platform: `t3 thread list --json --project <id or folder>` gives a bare list of the project's threads, without subagents' and archived ones, and exits with 1 for a folder of no project (T3 Code 0.1.18, v22 07).
+        done = summarise.run([command, "thread", "list", "--json", "--project", project], "", SEND_TIMEOUT, None, dict(os.environ))
+        rows = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        return None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return None
+    words = {row["threadId"]: threadgroups.word_of(row) for row in rows if isinstance(row.get("threadId"), str)}
+    said = {thread: word for thread, word in words.items() if word is not None}
+    return said if said or not rows else None
 
 
 def busy(said: T3Said | None) -> bool:
@@ -428,6 +475,8 @@ class Threads:
         self._readers: dict[Path, sessions.Reader] = {}
         self._listed: dict[str, frozenset[Path]] = {}
         """The transcripts that each viewer's list was last made of."""
+        self._shown_on_home: dict[str, frozenset[str]] = {}
+        """The threads that were on it."""
         self._told: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
@@ -526,22 +575,50 @@ class Threads:
                 sources.changes_at(last + WORKING_WRITE)
             rows.append(self._row(bound, record, view, word, state, known, int(kept["near_limit"]), problems, sources))
             seen[bound.thread] = bound, record
+        self._shown_on_home[view.account if view else access.PERSONAL] = frozenset(seen)
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
         return [{**row, "ridge": _ridge(row["ridge"], self._shown(*seen[row["thread"]], view, sources)) if n == 0 else None}
                 for n, row in enumerate(rows)]
 
-    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
-             known: bool, near_limit: int, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any]:
+    def grouped(self, rows: list[dict[str, Any]], known: tuple[threadgroups.Known, ...], view: AccountView | None, problems: list[dict[str, str]],
+                sources: Sources, project: str | None = None) -> list[dict[str, Any]]:
+        """The rows of the viewer's groups (`threadgroups.shown`) beside those
+        of `active`, all for Home, or those of the `project` whose note's path
+        this is. `known` is T3 Code's word on the viewer's own threads, which
+        the caller names on `sources` with the viewer's settings."""
+        if not known:
+            return []
+        bounds = {bound.thread: bound for bound in self._bound(view, sources)}
+        opened = open_groups(self.vault, view.account if view else access.PERSONAL)
+        return threadgroups.shown(rows, known, lambda thread: self._beside(bounds[thread], view, problems, sources), opened, project)
+
+    def _beside(self, bound: Bound, view: AccountView | None, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any] | None:
+        """A thread that isn't on Home, as its group names it; None when it
+        has no page, since its transcript is gone or holds no prompt."""
+        if bound.provider not in sessions.PROVIDERS:
+            return None
+        glance = functools.partial(sessions.PROVIDERS[bound.provider].glance, bound.transcript)
+        record = sources.made(("glance", bound.transcript), {bound.transcript: sources.stamp(bound.transcript)}, glance)
+        if record is None:
+            return None
+        return {"thread": bound.thread, "title": bare_title(record.title), "project": self._row_project(record.cwd, view, problems, sources),
+                "since": record.updated}
+
+    def _row_project(self, cwd: str, view: AccountView | None, problems: list[dict[str, str]], sources: Sources) -> dict[str, str] | None:
         try:
-            note = self._project_note(record, view, sources) if record.cwd else None
+            note = self._project_note(cwd, view, sources) if cwd else None
         except Exception as exc:  # noqa: BLE001
             note = None
             sources.part_failed(exc)
             if not problems:
                 problems.append({"part": "project", "message": self._reason(exc, view)})
-        project = _project_row(note, view)
+        return _project_row(note, view)
+
+    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
+             known: bool, near_limit: int, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any]:
+        project = self._row_project(record.cwd, view, problems, sources)
         fills = self._fills(bound, record, near_limit, sources)
         return {
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
@@ -592,6 +669,16 @@ class Threads:
         since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
         return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, None, since)]
 
+    def written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
+        """Every bound thread on this machine, of any account, whose transcript
+        was written in the last `seconds`, the one written last first, and
+        whether it is on Home for one of `viewers`."""
+        oldest = time.time() - seconds
+        stamped = [(bound, stamp(bound.transcript)) for bound in self._bound(None)]
+        on_home = frozenset[str]().union(*(self._shown_on_home.get(viewer, frozenset()) for viewer in viewers))
+        found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped if written and written.mtime / 1e9 >= oldest]
+        return [(bound, is_on_home) for bound, is_on_home, _ in sorted(found, key=lambda one: one[2], reverse=True)]
+
     def _bound(self, view: AccountView | None, sources: Sources | None = None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound.
         Whose a thread is turns on where its transcript really lies, so that
@@ -632,9 +719,9 @@ class Threads:
         folders = _folders(self.vault, view, sources.lock)
         return folders, [sources.place(folder / "projects") for folder in (access.personal_config_dir(), *folders.values())]
 
-    def _project_note(self, record: sessions.Record, view: AccountView | None, sources: Sources) -> lint.Note | None:
-        """The note of the project the session works on (`project_of`)."""
-        cwd, scan = record.cwd, sources.scan
+    def _project_note(self, cwd: str, view: AccountView | None, sources: Sources) -> lint.Note | None:
+        """The note of the project a session in `cwd` works on (`project_of`)."""
+        scan = sources.scan
         if scan is None:
             return project_of(self.config, cwd, view)
         manifest = scan.setup.declared.manifest
@@ -910,7 +997,7 @@ class Threads:
         return interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
 
     def _project(self, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any] | None:
-        note = self._project_note(record, view, sources) if record else None
+        note = self._project_note(record.cwd, view, sources) if record else None
         if note is None:
             return None
         return {
@@ -1462,10 +1549,34 @@ def settings(vault: Path, account: str) -> dict[str, Setting]:
 
 def save_settings(vault: Path, account: str, changed: dict[str, Setting]) -> dict[str, Setting]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
-        return {**data, account: {**settings(vault, account), **changed}}
+        opened = _open_groups(data, account)
+        return {**data, account: {**settings(vault, account), **changed, **({OPEN_GROUPS: opened} if opened else {})}}
 
     _change(vault, SETTINGS, change)
     return settings(vault, account)
+
+
+def open_groups(vault: Path, account: str) -> list[str]:
+    """The ids of T3 Code's groups that the account left open on this machine,
+    the one it opened last at the end."""
+    return _open_groups(dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS), account)
+
+
+def _open_groups(data: dict[str, Any], account: str) -> list[str]:
+    own = data.get(account)
+    kept = own.get(OPEN_GROUPS) if isinstance(own, dict) else None
+    return [id for id in kept if isinstance(id, str) and threadgroups.GROUP_ID.fullmatch(id)][-OPEN_GROUPS_KEPT:] if isinstance(kept, list) else []
+
+
+def fold_group(vault: Path, account: str, group: str, is_open: bool) -> None:
+    """Remember that the account opened or folded this group. Of more than
+    `OPEN_GROUPS_KEPT` the one it opened first goes."""
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        own = data.get(account)
+        others = [id for id in _open_groups(data, account) if id != group]
+        return {**data, account: {**(own if isinstance(own, dict) else {}), OPEN_GROUPS: [*others, *([group] if is_open else [])][-OPEN_GROUPS_KEPT:]}}
+
+    _change(vault, SETTINGS, change)
 
 
 def count(vault: Path, account: str, what: str, today: dt.date) -> None:

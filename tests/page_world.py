@@ -317,20 +317,60 @@ def fake_claude(folder: Path, monkeypatch, vault: Path, code: Path, context: str
     monkeypatch.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
 
 
+T3_SHOWN: dict[str, Any] = {
+    "threadId": "thread-made-up", "projectId": "p-page", "title": "A made-up thread", "link": "https://app.t3.codes/threads/env-page/thread-made-up",
+    "createdBy": "user", "creationSource": "web", "status": "completed", "latestRunId": "run-1", "activeRunId": None, "providerInstanceId": "page",
+    "model": "claude-opus-5-5", "runtimeMode": "full-access", "interactionMode": "default", "linkedPullRequest": None, "titleRegeneration": None,
+    "branch": "main", "worktreePath": None, "parentThreadId": None, "relationshipToParent": None, "runCount": 1, "itemCount": 2,
+    "pendingRequestCount": 0, "archived": False, "settled": False, "settledAt": None, "snoozed": False, "snoozedUntil": None,
+    "createdAt": "2026-03-10T07:00:00.000Z", "updatedAt": "2026-03-10T07:30:00.000Z"}
+"""`thread` in what `t3 thread show <id> --json --messages 0` answers, every key
+of it, as T3 Code 0.1.18 gave it on 2026-12-26, with made-up values. A thread in
+a group also has `group` {id, name}, one with open questions
+`pendingQuestionRequestIds`; a subagent's names its parent."""
+T3_LISTED: dict[str, Any] = {
+    **{name: T3_SHOWN[name] for name in (
+        "threadId", "projectId", "title", "link", "createdBy", "creationSource", "status", "latestRunId", "providerInstanceId", "model",
+        "runtimeMode", "interactionMode", "linkedPullRequest")},
+    "pullRequests": [], "pullRequestCount": 0, "openPullRequestCount": 0,
+    **{name: T3_SHOWN[name] for name in ("settled", "settledAt", "snoozed", "snoozedUntil")},
+    "pinned": False, "blockedOnThreadWait": False, "pendingBackgroundTasks": [], "waitingForInput": False,
+    **{name: T3_SHOWN[name] for name in ("parentThreadId", "relationshipToParent", "itemCount", "createdAt", "updatedAt")}}
+"""A row of what `t3 thread list --json --project <id or folder>` answers, a
+bare list, from the same day. It names no subagent's thread and none that is
+archived, and says neither."""
 FAKE_T3 = """\
-import json, sys, uuid
+import json, os, sys, uuid
 from pathlib import Path
 here = Path(sys.argv[0]).parent
+SHOWN, LISTED = json.loads((here / "t3-shape.json").read_text(encoding="utf-8"))
+told = here / "t3-threads.json"
+THREADS = json.loads(told.read_text(encoding="utf-8")) if told.exists() else {}
+def asked_for(folder, what):
+    (here / folder).mkdir(exist_ok=True)
+    (here / folder / uuid.uuid4().hex).write_text(what, encoding="utf-8")
+def of(shape, thread):
+    said = {name: value for name, value in THREADS.get(thread, {}).items() if name not in ("folder", "gone")}
+    return {**shape, "threadId": thread, "link": "https://app.t3.codes/threads/env-page/" + thread,
+            **{name: value for name, value in said.items() if name in shape or name == "group" and value}}
 if sys.argv[1:3] == ["thread", "show"]:
     pending, status, asked = here / "t3-pending", here / "t3-status", here / "t3-questions"
     count = int(pending.read_text()) if pending.exists() else 0
-    (here / "t3-shown").mkdir(exist_ok=True)
-    (here / "t3-shown" / uuid.uuid4().hex).write_text(sys.argv[3], encoding="utf-8")
+    asked_for("t3-shown", sys.argv[3])
     print(json.dumps({"thread": {
-        "threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count,
+        **of(SHOWN, sys.argv[3]), "pendingRequestCount": count,
         "status": status.read_text().strip() if status.exists() else "completed",
-        "pendingQuestionRequestIds": asked.read_text().split() if asked.exists() else [],
-        "link": "https://app.t3.codes/threads/env-page/" + sys.argv[3]}}))
+        "pendingQuestionRequestIds": asked.read_text().split() if asked.exists() else []}, "messages": [], "error": None}))
+elif sys.argv[1:5] == ["thread", "list", "--json", "--project"]:
+    place = sys.argv[5]
+    asked_for("t3-listed", place)
+    is_in = lambda folder: folder and (place == folder or place.startswith(folder + os.sep))
+    projects = {said.get("projectId", SHOWN["projectId"]) for said in THREADS.values() if is_in(said.get("folder"))} | {
+        said.get("projectId", SHOWN["projectId"]) for said in THREADS.values() if said.get("projectId", SHOWN["projectId"]) == place}
+    if not projects and place != SHOWN["projectId"]:
+        sys.exit("No T3 Code project matches '" + place + "'.")
+    print(json.dumps([of(LISTED, thread) for thread, said in THREADS.items()
+                      if said.get("projectId", SHOWN["projectId"]) in projects and not said.get("archived") and not said.get("parentThreadId")]))
 elif sys.argv[1:4] == ["thread", "send", "--json"]:
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
         sent.write(json.dumps({"thread": sys.argv[4], "text": sys.stdin.read()}) + "\\n")
@@ -340,6 +380,15 @@ else:
 """
 
 
+def t3_says(folder: Path, threads: dict[str, dict[str, Any]]) -> None:
+    """What the stand-in in `folder` says of these threads from now on, beside
+    what it says of any: a `group` {id, name}, `settled`, `snoozed`, `archived`,
+    `projectId`, `parentThreadId`, and the `folder` of its project."""
+    target = folder / "t3-threads.json"
+    target.with_suffix(".part").write_text(json.dumps(threads), encoding="utf-8")
+    os.replace(target.with_suffix(".part"), target)
+
+
 def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
     requests wait (`t3-pending` beside it, else none), the thread's status
@@ -347,10 +396,14 @@ def fake_t3(folder: Path, monkeypatch) -> None:
     (`t3-questions`) and its link, and writes the thread to a file of its own
     in `t3-shown/`, since the page asks about several threads at once and two
     appends to one file can land on the same spot on Windows;
+    `thread list` gives the threads that `t3_says` told it of, and writes what
+    it was asked for to `t3-listed/`;
     `thread send --json` writes the message to `t3-sent.jsonl` beside it
     and says it was queued. The real one's shape is v16's fact 4, v17's 01
-    §1 and §2 and 03's spike, and threadpage's `t3_thread` and `_send`."""
+    §1 and §2 and 03's spike, `T3_SHOWN`, `T3_LISTED`, and threadpage's
+    `t3_thread`, `t3_list` and `_send`."""
     folder.mkdir(exist_ok=True)
+    (folder / "t3-shape.json").write_text(json.dumps([T3_SHOWN, T3_LISTED]), encoding="utf-8")
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")
     if os.name == "nt":

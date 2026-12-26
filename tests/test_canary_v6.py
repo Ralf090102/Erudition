@@ -417,6 +417,7 @@ SESSION_OF = {"personal": "1", "tundra": "5", "acme": "6"}
 """Each account's session has its own id, as real ones do: what is kept of
 a session is kept by its id."""
 THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-far", "t-none")
+QUIET = ("q-personal", "q-tundra", "q-acme")
 LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
           for owner in ("PERSONAL", "TUNDRA", "ACME")}
 PICTURE = "01-Projects/{}/picture.svg"
@@ -442,6 +443,9 @@ def plant_threads(world: World, account: str) -> None:
         folder = world.config(owner) if owner != "personal" else world.home / ".claude"
         _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
         threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, SESSION_OF[owner])))
+        quiet = page_world.Transcript(SESSION.format(n=f"a{SESSION_OF[owner]}")[:36], world.code / repo)
+        quiet.prompt(f"{owner.upper()}-quiet-7f3a")
+        threadpage.bind(vault, f"q-{owner}", str(quiet.save(folder)))
         memories.Memories(load_config(in_cwd=False), {owner: folder}).delete(*_memory(world, owner, folder, "gone"))
     for owner in SESSIONS:
         if owner != "personal":
@@ -552,9 +556,17 @@ def plant_settings(world: World) -> dict[str, str]:
 
 FAKE_T3 = """\
 import json, os, sys
+def said(thread):
+    owner = {"forged": "personal", "far": "personal"}.get(thread[2:], thread[2:])
+    return {"threadId": thread, "projectId": "p-every", "settled": False, "snoozed": False,
+            "title": owner.upper() + "-titled-7f3a", "status": "completed" if thread.startswith("q-") else "running",
+            "group": {"id": "every", "name": owner.upper() + "-group-7f3a" if owner != "side" else "Beside"},
+            "link": "https://app.t3.codes/threads/env/" + thread}
 if sys.argv[1:3] == ["thread", "show"]:
-    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0, "status": "running",
-                                 "link": "https://app.t3.codes/threads/env/" + sys.argv[3]}}))
+    print(json.dumps({"thread": {**said(sys.argv[3]), "pendingRequestCount": 0}}))
+    sys.exit(0)
+if sys.argv[1:3] == ["thread", "list"]:
+    print(json.dumps([said(thread) for thread in os.environ["FAKE_T3_LISTS"].split()]))
     sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(sys.argv[-2] + "\\n")
@@ -567,7 +579,9 @@ COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "
 def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
     """A `t3` that writes down which thread it sent to, as T3CODE_CLI_PATH,
     and the environment it replaced. Every thread runs, and none waits on a
-    question, so the page lists every thread it may."""
+    question, so the page lists every thread it may; those of `QUIET` ended
+    long ago. All of them, of every account, are in one group, which each
+    owner's thread calls by a name of its own."""
     script, log = world.tmp / "bin/fake_t3.py", world.tmp / "t3-calls.txt"
     _write(script, FAKE_T3)
     if os.name == "nt":
@@ -577,8 +591,9 @@ def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
         command = world.tmp / "bin/t3"
         _write(command, f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
         command.chmod(0o755)
-    before = {name: os.environ.get(name) for name in ("T3CODE_CLI_PATH", "FAKE_T3_LOG")}
-    os.environ.update({"T3CODE_CLI_PATH": str(command), "FAKE_T3_LOG": str(log)})
+    told = {"T3CODE_CLI_PATH": str(command), "FAKE_T3_LOG": str(log), "FAKE_T3_LISTS": " ".join((*THREADS, *QUIET))}
+    before = {name: os.environ.get(name) for name in told}
+    os.environ.update(told)
     return before, log
 
 
@@ -706,6 +721,16 @@ def _whole_lines(text: str) -> str:
     return "".join("\n" + "".join(piece for piece, _ in result["line"]) for result in json.loads(text).get("results", []))
 
 
+def told_by_t3(server: ui.Server) -> None:
+    """The server heard what T3 Code says of every thread and of every list."""
+    server.t3.asked()
+    server.t3.refresh()
+    end = time.monotonic() + 60
+    while server.t3.asking or server.t3.lists.next_at < time.monotonic():
+        assert time.monotonic() < end, "T3 Code's stand-in wasn't asked"
+        time.sleep(0.01)
+
+
 def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, str, object], None]]:
     """`erudition ui` with `account` logged in, and how to ask it: each
     answer goes to `world.outputs` as `page <surface>`. A connection is
@@ -758,7 +783,7 @@ def sweep_page(world: World, account: str) -> None:
     env, sent = fake_t3(world)
     prefix, sys.prefix = sys.prefix, str(plant_upgrade(world).prefix)
     server, ask = page_server(world, account)
-    server.t3.refresh()
+    told_by_t3(server)
 
     def written(state: str) -> None:
         """What the routes changed of each account's settings, and whose
@@ -799,6 +824,9 @@ def sweep_page(world: World, account: str) -> None:
                 ask(f"undo {owner}'s {thread}, {state}", "/api/context-setting/undo", {"thread": thread, "change": id})
             ask(f"compact {thread}, {state}", "/api/compact", {"thread": thread, "instructions": "keep the plan"})
         ask(f"active, {state}", "/api/active", {})
+        for group in ("every", "nope"):
+            for is_open in (True, False):
+                ask(f"fold {group} {is_open}, {state}", "/api/fold-group", {"group": group, "open": is_open})
         ask(f"seen, {state}", "/api/seen", {"at": "2026-03-10T09:00:00+00:00"})
         for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
             ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
@@ -1067,7 +1095,9 @@ THREAD_SHOWS = {
                        "{OWN}-pending-7f3a", '"state": "failed"'],
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
     "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
-    "active": ["{OWN}-session-7f3a", '"state": "working"', "app.t3.codes/threads/env/t-{own}"],
+    "active": ["{OWN}-session-7f3a", '"state": "working"', "app.t3.codes/threads/env/t-{own}",
+               '"name": "{OWN}-group-7f3a"', '"total": 3', "{OWN}-quiet-7f3a"],
+    "fold every True": ['200 {"ok": true}'],
     "context settings t-{own}": ["{OWN}-server-7f3a", "{OWN}-setting-7f3a", "{OWN}-undo-7f3a", '"live": true'],
     "setting skill t-{own}": ['"ok": true'],
     "undo {own}'s t-{own}": ['{"ok": true}'],
@@ -1080,7 +1110,8 @@ THREAD_SHOWS = {
     "image {Own}": ["{OWN}-picture-7f3a"],
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
-                                         "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+                                         "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a",
+                                         "{OWN}-group-7f3a", "{OWN}-quiet-7f3a", '"elsewhere": 1'],
     "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
@@ -2205,7 +2236,7 @@ def one_server_for_all(world: World):
     server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     keys = {viewer: server.session.log_in(server.session.new_token(viewer))[0] for viewer in VIEWERS}
-    server.t3.refresh()
+    told_by_t3(server)
 
     def ask(viewer: str, path: str, body: object = None) -> tuple[int, str | None, str]:
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
@@ -2267,6 +2298,17 @@ def kept_for_one_shown_to_another(world: World) -> dict[str, list[str]]:
 
 def test_a_document_kept_for_one_account_is_shown_to_no_other(world):
     assert kept_for_one_shown_to_another(world) == {"tundra": [], "acme": []}
+
+
+def test_a_groups_row_that_knows_of_every_thread_is_caught(world, monkeypatch):
+    """One made of all threads bound here, as T3 Code itself counts them."""
+    real = ui.Server._grouped
+    monkeypatch.setattr(ui.Server, "_grouped", lambda self, rows, view, sources, problems, project=None: real(
+        self, rows, None, changes.Sources(), problems, project))
+    with one_server_for_all(world) as (_, ask):
+        ask("tundra", "/api/active", {})
+        found = " ".join(page_leaks(world, "tundra"))
+    assert "PERSONAL-quiet-7f3a" in found and "ACME-quiet-7f3a" in found
 
 
 @pytest.mark.parametrize("by, caught", [("topic alone", {"tundra", "acme"}), ("topic and access", {"acme"})])

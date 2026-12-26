@@ -58,7 +58,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, door, health, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage, updates
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, shellfiles, syncing, themes
+from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
@@ -169,6 +170,10 @@ class Limits:
     t3_settles: float = 5
     t3_again: float = 2
     t3_hold: float = 0.8
+    t3_lists: float = 60
+    t3_lists_failed: float = 600
+    t3_lists_written: float = 14 * 24 * 3600
+    t3_groups: float = 600
     split_after: float = 0
     split_again: float = 600
     access_plan: float = 600
@@ -380,18 +385,24 @@ class T3Watch:
     Such an ask goes ahead of the round's, since the page waits for it and the
     first round of a server is a day of threads long. A thread that round has
     in line and T3 Code said nothing of yet keeps its place there, unless a
-    question is open."""
+    question is open.
+
+    Each word on a thread also says its group, which `groups` keeps with what
+    the `lists` of the projects say (`T3Lists`)."""
 
     def __init__(self, threads: threadpage.Threads, limits: Limits,
                  ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
         self.threads, self.limits, self.ask = threads, limits, ask
         self.kept: dict[str, threadpage.T3Said] = {}
+        self.groups = threadgroups.Groups(limits.t3_groups)
+        self.lists = T3Lists(self)
         self.viewers: dict[str, float] = {}
         self.wake, self.stopped = threading.Event(), threading.Event()
         self.lock = threading.Lock()
         self.worker: threading.Thread | None = None
         self.asking: dict[str, threading.Event] = {}
-        """What says that the answer is there, of each thread in line or being asked about."""
+        """What says that the answer is there, of each thread in line or being
+        asked about, and of a round of the lists (`LISTS`)."""
         self.in_round: set[str] = set()
         """Those of them that only a round has in line."""
         self.queue: queue.PriorityQueue[tuple[int, int, str]] = queue.PriorityQueue()
@@ -418,6 +429,17 @@ class T3Watch:
                 self.worker.start()
         if time.monotonic() - self.refreshed_at > self.limits.t3_every:
             self.wake.set()
+        self.lists.wanted()
+
+    def is_wanted(self) -> bool:
+        """Whether a page is open that asked for something lately."""
+        return not self.stopped.is_set() and time.monotonic() - self.asked_at < self.limits.page_silent
+
+    def lately(self) -> set[str]:
+        """The accounts whose pages asked for something lately."""
+        now = time.monotonic()
+        with self.lock:
+            return {account for account, at in self.viewers.items() if at >= now - self.limits.page_silent}
 
     def follow(self, bound: threadpage.Bound, stamp: Stamp, read: Callable[[], sessions.Record | None]) -> None:
         """A listed thread's transcript was found as `stamp` says. It is
@@ -460,6 +482,7 @@ class T3Watch:
     def stop(self) -> None:
         self.stopped.set()
         self.wake.set()
+        self.lists.wake.set()
 
     def _run(self) -> None:
         """A refresh that fails is said on stderr and the watch goes on; the
@@ -468,7 +491,7 @@ class T3Watch:
         path, and whoever reads this server's output isn't known."""
         failing = False
         while not self.stopped.is_set():
-            if time.monotonic() - self.asked_at < self.limits.page_silent:
+            if self.is_wanted():
                 try:
                     self.refresh()
                     failing = False
@@ -502,9 +525,8 @@ class T3Watch:
 
     def _to_ask(self) -> list[tuple[threadpage.Bound, Stamp | None]]:
         """Whom this round asks about, each with its transcript as it is now."""
-        now = time.monotonic()
+        now, viewers = time.monotonic(), self.lately()
         with self.lock:
-            viewers = {account for account, at in self.viewers.items() if at >= now - self.limits.page_silent}
             busy = {thread for thread, found in self.kept.items() if threadpage.busy(found)}
             done = self.kept.keys() - busy
         watched = [(bound, changes.stamp(bound.transcript)) for bound in self.threads.to_watch(self.limits.t3_written, busy)]
@@ -543,9 +565,11 @@ class T3Watch:
 
     def _ask_on(self) -> None:
         while True:
-            thread = self._next()
+            thread, began = self._next(), time.monotonic()
             try:
                 found = None if self.stopped.is_set() else self.ask(thread)
+                if found is not None and found.grouping is not None:
+                    self.groups.hear(thread, found.grouping, began)
                 with self.lock:
                     if found is None:
                         self.kept.pop(thread, None)
@@ -554,6 +578,126 @@ class T3Watch:
             finally:
                 with self.lock:
                     self.asking.pop(thread).set()
+
+
+LISTS = "the lists"
+"""What `T3Watch.asking` holds while lists are asked for; no thread's id has a
+space in it."""
+
+
+class T3Lists:
+    """T3 Code's lists of the projects whose threads are bound here: they say
+    which quiet threads of a group are open, and that one left its group long
+    before `T3Watch` asks about it again. They are asked for beside the server
+    while a page is open, one at a time: each `t3_every` seconds for a project
+    with a thread on Home, each `t3_lists` seconds for any other that a session
+    wrote in for the last `t3_lists_written`.
+
+    A list is asked for by the project's id once T3 Code said it, before that
+    by the folder a session began in, if it is still there: one list names the
+    project of all its threads. One that T3 Code doesn't give is asked for half
+    as often each time, on Home each `t3_lists` seconds at least, elsewhere
+    each `t3_lists_failed`. A failure is said as `T3Watch` says one."""
+
+    def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
+        self.watch, self.ask = watch, ask
+        self.wake = threading.Event()
+        self.worker: threading.Thread | None = None
+        self.next_at = float("-inf")
+        self.asked: dict[str, tuple[float, int]] = {}
+        """When each list was asked for last, by its project's id or a folder,
+        and how often in a row it wasn't given."""
+        self.folders: dict[Path, str] = {}
+        self.projects: dict[str, str] = {}
+        """The id of the project that a folder was found to be in."""
+
+    def wanted(self) -> None:
+        """A page asked for something."""
+        with self.watch.lock:
+            if self.worker is None:
+                self.worker = threading.Thread(target=self._run, name="t3 lists", daemon=True)
+                self.worker.start()
+        if time.monotonic() >= self.next_at:
+            self.wake.set()
+
+    def _run(self) -> None:
+        failing = False
+        while not self.watch.stopped.is_set():
+            if self.watch.is_wanted():
+                try:
+                    self.refresh()
+                    failing = False
+                except Exception as exc:  # noqa: BLE001
+                    self.next_at = time.monotonic() + self.watch.limits.t3_every
+                    if not failing:
+                        print(f"erudition ui: asking T3 Code for its lists failed ({type(exc).__name__}); "
+                              "asking again each round.", file=sys.stderr, flush=True)
+                    failing = True
+            self.wake.wait(max(self.next_at - time.monotonic(), 0) if self.watch.is_wanted() else self.watch.limits.t3_every)
+            self.wake.clear()
+
+    def refresh(self) -> None:
+        """Ask for every list that is due, those with a thread on Home first,
+        and find when the next one is. `T3Watch.asking` holds it from before
+        `next_at` moves until the last answer is kept."""
+        with self.watch.lock:
+            answered = self.watch.asking[LISTS] = threading.Event()
+        try:
+            self._ask_for_all_that_are_due()
+        finally:
+            with self.watch.lock:
+                self.watch.asking.pop(LISTS, None)
+            answered.set()
+
+    def _ask_for_all_that_are_due(self) -> None:
+        """The threads are looked at again after `t3_every` seconds, however
+        long T3 Code takes to answer."""
+        limits = self.watch.limits
+        self.next_at = look_again = time.monotonic() + limits.t3_every
+        threads = self.watch.threads.written_in(limits.t3_lists_written, self.watch.lately())
+        while True:
+            due, now = self._due_at(threads), time.monotonic()
+            late = [place for place, (_, at) in due.items() if at <= now]
+            if not late or now >= look_again or not self.watch.is_wanted():
+                self.next_at = min([look_again, *(at for _, at in due.values())])
+                return
+            self._ask_for(min(late, key=lambda place: (not due[place][0], due[place][1])))
+
+    def _due_at(self, threads: list[tuple[threadpage.Bound, bool]]) -> dict[str, tuple[bool, float]]:
+        """Each list to ask for, whether a thread of it is on Home, and when
+        it is due."""
+        limits, places = self.watch.limits, dict[str, bool]()
+        for bound, is_on_home in threads:
+            if place := self._place_of(bound):
+                places[place] = places.get(place, False) or is_on_home
+        due = {}
+        for place, is_on_home in places.items():
+            asked, failed = self.asked.get(place, (float("-inf"), 0))
+            every, longest = (limits.t3_every, limits.t3_lists) if is_on_home else (limits.t3_lists, limits.t3_lists_failed)
+            due[place] = is_on_home, asked + (min(every * 2 ** min(failed, 16), max(every, longest)))
+        return due
+
+    def _place_of(self, bound: threadpage.Bound) -> str | None:
+        """What names the thread's project to T3 Code, None when nothing does."""
+        if project := self.watch.groups.project_of(bound.thread):
+            return project
+        folder = self.folders.get(bound.transcript) or memories._first_cwd(bound.transcript)
+        if folder:
+            self.folders[bound.transcript] = folder
+        return self.projects.get(folder) or (folder if shellfiles.is_whole(folder) and os.path.isdir(folder) else None)
+
+    def _ask_for(self, place: str) -> None:
+        began = time.monotonic()
+        words = self.ask(place)
+        if words is None:
+            self.asked[place] = began, self.asked.get(place, (began, 0))[1] + 1
+            return
+        project = next((word.project for word in words.values() if word.project), None)
+        if project and project != place:
+            self.projects[place] = project
+        for name in {place, project or place}:
+            self.asked[name] = began, 0
+        self.watch.groups.hear_list(project or place, words, began)
 
 
 class SplitWarmer:
@@ -1525,7 +1669,7 @@ class Server(_Listener):
         without its moment: the same word heard again changes nothing."""
         def undated(thread: str) -> threadpage.T3Said | None:
             said = self.t3.said(thread)
-            return dataclasses.replace(said, at=0.0) if said else None
+            return said.undated() if said else None
 
         return lambda thread: sources.value(("t3 code on", thread), lambda: undated(thread))
 
@@ -1542,7 +1686,22 @@ class Server(_Listener):
         """The viewer's working, waiting and lately idle threads, from kept
         data and the background refresh's word: it asks nothing."""
         problems: list[dict[str, str]] = []
-        return {"threads": self._rows(view, sources, problems), "problems": problems}
+        rows = self._rows(view, sources, problems)
+        return {"threads": rows, "grouped": self._grouped(rows, view, sources, problems), "problems": problems}
+
+    def _grouped(self, rows: list[dict[str, Any]], view: AccountView | None, sources: changes.Sources, problems: list[dict[str, str]],
+                 project: str | None = None) -> list[dict[str, Any]]:
+        """The groups of the viewer's threads (`Threads.grouped`) by what T3
+        Code said last, of which only what it said of those threads is looked
+        at. Without its groups Home still has its threads."""
+        threads = tuple(bound.thread for bound in self.threads._bound(view, sources))
+        known = sources.value(("t3 groups", threads), lambda: self.t3.groups.known(threads, time.monotonic()))
+        try:
+            return self.threads.grouped(rows, known, view, problems, sources, project)
+        except Exception as exc:  # noqa: BLE001
+            problems.append({"part": "groups", "message": self.threads._reason(exc, view)})
+            sources.part_failed(exc)
+            return []
 
     def _thread(self, sources: changes.Sources, view: AccountView | None, thread: str) -> dict[str, Any]:
         document = self.threads.document(thread, view, sources.now, self._word(sources)(thread), self._settings(view, sources), sources)
@@ -1552,14 +1711,17 @@ class Server(_Listener):
         return self.threads.context_settings(thread, view, sources)
 
     def _project(self, sources: changes.Sources, view: AccountView | None, path: str, page: int = 0) -> dict[str, Any]:
+        rows: list[dict[str, Any]] = []
+
         def live() -> home.Live:
-            rows = self._rows(view, sources)
+            rows.extend(self._rows(view, sources))
             return home.Live(rows, self._questions(rows, view, sources))
 
         try:
-            return project.document(self.config, path, view, sources.now, live, page, sources)
+            document = project.document(self.config, path, view, sources.now, live, page, sources)
         except project.NotAProject as exc:
             raise Refused(400, str(exc)) from None
+        return {**document, "grouped": self._grouped(rows, view, sources, [], document["path"])}
 
     def _look_now(self, view: AccountView | None) -> tuple[changes.Sources, AccountView | None]:
         """What an answer nobody keeps is made of, and the viewer with it."""
@@ -1854,6 +2016,17 @@ class Server(_Listener):
         viewer = view.account if view else access.PERSONAL
         return self._with_look(threadpage.save_settings(self.config.vault_path, viewer, wanted), view)
 
+    def fold_group(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Remember a group as open or folded. Any id is taken: whether T3
+        Code has such a group is nothing an account is told here."""
+        group, is_open = body.get("group"), body.get("open")
+        if not isinstance(group, str) or not threadgroups.GROUP_ID.fullmatch(group):
+            raise Refused(400, "group is the id of a group of T3 Code's.")
+        if not isinstance(is_open, bool):
+            raise Refused(400, "open is true or false.")
+        threadpage.fold_group(self.config.vault_path, view.account if view else access.PERSONAL, group, is_open)
+        return {"ok": True}
+
     def look(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The account's theme in both appearances, the themes it may pick,
         and its settings."""
@@ -2038,7 +2211,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
-    "/api/look": Server.look, "/api/seen": Server.seen,
+    "/api/look": Server.look, "/api/seen": Server.seen, "/api/fold-group": Server.fold_group,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact, "/api/capture": Server.capture,
@@ -2061,7 +2234,7 @@ AT_BOTH = frozenset({
     "/api/thread", "/api/active", "/api/split", "/api/routine", "/api/unnamed", "/api/load-tree", "/api/inputs",
     "/api/note", "/api/image", "/api/project", "/api/decisions", "/api/roadmap", "/api/search", "/api/objectives",
     "/api/memories", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-tidy", "/api/memory-keep",
-    "/api/sync", "/api/settings", "/api/look", "/api/seen", "/api/count", "/api/drafts", "/api/capture",
+    "/api/sync", "/api/settings", "/api/fold-group", "/api/look", "/api/seen", "/api/count", "/api/drafts", "/api/capture",
     "/api/context-settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact"})
 """What a page asks, wherever it is shown, beside its own files. A new route
 goes into one of these three lists (`tests/test_ui_server.py` names one that
