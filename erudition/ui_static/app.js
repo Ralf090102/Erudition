@@ -231,6 +231,7 @@ function arrive(stay = false) {
   if (!known) history.replaceState({id: crypto.randomUUID(), from: before ? S.route.name : null}, "");
   S.entry = history.state;
   S.route = routeOf(location.hash);
+  live.dropUnwanted();
   if (!stay) {
     const typing = document.activeElement === $("q") && S.route.name === "search";
     S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, focus: before && !typing ? "title" : null};

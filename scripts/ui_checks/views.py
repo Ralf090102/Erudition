@@ -336,6 +336,54 @@ def handled(page: Page) -> None:
     raise AssertionError(f"{page.evaluate('window.asking')} answers never read")
 
 
+FAILS_ONCE = {
+    "/api/note": ("#/note/01-Projects/Bakery/Oven.md", None, ".card.note .text"),
+    "/api/roadmap": ("#/project/01-Projects/Bakery/Bakery.md", None, "[aria-label=Roadmap] ol, [aria-label=Roadmap] .muted"),
+    "/api/search": ("#/search/oven", None, ".hit"),
+    "/api/access": ("#/settings/access", None, "[data-k='access look']"),
+    "/api/load-tree": ("", "how", "#fills.how .turn"),
+    "/api/split": ("", None, "#fills"),
+}
+"""Each question's view, what is pressed for it, and what stands there once it was answered."""
+
+
+def fails_once(asked: list[int], status: int) -> Callable[[Route], None]:
+    def handle(route: Route) -> None:
+        asked.append(1)
+        route.fulfill(status=status, json={"error": "Not now"}) if len(asked) == 1 else route.continue_()
+
+    return handle
+
+
+def check_what_the_server_couldnt_answer_is_asked_again(site: Callable[..., Site]) -> None:
+    """An error of the server's own passes; what it refuses is asked once,
+    until a person tries again. A document has a tag, which says by itself
+    that there is something to load."""
+    s, document = site(shop, page_world), "/api/note"
+    for path, (at, press, there) in FAILS_ONCE.items():
+        for status in (500, 400) if path != document else (500,):
+            page, asked = s.beside(SHOP), list[int]()
+
+            page.route(re.compile(re.escape(path) + r"(\?.*)?$"), fails_once(asked, status))
+            answers(page, "/api/thread", lambda said: said["context"].update(split=None))
+            go(page, at) if at else page.reload()
+            page.locator(f"[data-k='{press}']").click() if press else None
+            soon(page, lambda asked=asked: len(asked) == 1)
+            page.wait_for_timeout(200)
+            page.clock.fast_forward(2_000)
+            if status == 500:
+                soon(page, lambda asked=asked: len(asked) == 2)
+                page.locator(there).first.wait_for()
+                assert not page.get_by_role("button", name="Try again").count(), path
+            else:
+                page.wait_for_timeout(300)
+                page.clock.fast_forward(10_000)
+                page.wait_for_timeout(300)
+                assert len(asked) == 1, (path, len(asked))
+            close_tab(page)
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "400" not in text]
+
+
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     """Waits for the page to have handled every answer it asked for, not for
     a fixed time: under load a view's first answers came after 500 ms and

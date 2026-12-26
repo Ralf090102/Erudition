@@ -11,7 +11,7 @@ import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js"
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
-import {loading} from "./live.js";
+import {beside, loading} from "./live.js";
 import {notify} from "./toasts.js";
 import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
@@ -20,7 +20,7 @@ import {homeDoc} from "./rail.js";
 import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
-const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
+const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
 const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
@@ -40,6 +40,7 @@ const WEB = /^https?:\/\//i;
    first thing. */
 const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
+const isShown = path => !S.out && S.route.name === "project" && pathOf(S.route) === path;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
 const shown = route => P.docs.get(pathOf(route));
@@ -85,10 +86,11 @@ async function reread(path, doc) {
   const pages = kept.page, items = [];
   Object.assign(kept, {asking: true, error: null});
   for (let page = 1; page <= pages; page++) {
-    const said = await call("/api/project", {path, page});
+    const said = await read("/api/project", {path, page});
     if (P.earlier.get(path) !== kept || doc !== P.docs.get(path)) return;
     if (said.error) {
       Object.assign(kept, {items, page: page - 1, asking: false, error: said.error});
+      earlierAgain(path, kept, said);
       drawSoon();
       return;
     }
@@ -106,33 +108,32 @@ export function enter(route) {
   readRoadmap(pathOf(route));
   readInputs(pathOf(route));
 }
-/* Asked when the view is entered, not with the home poll: it is large, and
-   changes with a commit. A version being built starts open, once. */
-async function readRoadmap(path) {
-  const kept = P.roadmaps.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+/* Asked when the view is entered, and once a minute while it is open: it is
+   large, and changes with a commit. A version being built starts open, once. */
+async function readRoadmap(path, limit = undefined) {
+  const kept = P.roadmaps.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked, before = JSON.stringify([kept.given, kept.error]);
   P.roadmaps.set(path, kept);
-  const said = await call("/api/roadmap", {path});
+  const said = await read("/api/roadmap", {path}, limit);
   if (turn !== kept.asked) return;
+  beside(`roadmap ${path}`, said, longer => readRoadmap(path, longer), () => isShown(path), OLD_MS);
   kept.error = said.error ?? null;
   if (!said.error) {
     const were = new Set((kept.given?.versions ?? []).filter(version => version.open).map(version => version.name));
     for (const {name, open} of said.roadmap?.versions ?? []) if (open && !were.has(name)) S.open.add(versionKey(path, name));
     kept.given = said.roadmap;
   }
-  drawSoon();
+  if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }
-/* Asked when the view is entered too, and again while the server still reads
-   the project's sessions and the view is open. */
-async function readInputs(path) {
-  const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+/* As the roadmap, and sooner while the server still reads the project's
+   sessions. */
+async function readInputs(path, limit = undefined) {
+  const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked, before = JSON.stringify([kept.given, kept.error]);
   P.inputs.set(path, kept);
-  const said = await call("/api/inputs", {path});
+  const said = await read("/api/inputs", {path}, limit);
   if (turn !== kept.asked) return;
   Object.assign(kept, {given: said.error ? null : said.inputs, error: said.error ?? null});
-  if (kept.given?.state === "reading") {
-    setTimeout(() => { if (turn === kept.asked && !S.out && S.route.name === "project" && pathOf(S.route) === path) readInputs(path); }, READING_MS);
-  }
-  drawSoon();
+  beside(`inputs ${path}`, said, longer => readInputs(path, longer), () => isShown(path), kept.given?.state === "reading" ? READING_MS : OLD_MS);
+  if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }
 /* The project brings its newest decisions; the others are asked for when a
    person opens the list, and again with each project that comes while it is
@@ -152,30 +153,35 @@ function toggleDecisions(path) {
     draw();
   }
 }
-async function readDecisions(path) {
-  const {items = null, error = null} = P.decisions.get(path) ?? {}, asked = {items, error: items ? error : null, isAsking: true};
+async function readDecisions(path, limit = undefined) {
+  const {items = null, error = null} = P.decisions.get(path) ?? {}, asked = {items, error: items || limit ? error : null, isAsking: !limit};
   P.decisions.set(path, asked);
-  const said = await call("/api/decisions", {path});
+  const said = await read("/api/decisions", {path}, limit);
   if (P.decisions.get(path) !== asked) return;
-  P.decisions.set(path, {items: said.error ? items : said.items, error: said.error ?? null, isAsking: false});
-  if (said.error && !items) S.open.delete(decisionsKey(path));
+  const now = {items: said.error ? items : said.items, error: said.error ?? null, isAsking: false};
+  P.decisions.set(path, now);
+  if (now.items) S.open.add(decisionsKey(path));
+  else S.open.delete(decisionsKey(path));
+  beside(`decisions ${path}`, said, longer => readDecisions(path, longer), () => isShown(path) && P.decisions.get(path) === now);
   drawSoon();
 }
 const versionKey = (path, name) => `roadmap ${path} ${name}`;
-async function earlier(path) {
+async function earlier(path, limit = undefined) {
   const doc = P.docs.get(path), kept = P.earlier.get(path) ?? {items: [], page: 0, asking: false, error: null};
   if (kept.asking) return;
   P.earlier.set(path, Object.assign(kept, {asking: true, error: null}));
-  draw();
-  const said = await call("/api/project", {path, page: kept.page + 1});
+  if (!limit) draw();
+  const said = await read("/api/project", {path, page: kept.page + 1}, limit);
   kept.asking = false;
   if (P.earlier.get(path) !== kept) return;
+  earlierAgain(path, kept, said);
   if (said.error) kept.error = said.error;
   else Object.assign(kept, {items: [...kept.items, ...said.activity.items], page: kept.page + 1});
   drawSoon();
   const now = P.docs.get(path);
   if (now && !sameActivity(doc.activity, now.activity)) reread(path, now);
 }
+const earlierAgain = (path, kept, said) => beside(`earlier ${path}`, said, longer => earlier(path, longer), () => isShown(path) && P.earlier.get(path) === kept);
 addEventListener("home-changed", () => { if (S.route.name === "project" && P.host !== hostNow()) drawSoon(); });
 const hostNow = () => homeDoc()?.host ?? null;
 

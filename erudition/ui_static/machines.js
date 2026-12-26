@@ -15,6 +15,7 @@ import {h, btn, bad, failed, field, muted, reason} from "./dom.js";
 import {shortDay, unique} from "./format.js";
 import {call, keep, kept, read} from "./server.js";
 import {homeDoc, pairedAgain, refresh, whyNotOpen} from "./rail.js";
+import {beside} from "./live.js";
 import {takeOver} from "./access.js";
 import {isTrouble, notSynced} from "./sync.js";
 
@@ -59,12 +60,15 @@ addEventListener("home-changed", () => {
   else if (isShown() && isOffered() && homeDoc().machines_mark !== M.seen) look();
 });
 
-async function look() {
+async function look(limit = undefined) {
   M.seen = homeDoc()?.machines_mark;
   M.looks++;
-  const turn = ++M.turn, said = await read("/api/machines/state", {});
+  const turn = ++M.turn, said = await read("/api/machines/state", {}, limit);
   M.looks--;
-  if (turn === M.turn) took(said);
+  if (turn === M.turn) {
+    beside("machines", said, look, isShown);
+    took(said);
+  }
   follow();
 }
 function took(said) {
@@ -349,7 +353,7 @@ function onlyTold(row, isPersonal) {
 export function machinesPart(row, isPersonal) {
   if (S.elsewhere) return homeDoc().rail.opens_pages ? muted(`Which machines may open this page is set at ${S.elsewhere.host}.`) : null;
   if (!isOffered()) return null;
-  if (!M.state) return M.error ? failed("Which machines may open this page couldn't be loaded.", `${reason(M.error)}.`, look) : muted("Loading");
+  if (!M.state) return M.error ? failed("Which machines may open this page couldn't be loaded.", `${reason(M.error)}.`, () => look()) : muted("Loading");
   if (!M.state.may_change) return onlyTold(row, isPersonal);
   return [switchRow(row), M.state.on && !M.turning ? codePart() : null, pairedPart(), enterPart()];
 }

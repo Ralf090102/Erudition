@@ -201,9 +201,9 @@ function unanswered(isOneOfMany) {
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
    server is known to be gone or never proved itself. After `limit` ms it is
-   waited for no more: a load that has one follows from the server's word that
-   something changed, and what the server found then is new enough. */
-export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null) {
+   waited for no more. A load that `follows` from the server's word that
+   something changed says so: what the server found then is new enough. */
+export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false) {
   const login = path === "/api/login";
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
@@ -213,7 +213,7 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
-  if (limit && path !== CHANGES) headers["X-Erudition-Follows"] = "1";
+  if (follows) headers["X-Erudition-Follows"] = "1";
   const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {
@@ -239,10 +239,12 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
 }
 /* The answer's document; `error` is why there is none. A document that is
    only looked at is asked for with `read`: it holds no reload back, since the
-   page of the next version loads it again. */
-export const call = (path, body, keepalive) => shown(read(path, body, undefined, keepalive));
+   page of the next version loads it again. And it is given up after `READ_MS`:
+   whoever shows it asks again (live.js). `limit` is live.js's. */
+export const READ_MS = 20_000;
+export const call = (path, body, keepalive) => shown(read(path, body, null, keepalive));
 export async function read(path, body, limit, keepalive) {
-  const answer = await ask(path, body, keepalive, keepalive, limit);
+  const answer = await ask(path, body, keepalive, keepalive, limit === undefined ? READ_MS : limit, !!limit);
   if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
   const given = await answer.json().catch(() => null);
   if (answer.ok && !given) return {error: "no answer"};

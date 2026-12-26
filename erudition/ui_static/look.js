@@ -3,7 +3,7 @@
    puts them on the page, as `light-dark()` pairs the browser picks between. */
 
 import {S} from "./state.js";
-import {call, seenFrom} from "./server.js";
+import {call, read, seenFrom} from "./server.js";
 
 const ROLE_VARS = {
   canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
@@ -46,7 +46,7 @@ export async function load() {
     S.settings = {...S.settings, motion};
   } catch { /* None kept, or blocked. */ }
   try {
-    apply(await call("/api/look", {}));
+    apply(await read("/api/look", {}));
   } finally {
     shown();
   }

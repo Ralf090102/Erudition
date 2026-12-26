@@ -15,7 +15,7 @@ import {S, draw, drawSoon, edits, passFocus, say} from "./state.js";
 import {h, btn, muted, bad, limited, failed, reason, stateText, doItThere} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
-import {loading} from "./live.js";
+import {beside, loading} from "./live.js";
 import {homeDoc, refresh} from "./rail.js";
 import {syncLine, watch} from "./sync.js";
 
@@ -30,11 +30,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /* --- the table, and what is ticked in it --- */
 
 const isHere = () => homeDoc()?.access_here === true && !S.elsewhere;
-export async function load() {
+export async function load(limit = undefined) {
   if (!isHere()) return;
   A.seen = inHome();
-  const said = await loading("access", read("/api/access", {}));
+  const said = await loading("access", read("/api/access", {}, limit));
   if (!said) return;
+  beside("access", said, load, () => S.route.name === "settings");
   A.error = said.error ?? null;
   if (!said.error) {
     if (A.plan && A.sending !== "apply" && A.doc && !same(said, A.doc)) {
@@ -257,9 +258,9 @@ function seenFromElsewhere() {
 export function accessPart() {
   if (S.elsewhere) return seenFromElsewhere();
   if (!isHere()) return h("p", {}, takeOver("Access"));
-  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad(NOT_KNOWN) : null];
+  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, () => load()), A.unsure ? bad(NOT_KNOWN) : null];
   if (!A.doc) return muted("Loading");
-  if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, load);
+  if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, () => load());
   const {accounts, waiting} = A.doc;
   return [
     part("Other accounts", "access of", accounts.length ? [

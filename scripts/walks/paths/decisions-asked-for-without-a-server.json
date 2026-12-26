@@ -1,0 +1,10 @@
+{
+  "name": "a project's decisions are opened while the server can't be reached: they open once it can",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 5000, "then": 0},
+    {"do": "press", "tab": 0, "k": "decisions 01-Projects/Bakery/Bakery.md", "how": "click"}
+  ]
+}
