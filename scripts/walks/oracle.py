@@ -33,7 +33,7 @@ from walks import around, holds, ledger, world
 from walks.child import REFUSED
 from walks.finding import Finding
 from walks.ground import BROWSERS_OWN
-from walks.ledger import memory_places
+from walks.ledger import memory_places, plain
 from walks.mapping import Map, pattern
 
 if TYPE_CHECKING:
@@ -101,11 +101,6 @@ class Typed:
     def is_shown_in(self, text: str) -> bool:
         """The page shows a text without the marks that make it bold or a link."""
         return bare(self.text) in bare(text)
-
-
-def plain(text: str) -> str:
-    """A text without what a field, a form or a file may set anew in it."""
-    return re.sub(r"\s+", " ", text.replace("→", "->")).strip()
 
 
 def bare(text: str) -> str:
@@ -270,8 +265,8 @@ def draft_line(found: dict[str, str], id: str) -> str:
 
 def objective_counts(text: str, words: str) -> tuple[int, int]:
     """How many lines with these words are open, and how many done."""
-    lines = re.findall(r"(?m)^\s*- \[(.)\] (.+?)(?: ✅ \d{4}-\d\d-\d\d)?$", text)
-    return sum(mark == " " and said == words for mark, said in lines), sum(mark != " " and said == words for mark, said in lines)
+    marks = [mark for mark, said in re.findall(r"(?m)^\s*- \[(.)\] (.+?)(?: ✅ \d{4}-\d\d-\d\d)?$", text) if plain(said) == plain(words)]
+    return marks.count(" "), len(marks) - marks.count(" ")
 
 
 def hidden(*taken: str) -> str:

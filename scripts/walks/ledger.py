@@ -182,6 +182,11 @@ def _told(rel: str, before: list[str], after: list[str], is_new: bool, is_gone: 
 # --- the rights of what a page can do ---------------------------------------------------------------
 
 
+def plain(text: str) -> str:
+    """A text without what a field, a form or a file may set anew in it."""
+    return re.sub(r"\s+", " ", text.replace("→", "->")).strip()
+
+
 def words_of(line: str) -> str:
     """What an objective says, without its box and its day."""
     return re.sub(r"(^\s*- \[.\] )|( ✅ \d{4}-\d\d-\d\d$)", "", line)
@@ -206,7 +211,7 @@ def capture(tab: int, folder: str, text: str) -> list[Right]:
 
 def objective(tab: int, verb: str, rel: str, *words: str) -> list[Right]:
     """The lines that say this, before it or after it, and the heading that they come under."""
-    return [Right(tab, verb, _files(re.escape(rel)), lambda line: line.startswith("### ") or words_of(line) in words)]
+    return [Right(tab, verb, _files(re.escape(rel)), lambda line: line.startswith("### ") or plain(words_of(line)) in {*map(plain, words)})]
 
 
 def memory(tab: int, rel: str, text: str) -> list[Right]:
