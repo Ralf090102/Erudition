@@ -13,7 +13,6 @@
     "open/R2-8.json",
     "open/R2-9.json",
     "open/R2-10.json",
-    "open/R2-11.json",
     "open/R2-12.json",
     "open/R3-1.json",
     "open/R3-2.json",
@@ -47,8 +46,7 @@
     "open/R4-28.json",
     "open/errors-1.json",
     "server/open/R4-6.json",
-    "server/open/R4-25.json",
-    "server/open/errors-2.json"
+    "server/open/R4-25.json"
   ],
   "passes_over": {
     "compaction-never-answered.json": ["open/R4-21.json"],
@@ -61,7 +59,6 @@
     "refusal-of-another-project-drawn-again.json": ["open/R4-2.json"],
     "reword-undone-after-all-was-removed.json": ["open/R4-1.json"],
     "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"],
-    "theme-whose-file-goes.json": ["open/R2-11.json"],
     "version-while-a-save-was-lost.json": ["open/R2-2.json"]
   }
 }

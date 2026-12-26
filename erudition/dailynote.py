@@ -192,6 +192,18 @@ def read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def json_to_change(path: Path) -> dict:
+    """The JSON object in `path` for a writer that puts it back with a change:
+    empty when there is no file or it holds anything else. It waits for a file
+    that another program holds, and raises that PermissionError in the end,
+    since what is in the file would be lost."""
+    try:
+        data = json.loads(text_in(bytes_in(path)))
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def read_text(target: Path, within: float = _REPLACE_RETRY_SECONDS) -> str:
     """`target.read_text(encoding="utf-8")` for a reader that holds no lock:
     retried for up to `within` seconds while a writer's rename is in flight."""

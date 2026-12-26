@@ -772,15 +772,23 @@ class MarkStore:
         self.path = vault / dailynote.WORKDIR / (MARK_STORE if account == access.PERSONAL else f"ui-marked-{account}.json")
 
     def read(self) -> dt.datetime | None:
+        return self._marked(dailynote.read_json(self.path))
+
+    def decided(self) -> dt.date | None:
+        return self._decided(dailynote.read_json(self.path))
+
+    @staticmethod
+    def _marked(record: dict[str, Any]) -> dt.datetime | None:
         try:
-            marked = dt.datetime.fromisoformat(dailynote.read_json(self.path)["marked_at"])
+            marked = dt.datetime.fromisoformat(record["marked_at"])
         except (KeyError, TypeError, ValueError):
             return None
         return marked if marked.tzinfo else None
 
-    def decided(self) -> dt.date | None:
+    @staticmethod
+    def _decided(record: dict[str, Any]) -> dt.date | None:
         try:
-            return dt.date.fromisoformat(dailynote.read_json(self.path)["decided"])
+            return dt.date.fromisoformat(record["decided"])
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -791,7 +799,8 @@ class MarkStore:
         one rename, one mark at a time."""
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
         with logline.file_lock(self.path.with_suffix(".lock")):
-            kept, kept_day = self.read(), self.decided()
+            before = dailynote.json_to_change(self.path)
+            kept, kept_day = self._marked(before), self._decided(before)
             marked = min(at, now) if kept is None else max(kept, min(at, now))
             day = max(filter(None, (kept_day, decided)), default=None)
             record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
@@ -895,13 +904,13 @@ class SeenStore:
         changed."""
         found = changes.stamp(self.path)
         if self._left is None or self._left[0] != found:
-            store = self._read()
+            store = self._read(dailynote.read_json)
             self._left = found, (store["baseline"], store["previous_visit"]) if store else None
         return self._left[1]
 
     def _visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         today = now.date().isoformat()
-        store = self._read() or {"baseline": keys, "shown": keys, "visit": today, "previous_visit": today,
+        store = self._read(dailynote.json_to_change) or {"baseline": keys, "shown": keys, "visit": today, "previous_visit": today,
                                  "last_build": now.isoformat()}
         if abs(now - dt.datetime.fromisoformat(store["last_build"])) > NEW_VISIT_AFTER:
             store |= {"baseline": store["shown"], "previous_visit": store["visit"], "visit": today}
@@ -913,10 +922,10 @@ class SeenStore:
         dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
         return Visit(new, dt.date.fromisoformat(store["previous_visit"]))
 
-    def _read(self) -> dict[str, Any] | None:
+    def _read(self, by: Callable[[Path], dict[str, Any]]) -> dict[str, Any] | None:
         """None for a store that is missing or of another shape: this visit
         starts a fresh one."""
-        store = dailynote.read_json(self.path)
+        store = by(self.path)
         try:
             dt.date.fromisoformat(store["previous_visit"])
             dt.date.fromisoformat(store["visit"])

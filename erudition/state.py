@@ -22,7 +22,10 @@ def state_path(vault: Path) -> Path:
 
 
 def load(vault: Path) -> dict:
-    data = dailynote.read_json(state_path(vault))
+    return _with_sessions(dailynote.read_json(state_path(vault)))
+
+
+def _with_sessions(data: dict) -> dict:
     if not isinstance(data.get("sessions"), dict):
         data["sessions"] = {}
     return data
@@ -43,7 +46,7 @@ def save(vault: Path, data: dict) -> None:
 def editing(vault: Path) -> Iterator[dict]:
     """Load, let the caller change, save: all under the state lock."""
     with file_lock(Path(vault) / ".erudition" / "state.lock"):
-        data = load(vault)
+        data = _with_sessions(dailynote.json_to_change(state_path(vault)))
         yield data
         save(vault, data)
 

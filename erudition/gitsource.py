@@ -139,7 +139,7 @@ def counted_dir(vault: Path) -> Path:
 def _read_day(path: Path) -> dict[str, list[dict[str, str]]]:
     return {
         str(project): [e for e in entries if isinstance(e, dict) and isinstance(e.get("key"), str)]
-        for project, entries in dailynote.read_json(path).items() if isinstance(entries, list)
+        for project, entries in dailynote.json_to_change(path).items() if isinstance(entries, list)
     }
 
 

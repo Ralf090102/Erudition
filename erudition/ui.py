@@ -2333,6 +2333,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
+        except PermissionError:
+            self._json({"error": _VAULT_BUSY}, 503)
         except Exception as exc:  # noqa: BLE001
             self._json({"error": self._unexpected(exc)}, 500)
 
