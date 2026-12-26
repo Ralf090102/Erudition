@@ -14,6 +14,8 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 
 **What the person still isn't told.** `R2-6`: a draft that was approved as it stands goes out as the tab closes; when the server refuses it then, no page is left to say so, and the draft waits on Home as before. With words of the person's in it the browser asks first. `R2-8`: a net that went away in the last second, which neither the browser nor the page knows of.
 
+**What the walker misses.** A message at the foot stands for six seconds. One that comes and goes within one long step isn't heard, so "Already handled elsewhere: …" about a discarded draft was reported as a false "done" (seed `answers-1`, also on the old page). And it takes the refusal of one objective for that of another whose answer is still on its way (`R2-5`, which stays open for that alone).
+
 **What the walker has to learn for `R2-1`, `R2-4` and `R2-6`.** It holds a word that was said before the tab went, although the browser had asked and the person went all the same, and it doesn't read what a tab says that was shut out. With these three lines in `oracle.py` the three paths hold on the new page and still fail on the old one:
 
 - in `Judge._claims`, what was said ends with `[look.out, look.text if self.place(look) == "out" else ""]` in place of `[look.out]`;

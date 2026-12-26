@@ -268,7 +268,7 @@ async function told(path, body, how) {
 const CHANGING = new Set([
   "/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
   "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/sync", "/api/upgrade", "/api/access/apply",
-  "/api/machines/switch", "/api/machines/code", "/api/machines/remove", "/api/machines/pair", "/api/machines/open"]);
+  "/api/machines/switch", "/api/machines/code", "/api/machines/remove", "/api/machines/pair"]);
 const isChange = (path, body) => CHANGING.has(path) && (path !== "/api/objectives" || !!body.request);
 /* The changes without an answer, by what they ask for: `asking` is how often
    just now, and `isOut` whether one of them may have got there. The same one

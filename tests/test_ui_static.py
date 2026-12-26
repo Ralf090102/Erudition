@@ -176,7 +176,7 @@ def test_a_page_hears_that_its_change_is_still_at_work_before_it_gives_up():
 
 LOOKED_AT = {
     "/api/thread", "/api/active", "/api/split", "/api/routine", "/api/unnamed", "/api/load-tree", "/api/inputs", "/api/note", "/api/project",
-    "/api/decisions", "/api/roadmap", "/api/search", "/api/memories", "/api/look", "/api/count", "/api/memory-tidy", "/api/access", "/api/access/plan", "/api/machines/state"}
+    "/api/decisions", "/api/roadmap", "/api/search", "/api/memories", "/api/look", "/api/count", "/api/memory-tidy", "/api/access", "/api/access/plan", "/api/machines/state", "/api/machines/open"}
 
 
 def test_a_new_route_is_a_change_or_a_look():
