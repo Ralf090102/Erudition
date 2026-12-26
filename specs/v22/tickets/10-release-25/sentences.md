@@ -23,6 +23,15 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - After going back to 0.24.1 or older, the session start asks for that version's `bootstrap`. You needn't run it: the hooks work as they are. If you do, the guard runs twice, which costs time and lets nothing through; the next `bootstrap` of 0.25.0 makes one of the two.
 
+**07, at "Working now"**
+
+- Threads that T3 Code has in one group share one card, with the group's name, how many threads are open, and its fullest thread. Press it to see them all; the page remembers which groups you left open. An account sees only its own threads of a group.
+- A thread that works or waits shows a new group within 20 seconds, a quiet one within 70 when its project has something on Home, any other within ten minutes. A hidden tab asks T3 Code for no list.
+
+**07, at `ui-settings.json`**
+
+- the page's settings and the groups left open, per account
+
 **08 part B**
 
 - `zone add` refuses a folder that isn't there; `--allow-missing` says it is meant.
@@ -56,6 +65,10 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 - A sentence that names a machine goes through `here()`, and joins `IN_SCRIPTS` or `IN_MODULES` in `tests/test_ui_static.py` with its reason. What is done at the host only is text on a page seen from elsewhere (`S.elsewhere`), never a button.
 - Checks with two machines use `Two` in `scripts/ui_checks/machines.py`.
 
+**07**
+
+- `threadgroups.py` keeps what T3 Code says of its groups and runs nothing; `T3Lists` in `ui.py` asks for the lists, about a second of processor time each: a new wish for them needs a pace of its own. Only a list that isn't given begins a silence. A viewer's groups are made only from the threads in `Threads.bound_to(view)`. A test that starts a page server sets `T3CODE_CLI_PATH`.
+
 **08 part A**
 
 - A write that checks before it replaces goes through `dailynote.replace_while`.
@@ -82,3 +95,7 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 **06**
 
 - A page seen from another machine has a strip on top: the host's name, and the link back.
+
+**07**
+
+- Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
