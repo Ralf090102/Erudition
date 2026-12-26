@@ -6,6 +6,7 @@ browser: CI's job `walks` plays them."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -28,7 +29,8 @@ from erudition import ui  # noqa: E402
 from walks import around, ledger, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
-from walks.oracle import Judge, alone, differences, hidden  # noqa: E402
+from walks.ground import Ground, Lost  # noqa: E402
+from walks.oracle import Judge, alone, differences, disk, hidden  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -533,6 +535,47 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
         return [one["step"] for one in said if "step" in one]
 
     assert (first := walked()) == walked() and len(first) == 12
+
+
+@pytest.mark.parametrize(("breaks", "times", "is_lost"), [
+    ("scandir", 0, False), ("scandir", 1, False), ("scandir", 99, True), ("read", 1, False), ("read", 99, True),
+    ("a listing leaves one out", 1, False), ("a listing leaves one out", 99, True)])
+def test_a_folder_or_a_file_that_cant_be_read_is_no_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, breaks: str, times: int, is_lost: bool) -> None:
+    """The system fails the walker once, or for good: nothing is told as gone."""
+    memory = tmp_path / "home/.claude/projects/-code/memory"
+    for folder in (memory, tmp_path / "my-vault", tmp_path / "bin/t3-sent"):
+        folder.mkdir(parents=True)
+    for name in ("MEMORY.md", "tray.md"):
+        (memory / name).write_text(f"{name}\n", encoding="utf-8")
+    ground = Ground.__new__(Ground)
+    ground.vault, ground.texts, ground.stood = tmp_path / "my-vault", {}, set()
+    whole = disk(ground)
+    assert len(whole) == 2
+    left, scandir, text_of = [times], os.scandir, ground.text_of
+
+    def fails(place: str) -> bool:
+        left[0] -= "memory" in str(place)
+        return "memory" in str(place) and left[0] >= 0
+
+    def lists(place: str):
+        if breaks == "scandir" and fails(place):
+            raise OSError(24, "Too many open files", place)
+        if breaks == "a listing leaves one out" and fails(place):
+            return contextlib.nullcontext(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
+        return scandir(place)
+
+    def reads(path: str) -> str:
+        if breaks == "read" and fails(path):
+            raise PermissionError(13, "Permission denied", path)
+        return text_of(path)
+
+    monkeypatch.setattr(os, "scandir", lists)
+    ground.text_of = reads  # type: ignore[method-assign]
+    if is_lost:
+        with pytest.raises(Lost, match="MEMORY|memory"):
+            disk(ground)
+    else:
+        assert disk(ground) == whole
 
 
 # --- what the walks go through ------------------------------------------------------------------------

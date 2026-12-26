@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -32,7 +33,7 @@ from urllib.parse import unquote
 from walks import around, holds, ledger, world
 from walks.child import REFUSED
 from walks.finding import Finding
-from walks.ground import BROWSERS_OWN
+from walks.ground import BROWSERS_OWN, Lost
 from walks.ledger import memory_places, plain
 from walks.mapping import Map, pattern
 
@@ -212,9 +213,25 @@ could be is held against neither."""
 
 def disk(stage: Ground) -> dict[str, str]:
     """Every text that the page may write, by its place. One that is held is
-    as it was when that began: nobody can change it now."""
+    as it was when that began: nobody can change it now. What the system
+    doesn't list or give to read is tried once more. It is never taken for gone:
+    the walk ends there, and says why."""
+    try:
+        return _disk(stage)
+    except OSError:
+        time.sleep(0.1)
+    try:
+        return _disk(stage)
+    except OSError as error:
+        raise Lost(f"the walker couldn't read the disk: {error}") from error
+
+
+def _disk(stage: Ground) -> dict[str, str]:
+    def fails(error: OSError) -> None:
+        raise error
+
     here, found = stage.vault.parent, {}
-    for top, folders, names in (each for place in ("my-vault", "home", "bin/t3-sent") for each in os.walk(here / place)):
+    for top, folders, names in (each for place in ("my-vault", "home", "bin/t3-sent") for each in os.walk(here / place, onerror=fails)):
         folders[:] = [name for name in folders if name not in (".git", ".obsidian")]
         for name in names:
             path, kind = os.path.join(top, name), name.rpartition(".")[2]
@@ -222,8 +239,13 @@ def disk(stage: Ground) -> dict[str, str]:
                 rel = path[len(str(here)) + 1:]
                 try:
                     found[rel] = stage.text_of(path)
-                except (FileNotFoundError, UnicodeDecodeError):
+                except FileNotFoundError:
                     continue
+                except UnicodeDecodeError:
+                    found[rel] = Path(path).read_bytes().decode("utf-8", "replace")
+    if left_out := next((rel for rel in stage.stood - found.keys() if (here / rel).exists()), None):
+        raise OSError(f"{left_out} is there, and its folder's list doesn't name it")
+    stage.stood = set(found)
     return found
 
 

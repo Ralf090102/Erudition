@@ -58,6 +58,8 @@ class Ground:
         """What other machines pushed, by its place here: a sync may bring it."""
         self.texts: dict[str, tuple[tuple[int, ...], str]] = {}
         """Each file as it was read last, with what tells that it is still the same."""
+        self.stood: set[str] = set()
+        """What was on the disk when the walker looked last."""
         self.held_until: dict[str, float] = {}
         """When another program let go of each file that it held."""
 
@@ -70,6 +72,7 @@ class Ground:
         world.again(self.root)
         self.pushed.clear()
         self.texts.clear()
+        self.stood.clear()
         self.held_until.clear()
         self.elapsed = self.jumped = 0.0
         self.version = ""
