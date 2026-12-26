@@ -2,39 +2,40 @@
    tags and attributes below become elements, anything else leaves its text. */
 
 import {S, address, routeOf, drawSoon} from "./state.js";
-import {h, title, muted, noteLink, inObsidian, fold, table, failed} from "./dom.js";
+import {h, title, muted, bad, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
-import {ask, call} from "./server.js";
+import {ask, read, tagOf} from "./server.js";
+import {loading, STALE} from "./live.js";
 import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
 
 const KEPT = 20, SAME_WRITE_MS = 120_000;
 const WITH_OBJECTIVES = ["project", "area"];
-const N = {asked: 0, notes: new Map(), error: null, images: new Map(), long: new Map(), landed: null, landing: false};
+const GONE = {error: "There is nothing here to show: no such file, or no access to it", status: 404}, NOT_THERE = [400, 404];
+const N = {notes: new Map(), error: null, images: new Map(), long: new Map(), landed: null, landing: false};
 const shown = () => N.notes.get(S.route.arg);
 const typeOf = note => note.properties.find(([name]) => name === "type")?.[1];
 
-async function load() {
-  const path = S.route.arg, turn = ++N.asked, from = mark(), before = shown(), wasError = N.error, list = listed(path);
-  const note = await call("/api/note", {path});
-  if (turn !== N.asked) return;
+async function load(limit = undefined) {
+  const path = S.route.arg, from = mark(), before = shown(), wasError = N.error, list = listed(path);
+  const note = await loading(topicOf(path), read("/api/note", {path}, limit));
+  if (!note || from !== mark() || S.route.name !== "note" || S.route.arg !== path || before && note.error && !note.status) return;
   N.error = note.error ? note : null;
-  if (note.error && (S.gone || !note.status) && shown()) return;
-  if (note.error) {
-    N.notes.delete(path);
-    return drawSoon();
-  }
-  note.text = JSON.stringify(note);
-  if (WITH_OBJECTIVES.includes(typeOf(note))) {
-    const read = await call("/api/objectives", {path: note.path});
-    if (turn !== N.asked) return;
-    note.objectives = !read.error && (feed(note.path, read, from) || !!block(note.path));
-  }
+  if (NOT_THERE.includes(note.status)) N.notes.delete(path);
+  if (note.error) return drawSoon();
+  if (note.objectives) feed(note.path, note.objectives, from);
+  note.mark = from;
   N.notes.delete(path);
   N.notes.set(path, note);
   if (N.notes.size > KEPT) N.notes.delete(N.notes.keys().next().value);
-  if (wasError || note.text !== before?.text || note.objectives !== before.objectives || listed(path) !== list) drawSoon();
+  if (wasError || tagOf(note) !== tagOf(before ?? {}) || listed(path) !== list) drawSoon();
 }
+const topicOf = path => `note:${path}`;
+/* An address without a path names no note to ask about. */
+const follows = () => !S.route.arg ? [] : [{name: topicOf(S.route.arg), held: () => shown() && shown().mark !== mark() ? STALE : shown(), load, lost: () => {
+  N.notes.delete(S.route.arg);
+  N.error = GONE;
+}}];
 function enter(from, fresh) {
   N.error = null;
   remember(fresh);
@@ -164,13 +165,13 @@ function changed(note) {
 }
 function view() {
   const note = shown();
-  if (!note) return [title(stem(S.route.arg)), N.error ? [refusal(N.error, load), unsaved(S.route.arg)] : muted("Loading")];
+  if (!note) return [title(stem(S.route.arg)), N.error ? [refusal(N.error, () => load()), unsaved(S.route.arg)] : muted("Loading")];
   const {heading, blocks, text, properties, lost, isFound, cut} = drawn(note, S.route.params, withObjectives);
   if (isFound) land();
   const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note, "Open in Obsidian", "button")),
     muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties, text, cut,
     note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
-  return h("div", {class: "reading"}, article, contents(note.path, blocks));
+  return [N.error ? bad(`Not up to date: ${N.error.error}.`) : null, h("div", {class: "reading"}, article, contents(note.path, blocks))].filter(Boolean);
 }
 /* Why there is no note to show. */
 export const refusal = ({error, status}, again) => status === 404 ? h("p", {class: "muted", role: "alert"}, `${error}.`) : failed("This note couldn't be loaded.", `${error}.`, again);
@@ -323,4 +324,4 @@ export function headingAt(name) {
   const same = text => text.replace(/\s+/g, " ").trim().toLowerCase();
   return [...document.querySelectorAll(".note .text :is(h1, h2, h3, h4, h5, h6)")].find(el => same(el.textContent) === same(name));
 }
-export default {load, view, enter, band, ready: () => !!(shown() || N.error), title: () => shown()?.title ?? stem(S.route.arg)};
+export default {load: () => load(), follows, view, enter, band, ready: () => !!(shown() || N.error), title: () => shown()?.title ?? stem(S.route.arg)};

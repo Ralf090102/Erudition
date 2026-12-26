@@ -32,7 +32,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isHere = () => homeDoc()?.access_here === true && !S.elsewhere;
 export async function load() {
   if (!isHere()) return;
-  A.seen = JSON.stringify(homeDoc().access);
+  A.seen = inHome();
   const said = await loading("access", read("/api/access", {}));
   if (!said) return;
   A.error = said.error ?? null;
@@ -46,9 +46,11 @@ export async function load() {
   }
   drawSoon();
 }
-/* Home names the access of every account: when that is another, so is the table. */
+/* Home names the access of every account, and has a mark that is another one
+   when anything else of the table is. */
+const inHome = () => JSON.stringify([homeDoc().access, homeDoc().access_mark]);
 export function news() {
-  if (isHere() && JSON.stringify(homeDoc().access) !== A.seen) load();
+  if (isHere() && inHome() !== A.seen) load();
 }
 export function arrive() {
   if (!A.sending) Object.assign(A, {done: null, told: null, unsure: false});

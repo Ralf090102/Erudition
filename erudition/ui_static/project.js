@@ -17,7 +17,7 @@ import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
-import {adder, mayAdd, unsaved} from "./objectives.js";
+import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
@@ -282,7 +282,6 @@ function waitingCard(doc) {
     more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null)];
 }
 /* An objective comes with its text once and what its line holds around it. */
-const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 function objectives(doc) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
   if (!list || !list.items.length) {

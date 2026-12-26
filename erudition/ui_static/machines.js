@@ -5,8 +5,10 @@
 
    `/api/changes` knows of none of these, since it is asked from another
    machine too. So the tab asks `/api/machines/state` itself: when it is loaded,
-   after what a person did, and every other second while a code can still be
-   used or the switch is turning. That is the one timer beside live.js. */
+   after what a person did, when Home's document has another mark for them, which
+   says to the owner that they changed and nothing else, and every other second
+   while a code can still be used or the switch is turning. That is the one
+   timer beside live.js. */
 
 import {S, draw, drawSoon, edits, isChanged, passFocus, say} from "./state.js";
 import {h, btn, bad, failed, field, muted, reason} from "./dom.js";
@@ -23,9 +25,9 @@ import {isTrouble, notSynced} from "./sync.js";
    time it ends by this clock; `ended` what became of it while one looked.
    `asking` and `removing` hold the pairing whose Remove was pressed, `typed`
    what came of a code by the machine it was typed for, `looked` what Look
-   again came to. */
+   again came to, `seen` Home's mark at the last question. */
 const FRESH = {began: false, why: null, codeWhy: null, ended: null, asking: null, told: null, paired: null, looked: null};
-const M = {...FRESH, state: null, error: null, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
+const M = {...FRESH, state: null, error: null, seen: undefined, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
 const TICK_MS = 1_000, BEGINS_MS = 1_000, TURNS_AT_MOST = 45_000, ANOTHER_S = 5;
 
 const others = () => (homeDoc()?.rail?.machines ?? []).filter(machine => !machine.this_machine);
@@ -52,9 +54,13 @@ function begin() {
   if (!M.turning && kept("turning")) M.turning = {...JSON.parse(kept("turning")), unheard: true};
   look().then(() => { if (M.state?.may_change) askToSync(); });
 }
-addEventListener("home-changed", begin);
+addEventListener("home-changed", () => {
+  if (!M.began) begin();
+  else if (isShown() && isOffered() && homeDoc().machines_mark !== M.seen) look();
+});
 
 async function look() {
+  M.seen = homeDoc()?.machines_mark;
   M.looks++;
   const turn = ++M.turn, said = await read("/api/machines/state", {});
   M.looks--;
