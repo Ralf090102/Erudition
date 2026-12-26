@@ -34,8 +34,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 REFUSED = "refused"
 """The file beside the vault with the drafts that the server didn't settle."""
-CLOCK = struct.Struct("dd")
-"""Seconds since the start: for deadlines, and for the date."""
+CLOCK = struct.Struct("ddd")
+"""Seconds since the start: for deadlines, and for the date. Then how many files are held."""
 
 
 class Clock:
@@ -44,7 +44,17 @@ class Clock:
     def __init__(self, path: Path):
         with open(path, "r+b") as file:
             self.shared = mmap.mmap(file.fileno(), CLOCK.size)
-        self.asked = 0
+        self.asked, self.beside = 0, path.with_name("held")
+
+    def held(self) -> set[str]:
+        """The files that another program holds now."""
+        if not CLOCK.unpack(self.shared[:CLOCK.size])[2]:
+            return set()
+        file = os.open(self.beside, os.O_RDONLY)
+        try:
+            return set(os.read(file, 100_000).decode().split("\n"))
+        finally:
+            os.close(file)
 
     def deadlines(self) -> float:
         return CLOCK.unpack(self.shared[:CLOCK.size])[0]
@@ -141,6 +151,8 @@ def busy(server) -> list[str]:
     return working
 
 
+LEFT: list[str] = []
+"""What pages sent as they went, once it is done."""
 SETTLES: list[object] = []
 """The drafts that are being settled: a page that went waits for no answer."""
 
@@ -153,13 +165,13 @@ def heard(server) -> dict:
 
 
 def tell(listener: socket.socket, server) -> None:
-    """Answers each line on the control port: `?` with what is at work, `heard`
-    with what it knows."""
+    """Answers each line on the control port: `?` with what is at work, `left`
+    with how much came from pages that went, `heard` with what it knows."""
     while True:
         connection, _ = listener.accept()
         with connection, connection.makefile("rw", encoding="utf-8", newline="\n") as lines:
             for line in lines:
-                lines.write(json.dumps(heard(server) if line.strip() == "heard" else busy(server)) + "\n")
+                lines.write(json.dumps(heard(server) if line.strip() == "heard" else len(LEFT) if line.strip() == "left" else busy(server)) + "\n")
                 lines.flush()
 
 
@@ -266,6 +278,20 @@ def notes_refusals(ui, place: Path) -> None:
     ui._ROUTES["/api/drafts"] = noted
 
 
+def counts_the_last_words(ui) -> None:
+    """A page that goes waits for no answer, and nobody else knows when what it sent is done."""
+    post = ui.Handler.do_POST
+
+    def counted_post(self) -> None:
+        try:
+            post(self)
+        finally:
+            if self.headers.get(ui.LEAVING_HEADER):
+                LEFT.append(self.path)
+
+    ui.Handler.do_POST = counted_post
+
+
 def limits_of_a_walk(**more):
     """The server's limits in a walk: no page is ever gone for good, and what
     is kept for longer than the two seconds of R4 is kept for less."""
@@ -309,8 +335,83 @@ def _breaks(ui) -> None:
     ui._ROUTES["/api/decisions"] = fails
 
 
+def _breaks_all(ui) -> None:
+    def fails(self, body, view):
+        raise KeyError("each")
+
+    ui._ROUTES.update(dict.fromkeys((path for path in ui._ROUTES if path not in ("/api/hello", "/api/login", "/api/bye")), fails))
+
+
+def _after(ui, path: str, does) -> None:
+    """The route answers as ever, and then `does` harm to the vault."""
+    route = ui._ROUTES[path]
+
+    def harmed(self, body, view):
+        answer = route(self, body, view)
+        does(self.config.vault_path, body)
+        return answer
+
+    ui._ROUTES[path] = harmed
+
+
+def _drops_the_rest(ui) -> None:
+    """A memory that is saved keeps its head and its last line."""
+    change = ui._ROUTES["/api/memories/change"]
+
+    def cut(self, body, view):
+        head, _, rest = body["text"].rpartition("---\n")
+        return change(self, {**body, "text": f"{head}---\n{rest.rstrip().split(chr(10))[-1]}\n"}, view)
+
+    ui._ROUTES["/api/memories/change"] = cut
+
+
+def _takes_the_neighbour(ui) -> None:
+    def does(vault, body):
+        for id in body.get("approve", ()):
+            for path in vault.glob("Daily/*.md"):
+                log, mark, waits = path.read_text(encoding="utf-8").partition("## Log (pending)\n")
+                if f" ^{id}\n" in log and waits.startswith("- "):
+                    path.write_text(log + mark + waits.partition("\n")[2], encoding="utf-8")
+
+    _after(ui, "/api/drafts", does)
+
+
+def _takes_the_wrong_inbox(ui) -> None:
+    def does(vault, body):
+        for path in vault.glob("00-Inbox/*typedx*.md"):
+            (vault / "00-Inbox/Acme").mkdir(exist_ok=True)
+            path.rename(vault / "00-Inbox/Acme" / path.name)
+
+    _after(ui, "/api/capture", does)
+
+
+def _cuts_long_lines(ui) -> None:
+    capture = ui._ROUTES["/api/capture"]
+    ui._ROUTES["/api/capture"] = lambda self, body, view: capture(self, {**body, "text": body["text"][:60]}, view)
+
+
+def _unticks_another(ui) -> None:
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "add":
+            path.write_text(path.read_text(encoding="utf-8").replace("- [x] ", "- [ ] ", 1), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _sets_another(ui) -> None:
+    def does(vault, body):
+        path = vault / ".erudition/ui-settings.json"
+        held = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({who: {**one, "today_lines": 11} for who, one in held.items()}), encoding="utf-8")
+
+    _after(ui, "/api/settings", does)
+
+
 BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
-          "an account reads all": _shows_all, "a question breaks": _breaks}
+          "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
+          "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "another setting is set": _sets_another}
 """Servers with a fault put in on purpose, to test the walker's own rules with."""
 
 
@@ -341,18 +442,22 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     ui.Server.__init__, ui._show = init, say
     waits_for_others(ui)
     notes_refusals(ui, Path.home().parent / REFUSED)
+    counts_the_last_words(ui)
     code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
     os._exit(code)
 
 
 def main() -> None:
     folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
-    sys.path[:0] = [str(REPO), str(REPO / "tests")]
+    sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
     import ui_world
+    from walks import holds
 
     assert Path.home().is_relative_to(folder), "this home is a real one"
     time.tzset()
-    move_the_clock(Clock(folder / "clock"), ui_world.NOW)
+    clock = Clock(folder / "clock")
+    move_the_clock(clock, ui_world.NOW)
+    holds.refuse(clock.held)
     from erudition import pins, threadpage, ui  # noqa: F401
 
     threadpage.SEND_TIMEOUT = 1.0

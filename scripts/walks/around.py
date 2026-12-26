@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from walks import world
+from walks import holds, world
 
 if TYPE_CHECKING:
     from walks.ground import Ground as Stage
@@ -32,6 +32,12 @@ Did = tuple[str, ...]
 
 def now(stage: Stage) -> dt.datetime:
     return world.ui_world.NOW + dt.timedelta(seconds=stage.elapsed + stage.jumped)
+
+
+def to_midnight(stage: Stage) -> float:
+    """How many seconds are left of the day."""
+    here = now(stage).astimezone()
+    return ((here + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) - here).total_seconds()
 
 
 def word(n: int, what: str = "news") -> str:
@@ -467,6 +473,17 @@ def thread_works_long(stage: Stage, n: int) -> Did | None:
     return ()
 
 
+def thread_reads_elsewhere(stage: Stage, n: int) -> Did | None:
+    """A session reads and changes notes whose names its account may not know."""
+    path = transcript(stage, _thread(stage, n))
+    if path is None:
+        return None
+    log = world.Goes(path, now(stage), n)
+    world.reads_elsewhere(log, stage.vault, stage.vault.parent / "home", 52_000 + n % 40 * 1000)
+    log.go_on()
+    return ()
+
+
 def many_tools(stage: Stage, n: int) -> Did | None:
     """Every thread uses more tools than its list shows at first."""
     did = False
@@ -583,7 +600,7 @@ def account_settings_changed(stage: Stage, n: int) -> Did | None:
     paths = _settings(stage)
     aimed = ABOUT["setting"].match(stage.about)
     path, entry = _file(stage) if aimed else paths[n % 2], f"mcp__{aimed['item'] if aimed else 'weather'}"
-    if path is None or path.exists() and path.stat().st_mode & 0o600 != 0o600:
+    if path is None:
         return None
     held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if aimed and aimed["kind"] == "skill":
@@ -657,7 +674,8 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
     path = other / "01-Projects/Garden" / f"From-{n}.md"
-    path.write_text(f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
+    path.write_text(text := f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
+    stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text
     git(other, "add", "-A")
     git(other, "commit", "-qm", "desk", at=now(stage).timestamp())
     git(other, "push", "-q")
@@ -712,19 +730,13 @@ HOLDS = 5.0
 
 
 def note_held(stage: Stage, n: int) -> Did | None:
-    """Another program holds a file for five seconds: nobody can read it."""
+    """Another program holds a file for five seconds: nobody can open it."""
     path = _file(stage) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
-    if not path.exists() or path.stat().st_mode & 0o600 != 0o600:
+    if not path.exists() or str(path) in holds.OWN:
         return None
-    mode = path.stat().st_mode & 0o777
-    path.chmod(0)
-
-    def free() -> None:
-        if path.exists() and path.stat().st_mode & 0o777 == 0:
-            path.chmod(mode)
-
+    stage.hold(path, True)
     stage.patience = 60
-    stage.later.append((stage.elapsed + HOLDS, free))
+    stage.later.append((stage.elapsed + HOLDS, lambda: stage.hold(path, False)))
     return ()
 
 
@@ -763,6 +775,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a thread goes on": thread_goes_on,
     "a thread changes a note": thread_writes,
     "a thread works for long": thread_works_long,
+    "a thread reads what is hidden": thread_reads_elsewhere,
     "threads use many tools": many_tools,
     "a thread compacts": thread_compacts,
     "a thread asks": thread_asks,

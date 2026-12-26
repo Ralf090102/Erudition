@@ -40,11 +40,11 @@
     {"k": "licence *", "why": "leads to a text file, which is the browser's own view; leaving the page is walked by a reload and by closing the tab"}
   ],
   "alone": [
-    {"says": "Access changed since you looked. Look again.", "why": "only this tab had looked"},
-    {"section": "Applied", "why": "what came of it is told to the tab that applied it"},
-    {"says": "No answer came, so it isn't known whether this was done. *", "why": "only this tab had applied it"},
-    {"says": "No answer came. Try again.", "why": "only this tab had asked"},
-    {"says": "Nothing was approved. *", "why": "only this tab had applied it"}
+    {"says": "Access changed since you looked. Look again.", "asked": "/api/access/", "why": "only this tab had looked"},
+    {"section": "Applied", "asked": "/api/access/", "why": "what came of it is told to the tab that applied it"},
+    {"says": "No answer came, so it isn't known whether this was done. *", "asked": "/api/access/", "why": "only this tab had applied it"},
+    {"says": "No answer came. Try again.", "asked": "/api/access/", "why": "only this tab had asked"},
+    {"says": "Nothing was approved. *", "asked": "/api/access/", "why": "only this tab had applied it"}
   ],
   "named": [
     {"in": "access.js", "by": "key", "k": ["access of", "access plan", "access done", "access waiting"]},
