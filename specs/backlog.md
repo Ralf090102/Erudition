@@ -43,6 +43,11 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - The search for client names misses one written without its space, with `%20` or `&amp;`, with a curly apostrophe or with bold inside.
 - **`bootstrap`, as in 0.24.1:** two runs in the same second share a backup's name, so the older state can be lost from it; a killed run leaves its temp file beside the settings, and a file that is read-only leaves one at every run; a read-only manifest is told with Windows' own words and the advice to run again.
 
+## Groups of threads
+
+- One of "3 more open" that is opened by the keyboard doesn't get the focus back on Back: that list is folded again by then.
+- In a folded group "Waiting on you" stands under the fullest thread's title, also when another one of the group waits.
+
 ## Another machine's page
 
 From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.
