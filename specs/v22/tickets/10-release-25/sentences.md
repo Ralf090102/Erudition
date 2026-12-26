@@ -4,6 +4,11 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 ## README
 
+**From the security review of 01 and 06**
+
+- "Who can open it" says that no other computer reaches the page. That stays true only while the switch in Settings, Machines is off: say what changes when it is on.
+- "What still gets through" gets a line on another machine's page. Its words wait for the user's decision on the pairing.
+
 **01, at "Who can open it"** (with 06, and only once the user has said yes to the door)
 
 - With "Open this machine's page from your other machines" on, your own machines reach the page through Tailscale, and nobody else does. Each is paired once with a code. A pairing ends after 30 days without use, or when you remove it. Changing access and installing a version stay at the machine itself.

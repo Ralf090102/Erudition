@@ -43,6 +43,16 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - The search for client names misses one written without its space, with `%20` or `&amp;`, with a curly apostrophe or with bold inside.
 - **`bootstrap`, as in 0.24.1:** two runs in the same second share a backup's name, so the older state can be lost from it; a killed run leaves its temp file beside the settings, and a file that is read-only leaves one at every run; a read-only manifest is told with Windows' own words and the advice to run again.
 
+## Another machine's page
+
+From the security review of v22/01 and 06. None of them shows an account more than it may see.
+
+- **A pairing can be ended by a stranger's "no".** A program that stands in the place of the other machine's stopped page and answers "not paired" makes this machine forget the pairing; it has to be paired again. Keeping it isn't enough: Settings offers "Enter a code" only for a machine that isn't paired, and after a real removal there the other machine can't prove itself any more.
+- **A program on the same machine can use up a pairing code**, by guessing or by asking for its proofs. The person makes a new code.
+- With a stolen copy of the host's file and a changed address in the synced vault, a program can catch the visitor's secret. It opens nothing without the owner's own Tailscale login.
+- After the switch is turned off, a tab that is open on the other machine keeps showing what it had, under the banner that says the page doesn't answer. Its login is dead.
+- The answer that refuses a stranger of the same tailnet names Erudition in its `Server` header.
+
 ## Tests and tools
 
 - Each hook pays for what it imports, most of all on Windows. Measure before the next module joins.
