@@ -34,7 +34,11 @@ No walker had to begin again, and nothing was left after the end. In hours 1, 2 
 - an access that couldn't be read was approved anew in the page (`broken-access-is-approved-anew`),
 - a page whose net was back had not yet caught up (`late-news-once-the-net-is-back`).
 
-The map has 260 ways now (156 controls, 14 moves, 90 things around the page).
+The map had 260 ways then.
+
+HUNTS
+
+The map has 263 ways now (158 controls, 14 moves, 91 things around the page).
 
 ## The faults
 
@@ -116,7 +120,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 124 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A rule that goes blind turns the job red.
+- `run.py --teeth` plays 124 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -153,6 +157,16 @@ Faults that were put into a copy of the product one at a time, with one walker l
 | The rail names every project | 6 s | R3 |
 | A draft that is being changed goes, and its text with it | 453 s | R1 |
 | The page loads itself anew over a text that isn't saved | 299 s | R1 |
+
+A fresh reader planted 17 faults on 2026-12-26 and led the walker to each by hand. It walked past five of them, which are these. It is told of all 17 now, each played once by the same way with the walker as it is; whether it comes to them by itself wasn't tried.
+
+| Fault | Told as |
+|---|---|
+| An approved draft is logged under another project | R2 approve |
+| An approved draft of an earlier day lands in today's Log | R2 approve, with harm to a Daily |
+| Ticking an objective deletes a heading | R2 tick, with harm to a project's note |
+| A reworded objective lands at another place in its list | R2 reword, with harm to a project's note |
+| An account is given the title of a deleted memory that it may not see | R3 memories, in the answer |
 
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 

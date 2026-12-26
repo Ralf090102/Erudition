@@ -1,0 +1,12 @@
+{
+  "name": "Two memories are both to stay while one of them is held, and at once all are brought back: the first press is no claim any more",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold to tidy", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 46362, "about": "home/.claude-acme/projects/-code-shop/memory/labels.md", "then": 0},
+    {"do": "press", "k": "same keep 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "bring back", "how": "click"}
+  ]
+}

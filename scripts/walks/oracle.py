@@ -471,6 +471,8 @@ class Judge:
     """Tabs with trouble on their way to the server since they were loaded."""
     names_a_project: set[str] = field(default_factory=set)
     """The drafts whose new text begins with a project's name, which the server refuses."""
+    asked: set[str] = field(default_factory=set)
+    """The drafts that somebody approved or discarded and didn't take back."""
     unread_at: float = float("-inf")
     """When another program held a file last."""
     harmed_at: float = 0
@@ -732,6 +734,7 @@ class Judge:
         shown, account, before = self._told(tab), self.stage.tabs[tab].account, self.before  # type: ignore[union-attr]
         for id in ids:
             self._may_go(tab, draft_line(self.before, id))
+            self.asked.add(id)
             was = draft_stands(self.before, id)
             typed = [self.value(tab, f"{part} draft {id}").replace("→", "->") for part in ("what", "outcome")] if verb == "approve" else []
             if any(part.lstrip().startswith("[[") for part in typed):
@@ -755,7 +758,7 @@ class Judge:
                 now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
-            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before))
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before, self.asked))
             self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
 
     def _claim_line(self, tab: int, token: str, whole: str) -> None:
@@ -887,6 +890,10 @@ class Judge:
             return sorted(rel for rel in self.disk() if rel.startswith(place))
 
         was = held()
+        for claim in self.claims:
+            page = self.stage.tabs[claim.tab]
+            if claim.verb == ("bring back" if is_kept else "keep") and page and (page.account or "personal") == account:
+                claim.others += 1  # this press takes back what that one did
         self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
                     lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
@@ -1089,6 +1096,7 @@ class Judge:
                 continue
             self.claims.remove(claim)
             if claim.toast:  # it is taken back before it was sent
+                self.asked.discard(claim.about)
                 self.ledger.end(lambda right, own=claim.rights: right not in own)
             if claim.is_held:
                 self._claim(tab, f"undo {claim.verb}", claim.about, r"$^", lambda: None, claim.undone)
