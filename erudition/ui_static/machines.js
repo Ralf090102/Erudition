@@ -14,6 +14,7 @@ import {shortDay, unique} from "./format.js";
 import {call, keep, kept, read} from "./server.js";
 import {homeDoc, pairedAgain, refresh, whyNotOpen} from "./rail.js";
 import {takeOver} from "./access.js";
+import {isTrouble, notSynced} from "./sync.js";
 
 /* `state` is the server's last word, and `turn` counts the questions, so that
    an answer older than another one doesn't count. `turning` is what the
@@ -21,8 +22,9 @@ import {takeOver} from "./access.js";
    when a reload lost that answer. `code` is the one this tab was told, with the
    time it ends by this clock; `ended` what became of it while one looked.
    `asking` and `removing` hold the pairing whose Remove was pressed, `typed`
-   what came of a code by the machine it was typed for. */
-const FRESH = {began: false, why: null, codeWhy: null, ended: null, asking: null, told: null, paired: null, nothingNew: false};
+   what came of a code by the machine it was typed for, `looked` what Look
+   again came to. */
+const FRESH = {began: false, why: null, codeWhy: null, ended: null, asking: null, told: null, paired: null, looked: null};
 const M = {...FRESH, state: null, error: null, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
 const TICK_MS = 1_000, TURNS_AT_MOST = 45_000, ANOTHER_S = 5;
 
@@ -286,20 +288,28 @@ const askToSync = () => isSynced() ? read("/api/sync", {}) : null;
 let lacked = 0;
 async function lookAgain() {
   if (M.looking) return;
-  Object.assign(M, {looking: true, nothingNew: false});
+  Object.assign(M, {looking: true, looked: null});
   lacked = others().filter(lacksPage).length;
   draw();
-  await askToSync();
+  const said = await askToSync();
+  if (said?.error) return lookedAt(whyFailed(said), true);
   await refresh();
   isLookedAt();
 }
 /* A sync goes on after its answer: its end comes with the Home document. */
 function isLookedAt() {
-  if (!M.looking || homeDoc()?.sync?.state === "syncing") return;
-  Object.assign(M, {looking: false, nothingNew: others().filter(lacksPage).length === lacked});
-  if (M.nothingNew) say("Nothing new.");
+  const sync = homeDoc()?.sync;
+  if (!M.looking || sync?.state === "syncing") return;
+  if (isTrouble(sync)) lookedAt(notSynced(sync), true, true);
+  else lookedAt(others().filter(lacksPage).length === lacked ? "Nothing new." : null);
+}
+function lookedAt(text, isBad = false, isOfSync = false) {
+  Object.assign(M, {looking: false, looked: text && {text, isBad, isOfSync}});
+  if (text) say(text);
   drawSoon();
 }
+/* That it couldn't sync is said only as long as that is so. */
+const looked = () => M.looked?.isOfSync && !isTrouble(homeDoc()?.sync) ? null : M.looked;
 addEventListener("home-changed", isLookedAt);
 const NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet.", noPage = () => h("p", {class: "small muted"}, NO_PAGE);
 /* A form stays as long as something is typed in it. */
@@ -309,7 +319,7 @@ function enterPart() {
   return part("Enter a code", "enter", M.paired ? h("p", {}, pairedWith(M.paired).split("`").map((text, at) => at % 2 ? h("code", {}, text) : text)) : null,
     h("ul", {class: "bare enter"}, list.map(({machine, at}) => machine.has_page || isTyped(machine) ? codeForm(machine, at) : h("li", {}, h("b", {}, machine.name), noPage()))),
     list.some(({machine}) => lacksPage(machine)) && isSynced() ? h("div", {class: "acts"}, btn(M.looking ? "Looking\u2026" : "Look again", lookAgain, "look for pages"),
-      M.nothingNew ? h("span", {class: "small muted"}, "Nothing new.") : null) : null);
+      looked() ? h("span", {class: looked().isBad ? "small bad" : "small muted"}, looked().text) : null) : null);
 }
 
 /* --- the part --- */

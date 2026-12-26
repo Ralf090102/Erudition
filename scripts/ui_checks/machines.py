@@ -1027,8 +1027,8 @@ def check_look_again_asks_for_a_sync_and_says_what_came(site: Callable[..., Site
     page = s.open(DESK)
     asked: list[Request] = []
     page.on("request", lambda request: asked.append(request) if request.url.endswith("/api/sync") else None)
-    state = ["synced"]
-    answers(page, "/api/home", lambda home: home.update(sync={"state": state[0], "at": None, "lines": [], "files": []}))
+    state, lines = ["synced"], ["The remote didn't answer"]
+    answers(page, "/api/home", lambda home: home.update(sync={"state": state[0], "at": None, "lines": lines, "files": []}))
     poll(page)
     go(page, MACHINES_TAB)
     again = its_part(page, "Enter a code").get_by_role("button", name="Look again")
@@ -1045,6 +1045,20 @@ def check_look_again_asks_for_a_sync_and_says_what_came(site: Callable[..., Site
     state[0] = "synced"
     poll(page)
     its_part(page, "Enter a code").get_by_text("Nothing new.").wait_for()
+    state[0] = "failed"
+    for why, said in ((lines[:], "Not synced: The remote didn't answer."), ([], "Not synced.")):
+        lines[:] = why
+        again.click()
+        its_part(page, "Enter a code").get_by_text(said, exact=True).wait_for()
+        assert its_part(page, "Enter a code").get_by_text("Nothing new.").count() == 0 and page.locator("#said").inner_text() == said
+    state[0], is_lost = "synced", [True]
+    poll(page)
+    its_part(page, "Enter a code").get_by_text("Not synced.").wait_for(state="hidden")
+    page.route("**/api/sync", lambda one: one.route.abort() if is_lost else one.fallback())
+    again.click()
+    its_part(page, "Enter a code").get_by_text("No answer came. Try again.").wait_for()
+    is_lost.clear()
+    s.expects_no_answers()
     state[0] = "syncing"
     again.click()
     busy.wait_for()

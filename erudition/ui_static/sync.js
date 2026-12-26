@@ -11,19 +11,22 @@ let timer = 0;
 
 export const isTrouble = sync => !!sync && ["failed", "conflict", "held"].includes(sync.state);
 
+const whyNot = sync => (sync.lines ?? []).join(". "), isHeld = sync => sync.state === "held" && sync.files.length > 0;
+/* What a sync in trouble says of itself. */
+export const notSynced = sync => isHeld(sync)
+  ? `Not synced: ${sync.files.map(access).join(" and ")} changed ${S.elsewhere ? `on ${S.elsewhere.host}` : "here"} and ${sync.files.length === 1 ? "waits" : "wait"} for your word.`
+  : whyNot(sync) ? `Not synced: ${whyNot(sync)}.` : "Not synced.";
+
 export function syncLine(sync, key = "sync") {
   if (!sync || sync.state === "off") return h("p", {class: "small muted"}, "This vault isn't synced.");
   if (sync.state === "syncing") return h("p", {class: "small muted"}, "Syncing…");
-  const why = (sync.lines ?? []).join(". ");
   /* It sends the files as they are shown: other files, another control. */
   const version = sync.state === "held" ? sync.version : "";
   const now = version && S.elsewhere ? doItThere() : btn("Sync now", () => syncNow(version), version ? `${key} ${version}` : key, isTrouble(sync) ? "" : "text");
   if (!isTrouble(sync)) return h("p", {class: "small muted"}, `Synced ${when(sync.at)} `, now);
-  return h("div", {class: "trouble"}, h("p", {class: "bad small"}, sync.state === "held" && sync.files.length
-    ? `Not synced: ${sync.files.map(access).join(" and ")} changed ${S.elsewhere ? `on ${S.elsewhere.host}` : "here"} and ${sync.files.length === 1 ? "waits" : "wait"} for your word.`
-    : why ? `Not synced: ${why}.` : "Not synced."),
-    sync.state === "held" && sync.files.length && /; |\. /.test(why) ? h("p", {class: "small muted"}, `${why}.`) : null,
-    sync.state === "held" && sync.files.length && !S.elsewhere ? h("p", {class: "small muted"}, "“Sync now” sends them to your other machines, where they decide what each account may see.") : null, now);
+  return h("div", {class: "trouble"}, h("p", {class: "bad small"}, notSynced(sync)),
+    isHeld(sync) && /; |\. /.test(whyNot(sync)) ? h("p", {class: "small muted"}, `${whyNot(sync)}.`) : null,
+    isHeld(sync) && !S.elsewhere ? h("p", {class: "small muted"}, "“Sync now” sends them to your other machines, where they decide what each account may see.") : null, now);
 }
 /* "the list of machines and accounts (System/machines.toml)" */
 const access = path => `${/lock/i.test(stem(path)) ? "the approved access list" : "the list of machines and accounts"} (${path})`;
