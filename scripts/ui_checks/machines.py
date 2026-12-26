@@ -196,28 +196,55 @@ def long_log(vault: Path) -> None:
     ui_world.daily(vault, "2026-03-10", lines)
 
 
+def many_memories(vault: Path) -> None:
+    """The personal account's of thirty beds in the garden, and one of the work account."""
+    home, memory = vault.parent / "home", "---\nname: {}\ndescription: What grows there.\n---\n\nBeans.\n"
+    ui_world.write(home, ".claude-acme/projects/-code-shop/memory/shop.md", memory.format("The shop"))
+    for i in range(30):
+        ui_world.write(home, f".claude/projects/-code-garden/memory/bed-{i}.md", memory.format(f"Bed {i}."))
+
+
 # --- there and back ---------------------------------------------------------------
 
 
 def check_another_machines_page_opens_and_back_finds_the_view_as_it_was(site: Callable[..., Site]) -> None:
-    """Eval 1, from the click on: the strip names the host, and the browser's
-    Back finds the view, its scroll, its opened parts and a half-typed line."""
-    s = two(site, long_log)
+    """Eval 1, from the click on: the strip names the host, whose list of the
+    machines leads nowhere, also to one that it is paired with. The browser's
+    Back finds the view, its scroll, what was opened and closed, the filter
+    and a half-typed line; another login in the tab finds none of it."""
+    s = two(site, many_memories)
     s.pair()
-    page = s.open(DESK, at="#/log")
-    page.get_by_text("Line 0 of the day").wait_for()
-    page.evaluate("scrollTo(0, 700)")
-    page.get_by_label("Add to inbox", exact=True).fill("Half a line")
+    s.pair(DESK, LAPTOP)
+    page = s.open(DESK, at="#/memories")
+    bed = lambda number: page.locator(".memory", has=page.locator("b", has_text=f"Bed {number}."))  # noqa: E731
+    only, line, marked = page.get_by_label("Show only memories with this text"), page.get_by_label("Add to inbox", exact=True), page.locator("#rail .machines li[aria-current=true]")
+    go(page, f"#/memories?open={bed(20).get_attribute('id').removeprefix('memory-')}")
+    only.fill("beans")
+    bed(20).locator("summary").click()
+    bed(7).locator("summary").click()
+    line.fill("Half a line")
+    page.evaluate("scrollTo(0, 300)")
+    assert marked.locator(".name").inner_text() == DESK
     goes_to(page, LAPTOP)
     assert urlsplit(page.url).fragment in ("", "/"), page.url
     title(page, "Tuesday 10 March")
     assert page.title().startswith(f"{LAPTOP} · "), page.title()
+    assert marked.locator(".name").inner_text() == LAPTOP
+    rail = page.locator("#rail .machines")
+    assert rail.locator("a, button, [role=link]").count() == 0 and rail.locator("ul + p").inner_text() == f"Other machines open from {DESK}"
     page.go_back()
-    page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/#/log$"))
+    page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/#/memories\?open="))
     page.wait_for_selector("#app[aria-busy=false]")
-    soon(page, lambda: page.evaluate("scrollY") == 700)
-    assert page.get_by_label("Add to inbox", exact=True).input_value() == "Half a line"
-    assert strip(page).is_hidden() and not page.title().startswith(LAPTOP)
+    soon(page, lambda: page.evaluate("scrollY") == 300)
+    assert (only.input_value(), line.input_value()) == ("beans", "Half a line")
+    assert [bed(number).evaluate("el => el.open") for number in (7, 8, 20)] == [True, False, False]
+    assert strip(page).is_hidden() and not page.title().startswith(LAPTOP) and marked.locator(".name").inner_text() == DESK
+    goes_to(page, LAPTOP)
+    page.goto(s.new_link(DESK, "acme"))
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert urlsplit(page.url).fragment in ("", "/") and page.locator("#capture-text").input_value() == "", page.url
+    go(page, "#/memories")
+    assert only.input_value() == ""
 
 
 VIEWS_OF_FIVE = ("#/memories", f"#/project/{BAKERY}", "#/health", "#/log", "#/settings/about")

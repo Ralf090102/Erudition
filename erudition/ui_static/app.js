@@ -203,12 +203,12 @@ function settle() {
   if (!restore) return;
   S.restore = null;
   S.hold = restore.top;
-  const name = S.route.params.get("at"), heading = !restore.top && name && headingAt(name);
+  const isNew = !restore.top && !restore.asLeft, name = S.route.params.get("at"), heading = isNew && name && headingAt(name);
   if (heading) heading.scrollIntoView();
   else scrollTo(0, restore.top);
   if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
-  if (opened && !restore.top) $(`memory-${opened}`)?.scrollIntoView();
+  if (opened && isNew) $(`memory-${opened}`)?.scrollIntoView();
 }
 /* An image that arrives moves what is below it; stay until the reader moves. */
 addEventListener("grown", () => { if (S.hold) scrollTo(0, S.hold); });
@@ -302,10 +302,11 @@ async function begin() {
 /* What the tab leaves for another machine's page: that page is another
    document, so this one is made anew on the way back. */
 function setAside() {
-  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, open: [...S.open], all: [...S.all], line: $("capture-text").value}));
+  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
 }
 /* By the browser's Back to the entry it was left at, or by the other page's
-   link to this one, which names no view. */
+   link to this one, which names no view. What its address asked for was done
+   before. */
 function pickUp() {
   const trip = JSON.parse(kept("trip")), known = history.state?.id;
   keep("trip", null);
@@ -313,6 +314,8 @@ function pickUp() {
   if (!known) history.replaceState({id: trip.id, from: null, top: trip.top}, "", trip.at || "#/");
   for (const key of trip.open) S.open.add(key);
   for (const key of trip.all) S.all.add(key);
+  S.filter = trip.filter;
+  left.set(trip.id, {top: trip.top, asLeft: true});
   if (!trip.line || $("capture-text").value) return;
   $("capture-text").value = trip.line;
   $("capture-text").dispatchEvent(new Event("input"));

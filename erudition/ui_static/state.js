@@ -4,7 +4,7 @@
 export const S = {
   key: null, thread: null, out: false, gone: false, loadedAt: null,
   route: {name: "home", arg: "", params: new URLSearchParams()}, entry: null, restore: null,
-  home: null, all: new Set(), open: new Set(), focus: null,
+  home: null, all: new Set(), open: new Set(), filter: "", focus: null,
   changes: 0, look: null, settings: {}, elsewhere: null,
 };
 export const UNDO_MS = 6_000;

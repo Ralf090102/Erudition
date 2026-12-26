@@ -9,7 +9,7 @@ import {call, read} from "./server.js";
 import {notify} from "./toasts.js";
 import {homeDoc, refresh} from "./rail.js";
 
-const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
+const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
 /* What there is to tidy (v21/15): `given` is what the server said last,
    `whose` the threads it was last drawn for. */
 const T = {asked: 0, given: null, error: null, whose: null};
@@ -48,9 +48,9 @@ async function loadTidy() {
 }
 function enter() {
   const id = S.route.params.get("open");
-  if (id) {
+  if (id && !S.restore?.asLeft) {
     S.open.add(`memory ${id}`);
-    M.filter = "";
+    S.filter = "";
   }
   load();
 }
@@ -309,14 +309,14 @@ function view() {
 }
 function drawn() {
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
-  const tidy = toTidy(), words = M.filter.trim().toLowerCase();
+  const tidy = toTidy(), words = S.filter.trim().toLowerCase();
   handOver(tidy.same);
   const shown = M.list.filter(memory => [memory.title, memory.description, memory.text].some(text => text.toLowerCase().includes(words)) || editOf(memory));
   const gone = [...edits.values()].filter(edit => edit.kind === "memory" && !M.list.some(memory => memory.id === edit.id));
   const named = new Map(shown.map(memory => [groupOf(memory), groupName(memory)]));
   const groups = [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)));
-  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { M.filter = event.target.value; draw(); }});
-  box.value = M.filter;
+  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { S.filter = event.target.value; draw(); }});
+  box.value = S.filter;
   return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null,
     M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), newSince(), M.list.length ? [tidySection(tidy), box] : null,
     gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
