@@ -178,6 +178,8 @@ class Shown:
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
+LAST = r"in the last seconds wasn't saved"
+"""What a tab that was shut out says of what it still had to send."""
 ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
@@ -185,9 +187,11 @@ ASKS = {
     "fold": ("/api/fold-group", True),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
-NOT_DONE = {  # "No answer came, so it isn't known" claims neither
-    "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
-    "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
+UNSURE = "No answer came, so this may be "
+"""What the page says when nobody told it how its change ended. That claims neither."""
+NOT_DONE = {
+    "approve": rf"Not saved|This draft changed|handled elsewhere|{LAST}", "discard": rf"Not saved|This draft changed|handled elsewhere|{LAST}",
+    "restore": r"Not undone", "add": rf"Not added|{LAST}", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
     "add an objective": OBJECTIVE, "keep": r"Not kept|Not brought back", "mark": r"Couldn't mark",
     "fold": r"in this tab only",
@@ -1192,6 +1196,9 @@ class Judge:
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
+            if any(UNSURE in text for text in said):
+                self.claims.remove(claim)
+                continue
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)

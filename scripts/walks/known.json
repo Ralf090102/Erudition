@@ -1,18 +1,13 @@
 {
   "open": [
-    "open/R1-1.json",
     "open/R1-2.json",
-    "open/R1-3.json",
     "open/R2-1.json",
-    "open/R2-2.json",
-    "open/R2-3.json",
     "open/R2-4.json",
     "open/R2-5.json",
     "open/R2-6.json",
     "open/R2-7.json",
     "open/R2-8.json",
     "open/R2-9.json",
-    "open/R2-10.json",
     "open/R2-11.json",
     "open/R2-12.json",
     "open/R3-1.json",
@@ -25,9 +20,7 @@
     "open/R4-3.json",
     "open/R4-4.json",
     "open/R4-5.json",
-    "open/R4-7.json",
     "open/R4-8.json",
-    "open/R4-9.json",
     "open/R4-10.json",
     "open/R4-11.json",
     "open/R4-12.json",
@@ -57,11 +50,10 @@
     "lines-of-the-log-for-one-who-may-log.json": ["open/R4-1.json"],
     "mark-goes-with-its-memory.json": ["open/R4-3.json"],
     "memory-deleted-at-the-second-try.json": ["open/R4-3.json"],
-    "old-refusal-drawn-again.json": ["open/R2-2.json", "open/R4-21.json"],
+    "old-refusal-drawn-again.json": ["open/R4-21.json"],
     "refusal-of-another-project-drawn-again.json": ["open/R4-2.json"],
     "reword-undone-after-all-was-removed.json": ["open/R4-1.json"],
     "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"],
-    "theme-whose-file-goes.json": ["open/R2-11.json"],
-    "version-while-a-save-was-lost.json": ["open/R2-2.json"]
+    "theme-whose-file-goes.json": ["open/R2-11.json"]
   }
 }
