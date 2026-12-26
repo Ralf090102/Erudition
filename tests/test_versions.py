@@ -1823,7 +1823,7 @@ def test_a_damaged_version_that_a_session_runs_from_is_left_and_the_message_says
     code, out = machine.upgrade(capsys)
 
     assert code == 1 and machine.told()["check"] == check
-    assert f"({why}; close the sessions that run from " in out[-1] and " and try again)" in out[-1], out
+    assert f"({why}; close the sessions and pages that run from " in out[-1] and " and try again)" in out[-1], out
     assert (machine.versions.folder(NEW).stat().st_ino, machine.names(), machine.says()) == (was, [OLD, NEW], f"erudition {OLD}")
 
 
@@ -1845,7 +1845,7 @@ def test_a_changed_folder_that_a_session_runs_from_is_left_and_not_used(machine,
         machine.install(OLD)
         code, out = machine.upgrade(capsys)
         session.stdin.close()
-    assert code == 1 and f"erudition/more.py isn't in it; close the sessions that run from {machine.versions.folder(NEW)} and try again" in out[-1]
+    assert code == 1 and f"erudition/more.py isn't in it; close the sessions and pages that run from {machine.versions.folder(NEW)} (a page's server ends ten minutes after its last tab) and try again" in out[-1]
     assert (machine.current(), machine.names()) == (f"{OLD}\n".encode(), [OLD, NEW])
 
 
@@ -2690,7 +2690,7 @@ def test_a_killed_move_whose_launcher_cannot_be_written_later_either_is_taken_ba
 @pytest.mark.parametrize("pin", [NEW, ABOVE], ids=["the pin is in use", "a newer pin"])
 def test_the_launcher_comes_back_after_uv_has_put_its_program_there_again(unmoved, capsys, pin):
     """Nobody can tell a `uv tool install --force` that was to mend something
-    from one that wasn't, so NEW is made anew before it is used again. The
+    from one that wasn't, so NEW isn't relied on, and made anew where it is wanted. The
     way back stays what it was, or is NEW, in which nobody has seen any damage."""
     assert unmoved.upgrade(capsys)[0] == 0
     unmoved.install("0.10.5")
@@ -3019,7 +3019,7 @@ def as_the_sentence_says(machine: BeforeTheMove, newest: str = NEW) -> None:
 
 
 def not_trusted(machine: BeforeTheMove, version: str) -> str:
-    return f"↷ upgrade: {machine.program} isn't Erudition's launcher, as after a repair, so {version} is made anew before it is used again"
+    return f"↷ upgrade: {machine.program} isn't Erudition's launcher, as after a repair, so this run doesn't rely on the {version} that is there"
 
 
 @pytest.mark.timeout(300)
@@ -3130,7 +3130,7 @@ def test_while_a_session_runs_from_the_damaged_version_uvs_program_stays(hurt, c
         code, out = hurt.upgrade(capsys)
     assert code == 1 and out[-1] == (
         f"❌ upgrade: {NEW} wasn't installed: it couldn't be installed ({why}; "
-        f"close the sessions that run from {hurt.versions.folder(NEW)} and try again); uv's {NEW} is still in use")
+        f"close the sessions and pages that run from {hurt.versions.folder(NEW)} (a page's server ends ten minutes after its last tab) and try again); uv's {NEW} is still in use")
     assert hurt.program.read_bytes() == program and hurt.says() == f"erudition {NEW}"
     assert hurt.upgrade(capsys)[0] == 0 and files_of(hurt.versions.folder(NEW)) == hurt.whole
 
@@ -3149,7 +3149,7 @@ def test_through_uvx_a_damaged_version_is_mended_and_an_older_one_stands_in(unmo
     with monkeypatch.context() as session:
         session.setattr(Versions, "is_in_use", lambda self, version, folder=None: version == ABOVE)
         code, out = unmoved.upgrade(capsys, prefix=prefix)
-    assert code == 1 and "close the sessions that run from" in out[-1] and unmoved.says() == f"erudition {NEW if older == 'whole' else ABOVE}", out
+    assert code == 1 and "close the sessions and pages that run from" in out[-1] and unmoved.says() == f"erudition {NEW if older == 'whole' else ABOVE}", out
 
     code, out = unmoved.upgrade(capsys, prefix=prefix)
 

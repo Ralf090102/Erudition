@@ -904,7 +904,7 @@ def no_folder(link: Path) -> str:
 
 
 def _close(folder: Path) -> str:
-    return f"close the sessions that run from {folder} and try again"
+    return f"close the sessions and pages that run from {folder} (a page's server ends ten minutes after its last tab) and try again"
 
 
 def _held_to(wheel: Wheel, path: Path) -> bytes:

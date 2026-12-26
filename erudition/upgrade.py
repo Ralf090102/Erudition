@@ -1285,7 +1285,7 @@ class _Beside:
         used = versions.named()
         if used and used not in versions.damaged and self.tool and self.on_the_path() == "another" and _source(self.tool.folder) == "pypi":
             self.suspect, versions.damaged[used] = used, "a repair has begun"
-            print(f"↷ upgrade: {self.place} isn't Erudition's launcher, as after a repair, so {used} is made anew before it is used again")
+            print(f"↷ upgrade: {self.place} isn't Erudition's launcher, as after a repair, so this run doesn't rely on the {used} that is there")
 
     def refuse_to_mend_itself(self, target: str) -> None:
         """Nothing can take away the folder that it runs from."""
