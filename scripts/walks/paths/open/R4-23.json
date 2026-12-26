@@ -1,0 +1,11 @@
+{
+  "name": ["R4", "thread/title, as the last question for it failed", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "net", "tab": 0, "on": "read", "how": "refused", "status": 500, "then": 0},
+    {"do": "outside", "what": "a draft is added", "n": 71142}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “(18) Erudition · Plan the beds”; a new tab shows “(19) Erudition · Plan the beds”"
+}

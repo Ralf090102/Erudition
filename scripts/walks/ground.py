@@ -58,6 +58,8 @@ class Ground:
         """What other machines pushed, by its place here: a sync may bring it."""
         self.texts: dict[str, tuple[tuple[int, ...], str]] = {}
         """Each file as it was read last, with what tells that it is still the same."""
+        self.held_until: dict[str, float] = {}
+        """When another program let go of each file that it held."""
 
     # --- the world -----------------------------------------------------------
 
@@ -68,6 +70,7 @@ class Ground:
         world.again(self.root)
         self.pushed.clear()
         self.texts.clear()
+        self.held_until.clear()
         self.elapsed = self.jumped = 0.0
         self.version = ""
         self.later.clear()
@@ -185,6 +188,7 @@ class Ground:
     def hold(self, path: Path, is_held: bool) -> None:
         """Another program takes this file for itself, or lets it go."""
         (holds.OWN.add if is_held else holds.OWN.discard)(str(path))
+        self.held_until[path.relative_to(self.vault.parent).as_posix()] = float("inf") if is_held else self.elapsed
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
         self._tell_time()
 

@@ -41,6 +41,8 @@ word of what stands in it."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"
+ASIDE = "01-Projects/Bakery/Bakery-Decisions.md"
+"""Decisions that have a note of their own beside the project's."""
 DOUGH = f"01-Projects/Menu/{LENT}dough.md"
 """A note whose very name goes with the folder that is lent, as `SECRET`'s is hidden at all times."""
 DAILY, EARLIER = "Daily/2026-03-10.md", "Daily/2026-03-05.md"
@@ -402,6 +404,7 @@ def build(root: Path) -> None:
     for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
                       BEDS: f"---\ntype: note\n---\n\n# Beds\n\nTwo beds, each 3 m long, {HIDDEN}long. See [[Garden]].\n",
                       SECRET: f"# Plot\n\nIt lies behind the shed, {HIDDEN}shed.\n",
+                      ASIDE: "# Bakery decisions\n\n- 2026-03-08: rye on Fridays alone.\n- 2026-01-20: no deliveries.\n",
                       DOUGH: f"# Dough\n\nIt rests for an hour, {LENT}rests.\n",
                       "02-Archive/Old-Oven.md": f"# Old oven\n\nThe oven before this one, {HIDDEN}old.\n",
                       "00-Inbox/2026-03-09-seeds.md": f"---\n---\n\nAsk for seeds {HIDDEN}inbox\n",

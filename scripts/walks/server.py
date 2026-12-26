@@ -598,7 +598,7 @@ class Try:
 
     def _is_held(self, write: Write) -> bool:
         """Whether another program holds a file that this writes."""
-        own = {str(Path(path).relative_to(self.stage.root)) for path in holds.OWN}
+        own = {Path(path).relative_to(self.stage.vault.parent).as_posix() for path in holds.OWN}
         return any(right.files.fullmatch(rel) for right in write.may for rel in own)
 
     def _send(self, tab: Tab, write: Write, is_again: bool = False) -> None:

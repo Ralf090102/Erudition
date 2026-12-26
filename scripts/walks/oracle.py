@@ -395,6 +395,8 @@ class Judge:
     """The drafts whose new text begins with a project's name, which the server refuses."""
     unread_at: float = float("-inf")
     """When another program held a file last."""
+    harmed_at: float = 0
+    """When the disk was compared last."""
     stopped: dict[int, float] = field(default_factory=dict)
     """When each tab said last that its server has stopped."""
     sessions: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -439,7 +441,9 @@ class Judge:
     def _harms(self, now: dict[str, str]) -> None:
         """What changed on the disk since the last look, and nobody asked for."""
         for harm in self.ledger.harms(now, self.stage.pushed):
-            self._say("R2", harm.place, "nothing else on the disk changes", harm.seen)
+            was_held = self.stage.held_until.get(harm.rel, float("-inf")) >= self.harmed_at - 1
+            self._say("R2", harm.place + (", while its file was held" if was_held else ""), "nothing else on the disk changes", harm.seen)
+        self.harmed_at = self.stage.elapsed
 
     # --- a step begins ----------------------------------------------------------
 
@@ -1479,6 +1483,13 @@ class Compared:
         """A page that knows that its server is gone doesn't even ask."""
         return "which couldn't be read a moment ago" if says and (is_so or was_gone) else ""
 
+    def has_failed(self) -> str:
+        """What stands beside every view is Home's document. The last answer to
+        the question for it was none, and nothing here says so."""
+        name = "/api/home"
+        is_so = self.region().split("/")[0] in ("title", "rail") and self.look.missed.get(name, -1) > self.look.known.get(name, -1)
+        return "as the last question for it failed" if is_so else ""
+
     def differs_in_one_thing(self) -> str:
         judge, name, is_tree = self.judge, alone(self.found, self.own, self.new), self.region() == "app/How it got here"
         if name == "only what is selected":
@@ -1542,7 +1553,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
                 break
     if not why and number in judge.broken:
         where, why = "", "after a script failed"
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed()
+    why = why or one.wasnt_read() or one.has_failed() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))
