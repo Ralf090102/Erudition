@@ -220,11 +220,11 @@ def append_log_line(
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
     """The line carrying `^id` in the Daily for `date` (YYYY-MM-DD), if any.
-    Read only: the digest's dry run and its real run both ask it."""
+    Read only: the digest's dry run and its real run both ask it. Raises
+    OSError or UnicodeDecodeError for a Daily that can't be read."""
     try:
-        target = Path(vault) / interface.daily_path(dt.date.fromisoformat(date))
-        text, _ = dailynote.read(target)
-    except (OSError, ValueError):
+        text, _ = dailynote.read(Path(vault) / interface.daily_path(dt.date.fromisoformat(date)))
+    except FileNotFoundError:
         return None
     pattern = re.compile(rf"^\s*- .*\^{re.escape(id)}\s*$")
     return next((line.strip() for line in text.split("\n") if pattern.match(line)), None)

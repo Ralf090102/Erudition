@@ -22,7 +22,13 @@ And the cure itself had one fault: every `PermissionError` was called "Another p
 
 | Place | What one failed open led to | Now |
 |---|---|---|
-| The commits counted for a day (by the cure itself) or a Daily (older than v22), during a digest | The session or the commits of that time never came to a Daily | The next digest begins where this one did, for at most the 45 days that counted commits are kept |
+| The commits counted for a day (by the cure itself) or a Daily (older than v22), during a digest | The session or the commits of that time never came to a Daily | See below |
 | A new Daily, as a sync searches it for secrets (older than v22) | It was committed without a search | Nothing is committed, and the sync says which note it can't read |
 
 Three smaller ones went with them. A digest whose state is held at its end says so in place of a traceback. Drafts of several days wait once for the digest's state, since every other writer waits meanwhile, and only the untold ones are named. A limit that is only looked at waits for nothing.
+
+**What the third reader found (critic 3, 2026-12-27).** The first answer to that table was to let the next digest begin where the failed one did. So one Daily that stayed unreadable kept every later day's commits out, and had its session summarised again at each run, for money. Now the digest keeps in its state what it owes, by name: a session by its transcript, a commit line by its day and project. Everything else goes on as if nothing had failed, a session's Daily is read before the summariser is asked, and what is owed is tried at each run for 45 days, which is as long as counted commits are kept and shorter than a decided draft is remembered. Owed are also:
+
+- a transcript that couldn't be opened, which counted as one without prompts (older than v22),
+- the commits of a repo whose `git log` failed, which came back only if the last run was less than a day ago (older than v22),
+- a Daily that isn't UTF-8, until somebody mends it (older than v22).

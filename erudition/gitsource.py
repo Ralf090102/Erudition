@@ -118,12 +118,14 @@ def commits(repo: Path, since: dt.datetime, email: str) -> list[Commit]:
 
 @dataclass
 class GitReport:
-    """The drafts, the skipped repo folders with the reason for each, and the
-    counted commits by day and project (stored by `store_counted`)."""
+    """The drafts, the skipped repo folders with the reason for each, the
+    counted commits by day and project (stored by `store_counted`), and the
+    projects with a repo whose commits couldn't be read."""
 
     drafts: list[Draft]
     skipped: dict[str, str]
     counted: Counted
+    failed: set[str]
 
 
 def rollup_id(day: dt.date, project: str) -> str:
@@ -206,6 +208,7 @@ def git_lines(
     root = Path(projects_root)
     vault = Path(vault_path).resolve()
     skipped: dict[str, str] = {}
+    failed: set[str] = set()
     local_since = since.astimezone()
     start_day = max(local_since.date(), today - dt.timedelta(days=RETENTION_DAYS))
     start = dt.datetime.combine(start_day, dt.time.min, tzinfo=local_since.tzinfo)
@@ -230,6 +233,7 @@ def git_lines(
             found = commits(repo, start, email=email)
         except GitFailed as exc:
             skipped[folder] = str(exc)
+            failed.add(project)
             continue
         subjects = {e["subject"] for days in counted.values() for e in days.get(project, [])}
         for c in found:
@@ -260,4 +264,4 @@ def git_lines(
                 id=rollup_id(dt.date.fromisoformat(day), project),
                 date=day,
             ))
-    return GitReport(drafts, skipped, counted)
+    return GitReport(drafts, skipped, counted, failed)

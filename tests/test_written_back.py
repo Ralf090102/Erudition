@@ -13,7 +13,7 @@ import page_world
 from erudition import capture, dailynote, digest, git_utils, gitsource, home, memory_sync, pending, refusals, sessions, state, syncing, threadpage, threads, ui
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
-from test_digest import WIDGET_SID
+from test_digest import WIDGET_SID, git
 from test_digest import world as digested  # noqa: F401
 from test_memory_mirror import world as mirrored  # noqa: F401
 from test_page_data import Page
@@ -210,35 +210,117 @@ def test_a_draft_that_was_discarded_never_comes_back(digested, held, reads):  # 
     assert [("may be using it" in one, "nothing was digested" in one) for one in said.errors] == [(True, True)] * (reads > 1)
 
 
-@pytest.mark.parametrize("what", ["Daily", "counted"])
-def test_what_a_digest_couldnt_open_the_next_one_looks_for(digested, held, what):  # noqa: F811
-    """The next one begins where this one did: the session and the commits
-    are of the day before yesterday, the last that this one looks at."""
-    first = dt.datetime(2026, 12, 7, 1, tzinfo=dt.timezone.utc)
-    day = digested.vault / {"Daily": "Daily/2026-12/2026-12-05.md", "counted": f"{WORKDIR}/git-counted/2026-12-01.json"}[what]
-    day.parent.mkdir(parents=True, exist_ok=True)
-    day.write_text({"Daily": "# Today\n\n## Log\n", "counted": "{}"}[what], encoding="utf-8")
-    held.add(day.name)
-    assert any("PermissionError" in one or "may be using it" in one for one in digest.run_digest(digested.ctx(now=first), backfill=True).errors)
+class Digests:
+    """Runs of the digest on made-up days: the session and both commits of
+    `digested` are of December 5th."""
+
+    def __init__(self, world, monkeypatch) -> None:
+        self.world, self.asked = world, []
+        self.daily = world.vault / "Daily/2026-12/2026-12-05.md"
+        self.daily.parent.mkdir(parents=True, exist_ok=True)
+        self.daily.write_text("# Today\n\n## Log\n", encoding="utf-8")
+        summarise = digest.summarise
+        monkeypatch.setattr(digest, "summarise", lambda *given, **more: self.asked.append(given) or summarise(*given, **more))
+
+    def run(self, day: int, hour: int = 12, **more) -> digest.Report:
+        now = dt.datetime(2026, 12, 1, hour, tzinfo=dt.timezone.utc) + dt.timedelta(days=day - 1)
+        return digest.run_digest(self.world.ctx(now=now, **more), backfill=True)
+
+    def commit(self, day: int) -> None:
+        when = {name: f"2026-12-{day:02}T03:00:00+00:00" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
+        git(self.world.root / "Widget", "commit", "-q", "--allow-empty", "-m", f"Commit of the {day}th", env=when)
+
+    def said_of(self, day: int) -> str:
+        note = self.world.vault / f"Daily/2026-12/2026-12-{day:02}.md"
+        return note.read_text(encoding="utf-8") if note.exists() else ""
+
+    @property
+    def owed(self) -> dict[str, str]:
+        return state.load(self.world.vault)["owed"]
+
+
+@pytest.fixture
+def digests(digested, monkeypatch) -> Digests:  # noqa: F811
+    return Digests(digested, monkeypatch)
+
+
+def test_a_daily_that_cant_be_read_costs_only_its_own_lines_and_only_until_it_can(digests, held):
+    held.add(digests.daily.name)
+    for day in (7, 8, 9):
+        digests.commit(day)
+        [session, commits] = digests.run(day, 1).errors
+        assert WIDGET_SID in session and "2026-12-05" in commits
+    assert not digests.asked, "the summariser costs money"
+    assert all("1 commit" in digests.said_of(day) for day in (7, 8, 9))
     held.clear()
-    later = dt.datetime(2026, 12, 10, 12, tzinfo=dt.timezone.utc)
-    assert digest.run_digest(digested.ctx(now=later), backfill=True).errors == []
-    text = (digested.vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
-    assert "^111111112222" in text and "2 commits" in text
-    assert state.load(digested.vault)["last_run"] == later.isoformat()
+    assert digests.run(20).errors == [] and not digests.owed
+    assert "^111111112222" in digests.said_of(5) and "2 commits" in digests.said_of(5) and len(digests.asked) == 1
+    digests.run(21)
+    assert len(digests.asked) == 1
 
 
-def test_what_can_never_be_opened_holds_the_digest_back_no_longer_than_commits_are_known(digested, monkeypatch):  # noqa: F811
-    """A draft that was discarded is known for longer, so none comes back."""
-    def cant_be_opened(*_, **__):
-        raise PermissionError(13, "Permission denied")
+def test_a_daily_that_isnt_text_gets_its_lines_once_it_is_mended(digests):
+    good = digests.daily.read_bytes()
+    digests.daily.write_bytes(good + b"\xff\n")
+    assert len(digests.run(7, 1).errors) == 2
+    digests.daily.write_bytes(good)
+    assert digests.run(20).errors == [] and "2 commits" in digests.said_of(5) and "^111111112222" in digests.said_of(5)
 
-    monkeypatch.setattr(digest, "digest_session", cant_be_opened)
-    now, last = digested.ctx().now, []
-    for days in (0, 30, 100):
-        digest.run_digest(digested.ctx(now=now + dt.timedelta(days=days)), backfill=True)
-        last.append((now + dt.timedelta(days=days) - dt.datetime.fromisoformat(state.load(digested.vault)["last_run"])).days)
-    assert last == [digested.ctx().spec.backfill_days, digested.ctx().spec.backfill_days + 30, gitsource.RETENTION_DAYS]
+
+def test_a_transcript_that_was_held_is_drafted_by_a_later_run(digests, monkeypatch):
+    opened, names = Path.open, [f"{WIDGET_SID}.jsonl"]
+
+    def held_once(path, *given, **more):
+        if path.name in names:
+            names.remove(path.name)
+            raise PermissionError(13, "It is being used by another process", str(path))
+        return opened(path, *given, **more)
+
+    monkeypatch.setattr(Path, "open", held_once)
+    assert any(WIDGET_SID in one for one in digests.run(5).errors) and list(digests.owed) == [WIDGET_SID]
+    assert digests.run(20).pending == ["111111112222"] and not digests.owed
+
+
+@pytest.mark.parametrize("fails", ["the counted commits are held", "git", "the counted commits can't be kept"])
+def test_commits_that_couldnt_be_read_or_counted_are_looked_for_again(digests, held, monkeypatch, fails):
+    """The first run is the last whose window holds them."""
+    counted = gitsource.counted_dir(digests.world.vault)
+    with monkeypatch.context() as broken:
+        if fails == "git":
+            broken.setattr(gitsource, "commits", lambda *_, **__: (_ for _ in ()).throw(gitsource.GitFailed("git log failed")))
+        elif fails == "the counted commits can't be kept":
+            broken.setattr(gitsource, "store_counted", lambda *_: (_ for _ in ()).throw(PermissionError(13, "held")))
+        else:
+            counted.mkdir(parents=True)
+            (counted / "2026-12-01.json").write_text("{}", encoding="utf-8")
+            held.add("2026-12-01.json")
+        digests.run(7, 1)
+    held.clear()
+    assert not (counted / "2026-12-05.json").exists() and "git-20261205-widgetapp" in digests.owed
+    digests.run(20)
+    assert "2 commits" in digests.said_of(5) and (counted / "2026-12-05.json").exists() and not digests.owed
+
+
+def test_a_line_that_a_person_deleted_stays_away_while_another_day_is_owed(digests):
+    digests.commit(6)
+    digests.run(7, 1)
+    digests.run(10)
+    note = digests.world.vault / "Daily/2026-12/2026-12-06.md"
+    note.write_text("# Today\n\n## Log\n", encoding="utf-8")
+    state.save(digests.world.vault, state.load(digests.world.vault) | {"owed": {"git-20261205-widgetapp": "2026-12-07T01:00:00+00:00"}})
+    digests.run(20)
+    assert "commit" not in digests.said_of(6)
+
+
+def test_what_can_never_be_read_is_given_up_before_a_decided_draft_is_forgotten(digests, held):
+    held.add(digests.daily.name)
+    assert digests.run(7, 1).errors and digests.run(51).errors
+    assert digests.run(53).errors == [] and not digests.owed
+
+
+def test_a_dry_run_owes_nothing(digests, held):
+    held.add(digests.daily.name)
+    assert digests.run(7, 1, dry_run=True).errors and "owed" not in state.load(digests.world.vault)
 
 
 def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested, monkeypatch):  # noqa: F811
