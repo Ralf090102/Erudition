@@ -1,0 +1,61 @@
+name: Trial of the walks job
+
+on:
+  push:
+    branches: [v22/trial-walks]
+
+permissions:
+  contents: read
+
+jobs:
+  as-it-is:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev playwright==1.66.1
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: python -m playwright install --with-deps --only-shell chromium
+      - name: The rules find what they are for
+        run: python scripts/walks/run.py --teeth
+      - name: The saved paths
+        run: python scripts/walks/run.py --saved --walkers 3
+
+  with-a-path-that-fails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev playwright==1.66.1
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: python -m playwright install --with-deps --only-shell chromium
+      - name: A path that fails is put among those that have to hold
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          was = pathlib.Path('scripts/walks/paths/open/R1-1.json')
+          held = json.loads(was.read_text(encoding='utf-8'))
+          was.unlink()
+          held['name'] = 'what stands in the inbox field is kept over a reload'
+          pathlib.Path('scripts/walks/paths/trial.json').write_text(json.dumps(held), encoding='utf-8')
+          PY
+      - name: The rules find what they are for
+        run: python scripts/walks/run.py --teeth
+      - name: The saved paths
+        run: python scripts/walks/run.py --saved --walkers 3
