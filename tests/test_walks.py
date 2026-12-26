@@ -533,8 +533,8 @@ def test_the_report_tells_what_was_walked_and_what_wasnt(folder: Path, capsys: p
 
 
 @forks
-@pytest.mark.parametrize("how", [signal.SIGKILL, signal.SIGINT])
-def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how: signal.Signals) -> None:
+@pytest.mark.parametrize("how", ["SIGKILL", "SIGINT"])
+def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how: str) -> None:
     """The runner alone is killed, as by a person or the system: what it
     started runs in groups of its own."""
     log = tmp_path / "log.jsonl"
@@ -548,7 +548,7 @@ def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how
         folder, = tmp_path.glob(f"{run.FOLDER}*")
         assert inside(folder)
         time.sleep(1.5 * run.FOLLOWS_EVERY)  # so long can the sweeper not know what was started last
-        process.send_signal(how)
+        process.send_signal(signal.Signals[how])
         process.wait(LONG)
         until = time.monotonic() + LONG
         while folder.exists() or inside(folder):

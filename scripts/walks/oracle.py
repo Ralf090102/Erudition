@@ -1063,7 +1063,7 @@ class Judge:
         for tab, look in looks.items():
             for text in dict.fromkeys(look.trouble):
                 why = ", while a file is held" if was_held else ""
-                self._say("errors", re.sub(r"\d+", "#", text)[:120] + why, "the page works without an error", text)
+                self._say("errors", re.sub(r"\d+", "#", text)[:120] + why, "the page works without an error", self.stage.why(text) if text.startswith("500 for ") else text)
                 self.broken.add(tab)
             self._secrets(tab, look, is_quiet)
             if look.stopped is not None:
