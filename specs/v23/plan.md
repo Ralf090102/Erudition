@@ -9,9 +9,9 @@ build: sequential
 
 ## Goal
 
-A red CI run means that something is really wrong, and the tests take less time, with no correctness check dropped. And Erudition makes nobody wait for work it could leave out: with the page open in every thread it takes under a tenth of a processor core, and its hooks take about half to two thirds of their time.
+A red CI run means that something is really wrong, and the tests take less time, with no correctness check dropped. And Erudition makes nobody wait for work it could leave out: with the page open in every thread its server takes a quarter of the processor time while nobody uses a page, and its hooks take about half to three quarters of their time.
 
-The first half (01 to 07) was signed off on 2026-12-25. The second (08 to 15) was scoped on 2026-12-26 and is **not signed off yet**.
+The first half (01 to 07) was signed off on 2026-12-25. The second (08 and 10 to 15) was scoped on 2026-12-26 and is **not signed off yet**.
 
 **Proof from outside:** of the first 40 finished runs of Tests after ticket 06 is on `main`, and the runs of Speed in the same days, at most one is a false alarm: red for a time, a clock, a port or a busy machine, with nothing wrong in the change. Ticket 07 counts them.
 
@@ -19,13 +19,14 @@ The first half (01 to 07) was signed off on 2026-12-25. The second (08 to 15) wa
 
 | On the Mac | Before (2026-12-26) | Target |
 |---|---|---|
-| The page's server, as many tabs open as before | about 50% of a core | under 10% |
+| The page's server with about 18 tabs open, while no page is used | about 50% of a core | 12% |
+| The same while one page is used | about 50% | 20% |
 | `git-guard`, each shell command | 104 ms | 65 ms |
 | `session-start` | 1.9 s | under 1 s |
 | `stop` | 0.47 s | 0.35 s |
 | `prompt`, each message | 0.27 s | 0.15 s |
 
-Medians. Windows hasn't been measured: 08 does it, and the PC's targets are the same shares of its own numbers (20, 63, 53, 75 and 55%).
+Medians. Windows hasn't been measured: 08 does it, and the PC's targets are the same shares of its own numbers (25, 40, 63, 53, 75 and 55%). The server's two targets were "under 10%" at first; a better replay (evidence, "The replay done again") showed that this isn't in reach by what the plan allows. 65 ms for the guard is at the edge: a first try reached about 70.
 
 ## Where it comes from
 
@@ -49,8 +50,7 @@ The user, 2026-12-26: a friend who read Erudition's code saw room for ten times 
 | 06 new-tests-report | A pull request says what its new tests cost, and which of them fail when the machine is busy |
 | 07 real-run | Real pull requests through the new checks, then the count of 40 |
 | 08 measure | One script that gives the same numbers on both machines, and the numbers before |
-| 09 one-look | All open tabs share one look at the vault |
-| 10 quiet-tabs | A page that nobody touched for 5 minutes asks every 15 seconds |
+| 10 quiet-tabs | A page that nobody touched for 5 minutes asks every 15 seconds, all such pages at the same moment |
 | 11 lean-hooks | The guard and the prompt hook load only what they use |
 | 12 session-start | A session starts without waiting for the network |
 | 13 stop | The end of a turn asks git its questions at once |
@@ -59,9 +59,9 @@ The user, 2026-12-26: a friend who read Erudition's code saw room for ten times 
 
 ## Order
 
-One ticket at a time, 01 to 06, then 08 to 15; 07 counts meanwhile, and the pull requests of 08 to 14 are among its 40. The tests come first, since 05 gives the speed limits of 09 to 13 their place. Within 01 to 07: 05 and 06 share `tests/test_release_workflow.py`, 01 and 05 share `tests/test_code_rules.py`, 04 and 05 share test files. **Nothing is built before v22 is closed**, since v22 changes these files too.
+One ticket at a time, 01 to 06, then 08 and 10 to 15; 07 counts meanwhile, and the pull requests of 08 to 14 are among its 40. The tests come first, since 05 gives the speed limits of 10 to 13 their place. Within 01 to 07: 05 and 06 share `tests/test_release_workflow.py`, 01 and 05 share `tests/test_code_rules.py`, 04 and 05 share test files. **Nothing is built before v22 is closed**, since v22 changes these files too.
 
-Pull requests: 01 with 02, 03 with 04, 05 with 06; then one each for 08 to 13, and the release.
+Pull requests: 01 with 02, 03 with 04, 05 with 06; then one each for 08 and 10 to 13, and the release.
 
 ## Decisions
 
@@ -80,12 +80,13 @@ Pull requests: 01 with 02, 03 with 04, 05 with 06; then one each for 08 to 13, a
 | D11 | In: the page's server, `git-guard`, `session-start`, `stop`, `prompt`. Out: the MCP server's start and the first read of a very long transcript (Q2) | 0.56 of the 0.7 s are the `mcp` library; the long read comes once after a restart, and keeping it on the disk would be a second copy of private transcripts | all seven |
 | D12 | A page nobody touched for 5 minutes asks every 15 s instead of every second, and at once when it is touched (Q3) | T3 Code says of a hidden tab that it is visible, so use is all the page can go by. The price: a page that is only watched is up to 15 s behind | asking only while visible, as today |
 | D13 | `git-guard` stays a program of its own that loads less (Q4) | the same check in the same place, for about half of what a resident one would save | the page's server answers for it: about 20 ms, but a security check would hang on another process that has to be proven genuine |
-| D14 | A session starts with the notes this machine has; the other machine's come in the background, and the next message says so (Q5) | the network took 1.1 of 1.8 s. The price: the opening summary can miss the other machine's last minutes, and a change of access made there holds some seconds later | waiting at every start |
+| D14 | A session starts with the notes this machine has; the other machine's come in the background, and the next message says so (Q5) | the network took 1.1 of 1.8 s. The price: the opening summary can miss the other machine's last minutes; what a pull brings for the start itself (a newer pin, a changed manifest, the digest's setting, an account's `CLAUDE.md`) counts from the next start on; and a change of access made there holds here once the merge behind the start is done, some seconds later | waiting at every start |
+| D15 | No shared look at the vault for documents that are built one after another (09, dropped on 2026-12-26) | whose a file is must be judged right before it is read. What can be shared without weakening that saves 14% with 18 tabs in use and 3% beside quiet tabs, for the one change that touches what an account may see | the first replay's form, which took half away and didn't keep that rule |
 
 **Settled by the coordinator** (say so if you disagree):
 
-- **A quiet page still learns within a second that its thread went to another account.** The question that a tab asks once a second is also how the owner's page beside a thread is closed when the work account takes the thread over. 10 keeps that part as often as today, without the documents.
-- Whose a file is outranks speed: 09 may share a look only in a way that shows an account no more than today.
+- **A quiet page still learns within a second that its thread went to another account.** The question that a tab asks once a second is also how the owner's page beside a thread is closed when the work account takes the thread over, and how one is that lost its access. 10 keeps that part as often as today for every tab, without the documents. It costs about a tenth of the server's work today.
+- A Stop whose push is refused because the other machine was first merges and pushes once more, instead of a warning. Without that, 12 would bring that warning more often than today.
 - A page doesn't say that it has gone quiet, and there is no setting for it.
 - What git says of a repo's origin is asked anew each time, all repos at once. Nothing is kept: ten questions take 44 ms that way instead of 121, and a kept answer about whose a repo is could be old.
 
@@ -107,9 +108,9 @@ Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 includ
 
 **Asked on 2026-12-26 for 08 to 15, still open:**
 
-4. The second half as it stands here, built one ticket at a time like the first.
+4. The second half as it stands here, the corrected targets of the page's server among it, built one ticket at a time like the first.
 5. Merging its pull requests and releasing 0.26.0, with `erudition pin 0.26.0` from the work account, without asking once the checks and a fresh reviewer are green. What would change what an account may see or do comes to the user first.
-6. Threads that the coordinator starts, on both machines and for both accounts, for these steps and no others: `scripts/hook_speed.py`; the install of 0.26.0 where the page's button can't be used; `erudition bootstrap --scope <work account>` with its dry run shown first, if a hook's command changed; `erudition doctor`.
+6. Threads that the coordinator starts, on both machines and for both accounts, for these steps and no others: `scripts/hook_speed.py` and `scripts/tabs_replay.py`; on the PC the checks of 11 to 13, with a version built from the branch in a folder of its own, on built vaults and never the real one; the install of 0.26.0 where the page's button can't be used; `erudition bootstrap --scope <work account>` with its dry run shown first, if a hook's command changed; `erudition doctor`.
 
 ## Rules for every ticket
 
@@ -118,12 +119,12 @@ Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 includ
 - A limit is never raised to make a red run green, and no run is started again for it. A miss of `Speed` on a release that is still thought false after D9 goes to the user.
 - A probe that writes runs inside pytest, from a checkout's `tests/`, with its temp home.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
-- `specs/backlog.md` is changed when v22 is closed: "A test run that crosses midnight can fail" goes out with 04, "Each hook pays for what it imports" with 11, and three come in: a resident guard (about 20 ms a command by a rough reckoning, needs proof that the answer comes from Erudition, and helps Windows less); the MCP server's start (0.7 s, of which 0.56 s is its library); the first read of a transcript of 161 MB (3.4 s, once after a restart).
-- **08 to 13:** before and after are measured on the same machine, in turns, on a version built from the branch, and never on two at once. The processor's load is written beside the number. A target that isn't reached stops the ticket and goes to the user with the numbers.
+- `specs/backlog.md` is changed when v22 is closed: "A test run that crosses midnight can fail" goes out with 04, "Each hook pays for what it imports" with 11, and four come in: a page's server that builds Home less often (each document takes about 19 ms, and Home is built for nearly each line of any running transcript) or shares its walks (D15's numbers); a resident guard (about 20 ms a command by a rough reckoning, needs proof that the answer comes from Erudition, and helps Windows less); the MCP server's start (0.7 s, of which 0.56 s is its library); the first read of a transcript of 161 MB (3.4 s, once after a restart).
+- **08 to 13:** before (0.25.0, unless a check names another version) and after are measured on the same machine, in turns, on a version built from the branch, and never on two at once. The processor's load is written beside the number. A target that isn't reached stops the ticket and goes to the user with the numbers.
 - **08 to 13:** before a hook or the page's server is changed, the pull request names the one fact that makes the change safe, and shows it by running it.
 
 ## Amendments
 
 - 2026-12-25: signed off by the user, who wants nothing built before v22 is closed. `status` stays `planning` until that day. Then: bring this branch up to `main`, set `status: building`, take the midnight entry out of `specs/backlog.md`, and begin with 01.
-- 2026-12-26: the user adds the speed work (D10 to D14, Q1 to Q5 answered "yes to all"). Tickets 08 to 15 are written and wait for a sign-off of their own.
+- 2026-12-26: the user adds the speed work (D10 to D14, Q1 to Q5 answered "yes to all"). Tickets 08 to 15 are written and wait for a sign-off of their own. A spec critic read them against the code: 23 points, all taken up. The largest were a push that would have been refused (12, rule 7), a change of access that a start could have missed for a whole session (12, rule 2) and a guard that could have allowed when something didn't load (11, rule 4). A replay done again dropped 09 and corrected the server's targets.
 - 2026-12-26: from v22, for 04: v22/08 already keeps test runs away from midnight on the Mac and on Linux, with one of two time zones. A zone that is always at noon, as 04 has it, makes tests fail at some hours, since they hold a fixed time in UTC against a day. 04 is read anew against that before it starts; what is left may be Windows alone.

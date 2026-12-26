@@ -9,9 +9,9 @@
 3. **On the same day,** on each machine:
    - a new session in a thread starts, a harmless command runs and a forbidden one is refused, for the work account;
    - a commit pushed from one machine is told in a session on the other at its next message;
-   - with 18 pages open and none touched for 6 minutes, `--server` shows the questions fall;
+   - with the pages the user has open anyway and none touched for 6 minutes, `--server` shows the questions fall and the pings rise. It reads numbers and opens no page;
    - a page of the personal account beside a thread that the work account takes over shows nothing of it within 2 s.
-4. **The week after:** the same three again, 7 days later, and the table of the plan's targets with both weeks, machine by machine. The number of open tabs is written beside the server's share, reckoned from its pings and questions.
+4. **The week after:** the same three again, 7 days later, and the table of the plan's targets with both weeks, machine by machine. The server's share is taken once while a page is used and once while none is, and for the whole week from its processor time and age. The number of open tabs, reckoned from its pings and questions, stands beside it.
 5. **A target that is missed** goes to the user with its cause and what it would take.
 6. What turns up is fixed as polish, or goes to the backlog by 14's bar.
 

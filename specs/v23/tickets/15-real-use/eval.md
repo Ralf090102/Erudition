@@ -9,7 +9,7 @@
 5. **Claude-runs.** In that week's transcripts and logs no new kind of error of a hook, and no session that was told of a pull twice.
 6. **User-checks.** One question to the user after the week: did a page show something late, or did a session work with old notes?
 
-**The outside check:** the times are Claude Code's own records and the system's own count of processor time, not Erudition's.
+**The outside check:** the times of `session-start` and `stop` are Claude Code's own records, and the server's is the system's count of processor time. Claude Code writes none for a silent `git-guard` or `prompt`: those two are timed by our script alone, and by the system's `time` once on each machine to compare.
 
 ## Done when
 

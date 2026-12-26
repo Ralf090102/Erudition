@@ -341,7 +341,7 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |
 | 11 | [smoke-run](v22/tickets/11-smoke-run/prd.md) | ready | 10 | 6 |
 
-## v23: a red run means something, and less waiting (Erudition 0.26.0; 01 to 07 signed off 2026-12-25, 08 to 15 not yet; sequential)
+## v23: a red run means something, and less waiting (Erudition 0.26.0; 01 to 07 signed off 2026-12-25, 08 and 10 to 15 not yet; sequential)
 
 Nothing is built before v22 is closed (the user).
 
@@ -355,10 +355,10 @@ Nothing is built before v22 is closed (the user).
 | 06 | [new-tests-report](v23/tickets/06-new-tests-report/prd.md) | ready | 05 | 6 |
 | 07 | [real-run](v23/tickets/07-real-run/prd.md) | ready | 01 to 06; counts while 08 to 14 are built | 7 |
 | 08 | [measure](v23/tickets/08-measure/prd.md) | draft | 05 | 7 |
-| 09 | [one-look](v23/tickets/09-one-look/prd.md) | draft | 08 | 8 |
-| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | draft | 09 | 9 |
-| 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | draft | 08 | 10 |
-| 12 | [session-start](v23/tickets/12-session-start/prd.md) | draft | 11 | 11 |
-| 13 | [stop](v23/tickets/13-stop/prd.md) | draft | 12 | 12 |
-| 14 | [release-26](v23/tickets/14-release-26/prd.md) | draft | 09 to 13 | 13 |
-| 15 | [real-use](v23/tickets/15-real-use/prd.md) | draft | 14 | 14 |
+| 09 | one-look | dropped 2026-12-26, before it was signed: v23's D15 | – | – |
+| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | draft | 08 | 8 |
+| 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | draft | 10 | 9 |
+| 12 | [session-start](v23/tickets/12-session-start/prd.md) | draft | 11 | 10 |
+| 13 | [stop](v23/tickets/13-stop/prd.md) | draft | 12 | 11 |
+| 14 | [release-26](v23/tickets/14-release-26/prd.md) | draft | 10 to 13 | 12 |
+| 15 | [real-use](v23/tickets/15-real-use/prd.md) | draft | 14 | 13 |
