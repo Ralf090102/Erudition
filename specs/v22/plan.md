@@ -120,3 +120,4 @@ Asked in one go at the sign-off. **The user agreed to all of it on 2026-12-25**,
   - Erudition's own notes in the vault are tidied. What a work account may not write there (two sentences in the note interface, two finished reviews to the archive) is done in a personal-account thread that the coordinator starts, beside the steps named in "Needed from the user".
 - 2026-12-25: 05 also wrote `backlog-judged.md`, the evidence for each verdict; it is on the ticket's list now.
 - 2026-12-25: 08 starts in parts before 06 and 07 are merged, with the fixes whose files no running ticket touches ([parts](tickets/08-first-fixes/parts.md)).
+- 2026-12-26: the walker keeps its map as JSON and needs a claim in `oracle.py` for each control that writes, so 06 and 07 may touch those files of `scripts/walks/` for what they add themselves. They start from 03 merged on trial, while its checks 1, 2 and 7 and its critic are still running.
