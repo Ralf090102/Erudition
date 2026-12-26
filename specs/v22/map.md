@@ -322,6 +322,7 @@ Up to three tabs are open, of the owner and of a work account.
 
 | Control | Why |
 |---|---|
+| `#away` | the strip above another machine's page, which is no control: `drawn` takes its `aside` for an `a` |
 | `* *` | what `field` and `named` make of their names: each stands on the map under the name its caller gives |
 | `access done` | a heading that only holds the focus |
 | `access of` | a heading that only holds the focus |
@@ -330,6 +331,10 @@ Up to three tabs are open, of the owner and of a work account.
 | `access waiting` | a heading that only holds the focus |
 | `all offers *` | `all *` over more than twenty offers: the same control over a longer list |
 | `all zones *` | `all *` over more than ten zones: the same control over a longer list |
+| `back to visitor` | as `rail machine *`: it stands on another machine's page only |
+| `code` | a heading that only holds the focus |
+| `code show` | as `machine pages` |
+| `enter` | a heading that only holds the focus |
 | `fix *` | `stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each |
 | `fold *` | `healthPanel` draws it, which no view shows any more; the folds of the other parts have their own line |
 | `fold unopened *` | stands only where this machine keeps sessions for 30 days or more and none opened the memory: the walk's world is a day old. Its row is the one of `fold same *` |
@@ -337,14 +342,25 @@ Up to three tabs are open, of the owner and of a work account.
 | `install no *` | as `install *` |
 | `install yes *` | as `install *` |
 | `licence *` | leads to a text file, which is the browser's own view; leaving the page is walked by a reload and by closing the tab |
+| `look for pages` | as `machine pages` |
+| `machine pages` | the switch stands only once `door.RELEASED` is on; scripts/ui_checks/machines.py turns it on and off, also with a reload and a lost answer in between |
+| `machine pages again` | as `machine pages` |
 | `more amendment * *` | `more *` on an amendment of the roadmap: the same control over a longer text |
 | `obsidian` | leads out of the browser, to Obsidian |
 | `offer *` | stands only when a zone that opens links to a closed folder outside every zone; tests/test_access_runs.py goes through it |
 | `open in t3` | leads out of the page, to T3 Code |
 | `open in t3 *` | leads out of the page, to T3 Code |
+| `pair code *` | as `typed *` |
+| `paired` | a heading that only holds the focus |
 | `peek title` | the heading of the peek, as `title` |
+| `rail machine *` | a walk has one machine, and before `door.RELEASED` is on no name in the sidebar leads anywhere; scripts/ui_checks/machines.py goes to the other machine and back |
+| `rail pair again` | as `rail machine *`: it stands in what is said when the other machine forgot the pairing |
+| `remove *` | as `machine pages`, and only once another machine is paired |
+| `remove no *` | as `remove *` |
+| `remove yes *` | as `remove *` |
 | `share` | a figure that only holds the focus; pressing it does nothing |
 | `title` | a heading that only holds the focus; pressing it does nothing |
+| `typed *` | as `machine pages`: the field for a code that another machine shows |
 | `unopened cancel *` | as `fold unopened *` |
 | `unopened delete *` | as `fold unopened *` |
 | `unopened keep *` | as `fold unopened *` |
