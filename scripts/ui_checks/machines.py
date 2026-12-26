@@ -674,6 +674,55 @@ def check_remove_asks_and_ends_the_other_tab_within_two_seconds(site: Callable[.
     s.expects_no_answers()
 
 
+def loses(page: Page, what: str, *ways: str) -> None:
+    """The next requests to `/api/machines/<what>` get no answer: one never
+    reaches the server ("asked"), the other is done there all the same ("answered")."""
+    left = list(ways)
+
+    def lose(one: ThroughTheTailnet) -> None:
+        if not left:
+            return one.fallback()
+        if left.pop(0) == "answered":
+            one.fetch()
+        one.route.abort()
+
+    page.route(f"**/api/machines/{what}", lose)
+
+
+def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Callable[..., Site]) -> None:
+    s = two(site)
+    laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK)
+    its_switch(laptop).click()
+    laptop.locator("#app").get_by_text("On, at https://").wait_for()
+    s.machines.sync()
+    loses(laptop, "code", "answered")
+    asks = its_part(laptop, "Pair another machine")
+    asks.get_by_role("button", name="Show a code").click()
+    asks.get_by_text("No answer came. Try again.").wait_for()
+    asks.get_by_text("A code can still be used that isn't shown here. A new one takes its place.").wait_for()
+    code = show_a_code(laptop)
+    assert asks.get_by_text("No answer came.").count() == 0
+    go(desk, MACHINES_TAB)
+    loses(desk, "pair", "asked", "answered")
+    field = code_field(desk, LAPTOP)
+    field.fill(code)
+    field.press("Enter")
+    desk.locator("#app").get_by_text("No answer came. Try again.").wait_for()
+    assert squeeze(field.input_value()) == code
+    field.press("Enter")
+    desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
+    machine_link(desk, LAPTOP).wait_for()
+    loses(laptop, "remove", "asked", "answered")
+    part = its_part(laptop, "Paired machines")
+    for said in (f"{DESK} wasn't removed. Try again.", f"{DESK} is removed."):
+        part.get_by_role("button", name="Remove").click()
+        laptop.keyboard.press("Shift+Tab")
+        laptop.keyboard.press("Enter")
+        laptop.locator("#app").get_by_text(said).wait_for()
+        assert laptop.locator("#app").get_by_text("wasn't removed").count() == ("wasn't" in said)
+    s.expects_no_answers()
+
+
 def check_a_code_ends_while_one_looks(site: Callable[..., Site]) -> None:
     """Eval 5: it runs out, it is typed wrong five times, a newer one of
     another tab takes its place, a reload forgets it. Time is played in the

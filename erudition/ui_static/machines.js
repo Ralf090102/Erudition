@@ -106,6 +106,12 @@ const leftOf = code => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
+/* What was asked for is done all the same when only its answer was lost, so
+   the page looks at how it stands before it says anything. */
+const isLost = said => !!said.error && !said.status;
+const AGAIN = "No answer came. Try again.";
+const whyFailed = said => isLost(said) ? AGAIN : `${reason(said.error)}.`;
+
 /* --- the switch --- */
 
 /* It can be set back while it is turning: the last word is the one kept. */
@@ -118,7 +124,7 @@ async function turnTo(on) {
   M.turn++;
   const said = await call("/api/machines/switch", {on});
   if (M.turning !== turning) return;
-  if (said.error && !said.status) return isUnheard();
+  if (isLost(said)) return isUnheard();
   M.turning = null;
   keep("turning", null);
   M.turn++;
@@ -162,7 +168,7 @@ async function showCode() {
   if (said.code) {
     Object.assign(M, {code: {text: said.code, ends: Date.now() + said.seconds * 1000}, ended: null});
     say(`The code is ${spelled(said.code)}.`);
-  } else M.codeWhy = said.error ? `${reason(said.error)}.` : said.why;
+  } else M.codeWhy = said.error ? whyFailed(said) : said.why;
   passFocus("code", "code show");
   await look();
   draw();
@@ -213,11 +219,13 @@ async function remove(one, name) {
   if (M.removing) return;
   M.removing = one.id;
   draw();
-  const turn = ++M.turn, said = await call("/api/machines/remove", {id: one.id});
-  Object.assign(M, {asking: null, removing: null, told: said.error ? {text: `${one.name} wasn't removed: ${reason(said.error)}.`, bad: true} : {text: `${one.name} is removed.`}});
-  if (!said.error && turn === M.turn) M.state = said;
+  const turn = ++M.turn, said = await call("/api/machines/remove", {id: one.id}), now = isLost(said) ? await read("/api/machines/state", {}) : said;
+  const isGone = !now.error && !now.paired.some(({id}) => id === one.id);
+  const why = isLost(now) ? `No answer came, so it isn't known whether ${one.name} was removed.` : now.error ? `${one.name} wasn't removed: ${reason(now.error)}.` : `${one.name} wasn't removed. Try again.`;
+  Object.assign(M, {asking: null, removing: null, told: isGone ? {text: `${one.name} is removed.`} : {text: why, bad: true}});
+  if (!now.error && turn === M.turn) M.state = now;
   say(M.told.text);
-  passFocus(said.error ? `remove ${name}` : "paired", name);
+  passFocus(isGone ? "paired" : `remove ${name}`, name);
   draw();
   follow();
 }
@@ -234,7 +242,7 @@ const TYPED = {
   late: name => `That code has run out. Show a new one on ${name}.`,
   tries: name => `That code was typed wrong too often. Show a new one on ${name}.`,
 };
-const whyNotPaired = (said, name) => said.error ? `${reason(said.error)}.` : TYPED[said.reason]?.(name) ?? whyNotOpen(said.reason, name, said.detail);
+const whyNotPaired = (said, name) => said.error ? whyFailed(said) : TYPED[said.reason]?.(name) ?? whyNotOpen(said.reason, name, said.detail);
 async function pair(name, edit) {
   if (M.pairing || !edit.now.typed.trim()) return;
   M.pairing = name;
@@ -242,8 +250,9 @@ async function pair(name, edit) {
   M.paired = null;
   draw();
   const said = await call("/api/machines/pair", {machine: name, code: edit.now.typed});
+  if (isLost(said)) await refresh();
   M.pairing = null;
-  if (said.error || said.reason) {
+  if (isLost(said) ? !others().some(machine => machine.name === name && machine.paired) : said.error || said.reason) {
     M.typed.set(name, whyNotPaired(said, name));
     say(M.typed.get(name));
     passFocus(`typed code ${name}`, `code ${name}`);

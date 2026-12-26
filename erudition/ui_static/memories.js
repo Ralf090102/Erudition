@@ -2,7 +2,7 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call, read} from "./server.js";
@@ -248,8 +248,8 @@ function actions(memory, at = "", more = null) {
 const SAME = "same ", UNOPENED = "unopened ";
 /* The groups and the unopened ones that the list holds. */
 function toTidy() {
-  const held = new Map((M.list ?? []).map(memory => [memory.id, memory])), here = ids => ids.map(id => held.get(id)).filter(Boolean);
-  return {same: (T.given?.same ?? []).map(ids => ({ids, memories: here(ids)})).filter(({memories}) => memories.length > 1), unopened: here(T.given?.unopened ?? [])};
+  const held = new Map((M.list ?? []).map(memory => [memory.id, memory])), known = ids => ids.map(id => held.get(id)).filter(Boolean);
+  return {same: (T.given?.same ?? []).map(ids => ({ids, memories: known(ids)})).filter(({memories}) => memories.length > 1), unopened: known(T.given?.unopened ?? [])};
 }
 /* When a memory is from: the day it says it was made, else its file's. */
 function dated(memory) {

@@ -224,13 +224,14 @@ SHOWN = "reaches the page through `here`, `reason` or `stateText` of the page, w
 NOT_THERE = "is in an answer that a page seen from another machine never gets"
 TOLD = "goes to a terminal, a log or an agent, and to no page"
 BY_THE_PAGE = "the page says it in its own words (`again` in `server.js`)"
+IN_CONTEXT = "a failed change goes through `reason`; `context.js`, which 06 may not touch, still shows `refused` as it comes: the coordinator names the host there"
 IN_MODULES = {
     ("access_cli.py", "No zone claims these repos of this machine, so {} can read, change and push them, a .env file in one too: {}. A zone that claims one "
                       "(`erudition zone add … --repos <folder>`) closes it to every account without a grant on it."): NOT_THERE,
     ("access_cli.py", "The erudition.toml in this folder names another vault ({}) than this machine's ({}); say which one you mean with --vault."): TOLD,
     ("access_cli.py", "Can't tell which repos of this machine no zone claims: {}"): NOT_THERE,
     ("access_cli.py", "This machine's own vault can't be told ({}); say which one you mean with --vault."): TOLD,
-    ("contextsettings.py", "this account has no config folder on this machine"): SHOWN,
+    ("contextsettings.py", "this account has no config folder on this machine"): IN_CONTEXT,
     ("doctor.py", "{} lets no hook run but those of whoever manages this machine (`allowManagedHooksOnly`), {}: ask them to allow Erudition's"): SHOWN,
     ("doctor.py", "erudition doctor: couldn't publish this machine's health ({})"): TOLD,
     ("doctor.py", "{} installed; {} is held back on this machine{}"): SHOWN,
@@ -295,3 +296,25 @@ def test_each_sentence_of_the_server_about_a_machine_means_the_right_one():
     found = {(path.name, said) for path in Path(ui.__file__).parent.glob("*.py") if not NO_PART_OF_THE_PAGE.fullmatch(path.stem)
              for said in _sentences(ast.parse(path.read_text(encoding="utf-8"))) if OF_A_MACHINE.search(said)}
     assert found == set(IN_MODULES)
+
+
+ITS_OWN = {"access.js listed", "dom.js ask", "dom.js keep", "machines.js row", "objectives.js close", "objectives.js isEdited"}
+"""A parameter or a local name, called as another script calls a function of its own."""
+
+
+def test_a_script_imports_whatever_it_calls_of_another():
+    """A name that isn't there ends the view it stands in, and only once that
+    line runs: `memories.js` called `here` and never imported it. One that is
+    imported from a script without it ends the whole page."""
+    texts = {name: re.sub(r"/\*.*?\*/", "", (FOLDER / name).read_text(encoding="utf-8"), flags=re.DOTALL) for name in SCRIPTS}
+    by_script = {name: set(re.findall(r"^export (?:async )?(?:function|const|let) ([\w$]+)", text, re.MULTILINE)) for name, text in texts.items()}
+    taken = [(script, source, one.split(" as ")[0].strip()) for script, text in texts.items()
+             for names, source in re.findall(r'import (?:\w+, )?\{([^}]*)\} from "\./([\w.]+)"', text) for one in names.split(",")]
+    assert len(taken) > 300 and not [one for one in taken if one[2] not in by_script[one[1]]]
+    missing = set()
+    for script, text in texts.items():
+        held = set(re.findall(r"^(?:export )?(?:async )?(?:function|const|let) ([\w$]+)", text, re.MULTILINE))
+        held |= {name for names in re.findall(r"^import (.*?) from", text, re.MULTILINE | re.DOTALL) for name in re.findall(r"[\w$]+", names)}
+        held |= {name for line in re.findall(r"^(?:export )?(?:const|let) .*?;$", text, re.MULTILINE | re.DOTALL) for name in re.findall(r", ([\w$]+) = ", line)}
+        missing |= {f"{script} {name}" for name in set().union(*by_script.values()) - held if re.search(rf"(?<![\w.$\"'`-]){re.escape(name)}\(", text)}
+    assert missing == ITS_OWN
