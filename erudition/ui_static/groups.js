@@ -8,8 +8,9 @@
    Whether a group is open is remembered for the account by the server. What
    a person pressed here counts until a document that was asked for after it
    was saved says the same, so a document that was on its way turns nothing
-   back, and a press in another tab shows here too. A save that no answer came
-   to can have been done; one that was refused counts in this tab alone. */
+   back. Once `SETTLES` ms went by, such a document counts whatever it says: it
+   was pressed in another tab. A save that no answer came to can have been
+   done; one that was refused counts in this tab alone. */
 
 import {S, address, draw, drawSoon} from "./state.js";
 import {h} from "./dom.js";
@@ -22,24 +23,33 @@ const nameOf = group => group.name || "Unnamed group";
 
 /* --- folded or open --- */
 
-/* What was pressed, by the group's id: `{open, saved}`, `saved` the count of
-   saves that were answered by then. A view notes with `asOf` which count its
-   document was asked for at. */
-const presses = new Map();
+/* What was pressed, by the group's id: `{open, saved, settles}`, `saved` the
+   count of saves that were answered by then, `settles` when it was saved for
+   long enough. A view notes with `asOf` which count its document was asked for
+   at. A document that is asked for just after a save can be one that the server
+   made before it, for the question that said that something changed. */
+const presses = new Map(), SETTLES = 2500;
 let answered = 0, saving = Promise.resolve();
 export const asOf = () => answered;
 function isOpen(group, at) {
   const own = presses.get(group.id);
-  if (own && own.saved <= at && own.open === group.is_open) presses.delete(group.id);
+  if (own && own.saved <= at && (own.open === group.is_open || Date.now() >= own.settles)) {
+    presses.delete(group.id);
+    return group.is_open;
+  }
   return (own ?? {open: group.is_open}).open;
 }
 function turn(id, open) {
-  const own = {open, saved: Infinity};
+  const own = {open, saved: Infinity, settles: Infinity};
   presses.set(id, own);
   saving = saving.then(async () => {
     if (presses.get(id) !== own) return;
     const said = await call("/api/fold-group", {group: id, open});
-    if (!said.status) own.saved = ++answered;
+    own.saved = said.status ? answered : ++answered;
+    if (!said.status) {
+      own.settles = Date.now() + SETTLES;
+      setTimeout(drawSoon, SETTLES);
+    }
     if (said.error) notify(said.status ? `The group is ${open ? "open" : "folded"} in this tab only: ${said.error}.`
       : `No answer came, so it isn't known whether the group stays ${open ? "open" : "folded"}.`);
   });

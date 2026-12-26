@@ -1574,6 +1574,26 @@ def check_a_fold_counts_at_once_and_says_when_it_isnt_remembered(site: Callable[
     s.trouble[:] = [text for text in s.trouble if "503" not in text and "ERR_FAILED" not in text]
 
 
+def check_a_group_pressed_in_one_tab_follows_the_other_tab_afterwards(site: Callable[..., Site]) -> None:
+    """Also one that was opened and folded at once: the server's word is then
+    the same as before, and no document of it comes."""
+    s = site(baking, page_world)
+    page, other = s.page, s.open(s.new_link())
+    for one in (page, other):
+        folds(one).wait_for(timeout=8_000)
+    for presses in (1, 2):
+        for _ in range(presses):
+            folds(page).click()
+        stands = is_unfolded(page)
+        soon(page, lambda: in_ui_settings(s.vault) == (["g-bread"] if stands else []))
+        soon(other, lambda: is_unfolded(other) == stands)
+        folds(other).click()
+        soon(page, lambda: is_unfolded(page) != stands)
+        soon(page, lambda: in_ui_settings(s.vault) == ([] if stands else ["g-bread"]))
+        page.wait_for_timeout(3_000)
+        assert is_unfolded(page) == is_unfolded(other) != stands
+
+
 def many(count: int, state: str = "idle") -> list[dict]:
     return [row(f"many-{n}", f"Loaf number {n + 1}", round(0.9 - n * 0.025, 3), state if n else "working", turns=None, frees=None,
                 letter="BGA"[n % 3], name=("Bakery", "Garden", "Atlas")[n % 3]) for n in range(count)]

@@ -420,7 +420,7 @@ def group_changes(stage: Stage, n: int) -> Did | None:
             named = groups.of[thread]
             if named is None:
                 return None
-            groups.names[named] = NAMES[n // 5 % len(NAMES)].format(word(n, "week"))
+            groups.names[named] = NAMES[n // 5 % len(NAMES)].replace("{}", word(n, "week"))
         case _:
             them = [one for one in groups.of if groups.of[one]]
             if not them:
