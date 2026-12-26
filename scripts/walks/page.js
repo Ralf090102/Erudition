@@ -373,7 +373,7 @@
       for (const el of document.querySelectorAll("[data-k]")) {
         const key = el.dataset.k;
         if (kind === "add" && key === name) aside.add(el);
-        if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
+        if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `fold ${name}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
       }
     }
     for (const card of new Set([...aside].map(el => el.closest("section.card")).filter(Boolean))) {  // what is gone may leave a card that no new tab has
