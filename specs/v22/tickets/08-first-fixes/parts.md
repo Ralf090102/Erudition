@@ -40,3 +40,9 @@ Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
   | hard links, 0.14.0 | still damaged | still damaged | still damaged | healed |
 
   uv 0.14 finds a wheel in its cache by what it holds, so the new path that `versions._install` gives it no longer keeps the cache out, as its docstring says. The upgrade compares the folder with the wheel, so it should refuse it each time rather than use it; nothing would then repair the install, and a work account's every command stays refused. The fix: a new folder that isn't like its wheel, or whose check fails, is made once more past the cache, and each sentence that names a repair names one that works. Shown with hard links and uv 0.14 through `erudition upgrade` itself, for a file of Erudition and for one of a dependency.
+- **Part D takes in what 06 found in files that weren't its own** (2026-12-26):
+  - Remove while the switch's file is held answers 500 with the system's error and the file's path. `Server.unpair` catches `OSError` and answers the state with `why` set to the sentence for a held file, as the switch does, and the page shows it there.
+  - `/api/machines/state` doesn't say that the switch is still turning, so after a reload a turn that failed is told only after 45 s: a key `turning`.
+  - `context.js:245` and `project.js` 337 and 370 say "this machine" without `here()`.
+  - `scripts/walks/mapping.py` takes `<aside id=…>` for an `<a>`.
+  - The walks reach the switch and Remove with one server, a stand-in for Tailscale and a paired machine that never answers (`child.py`, `world.py`, `oracle.py`; 06's builder tried it, its patch is with the coordinator). It joins once 03 is in.
