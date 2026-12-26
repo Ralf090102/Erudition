@@ -234,7 +234,7 @@ class Stage(Ground):
     def look(self, tab: Tab) -> Look:
         shown = tab.run("() => __walk.look()")
         if shown is None:
-            return Look(BROWSERS_OWN, "", "", [], [], [], [], [], [], [], [], "")
+            return Look(BROWSERS_OWN, "", "", controls=[], fields=[], toasts=[], said=[], answers=[], trouble=[], leaks=[], held=[], flashed=[], text="")
         found = Look(**shown)
         found.trouble = [text for text in found.trouble + tab.trouble if not EXPECTED.search(text)]
         tab.trouble = []

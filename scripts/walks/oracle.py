@@ -1043,6 +1043,7 @@ class Judge:
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
         if is_quiet:
+            self._harms(self.disk())  # a claim is judged by the disk as it is by then, and what it did is its right
             busy = {claim.tab for claim in self.claims} | {number for number, look in looks.items() if look.open or look.toasts}
             self.ledger.end(lambda right: right.tab in busy)
         for number, look in looks.items():
