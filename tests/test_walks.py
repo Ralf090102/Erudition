@@ -414,6 +414,22 @@ def inside(folder: Path) -> list[str]:
     return [one.command for one in processes.every() if str(folder) in one.command]
 
 
+def told_of() -> str:
+    """What `ps` says, for a failure on a machine nobody can look at."""
+    return f"COLUMNS={os.environ.get('COLUMNS')}\n" + "\n".join(f"{one.pid} {one.parent} {one.group} {one.command[:300]}" for one in processes.every())
+
+
+@forks
+def test_a_command_line_is_told_whole_however_narrow_the_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    process = subprocess.Popen([*SLEEPS, "x" * 400 + "the end"])
+    try:
+        assert [one.command[-7:] for one in processes.every() if one.pid == process.pid] == ["the end"], told_of()
+    finally:
+        process.kill()
+        process.wait()
+
+
 SLEEPS = [sys.executable, "-c", "import time; time.sleep(120)"]
 STARTS_ONE = [sys.executable, "-c", "import subprocess, sys, time; print(subprocess.Popen(sys.argv[1:], start_new_session=True).pid, flush=True); time.sleep(120)", *SLEEPS]
 
@@ -546,7 +562,7 @@ def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how
             assert process.poll() is None and time.monotonic() < until, "it never began"
             time.sleep(0.05)
         folder, = tmp_path.glob(f"{run.FOLDER}*")
-        assert inside(folder)
+        assert inside(folder), told_of()
         time.sleep(1.5 * run.FOLLOWS_EVERY)  # so long can the sweeper not know what was started last
         process.send_signal(signal.Signals[how])
         process.wait(LONG)
