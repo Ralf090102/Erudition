@@ -370,6 +370,8 @@ class Judge:
     ticked_in: dict[int, set[str]] = field(default_factory=dict)
     """The objectives that a person ticked or unticked in each tab since it was loaded."""
     others_at: float = float("-inf")
+    wanted: list[tuple[float, dict[str, dict[str, list[str]]]]] = field(default_factory=list)
+    """What the access was asked to be, since when."""
     """When another program did something last."""
     moved_at: float = float("-inf")
     """When a note came, went or got another name last."""
@@ -427,6 +429,7 @@ class Judge:
         """The world stands, and nobody did anything yet."""
         self.ledger.others(now := self.disk())
         self.goes_on(now)
+        self.wanted = [(float("-inf"), self._access(world.WANTED))]
 
     def _harms(self, now: dict[str, str]) -> None:
         """What changed on the disk since the last look, and nobody asked for."""
@@ -481,6 +484,8 @@ class Judge:
         if {rel for rel in now if rel.endswith(".md")} != {rel for rel in self.before if rel.endswith(".md")}:
             self.moved_at = self.stage.elapsed
         self.goes_on(now)
+        if (wanted := self._access(world.WANTED)) != self.wanted[-1][1]:
+            self.wanted.append((self.stage.elapsed, wanted))
         for one in self.typed:
             one.is_orphan |= bool(one.note) and one.note not in now
         was = "\n".join(notes(self.before).values())
@@ -1542,6 +1547,13 @@ class Compared:
         days = {whose for part, whose, text in self.found if part == "bar" and DAY.fullmatch(text)}
         return "after its day was over" if days == {"the open tab", "a new tab"} and self.judge.midnight > self.was_asked("/api/home") else ""
 
+    def plan_was_of_another(self) -> str:
+        """What a person looked at was so for a moment only: the view has what it had before, and is told of no change."""
+        loaded = self.was_asked("/api/access")
+        before, since = ([what for at, what in self.judge.wanted if (at > loaded) == is_since] for is_since in (False, True))
+        is_so = self.region() == "app/What changes" and len(since) > 1 and before[-1:] == since[-1:]
+        return "as what waits was gone for a moment" if is_so else ""
+
     def ages_went_on(self) -> str:
         """The view says how long ago something was, and is drawn anew only when it changed."""
         said = {whose: {AGE.sub("ago", text) for _, side, text in self.found if side == whose} for whose in ("the open tab", "a new tab")}
@@ -1655,7 +1667,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, why = "", "after a script failed"
     if not why and (why := one.has_failed()) and beside:
         name = "any"  # the rail and the title stand beside every view, as the inbox field does
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.ages_went_on()
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.ages_went_on() or one.plan_was_of_another()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))

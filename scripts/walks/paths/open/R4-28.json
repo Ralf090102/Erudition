@@ -1,0 +1,14 @@
+{
+  "name": ["R4", "settings access/app/What changes, as what waits was gone for a moment", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a change of access waits", "n": 1},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "outside", "what": "a change of access waits", "n": 2, "then": 0},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click", "then": 0},
+    {"do": "outside", "what": "a change of access waits", "n": 1}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “What changes Nothing: access is this way already.”; a new tab shows “What changes This waited for your approval already”"
+}

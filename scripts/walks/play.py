@@ -36,6 +36,9 @@ NEWS = "/api/changes"
 MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
 four questions in a row fail."""
+CATCHES_UP = 5
+"""Seconds that a page has once its server is there again: it asks for one
+thing after the other, and the server first for what it stopped asking T3 Code."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
 IS_OLD = "Not up to date: "
 UNSEEN = ("show", "close", "net")
@@ -155,7 +158,7 @@ class Try:
             look = self.looks[number]
             if self.judge.place(look) == "out" or not self.judge.is_over(number) and IS_OLD in look.text:
                 return None
-            self._goes_on_a_second()
+            self._goes_on(1)
             if self.judge.found:
                 return None
         place = self.judge.place(self.looks[number])
@@ -164,8 +167,8 @@ class Try:
         why = "" if self.judge.is_readable(world.APPROVED) else ", while its access can't be read"
         return Finding("R4", f"{place}/the bar{why}", f"the page says “{IS_OLD}” while the approved access can't be read", "it says nothing")
 
-    def _goes_on_a_second(self) -> None:
-        self.stage.pass_time(1)
+    def _goes_on(self, seconds: float) -> None:
+        self.stage.pass_time(seconds)
         self.stage.settle(0)
         self._look(is_quiet=False)
 
@@ -210,15 +213,18 @@ class Try:
         last, was = self.steps[-1], self.at[-1].get(number, "")
         if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
             return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
-        waited = 0
+        waited, had_to_wait = 0, False
         while waited < MOST_WAIT:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return Finding("R4", "an address without a place on the map", "every address that the page leads to is on the map", look.at)
             if not look.open and not look.out and not self._syncs(look) and not self._again(tab, number) and not self._asks_in_vain(look):
-                break
+                if had_to_wait:
+                    self._goes_on(CATCHES_UP)
+                return None
+            had_to_wait = True
             waited += tab.run("() => __walk.isWell()")
-            self._goes_on_a_second()
+            self._goes_on(1)
             if self.judge.found:
                 return None
         look = self.looks[number]

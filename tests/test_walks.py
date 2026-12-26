@@ -145,7 +145,7 @@ CAUSES = {
            "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed"},
     "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
-           "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "after a new session began", "after its project was deleted", "after its transcript was deleted",
+           "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
            "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
     "errors": {"while a file is held", "while its file is held"},
 }
