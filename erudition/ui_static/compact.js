@@ -57,12 +57,12 @@ export function compactControl(thread, frees) {
 async function compactNow({thread, compactions}) {
   const asked = of(thread);
   if (asked.state === "sending" || WATCHING.includes(asked.state)) return;
-  const from = asked.latest ?? compactions ?? 0;
+  const from = asked.latest ?? compactions ?? 0, sent = textOf(thread);
   Object.assign(asked, {state: "sending", from});
   draw();
-  const said = await call("/api/compact", {thread, instructions: textOf(thread).trim()});
+  const said = await call("/api/compact", {thread, instructions: sent.trim()});
   if (said.asked) {
-    write(thread, "");
+    if (textOf(thread) === sent) write(thread, "");
     Object.assign(asked, {state: said.unsure ? "unsure" : "asked", from, timer: setTimeout(() => {
       if (!WATCHING.includes(asked.state)) return;
       asked.state = "none";

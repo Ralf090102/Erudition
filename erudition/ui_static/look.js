@@ -19,7 +19,7 @@ const ROLE_VARS = {
 const SAVE_WAIT_MS = 150;
 /* Only colours are kept, and only for this tab's login: server.js drops them
    with its key, so another account logging in here gets none of them. */
-let waiting = null, queued = {}, sending = Promise.resolve();
+let waiting = null, queued = {}, askers = [], sending = Promise.resolve();
 
 export function apply(answer) {
   if (!answer?.look) return;
@@ -52,17 +52,19 @@ export async function load() {
   }
 }
 /* Many changes in a row (dragging the colour picker) are sent as one, and
-   one save at a time, so the last answer to arrive is the newest. */
+   one save at a time, so the last answer to arrive is the newest. Everyone
+   who asked is `told` what came of it. */
 export function change(changes, told) {
   queued = {...queued, ...changes};
+  askers.push(told);
   clearTimeout(waiting);
   waiting = setTimeout(() => {
-    const sent = queued;
-    queued = {};
+    const sent = queued, asked = askers;
+    [queued, askers] = [{}, []];
     sending = sending.then(async () => {
       const answer = await call("/api/settings", sent);
       if (!answer.error) apply(answer);
-      told(answer.error ?? null);
+      asked.forEach(tell => tell(answer));
     });
   }, SAVE_WAIT_MS);
 }

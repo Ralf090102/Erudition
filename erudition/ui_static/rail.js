@@ -5,8 +5,8 @@
    the band's menu opens. It reads `/api/home`'s `rail` key; while that is
    absent or the route fails it still names its places. */
 
-import {S, $, address, drawSoon, edits, isChanged, say} from "./state.js";
-import {h, reason} from "./dom.js";
+import {S, $, address, drawSoon, say, wouldLose} from "./state.js";
+import {h, failure, reason} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
 import {loading, redraw} from "./live.js";
@@ -14,7 +14,7 @@ import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
-const R = {doc: null, failed: null, railKey: "", bandKey: "", stripKey: "null", part: "", open: false, shown: false};
+const R = {doc: null, failed: null, unkept: null, railKey: "", bandKey: "", stripKey: "null", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
@@ -69,7 +69,7 @@ const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}`
    control. */
 export function drawRail() {
   const data = rail(), appearance = shownAppearance();
-  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told]);
+  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, R.unkept]);
   if (key === R.railKey) return;
   R.railKey = key;
   if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
@@ -204,9 +204,9 @@ export function stay(turn = O.turn) {
   Object.assign(O, {to: null, going: false});
   drawRail();
 }
-/* The browser asks before typed text is lost, and tells no page that its
+/* The browser asks before something is lost, and tells no page that its
    person stayed. */
-addEventListener("beforeunload", () => { if (O.going && [...edits.values()].some(isChanged)) setTimeout(stay, STAYED_MS, O.turn); });
+addEventListener("beforeunload", () => { if (O.going && wouldLose()) setTimeout(stay, STAYED_MS, O.turn); });
 
 /* --- the strip above another machine's page: whose it is, and the way back --- */
 
@@ -229,12 +229,17 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw
 function account(given, appearance) {
   const kind = given?.name ? (/account$/i.test(given.name) ? given.name : `${given.name} account`) : null;
   const reads = isCount(given?.reads) ? `reads ${plural(given.reads, "folder")}` : null;
-  const choose = value => () => look.change({appearance: value}, () => { drawRail(); drawSoon(); });
+  const choose = value => () => look.change({appearance: value}, answer => {
+    R.unkept = answer.error ? failure("Not saved", answer, reason(answer.error)) : null;
+    if (R.unkept) say(R.unkept);
+    drawRail();
+    drawSoon();
+  });
   return h("section", {class: "account"}, given?.vault ? h("p", {class: "vault"}, given.vault) : null,
     kind || reads ? h("p", {class: "small muted"}, [kind, reads].filter(Boolean).join(" · ")) : null,
     h("div", {class: "switch mono", role: "group", "aria-label": "Day or night"},
       [["light", "Day"], ["dark", "Night"]].map(([value, word]) => h("button", {type: "button", "aria-pressed": String(appearance === value),
-        "data-k": `rail ${value}`, onclick: choose(value)}, word))));
+        "data-k": `rail ${value}`, onclick: choose(value)}, word))), R.unkept ? h("p", {class: "bad small"}, R.unkept) : null);
 }
 
 /* --- the header band --- */
