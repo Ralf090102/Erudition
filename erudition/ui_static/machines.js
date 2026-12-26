@@ -4,7 +4,7 @@
    another machine shows.
 
    `/api/changes` knows of none of these, since it is asked from another
-   machine too. So the tab asks `/api/machines/state` itself: when it opens,
+   machine too. So the tab asks `/api/machines/state` itself: when it is loaded,
    after what a person did, and every other second while a code can still be
    used or the switch is turning. That is the one timer beside live.js. */
 
@@ -36,7 +36,11 @@ const isShown = () => S.route.name === "settings" && S.route.arg === "machines" 
 export function arrive() {
   Object.assign(M, FRESH);
   M.typed.clear();
-  begin();
+}
+/* The tab is loaded, also once it is shown again. */
+export function load() {
+  if (M.began && isShown()) look();
+  else begin();
 }
 /* The Home document says whether there is anything to ask for; it can come
    after the tab is drawn. */
@@ -219,11 +223,12 @@ async function remove(one, name) {
   if (M.removing) return;
   M.removing = one.id;
   draw();
-  const turn = ++M.turn, said = await call("/api/machines/remove", {id: one.id}), now = isLost(said) ? await read("/api/machines/state", {}) : said;
+  const said = await call("/api/machines/remove", {id: one.id}), now = isLost(said) ? await read("/api/machines/state", {}) : said;
   const isGone = !now.error && !now.paired.some(({id}) => id === one.id);
   const why = isLost(now) ? `No answer came, so it isn't known whether ${one.name} was removed.` : now.error ? `${one.name} wasn't removed: ${reason(now.error)}.` : `${one.name} wasn't removed. Try again.`;
   Object.assign(M, {asking: null, removing: null, told: isGone ? {text: `${one.name} is removed.`} : {text: why, bad: true}});
-  if (!now.error && turn === M.turn) M.state = now;
+  M.turn++;
+  if (!now.error) M.state = now;
   say(M.told.text);
   passFocus(isGone ? "paired" : `remove ${name}`, name);
   draw();

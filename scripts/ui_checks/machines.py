@@ -723,6 +723,20 @@ def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Call
     s.expects_no_answers()
 
 
+def check_a_tab_that_is_shown_again_shows_how_it_stands(site: Callable[..., Site]) -> None:
+    """Another tab removed the machine and turned the page off meanwhile."""
+    s, there = at_the_laptop(site)
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    row = its_part(page, "Paired machines").locator("li")
+    row.wait_for()
+    remove_all(s)
+    s.tell(LAPTOP, "switch", on=False)
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.locator('[data-k="machine pages"]:not(:checked)').wait_for(timeout=4_000)
+    row.wait_for(state="hidden")
+    s.expects_no_answers()
+
+
 def check_a_code_ends_while_one_looks(site: Callable[..., Site]) -> None:
     """Eval 5: it runs out, it is typed wrong five times, a newer one of
     another tab takes its place, a reload forgets it. Time is played in the

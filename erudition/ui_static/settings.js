@@ -39,6 +39,7 @@ const V = {asked: 0, loaded: false, error: null, tabbed: null, turn: 0, pending:
 export async function load() {
   refresh();
   if (isOnAccess()) access.load();
+  machines.load();
   const turn = ++V.asked, answer = await call("/api/look", {});
   if (turn !== V.asked) return;
   V.error = answer.error ?? null;
