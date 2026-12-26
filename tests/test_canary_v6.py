@@ -1007,6 +1007,9 @@ def leaks(world: World, account: str, vault_before: list[str]) -> list[str]:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    """The page of a test asks no `t3` of this machine: `fake_t3` brings the
+    stand-in where threads run."""
+    monkeypatch.setenv("T3CODE_CLI_PATH", str(tmp_path / "no-t3"))
     return make_world(tmp_path / "w", monkeypatch)
 
 
