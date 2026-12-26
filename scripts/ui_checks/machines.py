@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Dialog
 from ui_check import *  # noqa: F403
 
+from erudition import door
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 
@@ -546,6 +547,27 @@ def check_no_sentence_there_means_the_machine_one_sits_at(site: Callable[..., Si
     assert f"git isn't on {LAPTOP}" in said_of_it and f"in a terminal on {LAPTOP}" in said_of_it, said_of_it
 
 
+def check_what_a_machine_lacks_is_said_of_that_machine(site: Callable[..., Site]) -> None:
+    """A project whose repo it doesn't have, and a thread whose account has no
+    config folder there. The answers stand in for such a machine, and the one
+    of `/api/look` for a page that was opened from another."""
+    s = site(shop, page_world)
+    page = s.page
+    is_there: list[bool] = []
+    answers(page, "/api/look", lambda said: said.update(elsewhere={"host": LAPTOP, "visitor": DESK} if is_there else None))
+    answers(page, "/api/roadmap", lambda said: said.update(roadmap={"state": "missing", "versions": [], "board_unread": False}))
+    answers(page, "/api/inputs", lambda said: said.update(inputs={"state": "ready", "inputs": [], "repo": "away", "days": 30, "sessions": 0, "undeclared": [], "more": 0}))
+    answers(page, "/api/context-settings", lambda said: (said.clear(), said.update(settings=None, refused="this account has no config folder on this machine")))
+    for where, seen_there in (("this machine", False), (LAPTOP, True)):
+        is_there[:] = [True] * seen_there
+        page.reload()
+        page.wait_for_selector("#app[aria-busy=false]")
+        go(page, f"#/project/{BAKERY}")
+        soon(page, lambda where=where: page.get_by_text(f"The repo isn't on {where}.").count() == 2)
+        go(page, f"#/thread/{SHOP}")
+        page.get_by_text(f"Nothing can be changed here: this account has no config folder on {where}.").wait_for()
+
+
 def check_a_note_there_says_whose_it_is_and_opens_in_the_vault_one_sits_at(site: Callable[..., Site]) -> None:
     """Rule 4 as well: the strip stays above what is read and is printed with
     it, in none of the red that stands for what wants a person."""
@@ -802,6 +824,35 @@ def check_remove_asks_and_ends_the_other_tab_within_two_seconds(site: Callable[.
     s.expects_no_answers()
 
 
+def check_a_machine_that_cant_be_removed_now_stays_and_says_why(site: Callable[..., Site]) -> None:
+    """Another program holds the file with the switch, as one that nobody may
+    read stands for: the machine stays listed, and Remove works once it is free."""
+    s = two(site)
+    s.pair()
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    part = its_part(page, "Paired machines")
+    switch = s.vaults[LAPTOP] / ".erudition/ui-machines.json"
+    mode = switch.stat().st_mode
+
+    def remove() -> None:
+        part.get_by_role("button", name="Remove").click()
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Enter")
+
+    switch.chmod(0)
+    try:
+        remove()
+        part.get_by_text(f"{DESK} wasn't removed. {door.HELD}").wait_for(timeout=25_000)
+        assert part.locator("li b").all_inner_texts() == [DESK] and focused(page) == f"remove {DESK}"
+        assert "ui-machines.json" not in page.locator("#app").inner_text()
+    finally:
+        switch.chmod(mode)
+    remove()
+    page.locator("#app").get_by_text(f"{DESK} is removed.").wait_for()
+    assert part.locator("li").count() == 0 and part.get_by_text("wasn't removed").count() == 0
+    s.expects_no_answers()
+
+
 def loses(page: Page, what: str, *ways: str) -> None:
     """The next requests to `/api/machines/<what>` get no answer: one never
     reaches the server ("asked"), the other is done there all the same ("answered")."""
@@ -939,7 +990,7 @@ def show_a_code_quickly(page: Page) -> None:
 
 def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..., Site]) -> None:
     """Eval 5: Tailscale takes six seconds at the one machine, and never
-    answers at the other."""
+    answers at the other, whose failure is told once the server gave up."""
     s = two(site)
     script, changes = s.machines.tailnet.machine(LAPTOP).script, 'if "silent" in plays:\n'
     text = script.read_text(encoding="utf-8")
@@ -959,10 +1010,12 @@ def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..
     laptop, desk = pages
     laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for(timeout=20_000)
     assert laptop.locator("#set-pages").get_by_role("status").count() == 0
-    s.machines.tailnet.machine(DESK).plays()
-    desk.clock.fast_forward(45_000)
+    while s.asks(desk, "state")["turning"] is not None:
+        desk.wait_for_timeout(300)
+    since = time.monotonic()
     desk.locator("#set-pages").get_by_text("The page wasn't turned on. Try again.").wait_for()
-    assert not its_switch(desk).is_checked()
+    assert time.monotonic() - since < 3 and not its_switch(desk).is_checked()
+    s.machines.tailnet.machine(DESK).plays()
     desk.locator("#set-pages").get_by_role("button", name="Try again").click()
     desk.locator("#app").get_by_text("On, at https://desk-pc.tail0000.ts.net:").wait_for(timeout=40_000)
 

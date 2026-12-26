@@ -1351,6 +1351,7 @@ class Server(_Listener):
                               door.Limits(look=limits.door_look), lambda: self.session.clock(), PORTS)
         self.visitor = door.Visitor(config.vault_path, way, self.host.name)
         self.session.stays = lambda: self.host.is_on
+        self.turns: dict[object, bool] = {}
         self.host.begin(leaving)
         self.session.restore(self._ended_meanwhile)
         self.entrance.serves()
@@ -1460,10 +1461,13 @@ class Server(_Listener):
 
     def machines(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
         """The switch and the paired machines. Who can't change them learns
-        whether it is on, and of the machines those its account is used on."""
+        whether it is on, and of the machines those its account is used on.
+        `turning` is what the switch is being set to at this moment, and
+        `is_held` says that nobody can tell now which machines are paired."""
         state, may_change = self.host.state(), self.may_change_access(login)
         if may_change:
-            return {"may_change": True, **state, "cannot": self._why_unheard()}
+            return {"may_change": True, **state, "cannot": self._why_unheard(), "turning": ([None, *self.turns.values()])[-1],
+                    "is_held": state["trouble"] == door.HELD and not state["paired"]}
         known = self._known_machines(self.view_of(login.account))
         return {"may_change": False, "on": state["on"], "paired": [{"name": one["name"]} for one in state["paired"] if one["name"] in known]}
 
@@ -1477,14 +1481,19 @@ class Server(_Listener):
         on, why = body.get("on"), None
         if not isinstance(on, bool):
             raise Refused(400, "on is true or false.")
-        if on:
-            try:
-                self.host.turn_on()
-            except door.Cannot as exc:
-                why = str(exc)
-        else:
-            why = self.host.turn_off()
-            self.session.end_visits()
+        turn = object()
+        self.turns[turn] = on
+        try:
+            if on:
+                try:
+                    self.host.turn_on()
+                except door.Cannot as exc:
+                    why = str(exc)
+            else:
+                why = self.host.turn_off()
+                self.session.end_visits()
+        finally:
+            del self.turns[turn]
         return {**self.machines(body, login), "why": why}
 
     def new_code(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
@@ -1495,8 +1504,15 @@ class Server(_Listener):
             return {"code": None, "seconds": 0, "why": str(exc)}
 
     def unpair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
-        self.host.remove(_text(body, "id", _ID_CHARS))
-        return self.machines(body, login)
+        """Remove a pairing; `why` says why it stays."""
+        id, why = _text(body, "id", _ID_CHARS), None
+        try:
+            self.host.remove(id)
+        except PermissionError:
+            why = door.HELD
+        except OSError as exc:
+            why = f"That can't be saved ({exc.strerror or type(exc).__name__}). Try again."
+        return {**self.machines(body, login), "why": why}
 
     def pair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
         """Pair this machine with the one that shows the code."""

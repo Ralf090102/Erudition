@@ -5,6 +5,7 @@ with a marker in every place it must not show, in tests/test_canary_v6.py."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -19,13 +20,14 @@ import ssl
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 import erudition
 import ui_world
-from erudition import access, doctor, refusals, threadpage, ui
+from erudition import access, doctor, door, refusals, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from test_ui_drafts import answer, left_behind
 from test_ui_server import (  # noqa: F401  (fixtures)
@@ -927,6 +929,66 @@ def test_a_login_of_the_door_ends_at_its_next_request(open_door, vault, end):
     end(open_door)
     assert looks(tab) == (403, "login") and tab.ask("POST", "/api/login", {"token": link})[0] == 403
     assert of_the_door(vault) == [] and looks(here) == ((403, "login") if end is seven_days_on else (200, None))
+
+
+@contextlib.contextmanager
+def is_held(book: door.Book, monkeypatch, why: type[OSError] | OSError = PermissionError) -> Iterator[None]:
+    """Another program holds the file with the switch: Windows then refuses
+    to open it, and to put another in its place."""
+    def refuses(path: Path, *args: object) -> str:
+        raise PermissionError(13, "Permission denied", str(path)) if why is PermissionError else why
+
+    with monkeypatch.context() as patch:
+        patch.setattr(door, "read_text", refuses)
+        patch.setattr(door, "write_private", refuses)
+        book._kept = None
+        yield
+
+
+def test_a_machine_that_cant_be_removed_now_stays_and_says_why(open_door, monkeypatch):
+    """The answer is the state, with the switch's own sentence for a file that
+    is held; `is_held` says that `paired` then tells nothing."""
+    owner, book = open_door.tab_here(), open_door.server.host.book
+    [one] = owner.told("/api/machines/state")["paired"]
+    with is_held(book, monkeypatch):
+        said = owner.told("/api/machines/remove", {"id": one["id"]})
+        assert (said["why"], said["is_held"], said["may_change"]) == (door.HELD, True, True)
+        assert owner.told("/api/machines/state")["is_held"] is True
+    after = owner.told("/api/machines/state")
+    assert after["paired"] == [one] and after["is_held"] is False
+    full = OSError(28, "No space left on device", str(book.path))
+    with monkeypatch.context() as patch:
+        patch.setattr(door, "write_private", lambda *args: (_ for _ in ()).throw(full))
+        said = owner.told("/api/machines/remove", {"id": one["id"]})
+    assert said["why"] == "That can't be saved (No space left on device). Try again." and said["paired"] == [one]
+    gone = owner.told("/api/machines/remove", {"id": one["id"]})
+    assert (gone["why"], gone["paired"]) == (None, [])
+
+
+def test_the_state_says_that_the_switch_is_still_turning(open_door, monkeypatch):
+    """And no longer once the turn ended, also one that failed."""
+    owner, host, may_end = open_door.tab_here(), open_door.server.host, threading.Event()
+    assert owner.told("/api/machines/state")["turning"] is None
+
+    def slowly(real: Callable[[], object]) -> Callable[[], object]:
+        def turn() -> object:
+            assert may_end.wait(10)
+            return real()
+        return turn
+
+    def fails() -> None:
+        raise door.Cannot("Tailscale isn't there.")
+
+    for is_on, name, real in ((False, "turn_off", host.turn_off), (True, "turn_on", fails)):
+        may_end.clear()
+        monkeypatch.setattr(host, name, slowly(real))
+        turns = threading.Thread(target=owner.told, args=("/api/machines/switch", {"on": is_on}))
+        turns.start()
+        ui_world.until(lambda is_on=is_on: owner.told("/api/machines/state")["turning"] is is_on)
+        may_end.set()
+        turns.join()
+        said = owner.told("/api/machines/state")
+        assert (said["turning"], said["on"]) == (None, False)
 
 
 def test_a_login_of_the_door_ends_with_its_accounts_place(open_door, vault):
