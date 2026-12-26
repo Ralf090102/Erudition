@@ -147,7 +147,11 @@ def _no_real_home(request, tmp_path_factory, monkeypatch):
     config folders like `~/.claude-work/.claude`, and `denyrules.regenerate`
     rewrites the settings.json in each one that exists, and an upgrade writes
     into the folder of this machine's versions, which Windows names by
-    LOCALAPPDATA. A test that needs its own home sets HOME again."""
+    LOCALAPPDATA. A test that needs its own home sets HOME again.
+
+    Its folders go with it unless it failed, once what it changed is undone:
+    that can be what deletes, or the folder that Windows keeps since the
+    process stands in it."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -155,6 +159,7 @@ def _no_real_home(request, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
     monkeypatch.delenv("ERUDITION_HOME", raising=False)
     yield
+    monkeypatch.undo()
     if not request.node.stash.get(FAILED, False):
         for folder in (home, *(request.node.funcargs.get(name) for name in ("tmp_path", "short_path"))):
             if folder:

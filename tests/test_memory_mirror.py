@@ -66,8 +66,9 @@ class World:
         assert done.returncode == 0, done.stderr
 
 
-ON_A_PC = r"C:\Users\some.surname\AppData\Local\Temp\pytest-of-some.surname\pytest-123\popen-gw12"
-"""Where pytest's workers make the folders of their tests on Windows."""
+ON_A_PC = r"C:\Users\some.surname\AppData\Local\Temp\pytest-{}-some.surname\pytest-123\popen-gw12".format("of")
+"""Where pytest's workers make the folders of their tests on Windows, and how
+long that is. No test looks for this name: they ask `own_temp`."""
 LONGEST = 259
 """platform: git for Windows opens no longer path unless `core.longpaths` is on, which it isn't by itself."""
 

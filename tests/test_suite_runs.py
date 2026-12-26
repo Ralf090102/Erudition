@@ -17,6 +17,7 @@ import own_temp
 TESTS = Path(__file__).resolve().parent
 PROBE = '''\
 import os
+import shutil
 from pathlib import Path
 import pytest
 
@@ -39,6 +40,11 @@ def test_passes(tmp_path, shared):
 def test_is_skipped(tmp_path):
     fills(tmp_path)
     pytest.skip("not here")
+
+def test_changes_what_deletes_and_stands_in_its_folder(tmp_path, monkeypatch):
+    fills(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(shutil, "rmtree", None)
 
 def test_fails(tmp_path):
     fills(tmp_path), fills(Path.home())
@@ -63,7 +69,7 @@ def test_a_run_keeps_only_the_folders_of_what_failed(tmp_path, red, workers):
 
     done = runs("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(temp), **({"RED": "1"} if red else {})})
 
-    assert ("1 failed, 1 passed, 1 skipped" if red else "2 passed, 1 skipped") in done.stdout, done.stdout
+    assert ("1 failed, 2 passed, 1 skipped" if red else "3 passed, 1 skipped") in done.stdout, done.stdout
     left = [file for file in temp.rglob("ab12") if not any(part.is_symlink() for part in file.parents)]
     assert sorted(file.parents[2].name.rstrip("0123456789") for file in left) == (["home", "shared", "test_fails"] if red else [])
     assert red or not list(temp.glob("*/pytest-[0-9]*")), "the run's own folder"
