@@ -426,6 +426,29 @@ def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> No
     without_a_server(s)
 
 
+def check_a_reload_that_takes_its_time_is_asked_for_once(site: Callable[..., Site]) -> None:
+    """The document lives on until the next one comes, and what brought the
+    reload comes again meanwhile: the timer, and each answer of the server.
+    One that somebody stops, as with Esc, is asked for again."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    reloads, held = loads(page), []
+    page.route(f"{s.origin}/", held.append)
+    s.kill()
+    s.start("99.0.0")
+    until(lambda: page.wait_for_timeout(50) or bool(held), 8)
+    page.wait_for_timeout(3_000)
+    assert len(reloads) == 1, reloads
+
+    s.context.new_cdp_session(page).send("Page.stopLoading")
+    until(lambda: page.wait_for_timeout(50) or len(held) == 2, 12)
+    held[1].continue_()
+    page.wait_for_selector("#app[aria-busy=false]")
+    page.wait_for_timeout(1_500)
+    assert len(reloads) == 2 and not page.locator("#gone").is_visible()
+    without_a_server(s)
+
+
 def check_another_version_waits_for_text_that_is_not_saved(site: Callable[..., Site], shots: Path) -> None:
     """An open edit, a line typed for the inbox, then on its way there. Each is
     saved by the new server before the reload."""

@@ -161,9 +161,14 @@ async function hello() {
 }
 /* Another version runs, and this page is the old one's: it reloads, once
    nothing typed goes with it. Until then the new server saves what the old
-   page sends. */
+   page sends. A reload that has begun leaves this document alive until the
+   next one comes, and asked for again it would begin anew: only one that came
+   to nothing, because somebody stopped it, is asked for a second time. */
+let reloaded = -HELLO_MS;
 function renew() {
-  if (!S.out && !S.gone && !asking && !isUnsaved()) location.reload();
+  if (S.out || S.gone || asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
+  reloaded = performance.now();
+  location.reload();
 }
 /* Until what was asked is answered and shown, no reload takes it away: the
    answer may bring the only Undo. */
