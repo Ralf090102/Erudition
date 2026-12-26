@@ -4,6 +4,7 @@ Windows does): what couldn't be read is never written over."""
 
 import datetime as dt
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import page_world
 from erudition import capture, dailynote, digest, git_utils, gitsource, home, memory_sync, pending, refusals, sessions, state, syncing, threadpage, threads, ui
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
-from test_digest import WIDGET_SID, git
+from test_digest import WIDGET_SID, git, transcript
 from test_digest import world as digested  # noqa: F401
 from test_memory_mirror import world as mirrored  # noqa: F401
 from test_page_data import Page
@@ -226,16 +227,22 @@ class Digests:
         now = dt.datetime(2026, 12, 1, hour, tzinfo=dt.timezone.utc) + dt.timedelta(days=day - 1)
         return digest.run_digest(self.world.ctx(now=now, **more), backfill=True)
 
-    def commit(self, day: int) -> None:
+    def commit(self, day: int, repo: str = "Widget") -> None:
         when = {name: f"2026-12-{day:02}T03:00:00+00:00" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
-        git(self.world.root / "Widget", "commit", "-q", "--allow-empty", "-m", f"Commit of the {day}th", env=when)
+        git(self.world.root / repo, "commit", "-q", "--allow-empty", "-m", f"{repo} of the {day}th", env=when)
+
+    def add_repo(self, name: str, project: str) -> None:
+        self.world.spec.projects[name] = project
+        (self.world.root / name).mkdir()
+        for asked in (("init", "-q"), ("config", "user.email", "me@example.com"), ("config", "user.name", "Me"), ("config", "commit.gpgsign", "false")):
+            git(self.world.root / name, *asked)
 
     def said_of(self, day: int) -> str:
         note = self.world.vault / f"Daily/2026-12/2026-12-{day:02}.md"
         return note.read_text(encoding="utf-8") if note.exists() else ""
 
     @property
-    def owed(self) -> dict[str, str]:
+    def owed(self) -> dict[str, dict]:
         return state.load(self.world.vault)["owed"]
 
 
@@ -281,35 +288,116 @@ def test_a_transcript_that_was_held_is_drafted_by_a_later_run(digests, monkeypat
     assert digests.run(20).pending == ["111111112222"] and not digests.owed
 
 
-@pytest.mark.parametrize("fails", ["the counted commits are held", "git", "the counted commits can't be kept"])
-def test_commits_that_couldnt_be_read_or_counted_are_looked_for_again(digests, held, monkeypatch, fails):
+@pytest.mark.parametrize("fails", ["the counted commits are held", "git"])
+def test_commits_that_couldnt_be_looked_for_are_looked_for_again(digests, held, monkeypatch, fails):
     """The first run is the last whose window holds them."""
     counted = gitsource.counted_dir(digests.world.vault)
     with monkeypatch.context() as broken:
         if fails == "git":
             broken.setattr(gitsource, "commits", lambda *_, **__: (_ for _ in ()).throw(gitsource.GitFailed("git log failed")))
-        elif fails == "the counted commits can't be kept":
-            broken.setattr(gitsource, "store_counted", lambda *_: (_ for _ in ()).throw(PermissionError(13, "held")))
         else:
             counted.mkdir(parents=True)
             (counted / "2026-12-01.json").write_text("{}", encoding="utf-8")
             held.add("2026-12-01.json")
         digests.run(7, 1)
     held.clear()
-    assert not (counted / "2026-12-05.json").exists() and "git-20261205-widgetapp" in digests.owed
+    assert not (counted / "2026-12-05.json").exists() and "commits git-20261205-widgetapp" in digests.owed
     digests.run(20)
     assert "2 commits" in digests.said_of(5) and (counted / "2026-12-05.json").exists() and not digests.owed
 
 
-def test_a_line_that_a_person_deleted_stays_away_while_another_day_is_owed(digests):
+def test_a_line_that_a_person_changed_stays_so_while_another_day_is_owed(digests):
     digests.commit(6)
     digests.run(7, 1)
     digests.run(10)
     note = digests.world.vault / "Daily/2026-12/2026-12-06.md"
     note.write_text("# Today\n\n## Log\n", encoding="utf-8")
-    state.save(digests.world.vault, state.load(digests.world.vault) | {"owed": {"git-20261205-widgetapp": "2026-12-07T01:00:00+00:00"}})
+    state.save(digests.world.vault, state.load(digests.world.vault) | {"owed": {"git-20261205-widgetapp": {"since": "2026-12-07T01:00:00+00:00"}}})
     digests.run(20)
-    assert "commit" not in digests.said_of(6)
+    assert "commit" not in digests.said_of(6) and not digests.owed
+
+
+def test_a_repo_that_fails_for_good_brings_back_no_line_of_its_project(digests, monkeypatch):
+    commits = gitsource.commits
+    digests.add_repo("Gadget", "WidgetApp")
+
+    def fails(repo, *given, **more):
+        if repo.name == "Gadget":
+            raise gitsource.GitFailed("git log failed")
+        return commits(repo, *given, **more)
+
+    monkeypatch.setattr(gitsource, "commits", fails)
+    digests.run(7, 1)
+    digests.run(10)
+    assert "2 commits" in digests.said_of(5)
+    digests.daily.write_text("# Today\n\n## Log\n", encoding="utf-8")
+    digests.run(11)
+    assert "commit" not in digests.said_of(5) and "commits git-20261205-widgetapp" in digests.owed
+
+
+@pytest.mark.parametrize("told", [["111111112222"], []], ids=["the same session", "one that went on"])
+def test_a_daily_that_cant_be_replaced_costs_one_summary(digests, monkeypatch, told):
+    replace, is_locked = os.replace, True
+
+    def replaces(source, target, **more):
+        if is_locked and Path(target) == digests.daily:
+            raise PermissionError(13, "It is being used by another process", str(target))
+        return replace(source, target, **more)
+
+    monkeypatch.setattr(os, "replace", replaces)
+    assert [len(digests.run(day).errors) for day in (5, 6, 7, 8)] == [2] * 4 and len(digests.asked) == 1
+    if not told:
+        transcript(digests.world.tdir, WIDGET_SID, str(digests.world.repo), "2026-12-05T04:00:00Z", prompts=("fix the widget", "and more"))
+    is_locked = False
+    assert digests.run(20).pending == ["111111112222"] and not digests.owed
+    assert ("Fixed the widget →" in digests.said_of(5), "Fixed the widget fully →" in digests.said_of(5)) == (bool(told), not told)
+    assert len(digests.asked) == (1 if told else 2)
+
+
+def test_a_daily_that_failed_isnt_tried_twice_in_a_run(digests, held, monkeypatch):
+    """Each try waits, and at a write every other writer of the vault with it."""
+    transcript(digests.world.tdir, "22222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z")
+    digests.add_repo("Gadget", "GadgetApp")
+    digests.commit(5, "Gadget")
+    held.add(digests.daily.name)
+    tried, read = [], dailynote.read
+    monkeypatch.setattr(dailynote, "read", lambda path: tried.append(path) or read(path))
+    assert len(digests.run(5).errors) == 3 and tried == [digests.daily], "two sessions, and the commits of two projects"
+    assert {"git-20261205-widgetapp", "git-20261205-gadgetapp"} < set(digests.owed)
+
+
+def test_what_one_session_or_another_account_owes_is_kept(digests, held):
+    others = {"since": "2026-12-04T00:00:00+00:00"}
+    state.save(digests.world.vault, {"sessions": {}, "owed": {"of another account": others}})
+    held.add(digests.daily.name)
+    digest.run_digest(digests.world.ctx(), session_id=WIDGET_SID)
+    held.clear()
+    assert set(digests.owed) == {"of another account", WIDGET_SID}
+    digests.run(9)
+    assert digests.owed == {"of another account": others} and "^111111112222" in digests.said_of(5)
+
+
+def test_an_owed_session_that_is_still_written_waits_until_it_is_quiet(digests, held):
+    held.add(digests.daily.name)
+    digests.run(5)
+    held.clear()
+    now = dt.datetime(2026, 12, 9, 12, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(digests.world.widget, (now, now))
+    assert digests.run(9).pending == [] and WIDGET_SID in digests.owed
+    assert digests.run(9, 23).pending == ["111111112222"]
+
+
+def test_a_clock_that_was_ahead_costs_no_commit_line(digests):
+    digests.run(9)
+    digests.daily.write_text("# Today\n\n## Log\n", encoding="utf-8")
+    digests.run(5)
+    assert "2 commits" in digests.said_of(5)
+
+
+@pytest.mark.parametrize("owed", [None, [], "x", {"a": "b"}, {"a": {"since": "soon"}}, {"a": {}}, {WIDGET_SID: {"since": "2026-12-05T00:00:00+00:00", "summary": "x"}}])
+def test_a_broken_list_of_what_is_owed_begins_anew(digests, owed):
+    state.save(digests.world.vault, {"sessions": {}, "owed": owed})
+    assert digests.run(5).errors == [] and digests.owed == {} and len(digests.asked) == 1
 
 
 def test_what_can_never_be_read_is_given_up_before_a_decided_draft_is_forgotten(digests, held):

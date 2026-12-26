@@ -24,7 +24,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from erudition import dailynote
 from erudition.git_utils import git_output as _git
@@ -119,13 +119,15 @@ def commits(repo: Path, since: dt.datetime, email: str) -> list[Commit]:
 @dataclass
 class GitReport:
     """The drafts, the skipped repo folders with the reason for each, the
-    counted commits by day and project (stored by `store_counted`), and the
-    projects with a repo whose commits couldn't be read."""
+    counted commits by day and project (stored by `store_counted`), the
+    projects with a repo whose commits couldn't be read, and the ids of the
+    lines with a commit that wasn't counted before."""
 
     drafts: list[Draft]
     skipped: dict[str, str]
     counted: Counted
     failed: set[str]
+    new: set[str]
 
 
 def rollup_id(day: dt.date, project: str) -> str:
@@ -199,19 +201,24 @@ def git_lines(
     deny_terms: Iterable[str] = (),
     *,
     today: dt.date,
+    earlier: Mapping[str, dt.date] | None = None,
 ) -> GitReport:
     """One draft per allowlisted project per local day in the window that
     has counted commits: `N commits → latest: <subject>`. The window starts
-    at local midnight of `since`, or of retention's first day if later. The
+    at local midnight of `since`, for a project in `earlier` on that day, or
+    on retention's first day if later. The
     day files are read, not written: the returned `counted` is what
     `store_counted` writes after the drafts land."""
     root = Path(projects_root)
     vault = Path(vault_path).resolve()
     skipped: dict[str, str] = {}
     failed: set[str] = set()
-    local_since = since.astimezone()
-    start_day = max(local_since.date(), today - dt.timedelta(days=RETENTION_DAYS))
-    start = dt.datetime.combine(start_day, dt.time.min, tzinfo=local_since.tzinfo)
+    new: set[str] = set()
+    since_day = since.astimezone().date()
+
+    def first_day(project: str) -> dt.date:
+        return max(min(since_day, (earlier or {}).get(project, since_day)), today - dt.timedelta(days=RETENTION_DAYS))
+
     counted = load_counted(vault, today)
     keys = {e["key"] for days in counted.values() for entries in days.values() for e in entries}
     for folder, project in spec.projects.items():
@@ -230,7 +237,7 @@ def git_lines(
             skipped[folder] = "no user.email"
             continue
         try:
-            found = commits(repo, start, email=email)
+            found = commits(repo, dt.datetime.combine(first_day(project), dt.time.min).astimezone(), email=email)
         except GitFailed as exc:
             skipped[folder] = str(exc)
             failed.add(project)
@@ -243,6 +250,7 @@ def git_lines(
                 continue
             keys.add(c.key)
             subjects.add(c.subject)
+            new.add(rollup_id(c.date, project))
             counted.setdefault(c.date.isoformat(), {}).setdefault(project, []).append(
                 {"key": c.key, "subject": c.subject, "committed": c.committed})
     for projects in counted.values():
@@ -252,7 +260,7 @@ def git_lines(
     for project in dict.fromkeys(spec.projects.values()):
         for day in sorted(counted):
             entries = counted[day].get(project, [])
-            if not entries or day < start_day.isoformat():
+            if not entries or day < first_day(project).isoformat():
                 continue
             latest = neutralise(redact(entries[-1]["subject"], deny_terms).text)
             n = len(entries)
@@ -264,4 +272,4 @@ def git_lines(
                 id=rollup_id(dt.date.fromisoformat(day), project),
                 date=day,
             ))
-    return GitReport(drafts, skipped, counted, failed)
+    return GitReport(drafts, skipped, counted, failed, new)

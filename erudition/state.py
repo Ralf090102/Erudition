@@ -2,7 +2,7 @@
 
 Untracked (everything under `.erudition/` is), so two machines never merge
 it. Shape: `{"last_run": iso (from the first backfill on), "sessions": {short_id: {"last_seen":
-iso, "status": str}}, "owed": {transcript or commit line: iso}}`. Reads never fail: a missing or corrupt file is an
+iso, "status": str}}, "owed": {name: {"since": iso, ...}}}`. Reads never fail: a missing or corrupt file is an
 empty state. Writes go through a lock and an atomic replace.
 """
 

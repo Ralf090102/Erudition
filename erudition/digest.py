@@ -30,7 +30,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 from erudition import gitsource, logline, pending, state
 from erudition.config import from_working_folder
@@ -38,8 +38,8 @@ from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, ManifestError, machine_name, path_under
 from erudition.redact import redact
-from erudition.summarise import Summary, summarise
-from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
+from erudition.summarise import Summary, SummaryRefused, summarise
+from erudition.transcript import Session, find_transcripts, logged_itself, parse, project_for, record_for_llm
 from erudition.dailynote import Held, ensure_workdir
 from erudition.vault import Vault
 
@@ -124,47 +124,76 @@ def _iso(stamp: dt.datetime) -> str:
     return stamp.astimezone(dt.timezone.utc).isoformat()
 
 
-_CANT_BE_READ = (OSError, UnicodeError)
+_CANT_BE_WRITTEN = (OSError, UnicodeError)
 
 
 class Owed:
-    """What the runs until now couldn't do because a file couldn't be read,
-    and which a later one tries again, however long ago it was: sessions by
-    the name of their transcript and commit lines by their id, each since
-    when. It is given up after the days that counted commits are kept, which
-    is before a decided draft is forgotten."""
+    """What the runs until now couldn't do because a file couldn't be read or
+    replaced, and which a later one tries again, however long ago it was: a
+    session by the name of its transcript, with the summary that was paid for,
+    a commit line by its id, and the commits of a project and day that
+    couldn't be looked for (`look`). It is given up after the days that
+    counted commits are kept, which is before a decided draft is forgotten."""
 
     def __init__(self, data: dict, now: dt.datetime) -> None:
-        self._now = _iso(now)
-        kept, oldest = data.get("owed"), _iso(now - dt.timedelta(days=gitsource.RETENTION_DAYS))
-        self.since = {name: at for name, at in kept.items() if isinstance(at, str) and at >= oldest} if isinstance(kept, dict) else {}
+        self._now, oldest = _iso(now), now - dt.timedelta(days=gitsource.RETENTION_DAYS)
+        self._held: dict[str, Exception] = {}
+        self.kept: dict[str, dict] = {}
+        before = data.get("owed")
+        for name, one in before.items() if isinstance(before, dict) else ():
+            since = state._parse(one.get("since")) if isinstance(one, dict) else None
+            if since and since >= oldest:
+                self.kept[name] = one
 
     def __contains__(self, name: str) -> bool:
-        return name in self.since
+        return name in self.kept
 
-    def add(self, *names: str) -> None:
-        for name in names:
-            self.since.setdefault(name, self._now)
+    def add(self, name: str, **more: Any) -> None:
+        self.kept.setdefault(name, {"since": self._now}).update(more)
 
     def done(self, name: str) -> None:
-        self.since.pop(name, None)
+        self.kept.pop(name, None)
 
-    def first_day(self, projects: Iterable[str], today: dt.date, else_from: dt.date) -> dt.date:
-        """The first of the days for which a project's commit line is owed."""
+    def summary(self, name: str, ended: str) -> Summary | None:
+        """What the summariser said of the session as it ended then."""
+        match self.kept.get(name, {}).get("summary"):
+            case [of, str(what), str(outcome)] if of == ended:
+                return Summary(what, outcome, "llm")
+        return None
+
+    @staticmethod
+    def look(day: dt.date, project: str) -> str:
+        return f"commits {gitsource.rollup_id(day, project)}"
+
+    def first_day(self, project: str, today: dt.date, else_from: dt.date) -> dt.date:
+        """The first of the days for which something of the project's commits is owed."""
         return next((day for day in _days(today - dt.timedelta(days=gitsource.RETENTION_DAYS), else_from)
-                     if any(gitsource.rollup_id(day, project) in self for project in projects)), else_from)
+                     if self.look(day, project) in self or gitsource.rollup_id(day, project) in self), else_from)
+
+    @contextmanager
+    def daily(self, day: str) -> Iterator[None]:
+        """Around what reads or writes that day's Daily. One that failed isn't
+        tried again in the same run: each try waits, and other writers with it."""
+        if day in self._held:
+            raise self._held[day]
+        try:
+            yield
+        except _CANT_BE_WRITTEN as exc:
+            self._held[day] = exc
+            raise
 
 
 def _days(first: dt.date, last: dt.date) -> list[dt.date]:
     return [first + dt.timedelta(days=n) for n in range((last - first).days + 1)]
 
 
-def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None:
+def digest_session(ctx: Context, path: Path, report: Report, data: dict, owed: Owed) -> None:
     """One transcript into one pending line. `data` is the loaded state,
     updated in place. A session keeps the Daily it was first drafted in:
     one resumed after midnight updates that line instead of starting a
     second one in the next Daily. That Daily is read before the summariser
-    is asked, which costs money: it raises when it can't be."""
+    is asked, which costs money: it raises when it can't be. What the
+    summariser said is `owed` until it stands in the Daily."""
     session = parse(path)
     if session is None:
         report.skip("no prompts")
@@ -195,33 +224,23 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         return
 
     day = entry.get("date") or (session.ended or ctx.now).astimezone().date().isoformat()
-    logline.existing_line(ctx.vault, ctx.interface, day, key)
-    deny = ctx.spec.deny_terms
-    record = redact(record_for_llm(session, ctx.projects_root), deny).text
-    summary = summarise(
-        record,
-        project,
-        ctx.spec.summarizer,
-        title=session.title,
-        first_prompt=session.prompts[0],
-        deny_terms=deny,
-    )
+    with owed.daily(day):
+        logline.existing_line(ctx.vault, ctx.interface, day, key)
+    summary = owed.summary(path.stem, ended) or _summary(ctx, session, project, report)
     if not isinstance(summary, Summary):
         report.refused.append(f"{key} ({', '.join(summary.rules)})")
         if not ctx.dry_run:
             data["sessions"][key] = {"status": "refused", "last_seen": ended}
         return
-    if summary.by == "llm":
-        report.llm += 1
-    else:
-        report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
 
     draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day,
                   account=ctx.scope.account if ctx.scope is not None else "")
     if ctx.dry_run:
         report.would_write.append(f"{day} pending: {draft.line()}")
         return
-    result = pending.add_pending(ctx.vault, ctx.interface, draft)
+    owed.add(path.stem, summary=[ended, summary.what, summary.outcome])
+    with owed.daily(day):
+        result = pending.add_pending(ctx.vault, ctx.interface, draft)
     if result.status == "refused":
         report.errors.append(f"{key}: {result.message}")
         return
@@ -233,6 +252,18 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.updated.append(key)
     else:
         report.skip("reviewed" if logged else "unchanged")
+
+
+def _summary(ctx: Context, session: Session, project: str, report: Report) -> Summary | SummaryRefused:
+    deny = ctx.spec.deny_terms
+    record = redact(record_for_llm(session, ctx.projects_root), deny).text
+    summary = summarise(record, project, ctx.spec.summarizer, title=session.title, first_prompt=session.prompts[0], deny_terms=deny)
+    if isinstance(summary, Summary):
+        if summary.by == "llm":
+            report.llm += 1
+        else:
+            report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
+    return summary
 
 
 def shared_repo_project(cwd: str, ctx: Context) -> str | None:
@@ -282,40 +313,46 @@ def _leading_count(line: str | None) -> int | None:
 
 
 def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> None:
-    """Commit lines for the window, and those that are owed from before it.
-    The day files are stored only after the Daily lines land, so a crash
-    between the two recounts the same keys next run."""
+    """Commit lines for the window, and from before it those that are owed or
+    whose commits were owed and are found now: any other older line may have
+    been changed by a person. The day files are stored only after the Daily
+    lines land, so a crash between the two recounts the same keys next run."""
     today = ctx.now.astimezone().date()
-    projects = set(ctx.spec.projects.values())
     begins = min((since - dt.timedelta(days=1)).astimezone().date(), today)
-    first = owed.first_day(projects, today, begins)
     window = _days(max(begins, today - dt.timedelta(days=gitsource.RETENTION_DAYS)), today)
+    first = {project: owed.first_day(project, today, begins) for project in ctx.spec.projects.values()}
     try:
-        found = gitsource.git_lines(
-            ctx.projects_root, ctx.spec, dt.datetime.combine(first, dt.time.min).astimezone(), ctx.vault, ctx.spec.deny_terms, today=today
-        )
-    except _CANT_BE_READ:
-        owed.add(*(gitsource.rollup_id(day, project) for day in window for project in projects))
+        found = gitsource.git_lines(ctx.projects_root, ctx.spec, dt.datetime.combine(begins, dt.time.min).astimezone(), ctx.vault,
+                                    ctx.spec.deny_terms, today=today, earlier=first)
+    except _CANT_BE_WRITTEN:
+        for project in first:
+            for day in window:
+                owed.add(owed.look(day, project))
         raise
     report.git_skipped.update(found.skipped)
-    owed.add(*(gitsource.rollup_id(day, project) for day in window for project in found.failed))
-    unread: set[str] = set()
     for draft in found.drafts:
-        if draft.date in unread or draft.id not in owed and draft.date < begins.isoformat():
+        if draft.date < begins.isoformat() and draft.id not in owed and draft.id not in found.new:
             continue
+        ctx.heartbeat()
         try:
-            _put_commits(ctx, draft, report)
-        except _CANT_BE_READ as exc:
-            unread.add(draft.date)
-            report.errors.append(f"git {draft.date}: {exc.__class__.__name__}: {exc}")
-    for project in projects - found.failed:
-        for day in _days(first, today):
-            (owed.add if day.isoformat() in unread else owed.done)(gitsource.rollup_id(day, project))
+            with owed.daily(draft.date):
+                _put_commits(ctx, draft, report)
+            owed.done(draft.id)
+        except _CANT_BE_WRITTEN as exc:
+            owed.add(draft.id)
+            said = f"git {draft.date}: {exc.__class__.__name__}: {exc}"
+            report.errors += [said] if said not in report.errors else []
+    for project in first:
+        if project in found.failed:
+            for day in window:
+                owed.add(owed.look(day, project))
+        else:
+            for day in _days(first[project], today):
+                owed.done(owed.look(day, project))
     if not ctx.dry_run:
         try:
             gitsource.store_counted(ctx.vault, found.counted, today)
         except OSError as exc:
-            owed.add(*(gitsource.rollup_id(day, project) for day in _days(first, today) for project in projects))
             report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
 
 
@@ -401,7 +438,7 @@ def run_digest(
                 for key, entry in data["sessions"].items():
                     if live["sessions"].get(key, {}).get("status") not in ("discarded", "approved"):
                         live["sessions"][key] = entry
-                live["owed"] = owed.since
+                live["owed"] = owed.kept
                 if backfill:
                     live[ctx.last_run_key] = _iso(ctx.now)
         except OSError as exc:
@@ -412,11 +449,11 @@ def run_digest(
 def _guarded(ctx: Context, path: Path, report: Report, data: dict, owed: Owed) -> None:
     ctx.heartbeat()
     try:
-        digest_session(ctx, path, report, data)
+        digest_session(ctx, path, report, data, owed)
         owed.done(path.stem)
     except Exception as exc:  # noqa: BLE001
         report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
-        if isinstance(exc, _CANT_BE_READ):
+        if isinstance(exc, _CANT_BE_WRITTEN):
             owed.add(path.stem)
 
 
