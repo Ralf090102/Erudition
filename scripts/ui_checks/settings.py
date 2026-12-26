@@ -1152,14 +1152,19 @@ def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> N
     typing.keyboard.type(" and more")
     typing.keyboard.press("ArrowLeft")
     before = caret(typing), typed_in(typing)
+    noting = s.beside("thread-bakery", "acme", at=f"#/note/{BAKERY}")
+    noting.get_by_role("button", name="Add an objective").first.click()
+    noting.keyboard.type("Half a thought")
     reading.locator(".hit a").first.click()
     peek_of(reading).get_by_text("Order seeds").first.wait_for()
-    for page in (typing, reading):
+    for page in (typing, noting, reading):
         settled(page)
     left, new = loads(typing), loads(reading)
     manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
     approve_all(s.vault)
     gardens.wait_for(state="hidden", timeout=WITHIN + 500)
+    noting.locator("#rail").get_by_role("link", name="Garden").wait_for(state="hidden", timeout=1_500)
+    assert typed_in(noting) == ["Half a thought"]
     typing.locator("#gone", has_text=RIGHTS).wait_for(timeout=1_000)
     assert "Order seeds" not in typing.evaluate(HELD) and (caret(typing), typed_in(typing)) == before
     soon(reading, lambda: len(new) == 1)
