@@ -1637,7 +1637,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             one, where = again, again.region()
     elif is_followed:
         others = [each for each in one.found if region([each], one.own, one.new) not in place.get("once", ())]
-        if not others and max(one.was_asked("/api/inputs"), one.was_asked("/api/roadmap")) < max([judge.others_at, *judge.stage.held_until.values()]):
+        if not others and max(one.was_asked("/api/inputs"), one.was_asked("/api/roadmap")) <= max([judge.others_at, *judge.stage.held_until.values()]):
             why = "until the view is entered again"
         elif others:
             one.found = others
