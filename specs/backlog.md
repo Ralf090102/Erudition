@@ -47,7 +47,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 - Each hook pays for what it imports, most of all on Windows. Measure before the next module joins.
 - The page checks run one after another; five parts at once took a quarter of the time (3.9 minutes for 317).
-- A test run that crosses midnight can fail: eight test files read the day when they are loaded. One clock for a whole test would end it.
+- **On Windows** a test run that crosses midnight can still fail: test files read the day when they are loaded. Elsewhere `tests/conftest.py` sets a time zone that is far from midnight, one of two (UTC and UTC+8). It can't be just any: two tests in `test_gitsource.py` fail from UTC+9 on, three in `test_digest.py` and one in `test_ui_accounts.py` at UTC-8, since they hold a fixed time in UTC against a day.
 - `uv tool upgrade --reinstall` fails after an install of Erudition's own, and uv names the setting. Belongs in the README's Recovery section.
 
 ## Not now, by the user
