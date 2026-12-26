@@ -138,3 +138,25 @@ def test_a_suite_that_a_shell_put_in_the_background_can_press_ctrl_c():
                 f"{TESTS / 'test_page_speed.py'}::test_no_later_signal_breaks_into_the_way_out"]
     done = runs(*pressing, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
     assert "3 passed" in done.stdout, done.stdout
+
+
+STOPPED = '''\
+import os
+import signal
+import time
+
+def test_fails():
+    assert "a cake" == "a loaf"
+
+def test_is_stopped(tmp_path):
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(30)
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no program there sends itself Ctrl-C alone")
+def test_ctrl_c_still_tells_what_failed_before_it(tmp_path):
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(STOPPED, encoding="utf-8")
+    done = runs("-n", "0", str(probe))
+    assert done.returncode == pytest.ExitCode.INTERRUPTED and "assert 'a cake' == 'a loaf'" in done.stdout, done.stdout + done.stderr

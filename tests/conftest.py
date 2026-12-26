@@ -185,7 +185,8 @@ def _no_real_home(request, tmp_path_factory, monkeypatch):
     yield
     monkeypatch.undo()
     if not request.node.stash.get(FAILED, False):
-        folders = (home, *(request.node.funcargs.get(name) for name in ("tmp_path", "short_path")))
+        given = request.node.funcargs or {}  # platform: pytest has let go of them where Ctrl-C ends a run
+        folders = (home, *(given.get(name) for name in ("tmp_path", "short_path")))
         OVER.extend((time.monotonic() + STILL_AT_WORK, folder) for folder in folders if folder)
     _empty_those_over(time.monotonic())
 

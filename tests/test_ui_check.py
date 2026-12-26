@@ -69,7 +69,7 @@ def answers(port: int) -> bool:
 def begun(temp: Path, ends: str) -> subprocess.Popen:
     env = {**os.environ, "TMPDIR": str(temp), "TEMP": str(temp), "TMP": str(temp), "PYTHONIOENCODING": "utf-8"}
     return subprocess.Popen([sys.executable, "-c", RUN, str(REPO / "scripts"), ends], env=env, text=True, encoding="utf-8",
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
 
 
 @pytest.fixture
@@ -97,7 +97,8 @@ def test_a_run_that_is_ended_in_the_middle_leaves_no_folder_and_no_server(temp, 
     run = begun(temp, "it is ended")
     port = int(run.stdout.readline())
     assert answers(port) and len(list(temp.glob("ui-check-*"))) == 2
-    run.send_signal(getattr(signal, how))
+    # platform: a terminal sends Ctrl-C to every process of the group that is in front.
+    os.killpg(run.pid, signal.SIGINT) if how == "SIGINT" else run.send_signal(getattr(signal, how))
     run.wait(60)
     until = time.monotonic() + 40
     while len(list(temp.glob("ui-check-*"))) > 1 or answers(port):
