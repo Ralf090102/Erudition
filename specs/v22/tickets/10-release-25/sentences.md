@@ -94,16 +94,6 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - `upgrade.MEND` is the one repair that heals every install; the launchers, `bootstrap.UNCHECKED` and `hooks.py` hold it as a text, and a test compares them. uv's cache can be damaged with an install, so whatever is made to repair one goes past it (`--no-cache`).
 
-## DESIGN.md
-
-**06**
-
-- A page seen from another machine has a strip on top: the host's name, and the link back.
-
-**07**
-
-- Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
-
 **08 part D1**
 
 - A name on `changes.Sources.value` stands for one thing in every builder: documents of one moment share it. A new document joins `test_documents_of_one_look_are_what_each_is_alone`.
@@ -118,4 +108,14 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 ## DESIGN.md
 
-- **08 part D2:** The bar is `panel` with `panel-text` also while an update that this tab saw begin installs.
+**06**
+
+- A page seen from another machine has a strip on top: the host's name, and the link back.
+
+**07**
+
+- Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
+
+**08 part D2**
+
+- The bar is `panel` with `panel-text` also while an update that this tab saw begin installs.
