@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import math
 import os
 import shutil
 import signal
@@ -131,14 +132,35 @@ def deleted(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+OVER: list[tuple[float, Path]] = []
+"""The folders of the tests that passed, each with the time it is emptied."""
+STILL_AT_WORK = 60.0
+
+
+def _empty_those_over(now: float) -> None:
+    """Their names stay taken until the run ends: the next test would get the
+    same paths, and Erudition knows what it has read by its path."""
+    while OVER and OVER[0][0] <= now:
+        _, folder = OVER.pop(0)
+        deleted(folder)
+        folder.mkdir(exist_ok=True)
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
     """What tests share is in the run's folder until its end, and pytest
     keeps the folders of the last three runs: only a failed one is looked at.
     A worker's folder is in that of the run which started it."""
     made = session.config._tmp_path_factory
-    if exitstatus == 0 and made._given_basetemp is None and made._basetemp is not None:
+    if made._basetemp is None:
+        return
+    if exitstatus == 0 and made._given_basetemp is None:
         deleted(made._basetemp)
+        return
+    _empty_those_over(math.inf)
+    for folder in made._basetemp.iterdir():
+        with contextlib.suppress(OSError):
+            folder.rmdir()
 
 
 @pytest.fixture(autouse=True)
@@ -149,9 +171,11 @@ def _no_real_home(request, tmp_path_factory, monkeypatch):
     into the folder of this machine's versions, which Windows names by
     LOCALAPPDATA. A test that needs its own home sets HOME again.
 
-    Its folders go with it unless it failed, once what it changed is undone:
-    that can be what deletes, or the folder that Windows keeps since the
-    process stands in it."""
+    What is in its folders is deleted unless it failed, `STILL_AT_WORK` seconds
+    later: a server that it started can still ask one of its programs, and
+    takes no answer for a failed one. pytest's own `tmp_path_retention_policy`
+    does it at once, before what the test changed is undone (what deletes can
+    be among that), and gives the path away again."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -161,9 +185,9 @@ def _no_real_home(request, tmp_path_factory, monkeypatch):
     yield
     monkeypatch.undo()
     if not request.node.stash.get(FAILED, False):
-        for folder in (home, *(request.node.funcargs.get(name) for name in ("tmp_path", "short_path"))):
-            if folder:
-                deleted(folder)
+        folders = (home, *(request.node.funcargs.get(name) for name in ("tmp_path", "short_path")))
+        OVER.extend((time.monotonic() + STILL_AT_WORK, folder) for folder in folders if folder)
+    _empty_those_over(time.monotonic())
 
 
 @pytest.fixture

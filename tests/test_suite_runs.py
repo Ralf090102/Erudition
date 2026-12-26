@@ -45,6 +45,15 @@ def test_changes_what_deletes_and_stands_in_its_folder(tmp_path, monkeypatch):
     fills(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(shutil, "rmtree", None)
+    monkeypatch.setattr(os, "scandir", None)
+
+SEEN = set()
+
+@pytest.mark.parametrize("time", ["first", "second"])
+def test_gets_a_path_that_no_other_had(tmp_path, short_path, time):
+    mine = {tmp_path, short_path, Path.home()}
+    assert not mine & SEEN
+    SEEN.update(mine)
 
 def test_fails(tmp_path):
     fills(tmp_path), fills(Path.home())
@@ -69,10 +78,36 @@ def test_a_run_keeps_only_the_folders_of_what_failed(tmp_path, red, workers):
 
     done = runs("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(temp), **({"RED": "1"} if red else {})})
 
-    assert ("1 failed, 2 passed, 1 skipped" if red else "3 passed, 1 skipped") in done.stdout, done.stdout
+    assert ("1 failed, 4 passed, 1 skipped" if red else "5 passed, 1 skipped") in done.stdout, done.stdout
     left = [file for file in temp.rglob("ab12") if not any(part.is_symlink() for part in file.parents)]
     assert sorted(file.parents[2].name.rstrip("0123456789") for file in left) == (["home", "shared", "test_fails"] if red else [])
     assert red or not list(temp.glob("*/pytest-[0-9]*")), "the run's own folder"
+    assert not [folder for folder in temp.rglob("*/popen-*/*" if workers == "2" else "*/pytest-[0-9]*/*") if folder.is_dir() and not os.listdir(folder)]
+
+
+STILL_AT_WORK = '''\
+import threading, time
+
+SAID = []
+
+def test_leaves_something_at_work(tmp_path):
+    (tmp_path / "program").write_text("needed")
+    threading.Timer(0.5, lambda: SAID.append((tmp_path / "program").exists())).start()
+
+def test_comes_after_it():
+    time.sleep(1)
+    assert SAID == [True]
+'''
+
+
+def test_what_a_test_left_at_work_finds_its_files(tmp_path):
+    """A server's threads ask a program of the test's own for a while after
+    it. Without that program the question came to nothing, which Erudition
+    remembers for a minute, and the next tests of the page failed."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(STILL_AT_WORK, encoding="utf-8")
+    done = runs("-n", "0", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path)})
+    assert "2 passed" in done.stdout, done.stdout
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no shell there has a program ignore Ctrl-C")
