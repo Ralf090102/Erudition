@@ -1487,9 +1487,10 @@ def check_text_and_focus_stay_when_a_group_forms_round_their_thread(site: Callab
     """The text about compacting is typed in the panel while its thread joins
     a group, and the focus is on a card while a group forms round it: that
     group is open for as long as the focus stays in it, and nothing is
-    remembered."""
+    remembered. The threads work, so T3 Code is asked about each of them all
+    the time."""
     s = site(baking, page_world)
-    page = s.page
+    (s.vault.parent / "bin/t3-status").write_text("running", encoding="utf-8")
     t3_groups(s.vault, thread_shop=None, thread_dough=None, thread_crust=None, thread_beds=None)
     s = _started_again(s)
     page = s.page
