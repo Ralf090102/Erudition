@@ -1,5 +1,6 @@
 {
   "name": ["errors", "server: settings, while its file is held", ""],
+  "also": [["errors", "# for /api/settings, while a file is held", ""]],
   "walker": "server",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

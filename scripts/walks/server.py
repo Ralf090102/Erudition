@@ -861,7 +861,7 @@ class Walker:
         them = reads(shown).get(kind, []) if do == "read" else [what for what, _ in writes(shown, 0, one.today()) if what.partition(" ")[0] == kind]
         if not them:
             return None
-        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": f"typedx{at}n{self.number}x", "n": at} if do == "write" else {})}
+        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": (world.LONG_TEXT if lot.random() < 0.3 else "{}").format(f"typedx{at}n{self.number}x"), "n": at} if do == "write" else {})}
 
     def _least(self, lot: random.Random, them: list[str], account: str, name: str) -> str:
         lot.shuffle(them)

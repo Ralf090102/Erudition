@@ -99,8 +99,9 @@ class Typed:
 
 
 def plain(text: str) -> str:
-    """A text without what a field, a form or a file may set anew in it."""
-    return re.sub(r"\s+", " ", text.replace("→", "->")).strip()
+    """A text without what a field, a form or a file may set anew in it: an
+    outcome holds no link (`logline.py`)."""
+    return re.sub(r"\s+", " ", text.replace("→", "->").replace("[[", "[").replace("]]", "]")).strip()
 
 
 def bare(text: str) -> str:
@@ -1099,7 +1100,7 @@ class Judge:
             return did, all(found != mark for _, found in tab.run("() => __walk.held()"))
 
         if self.is_unread:
-            return ", while its access can't be read" if not self._is_readable(world.APPROVED) else ""
+            return ", while its access can't be read" if not self.is_readable(world.APPROVED) else ""
         if look.writes:
             was_in, is_gone = goes("() => __walk.rest()")
             if was_in:
@@ -1114,7 +1115,7 @@ class Judge:
         path = ONCE.get(where)
         return ", which wasn't asked for again once its access changed" if path and asked_at(look, path) < self.access_at else ""
 
-    def _is_readable(self, rel: str) -> bool:
+    def is_readable(self, rel: str) -> bool:
         try:
             tomllib.loads((self.stage.vault / rel).read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):

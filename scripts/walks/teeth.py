@@ -238,7 +238,7 @@ STALE = [
     Tooth("R4 the page/api/roadmap, as its server never answers", "the server never answers a view's question", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/roadmap"),
     Tooth("R4 home/sync", "a sync never ends", [OPEN, press("sync")], server="a sync never ends"),
     Tooth("R4 settings about, after its login ended", "a page stays when its login is over", [WORK, wait(3), go("#/settings/about"), {"do": "bind", "thread": "thread-bakery", "account": ""}], NO_NEWS, "a login never ends"),
-    Tooth("R4 settings about/the bar", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),
+    Tooth("R4 settings about/the bar, while its access can't be read", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),
     Tooth("R4 an address that names nothing", "a control leads nowhere", [OPEN, press("rail memories")], leads("#/nowhere")),
     Tooth("R4 an address without a place on the map", "a view that the map doesn't know", [OPEN, press("rail memories")], leads("#/elsewhere")),
 ]

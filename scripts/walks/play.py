@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from walks import around
+from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map
@@ -162,7 +162,8 @@ class Try:
         place = self.judge.place(self.looks[number])
         if self.judge.is_over(number):
             return Finding("R4", f"{place}, after its login ended", "the page says that it is over", "it still shows its view")
-        return Finding("R4", f"{place}/the bar", f"the page says “{IS_OLD}” while the approved access can't be read", "it says nothing")
+        why = "" if self.judge.is_readable(world.APPROVED) else ", while its access can't be read"
+        return Finding("R4", f"{place}/the bar{why}", f"the page says “{IS_OLD}” while the approved access can't be read", "it says nothing")
 
     def _goes_on_a_second(self) -> None:
         self.stage.pass_time(1)

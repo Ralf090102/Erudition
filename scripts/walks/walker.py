@@ -356,7 +356,7 @@ class Walk:
                 step["send"] = True
             return step
         token = f"typedx{self.number}n{self.taken}x"
-        shape = lot.choice(("Buy {} flour",) * 5 + ("{} " + "and more of it " * 12,) * 2 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞"))
+        shape = lot.choice(("Buy {} flour",) * 3 + (world.LONG_TEXT,) * 4 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞"))
         step["text"] = shape.format(token)
         if fills == "words" and lot.random() < (0.7 if key == "#capture-text" else 0.2):
             step["send"] = True
@@ -498,7 +498,7 @@ class Walk:
         name = self.chooser._least(lot, [(name, account) for name in self.chooser.leavings], 3)[0]
         way, trouble = self.chooser.leavings[name]
         held = [key for key in self._keys(tab) if (control := self.one.map.find(key, self.place(tab))) and control.kind == "hold" and not key.startswith(("save ", "bulk "))]
-        change = {"do": "press", "tab": tab, "k": lot.choice(held), "how": "click"} if held and lot.random() < 0.6 else {"do": "type", "tab": tab, "k": "#capture-text", "text": f"Buy typedx{self.number}n{self.taken}x flour", "send": True}
+        change = {"do": "press", "tab": tab, "k": lot.choice(held), "how": "click"} if held and lot.random() < 0.6 else {"do": "type", "tab": tab, "k": "#capture-text", "text": lot.choice(("Buy {} flour", world.LONG_TEXT)).format(f"typedx{self.number}n{self.taken}x"), "send": True}
         self.due.append({**change, "then": lot.choice((0, 0, 1.2))})
         if way == "sign out":
             self.due.append({"do": "go", "tab": tab, "at": "#/settings/about", "then": 0})

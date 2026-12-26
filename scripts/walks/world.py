@@ -31,6 +31,8 @@ import ui_world  # noqa: E402
 HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 """What the marks begin with: of what the work account may never see, of what
 one grant lends it, and of its own things, which end with its access."""
+LONG_TEXT = "{}" + " and more of it" * 12
+"""What a person types now and then: longer than a line of the page."""
 LENT_LINE, OWN_DRAFT = f"{LENT}good", f"{OWN}holiday"
 LOGGED = {LENT_LINE: "shared/menu", OWN_DRAFT: "professional/acme"}
 """The marks that stand in a line of the Log and in a draft, each with the zone
