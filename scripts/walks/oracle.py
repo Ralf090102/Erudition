@@ -1388,7 +1388,11 @@ class Judge:
         return said is not None and plain(said) in plain(look.text)
 
     def _is_dead(self, claim: Claim, look: Look) -> None:
-        """The button was there, what it does isn't so, and the page neither asked its server nor said a word."""
+        """The button was there, what it does isn't so, and the page neither
+        asked its server nor said a word. One that waits for an answer that
+        never comes is told as that answer."""
+        if any(not one["end"] for one in look.sent):
+            return
         if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
             verb, was_stopped = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb, "has stopped" in claim.since.out
             why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "without a word"
@@ -1738,10 +1742,18 @@ class Compared:
         controls = {_text(line) for side in (self.own, self.new) for lines in side.values() for line in lines if line[0]}
         return "which isn't read again once the person changed it there" if is_so and not any(text in controls for _, _, text in self.found) else ""
 
+    def has_drafts(self) -> bool:
+        return any(line[0].startswith("approve ") for line in self.new["app"])
+
     def draft_is_taken_for_handled(self) -> str:
         around = all(part == "bar" or region([(part, whose, text)], self.own, self.new).partition("/")[2].startswith(("Waiting", "Draft Log lines")) for part, whose, text in self.found)
         own, new = ({line[0] for line in side["app"]} for side in (self.own, self.new))
-        is_left_out = any(f"approve {id}" in new - own for id in self.judge.mistaken.get(self.number, ()))
+        mistaken = self.judge.mistaken.get(self.number, set())
+        is_left_out = any(f"approve {id}" in new - own for id in mistaken)
+        if not self.has_drafts():  # only the numbers at its top tell
+            mine, its = ([int(number) for _, whose, text in self.found if whose == side for number in re.findall(r"\d+", text)] for side in ("the open tab", "a new tab"))
+            wait = sum(draft_stands(self.judge.disk(), id)[1] > 0 for id in mistaken)
+            is_left_out = bool(wait and mine) and [number + wait for number in mine] == its
         return "as its draft was taken for handled" if around and is_left_out else ""
 
     # --- one part of it, by its cause
@@ -1836,7 +1848,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     if not why:
         for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled, one.was_changed_here):
             if why := cause():
-                where = ""
+                name, where = "any" if "draft" in why and not one.has_drafts() else name, ""
                 break
     if not why and number in judge.broken:
         where, why = "", "after a script failed"

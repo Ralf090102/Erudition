@@ -68,7 +68,9 @@
     "reword-undone-after-all-was-removed.json": ["open/R4-1.json"],
     "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"],
     "several-drafts-discarded-while-one-is-held.json": ["open/R2-7.json"],
+    "several-drafts-while-a-note-is-held-then-a-project.json": ["open/R2-7.json"],
     "several-drafts-while-a-note-is-held.json": ["open/R2-7.json"],
+    "sign-out-waits-for-a-line-that-is-never-answered.json": ["open/R4-21.json"],
     "theme-whose-file-goes.json": ["open/R2-11.json"],
     "version-while-a-save-was-lost.json": ["open/R2-2.json"]
   }

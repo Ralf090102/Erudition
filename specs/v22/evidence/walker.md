@@ -53,7 +53,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | Path | Steps | What happens | Bombadil |
 |---|---|---|---|
 | `R2-1` | 4 | "Approved.", "Discarded." or "Added to inbox." with its Undo, and within that time the account loses its access: nothing was done, and the page that says so before never says otherwise. | no |
-| `R2-2` | 5 | The server did it and its answer got lost: the page says "Not saved". Tried again it says "This changed meanwhile." So for each kind of change: approve, discard, reword, add (a line or an objective), tick, move, save, keep, delete, restore, and an account's settings. | no |
+| `R2-2` | 5 | The server did it and its answer got lost: the page says "Not saved". Tried again it says "This changed meanwhile." So for each kind of change: approve, discard, reword, add (a line or an objective), tick, move, save, keep, bring back, delete, restore, and an account's settings. | no |
 | `R2-3` | 6 | "Discarded." for several drafts, the person goes to another view, and the server refuses one of them because its words changed, or can't be reached: nobody is told. The same when the draft itself is gone by then, as its Daily was deleted or another program handled it: the refusal is only written beside the draft. | no |
 | `R2-4` | 5 | "Discarded.", the net is away for a few seconds so that the bar says "Erudition has stopped", and the person reloads: the discard is lost and the browser doesn't ask. | no |
 | `R2-5` | 6 | The page says "This changed meanwhile." about its own save, as long as the slow answer to it is on its way; also when Save is pressed twice. | no |
@@ -116,7 +116,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 97 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A rule that goes blind turns the job red.
+- `run.py --teeth` plays 124 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A rule that goes blind turns the job red.
 - `run.py --saved` plays every path. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -173,6 +173,8 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What an account may not see and has no mark. Every hidden title, name and text of the built world has one, and a test holds them to it. Without a mark are: the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
 - What an account may no longer see, as long as the approved access can't be read and the view says "Not up to date".
 - A second press of the same thing that is refused in the same words: that nothing new is said is no finding.
+- An "Add an objective" that is done while its form holds other text by then: that nothing says so is no finding. That the first text is in the note is held.
+- A tab that was shut out for a reason: when the access is given back, or can be read again, it isn't looked at any more.
 - "Sync now" and "Try again" that do nothing and say nothing. Every other button that writes has a claim. After a sync only "Synced" is judged, and only when nothing else was done since it was pressed.
 - A tab that didn't come to rest, or that was told as such: it isn't judged there again until the person does something in it.
 

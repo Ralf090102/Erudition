@@ -1,0 +1,14 @@
+{
+  "name": "Two drafts are taken for handled while a note is held, and a view without drafts counts them too",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "press", "k": "tick d4", "tab": 0, "how": "click"},
+    {"do": "press", "k": "tick d6", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "bulk approve d4 d6", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 53619, "about": "d6"},
+    {"do": "night"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"}
+  ]
+}

@@ -4,7 +4,8 @@
     ["R2", "discard, while its draft still waits", ""],
     ["R4", "home, as its draft was taken for handled", ""],
     ["R4", "waiting, as its draft was taken for handled", ""],
-    ["R4", "thread, as its draft was taken for handled", ""]
+    ["R4", "thread, as its draft was taken for handled", ""],
+    ["R4", "any, as its draft was taken for handled", ""]
   ],
   "walker": "page",
   "steps": [
