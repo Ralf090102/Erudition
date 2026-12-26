@@ -1140,8 +1140,9 @@ class _Beside:
 
     def version_before(self, state: State | None) -> str:
         """The version that `--back` takes, as this state names it once a run
-        that was cut short is tidied up after. Refusal without one."""
-        from erudition.versions import is_link, no_folder
+        that was cut short is tidied up after. Refusal without one. One that is
+        damaged is said to be: it can still be the better one of the two."""
+        from erudition.versions import damage, is_link, no_folder
 
         was, to = self.in_use(), state.previous if state else None
         if to is None or to == was or self.runs_from_uv():
@@ -1153,6 +1154,8 @@ class _Beside:
             raise Refusal(f"{to} was in use before {was}, and its folder is gone ({folder})")
         if not self.versions.is_whole(to):
             raise Refusal(f"{to} was in use before {was}, and it can't run any more ({folder} isn't whole)")
+        if why := damage(folder, self.versions.problems.append):
+            print(f"⚠️ upgrade: {to} is damaged: {why}")
         return to
 
     def say_what_back_would_do(self) -> int:

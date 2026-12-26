@@ -1991,6 +1991,16 @@ def test_a_file_that_another_program_keeps_shut_is_not_called_damaged(machine, c
     assert code == 1 and f"⚠️ upgrade: {NEW} is damaged: {damaged.parent.name}/METADATA isn't as it was packed" in out, "the others are looked at all the same"
 
 
+@pytest.mark.timeout(300)
+def test_going_back_to_a_damaged_version_says_that_it_is(machine, capsys):
+    """The way back stays open: it can still be better than what is in use."""
+    moved_on(machine, capsys, OLD, NEW)
+    damage(machine.versions.folder(OLD), "erudition/cli.py")
+    said = f"⚠️ upgrade: {OLD} is damaged: erudition/cli.py isn't as it was packed"
+    assert machine.upgrade(capsys, "--back", "--check") == (0, [said, f"↷ upgrade: would go back from {NEW} to {OLD}"])
+    assert machine.upgrade(capsys, "--back") == (0, [said, *went(OLD, NEW)]) and machine.says() == f"erudition {OLD}"
+
+
 @pytest.mark.parametrize("change, why", [
     (lambda site: None, None), (lambda site: (site / "one/__pycache__/a.pyc").write_bytes(b"compiled anew"), None),
     (lambda site: (site / "one/a.py").write_bytes(b""), "one/a.py isn't as it was packed"), (lambda site: (site / "one/__init__.py").unlink(), "one/__init__.py is missing"),
