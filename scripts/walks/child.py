@@ -395,7 +395,7 @@ def _written() -> dict[Path, bytes]:
 def _puts_back(ui, which: str) -> None:
     """The server does what it is asked and says so, and then all is as it was
     before. `which`: the end of the question's path, or what it asks to be
-    done; empty for each."""
+    done, or a word of the question; empty for each."""
     post = ui.Handler._post
 
     def forgets(self, path) -> None:
@@ -405,7 +405,7 @@ def _puts_back(ui, which: str) -> None:
         asked = []
 
         def tell(document, *rest, **more) -> None:
-            if not which or path.endswith(which) or any(body.get("request", {}).get("do") == which for body in asked):
+            if not which or path.endswith(which) or any(which in body or body.get("request", {}).get("do") == which for body in asked):
                 for one in _written().keys() - was.keys():
                     one.unlink(missing_ok=True)
                 for one, held in was.items():
@@ -486,6 +486,118 @@ def _takes_the_neighbour(ui) -> None:
     _after(ui, "/api/drafts", does)
 
 
+def _logs_for_another_project(ui) -> None:
+    def does(vault, body):
+        for id in body.get("approve", ()):
+            for path in vault.glob("Daily/*.md"):
+                text = path.read_text(encoding="utf-8")
+                path.write_text(re.sub(rf"(?m)^- \[\[\w+\]\](.* \^{id})$", r"- [[Menu]]\1", text), encoding="utf-8")
+
+    _after(ui, "/api/drafts", does)
+
+
+def _logs_for_today(ui) -> None:
+    """An approved draft of an earlier day goes to today's Log."""
+    def does(vault, body):
+        today = vault / f"Daily/{dt.datetime.now().astimezone().date().isoformat()}.md"
+        for id in body.get("approve", ()):
+            for path in vault.glob("Daily/*.md"):
+                text = path.read_text(encoding="utf-8")
+                line = next((one for one in text.split("\n") if one.endswith(f" ^{id}")), "")
+                if line and path != today:
+                    path.write_text(text.replace(f"{line}\n", ""), encoding="utf-8")
+                    log, mark, waits = today.read_text(encoding="utf-8").partition("\n## Log (pending)\n")
+                    today.write_text(f"{log.rstrip()}\n{line}\n{mark}{waits}", encoding="utf-8")
+
+    _after(ui, "/api/drafts", does)
+
+
+def _drops_a_heading(ui) -> None:
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "tick":
+            path.write_text(path.read_text(encoding="utf-8").replace("### Someday\n", ""), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _puts_it_elsewhere(ui, which: str) -> None:
+    """The objective that is changed stands at the end of its section, or of
+    another one, instead of where it stood. `which`: what is done to it."""
+    verb, _, to = which.partition(" ")
+
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == verb:
+            lines = path.read_text(encoding="utf-8").split("\n")
+            line = lines.pop(next(i for i, one in enumerate(lines) if re.match(r"- \[.\] (Clean the oven|.*typedx)", one)))
+            at = lines.index(f"### {to}") + 1
+            while lines[at].startswith(("- ", "  ")):
+                at += 1
+            path.write_text("\n".join([*lines[:at], line, *lines[at:]]), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _leaves_what_stands_below(ui) -> None:
+    """A move takes the line of an objective, and not the lines that belong to it."""
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "move":
+            text, below = path.read_text(encoding="utf-8"), "  - The racks first.\n  - Then the door.\n"
+            path.write_text(text.replace(below, "").replace("### Later\n", f"{below}### Later\n"), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _approving_loses(ui, what: str) -> None:
+    """What stands beside the grants and has nothing to do with them goes with
+    an approval: a line of the manifest, of the approved access beside it, or
+    a rule of the person's own."""
+    access = ui.Handler._access
+
+    def loses(self, path) -> None:
+        say = self._json
+
+        def tell(document, *rest, **more) -> None:
+            for place in (*_root().glob("my-vault/System/*.*"), *_root().glob("home/.claude*/settings.json")) if path.endswith("/apply") else ():
+                text = place.read_text(encoding="utf-8")
+                if what in text:
+                    place.write_text(re.sub(rf"(?m)^.*{re.escape(what)}.*\n", "", text), encoding="utf-8")
+            say(document, *rest, **more)
+
+        self._json = tell
+        access(self, path)
+
+    ui.Handler._access = loses
+
+
+def _keeps_another(ui) -> None:
+    """Two memories are to stay, and the record names two others."""
+    def does(vault, body):
+        for path in vault.glob(".erudition/memory-keep/*/*.json"):
+            held = {**json.loads(path.read_text(encoding="utf-8")), "id": "ab" * 8}
+            path.with_name(f"{held['id']}.json").write_text(json.dumps(held), encoding="utf-8")
+            path.unlink()
+
+    _after(ui, "/api/memory-keep", does)
+
+
+def _tells_of_all_that_was_deleted(ui) -> None:
+    from erudition import memories
+
+    trash = memories.Memories.trash
+
+    def all_of_it(self):
+        self._may_see = lambda *_: True
+        try:
+            return trash(self)
+        finally:
+            del self._may_see
+
+    memories.Memories.trash = all_of_it
+
+
 def _takes_the_wrong_inbox(ui) -> None:
     def does(vault, body):
         for path in vault.glob("00-Inbox/*typedx*.md"):
@@ -553,7 +665,10 @@ def _sets_another(ui) -> None:
 
 BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
-          "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
+          "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a draft is logged for another project": _logs_for_another_project,
+          "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
+          "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted,
+          "a line goes to another's inbox": _takes_the_wrong_inbox,
           "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "another setting is set": _sets_another,
           "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
@@ -573,7 +688,7 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
-        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs") else []))
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):

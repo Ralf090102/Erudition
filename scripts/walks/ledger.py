@@ -207,7 +207,7 @@ class Ledger:
         if rights and len(before) == len(after) and all(one == other or any(right.turns(one, other) for right in rights) for one, other in zip(before, after, strict=True)):
             return None
         verb = (rights or self.rights)[-1].verb if self.rights else ""
-        return Harm(verb, rel, _told(rel, before, after, was is None, now is None))
+        return Harm(verb, rel, _told(rel, before, after, was is None, now is None, lambda one, other: any(right.turns(one, other) for right in rights)))
 
 
 def _left(before: Lines, after: Lines, rights: list[Right]) -> tuple[Lines, Lines]:
@@ -228,10 +228,15 @@ def _left(before: Lines, after: Lines, rights: list[Right]) -> tuple[Lines, Line
     return stay[0], stay[1]
 
 
-def _told(rel: str, before: Lines, after: Lines, is_new: bool, is_gone: bool) -> str:
-    """The first line that went, or came, or stands elsewhere now."""
+def _told(rel: str, before: Lines, after: Lines, is_new: bool, is_gone: bool, turns: Callable[[str, str], bool]) -> str:
+    """The first line that went, or came, or stands elsewhere now. One that
+    became another by right is neither gone nor new."""
     left = list(after)
     lost = [line for line in before if line not in left or left.remove(line)]  # type: ignore[func-returns-value]
+    for line in list(lost):
+        if other := next((one for one in left if turns(line, one)), None):
+            lost.remove(line)
+            left.remove(other)
     if lost:
         return f"{rel}: “{lost[0][:120]}” is gone{f', with {len(lost) - 1} lines more' if len(lost) > 1 else ''}"
     if left:
@@ -451,7 +456,8 @@ def fold(tab: int, account: str, group: str) -> list[Right]:
 MANIFEST, IN_FORCE = "my-vault/System/machines.toml", "my-vault/System/access.lock"
 """Where a person says who may do what, beside much else, and what of it is approved."""
 SAYS_WHO = ("accounts", "zones")
-CLAUDES_OWN = re.compile(r'/permissions/deny(/·: "(?!mcp__)|: \[)')
+CLOSES = re.compile(r'/permissions/deny(/·: "(Read|Edit)\(//|: \[)')
+"""A rule by which Claude Code may not open a folder. Any other is the person's own."""
 
 
 def is_in_force(held: str, now: Files) -> bool:
@@ -470,7 +476,7 @@ def access(tab: int) -> list[Right]:
         return bool(re.match(r"/accounts/[^/]+/grants\b", line))
 
     def is_a_rule(line: str, beside: Lines) -> bool:
-        return bool(CLAUDES_OWN.match(line))
+        return bool(CLOSES.match(line))
 
     return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
             Right(tab, "apply", _files(r"home/\.claude[\w-]*/settings\.json"), is_a_rule, is_a_rule)]

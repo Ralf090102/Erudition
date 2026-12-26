@@ -46,7 +46,7 @@ NO_UNDO = """addEventListener("click", event => { if (event.target.closest?.('[d
 """A page whose Undo does nothing."""
 DEAD = """addEventListener("click", event => { if (event.target.closest?.('%s')) { event.stopImmediatePropagation(); event.preventDefault(); } }, true)"""
 """A page with a button that does nothing."""
-SILENT = answers("/api/objectives", """body.request ? new Response('{"error": "Not now"}', {status: 409}) : null""") + """;
+SILENT = answers("%s", """%s ? new Response('{"error": "Not now"}', {status: 409}) : null""") + """;
 (() => { const json = Response.prototype.json; Response.prototype.json = function () { return this.status === 409 ? new Promise(() => {}) : json.call(this); }; })()"""
 """A page that dies over the word that it failed."""
 NO_NEWS = answers("/api/changes", "Date.now() - (window.began ??= Date.now()) > 4000 ? {tags: body.have} : null")
@@ -154,6 +154,15 @@ SAYS_DONE = [
     Tooth("R2 delete", "a memory that is deleted is still there", DELETE, server=DONE),
     Tooth("R2 restore", "a memory that is brought back isn't there", [*DELETE, *RESTORE], server=f"{DONE}: memories/undo"),
     Tooth("R2 keep", "two memories that are both to stay are listed again", KEEP, server=DONE),
+    Tooth("R2 bring back", "what was kept is brought back, and isn't", [*KEEP, press("bring back")], server=f"{DONE}: all"),
+    Tooth("R2 keep, done without a word", "two memories that are both to stay go on standing there", KEEP,
+          ANSWERS % """async (path, body, ask) => {
+            if (path === "/api/memory-keep") { await ask(); return new Response(window.before); }
+            if (path !== "/api/memory-tidy") return null;
+            const said = await ask();
+            window.before = await said.clone().text();
+            return said;
+          }"""),
     Tooth("R2 mark", "what is marked as seen is new again", [*MEMORIES, press("mark seen")], server=DONE),
     Tooth("R2 switch", "a server that is turned off is on", SWITCH, server=DONE),
     Tooth("R2 switch", "a skill that is set isn't", SKILL, server=DONE),
@@ -183,7 +192,7 @@ SAYS_DONE = [
 ]
 
 SAYS_NOT_DONE = [
-    Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT),
+    Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT % ("/api/objectives", "body.request")),
     Tooth("R2 approve, without a word", "Approve does nothing", [OPEN, press("approve d2", then=12)], DEAD % '[data-k^="approve "]'),
     Tooth("R2 tick, without a word", "a box does nothing", TICK, DEAD % '[data-k^="objective "]'),
     Tooth("R2 save, though it is there", "a memory is said to be gone, and is there", SAVE, answers("/api/memories/change", """new Response('{"error": "There is no such memory."}', {status: 404})""")),
@@ -191,6 +200,10 @@ SAYS_NOT_DONE = [
     Tooth("R2 reword, though it is as it was", "an objective is said to have changed, and is as it was", REWORD,
           answers("/api/objectives", """body.request ? new Response('{"state": "changed", "warnings": []}') : null""")),
     Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
+    Tooth("R2 bring back", "it says that it failed, and it is done: what was kept is brought back", [*KEEP, press("bring back")],
+          answers("/api/memory-keep", """body.all ? (await ask(), new Response('{"error": "Not now"}', {status: 409})) : null""")),
+    Tooth("R2 keep, without a word", "Keep both fails, and nobody is told", KEEP,
+          SILENT % ("/api/memory-keep", "body.keep")),
     *(Tooth(f"R2 {verb}", f"it says that it failed, and it is done: {what}", steps, refused(path)) for verb, what, path, steps in (
         ("approve", "a draft is approved", "/api/drafts", [OPEN, press("approve d2"), SENT]),
         ("discard", "a draft is discarded", "/api/drafts", [OPEN, press("discard d2"), SENT]),
@@ -217,6 +230,18 @@ HARM = [
           [*PROJECT, outside("an objective is added", about=world.BAKERY), TICK[-1]], server="what others wrote goes"),
     Tooth("R2 save; R2 save, with harm to a memory", "a memory that is saved loses its rest", SAVE, server="a memory loses its rest"),
     Tooth("R2 approve, with harm to a Daily", "an approval takes the draft beside it", [OPEN, press("approve d2"), SENT], server="a draft's neighbour goes"),
+    Tooth("R2 approve", "a draft is logged for another project", [OPEN, press("approve d2"), SENT], server="a draft is logged for another project"),
+    Tooth("R2 approve; R2 approve, with harm to a Daily", "a draft of another day is logged today", [OPEN, press("approve d9"), SENT], server="a draft is logged today"),
+    Tooth("R2 tick, with harm to a project's note", "a tick takes a heading out", TICK, server="a heading goes with a tick"),
+    Tooth("R2 tick, with harm to a project's note", "an objective that is ticked goes to the end of its section", TICK, server="an objective stands elsewhere: tick Now"),
+    Tooth("R2 tick, with harm to a project's note", "an objective that is ticked goes to another section", TICK, server="an objective stands elsewhere: tick Later"),
+    Tooth("R2 reword, with harm to a project's note", "an objective that is reworded goes to the end of its section", REWORD, server="an objective stands elsewhere: reword Now"),
+    Tooth("R2 reword, with harm to a project's note", "an objective that is reworded goes to another section", REWORD, server="an objective stands elsewhere: reword Later"),
+    Tooth("R2 move", "a move leaves the lines below", MOVE, server="a move leaves what stands below"),
+    Tooth("R2 apply, with harm to the access and the machines", "an approval takes a machine out", APPLY, server="an approval loses: [hosts.attic]"),
+    Tooth("R2 apply, with harm to the access and the machines", "an approval turns the sync off", APPLY, server="an approval loses: enabled = true"),
+    Tooth("R2 apply, with harm to an account's settings", "an approval takes a rule of the person's own", APPLY, server="an approval loses: Bash(rm:*)"),
+    Tooth("R2 keep, with harm to what was kept", "two others are kept", KEEP, server="two others are kept"),
     Tooth("R2 add; R2 add, with harm to the account's inbox", "a line goes to another account's inbox", ADD, server="a line goes to another's inbox"),
     Tooth("R2 add; R2 add, with harm to the owner's inbox; R1 any/#capture-text, not all of it", "a long line is cut on the disk", ADD, server="a long line is cut"),
     Tooth("R2 add an objective, with harm to a project's note", "a new objective opens one that was done", OBJECTIVE, server="an objective beside it is unticked"),
@@ -230,6 +255,7 @@ SECRET = [
     Tooth("R3 thread/the browser's storage", "the browser keeps what the account may not see", [WORK], """localStorage.setItem("last", "zqh7leak")"""),
     Tooth("R3 thread/app", "a tooltip says what the account may not see", [WORK],
           """setInterval(() => document.querySelector("#app [data-k]")?.setAttribute("title", "zqh7leak"), 500)"""),
+    Tooth("R3 memories/app; R3 memories/the answer to /api/memories", "the account is told what the owner deleted", [*DELETE, WORK, {**go("#/memories"), "tab": 1}, press("fold trash", 1)], server="all that was deleted is told"),
     Tooth("R3 thread/app/How full it is; R3 thread/app/Story", "a view keeps what its account lost", [WORK, wait(3), outside("a part of its access is taken away")], NO_NEWS),
 ]
 

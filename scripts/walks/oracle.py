@@ -159,6 +159,8 @@ class Claim:
     the same: then only what the page says is done is held against the disk."""
     heard: list[str] = field(default_factory=list)
     """What the page said of it while its end was still to come."""
+    form: str = ""
+    """The form that asks for it, which stays open when it is refused."""
 
 
 class Shown:
@@ -181,7 +183,7 @@ OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
 ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
-    "keep": ("/api/memory-keep", False), "mark": ("/api/seen", False), "tick": ("/api/objectives", True), "move": ("/api/objectives", True), "reword": ("/api/objectives", True), "add an objective": ("/api/objectives", True),
+    "keep": ("/api/memory-keep", False), "bring back": ("/api/memory-keep", False), "mark": ("/api/seen", False), "tick": ("/api/objectives", True), "move": ("/api/objectives", True), "reword": ("/api/objectives", True), "add an objective": ("/api/objectives", True),
     "fold": ("/api/fold-group", True),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
@@ -189,7 +191,7 @@ NOT_DONE = {  # "No answer came, so it isn't known" claims neither
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
-    "add an objective": OBJECTIVE, "keep": r"Not kept|Not brought back", "mark": r"Couldn't mark",
+    "add an objective": OBJECTIVE, "keep": r"Not kept", "bring back": r"Not brought back", "mark": r"Couldn't mark",
     "fold": r"in this tab only",
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
@@ -366,6 +368,10 @@ class Judge:
     """What was done as the page said, and could still be undone."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
+    stands_refused: dict[tuple[int, str, str], str] = field(default_factory=dict)
+    """What a tab said last when it was refused something, by the verb and what
+    that is about: pressed again and refused in the same words, the page has
+    nothing to add."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -805,6 +811,7 @@ class Judge:
         earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
         self._claim(tab, "reword", one.token, r"Reworded\.", holds,
                     lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.reword(tab, one.note, one.of, whole, *earlier))
+        self.claims[-1].form = edit
         earlier.append(whole)
 
     def _claim_objective(self, tab: int, edit: str) -> None:
@@ -843,7 +850,7 @@ class Judge:
             return sorted(rel for rel in self.disk() if rel.startswith(place))
 
         was = held()
-        self._claim(tab, "keep", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
+        self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
                     lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
     def _claim_mark(self, tab: int) -> None:
@@ -1264,6 +1271,7 @@ class Judge:
             elif failed:
                 self.claims.remove(claim)
                 self._isnt_kept(claim)
+                self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
                 if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
@@ -1316,8 +1324,13 @@ class Judge:
             self._hold(claim, claim.holds(), "the server said that it did it")
         elif own[-1]["end"] == "refused" and not claim.others:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
-        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard:
+        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+
+    def _stands_refused(self, claim: Claim, look: Look) -> bool:
+        """Whether the page goes on saying that this very thing was refused."""
+        said = self.stands_refused.get((claim.tab, claim.verb, claim.form or claim.about))
+        return said is not None and plain(said) in plain(look.text)
 
     def _is_dead(self, claim: Claim, look: Look) -> None:
         """The button was there, what it does isn't so, and the page neither asked its server nor said a word."""
@@ -1341,12 +1354,18 @@ class Judge:
             return
         is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
         if failed:
+            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
             self._reason(claim, look, failed[-1], self.disk())
         elif not is_there:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
-        elif not self.requests(claim, look):
+        elif not (own := self.requests(claim, look)):
             self._is_dead(claim, look)
+        elif own[-1]["end"] == "done":
+            self._hold(claim, claim.holds(), "the server said that it did it")
+            self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
+        elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
+            self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _reason(self, claim: Claim, look: Look, said: str, now: dict[str, str]) -> None:
         """That a thing is gone or changed is a claim as well: it isn't so where

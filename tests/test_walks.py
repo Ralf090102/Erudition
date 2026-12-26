@@ -287,6 +287,7 @@ KEPT, VERDICTS = "my-vault/.erudition/memory-keep/personal", "my-vault/.eruditio
 MANIFEST, LOCK = "my-vault/System/machines.toml", "my-vault/System/access.lock"
 GIVES = '# by hand\n[notes]\ninterface = "a"\n[hosts.desk]\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [{ zone = "a", allow = ["read"] }]\n[zones.a]\nnotes = ["A"]\n'
 WIDER = GIVES.replace('"read"]', '"read", "log"]')
+RULES, OWN_RULES = "home/.claude-acme/settings.json", '{"permissions": {"deny": ["mcp__weather", "Bash(rm:*)", "Read(~/.keys/**)"]}}'
 IN_FORCE = 'schema = 2\napproved_at = "%s"\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [%s]\ndeny = []\n[zones.a]\nlabel = "a"\nnotes = [%s]\n'
 NARROW, WIDE = '{ zone = "a", allow = ["read"] }', '{ zone = "a", allow = ["read", "log"] }'
 BEFORE_IT = {MANIFEST: GIVES, LOCK: IN_FORCE % ("a", "", '"A"')}
@@ -406,6 +407,8 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     ("an access takes a machine", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("[hosts.desk]\n", ""))}, True),
     ("an access changes a folder of an account", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("~/.acme", "~/.other"))}, True),
     ("an access takes what was written by hand", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("# by hand\n", ""))}, True),
+    ("an access closes folders for an account", approves, {RULES: OWN_RULES}, {RULES: swapped(OWN_RULES, ('"Bash', '"Read(//w/my-vault/**)", "Edit(//w/my-vault/**)", "Bash'))}, False),
+    ("an access takes a rule of the person's own", approves, {RULES: OWN_RULES}, {RULES: swapped(OWN_RULES, (', "Read(~/.keys/**)"', ""))}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
 ], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
 def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:

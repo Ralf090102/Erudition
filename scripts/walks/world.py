@@ -529,7 +529,7 @@ def build(root: Path) -> None:
     for config in (".claude", ".claude-acme"):
         path = home / config / "settings.json"
         held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        path.write_text(json.dumps({**held, "permissions": {"deny": ["mcp__weather"]}}, indent=2), encoding="utf-8")
+        path.write_text(json.dumps({**held, "permissions": {"deny": ["mcp__weather", "Bash(rm:*)", "Read(~/.keys/**)"]}}, indent=2), encoding="utf-8")
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (page_world.NOTES_AT, page_world.NOTES_AT))
     _stand_ins(here / "bin")
