@@ -49,6 +49,9 @@ class Look:
     trouble: list[str]
     leaks: list[tuple[str, str]]
     held: list[tuple[str, str]]
+    """Where a word stands now that its account may not see, and the word."""
+    flashed: list[tuple[str, str]]
+    """The same of all that was drawn since the last look, also where it is gone by now."""
     text: str
     rows: list[tuple[str, str]] = field(default_factory=list)
     """What each row of the settings says of itself now."""
@@ -243,6 +246,8 @@ class Stage(Ground):
         if how not in ("click", "held"):
             if not tab.run("([k, nth]) => __walk.focus(k, nth)", [key, nth]):
                 return False
+            if how in ("ArrowDown", "ArrowUp") and tab.run("([k, by]) => __walk.choose(k, by)", [key, 1 if how == "ArrowDown" else -1]):
+                return True
             page.keyboard.press(how)
             return True
         at = tab.run("([k, nth]) => __walk.place(k, nth)", [key, nth])

@@ -206,6 +206,14 @@
       }
     }
   }).observe(document, {subtree: true, childList: true, characterData: true});
+  /* What an account may not see is drawn for a moment only: `[where, word]`. */
+  const flashed = [];
+  new MutationObserver(changes => {
+    if (!secrets) return;
+    const drawn = changes.flatMap(change => change.type === "childList" ? [...change.addedNodes] : [change.target]).filter(one => one.isConnected);
+    const text = drawn.map(one => one.nodeType === 1 ? one.outerHTML : one.textContent).join("\n");
+    for (const one of new Set(text.match(secrets) ?? [])) for (const where of partsWith(one)) flashed.push([where, one]);
+  }).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["title", "aria-label", "href", "alt", "data-k", "value"]});
   /* The page's own function that it happened in. */
   const whereOf = error => { const at = /at (?:async )?([\w.]+) \(.*?\/([\w-]+\.js)/.exec(error?.stack ?? ""); return at ? `, in ${at[1]} of ${at[2]}` : ""; };
   addEventListener("error", event => trouble.push(`an error: ${event.error?.message ?? event.message}${whereOf(event.error)}`));
@@ -410,7 +418,7 @@
     const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
-      said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
+      said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
     return taken;
   }
@@ -460,6 +468,16 @@
     held: () => secrets ? holds(secrets) : [],
     folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },
     focus(k, nth) { const el = find(k, nth); el?.focus(); return !!el && document.activeElement === el; },
+    /* A list's next entry, or the one before. An arrow does this on Linux and Windows, and opens the list on a Mac, where no script reaches it. */
+    choose(k, by) {
+      const el = find(k), at = el?.matches("select") ? Math.min(Math.max(el.selectedIndex + by, 0), el.length - 1) : -1;
+      if (at < 0) return false;
+      if (at !== el.selectedIndex) {
+        el.selectedIndex = at;
+        for (const name of ["input", "change"]) el.dispatchEvent(new Event(name, {bubbles: true}));
+      }
+      return true;
+    },
     select(k, nth) {
       const el = find(k, nth), text = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
       if (text) getSelection().setBaseAndExtent(text, 0, text, Math.min(4, text.length));

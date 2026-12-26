@@ -25,14 +25,12 @@ from walks import around
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map
-from walks.oracle import QUIET, Judge, differs
+from walks.oracle import QUIET, UNDONE, Judge, differs
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
 MOST_TABS = 3
 SYNCING = "Syncing…"
-UNDONE = 9.0
-"""Seconds in which the time to undo a change is over, and the change is sent and answered."""
 LATE_IN_THE_EVENING = 10.0
 MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
@@ -180,15 +178,22 @@ class Try:
         drawn = {*self.looks[number].keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
         return next((control.k.removesuffix(" *") for key in sorted(drawn) if (control := self.map.find(key)) and "again" in control.k.split(" ")), "")
 
+    def _names_nothing(self, at: str) -> bool:
+        place = self.map.place_of(at)
+        return place is not None and place["name"] == "unknown"
+
     def _comes_to_rest(self, tab: Tab, number: int) -> Finding | None:
         """The page waits for no answer, says no more that its server is gone,
         and offers to try nothing again that failed. It is given the time its own next
         question needs, once the net and the server are well."""
+        last, was = self.steps[-1], self.at[-1].get(number, "")
+        if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
+            return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
         waited = 0
         while waited < MOST_WAIT:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
-                return Finding("R4", "an address without a view", "every address that the page leads to is on the map", look.at)
+                return Finding("R4", "an address without a place on the map", "every address that the page leads to is on the map", look.at)
             if not look.open and not look.out and SYNCING not in look.text and not self._again(tab, number):
                 break
             waited += tab.run("() => __walk.isWell()")
@@ -234,7 +239,7 @@ class Try:
             self.stage.settle(THEN)
             self._look(is_quiet=not self.stage.later)
             yield "going back"
-        if self.stage.later or any(look.toasts or look.writes for look in self.looks.values()):
+        if self.stage.later or self.judge.claims or any(look.toasts or look.writes for look in self.looks.values()):
             for tab in self.stage.open_tabs():
                 tab.run("() => __walk.rest()")
             self.stage.pass_time(UNDONE)

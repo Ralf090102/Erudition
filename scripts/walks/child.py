@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import mmap
 import os
+import re
 import signal
 import socket
 import struct
@@ -354,6 +355,87 @@ def _after(ui, path: str, does) -> None:
     ui._ROUTES[path] = harmed
 
 
+def _root() -> Path:
+    return Path.home().parent
+
+
+def _written() -> dict[Path, bytes]:
+    """What a page's changes write, as it stands now."""
+    them = [path for place in ("my-vault", "home", "bin/t3-sent") for path in (_root() / place).rglob("*") if path.suffix in (".md", ".json", ".jsonl", ".toml", ".lock", "") and path.is_file()]
+    return {path: path.read_bytes() for path in them if ".git" not in path.parts and path.name not in ("ui.json", "ui-logins.json", "log.lock")}
+
+
+def _puts_back(ui, which: str) -> None:
+    """The server does what it is asked and says so, and then all is as it was
+    before. `which`: the end of the question's path, or what it asks to be
+    done; empty for each."""
+    post = ui.Handler._post
+
+    def forgets(self, path) -> None:
+        was, say, read = _written(), self._json, self._document
+        asked = []
+
+        def tell(document, *rest, **more) -> None:
+            if not which or path.endswith(which) or any(body.get("request", {}).get("do") == which for body in asked):
+                for one in _written().keys() - was.keys():
+                    one.unlink()
+                for one, held in was.items():
+                    if not one.exists() or one.read_bytes() != held:
+                        one.parent.mkdir(parents=True, exist_ok=True)
+                        one.write_bytes(held)
+            say(document, *rest, **more)
+
+        def reads():
+            asked.append(read())
+            return asked[-1]
+
+        if path in CHANGES:
+            self._json, self._document = tell, reads
+        post(self, path)
+
+    ui.Handler._post = forgets
+
+
+CHANGES = ("/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
+           "/api/settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
+
+
+def _sends_nothing(ui) -> None:
+    from erudition import syncing
+
+    syncing._sync = lambda *_, **__: syncing._result("synced")
+
+
+def _syncs_for_good(ui) -> None:
+    ui.Syncer.document = lambda self, view: {"state": "syncing", "at": None}
+
+
+def _gives_no_tags(ui, which: str) -> None:
+    """The server never says that a document of this kind changed."""
+    tags = ui.Server.tags
+    ui.Server.tags = lambda self, body, view: {**(said := tags(self, body, view)), "tags": {topic: "" if topic.startswith(which) else tag for topic, tag in said["tags"].items()}}
+
+
+def _keeps_logins(ui) -> None:
+    """A thread goes to another account, and the login of its tab goes on."""
+    ui.Session.bound = lambda self, account, thread: None
+
+
+def _keeps_access(ui) -> None:
+    """An account whose access can't be read any more has what it had last."""
+    view_of, had = ui.Server.view_of, {}
+
+    def keeps(self, account):
+        try:
+            had[account] = view_of(self, account)
+        except ui.Refused:
+            if account not in had:
+                raise
+        return had[account]
+
+    ui.Server.view_of = keeps
+
+
 def _drops_the_rest(ui) -> None:
     """A memory that is saved keeps its head and its last line."""
     change = ui._ROUTES["/api/memories/change"]
@@ -385,6 +467,24 @@ def _takes_the_wrong_inbox(ui) -> None:
     _after(ui, "/api/capture", does)
 
 
+def _writes_as_it_reads(ui) -> None:
+    def does(vault, body):
+        with open(vault / "01-Projects/Bakery/Bakery.md", "a", encoding="utf-8") as note:
+            note.write("read\n")
+
+    _after(ui, "/api/memories", does)
+
+
+def _drops_what_others_wrote(ui) -> None:
+    """A change of a note writes it as the server read it before other programs did."""
+    def does(vault, body):
+        path = vault / body["path"]
+        if "request" in body:
+            path.write_text("".join(line for line in path.read_text(encoding="utf-8").splitlines(True) if not re.search(r"[a-z]x\d+x", line)), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
 def _cuts_long_lines(ui) -> None:
     capture = ui._ROUTES["/api/capture"]
     ui._ROUTES["/api/capture"] = lambda self, body, view: capture(self, {**body, "text": body["text"][:60]}, view)
@@ -411,8 +511,10 @@ def _sets_another(ui) -> None:
 BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
-          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "another setting is set": _sets_another}
-"""Servers with a fault put in on purpose, to test the walker's own rules with."""
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "another setting is set": _sets_another,
+          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags}
+"""Servers with a fault put in on purpose, to test the walker's own rules with.
+After a colon stands where: `what is done goes again: untick`."""
 
 
 def serve(order: dict, first_port: int, answers: int) -> None:
@@ -427,7 +529,8 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     ui.PORTS = range(first_port, first_port + 25)
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
-        BROKEN[order["broken"]](ui)
+        fault, _, where = order["broken"].partition(": ")
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):

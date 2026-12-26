@@ -43,6 +43,8 @@ LASTS = {"a file is held": 6.0, "the vault is being written": 6.0, "another mach
 """Seconds that something goes on around the page after it began."""
 WORDS = re.compile(r"[a-z]+x\d+(?:n\d+)?x")
 """What the walk writes itself: a word that stands nowhere else."""
+UNDONE = 9.0
+"""Seconds in which the time to undo a change is over, and the change is sent and answered."""
 QUIET = 2.5
 """Seconds after which an open tab is as a new one: a question each second,
 and the two seconds that the rule gives."""
@@ -1045,7 +1047,7 @@ class Judge:
         """What an account may never see stands nowhere at any moment; what it
         lost just now is gone once the page heard of it."""
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
-        shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else look.held  # type: ignore[union-attr]
+        shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else [*look.held, *(one for one in look.flashed if one not in look.held and _is_hidden(one[1]))]  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
@@ -1114,6 +1116,8 @@ class Judge:
                     self.claims.remove(claim)
                     if claim.is_held and not claim.verb.startswith("undo"):
                         self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
+                    elif claim.is_held and not claim.others:
+                        self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
                 continue
             for at, _, text in look.said:
                 claim.when.setdefault(text, at)
@@ -1138,7 +1142,7 @@ class Judge:
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
-            if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open):
+            if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open or claim.is_held and self.stage.elapsed - claim.began < UNDONE):
                 claim.heard = new
                 continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
             told = [text for text in new if claim.done.search(text)]
@@ -1173,17 +1177,27 @@ class Judge:
                 self.past.append(claim)
             elif self.stage.elapsed - claim.began > (QUIET if not claim.toast and is_quiet and not look.open else 60):
                 self.claims.remove(claim)
-                self._untold(claim, look)
+                self._unsaid(replace(claim, heard=new), look)
+            else:
+                claim.heard = new
 
-    def _untold(self, claim: Claim, look: Look) -> None:
-        """The page said nothing of what a person did there: then nothing kept it from being done."""
+    def _unsaid(self, claim: Claim, look: Look) -> None:
+        """The page has no words of its own for how this ends, or says none.
+        What the server answered is so all the same, and why it failed is told."""
         own = self.requests(claim, look)
-        if own and own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and self.place(look) != "out" and not look.out:
+        if not own or claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
+            return
+        if own[-1]["end"] == "done" and not claim.others:
+            self._hold(claim, claim.holds(), "the server said that it did it")
+        elif own[-1]["end"] == "refused" and not claim.others:
+            self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
+        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard:
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
-        failed = [text for _, _, text in look.said if claim.failed.search(text) and text not in claim.told]
+        claim.heard += [text for _, _, text in look.said]
+        failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
         if not is_quiet or look.open and not failed:
             return
         self.claims.remove(claim)

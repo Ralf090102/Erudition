@@ -594,6 +594,7 @@ def main() -> int:
     for name in ("--saved", "--teeth", "--server", "--page", "--first", "--as-walker"):
         told.add_argument(name, action="store_true")
     told.add_argument("--paths", default="", help="another folder of paths than the walker's own")
+    told.add_argument("--only", default="", help="of the pages broken on purpose, those that say this of themselves")
     told.add_argument("--broken", default="", help="a server with this fault, as child.py names it, to test the walker with")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)
@@ -618,7 +619,7 @@ def main() -> int:
             from walks.teeth import teeth
 
             with a_stage(Path(given.folder), given.port) as make:
-                return teeth(make)
+                return teeth(make, given.share, given.walkers, given.only)
         return play_saved(given)
     if not given.minutes and not given.walks:
         told.error("say how long: --minutes, or --walks")
