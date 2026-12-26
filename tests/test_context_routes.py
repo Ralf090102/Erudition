@@ -184,6 +184,9 @@ if sys.argv[1:3] == ["thread", "show"]:
     shown = os.environ.get("FAKE_T3_SHOW")
     print(shown if shown is not None else json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": int(os.environ.get("FAKE_T3_PENDING", "0"))}}))
     sys.exit(0)
+if sys.argv[1:3] == ["thread", "list"]:
+    print("[]")
+    sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
 time.sleep(float(os.environ.get("FAKE_T3_SLOW", "0")))
@@ -200,7 +203,8 @@ def t3(tmp_path, monkeypatch):
     queues the message and says how it went in `delivery`
     (`FAKE_T3_DELIVERY`, `queued` by default; `FAKE_T3_SENT` replaces the
     whole answer). Its `thread show` says `FAKE_T3_PENDING` requests wait
-    (none by default), or prints `FAKE_T3_SHOW`."""
+    (none by default), or prints `FAKE_T3_SHOW`; its `thread list` holds no
+    thread."""
     script, log = tmp_path / "t3.py", tmp_path / "t3-calls.jsonl"
     script.write_text(FAKE_T3, encoding="utf-8")
     if sys.platform == "win32":
