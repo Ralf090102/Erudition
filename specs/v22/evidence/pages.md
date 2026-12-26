@@ -14,7 +14,7 @@ Four tabs of the work account side by side, the page's own headless browser, the
 | 0.9 s | another note of the zone is gone |
 | 1.3 s | after the account's folder went to another account: its memories are gone |
 
-The limit in the check is 2.5 s. In 0.24.1 all of it stood until the view was read again.
+That was the slowest run, with other builds at work; in a quieter one each was gone after 0.1 to 0.3 s. The limit in the check is 2.5 s. In 0.24.1 all of it stood until the view was read again.
 
 An account that loses the page altogether was told so within a question before, and is now as well.
 
