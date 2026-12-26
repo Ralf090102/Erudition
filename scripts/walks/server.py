@@ -40,7 +40,7 @@ from walks import around, holds, ledger, world
 from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
-from walks.oracle import disk, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts, section_of
+from walks.oracle import comes_last, disk, draft_lands, draft_line, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts
 
 Body = dict[str, Any]
 Files = dict[str, str]
@@ -172,30 +172,30 @@ def _is_done(answer: Any) -> bool:
 def writes(tab: Tab, n: int, today: str, files: Files | None = None) -> Iterator[tuple[str, Callable[[str], Write]]]:
     """What the tab has a button for now, with what it sends. The text is what
     a person would type: each of a step's own."""
-    yield from _draft_writes(tab)
+    yield from _draft_writes(tab, files or {})
     yield "capture", lambda text: Write("/api/capture", {"id": f"walk-{n}", "text": text}, _is_done, lambda was, now: _once(now, f"my-vault/{world.INBOXES[tab.account]}/", text),
                                         ledger.capture(0, world.INBOXES[tab.account], text))
     project = tab.document(f"project:{tab.project}").get("objectives") or {}
     if project.get("writable"):
-        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, project.get("items", []), today)
+        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, project.get("items", []), today, files or {})
     listed = tab.read.get("memories")
     if listed and listed.is_made:
-        yield from _memory_writes(listed.document, memory_places(files or {}), in_the_trash(files or {}))
+        yield from _memory_writes(listed.document, files or {})
     yield from _setting_writes(tab, files or {})
     yield from _group_writes(tab)
     yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
     yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,
-                                        lambda was, now: _once(now, "bin/t3-sent/", text), ledger.sent(0, tab.shown))
+                                        lambda was, now: _once(now, "bin/t3-sent/", text), ledger.sent(0, tab.shown, text))
     tidy = tab.read.get("memory-tidy")
     if tidy and tidy.is_made:
         for ids in tidy.document["same"]:
             id = hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
             yield f"keep-memory {id}", lambda text, id=id: Write("/api/memory-keep", {"id": id, "keep": True}, lambda answer: "same" in answer, lambda was, now: _is_kept(now, id),
-                                                                     ledger.kept(0, tab.account))
+                                                                     ledger.kept(0, tab.account, id, files or {}))
         if tidy.document["kept"]:
-            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None, ledger.kept(0, tab.account))
+            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None, ledger.kept(0, tab.account, "", {}))
 
 
 def _is_kept(now: Files, id: str) -> str | None:
@@ -207,7 +207,12 @@ def _once(now: Files, folder: str, text: str) -> str | None:
     return None if count == 1 else f"“{text}” stands {count} times in {folder}"
 
 
-def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _is_line(now: Files, id: str, line: str) -> str | None:
+    seen = draft_line(now, id)
+    return None if seen == line.rstrip() else f"what was approved is “{seen}”, not “{line}”"
+
+
+def _draft_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     waiting = (tab.document("home").get("needs_you") or {}).get("items", []) + (tab.document(f"thread:{tab.shown}").get("drafts") or [])
     for one in {one["id"]: one for one in waiting if one.get("kind") == "draft"}.values():
         id, line = one["id"], one["line"]
@@ -217,24 +222,26 @@ def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             return None if found == want else f"the draft {id} stands {found[0]} times in the Log and {found[1]} times among what waits"
 
         def approve(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)), ledger.drafts(0, "approve", [id]))
+            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)) or draft_lands(was, now, id) or _is_line(now, id, line), ledger.drafts(0, "approve", id, files))
 
         def discard(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)), ledger.drafts(0, "discard", [id]))
+            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)), ledger.drafts(0, "discard", id, files))
 
         def edit(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
             return Write("/api/drafts", {"edits": {id: text}, "expected": {id: line}}, lambda answer: id in answer["approved"],
-                         lambda was, now: stands(now, (1, 0)) or _once(now, "my-vault/Daily/", text), ledger.drafts(0, "approve", [id]))
+                         lambda was, now: stands(now, (1, 0)) or draft_lands(was, now, id) or _is_line(now, id, ledger.approved(line, text, "", tab.account)), ledger.drafts(0, "approve", id, files))
 
         yield f"approve {id}", approve
         yield f"discard {id}", discard
         yield f"edit {id}", edit
 
 
-def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     def ask(holds: Callable[[Files, Files], str | None], **request: Any) -> Write:
-        own = [ledger.words_of(request[name]) for name in ("line", "text") if name in request]
-        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds, ledger.objective(0, request["do"], rel, *own))
+        words = ledger.words_of(request["line"]) if "line" in request else request["text"]
+        may = {"add": lambda: ledger.new_objective(0, rel, words), "tick": lambda: ledger.tick(0, rel, words), "untick": lambda: ledger.tick(0, rel, words),
+               "reword": lambda: ledger.reword(0, rel, words, request["text"]), "move": lambda: ledger.move(0, rel, words, request["section"], files)}
+        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds, may[request["do"]]())
 
     def counts(words: str, open_: int, done: int) -> Callable[[Files, Files], str | None]:
         def holds(was: Files, now: Files) -> str | None:
@@ -243,7 +250,7 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         return holds
 
     def moved(words: str, section: str) -> Callable[[Files, Files], str | None]:
-        return lambda was, now: None if section in section_of(now.get(rel, ""), words) else f"“{words}” stands in {section_of(now.get(rel, ''), words)}"
+        return lambda was, now: comes_last(was.get(rel, ""), now.get(rel, ""), words, section)
 
     section = None if path == world.MENU else "Now"
     yield "add-objective", lambda text: ask(lambda was, now: counts(text, 1, 0)(was, now) or moved(text, section or "")(was, now), do="add", text=text, section=section)
@@ -261,7 +268,9 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         yield f"move {words}", lambda text, line=line, words=words, to=to: ask(moved(words, to), do="move", line=line, section=to)
 
 
-def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _memory_writes(listed: dict[str, Any], files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    places, trash = memory_places(files), in_the_trash(files)
+
     def is_there(now: Files, id: str) -> str | None:
         return now.get(memory_places(now).get(id, ""))
 
@@ -277,7 +286,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
 
         def delete(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
             return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.listed(places.get(id, ""), now) else None,
-                         ledger.memory_gone(0, "delete", places.get(id, ""), whole))
+                         ledger.memory_gone(0, "delete", places.get(id, ""), files.get(places.get(id, ""), whole), files))
 
         yield f"change-memory {title}", change
         yield f"delete-memory {title}", delete
@@ -286,7 +295,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
         yield f"restore-memory {one['title']}", lambda text, undo=one["undo"], rel=rel, whole=whole: Write(
             "/api/memories/undo", {"undo": undo}, _is_done,
             lambda was, now: ledger.not_back(rel, whole, ledger.listed_before(undo, was), now),
-            ledger.memory_gone(0, "restore", rel, whole))
+            ledger.memory_gone(0, "restore", rel, whole, files, undo))
 
 
 def _setting_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:

@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +23,7 @@ from test_ui_server import OWN_PORTS
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import around, processes, run, world  # noqa: E402
+from walks import around, ledger, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
 from walks.oracle import Judge, alone, differences  # noqa: E402
@@ -242,6 +243,24 @@ def test_a_saved_path_says_who_plays_it_and_what_it_is(path: Path) -> None:
 A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md")
 
 
+def digest(text: str) -> str:
+    from erudition import memories
+
+    return memories.digest(text.encode())
+
+
+SAID = {A: "Bake.", B: "Bake!", C: "Water."}
+
+
+def mark(*rels: str) -> dict[str, str]:
+    """What the server writes to keep this memory out of the list of what to tidy, or these as a group."""
+    from erudition import memories, memoryuse
+
+    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): digest(SAID[rel]) for rel in rels}
+    id, text = next(iter(versions.items())) if len(rels) == 1 else (memoryuse.group_id(versions), digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions))))
+    return {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": text, "at": "2026-03-10T08:00:00+00:00"})}
+
+
 @pytest.mark.parametrize(("since", "is_harm"), [
     ({A: "other words"}, False),
     ({}, True),
@@ -249,16 +268,146 @@ A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md
     ({A: None}, True),
 ], ids=["one of its memories changed", "nothing changed", "another memory changed", "one of them went, and can come back"])
 def test_what_is_kept_goes_only_once_a_memory_of_it_changed(since: dict[str, str | None], is_harm: bool) -> None:
-    from erudition import memories, memoryuse
-    from walks.ledger import Ledger
-
-    files = {A: "Bake.", B: "Bake!", C: "Water."}
-    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): memories.digest(files[rel].encode()) for rel in (A, B)}
-    id = memoryuse.group_id(versions)
-    mark = {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": memories.digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions)).encode()), "at": "2026-03-10T08:00:00+00:00"})}
-    now = {rel: text for rel, text in {**files, **since}.items() if text is not None}
-    book = Ledger({**now, **mark})
+    now = {rel: text for rel, text in {**SAID, **since}.items() if text is not None}
+    book = ledger.Ledger({**now, **mark(A, B)})
     assert bool(book.harms(now, {})) is is_harm
+
+
+R = "my-vault/01-Projects/Bakery/Bakery.md"
+NOTE = "# Bakery\n## Objectives\n### Now\n- [ ] Bake\n  - with rye\n- [ ] Sweep\n### Later\n- [ ] Rest\n### Someday\n## Links\n- [[Oven]]\n"
+DAY, EARLIER = "my-vault/Daily/2026-03-10.md", "my-vault/Daily/2026-03-05.md"
+WAITS = "- [[Bakery]] Printed labels → 200 (auto:session) ^d4"
+DAILY = f"## Goals\n- one\n## Log\n- [[Bakery]] Swept (manual) ^y2\n## Log (pending)\n{WAITS}\n- [[Garden]] Counted (auto:session) ^d3\n"
+JO, LIST, TRASH = "my-vault/Memory/names.md", "my-vault/Memory/MEMORY.md", "my-vault/.erudition/memory-trash"
+WHO = "---\nname: Names\n---\n\nThe baker is Jo.\n"
+NAMES = "- [Style](style.md): short\n- [Names](names.md): who\n- [Ways](ways.md): how\n"
+KEPT, VERDICTS = "my-vault/.erudition/memory-keep/personal", "my-vault/.erudition/verdicts.jsonl"
+MANIFEST, LOCK = "my-vault/System/machines.toml", "my-vault/System/access.lock"
+GIVES = '# by hand\n[notes]\ninterface = "a"\n[hosts.desk]\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [{ zone = "a", allow = ["read"] }]\n[zones.a]\nnotes = ["A"]\n'
+WIDER = GIVES.replace('"read"]', '"read", "log"]')
+IN_FORCE = 'schema = 2\napproved_at = "%s"\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [%s]\ndeny = []\n[zones.a]\nlabel = "a"\nnotes = [%s]\n'
+NARROW, WIDE = '{ zone = "a", allow = ["read"] }', '{ zone = "a", allow = ["read", "log"] }'
+BEFORE_IT = {MANIFEST: GIVES, LOCK: IN_FORCE % ("a", "", '"A"')}
+
+
+def swapped(text: str, *pairs: tuple[str, str]) -> str:
+    for old, new in pairs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def deleted(says: str = WHO, says_when: str = WHO) -> dict[str, str]:
+    """What the trash holds of the memory once it is deleted, as the server names it there."""
+    from erudition import memories
+
+    id, version = memories._memory_id("vault", "names.md"), memories.digest(says_when.encode())
+    record = {"schema": 1, "id": id, "place": "vault", "name": "names.md", "version": version, "deleted": "now", "index": [{"at": 1, "after": "- [Style](style.md): short\n", "line": "- [Names](names.md): who\n"}]}
+    at = f"{TRASH}/{memories._undo_id(id, version)}"
+    return {f"{at}.md": says, f"{at}.json": json.dumps(record)}
+
+
+def verdict(final: str | None, says: str) -> str:
+    return json.dumps({"id": "d4", "project": "Bakery", "draft": WAITS, "final": final, "verdict": says, "date": "2026-03-10", "resolved_at": "now"}, ensure_ascii=False) + "\n"
+
+
+BAKES, RYE = "- [ ] Bake\n", "  - with rye\n"
+TICKED = "- [x] Bake ✅ 2026-03-10\n"
+MOVED = swapped(NOTE, (BAKES + RYE, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + BAKES + RYE))
+LOGGED = swapped(DAILY, (f"{WAITS}\n", ""), ("^y2\n", f"^y2\n{WAITS}\n"))
+INBOX = "my-vault/00-Inbox/2026-03-10 0900 Buy flour.md"
+CAPTURED = "---\ntype: capture\ncaptured: now\n---\n\nBuy flour\n"
+SHORTER = {LIST: swapped(NAMES, ("- [Names](names.md): who\n", ""))}
+GONE = {JO: WHO, LIST: NAMES}
+
+
+def ticks(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.tick(0, R, "Bake")
+
+
+def rewords(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.reword(0, R, "Bake", "Bake two")
+
+
+def moves(to: str) -> Callable:
+    return lambda files: ledger.move(0, R, "Bake", to, files)
+
+
+def adds(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.new_objective(0, R, "Mop")
+
+
+def settles(verb: str) -> Callable:
+    return lambda files: ledger.drafts(0, verb, "d4", files)
+
+
+def captures(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.capture(0, "00-Inbox", "Buy flour")
+
+
+def deletes(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.memory_gone(0, "delete", JO, WHO, files)
+
+
+def saves(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.memory(0, JO, WHO + "More.\n")
+
+
+def keeps(rel: str) -> Callable:
+    """The button beside this memory was pressed, or the one that brings all back."""
+    return lambda files: ledger.kept(0, "", next((id for id, one in ledger.memory_places(files).items() if one == rel), ""), files)
+
+
+def approves(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.access(0)
+
+
+@pytest.mark.parametrize(("what", "right", "was", "now", "is_harm"), [
+    ("a tick", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED))}, False),
+    ("a tick takes a heading", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED), ("### Someday\n", ""))}, True),
+    ("a tick puts it elsewhere in its section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n" + TICKED))}, True),
+    ("a tick puts it in another section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + TICKED))}, True),
+    ("a tick takes the lines below", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES + RYE, TICKED))}, True),
+    ("other words", rewords, {R: NOTE}, {R: swapped(NOTE, ("] Bake\n", "] Bake two\n"))}, False),
+    ("other words, and it is ticked", rewords, {R: NOTE}, {R: swapped(NOTE, (BAKES, "- [x] Bake two\n"))}, True),
+    ("other words, elsewhere", rewords, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n- [ ] Bake two\n"))}, True),
+    ("a move", moves("Later"), {R: NOTE}, {R: MOVED}, False),
+    ("a move leaves the lines below", moves("Later"), {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + BAKES))}, False),
+    ("a move takes the heading that it empties", moves("Later"), {R: NOTE}, {R: swapped(MOVED, ("### Someday\n", ""))}, True),
+    ("a move makes a heading again", moves("Later"), {R: NOTE}, {R: MOVED + "### Later\n"}, True),
+    ("a move makes its heading", moves("Soon"), {R: NOTE}, {R: swapped(NOTE, (BAKES + RYE, ""), ("## Links\n", "### Soon\n" + BAKES + RYE + "## Links\n"))}, False),
+    ("a new one", adds, {R: NOTE}, {R: swapped(NOTE, ("- [ ] Sweep\n", "- [ ] Sweep\n- [ ] Mop\n"))}, False),
+    ("a new one takes another's place", adds, {R: NOTE}, {R: swapped(NOTE, ("Sweep", "Mop"))}, True),
+    ("a draft goes to its own Log", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: LOGGED, EARLIER: "## Log\n"}, False),
+    ("a draft goes to another day's", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: swapped(DAILY, (f"{WAITS}\n", "")), EARLIER: f"## Log\n{WAITS}\n"}, True),
+    ("a draft takes the heading of others that wait", settles("approve"), {DAY: DAILY}, {DAY: swapped(LOGGED, ("## Log (pending)\n", ""))}, True),
+    ("a draft goes", settles("discard"), {DAY: DAILY}, {DAY: swapped(DAILY, (f"{WAITS}\n", ""))}, False),
+    ("a draft that is to go is logged", settles("discard"), {DAY: DAILY}, {DAY: LOGGED}, True),
+    ("what a person decided", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(WAITS, "approved")}, False),
+    ("what a person decided is written down wrongly", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(None, "discarded")}, True),
+    ("a line for the inbox", captures, {}, {INBOX: CAPTURED}, False),
+    ("a line for the inbox, twice", captures, {}, {INBOX: CAPTURED + "Buy flour\n"}, True),
+    ("a line in a note that was there", captures, {INBOX: "Eggs\n"}, {INBOX: "Eggs\nBuy flour\n"}, True),
+    ("a memory goes", deletes, GONE, {**SHORTER, **deleted()}, False),
+    ("a memory goes in part", deletes, GONE, {JO: WHO.partition("\n\n")[0], LIST: NAMES}, True),
+    ("a memory goes, and the trash has it in part", deletes, GONE, {**SHORTER, **deleted("---\nname: Names\n---\n")}, True),
+    ("a memory goes to another's place in the trash", deletes, GONE, {**SHORTER, **deleted(says_when="other words")}, True),
+    ("a memory is saved", saves, {JO: WHO}, {JO: WHO + "More.\n"}, False),
+    ("a memory is saved in part", saves, {JO: WHO}, {JO: "More.\n"}, True),
+    ("a memory is kept", keeps(A), SAID, {**SAID, **mark(A)}, False),
+    ("two are kept", keeps(A), SAID, {**SAID, **mark(A, B)}, False),
+    ("another one is kept", keeps(A), SAID, {**SAID, **mark(B, C)}, True),
+    ("one is kept for other words", keeps(A), SAID, {**SAID, **{rel: text.replace(digest("Bake."), digest("Bake?")) for rel, text in mark(A).items()}}, True),
+    ("nothing is kept any more", keeps(""), {A: "Bake.", **mark(A)}, {A: "Bake."}, False),
+    ("one more is kept", keeps(""), {A: "Bake."}, {A: "Bake.", **mark(A)}, True),
+    ("an access", approves, BEFORE_IT, {MANIFEST: WIDER, LOCK: IN_FORCE % ("b", WIDE, '"A"')}, False),
+    ("an access takes a machine", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("[hosts.desk]\n", ""))}, True),
+    ("an access changes a folder of an account", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("~/.acme", "~/.other"))}, True),
+    ("an access takes what was written by hand", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("# by hand\n", ""))}, True),
+    ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
+], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
+def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:
+    assert bool(ledger.Ledger(dict(was), right(was)).harms(dict(now), {})) is is_harm
 
 
 # --- the server's walker ----------------------------------------------------------------------------

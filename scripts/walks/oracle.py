@@ -245,31 +245,36 @@ def in_the_trash(found: dict[str, str]) -> dict[str, tuple[str, str]]:
     return them
 
 
-def _parts(text: str) -> tuple[str, str]:
-    """A Daily's Log, and what waits in it."""
-    log, _, waiting = text.partition("## Log (pending)")
-    return log, waiting
+def draft_at(found: dict[str, str], id: str, heading: str) -> list[tuple[str, str]]:
+    """Each Daily where the draft stands under this heading, and its line."""
+    return [(rel, line) for rel, text in found.items() if rel.startswith("my-vault/Daily/") and f" ^{id}" in text
+            for line in ledger.part(ledger.lines(rel, text), heading) if line.endswith(f" ^{id}")]
 
 
 def draft_stands(found: dict[str, str], id: str) -> tuple[int, int]:
     """How often a draft stands in the Log, and among what waits."""
-    logged = waits = 0
-    line = re.compile(rf"(?m) \^{re.escape(id)}$")
-    for rel, text in found.items():
-        if rel.startswith("my-vault/Daily/"):
-            log, waiting = _parts(text)
-            logged += len(line.findall(log))
-            waits += len(line.findall(waiting))
-    return logged, waits
-
-
-def draft_says(line: str) -> str:
-    """A draft without its project, who wrote it and its id."""
-    return plain(re.sub(r"^- \[\[[^\]]*\]\] | \([^()]*\) \^\S+$", "", line))
+    return len(draft_at(found, id, ledger.LOG)), len(draft_at(found, id, ledger.WAITING))
 
 
 def draft_line(found: dict[str, str], id: str) -> str:
     return "\n".join(line for text in notes(found).values() for line in text.split("\n") if line.endswith(f" ^{id}"))
+
+
+def draft_lands(was: dict[str, str], now: dict[str, str], id: str) -> str | None:
+    """None when an approved draft stands in the Log of the day where it
+    waited, after what stood there, as the record of what was decided has it."""
+    before, after = draft_at(was, id, ledger.WAITING), draft_at(now, id, ledger.LOG)
+    if not before or not after:
+        return None
+    (rel, line), text = after[0], now[after[0][0]]
+    if rel != before[0][0]:
+        return f"it waited in {before[0][0]}, and stands in the Log of {rel}"
+    log, stood = ledger.part(ledger.lines(rel, text), ledger.LOG), ledger.part(ledger.lines(rel, was[rel]), ledger.LOG)
+    if after_it := [one for one in log[log.index(line):] if one in stood]:
+        return f"it stands in the Log before “{after_it[0]}”, which was there"
+    record = "my-vault/.erudition/verdicts.jsonl"
+    new = [one for one in now.get(record, "").split("\n") if f'"id": "{id}"' in one and one not in was.get(record, "")]
+    return f"the record of what was decided has it as “{json.loads(new[0])['final']}”" if new and json.loads(new[0])["final"] != line else None
 
 
 def objective_counts(text: str, words: str) -> tuple[int, int]:
@@ -318,6 +323,39 @@ def section_of(text: str, words: str) -> list[str]:
     return found
 
 
+def items(text: str) -> list[tuple[str, str]]:
+    """Each objective of a note, with the heading that it stands under."""
+    heading, found = "", []
+    for line in ledger.part(text.split("\n"), "## Objectives", deeper=True):
+        if line.startswith("### "):
+            heading = line[4:]
+        elif match := ledger.OBJECTIVE.fullmatch(line):
+            found.append((heading, plain(match["words"])))
+    return found
+
+
+def in_its_order(was: str, now: str) -> str | None:
+    """None when what both have stands in one order: what was moved back is where it was."""
+    before, after = items(was), items(now)
+    one, other = [each for each in before if each in after], [each for each in after if each in before]
+    moved = next((each for each, there in zip(one, other, strict=False) if each != there), None)
+    return f"“{moved[1]}” stood in another place" if moved else None
+
+
+def comes_last(was: str, now: str, words: str, heading: str) -> str | None:
+    """None when this objective stands under this heading after all that stood
+    there before, with the lines that belonged to it."""
+    at = (heading, plain(words))
+    after = items(now)
+    if at not in after:
+        return f"it doesn't stand under “{heading}”"
+    since = len(after) - 1 - after[::-1].index(at)
+    if later := [each for each in after[since + 1:] if each in items(was) and each[0] == heading and each != at]:
+        return f"it stands before “{later[0][1]}”, which was there"
+    own, new = ([line.strip() for line in ledger.below(text.split("\n"), words) if line.strip()] for text in (was, now))
+    return None if own == new else f"“{next(iter({*own} ^ {*new}), '')}” stood below it, or didn't"
+
+
 @dataclass
 class Judge:
     stage: Stage
@@ -341,7 +379,7 @@ class Judge:
     """What a tab sent as it went while no server was there: the browser can
     still bring it to the next one."""
     drafts: dict[str, set[str]] = field(default_factory=dict)
-    """Each draft by its id, in all the words it ever had."""
+    """Each draft by its id, with every line that waited for it."""
     is_unread: bool = False
     """Whether nobody can tell who may see what: then a view may keep what it
     showed, and has to say that it is old."""
@@ -428,8 +466,9 @@ class Judge:
                 one.is_unread |= one.note == Path(path).relative_to(self.stage.vault.parent).as_posix()
         for rel, text in found.items():
             if rel.startswith("my-vault/Daily/"):
-                for line in re.findall(r"(?m)^- .+ \^\S+$", text):
-                    self.drafts.setdefault(line.rpartition("^")[2], set()).add(draft_says(line))
+                for line in ledger.part(ledger.lines(rel, text), ledger.WAITING):
+                    if re.match(r"- .+ \^\S+$", line):
+                        self.drafts.setdefault(line.rpartition("^")[2], set()).add(line)
         return found
 
     def begins(self) -> None:
@@ -586,7 +625,7 @@ class Judge:
             rel, text = in_the_trash(self.before).get(rest, ("", ""))
             entries = ledger.listed_before(rest, self.before)
             self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk()),
-                        lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text))
+                        lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text, self.before, rest))
         elif word == "undo":
             self._undone(tab, rest, control)
         elif word == "toast":
@@ -648,11 +687,11 @@ class Judge:
                 one.is_sent = verb == "approve"
         if verb == "discard":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit not in {f"draft {id}" for id in ids}]
-        shown = self._told(tab)
+        shown, account, before = self._told(tab), self.stage.tabs[tab].account, self.before  # type: ignore[union-attr]
         for id in ids:
             self._may_go(tab, draft_line(self.before, id))
             was = draft_stands(self.before, id)
-            typed = [self.value(tab, f"{part} draft {id}") for part in ("what", "outcome")] if verb == "approve" else []
+            typed = [self.value(tab, f"{part} draft {id}").replace("→", "->") for part in ("what", "outcome")] if verb == "approve" else []
             if any(part.lstrip().startswith("[[") for part in typed):
                 self.names_a_project.add(id)
 
@@ -662,18 +701,19 @@ class Judge:
                     return f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
                 if verb == "discard":
                     return None
-                says = draft_says(line := draft_line(files, id))
+                line = draft_line(files, id)
                 if unseen := [word for word in WORDS.findall(line) if word not in shown and not word.startswith("typedx")]:
                     return f"what was approved says “{unseen[0]}”, and the page never had that"
-                if any(typed):
-                    return None if says == plain(" → ".join(filter(None, (part.strip() for part in typed)))) else f"what was approved says “{says}”, and what was typed is “{' → '.join(typed)}”"
-                return None if says in self.drafts.get(id, set()) else f"what was approved says “{says}”, and the draft never did"
+                waited = self.drafts.get(id, set())
+                if any(typed) and line not in (wanted := {ledger.approved(one, *typed, account) for one in waited} | {one for one in waited if ledger.approved(one, *typed, "") == one}):
+                    return f"what was approved is “{line}”, and with what was typed it is “{min(wanted, default='')}”"
+                return draft_lands(before, files, id) if any(typed) or line in waited else f"what was approved is “{line}”, and the draft never was"
 
             def undone(id: str = id, was: tuple[int, int] = was) -> str | None:
                 now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
-            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, [id]))
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before))
             self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
 
     def _claim_line(self, tab: int, token: str, whole: str) -> None:
@@ -719,22 +759,27 @@ class Judge:
             return None if not is_ticked or is_done_on(text, words, day, around.today(self.stage)) else "its line isn't done today"
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
-                    lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.objective(tab, "tick", rel, words), asks=words)
+                    lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.tick(tab, rel, words), asks=words)
         if self.place(self.last[tab]) == "project":
             self.claims[-1].again = "Unticked." if is_ticked else "Ticked."
 
     def _claim_move(self, tab: int, rest: str, says: str) -> None:
         rel, words = self._objective(rest)
         target = says.removeprefix("Move to ")
-        was = section_of(self.before.get(rel, ""), words)
+        text = self.before.get(rel, "")
+        was = section_of(text, words)
 
         def holds() -> str | None:
-            text = self.disk().get(rel, "")
-            now = section_of(text, words)
-            return None if now.count(target) > was.count(target) or target in now and target == "Now" else f"it stands under {now or 'nothing'}"
+            now = section_of(after := self.disk().get(rel, ""), words)
+            if not (now.count(target) > was.count(target) or target in now and target == "Now"):
+                return f"it stands under {now or 'nothing'}"
+            return comes_last(text, after, words, target)
 
-        self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds,
-                    lambda: None if section_of(self.disk().get(rel, ""), words) == was else "the line moved", rights=ledger.objective(tab, "move", rel, words), asks=words)
+        def undone() -> str | None:
+            now = section_of(after := self.disk().get(rel, ""), words)
+            return "the line moved" if now != was else in_its_order(text, after)
+
+        self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
 
     def _claim_reword(self, tab: int, edit: str) -> None:
         one = next((one for one in self.typed if one.tab == tab and one.edit == edit), None)
@@ -759,7 +804,7 @@ class Judge:
         self.reworded[tab, edit] = one.token  # who saves the same form again means the last one
         earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
         self._claim(tab, "reword", one.token, r"Reworded\.", holds,
-                    lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.objective(tab, "reword", one.note, one.of, whole, *earlier))
+                    lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.reword(tab, one.note, one.of, whole, *earlier))
         earlier.append(whole)
 
     def _claim_objective(self, tab: int, edit: str) -> None:
@@ -775,16 +820,16 @@ class Judge:
             text = self.disk().get(note, "")
             return objective_counts(text, whole)[0], text.count(word)
 
-        was = stands()
+        was, before = stands(), self.before.get(note, "")
 
         def holds() -> str | None:
             if stands() != (was[0] + 1, was[1] + 1):
                 return f"its note has it {stands()[0]} times as an open objective, after {was[0]}, and its word {stands()[1]} times"
-            under = section_of(self.disk().get(note, ""), word)
-            return None if {"", "Now"} & set(under) else f"it stands under {under}"
+            under = section_of(after := self.disk().get(note, ""), word)
+            return comes_last(before, after, whole, next(iter({"", "Now"} & set(under)))) if {"", "Now"} & set(under) else f"it stands under {under}"
 
         self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == was else "its note has it",
-                    rights=ledger.objective(tab, "add an objective", note, whole), goes=f"text {edit}")
+                    rights=ledger.new_objective(tab, note, whole), goes=f"text {edit}")
         if note not in self.before:
             self.claims[-1].amid = ", after its note was renamed or deleted"
 
@@ -799,7 +844,7 @@ class Judge:
 
         was = held()
         self._claim(tab, "keep", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
-                    lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account), goes=key)
+                    lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
     def _claim_mark(self, tab: int) -> None:
         account = self.stage.tabs[tab].account  # type: ignore[union-attr]
@@ -815,7 +860,7 @@ class Judge:
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
             self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.listed(rel, self.disk()) else None,
-                        lambda: ledger.not_back(rel, was, entries, self.disk()), rights=ledger.memory_gone(tab, verb, rel, was or ""))
+                        lambda: ledger.not_back(rel, was, entries, self.disk()), rights=ledger.memory_gone(tab, verb, rel, was or "", self.before))
         else:
             whole = self.value(tab, f"text memory {id}")
             self._claim(tab, verb, id, r"Saved\.", lambda: None if ledger.lines(rel, self.disk().get(rel, "")) == ledger.lines(rel, whole) else "its file doesn't hold what stood in the field",
@@ -825,15 +870,14 @@ class Judge:
         return sum(text.startswith(f"{thread}\n") for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
 
     def _claim_compaction(self, tab: int, thread: str) -> None:
-        was, whole = self._sends(thread), plain(self.value(tab, f"compact text {thread}"))
+        was, whole = self._sends(thread), self.value(tab, f"compact text {thread}")
 
         def holds() -> str | None:
             if self._sends(thread) != was + 1:
                 return f"T3 Code was sent {self._sends(thread) - was} messages"
-            last = "\n".join(plain(text) for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
-            return None if whole in last else f"T3 Code wasn't sent all of “{whole}”"
+            return None if any(ledger.sent(0, thread, whole)[0].whole(text, {}) for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/")) else f"T3 Code wasn't sent all of “{whole}”"
 
-        self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message", rights=ledger.sent(tab, thread))
+        self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message", rights=ledger.sent(tab, thread, whole))
 
     def _claim_switch(self, tab: int, key: str, control: dict[str, Any]) -> None:
         """A server or a skill is turned off or on in the settings of the
