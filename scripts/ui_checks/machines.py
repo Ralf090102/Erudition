@@ -717,10 +717,14 @@ def show_a_code_quickly(page: Page) -> None:
 
 
 def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..., Site]) -> None:
-    """Eval 5: Tailscale takes its time at both machines. At the one it did
-    what it was asked, at the other nothing."""
+    """Eval 5: Tailscale takes six seconds at the one machine, and never
+    answers at the other."""
     s = two(site)
-    for name, plays in ((LAPTOP, "after"), (DESK, "silent")):
+    script, changes = s.machines.tailnet.machine(LAPTOP).script, 'if "silent" in plays:\n'
+    text = script.read_text(encoding="utf-8")
+    assert text.count(changes) == 1
+    script.write_text(text.replace(changes, f'if "slow" in plays:\n    time.sleep(6)\n{changes}'), encoding="utf-8")
+    for name, plays in ((LAPTOP, "slow"), (DESK, "silent")):
         s.machines.tailnet.machine(name).plays(plays)
     pages = [s.open(name, at=MACHINES_TAB) for name in (LAPTOP, DESK)]
     for page in pages:
@@ -732,9 +736,11 @@ def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..
         page.locator("#set-pages").get_by_text("Turning on…").wait_for()
         assert its_switch(page).is_checked()
     laptop, desk = pages
-    laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for(timeout=40_000)
+    laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for(timeout=20_000)
+    assert laptop.locator("#set-pages").get_by_role("status").count() == 0
     s.machines.tailnet.machine(DESK).plays()
-    desk.locator("#set-pages").get_by_text("The page wasn't turned on. Try again.").wait_for(timeout=60_000)
+    desk.clock.fast_forward(45_000)
+    desk.locator("#set-pages").get_by_text("The page wasn't turned on. Try again.").wait_for()
     assert not its_switch(desk).is_checked()
     desk.locator("#set-pages").get_by_role("button", name="Try again").click()
     desk.locator("#app").get_by_text("On, at https://desk-pc.tail0000.ts.net:").wait_for(timeout=40_000)
@@ -769,6 +775,7 @@ def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site]
     row.get_by_text("Turning on…").wait_for()
     its_switch(page).click()
     row.get_by_text("Turning off…").wait_for()
+    mine.plays()
     row.get_by_text("Turning off…").wait_for(state="hidden", timeout=40_000)
     assert not its_switch(page).is_checked() and s.tell(LAPTOP, "state")["on"] is False
 
@@ -783,11 +790,15 @@ def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) 
     row.get_by_text("Only the personal account can change this.").wait_for()
     assert "On. Paired with desk-pc." in squeeze(row.inner_text()) and "tail0000" not in acme.evaluate(HELD)
     assert acme.locator(".tab-machines").get_by_role("button").count() == its_switch(acme).count() == 0
+    mine = s.open(LAPTOP, at=MACHINES_TAB)
+    its_switch(mine).wait_for()
     s.kill(LAPTOP)
     s.start(LAPTOP, "acme")
-    mine = s.open(LAPTOP, at=MACHINES_TAB)
+    mine.reload()
+    mine.wait_for_selector("#app[aria-busy=false]")
     mine.locator("#set-pages").get_by_text("This can't be changed here: this page was started by a work session.").wait_for()
     assert its_switch(mine).count() == 0 and not [one for one in s.refused if one[0] == 403], s.refused
+    s.expects_no_answers()
 
 
 def check_before_the_release_the_tab_is_what_it_was(site: Callable[..., Site]) -> None:
@@ -811,3 +822,73 @@ def check_before_the_release_the_tab_is_what_it_was(site: Callable[..., Site]) -
         page.wait_for_timeout(1_500)
         assert page.locator(".settings-tab > *").evaluate_all("all => all.every(el => el.matches('h2, .set[id^=set-machine-]'))")
         assert not [url for url in asked if "/api/machines" in url] and page.locator("#rail .machines").locator("button, [aria-current], p").count() == 0
+
+
+# --- the look ----------------------------------------------------------------------
+
+
+LONG = "the-machine-under-the-stairs-of-the-old-bakery-that-nobody-wants-to-move"
+
+
+def with_more_machines(vault: Path) -> None:
+    """Five others: one with a page but not paired, one with a name longer
+    than any place for it."""
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(text.replace("[hosts.old-pc]", f'[hosts.{LONG}]\n[hosts.old-pc]', 1), encoding="utf-8")
+    ui_world.machine(vault, LONG, "2026-03-09T20:00:00Z", [], [])
+
+
+def check_the_machines_tab_and_the_door_look_right(site: Callable[..., Site], shots: Path) -> None:
+    """Eval 6: Settings and another machine's page, day and night, with axe."""
+    s = two(site, with_more_machines)
+    s.pair()
+    ui_world.with_page(s.vaults[DESK], LONG, f"https://{LONG[:60]}.tail0000.ts.net:{s.machines.doors.start}")
+    for scheme in ("light", "dark"):
+        laptop, desk, there = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK, at=MACHINES_TAB), s.open(DESK)
+        for page in (laptop, desk, there):
+            page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+        show_a_code_quickly(laptop)
+        its_part(laptop, "Paired machines").get_by_role("button", name="Remove").click()
+        code_field(desk, LONG).fill("ABCDEFGH")
+        desk.get_by_role("button", name="Pair", exact=True).click()
+        desk.locator(".enter .bad").wait_for()
+        goes_to(there, LAPTOP)
+        for name, page in (("host", laptop), ("visitor", desk), ("door", there)):
+            for width in (1280, 900, 560, 400):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                fits(page, name)
+                no_findings(page)
+                page.screenshot(path=shots / f"machines-{name}-{scheme}-{width}.png", full_page=True)
+                if width < 900 and name != "host":
+                    page.get_by_role("button", name="Menu").click()
+                    page.wait_for_timeout(80)
+                    fits(page, f"{name}'s menu")
+                    page.screenshot(path=shots / f"machines-{name}-menu-{scheme}-{width}.png")
+                    page.keyboard.press("Escape")
+        for page in (laptop, desk, there):
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.close()
+
+
+def check_a_click_while_another_is_answered(site: Callable[..., Site]) -> None:
+    """A second name is pressed while the first is still being opened: the
+    last click is the one that counts, and the first answer moves nothing."""
+    s = two(site, with_more_machines)
+    s.pair()
+    ui_world.with_page(s.vaults[DESK], LONG, f"https://{LONG[:60]}.tail0000.ts.net:{s.machines.doors.start}")
+    ui_world.paired(s.vaults[DESK], LAPTOP, LONG)
+    page = s.open(DESK, at="#/log")
+    held: list[Route] = []
+    page.route("**/api/machines/open", lambda route: held.append(route.route))
+    machine_link(page, LAPTOP).click()
+    soon(page, lambda: len(held) == 1)
+    machine_link(page, LONG).click()
+    soon(page, lambda: len(held) == 2)
+    assert of_row(page, LAPTOP).inner_text().strip().startswith(LAPTOP) and f"Opening {LONG}…" in of_row(page, LONG).inner_text()
+    held[0].fulfill(json={"link": f"https://{LAPTOP}.tail0000.ts.net/#login=x", "reason": None, "detail": None})
+    page.wait_for_timeout(400)
+    assert page.url.startswith("http://127.0.0.1"), page.url
+    held[1].fulfill(json={"link": None, "reason": "stopped", "detail": None})
+    of_row(page, LONG).get_by_text(f"Erudition isn't running on {LONG}.").wait_for()

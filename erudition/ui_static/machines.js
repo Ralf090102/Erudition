@@ -118,6 +118,7 @@ async function turnTo(on) {
   M.turn++;
   const said = await call("/api/machines/switch", {on});
   if (M.turning !== turning) return;
+  if (said.error && !said.status) return isUnheard();
   M.turning = null;
   keep("turning", null);
   M.turn++;
@@ -125,6 +126,12 @@ async function turnTo(on) {
   else Object.assign(M, {state: said, why: said.why, error: null, code: said.on ? M.code : null});
   say(against()[0] ?? (M.state?.on ? "On." : "Off."));
   draw();
+  follow();
+}
+/* No answer: the server goes on turning it all the same, also when it was the
+   tab that hung up, by a reload. What came of it is in its state then. */
+function isUnheard() {
+  M.turning.unheard = true;
   follow();
 }
 const TURNING = {true: "Turning on\u2026", false: "Turning off\u2026"};

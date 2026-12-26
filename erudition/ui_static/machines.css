@@ -21,8 +21,8 @@
 .machines li { flex-wrap: wrap; }
 #rail .machines .name:has(button) { overflow: visible; white-space: normal; }
 .machines button { display: inline; padding: 4px 0; border: 0; border-radius: var(--rounded-key); background: none; font: inherit; text-align: left; white-space: normal;
-  overflow-wrap: anywhere; }
-.machines button:is(:hover, :focus-visible) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+  overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 3px; }
+.machines button:is(:hover, :focus-visible) { background: none; text-decoration-color: currentColor; }
 .machines li[aria-current] .name { font-weight: 600; }
 .machines li > p { flex: 0 0 100%; padding: 2px 0 6px 15px; }
 .machines ul + p { margin-top: 8px; }
