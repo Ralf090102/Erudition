@@ -1,6 +1,5 @@
 {
-  "name": ["R4", "note/app, only who changed it", "go"],
-  "also": [["R4", "note/app, only who changed it", "*"]],
+  "name": ["R4", "note/app, only who changed it", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

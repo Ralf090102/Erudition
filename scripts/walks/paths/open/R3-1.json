@@ -1,6 +1,12 @@
 {
-  "name": ["R3", "home/the document, until the person stops typing", ""],
-  "also": [["R3", "*, until the person stops typing", ""]],
+  "name": ["R3", "home, until the person stops typing", ""],
+  "also": [
+    ["R3", "note, until the person stops typing", ""],
+    ["R3", "log, until the person stops typing", ""],
+    ["R3", "thread, until the person stops typing", ""],
+    ["R3", "project, until the person stops typing", ""],
+    ["R3", "objectives, until the person stops typing", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

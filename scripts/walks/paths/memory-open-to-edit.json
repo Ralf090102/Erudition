@@ -1,0 +1,10 @@
+{
+  "name": "a memory that is open to be edited has no question whether to delete it, in this tab or in a new one",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold memory 7557c8072128c68bee439a78d30780ae", "how": "click"},
+    {"do": "press", "tab": 0, "k": "edit 7557c8072128c68bee439a78d30780ae", "how": "click"}
+  ]
+}

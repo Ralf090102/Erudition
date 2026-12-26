@@ -1,6 +1,15 @@
 {
   "name": ["R4", "server: thread, after its transcript was deleted", ""],
-  "also": [["R4", "server: *, after its transcript was deleted", ""]],
+  "also": [
+    ["R4", "server: home, after its transcript was deleted", ""],
+    ["R4", "server: active, after its transcript was deleted", ""],
+    ["R4", "server: project, after its transcript was deleted", ""],
+    ["R4", "server: tree, after its transcript was deleted", ""],
+    ["R4", "server: load-tree, after its transcript was deleted", ""],
+    ["R4", "server: split, after its transcript was deleted", ""],
+    ["R4", "server: unnamed, after its transcript was deleted", ""],
+    ["R4", "server: routine, after its transcript was deleted", ""]
+  ],
   "walker": "server",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

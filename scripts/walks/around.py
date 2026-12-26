@@ -16,12 +16,13 @@ import datetime as dt
 import json
 import os
 import re
+import time
 import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from walks import world
+from walks import holds, ledger, world
 
 if TYPE_CHECKING:
     from walks.ground import Ground as Stage
@@ -32,6 +33,20 @@ Did = tuple[str, ...]
 
 def now(stage: Stage) -> dt.datetime:
     return world.ui_world.NOW + dt.timedelta(seconds=stage.elapsed + stage.jumped)
+
+
+def today(stage: Stage) -> str:
+    return now(stage).astimezone().date().isoformat()
+
+
+def since_midnight(stage: Stage) -> float:
+    return 24 * 3600 - to_midnight(stage)
+
+
+def to_midnight(stage: Stage) -> float:
+    """How many seconds are left of the day."""
+    here = now(stage).astimezone()
+    return ((here + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) - here).total_seconds()
 
 
 def word(n: int, what: str = "news") -> str:
@@ -518,6 +533,17 @@ def thread_works_long(stage: Stage, n: int) -> Did | None:
     return ()
 
 
+def thread_reads_elsewhere(stage: Stage, n: int) -> Did | None:
+    """A session reads and changes notes whose names its account may not know."""
+    path = transcript(stage, _thread(stage, n))
+    if path is None:
+        return None
+    log = world.Goes(path, now(stage), n)
+    world.reads_elsewhere(log, stage.vault, stage.vault.parent / "home", 52_000 + n % 40 * 1000)
+    log.go_on()
+    return ()
+
+
 def many_tools(stage: Stage, n: int) -> Did | None:
     """Every thread uses more tools than its list shows at first."""
     did = False
@@ -634,7 +660,7 @@ def account_settings_changed(stage: Stage, n: int) -> Did | None:
     paths = _settings(stage)
     aimed = ABOUT["setting"].match(stage.about)
     path, entry = _file(stage) if aimed else paths[n % 2], f"mcp__{aimed['item'] if aimed else 'weather'}"
-    if path is None or path.exists() and path.stat().st_mode & 0o600 != 0o600:
+    if path is None:
         return None
     held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if aimed and aimed["kind"] == "skill":
@@ -653,7 +679,7 @@ def _memories(stage: Stage) -> list[Path]:
         aimed = stage.vault.parent / stage.about
         return [aimed] if aimed.exists() else []
     home = stage.vault.parent / "home"
-    return sorted([*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")])
+    return sorted(path for path in [*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")] if path.name != ledger.INDEX)
 
 
 def memory_written(stage: Stage, n: int) -> Did | None:
@@ -708,7 +734,8 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
     path = other / "01-Projects/Garden" / f"From-{n}.md"
-    path.write_text(f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
+    path.write_text(text := f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
+    stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text
     git(other, "add", "-A")
     git(other, "commit", "-qm", "desk", at=now(stage).timestamp())
     git(other, "push", "-q")
@@ -759,34 +786,47 @@ def access_asked(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-HOLDS = 5.0
+def holds_for(n: int) -> float:
+    """Seconds: within those that the server waits for, or in one case of ten longer."""
+    return 12.0 if n % 10 == 9 else 5.0
 
 
 def note_held(stage: Stage, n: int) -> Did | None:
-    """Another program holds a file for five seconds: nobody can read it."""
-    path = _file(stage) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
-    if not path.exists() or path.stat().st_mode & 0o600 != 0o600:
+    """Another program holds a file for some seconds: nobody can open it."""
+    path = _file(stage) or (transcript(stage, stage.about) if stage.about in world.THREADS else None) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
+    if not path.exists() or str(path) in holds.OWN:
         return None
-    mode = path.stat().st_mode & 0o777
-    path.chmod(0)
-
-    def free() -> None:
-        if path.exists() and path.stat().st_mode & 0o777 == 0:
-            path.chmod(mode)
-
-    stage.patience = 60
-    stage.later.append((stage.elapsed + HOLDS, free))
+    _hold(stage, path, n)
     return ()
 
 
+def written_and_held(stage: Stage, n: int) -> Did | None:
+    """Another program writes a note and holds on to it: the news is told while
+    nobody can read it, and nothing is told when it lets go."""
+    write_it, rel = ((objective_added, _note(stage, n, PROJECTS)), (log_line_added, _today(stage)), (text_changed, _note(stage, n, (world.OVEN, world.BEDS))))[n % 3]
+    path, began = stage.vault / rel, time.time() - 0.01
+    wrote = write_it(stage, n) if str(path) not in holds.OWN else None
+    if wrote is None:
+        return None
+    date(stage, began)
+    _hold(stage, path, n)
+    return wrote
+
+
+def _hold(stage: Stage, path: Path, n: int) -> None:
+    stage.hold(path, True)
+    stage.patience = 60
+    stage.later.append((stage.elapsed + holds_for(n), lambda: stage.hold(path, False)))
+
+
 def vault_locked(stage: Stage, n: int) -> Did | None:
-    """Another session writes the vault for five seconds."""
+    """Another session writes the vault for some seconds."""
     lock = stage.vault / ".erudition/log.lock"
     if lock.exists():
         return None
     lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
     stage.patience = 60
-    stage.later.append((stage.elapsed + HOLDS, lambda: lock.unlink(missing_ok=True)))
+    stage.later.append((stage.elapsed + holds_for(n), lambda: lock.unlink(missing_ok=True)))
     return ()
 
 
@@ -814,6 +854,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a thread goes on": thread_goes_on,
     "a thread changes a note": thread_writes,
     "a thread works for long": thread_works_long,
+    "a thread reads what is hidden": thread_reads_elsewhere,
     "threads use many tools": many_tools,
     "a thread compacts": thread_compacts,
     "a thread asks": thread_asks,
@@ -848,5 +889,6 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "the approved access is broken": access_broken,
     "a change of access waits": access_asked,
     "a file is held": note_held,
+    "a note is written and held": written_and_held,
     "the vault is being written": vault_locked,
 }

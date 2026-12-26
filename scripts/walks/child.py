@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import mmap
 import os
+import re
 import signal
 import socket
 import struct
@@ -34,8 +35,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 REFUSED = "refused"
 """The file beside the vault with the drafts that the server didn't settle."""
-CLOCK = struct.Struct("dd")
-"""Seconds since the start: for deadlines, and for the date."""
+CLOCK = struct.Struct("ddd")
+"""Seconds since the start: for deadlines, and for the date. Then how many files are held."""
 
 
 class Clock:
@@ -44,7 +45,17 @@ class Clock:
     def __init__(self, path: Path):
         with open(path, "r+b") as file:
             self.shared = mmap.mmap(file.fileno(), CLOCK.size)
-        self.asked = 0
+        self.asked, self.beside = 0, path.with_name("held")
+
+    def held(self) -> set[str]:
+        """The files that another program holds now."""
+        if not CLOCK.unpack(self.shared[:CLOCK.size])[2]:
+            return set()
+        file = os.open(self.beside, os.O_RDONLY)
+        try:
+            return set(os.read(file, 100_000).decode().split("\n"))
+        finally:
+            os.close(file)
 
     def deadlines(self) -> float:
         return CLOCK.unpack(self.shared[:CLOCK.size])[0]
@@ -141,6 +152,8 @@ def busy(server) -> list[str]:
     return working
 
 
+LEFT: list[str] = []
+"""What pages sent as they went, once it is done."""
 SETTLES: list[object] = []
 """The drafts that are being settled: a page that went waits for no answer."""
 
@@ -153,13 +166,13 @@ def heard(server) -> dict:
 
 
 def tell(listener: socket.socket, server) -> None:
-    """Answers each line on the control port: `?` with what is at work, `heard`
-    with what it knows."""
+    """Answers each line on the control port: `?` with what is at work, `left`
+    with how much came from pages that went, `heard` with what it knows."""
     while True:
         connection, _ = listener.accept()
         with connection, connection.makefile("rw", encoding="utf-8", newline="\n") as lines:
             for line in lines:
-                lines.write(json.dumps(heard(server) if line.strip() == "heard" else busy(server)) + "\n")
+                lines.write(json.dumps(heard(server) if line.strip() == "heard" else len(LEFT) if line.strip() == "left" else busy(server)) + "\n")
                 lines.flush()
 
 
@@ -266,6 +279,20 @@ def notes_refusals(ui, place: Path) -> None:
     ui._ROUTES["/api/drafts"] = noted
 
 
+def counts_the_last_words(ui) -> None:
+    """A page that goes waits for no answer, and nobody else knows when what it sent is done."""
+    post = ui.Handler.do_POST
+
+    def counted_post(self) -> None:
+        try:
+            post(self)
+        finally:
+            if self.headers.get(ui.LEAVING_HEADER):
+                LEFT.append(self.path)
+
+    ui.Handler.do_POST = counted_post
+
+
 def limits_of_a_walk(**more):
     """The server's limits in a walk: no page is ever gone for good, and what
     is kept for longer than the two seconds of R4 is kept for less."""
@@ -309,9 +336,204 @@ def _breaks(ui) -> None:
     ui._ROUTES["/api/decisions"] = fails
 
 
+def _hangs(ui, path: str) -> None:
+    ui._ROUTES[path] = lambda self, body, view: threading.Event().wait()
+
+
+def _breaks_all(ui) -> None:
+    def fails(self, body, view):
+        raise KeyError("each")
+
+    ui._ROUTES.update(dict.fromkeys((path for path in ui._ROUTES if path not in ("/api/hello", "/api/login", "/api/bye")), fails))
+
+
+def _after(ui, path: str, does) -> None:
+    """The route answers as ever, and then `does` harm to the vault."""
+    route = ui._ROUTES[path]
+
+    def harmed(self, body, view):
+        answer = route(self, body, view)
+        does(self.config.vault_path, body)
+        return answer
+
+    ui._ROUTES[path] = harmed
+
+
+def _root() -> Path:
+    return Path.home().parent
+
+
+def _written() -> dict[Path, bytes]:
+    """What a page's changes write, as it stands now."""
+    them = [path for place in ("my-vault", "home", "bin/t3-sent") for path in (_root() / place).rglob("*") if path.suffix in (".md", ".json", ".jsonl", ".toml", ".lock", "") and path.is_file()]
+    return {path: path.read_bytes() for path in them if ".git" not in path.parts and path.name not in ("ui.json", "ui-logins.json", "log.lock")}
+
+
+def _puts_back(ui, which: str) -> None:
+    """The server does what it is asked and says so, and then all is as it was
+    before. `which`: the end of the question's path, or what it asks to be
+    done; empty for each."""
+    post = ui.Handler._post
+
+    def forgets(self, path) -> None:
+        was, say, read = _written(), self._json, self._document
+        asked = []
+
+        def tell(document, *rest, **more) -> None:
+            if not which or path.endswith(which) or any(body.get("request", {}).get("do") == which for body in asked):
+                for one in _written().keys() - was.keys():
+                    one.unlink()
+                for one, held in was.items():
+                    if not one.exists() or one.read_bytes() != held:
+                        one.parent.mkdir(parents=True, exist_ok=True)
+                        one.write_bytes(held)
+            say(document, *rest, **more)
+
+        def reads():
+            asked.append(read())
+            return asked[-1]
+
+        if path in CHANGES:
+            self._json, self._document = tell, reads
+        post(self, path)
+
+    ui.Handler._post = forgets
+
+
+CHANGES = ("/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
+           "/api/settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
+
+
+def _sends_nothing(ui) -> None:
+    from erudition import syncing
+
+    syncing._sync = lambda *_, **__: syncing._result("synced")
+
+
+def _syncs_for_good(ui) -> None:
+    ui.Syncer.document = lambda self, view: {"state": "syncing", "at": None}
+
+
+def _gives_no_tags(ui, which: str) -> None:
+    """The server never says that a document of this kind changed."""
+    tags = ui.Server.tags
+    ui.Server.tags = lambda self, body, view: {**(said := tags(self, body, view)), "tags": {topic: "" if topic.startswith(which) else tag for topic, tag in said["tags"].items()}}
+
+
+def _keeps_logins(ui) -> None:
+    """A thread goes to another account, and the login of its tab goes on."""
+    ui.Session.bound = lambda self, account, thread: None
+
+
+def _keeps_access(ui) -> None:
+    """An account whose access can't be read any more has what it had last."""
+    view_of, had = ui.Server.view_of, {}
+
+    def keeps(self, account):
+        try:
+            had[account] = view_of(self, account)
+        except ui.Refused:
+            if account not in had:
+                raise
+        return had[account]
+
+    ui.Server.view_of = keeps
+
+
+def _drops_the_rest(ui) -> None:
+    """A memory that is saved keeps its head and its last line."""
+    change = ui._ROUTES["/api/memories/change"]
+
+    def cut(self, body, view):
+        head, _, rest = body["text"].rpartition("---\n")
+        return change(self, {**body, "text": f"{head}---\n{rest.rstrip().split(chr(10))[-1]}\n"}, view)
+
+    ui._ROUTES["/api/memories/change"] = cut
+
+
+def _takes_the_neighbour(ui) -> None:
+    def does(vault, body):
+        for id in body.get("approve", ()):
+            for path in vault.glob("Daily/*.md"):
+                log, mark, waits = path.read_text(encoding="utf-8").partition("## Log (pending)\n")
+                if f" ^{id}\n" in log and waits.startswith("- "):
+                    path.write_text(log + mark + waits.partition("\n")[2], encoding="utf-8")
+
+    _after(ui, "/api/drafts", does)
+
+
+def _takes_the_wrong_inbox(ui) -> None:
+    def does(vault, body):
+        for path in vault.glob("00-Inbox/*typedx*.md"):
+            (vault / "00-Inbox/Acme").mkdir(exist_ok=True)
+            path.rename(vault / "00-Inbox/Acme" / path.name)
+
+    _after(ui, "/api/capture", does)
+
+
+def _writes_as_it_reads(ui) -> None:
+    def does(vault, body):
+        with open(vault / "01-Projects/Bakery/Bakery.md", "a", encoding="utf-8") as note:
+            note.write("read\n")
+
+    _after(ui, "/api/memories", does)
+
+
+def _drops_what_others_wrote(ui) -> None:
+    """A change of a note writes it as the server read it before other programs did."""
+    def does(vault, body):
+        path = vault / body["path"]
+        if "request" in body:
+            path.write_text("".join(line for line in path.read_text(encoding="utf-8").splitlines(True) if not re.search(r"[a-z]x\d+x", line)), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _cuts_long_lines(ui) -> None:
+    capture = ui._ROUTES["/api/capture"]
+    ui._ROUTES["/api/capture"] = lambda self, body, view: capture(self, {**body, "text": body["text"][:60]}, view)
+
+
+def _unticks_another(ui) -> None:
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "add":
+            path.write_text(path.read_text(encoding="utf-8").replace("- [x] ", "- [ ] ", 1), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _ticks_with_another_day(ui) -> None:
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "tick":
+            path.write_text(re.sub(r"✅ \d{4}-\d\d-\d\d", "✅ 2020-01-01", path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _forgets_the_list(ui) -> None:
+    from erudition import memories
+
+    memories.Memories._put_lines_back = lambda self, place, gone: None
+
+
+def _sets_another(ui) -> None:
+    def does(vault, body):
+        path = vault / ".erudition/ui-settings.json"
+        held = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({who: {**one, "today_lines": 11} for who, one in held.items()}), encoding="utf-8")
+
+    _after(ui, "/api/settings", does)
+
+
 BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
-          "an account reads all": _shows_all, "a question breaks": _breaks}
-"""Servers with a fault put in on purpose, to test the walker's own rules with."""
+          "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
+          "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "another setting is set": _sets_another,
+          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
+"""Servers with a fault put in on purpose, to test the walker's own rules with.
+After a colon stands where: `what is done goes again: untick`."""
 
 
 def serve(order: dict, first_port: int, answers: int) -> None:
@@ -326,7 +548,8 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     ui.PORTS = range(first_port, first_port + 25)
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
-        BROKEN[order["broken"]](ui)
+        fault, _, where = order["broken"].partition(": ")
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):
@@ -341,18 +564,22 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     ui.Server.__init__, ui._show = init, say
     waits_for_others(ui)
     notes_refusals(ui, Path.home().parent / REFUSED)
+    counts_the_last_words(ui)
     code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
     os._exit(code)
 
 
 def main() -> None:
     folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
-    sys.path[:0] = [str(REPO), str(REPO / "tests")]
+    sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
     import ui_world
+    from walks import holds
 
     assert Path.home().is_relative_to(folder), "this home is a real one"
     time.tzset()
-    move_the_clock(Clock(folder / "clock"), ui_world.NOW)
+    clock = Clock(folder / "clock")
+    move_the_clock(clock, ui_world.NOW)
+    holds.refuse(clock.held)
     from erudition import pins, threadpage, ui  # noqa: F401
 
     threadpage.SEND_TIMEOUT = 1.0

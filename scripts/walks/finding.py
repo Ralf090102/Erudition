@@ -12,7 +12,7 @@ from typing import Any
 
 Step = dict[str, Any]
 Name = tuple[str, str, str]
-WHOLE = re.compile(r", (until|before|while its|refused after|refused as|after its|as its|which couldn't) ")
+WHOLE = re.compile(r", (until|before|while|refused|after|as|which|though|only) ")
 """A place that says by itself when it is so: the last step adds nothing."""
 TRIES = 90
 """How many new worlds one finding may cost to shorten."""
@@ -95,7 +95,9 @@ def shorten(plays: Ends, name: Name, steps: list[Step], begins: Iterable[list[St
         if left <= 0 or is_over():
             return None
         left -= 1
-        return plays(them, (*name[:2], name[2] if last is None else last))
+        wanted = (*name[:2], name[2] if last is None else last)
+        found = plays(them, wanted)
+        return found if found and is_it(found[1].name, wanted) else None
 
     def fewest(them: list[Step], last: str | None = None) -> tuple[list[Step], Finding] | None:
         """The end of a walk can put on again what was left out."""

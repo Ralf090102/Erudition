@@ -36,25 +36,36 @@ from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
 STEPS = 45
+ANOTHER = 5000
+"""What a second text of one step has more in its token than the first."""
 UNDO_MS = 6000
 LONG = 9.0
 """Seconds in which a change is sent after its Undo, asked for again and answered."""
 CHANGES = ("write", "hold", "undo")
 OFTEN = (*CHANGES, "field")
-SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of", "failed": "isn't done", "server": "isn't done", "outside": "is refused", "slow": "is late", "held": "is late"}
+SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of", "failed": "isn't done", "server": "isn't done", "outside": "is refused", "refused": "is refused", "slow": "is late", "held": "is late"}
 """What becomes of a change by each trouble: a change meets one of each sort before it meets the next of any."""
-HOLDS = ("a file is held", "the vault is being written")
-THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
-           {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
+HOLDS = ("a file is held", "a note is written and held", "the vault is being written")
+THREATS = ({"do": "server", "what": "comes back in a new version"}, {"do": "reload"}, {"do": "hide"}, {"do": "night"}, {"do": "go"},
+           {"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "key", "key": "Escape"})
+"""What can happen to a text that is typed, in the order in which each kind of
+form meets it: first what makes the page itself load again."""
 ENOUGH, LONG_RUN = 20, 2500
 """How often each way is to be walked in an hour by all walkers together, and
 after how many steps of one it catches up on what was walked less."""
 HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
+A_NIGHT = 0.04
+"""How likely a day ends at each step of a walk that saw none end: what the
+views say of a day is wrong for a moment only."""
 
 NEXT = ({"do": "wait"}, {"do": "wait"}, {"do": "go"}, {"do": "reload"}, {"do": "close"}, {"do": "hide"})
 """What a person does just after a change."""
+
+WAYS_OUT = ("reload", "close", "sign out")
+LEAVES = 0.05
+"""How often a person leaves on purpose with a change that isn't sent yet."""
 
 PROJECTS = {"": (world.BAKERY, world.GARDEN, world.MENU), world.ACCOUNT: (world.BAKERY, world.MENU)}
 NOTES = {"": (world.OVEN, world.BAKERY, world.GARDEN, world.BEDS, world.DAILY), world.ACCOUNT: (world.OVEN, world.BAKERY, world.OVEN, world.MENU)}
@@ -62,6 +73,12 @@ FILLS = {
     "search": ("oven", "Bakery", "cake", "zzz", "a", "baker"), "project": ("Bakery", "Menu", "zzz"), "filter": ("hose", "oven", "zzz", "labels"),
     "colour": ("#336699", "#00ff88", "#12", "red"), "hours": ("1", "8", "24", "0", "999"), "lines": ("5", "12", "1", "0", "500"), "percent": ("60", "85", "99", "0", "101"),
 }
+
+
+def leavings(whole: Map) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Each way out of a tab with each trouble that can meet what it still has to send, by its name."""
+    troubles = [one for one in whole.around if one["do"] == "net" and one["of"] in ("write", "all") and "times" not in one and one.get("status") in (None, 500) or one.get("what") in ("is killed", "starts again")]
+    return {f"{way}, as {title(one)}": (way, one) for way in WAYS_OUT for one in troubles}
 
 
 class Chooser:
@@ -83,6 +100,7 @@ class Chooser:
         self.owners = {one.k for one in self.controls if one.more.get("who") == "owner"}
         """What only the owner has is done twice as often, as no other account does it as well."""
         self.is_long = False
+        self.leavings = leavings(whole)
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
@@ -147,8 +165,9 @@ class Chooser:
         self.met[change, "written on"] += 1
         return True
 
-    def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
-        lot.shuffle(them)
+    def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]], is_ordered: bool = False) -> dict[str, Any]:
+        if not is_ordered:
+            lot.shuffle(them)
         one = min(them, key=lambda one: self.met[what, title(one)] + (0 if self._is_own((what, title(one))) else 1))
         self.met[what, title(one)] += 1
         return one
@@ -191,6 +210,8 @@ class Walk:
     made: str = ""
     """The control that changed something last."""
     seen: set[tuple[str, str]] = field(default_factory=set)
+    leaving: tuple[str, str] = ("", "")
+    """How a person is about to leave, by its name, and in what step."""
     due: deque[Step] = field(default_factory=deque)
     """What a person is about to do once its trouble is set, or what happens next beside the page."""
 
@@ -341,7 +362,7 @@ class Walk:
                 step["send"] = True
             return step
         token = f"typedx{self.number}n{self.taken}x"
-        shape = lot.choice(("Buy {} flour",) * 6 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞", "{} " + "and more of it " * 12))
+        shape = lot.choice(("Buy {} flour",) * 3 + (world.LONG_TEXT,) * 4 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞"))
         step["text"] = shape.format(token)
         if fills == "words" and lot.random() < (0.7 if key == "#capture-text" else 0.2):
             step["send"] = True
@@ -429,10 +450,10 @@ class Walk:
                 shown = self.shown(tab)
                 thread = shown if shown in self.one.bound and lot.random() < 0.6 else lot.choice(list(self.one.bound))
                 return {"do": "bind", "thread": thread, "account": "" if self.one.bound[thread] else world.ACCOUNT}
-        return {"do": "night"}
+        return {"do": "night", **({"late": True} if one.get("late") else {})}
 
     def _net(self, tab: int, one: dict[str, Any]) -> Step:
-        return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for", "times") if key in one}, "then": 0}
+        return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for", "times", "status") if key in one}, "then": 0}
 
     def _change(self, step: Step, place: str) -> str:
         """The control that this step changes a file with, or "": an Undo is one
@@ -473,6 +494,27 @@ class Walk:
             self.due[self.due.index(step)] = {**outside, **({"then": step["then"]} if "then" in step else {})}
             return {**step, "then": 2.0}
         return {**outside, "then": 0}
+
+    def leave(self, lot: random.Random) -> bool:
+        """A person changes something and leaves before it is sent, with
+        something in its way. Whether there is anything to change."""
+        tab, account = self.tab, self.account(self.tab)
+        if not self.lives(tab) or not self.stage.pid or self.stage.tabs[tab].hidden:  # type: ignore[union-attr]
+            return False
+        name = self.chooser._least(lot, [(name, account) for name in self.chooser.leavings], 3)[0]
+        way, trouble = self.chooser.leavings[name]
+        held = [key for key in self._keys(tab) if (control := self.one.map.find(key, self.place(tab))) and control.kind == "hold" and not key.startswith(("save ", "bulk "))]
+        change = {"do": "press", "tab": tab, "k": lot.choice(held), "how": "click"} if held and lot.random() < 0.6 else {"do": "type", "tab": tab, "k": "#capture-text", "text": lot.choice(("Buy {} flour", world.LONG_TEXT)).format(f"typedx{self.number}n{self.taken}x"), "send": True}
+        self.due.append({**change, "then": lot.choice((0, 0, 1.2))})
+        if way == "sign out":
+            self.due.append({"do": "go", "tab": tab, "at": "#/settings/about", "then": 0})
+        self.due.append({**self._beside(lot, tab, {**trouble, "for": trouble["for"] + UNDO_MS} if "for" in trouble else trouble), "then": lot.choice((0, 0, 7.0)) if trouble["do"] == "server" else 0})
+        last = {"do": "press", "tab": tab, "k": "sign out", "how": "click"} if way == "sign out" else {"do": way, "tab": tab}
+        self.due.append({**last, "then": LONG})
+        if trouble["do"] == "server":
+            self.due.append({"do": "server", "what": "starts"})
+        self.leaving = name, way
+        return True
 
     def _goes_on(self, lot: random.Random, step: Step, what: str) -> None:
         """What a person does in the tab before their change is answered, or
@@ -524,10 +566,13 @@ class Walk:
         aimed = [one for one in self.chooser.map.around if any(kind in kinds for kind in one.get("aims", ()))]
         if aimed and lot.random() < 0.5:
             return {"do": "outside", "what": self.chooser.met_least(lot, name, aimed)["what"], "n": lot.randrange(100_000), "about": about}
-        step = dict(self.chooser.met_least(lot, name, list(THREATS)))
-        if step["do"] in ("server", "night"):
+        step = dict(self.chooser.met_least(lot, "the inbox" if typed.key.startswith("#") else typed.edit.split(" ")[0], list(THREATS), is_ordered=True))
+        if step["do"] in ("server", "night") and lot.random() < 0.5:
             return step
         self.plan.clear()
+        if step["do"] in ("server", "night"):  # the page waits for who is typing, so the person puts it down first
+            self.plan.append({**step, "then": 7.0})
+            step = {"do": "go"}
         if step["do"] == "go":
             step["at"] = self.address(lot, lot.choice([place["name"] for place in self.one.map.places if "at" in place]), self.account(typed.tab))
             self.plan.append({"do": "go", "tab": typed.tab, "at": typed.at or "#/"})
@@ -570,8 +615,12 @@ class Walk:
         lot = random.Random(f"{self.lot}/{n}/{self.number}/{self.taken}")
         if self.due:
             return self.due.popleft()
+        if self.taken > 2 and lot.random() < A_NIGHT and not any(step["do"] == "night" for step in self.one.steps):
+            return {"do": "night"}
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
+        if self.taken > 2 and self.tabs() and self.tab in self.tabs() and lot.random() < LEAVES and self.leave(lot):
+            return self.due.popleft()
         self.straight = self.straight and bool(self.plan)
         if self.straight and (step := self.next_of_plan(lot)):
             return step
@@ -604,7 +653,7 @@ class Walk:
             if then is not None:
                 step["then"] = then
         if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (key := self._written(step)) and self.chooser.writes_on(lot, change):
-            self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken}x and more"}])
+            self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken + ANOTHER}x and more"}])
             return self._net(step["tab"], lot.choice([one for one in self.one.map.around if one["do"] == "net" and one["of"] == "write" and one["how"] in ("slow", "held")]))
         if change and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
             return self._in_its_way(lot, step, change, trouble)
@@ -629,6 +678,7 @@ class Walk:
         place = self.place(step["tab"]) if "tab" in step else ""
         if not self.one.take(step):
             self.plan.clear()
+            self.leaving = "", ""
             return
         if about := self._subject(step):
             self.about, self.held = about, self.taken
@@ -641,6 +691,9 @@ class Walk:
             self.chooser.done[name, one] += 1
             if step["do"] == "press":
                 self.chooser.how[name, how] += 1
+        if self.leaving[0] and self.leaving[1] in (step["do"], step.get("k")):
+            self.chooser.done[self.leaving[0], account] += 1
+            self.leaving = "", ""
         if step["do"] == "open":
             self.tab = len(self.stage.tabs) - 1
         look = self.one.looks.get(self.tab)
@@ -714,6 +767,8 @@ class Walker:
     is_over: Callable[[], bool]
     is_late: Callable[[], bool]
     """Whether what was found last may not be shortened any further."""
+    walks: int = 0
+    """After how many it stops; 0: when it is over."""
     share: tuple[int, int] = (0, 1)
     map: Map = field(default_factory=Map.load)
     same: dict[Name, Name] = field(default_factory=dict)
@@ -727,9 +782,12 @@ class Walker:
         self.chooser = Chooser(self.map, self.share)
         self.stage: Stage | None = None
 
+    def has_more(self) -> bool:
+        return not self.is_over() and (not self.walks or self.number < self.walks)
+
     def run(self) -> None:
         chunk = 0
-        while not self.is_over():
+        while self.has_more():
             machine = seed(f"{self.seed}/{chunk}")(self._machine())
             chunk += 1
             run_state_machine_as_test(machine, settings=settings(
@@ -742,7 +800,7 @@ class Walker:
         class Goes(RuleBasedStateMachine):
             def __init__(self) -> None:
                 super().__init__()
-                self.walk = None if walker.is_over() else walker.begin()
+                self.walk = walker.begin() if walker.has_more() else None
 
             def step(self, kind: str, n: int) -> None:
                 if self.walk is not None and not walker.is_over() and not walker.goes_on(self.walk, kind, n):

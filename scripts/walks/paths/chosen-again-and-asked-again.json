@@ -1,0 +1,13 @@
+{
+  "name": "what is chosen already is chosen again, and a compaction is asked for twice: neither asks the server anything",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "compact thread-bakery", "how": "Space"},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "typedx1x", "send": true},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 1, "at": "#/settings"},
+    {"do": "press", "tab": 1, "k": "motion system", "how": "click"},
+    {"do": "press", "tab": 1, "k": "theme", "how": "ArrowUp"}
+  ]
+}

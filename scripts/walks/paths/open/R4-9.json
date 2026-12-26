@@ -1,6 +1,5 @@
 {
-  "name": ["R4", "settings appearance/app/Appearance", "press rail dark"],
-  "also": [["R4", "settings appearance/app/Appearance", "press rail *"], ["R4", "settings appearance/app/Appearance", "press motion *"]],
+  "name": ["R4", "settings appearance/app/Appearance, which waits for an answer that another control got", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

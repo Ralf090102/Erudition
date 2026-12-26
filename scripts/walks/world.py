@@ -22,6 +22,7 @@ import struct
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path[:0] = [path for path in (str(REPO), str(REPO / "tests")) if path not in sys.path]
@@ -32,14 +33,22 @@ import ui_world  # noqa: E402
 HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 """What the marks begin with: of what the work account may never see, of what
 one grant lends it, and of its own things, which end with its access."""
-LENT_LINE = f"{LENT}good"
-"""It stands in the Log, where whoever may log for the project reads it too."""
+LONG_TEXT = "{}" + " and more of it" * 12
+"""What a person types now and then: longer than a line of the page."""
+LENT_LINE, OWN_DRAFT = f"{LENT}good", f"{OWN}holiday"
+LOGGED = {LENT_LINE: "shared/menu", OWN_DRAFT: "professional/acme"}
+"""The marks that stand in a line of the Log and in a draft, each with the zone
+of its project: whoever may log there is told of them."""
 HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "System/machines", "System/access")
 """Paths the work account may never see, as an answer can name a note without a
 word of what stands in it."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"
+ASIDE = "01-Projects/Bakery/Bakery-Decisions.md"
+"""Decisions that have a note of their own beside the project's."""
+DOUGH = f"01-Projects/Menu/{LENT}dough.md"
+"""A note whose very name goes with the folder that is lent, as `SECRET`'s is hidden at all times."""
 DAILY, EARLIER = "Daily/2026-03-10.md", "Daily/2026-03-05.md"
 SHOP, TALK = "thread-shop", "33333333-2222-4333-8444-555555555555"
 THREADS = {"thread-garden": "", "thread-shop": "", "thread-bakery": ACCOUNT}
@@ -210,7 +219,7 @@ DRAFTS = {
 - [[Bakery]] Cleaned the window (auto:session, acme) ^d7
 - [[Bakery]] Fixed the bell (auto:session, acme) ^d8
 """,
-    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN}holiday (auto:session, acme) ^d1\n- [[Garden]] Drew the beds (auto:session) ^d9\n",
+    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN_DRAFT} (auto:session, acme) ^d1\n- [[Garden]] Drew the beds (auto:session) ^d9\n",
 }
 MEMORIES = {
     "home/.claude/projects/-code-garden/memory/tools.md": f"---\nname: Garden tools\ndescription: Where they are, {HIDDEN}tools.\n---\n\nIn the shed.\n",
@@ -223,6 +232,12 @@ MEMORIES = {
     "my-vault/Memory/style.md": f"---\nname: Writing style\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences about the oven.\n",
     "my-vault/Memory/names.md": "---\nname: Names\ndescription: Who is who.\n---\n\nThe baker is Jo.\n",
 }
+INDEXES = {
+    "home/.claude/projects/-code-garden/memory/MEMORY.md": "- [Tools](tools.md): where they are\n- [The hose](hose.md): it leaks\n- [The hose again](twin.md): it leaks\n- [The gate](https://example.com/gate.md): elsewhere\n",
+    "home/.claude-acme/projects/-code-shop/memory/MEMORY.md": "# What to know\n\n- [Deploy](deploy.md): how\n- [Labels](labels.md): which printer\n- [Trays](trays.md): which printer\n",
+    "my-vault/Memory/MEMORY.md": "- [Style](style.md): short sentences\n- [Names](names.md): who is who\n- [Style](style.md): said twice\n",
+}
+"""The list that stands beside the memories of each folder."""
 MANIFEST = f"""\
 erudition_version = "0.13.0"
 
@@ -352,11 +367,15 @@ class Goes(page_world.Transcript):
     """What a session writes later, after what it wrote."""
 
     def __init__(self, path: Path, at: dt.datetime, n: int):
-        first = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[0])
+        said = path.read_text(encoding="utf-8").split("\n")
+        first = json.loads(said[0])
         super().__init__(first["sessionId"], Path(first["cwd"]))
         self.path, self.at, self.calls = path, at.astimezone(dt.timezone.utc), 1000 + n * 10
+        self.before = len(said)
 
-    def add(self, kind: str, **fields: object) -> None:
+    def add(self, kind: str, **fields: Any) -> None:
+        if "usage" in fields.get("message", {}):  # no two answers leave a context of just the same size
+            fields["message"]["usage"]["input_tokens"] += self.before + len(self.lines)
         self.at += dt.timedelta(milliseconds=1)
         self.lines.append(json.dumps({**self.base, "type": kind, "timestamp": f"{self.at:%Y-%m-%dT%H:%M:%S}.{self.at.microsecond // 1000:03}Z", **fields}))
 
@@ -365,11 +384,25 @@ class Goes(page_world.Transcript):
             file.write("".join(line + "\n" for line in self.lines))
 
 
+def last_said(path: Path) -> dt.datetime:
+    last = [json.loads(line)["timestamp"] for line in path.read_text(encoding="utf-8").splitlines() if '"timestamp"' in line][-1]
+    return dt.datetime.fromisoformat(last.replace("Z", "+00:00"))
+
+
+def reads_elsewhere(log: Goes, vault: Path, home: Path, tokens: int) -> None:
+    """What a session read while it could, and its account may not know of any
+    more: the names are hidden, not only what stands there. They are among its
+    largest steps."""
+    log.tool("mcp__my-notes__read_note", {"path": SECRET}, "x" * 24_000, tokens)
+    log.tool("Read", {"file_path": str(vault / DOUGH)}, "x" * 28_000, tokens + 9_000)
+    log.tool("Read", {"file_path": str(home / f".claude/{HIDDEN}rules.md")}, "x" * 32_000, tokens + 19_000)
+    log.tool("MultiEdit", {"file_path": str(vault / SECRET), "edits": [{"old_string": "the shed", "new_string": "the old shed"}]}, "ok", tokens + 20_000)
+
+
 def looks_around(home: Path) -> None:
     """Each session ends with a command that the Story counts as routine."""
     for path in home.glob(".claude*/projects/-code/*.jsonl"):
-        last = [json.loads(line)["timestamp"] for line in path.read_text(encoding="utf-8").splitlines() if '"timestamp"' in line][-1]
-        log = Goes(path, dt.datetime.fromisoformat(last.replace("Z", "+00:00")), 0)
+        log = Goes(path, last_said(path), 0)
         log.tool("Bash", {"command": "ls docs"}, "prices.md", 30_000)
         log.go_on()
 
@@ -437,6 +470,8 @@ def build(root: Path) -> None:
     for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
                       BEDS: f"---\ntype: note\n---\n\n# Beds\n\nTwo beds, each 3 m long, {HIDDEN}long. See [[Garden]].\n",
                       SECRET: f"# Plot\n\nIt lies behind the shed, {HIDDEN}shed.\n",
+                      ASIDE: "# Bakery decisions\n\n- 2026-03-08: rye on Fridays alone.\n- 2026-01-20: no deliveries.\n",
+                      DOUGH: f"# Dough\n\nIt rests for an hour, {LENT}rests.\n",
                       "02-Archive/Old-Oven.md": f"# Old oven\n\nThe oven before this one, {HIDDEN}old.\n",
                       "00-Inbox/2026-03-09-seeds.md": f"---\n---\n\nAsk for seeds {HIDDEN}inbox\n",
                       "System/erudition-themes/Dusky.json": '{"name": "Dusky", "canvas": "#15161e", "accent": "#9d8cf5"}'}.items():
@@ -445,7 +480,7 @@ def build(root: Path) -> None:
     for config in (".claude", ".claude-acme"):
         for folder in (home / config / "projects").glob("*/memory"):
             shutil.rmtree(folder)
-    for rel, text in MEMORIES.items():
+    for rel, text in {**MEMORIES, **INDEXES}.items():
         ui_world.write(here, rel, text)
     ui_world.doctor_result(vault, [
         ui_world.check("skills", "fail", f"not linked: {HIDDEN}recipes", "erudition bootstrap"),
@@ -454,6 +489,10 @@ def build(root: Path) -> None:
     shop = shop_session(vault).save(home / ".claude")
     _bind(vault, SHOP, shop)
     page_world.subagent(shop, "a1", code / "Shop-Site", reads=[code / "Shop-Site/specs/board.md"], call="toolu_look")
+    work = next((home / f".claude-{ACCOUNT}/projects").glob("*/*.jsonl"))
+    reads_elsewhere(log := Goes(work, last_said(work), 0), vault, home, 50_000)
+    log.go_on()
+    (home / f".claude/{HIDDEN}rules.md").write_text("Speak plainly.\n", encoding="utf-8")
     looks_around(home)
     for config in (".claude", ".claude-acme"):
         path = home / config / "settings.json"
@@ -492,5 +531,5 @@ def again(root: Path) -> Path:
                 path.chmod(0o700)
         shutil.rmtree(here)
     shutil.copytree(root / "w0", here, symlinks=True)
-    (root / "clock").write_bytes(struct.pack("dd", 0.0, 0.0))
+    (root / "clock").write_bytes(struct.pack("ddd", 0.0, 0.0, 0.0))
     return here / "my-vault"

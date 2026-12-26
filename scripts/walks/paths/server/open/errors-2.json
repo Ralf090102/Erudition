@@ -1,0 +1,13 @@
+{
+  "name": ["errors", "server: settings, while its file is held", ""],
+  "also": [["errors", "# for /api/settings, while a file is held", ""]],
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "write", "tab": 0, "what": "set today_lines 20"},
+    {"do": "outside", "what": "a file is held", "n": 19, "then": 0},
+    {"do": "write", "tab": 0, "what": "set today_lines 5"}
+  ],
+  "expected": "every question is answered",
+  "seen": "500: PermissionError: [Errno 13] It is being used by another process, and the place of the vault's file"
+}

@@ -1,6 +1,8 @@
 {
   "name": ["R1", "home/compact, while its save was on its way", ""],
-  "also": [["R1", "*/compact, while its save was on its way", ""]],
+  "also": [
+    ["R1", "thread/compact, while its save was on its way", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

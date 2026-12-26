@@ -1,0 +1,19 @@
+{
+  "name": ["R4", "project/inputs again, after its server was gone", ""],
+  "also": [
+    ["R4", "thread/again, after its server was gone", ""],
+    ["R4", "thread/routine again, after its server was gone", ""],
+    ["R4", "settings appearance/again, after its server was gone", ""],
+    ["R4", "settings home/again, after its server was gone", ""],
+    ["R4", "settings context/again, after its server was gone", ""]
+  ],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "server", "what": "is killed"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "server", "what": "starts"}
+  ],
+  "expected": "what couldn't be loaded is there soon after the server is well",
+  "seen": "30 seconds later it still offers “inputs again”"
+}

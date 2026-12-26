@@ -22,10 +22,10 @@ from test_ui_server import OWN_PORTS
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import around, run  # noqa: E402
-from walks.finding import Finding, is_it, save, shorten, without  # noqa: E402
-from walks.mapping import Map  # noqa: E402
-from walks.oracle import alone, differences  # noqa: E402
+from walks import around, processes, run, world  # noqa: E402
+from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
+from walks.mapping import Map, title  # noqa: E402
+from walks.oracle import Judge, alone, differences  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -84,6 +84,16 @@ def test_a_step_that_only_lets_time_go_by_is_cut_and_the_one_before_names_the_fa
     assert shorten(plays, ("R2", "set", "window"), steps) == ([step("write")], Finding("R2", "set", "", "", "write"))
 
 
+def test_a_shorter_walk_that_ends_in_something_else_is_none() -> None:
+    """Whatever plays the steps: what comes out is the failure that was looked for."""
+    def plays(them: list[dict], name: tuple[str, str, str]) -> tuple[list[dict], Finding]:
+        return them, Finding("R2", "approve", "", "", "press") if step("type") in them else Finding("R4", "home", "", "", "press")
+
+    steps = [step("open"), step("wait"), step("type"), step("press")]
+    short = shorten(plays, ("R2", "approve", "press"), steps)
+    assert short and short[1].name == ("R2", "approve", "press") and step("type") in short[0]
+
+
 def test_steps_go_with_their_tab_and_the_tabs_left_keep_theirs() -> None:
     steps = [step("open"), step("open"), step("read", tab=0), step("read", tab=1), step("wait")]
     assert without(steps, {0}) == [step("open"), step("read", tab=0), step("wait")]
@@ -94,14 +104,82 @@ def test_steps_go_with_their_tab_and_the_tabs_left_keep_theirs() -> None:
 # --- what is known, and what is written down ------------------------------------------------------
 
 
-def test_a_failure_is_known_by_its_rule_place_and_last_step(tmp_path: Path) -> None:
-    (tmp_path / "open").mkdir()
-    for name, held in {"R1-1": {"name": ["R1", "any/#capture-text", "reload"], "also": [["R1", "any/#capture-text", "close"]]}, "R4-2": {"name": ["R4", "note, until *", ""]}}.items():
-        (tmp_path / "open" / f"{name}.json").write_text(json.dumps({**held, "steps": []}), encoding="utf-8")
-    known = run.known_ones(tmp_path)
+@pytest.fixture
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder of paths of its own: one that holds, one that is open, and the list of both."""
+    for name in ("PATHS", "FOUND", "KNOWN"):
+        monkeypatch.setattr(run, name, getattr(run, name))
+    one = tmp_path / "walks/paths"
+    (one / "server/open").mkdir(parents=True)
+    (one / "server/a-line.json").write_text(json.dumps({"name": "a line is added", "walker": "server", "steps": ADDED}), encoding="utf-8")
+    (one / "server/open/R4-6.json").write_text((run.PATHS / "server/open/R4-6.json").read_text(encoding="utf-8"), encoding="utf-8")
+    lists(one, ["server/open/R4-6.json"])
+    run.of(str(one))
+    return one
+
+
+def lists(folder: Path, names: list[str], passes_over: dict[str, list[str]] | None = None) -> None:
+    (folder.parent / "known.json").write_text(json.dumps({"open": names, "passes_over": passes_over or {}}), encoding="utf-8")
+
+
+ADDED = [step("open", account="", thread="thread-garden"), step("write", tab=0, what="capture", text="typedx1x")]
+
+
+def test_a_failure_is_known_by_its_rule_place_and_last_step(folder: Path) -> None:
+    (folder / "open").mkdir()
+    (folder / "open/R1-1.json").write_text(json.dumps({"name": ["R1", "any/#capture-text", "reload"], "also": [["R1", "any/#capture-text", "close"]]}), encoding="utf-8")
+    (folder / "open/R4-2.json").write_text(json.dumps({"name": ["R4", "note, until *", ""]}), encoding="utf-8")
+    known = run.known_ones()
     assert run.which(known, ("R1", "any/#capture-text", "close")) == "open/R1-1.json"
-    assert run.which(known, ("R4", "note, until its tab is shown again", "")) == "open/R4-2.json"
+    assert run.which(known, ("R4", "note, until its tab is shown again", "")) is None, "a star stands for itself alone"
     assert run.which(known, ("R1", "home/#capture-text", "reload")) is None and run.which(known, ("R4", "note", "")) is None
+
+
+OPEN = [(path, name) for path, name in run.known_ones()]
+VIEWS = {place["name"] for place in Map.load().places} | {"any", "the page"}
+CAUSES = {
+    "R1": {"after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
+    "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
+           "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
+           "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
+           "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed"},
+    "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
+    "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
+           "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
+           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
+    "errors": {"while a file is held", "while its file is held"},
+}
+"""Each cause that a name may give. The rules look up whether it is so before
+they give it; what has none of them has a name of its own, and is new."""
+
+
+@pytest.mark.parametrize("path, name", OPEN, ids=["|".join(name) for _, name in OPEN])
+def test_a_known_failure_says_its_rule_its_view_and_its_cause(path: str, name: tuple[str, str, str]) -> None:
+    rule, place, last = name
+    assert "*" not in place and (rule != "R3" or WHOLE.search(place)), "a star would hide what is new behind what is known"
+    where, _, cause = place.removeprefix("server: ").partition(", " if WHOLE.search(place) else "\0")
+    if rule in ("R1", "R3", "R4") and "server: " not in place:
+        assert where.split("/")[0] in VIEWS
+    if rule in ("errors", "R2"):
+        cause = cause.rpartition(", ")[2]
+    whole = Map.load()
+    assert cause in CAUSES[rule] and not last if WHOLE.search(place) else last in {"reload", "close"} | {title(one) for one in whole.around}
+
+
+def test_no_two_paths_are_open_for_one_failure() -> None:
+    names = [name for _, name in OPEN]
+    assert len(set(names)) == len(names)
+
+
+def test_what_is_open_is_on_the_one_list_of_it(folder: Path) -> None:
+    assert run.is_missing(is_server=True) == "" and "no path has to hold" in run.is_missing(is_server=False)
+    lists(folder, [])
+    assert run.is_missing(is_server=True) == "known.json doesn't name what is open: server/open/R4-6.json"
+    lists(folder, ["server/open/R4-6.json", "server/open/R4-7.json"], {"server/gone.json": ["open/R4-6.json"]})
+    assert run.is_missing(is_server=True) == "known.json names what isn't in paths/: server/gone.json, server/open/R4-7.json"
+    lists(folder, ["server/open/R4-6.json"])
+    (folder / "server/a-line.json").unlink()
+    assert "no path has to hold" in run.is_missing(is_server=True)
 
 
 def test_what_two_tabs_differ_in_alone_has_a_name() -> None:
@@ -109,11 +187,34 @@ def test_what_two_tabs_differ_in_alone_has_a_name() -> None:
         tabs = [{"app": [["", text, "", "Tree"] for text in texts]} for texts in (own, new)]
         return alone(differences(*tabs, Map.load()), *tabs)
 
-    assert said(["40 items", "137k", "Reply"], ["41 items", "189k", "Reply"]) == ", only a number"
-    assert said(["2 items", "44k", "Reply", "5k"], ["3 items", "52k", "Not in the transcript", "8k", "Reply", "5k"]) == ", only a number"
-    assert said(["the model · declared: always", "5k"], ["the model", "5k"]) == ", only what is declared"
+    assert said(["40 items", "137k", "Reply"], ["41 items", "189k", "Reply"]) == "only a number"
+    assert said(["2 items", "44k", "Reply", "5k"], ["3 items", "52k", "Not in the transcript", "8k", "Reply", "5k"]) == "only a number"
+    assert said(["the model · declared: always", "5k"], ["the model", "5k"]) == "only what is declared"
+    assert said(["Buy typedx1x"], ["Buy typedx2x"]) == "", "a number in a word is the word's"
     assert said(["40 items", "Reply"], ["41 items", "Reply", "The rest"]) == ""
     assert said(["Reply", "Tool"], ["Tool", "Reply"]) == ""
+
+
+LOG_ONLY = {"shared/menu": ["log"], "professional/acme": ["write", "log"]}
+
+
+@pytest.mark.parametrize("mark, where, rights, is_given", [
+    (world.LENT_LINE, "home/the answer to /api/home", LOG_ONLY, True),
+    (world.LENT_LINE, "home/app/Log", LOG_ONLY, True),
+    (world.OWN_DRAFT, "thread/app/Waiting for you, #", LOG_ONLY, True),
+    (world.OWN_DRAFT, "home/an open form", LOG_ONLY, True),
+    (world.OWN_DRAFT, "project/app", LOG_ONLY, False),
+    (world.OWN_DRAFT, "home/the note beside the view", LOG_ONLY, False),
+    (f"{world.OWN}state", "home/the answer to /api/home", LOG_ONLY, False),
+    (f"{world.LENT}plum", "home/app/Objectives", LOG_ONLY, False),
+    (world.OWN_DRAFT, "home/app/Waiting on you", {"shared/menu": ["read", "log"]}, False),
+    (f"{world.LENT}plum", "home/app/Objectives", {"shared/menu": ["read"]}, True),
+    (f"{world.HIDDEN}photos", "home/app/Waiting on you", {"shared/menu": ["read", "log"], **LOG_ONLY}, False),
+])
+def test_who_may_only_log_for_a_project_is_told_its_log_lines_and_drafts_and_nothing_else(mark: str, where: str, rights: dict, is_given: bool) -> None:
+    judge = SimpleNamespace(is_approved=True, _access=lambda rel: {world.ACCOUNT: rights})
+    place, _, part = where.partition("/")
+    assert Judge._is_given(judge, mark, part, place) is is_given
 
 
 def test_a_new_path_gets_the_next_number_of_its_rule_and_reads_as_it_was_found(tmp_path: Path) -> None:
@@ -136,6 +237,30 @@ def test_a_saved_path_says_who_plays_it_and_what_it_is(path: Path) -> None:
         assert isinstance(held["name"], str) and held["name"]
 
 
+# --- what changes on the disk -------------------------------------------------------------------------
+
+A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md")
+
+
+@pytest.mark.parametrize(("since", "is_harm"), [
+    ({A: "other words"}, False),
+    ({}, True),
+    ({C: "other words"}, True),
+    ({A: None}, True),
+], ids=["one of its memories changed", "nothing changed", "another memory changed", "one of them went, and can come back"])
+def test_what_is_kept_goes_only_once_a_memory_of_it_changed(since: dict[str, str | None], is_harm: bool) -> None:
+    from erudition import memories, memoryuse
+    from walks.ledger import Ledger
+
+    files = {A: "Bake.", B: "Bake!", C: "Water."}
+    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): memories.digest(files[rel].encode()) for rel in (A, B)}
+    id = memoryuse.group_id(versions)
+    mark = {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": memories.digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions)).encode()), "at": "2026-03-10T08:00:00+00:00"})}
+    now = {rel: text for rel, text in {**files, **since}.items() if text is not None}
+    book = Ledger({**now, **mark})
+    assert bool(book.harms(now, {})) is is_harm
+
+
 # --- the server's walker ----------------------------------------------------------------------------
 
 
@@ -148,7 +273,7 @@ def test_every_question_a_server_answers_is_asked_or_left_out_with_a_reason() ->
     objectives = {"objectives": {"writable": True, "items": [{"line": "- [ ] x", "text": "x", "done": False, "section": "Now"}]}}
     memory = {"id": "a", "version": "b", "text": "c", "title": "d", "writable": True}
     tab.held = {"home": server.Answer(200, listed), f"project:{world.BAKERY}": server.Answer(200, objectives),
-                f"settings:{world.SHOP}": server.Answer(200, {"settings": {"servers": {"weather": "on"}, "changed": [{"id": "c1", "key": "weather"}]}})}
+                f"settings:{world.SHOP}": server.Answer(200, {"settings": {"servers": {"weather": "on"}, "changed": [{"id": "c1", "item": "weather", "before": "on"}]}})}
     tab.read = {"memories": server.Answer(200, {"memories": [memory], "trash": [{"undo": "u", "title": "t"}]}), "memory-tidy": server.Answer(200, {"same": [["a", "b"]], "kept": 0})}
     found = dict(server.writes(tab, 1, "2026-03-10"))
     assert {what.partition(" ")[0] for what in found} | {"untick"} == set(server.WRITES)
@@ -216,6 +341,20 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("not done is said and it is written", "R2", [OWNER, step("write", tab=0, what="capture", text="flour")]),
     ("an account reads all", "R3", [ACCOUNT, step("read", tab=0, what="note 01-Projects/Garden/Garden.md")]),
     ("a question breaks", "errors", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
+    ("a question hangs: /api/decisions", "R4", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
+    ("a question hangs: /api/changes", "R4", [OWNER]),
+    ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools", text="typedx1x")]),
+    ("a draft's neighbour goes", "R2", [OWNER, step("write", tab=0, what="approve d2")]),
+    ("a line goes to another's inbox", "R2", [OWNER, step("write", tab=0, what="capture", text="typedx1x")]),
+    ("a long line is cut", "R2", [ACCOUNT, step("write", tab=0, what="capture", text="typedx1x" + " and more of it" * 6)]),
+    ("an objective beside it is unticked", "R2", [OWNER, step("write", tab=0, what="add-objective", text="typedx1x")]),
+    ("another setting is set", "R2", [ACCOUNT, step("write", tab=0, what="set appearance dark")]),
+    ("nothing tells of a change: thread", "R4", [OWNER, step("outside", what="a thread goes on", n=1, about="thread-garden")]),
+    ("what is done goes again: /api/context-setting/undo", "R2", [OWNER, step("write", tab=0, what="turn off my-notes"), step("write", tab=0, what="undo-setting my-notes")]),
+    ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
+    *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
+        ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],
+        ["change-memory Garden tools", "memories"], ["delete-memory Garden tools", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
 ])
 def test_a_server_that_breaks_a_rule_is_found_out_by_that_rule(asks, broken: str, rule: str, steps: list[dict]) -> None:
     from walks import server
@@ -272,7 +411,125 @@ def test_another_program_changes_exactly_what_a_person_has_in_hand(tmp_path: Pat
 
 
 def inside(folder: Path) -> list[str]:
-    return [one[4] for one in run.processes() if str(folder) in one[4]]
+    return [one.command for one in processes.every() if str(folder) in one.command]
+
+
+SLEEPS = [sys.executable, "-c", "import time; time.sleep(120)"]
+STARTS_ONE = [sys.executable, "-c", "import subprocess, sys, time; print(subprocess.Popen(sys.argv[1:], start_new_session=True).pid, flush=True); time.sleep(120)", *SLEEPS]
+
+
+@forks
+def test_the_sweeper_ends_what_it_was_told_of_and_what_that_started_and_nothing_else(tmp_path: Path) -> None:
+    """A stranger whose command line names the run's folder goes on, and so
+    does one that has the number of a process which is over by now."""
+    folder = tmp_path / f"{run.FOLDER}test"
+    (folder / "tmp").mkdir(parents=True)
+    told = subprocess.Popen(STARTS_ONE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    strangers = [subprocess.Popen([*SLEEPS, str(folder)]), subprocess.Popen(SLEEPS)]
+    try:
+        child, at = int(told.stdout.readline()), processes.began(told.pid)
+        sweeper = subprocess.Popen([sys.executable, str(run.HERE / "run.py"), "--sweep", str(folder)], stdin=subprocess.PIPE, text=True)
+        sweeper.communicate(f"{told.pid} {at}\n{strangers[1].pid} {processes.began(strangers[1].pid) - 60}\n", timeout=LONG)
+        assert told.wait(LONG) == -signal.SIGKILL and processes.began(child) is None and not folder.exists()
+        assert [one.poll() for one in strangers] == [None, None]
+    finally:
+        for one in (told, *strangers):
+            one.kill()
+            one.wait()
+
+
+@forks
+def test_what_a_process_started_is_known_after_it_is_over(tmp_path: Path) -> None:
+    parent = subprocess.Popen(STARTS_ONE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    watched = processes.Watched({parent.pid: processes.began(parent.pid)})
+    child = int(parent.stdout.readline())
+    assert {one.pid for one in watched.look()} == {parent.pid, child}
+    parent.kill()
+    parent.wait()
+    assert {one.pid for one in watched.look()} == {child}
+    assert watched.end() == [] and processes.began(child) is None
+
+
+def test_a_step_that_was_left_out_isnt_made_up_for_by_what_ends_a_walk() -> None:
+    steps = [step("open"), step("press", k="sign out"), step("press", k="again")]
+    assert run.left_out(steps, [*steps, step("reload", tab=0)]) is None
+    assert run.left_out(steps, [*steps[:2], step("reload", tab=0)]) == steps[2]
+    assert run.left_out([steps[0], steps[1], steps[1]], steps[:2]) == steps[1]
+
+
+# --- the runner, as the program that a person or the job starts --------------------------------------------
+
+
+def ran(folder: Path, *words: str) -> tuple[int, str]:
+    process = subprocess.run([sys.executable, str(run.HERE / "run.py"), "--server", "--paths", str(folder), *words], capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=2 * LONG)
+    return process.returncode, process.stdout
+
+
+@forks
+def test_saved_paths_that_do_as_they_should_end_well(folder: Path) -> None:
+    code, said = ran(folder, "--saved", "--walkers", "1")
+    assert (code, "holds: a-line.json" in said, "fails, as is known: R4-6.json" in said) == (0, True, True), said
+
+
+@forks
+def test_a_saved_path_that_doesnt_do_as_it_should_ends_the_run_red(folder: Path) -> None:
+    """Each in a way of its own, and each is counted."""
+    held = json.loads((folder / "server/open/R4-6.json").read_text(encoding="utf-8"))
+    for name, one in {"a-line": {"name": "a line is added", "steps": [*ADDED, step("read", tab=5, what="home")]},
+                      "over": {"name": "a transcript is deleted", "steps": held["steps"]},
+                      "open/R2-1": {**held, "name": ["R2", "add", "write capture"], "steps": ADDED}}.items():
+        (folder / f"server/{name}.json").write_text(json.dumps({"walker": "server", **one}), encoding="utf-8")
+    lists(folder, ["server/open/R2-1.json", "server/open/R4-6.json"])
+    code, said = ran(folder, "--saved", "--walkers", "1")
+    assert code == 1 and "4 paths in " in said and ", 3 failed" in said, said
+    assert "this step can't be taken any more" in said and "it holds now, so it can move up" in said
+    assert "passes over what is known by server/open/R4-6.json\n  known.json says that it passes over nothing" in said
+
+
+@forks
+def test_a_broken_server_a_child_that_dies_and_an_empty_folder_end_the_run_red(folder: Path) -> None:
+    code, said = ran(folder, "--path", str(folder / "server/a-line.json"), "--broken", "done is said and nothing is written")
+    assert code == 1 and "FAILS: a-line.json" in said, said
+    (folder / "server/a-line.json").write_text("{", encoding="utf-8")
+    assert ran(folder, "--saved", "--walkers", "1")[0] == 1
+    (folder / "server/a-line.json").unlink()
+    code, said = ran(folder, "--saved")
+    assert code == 1 and "no path has to hold" in said
+
+
+@forks
+def test_a_walk_that_finds_something_new_ends_red_and_writes_its_path_down(folder: Path) -> None:
+    code, said = ran(folder, "--walks", "3", "--walkers", "1", "--first", "--seed", "one", "--broken", "each question breaks")
+    assert code == 1 and "new failures: 1" in said, said
+    found, = (folder.parent / "found").glob("*.json")
+    held = json.loads(found.read_text(encoding="utf-8"))
+    assert held["name"][0] == "errors" and len(held["steps"]) == 2
+
+
+@forks
+def test_a_walk_whose_server_never_starts_ends_red(folder: Path) -> None:
+    code, said = ran(folder, "--walks", "1", "--walkers", "1", "--broken", "no fault that there is")
+    assert code == 1 and "a walk broke off: " in said and "new failures: 0" in said, said
+
+
+def test_the_report_tells_what_was_walked_and_what_wasnt(folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    known, new = json.loads((folder / "server/open/R4-6.json").read_text(encoding="utf-8"))["name"], Finding("R2", "server: capture", "it is there", "it isn't", "write capture")
+    report = run.Report(is_server=True)
+    for one in ({"step": {}, "took": 0.1}, {"again": known}, {"again": known}, {"new": vars(new), "steps": ADDED, "held": 3}, {"again": list(new.name)},
+                {"new": {**vars(new), "place": "server: set"}, "steps": ADDED, "held": 2}, {"done": [["read home", "", 3]], "how": []}):
+        report.hear((0, 0), one)
+    assert report.tell() is True
+    said = capsys.readouterr().out
+    assert "1 steps in 1 whole walks" in said and "known failures: 2" in said and "R4-6.json" in said
+    assert "new failures: 1" in said and "seen, and not each time on the same steps: 1" in said and "expected: it is there" in said
+    never = said.partition("ways not walked by one of them: ")[2].partition("\n")[0].split(", ")
+    assert "read note" in never and "write capture" in never
+    walked = run.Report(is_server=True)
+    assert walked.tell() is True and "nothing was walked" in capsys.readouterr().out
+    walked.hear((0, 0), {"step": {}, "took": 0.1})
+    assert walked.tell() is False
+    walked.hear((0, 0), {"lost": "Traceback\nLost: the server didn't start"})
+    assert walked.tell() is True and "a walk broke off: Lost: the server didn't start" in capsys.readouterr().out
 
 
 @forks
@@ -290,6 +547,7 @@ def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how
             time.sleep(0.05)
         folder, = tmp_path.glob(f"{run.FOLDER}*")
         assert inside(folder)
+        time.sleep(1.5 * run.FOLLOWS_EVERY)  # so long can the sweeper not know what was started last
         process.send_signal(how)
         process.wait(LONG)
         until = time.monotonic() + LONG

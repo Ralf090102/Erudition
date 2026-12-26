@@ -20,11 +20,13 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from walks import world
+from walks import holds, world
 
 HERE = Path(__file__).resolve().parent
 SLICE, LONG_SLICE = 0.5, 2.0
 """How far time goes at once, and how far while much of it is left."""
+BROWSERS_OWN = "the browser's own page"
+"""Where a tab is that was loaded while no server was there."""
 
 
 class Lost(Exception):
@@ -35,7 +37,8 @@ class Ground:
     def __init__(self, root: Path, first_port: int):
         self.root, self.first_port = root, first_port
         self.vault = root / "w" / "my-vault"
-        (root / "clock").write_bytes(bytes(16))
+        (root / "clock").write_bytes(bytes(24))
+        holds.in_this_process()
         self.breeder = subprocess.Popen(
             [sys.executable, str(HERE / "child.py"), str(root), str(first_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8", env={**os.environ, "TZ": "Europe/Paris"})
@@ -51,13 +54,23 @@ class Ground:
         """What the next thing that another program does is aimed at."""
         self.wrote = 0
         """How many files other programs wrote: no two get the same time."""
+        self.pushed: dict[str, str] = {}
+        """What other machines pushed, by its place here: a sync may bring it."""
+        self.texts: dict[str, tuple[tuple[int, ...], str]] = {}
+        """Each file as it was read last, with what tells that it is still the same."""
+        self.held_until: dict[str, float] = {}
+        """When another program let go of each file that it held."""
 
     # --- the world -----------------------------------------------------------
 
     def anew(self) -> None:
         """A new world with its server."""
         self.clear()
+        holds.OWN.clear()
         world.again(self.root)
+        self.pushed.clear()
+        self.texts.clear()
+        self.held_until.clear()
         self.elapsed = self.jumped = 0.0
         self.version = ""
         self.later.clear()
@@ -170,7 +183,26 @@ class Ground:
 
     def _tell_time(self) -> None:
         with open(self.root / "clock", "r+b") as clock:
-            clock.write(struct.pack("dd", self.elapsed, self.elapsed + self.jumped))
+            clock.write(struct.pack("ddd", self.elapsed, self.elapsed + self.jumped, float(len(holds.OWN))))
+
+    def text_of(self, path: str) -> str:
+        """What stands in it, read once for each time that it is written. Of a
+        transcript only whether it was written matters: no page may."""
+        now = os.stat(path)
+        same = now.st_ino, now.st_mtime_ns, now.st_size, now.st_ctime_ns
+        if self.texts.get(path, ((),))[0] != same:
+            is_transcript = path.endswith(".jsonl") and Path(path).is_relative_to(self.vault.parent / "home")
+            self.texts[path] = same, f"{now.st_mtime_ns} {now.st_size}" if is_transcript else Path(path).read_text(encoding="utf-8")
+        return self.texts[path][1]
+
+    def hold(self, path: Path, is_held: bool) -> None:
+        """Another program takes this file for itself, or lets it go."""
+        if is_held:
+            self.text_of(str(path))  # as nobody can read it from here on
+        (holds.OWN.add if is_held else holds.OWN.discard)(str(path))
+        self.held_until[path.relative_to(self.vault.parent).as_posix()] = float("inf") if is_held else self.elapsed
+        (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
+        self._tell_time()
 
     def settle(self, seconds: float = 0.0) -> None:
         """Until nothing is on its way and the server has nothing to do."""

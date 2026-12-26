@@ -1,0 +1,10 @@
+{
+  "name": "how a thread came to be is told in the numbers of its split, once there is one",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "read", "tab": 0, "what": "load-tree thread-bakery"},
+    {"do": "read", "tab": 0, "what": "split thread-bakery"},
+    {"do": "outside", "what": "a thread goes on", "n": 9278, "about": "thread-bakery"}
+  ]
+}

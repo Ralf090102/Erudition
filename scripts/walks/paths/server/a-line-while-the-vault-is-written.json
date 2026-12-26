@@ -1,0 +1,9 @@
+{
+  "name": "a line for the inbox waits until another session wrote the vault",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "the vault is being written", "n": 2404},
+    {"do": "write", "tab": 0, "what": "capture", "text": "typedx12n2x", "n": 12}
+  ]
+}

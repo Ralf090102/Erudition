@@ -1,0 +1,13 @@
+{
+  "name": "a setting is chosen and chosen back, while another one was refused",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings/context"},
+    {"do": "reload", "tab": 0},
+    {"do": "type", "tab": 0, "k": "near_limit", "text": "101"},
+    {"do": "press", "tab": 0, "k": "breakdown_open all", "how": "click", "then": 9.0},
+    {"do": "outside", "what": "a setting of the page changes", "n": 56619},
+    {"do": "press", "tab": 0, "k": "breakdown_open largest", "how": "click"}
+  ]
+}

@@ -1,8 +1,8 @@
 {
   "places": [
-    {"name": "settings appearance", "is": "#/settings(/appearance)?", "at": "#/settings/appearance", "what": "Settings: day or night, accent, theme, motion", "follows": false},
-    {"name": "settings home", "is": "#/settings/home", "at": "#/settings/home", "what": "Settings: what Home shows", "follows": false},
-    {"name": "settings context", "is": "#/settings/context", "at": "#/settings/context", "what": "Settings: the context window", "follows": false},
+    {"name": "settings appearance", "is": "#/settings(/appearance)?", "at": "#/settings/appearance", "what": "Settings: day or night, accent, theme, motion", "follows": false, "late": {"app/Appearance": 6}},
+    {"name": "settings home", "is": "#/settings/home", "at": "#/settings/home", "what": "Settings: what Home shows", "follows": false, "late": {"app/Home": 6}},
+    {"name": "settings context", "is": "#/settings/context", "at": "#/settings/context", "what": "Settings: the context window", "follows": false, "late": {"app/Context window": 6}},
     {"name": "settings access", "is": "#/settings/access", "at": "#/settings/access", "what": "Settings: who may do what", "follows": false},
     {"name": "settings machines", "is": "#/settings/machines", "at": "#/settings/machines", "what": "Settings: every machine", "follows": false},
     {"name": "settings about", "is": "#/settings/about", "at": "#/settings/about", "what": "Settings: version and sign out", "follows": false}
@@ -40,11 +40,11 @@
     {"k": "licence *", "why": "leads to a text file, which is the browser's own view; leaving the page is walked by a reload and by closing the tab"}
   ],
   "alone": [
-    {"says": "Access changed since you looked. Look again.", "why": "only this tab had looked"},
-    {"section": "Applied", "why": "what came of it is told to the tab that applied it"},
-    {"says": "No answer came, so it isn't known whether this was done. *", "why": "only this tab had applied it"},
-    {"says": "No answer came. Try again.", "why": "only this tab had asked"},
-    {"says": "Nothing was approved. *", "why": "only this tab had applied it"}
+    {"says": "Access changed since you looked. Look again.", "asked": "/api/access/", "why": "only this tab had looked"},
+    {"section": "Applied", "asked": "/api/access/", "why": "what came of it is told to the tab that applied it"},
+    {"says": "No answer came, so it isn't known whether this was done. *", "asked": "/api/access/", "why": "only this tab had applied it"},
+    {"says": "No answer came. Try again.", "asked": "/api/access/", "why": "only this tab had asked"},
+    {"says": "Nothing was approved. *", "asked": "/api/access/", "why": "only this tab had applied it"}
   ],
   "named": [
     {"in": "access.js", "by": "key", "k": ["access of", "access plan", "access done", "access waiting"]},

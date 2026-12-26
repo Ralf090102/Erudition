@@ -30,7 +30,7 @@
     {"k": "share", "why": "a figure that only holds the focus; pressing it does nothing"}
   ],
   "alone": [
-    {"k": "compact *", "why": "what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told"}
+    {"k": "compact *", "asked": "/api/compact", "why": "what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told"}
   ],
   "named": [
     {"in": "context.js", "by": "key", "k": ["open fills/*"]},

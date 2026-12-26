@@ -272,6 +272,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a thread compacts | a session compacts | thread, home, project | thread |
 | a thread changes a note | a session changes a note in two places | thread, note, project | thread |
 | a thread works for long | a session reads and changes notes for thirty-six steps | thread | thread |
+| a thread reads what is hidden | a session reads and changes notes whose names its account may not know | thread, home, project | thread |
 | threads use many tools | every session uses ten tools it had not used | thread |  |
 | a thread asks | a session asks the person something | thread, home, project, waiting | thread |
 | a thread is answered | the question is answered | thread, home, project, waiting |  |
@@ -305,17 +306,29 @@ Up to three tabs are open, of the owner and of a work account.
 | the approved access is broken | the approved access can't be read any more | home, settings access, thread | access |
 | a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting | access |
 | a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory, setting |
+| a note is written and held | another program writes a note and holds on to its file for five seconds | home, log, project, note, objectives, thread | note |
 | the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |  |
 | an answer comes after newer ones | what was read reaches the page three seconds late |  |  |
 | a question reaches the server after newer ones | what is to be read is asked two and a half seconds late |  |  |
 | what was done is answered late | the server did it at once and its answer takes three seconds |  |  |
 | what is done reaches the server late | a request to write takes four seconds to get there |  |  |
 | what is done never reaches the server | a request to write fails on its way |  |  |
+| what is done never reaches the server, twice | two requests to write in a row fail on their way |  |  |
+| the server fails at what is done | a request to write is answered with 500, and nothing is done |  |  |
+| what is done meets a conflict | a request to write is answered with 409, and nothing is done |  |  |
+| what is done is forbidden | a request to write is answered with 403, and nothing is done |  |  |
+| the server fails at what is done, twice | two requests to write in a row are answered with 500 |  |  |
 | the answer to what was done is lost | the server did it and its answer never arrives |  |  |
+| the answers to what was done are lost, twice | the server did it, and the answers to two requests in a row never arrive |  |  |
 | what was done is never answered | the server did it and the page waits |  |  |
 | a view can't be loaded | a request to read fails on its way |  |  |
+| a view can't be loaded, twice | two requests to read in a row fail on their way |  |  |
+| the server fails at a view | a request to read is answered with 500 |  |  |
+| a view is forbidden | a request to read is answered with 403 |  |  |
+| a view meets a conflict | a request to read is answered with 409 |  |  |
 | a view is never answered | a request to read gets no answer |  |  |
 | a question whether anything changed fails | one of the questions of each second fails |  |  |
+| the server fails at a question whether anything changed | one of the questions of each second is answered with 500 |  |  |
 | a question whether anything changed is answered late | what changed is told two and a half seconds late |  |  |
 | the net is away | nothing reaches the server for five seconds |  |  |
 | the server is killed | the server ends at once |  |  |
@@ -324,6 +337,7 @@ Up to three tabs are open, of the owner and of a work account.
 | the server comes back in a new version | the server ends and one of another version starts |  |  |
 | two minutes go by | what counts for some time only gets old | thread, home, project |  |
 | night | it gets midnight, and a new day begins |  |  |
+| it is late in the evening | ten seconds are left of the day, and what comes next happens before midnight, in it or after it |  |  |
 | bind | a session of another account starts in a thread | thread, home |  |
 
 ## Left out

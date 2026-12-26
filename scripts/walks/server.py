@@ -25,20 +25,22 @@ import os
 import random
 import re
 import signal
+import threading
 import time
 import traceback
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from walks import around, world
+from walks import around, holds, ledger, world
 from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
-from walks.oracle import disk, draft_stands, hidden, memory_places, notes, objective_counts, section_of
+from walks.oracle import disk, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts, section_of
 
 Body = dict[str, Any]
 Files = dict[str, str]
@@ -65,6 +67,8 @@ class Answer:
 
 GONE = Answer(0, None)
 """No server was there."""
+ANSWERS = 10
+"""Seconds in which a server that runs answers each question."""
 
 
 @dataclass
@@ -76,6 +80,8 @@ class Write:
     is_done: Callable[[Any], bool]
     holds: Callable[[Files, Files], str | None]
     """None when the disk after it shows it, given the disk before and after."""
+    may: list[ledger.Right] = field(default_factory=list)
+    """What it may change beside the server's own books."""
 
 
 @dataclass
@@ -91,6 +97,8 @@ class Tab:
     """The followed documents by their topics."""
     read: dict[str, Answer] = field(default_factory=dict)
     last: Write | None = None
+    before: tuple[int, Files] = field(default=(0, {}))
+    """After how many steps it was sent first, and the disk as it was then."""
     is_out: bool = False
     """Whether its login ended by something that happened: it never comes back."""
 
@@ -161,31 +169,33 @@ def _is_done(answer: Any) -> bool:
     return answer.get("state") == "done"
 
 
-def writes(tab: Tab, n: int, today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def writes(tab: Tab, n: int, today: str, files: Files | None = None) -> Iterator[tuple[str, Callable[[str], Write]]]:
     """What the tab has a button for now, with what it sends. The text is what
     a person would type: each of a step's own."""
     yield from _draft_writes(tab)
-    yield "capture", lambda text: Write("/api/capture", {"id": f"walk-{n}", "text": text}, _is_done, lambda was, now: _once(now, "my-vault/00-Inbox/", text))
+    yield "capture", lambda text: Write("/api/capture", {"id": f"walk-{n}", "text": text}, _is_done, lambda was, now: _once(now, f"my-vault/{world.INBOXES[tab.account]}/", text),
+                                        ledger.capture(0, world.INBOXES[tab.account], text))
     project = tab.document(f"project:{tab.project}").get("objectives") or {}
     if project.get("writable"):
         yield from _objective_writes(f"my-vault/{tab.project}", tab.project, project.get("items", []), today)
     listed = tab.read.get("memories")
     if listed and listed.is_made:
-        yield from _memory_writes(listed.document)
-    yield from _setting_writes(tab)
+        yield from _memory_writes(listed.document, memory_places(files or {}), in_the_trash(files or {}))
+    yield from _setting_writes(tab, files or {})
     yield from _group_writes(tab)
     yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
     yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,
-                                        lambda was, now: _once(now, "bin/t3-sent/", text))
+                                        lambda was, now: _once(now, "bin/t3-sent/", text), ledger.sent(0, tab.shown))
     tidy = tab.read.get("memory-tidy")
     if tidy and tidy.is_made:
         for ids in tidy.document["same"]:
             id = hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
-            yield f"keep-memory {id}", lambda text, id=id: Write("/api/memory-keep", {"id": id, "keep": True}, lambda answer: "same" in answer, lambda was, now: _is_kept(now, id))
+            yield f"keep-memory {id}", lambda text, id=id: Write("/api/memory-keep", {"id": id, "keep": True}, lambda answer: "same" in answer, lambda was, now: _is_kept(now, id),
+                                                                     ledger.kept(0, tab.account))
         if tidy.document["kept"]:
-            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None)
+            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None, ledger.kept(0, tab.account))
 
 
 def _is_kept(now: Files, id: str) -> str | None:
@@ -207,14 +217,14 @@ def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             return None if found == want else f"the draft {id} stands {found[0]} times in the Log and {found[1]} times among what waits"
 
         def approve(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)))
+            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)), ledger.drafts(0, "approve", [id]))
 
         def discard(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)))
+            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)), ledger.drafts(0, "discard", [id]))
 
         def edit(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
             return Write("/api/drafts", {"edits": {id: text}, "expected": {id: line}}, lambda answer: id in answer["approved"],
-                         lambda was, now: stands(now, (1, 0)) or _once(now, "my-vault/Daily/", text))
+                         lambda was, now: stands(now, (1, 0)) or _once(now, "my-vault/Daily/", text), ledger.drafts(0, "approve", [id]))
 
         yield f"approve {id}", approve
         yield f"discard {id}", discard
@@ -223,7 +233,8 @@ def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
 
 def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
     def ask(holds: Callable[[Files, Files], str | None], **request: Any) -> Write:
-        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds)
+        own = [ledger.words_of(request[name]) for name in ("line", "text") if name in request]
+        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds, ledger.objective(0, request["do"], rel, *own))
 
     def counts(words: str, open_: int, done: int) -> Callable[[Files, Files], str | None]:
         def holds(was: Files, now: Files) -> str | None:
@@ -234,7 +245,8 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
     def moved(words: str, section: str) -> Callable[[Files, Files], str | None]:
         return lambda was, now: None if section in section_of(now.get(rel, ""), words) else f"“{words}” stands in {section_of(now.get(rel, ''), words)}"
 
-    yield "add-objective", lambda text: ask(counts(text, 1, 0), do="add", text=text, section=None if path == world.MENU else "Now")
+    section = None if path == world.MENU else "Now"
+    yield "add-objective", lambda text: ask(lambda was, now: counts(text, 1, 0)(was, now) or moved(text, section or "")(was, now), do="add", text=text, section=section)
     twice = {one["line"] for one in items if sum(other["line"] == one["line"] for other in items) > 1}
     for one in items:
         line, words = one["line"], one["text"]
@@ -243,13 +255,13 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         if one["done"]:
             yield f"untick {words}", lambda text, line=line, words=words: ask(counts(words, 1, -1), do="untick", line=line)
         else:
-            yield f"tick {words}", lambda text, line=line, words=words: ask(counts(words, -1, 1), do="tick", line=line)
+            yield f"tick {words}", lambda text, line=line, words=words: ask(lambda was, now: counts(words, -1, 1)(was, now) or (None if is_done_on(now.get(rel, ""), words, today) else "its line isn't done today"), do="tick", line=line)
         yield f"reword {words}", lambda text, line=line, is_done=one["done"]: ask(counts(text, int(not is_done), int(is_done)), do="reword", line=line, text=text)
         to = "Later" if one["section"] != "Later" else "Now"
         yield f"move {words}", lambda text, line=line, words=words, to=to: ask(moved(words, to), do="move", line=line, section=to)
 
 
-def _memory_writes(listed: dict[str, Any]) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     def is_there(now: Files, id: str) -> str | None:
         return now.get(memory_places(now).get(id, ""))
 
@@ -260,36 +272,48 @@ def _memory_writes(listed: dict[str, Any]) -> Iterator[tuple[str, Callable[[str]
 
         def change(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
             body = {"id": id, "version": version, "text": f"{whole.rstrip()}\n{text}\n"}
-            return Write("/api/memories/change", body, _is_done, lambda was, now: None if text in (is_there(now, id) or "") else f"“{text}” isn't in the memory's file")
+            return Write("/api/memories/change", body, _is_done, lambda was, now: None if text in (is_there(now, id) or "") else f"“{text}” isn't in the memory's file",
+                         ledger.memory(0, places.get(id, ""), body["text"]))
 
-        def delete(text: str, id: str = id, version: str = version) -> Write:
-            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: None if is_there(now, id) is None else "the memory's file is still there")
+        def delete(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
+            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.listed(places.get(id, ""), now) else None,
+                         ledger.memory_gone(0, "delete", places.get(id, ""), whole))
 
         yield f"change-memory {title}", change
         yield f"delete-memory {title}", delete
     for one in listed["trash"]:
-        yield f"restore-memory {one['title']}", lambda text, undo=one["undo"]: Write(
-            "/api/memories/undo", {"undo": undo}, _is_done, lambda was, now: None if len(memory_places(now)) >= len(memory_places(was)) else "a memory less is there than before")
+        rel, whole = trash.get(one["undo"], ("", ""))
+        yield f"restore-memory {one['title']}", lambda text, undo=one["undo"], rel=rel, whole=whole: Write(
+            "/api/memories/undo", {"undo": undo}, _is_done,
+            lambda was, now: ledger.not_back(rel, whole, ledger.listed_before(undo, was), now),
+            ledger.memory_gone(0, "restore", rel, whole))
 
 
-def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _setting_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     who = tab.account or "personal"
     for name, values in (("today_lines", (5, 20)), ("idle_hours", (0, 2, 12)), ("appearance", ("dark", "light")), ("near_limit", (60, 90)), ("breakdown_open", ("all", "none"))):
         for value in values:
             yield f"set {name} {value}", lambda text, name=name, value=value: Write(
                 "/api/settings", {name: value}, lambda answer: "settings" in answer,
-                lambda was, now: None if json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(who, {}).get(name) == value else f"{name} isn't {value} in the file")
+                lambda was, now: None if json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(who, {}).get(name) == value else f"{name} isn't {value} in the file",
+                ledger.setting(0, tab.account, name, files.get(f"my-vault/{world.SETTINGS}", "")))
     settings = (tab.document(f"settings:{tab.shown}").get("settings") or {})
     place = f"home/{'.claude-acme' if tab.account else '.claude'}/settings.json"
+
+    def is_off(key: str, now: Files) -> bool:
+        return f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))
+
     for key, state in ({"my-notes": "on", "weather": "on", **(settings.get("servers") or {})} if settings else {}).items():  # it names those that are off, or were
         other = "on" if "off" in json.dumps(state) else "off"
         yield f"turn {other} {key}", lambda text, key=key, to=other: Write(
             "/api/context-setting", {"thread": tab.shown, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
-            lambda was, now: None if (f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))) == (to == "off")
-            else f"{key} isn't {to} in {place}")
+            lambda was, now: None if is_off(key, now) == (to == "off") else f"{key} isn't {to} in {place}", ledger.switch(0, tab.account, [key]))
     for one in settings.get("changed") or []:
         if isinstance(one, dict) and isinstance(one.get("id"), str):
-            yield f"undo-setting {one.get('key', '')}", lambda text, id=one["id"]: Write("/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer, lambda was, now: None)
+            key = one["item"]
+            yield f"undo-setting {key}", lambda text, id=one["id"], key=key, to=one["before"]: Write(
+                "/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer,
+                lambda was, now: None if is_off(key, now) == (to == "off") else f"{key} isn't {to} again in {place}", ledger.switch(0, tab.account, [key]))
 
 
 def _group_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
@@ -301,7 +325,7 @@ def _group_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             kept = json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(tab.account or "personal", {}).get("open_groups", [])
             return None if (id in kept) == to else f"the open groups are {kept}"
 
-        yield f"fold-group {id}", lambda text, id=id, to=not is_open, holds=holds: Write("/api/fold-group", {"group": id, "open": to}, lambda answer: answer.get("ok") is True, holds)
+        yield f"fold-group {id}", lambda text, id=id, to=not is_open, holds=holds: Write("/api/fold-group", {"group": id, "open": to}, lambda answer: answer.get("ok") is True, holds, ledger.fold(0, tab.account, id))
 
 
 # --- one try ------------------------------------------------------------------------------------
@@ -338,6 +362,21 @@ def differs(own: Any, new: Any, at: tuple[str, ...] = ()) -> tuple[str, str] | N
     return None
 
 
+def apart_from(threads: set[str], document: Any) -> Any:
+    """The document without what it says of these threads."""
+    if isinstance(document, dict):
+        return {name: apart_from(threads, one) for name, one in document.items() if name not in threads}
+    if isinstance(document, list):
+        return [apart_from(threads, one) for one in document if not (isinstance(one, dict) and any(isinstance(value, str) and value in threads for value in one.values()))]
+    return document
+
+
+def splits_first(read: Iterable[str]) -> list[str]:
+    """What a tab read, as it is asked for again: how a thread came to be is
+    told in the numbers of its split, once there is one."""
+    return sorted(read, key=lambda what: not what.startswith("split "))
+
+
 class Asks(Ground):
     """The ground, and the tabs that ask its server."""
 
@@ -346,7 +385,20 @@ class Asks(Ground):
         self.tabs: list[Tab] = []
 
     def ask(self, origin: str, key: str, path: str, body: Body | None = None, follows: bool = False) -> Answer:
-        connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=30)
+        """The server's answer. One that waits for what another program holds
+        gets the time that this takes."""
+        said: list[Answer] = []
+        asking = threading.Thread(target=lambda: said.append(self._ask(origin, key, path, body, follows)), daemon=True)
+        asking.start()
+        asking.join(0.5)
+        while asking.is_alive() and self.later:
+            self.pass_time(1)
+            asking.join(0.2)
+        asking.join()
+        return said[0]
+
+    def _ask(self, origin: str, key: str, path: str, body: Body | None, follows: bool) -> Answer:
+        connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=ANSWERS)
         headers = {"X-Erudition-Key": key, "Origin": origin, "Content-Type": "application/json", **({"X-Erudition-Follows": "1"} if follows else {})}
         try:
             connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
@@ -369,22 +421,28 @@ class Try:
     taken: set[str] = field(default_factory=set)
     """What the account lost: "part" of its access, or all of it ("whole")."""
     bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
-    kept: Files = field(default_factory=dict)
     words: dict[str, Any] | None = None
     """T3 Code's words as the tabs were told of them last."""
+    ledger: ledger.Ledger = field(default_factory=ledger.Ledger)
 
     def __post_init__(self) -> None:
         self.stage.anew()
+        self.ledger.others(self.disk())
 
     # --- asking -----------------------------------------------------------------------------
 
-    def ask(self, tab: Tab, path: str, body: Body | None = None, follows: bool = False) -> Answer:
+    def ask(self, tab: Tab, path: str, body: Body | None = None, follows: bool = False, write: Write | None = None) -> Answer:
         """What the running server answers the tab: never what its account may
         not see, and never that it broke."""
         said = self.stage.ask(self.stage.origin, tab.key, path, body, follows)
         name = path.removeprefix("/api/").partition("?")[0]
+        if said is GONE and self.stage.pid:
+            self._say("R4", f"{name}, as no answer comes", "every question is answered", f"{ANSWERS} seconds later there was no answer")
         if said.status == 500:
-            self._say("errors", name, "every question is answered", f"500: {said.document}")
+            is_held = bool(write and self._is_held(write)) or any(one in str(said.document) for one in holds.OWN)
+            self._say("errors", f"{name}, while its file is held" if is_held else name, "every question is answered", f"500: {said.document}")
+        if said.is_made and self.bound[tab.thread] != tab.account:
+            self._say("R3", f"{name}, after its login ended", "a login ends once its thread goes to another account", "it is answered")
         if tab.account and said.document is not None:
             marks = hidden(*([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else []))
             asked = json.dumps(body or {})
@@ -414,9 +472,7 @@ class Try:
         return bool(news)
 
     def disk(self) -> Files:
-        found = disk(self.stage)
-        self.kept = {rel: self.kept.get(rel, "") if text == "\0held" else text for rel, text in found.items()}
-        return dict(self.kept)
+        return disk(self.stage)
 
     # --- steps ------------------------------------------------------------------------------
 
@@ -430,6 +486,7 @@ class Try:
         for tab in self.stage.tabs:
             self.follow(tab)
         news = self._goes_on(step.get("then", THEN))
+        self._harms(self.disk())
         if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
             self.stage.settle(0)
             self._compare(news)
@@ -456,14 +513,14 @@ class Try:
             return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
         lives = [tab for tab in self.stage.tabs if not tab.is_out]
         for tab in lives:
-            for what in list(tab.read):
+            for what in splits_first(tab.read):
                 kind, _, about = what.partition(" ")
                 tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
         if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
             self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
         heard = self._heard() if lives else None
         if heard is None:
-            return None
+            return self._say("R4", "T3 Code's words", "they stand still once T3 Code says nothing new", "they were other ones at six looks") if lives else None
         groups = world.Groups.read(self.stage.vault.parent / "bin")
         for thread, said in heard["words"].items():  # a quiet thread's word can be older than the list, and a new server would hear both now
             said.update(groups.said(thread))
@@ -474,7 +531,7 @@ class Try:
                 for topic, held in tab.held.items():
                     kind, _, about = topic.partition(":")
                     self._same(kind, about, *self._with_groups(held, until, lambda key=key, kind=kind, about=about: self.stage.ask(new["origin"], key, *TOPIC[kind](about))), is_told=bool(held.tag))
-                for what in list(tab.read):
+                for what in splits_first(tab.read):
                     kind, _, about = what.partition(" ")
                     self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
         finally:
@@ -530,13 +587,16 @@ class Try:
         thread = about.split(" ")[0]
         of = [thread] if thread in world.THREADS else world.THREADS if kind in ("home", "active", "project") else ()
         """Home, the working threads and a project tell of every thread."""
-        if any(around.transcript(self.stage, one) is None for one in of) and (own.status != new.status or differs(own.document, new.document)):
+        gone = {one for one in of if around.transcript(self.stage, one) is None}
+        found = differs(own.document, new.document)
+        if gone and (found or own.status != new.status) and (thread in gone or own.status == new.status and not differs(apart_from(gone, own.document), apart_from(gone, new.document))):
             return self._say("R4", f"{kind}, after its transcript was deleted", "what a new server says", "the running server says what stood in it")
-        if not is_told and own.status == new.status == 200 and differs(own.document, new.document):
-            return self._say("R4", f"{kind}, as its server never says that it changed", "what a new server says", differs(own.document, new.document)[1])  # type: ignore[index]
+        if not is_told and own.status == new.status == 200 and found:
+            is_barred = any(self.bound[one] and self.bound[one] not in given(self.stage.vault, world.APPROVED) for one in of)
+            return self._say("R4", f"{kind}, as a thread's account isn't in the approved access" if is_barred else f"{kind}, as its server never says that it changed", "what a new server says", found[1])
         if own.status != new.status:
             return self._say("R4", kind, f"the answer a new server gives, {new.status}", f"{own.status}: {json.dumps(own.document, ensure_ascii=False)[:160]}")
-        if found := differs(own.document, new.document):
+        if found:
             self._say("R4", "/".join(filter(None, (kind, found[0]))), "what a new server says", found[1])
         return None
 
@@ -576,7 +636,7 @@ class Try:
 
     def _write(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab
-        found = dict(writes(tab, step.get("n", 0), self.today()))
+        found = dict(writes(tab, step.get("n", 0), self.today(), self.disk()))
         if not self.stage.pid or step["what"] not in found:
             return None
         tab.last = found[step["what"]](step.get("text", ""))
@@ -595,19 +655,37 @@ class Try:
     def today(self) -> str:
         return around.now(self.stage).astimezone().date().isoformat()
 
+    def _is_held(self, write: Write) -> bool:
+        """Whether another program holds a file that this writes."""
+        own = {Path(path).relative_to(self.stage.vault.parent).as_posix() for path in holds.OWN}
+        return any(right.files.fullmatch(rel) for right in write.may for rel in own)
+
     def _send(self, tab: Tab, write: Write, is_again: bool = False) -> None:
         self.stage.rests()
-        was = self.disk()
-        said = self.ask(tab, write.path, write.body)
-        now = self.disk()
+        self._harms(was := self.disk())
+        if not is_again:
+            tab.before = len(self.steps), was
+        self.ledger.rights = list(write.may)
+        said = self.ask(tab, write.path, write.body, write=write)
+        self._harms(now := self.disk())
+        self.ledger.rights.clear()
         name = write.path.removeprefix("/api/")
         if said.is_made and write.is_done(said.document):
-            if self.stage.later or is_again and notes(was) == notes(now):
+            if is_again and notes(was) == notes(now):  # the first one did it: nothing else happened since then?
+                is_next, was = tab.before[0] == len(self.steps) - 1, tab.before[1]
+            else:
+                is_next = True
+            if self._is_held(write) or not is_next:
                 return
             if problem := write.holds(was, now):
                 self._say("R2", name, "what the answer says is done is so on the disk", problem)
         elif changed := [rel for rel in {**notes(was), **notes(now)} if was.get(rel) != now.get(rel)]:
             self._say("R2", name, f"nothing is written when the answer is {json.dumps(said.document, ensure_ascii=False)[:120]}", f"{changed[0]} changed")
+
+    def _harms(self, now: Files) -> None:
+        """What changed since the last look, and nobody asked for."""
+        for harm in self.ledger.harms(now, self.stage.pushed):
+            self._say("R2", harm.place, "nothing else on the disk changes", harm.seen)
 
     # --- what happens around it --------------------------------------------------------------
 
@@ -615,9 +693,9 @@ class Try:
         return True
 
     def _night(self, step: Step, _: Tab | None) -> bool:
-        now = around.now(self.stage)
-        midnight = now.replace(hour=0, minute=0, second=5) + around.dt.timedelta(days=1)
-        self.stage.jump((midnight - now).total_seconds())
+        """The tabs ask in the last seconds of the day, and midnight comes second by second."""
+        self.stage.jump(around.to_midnight(self.stage) - 4)
+        self._goes_on(6)
         return True
 
     def _server(self, step: Step, _: Tab | None) -> bool | None:
@@ -633,9 +711,15 @@ class Try:
     def _outside(self, step: Step, _: Tab | None) -> bool | None:
         began = time.time() - 0.01
         self.stage.about = step.get("about", "")
-        if around.OUTSIDE[step["what"]](self.stage, step["n"]) is None:
+        self._harms(self.disk())
+        try:
+            wrote = around.OUTSIDE[step["what"]](self.stage, step["n"])
+        except PermissionError:  # another program can't write what is held either
+            wrote = None
+        if wrote is None:
             return None
         around.date(self.stage, began)
+        self.ledger.others(self.disk())
         self.taken = LOSES.get(step["what"], lambda taken: taken)(self.taken)
         return True
 
@@ -644,7 +728,9 @@ class Try:
         if self.bound[thread] == account:
             return None
         self.bound[thread] = account
+        self._harms(self.disk())
         around.bind(self.stage, thread, account)
+        self.ledger.others(self.disk())
         return True
 
 
@@ -697,6 +783,8 @@ class Walker:
     say: Callable[[dict[str, Any]], None]
     is_over: Callable[[], bool]
     is_late: Callable[[], bool]
+    walks: int = 0
+    """After how many it stops; 0: when it is over."""
     map: Map = field(default_factory=Map.load)
     done: Counter[tuple[str, str]] = field(default_factory=Counter)
     told: set[Name] = field(default_factory=set)
@@ -709,7 +797,7 @@ class Walker:
 
     def run(self) -> None:
         stage = self.make_stage()
-        while not self.is_over():
+        while not self.is_over() and (not self.walks or self.number < self.walks):
             self.number += 1
             try:
                 self._walk(stage)
@@ -814,7 +902,7 @@ class Walker:
         them = reads(shown).get(kind, []) if do == "read" else [what for what, _ in writes(shown, 0, one.today()) if what.partition(" ")[0] == kind]
         if not them:
             return None
-        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": f"typedx{at}n{self.number}x", "n": at} if do == "write" else {})}
+        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": (world.LONG_TEXT if lot.random() < 0.3 else "{}").format(f"typedx{at}n{self.number}x"), "n": at} if do == "write" else {})}
 
     def _least(self, lot: random.Random, them: list[str], account: str, name: str) -> str:
         lot.shuffle(them)

@@ -1,0 +1,15 @@
+{
+  "name": "an objective is saved with other words, refused as its note is held, and saved once more",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "press", "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000},
+    {"do": "type", "k": "text reword 1", "tab": 0, "text": "typedx1x", "send": true, "then": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx7n5009x and more"},
+    {"do": "outside", "what": "a file is held", "n": 51100, "about": "01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "save reword 1", "how": "click"},
+    {"do": "press", "tab": 0, "k": "save reword 1", "how": "click"}
+  ]
+}
