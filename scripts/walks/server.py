@@ -183,7 +183,7 @@ def writes(tab: Tab, n: int, today: str, files: Files | None = None) -> Iterator
         yield from _memory_writes(listed.document, files or {})
     yield from _setting_writes(tab, files or {})
     yield from _group_writes(tab)
-    yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
+    yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None, ledger.seen(0, tab.account))
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
     yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,

@@ -265,10 +265,11 @@
   }
   /* Until the browser drew once: only then does it tell the page of sizes. */
   const drawnOnce = () => new Promise(done => { real.frame(() => done()); real.setTimeout(done, 100); });
-  async function advance(ms, patience = PATIENCE, draws = true) {
+  /* Until the walk's clock says `at`. A tab that time didn't go on in for a while catches up. */
+  async function advance(at, patience = PATIENCE, draws = true) {
     /* A page that has just reloaded runs its scripts first. */
     for (const since = real.Date.now(); document.readyState !== "complete" && real.Date.now() - since < patience;) await new Promise(done => real.setTimeout(done, 1));
-    const end = goal ??= Math.round(now + ms);
+    const end = goal = Math.max(goal ?? 0, now, Math.round(at));
     await quiet(patience);
     await until(end, patience);
     if (draws) {

@@ -150,14 +150,15 @@ def busy(server) -> list[str]:
         if any(vars(held).get("queue") for held in (one, *(value for value in vars(one).values() if hasattr(value, "__dict__")))):
             working.append(name)
     if SETTLES:
-        working.append("drafts")
+        working.append("what waits for a file")
     return working
 
 
 LEFT: list[str] = []
 """What pages sent as they went, once it is done."""
 SETTLES: list[object] = []
-"""The drafts that are being settled: a page that went waits for no answer."""
+"""The drafts that are being settled, and what a page sent as it went, which
+waits for no answer. Both can stand still until another program lets go."""
 
 
 def heard(server) -> dict:
@@ -286,11 +287,14 @@ def counts_the_last_words(ui) -> None:
     post = ui.Handler.do_POST
 
     def counted_post(self) -> None:
+        if not self.headers.get(ui.LEAVING_HEADER):
+            return post(self)
+        SETTLES.append(self.path)
         try:
             post(self)
         finally:
-            if self.headers.get(ui.LEAVING_HEADER):
-                LEFT.append(self.path)
+            LEFT.append(self.path)
+            SETTLES.pop()
 
     ui.Handler.do_POST = counted_post
 
@@ -654,6 +658,31 @@ def _forgets_the_list(ui) -> None:
     memories.Memories._put_lines_back = lambda self, place, gone: None
 
 
+def _puts_the_list_in_another_order(ui) -> None:
+    from erudition import memories
+
+    back = memories.Memories._put_lines_back
+
+    def at_the_end(self, place, gone) -> None:
+        back(self, place, gone)
+        path = place.folder / memories.INDEX
+        lines = path.read_text(encoding="utf-8").splitlines()
+        own = [one.line.strip() for one in gone]
+        path.write_text("\n".join([line for line in lines if line.strip() not in own] + own) + "\n", encoding="utf-8")
+
+    memories.Memories._put_lines_back = at_the_end
+
+
+def _ends_all_logins(ui) -> None:
+    """Who signs out of one tab signs out of all."""
+    def all_of_them(self, key) -> None:
+        with self.lock:
+            self._must_be_ours()
+            self._keep(lambda hash, kept: False)
+
+    ui.Session.sign_out = all_of_them
+
+
 def _sets_another(ui) -> None:
     def does(vault, body):
         path = vault / ".erudition/ui-settings.json"
@@ -669,7 +698,7 @@ BROKEN = {"a document stays old": _stays_old, "done is said and nothing is writt
           "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
           "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted,
           "a line goes to another's inbox": _takes_the_wrong_inbox,
-          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "another setting is set": _sets_another,
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "a memory is listed elsewhere": _puts_the_list_in_another_order, "a sign-out ends each login": _ends_all_logins, "another setting is set": _sets_another,
           "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
 After a colon stands where: `what is done goes again: untick`."""

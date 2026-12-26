@@ -27,13 +27,13 @@ from typing import Any
 Files = dict[str, str]
 Lines = list[str]
 INDEX = "MEMORY.md"
-BOOKS = re.compile(r"my-vault/\.erudition/(?!ui-settings\.json$|memory-trash/|memory-keep/|verdicts\.jsonl$)")
+BOOKS = re.compile(r"my-vault/\.erudition/(?!ui-settings\.json$|memory-trash/|memory-keep/|verdicts\.jsonl$|ui-marked[\w-]*\.json$|threads/\w+\.json$)")
 """What the server keeps for itself, and nobody reads as theirs: it isn't held here."""
 KINDS = (
     ("my-vault/Daily/", "a Daily"), ("my-vault/00-Inbox/Acme/", "the account's inbox"), ("my-vault/00-Inbox/", "the owner's inbox"), ("my-vault/01-Projects/", "a project's note"),
     ("my-vault/Memory/", "a memory"), ("my-vault/System/", "the access and the machines"), ("my-vault/.erudition/ui-settings.json", "the page's settings"),
     ("my-vault/.erudition/memory-trash/", "the trash"), ("my-vault/.erudition/memory-keep/", "what was kept"), ("my-vault/.erudition/verdicts", "the record of drafts"),
-    ("bin/", "what T3 Code was sent"),
+    ("my-vault/.erudition/ui-marked", "what was seen"), ("my-vault/.erudition/threads/", "whose a thread is"), ("bin/", "what T3 Code was sent"),
 )
 """How a file is called in the name of a finding, by what its place begins with."""
 
@@ -143,12 +143,20 @@ def listed_before(undo: str, now: Files) -> set[str]:
     return {one["line"].strip() for one in json.loads(now.get(f"my-vault/.erudition/memory-trash/{undo}.json", "{}")).get("index", [])}
 
 
-def not_back(rel: str, text: str | None, entries: set[str], now: Files) -> str | None:
+def list_of(rel: str, now: Files) -> Lines:
+    """The list of the memories beside this one."""
+    return lines(INDEX, now.get(f"{rel.rpartition('/')[0]}/{INDEX}", ""))
+
+
+def not_back(rel: str, text: str | None, entries: set[str], now: Files, stood: Lines | None = None) -> str | None:
     """What a memory that was deleted lacks to be as it was. `text` is None
-    when there was none by then."""
+    when there was none by then, `stood` the list as it was, where that is known."""
     if now.get(rel) != text:
         return f"{rel} doesn't hold what went to the trash" if rel in now else "its file is gone"
-    return None if entries <= listed(rel, now) else "the list of the memories doesn't name it again"
+    if not entries <= listed(rel, now):
+        return "the list of the memories doesn't name it again"
+    stands = list_of(rel, now)
+    return None if [line for line in stands if line in (stood or ())] == [line for line in stood or () if line in stands] else "it stands elsewhere in the list of the memories"
 
 
 def is_over(mark: str, now: Files) -> bool:
@@ -291,6 +299,8 @@ def drafts(tab: int, verb: str, id: str, files: Files) -> list[Right]:
     approved. The heading of what waits goes with the last one."""
     own, own_days = f" ^{id}", [rel for rel, text in files.items() if rel.startswith("my-vault/Daily/") and any(line.endswith(f" ^{id}") for line in part(lines(rel, text), WAITING))]
 
+    waited = {line for rel in own_days for line in part(lines(rel, files[rel]), WAITING) if line.endswith(own)}
+
     def goes(line: str, after: Lines) -> bool:
         return line.endswith(own) or line == WAITING and not any(other in after for rel in own_days for other in part(lines(rel, files[rel]), WAITING) if not other.endswith(own))
 
@@ -300,9 +310,14 @@ def drafts(tab: int, verb: str, id: str, files: Files) -> list[Right]:
     def decided(line: str, before: Lines) -> bool:
         said = json.loads(line)
         was_kept = said["final"] is not None
-        return said["id"] == id and said["draft"].endswith(own) and was_kept is (verb == "approve") and (said["final"].endswith(own) and said["verdict"] in ("approved", "edited") if was_kept else said["verdict"] == "discarded")
+        return said["id"] == id and said["draft"] in waited and was_kept is (verb == "approve") and (said["final"].endswith(own) and said["verdict"] in ("approved", "edited") if was_kept else said["verdict"] == "discarded")
 
     return [Right(tab, verb, _files(*map(re.escape, own_days or ["-"])), goes, comes), Right(tab, verb, _files(r"my-vault/\.erudition/verdicts\.jsonl"), comes=decided)]
+
+
+def seen(tab: int, account: str) -> list[Right]:
+    """Until when this account has seen what is new."""
+    return [Right(tab, "mark", _files(rf"my-vault/\.erudition/ui-marked{'-' + account if account else ''}\.json"), whole=lambda held, now: True)]
 
 
 def capture(tab: int, folder: str, text: str) -> list[Right]:
@@ -456,8 +471,15 @@ def fold(tab: int, account: str, group: str) -> list[Right]:
 MANIFEST, IN_FORCE = "my-vault/System/machines.toml", "my-vault/System/access.lock"
 """Where a person says who may do what, beside much else, and what of it is approved."""
 SAYS_WHO = ("accounts", "zones")
-CLOSES = re.compile(r'/permissions/deny(/·: "(Read|Edit)\(//|: \[)')
-"""A rule by which Claude Code may not open a folder. Any other is the person's own."""
+CLOSED = ("my-vault", "home/.claude/projects")
+"""What Claude Code may never open for an account that isn't the owner's: the vault, and the owner's transcripts and memories."""
+OWN_REPO = "code/Shop-Site"
+"""What it may open as long as the account may read the zone that this belongs to."""
+
+
+def rules(here: str, *places: str) -> set[str]:
+    """The rules that close these, in a world that stands `here`."""
+    return {f"{what}(/{here}/{place}/**)" for what in ("Read", "Edit") for place in places}
 
 
 def is_in_force(held: str, now: Files) -> bool:
@@ -468,15 +490,20 @@ def is_in_force(held: str, now: Files) -> bool:
                for kind in SAYS_WHO)
 
 
-def access(tab: int) -> list[Right]:
+def access(tab: int, here: str) -> list[Right]:
     """What the manifest grants the accounts and nothing else of it, the
-    approved access as the manifest has it then, and the folders that Claude
-    Code may not open for an account."""
+    approved access as the manifest has it then, and one rule more for each
+    place of the vault, of the owner's and of T3 Code's that Claude Code may
+    not open for an account. Whether it may open the account's own repo goes
+    with the access, and is the claim's to judge."""
+    closes = re.compile(rf'/permissions/deny/·: "(Read|Edit)\(/{re.escape(here)}/(my-vault|home/\.claude|home/\.t3|{OWN_REPO})/')
+    own = {f'/permissions/deny/·: "{rule}"' for rule in rules(here, OWN_REPO)}
+
     def is_a_grant(line: str, beside: Lines) -> bool:
         return bool(re.match(r"/accounts/[^/]+/grants\b", line))
 
     def is_a_rule(line: str, beside: Lines) -> bool:
-        return bool(CLOSES.match(line))
+        return bool(closes.match(line))
 
     return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
-            Right(tab, "apply", _files(r"home/\.claude[\w-]*/settings\.json"), is_a_rule, is_a_rule)]
+            Right(tab, "apply", _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)]

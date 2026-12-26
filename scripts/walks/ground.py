@@ -62,6 +62,8 @@ class Ground:
         """What was on the disk when the walker looked last."""
         self.held_until: dict[str, float] = {}
         """When another program let go of each file that it held."""
+        self.held_from: dict[str, float] = {}
+        """When it took each for itself."""
 
     # --- the world -----------------------------------------------------------
 
@@ -74,6 +76,7 @@ class Ground:
         self.texts.clear()
         self.stood.clear()
         self.held_until.clear()
+        self.held_from.clear()
         self.elapsed = self.jumped = 0.0
         self.version = ""
         self.later.clear()
@@ -128,13 +131,13 @@ class Ground:
         self.control.close()
 
     def working(self) -> list[str]:
-        """What the server still does beside answering. Drafts that wait until
-        a file is free again don't count, as time has to go on for that."""
+        """What the server still does beside answering. What waits until a
+        file is free again doesn't count, as time has to go on for that."""
         if not self.pid:
             return []
         self.lines.write("?\n")
         self.lines.flush()
-        return [one for one in json.loads(self.lines.readline() or "[]") if one != "drafts" or not self.later]
+        return [one for one in json.loads(self.lines.readline() or "[]") if one != "what waits for a file" or not self.later]
 
     def rests(self, within: float = 6) -> bool:
         until = time.monotonic() + within
@@ -208,7 +211,10 @@ class Ground:
         if is_held:
             self.text_of(str(path))  # as nobody can read it from here on
         (holds.OWN.add if is_held else holds.OWN.discard)(str(path))
-        self.held_until[path.relative_to(self.vault.parent).as_posix()] = float("inf") if is_held else self.elapsed
+        rel = path.relative_to(self.vault.parent).as_posix()
+        self.held_until[rel] = float("inf") if is_held else self.elapsed
+        if is_held:
+            self.held_from[rel] = self.elapsed
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
         self._tell_time()
 

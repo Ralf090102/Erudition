@@ -221,6 +221,8 @@ class Try:
             if not look.open and not look.out and not self._syncs(look) and not self._again(tab, number) and not self._asks_in_vain(look):
                 if had_to_wait:
                     self._goes_on(CATCHES_UP)
+                if self.judge.is_shut_out(number, self.looks[number]):
+                    return Finding("R4", "any, shut out with a login that stands", "a page shows its views as long as its login and its access stand", self.looks[number].text[:160])
                 return None
             had_to_wait = True
             waited += tab.run("() => __walk.isWell()")
@@ -229,6 +231,8 @@ class Try:
                 return None
         look = self.looks[number]
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
+        if WAITS_FOR_TEXT in look.out and self.judge.no_more.get(number):
+            return Finding("R4", "any, as what was being changed is gone", "the page is there again once the person is done with the text", f"it still says “{look.out[:120]}”, and nothing takes that text any more")
         if WAITS_FOR_TEXT in look.out and ("access back" in look.keys() or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
             self.told[number] = look.at
             return None
@@ -375,10 +379,13 @@ class Try:
         return True
 
     def _close(self, step: Step, tab: Tab | None) -> bool | None:
+        """It listens before it closes: once in thousands the tab is gone
+        before a question whether it is closed knows of it, and what listens
+        by then waits for good."""
         assert tab
         tab.asked.clear()
-        tab.page.close(run_before_unload=True)
-        tab.page.wait_for_event("close") if not tab.page.is_closed() else None
+        with tab.page.expect_event("close"):
+            tab.page.close(run_before_unload=True)
         self.judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
 

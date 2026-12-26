@@ -147,10 +147,11 @@ CAUSES = {
     "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
-           "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed"},
+           "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed",
+           "refused beside a draft that isn't shown", "as its account isn't in the approved access"},
     "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
-           "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
+           "which isn't read again once the person changed it there", "as what was being changed is gone", "as a note was held when it was asked for", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
            "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
     "errors": {"while a file is held", "while its file is held"},
 }
@@ -290,6 +291,8 @@ MANIFEST, LOCK = "my-vault/System/machines.toml", "my-vault/System/access.lock"
 GIVES = '# by hand\n[notes]\ninterface = "a"\n[hosts.desk]\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [{ zone = "a", allow = ["read"] }]\n[zones.a]\nnotes = ["A"]\n'
 WIDER = GIVES.replace('"read"]', '"read", "log"]')
 RULES, OWN_RULES = "home/.claude-acme/settings.json", '{"permissions": {"deny": ["mcp__weather", "Bash(rm:*)", "Read(~/.keys/**)"]}}'
+OWNERS_RULES, CLOSED = "home/.claude/settings.json", OWN_RULES.replace('"Bash', '"Read(//w/my-vault/**)", "Edit(//w/my-vault/**)", "Bash')
+SEEN, THREAD = "my-vault/.erudition/ui-marked-acme.json", "my-vault/.erudition/threads/ab12.json"
 IN_FORCE = 'schema = 2\napproved_at = "%s"\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [%s]\ndeny = []\n[zones.a]\nlabel = "a"\nnotes = [%s]\n'
 NARROW, WIDE = '{ zone = "a", allow = ["read"] }', '{ zone = "a", allow = ["read", "log"] }'
 BEFORE_IT = {MANIFEST: GIVES, LOCK: IN_FORCE % ("a", "", '"A"')}
@@ -364,7 +367,11 @@ def keeps(rel: str) -> Callable:
 
 
 def approves(files: dict[str, str]) -> list[ledger.Right]:
-    return ledger.access(0)
+    return ledger.access(0, "/w")
+
+
+def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.seen(0, "acme")
 
 
 @pytest.mark.parametrize(("what", "right", "was", "now", "is_harm"), [
@@ -390,6 +397,7 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     ("a draft that is to go is logged", settles("discard"), {DAY: DAILY}, {DAY: LOGGED}, True),
     ("what a person decided", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(WAITS, "approved")}, False),
     ("what a person decided is written down wrongly", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(None, "discarded")}, True),
+    ("what a person decided has another draft", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: swapped(verdict(WAITS, "approved"), ('"draft": "- [[', '"draft": "- so [['))}, True),
     ("a line for the inbox", captures, {}, {INBOX: CAPTURED}, False),
     ("a line for the inbox, twice", captures, {}, {INBOX: CAPTURED + "Buy flour\n"}, True),
     ("a line in a note that was there", captures, {INBOX: "Eggs\n"}, {INBOX: "Eggs\nBuy flour\n"}, True),
@@ -409,8 +417,14 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     ("an access takes a machine", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("[hosts.desk]\n", ""))}, True),
     ("an access changes a folder of an account", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("~/.acme", "~/.other"))}, True),
     ("an access takes what was written by hand", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("# by hand\n", ""))}, True),
-    ("an access closes folders for an account", approves, {RULES: OWN_RULES}, {RULES: swapped(OWN_RULES, ('"Bash', '"Read(//w/my-vault/**)", "Edit(//w/my-vault/**)", "Bash'))}, False),
+    ("an access closes folders for an account", approves, {RULES: OWN_RULES}, {RULES: CLOSED}, False),
     ("an access takes a rule of the person's own", approves, {RULES: OWN_RULES}, {RULES: swapped(OWN_RULES, (', "Read(~/.keys/**)"', ""))}, True),
+    ("an access opens a folder again", approves, {RULES: CLOSED}, {RULES: OWN_RULES}, True),
+    ("an access closes a folder that is none of these", approves, {RULES: OWN_RULES}, {RULES: swapped(CLOSED, ("Read(//w/my-vault/", "Read(//w/code/"))}, True),
+    ("an access closes folders for the owner", approves, {OWNERS_RULES: OWN_RULES}, {OWNERS_RULES: CLOSED}, True),
+    ("what is new is seen", looks_at_what_is_new, {SEEN: '{"at": "a"}'}, {SEEN: '{"at": "b"}'}, False),
+    ("what is new is seen by another", looks_at_what_is_new, {SEEN.replace("-acme", ""): '{"at": "a"}'}, {SEEN.replace("-acme", ""): '{"at": "b"}'}, True),
+    ("a thread goes to another account", looks_at_what_is_new, {THREAD: '{"account": "acme"}'}, {THREAD: '{"account": "personal"}'}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
 ], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
 def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:
@@ -499,7 +513,7 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("a question breaks", "errors", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
     ("a question hangs: /api/decisions", "R4", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
     ("a question hangs: /api/changes", "R4", [OWNER]),
-    ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools", text="typedx1x")]),
+    ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools zqh7name", text="typedx1x")]),
     ("a draft's neighbour goes", "R2", [OWNER, step("write", tab=0, what="approve d2")]),
     ("a line goes to another's inbox", "R2", [OWNER, step("write", tab=0, what="capture", text="typedx1x")]),
     ("a long line is cut", "R2", [ACCOUNT, step("write", tab=0, what="capture", text="typedx1x" + " and more of it" * 6)]),
@@ -510,7 +524,7 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
     *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
         ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],
-        ["change-memory Garden tools", "memories"], ["delete-memory Garden tools", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
+        ["change-memory Garden tools zqh7name", "memories"], ["delete-memory Garden tools zqh7name", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
 ])
 def test_a_server_that_breaks_a_rule_is_found_out_by_that_rule(asks, broken: str, rule: str, steps: list[dict]) -> None:
     from walks import server

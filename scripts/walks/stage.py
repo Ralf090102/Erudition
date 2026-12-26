@@ -224,7 +224,7 @@ class Stage(Ground):
     def _goes_on(self, seconds: float, is_last: bool) -> None:
         for tab in [self.only] if self.only else [*self.open_tabs(), *([self.fresh] if self.fresh else [])]:
             if not tab.page.is_closed():
-                tab.run("given => __walk.advance(...given)", [seconds * 1000, self.patience, is_last])
+                tab.run("given => __walk.advance(...given)", [self.elapsed * 1000, self.patience, is_last])
 
     def jump(self, seconds: float) -> None:
         super().jump(seconds)

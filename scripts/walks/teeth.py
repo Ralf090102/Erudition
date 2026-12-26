@@ -49,6 +49,9 @@ DEAD = """addEventListener("click", event => { if (event.target.closest?.('%s'))
 SILENT = answers("%s", """%s ? new Response('{"error": "Not now"}', {status: 409}) : null""") + """;
 (() => { const json = Response.prototype.json; Response.prototype.json = function () { return this.status === 409 ? new Promise(() => {}) : json.call(this); }; })()"""
 """A page that dies over the word that it failed."""
+DIES_OVER_IT = answers("/api/objectives", "body.request ? (window.saves = true, null) : null") + """;
+(() => { const json = Response.prototype.json; Response.prototype.json = function () { return window.saves && !(window.saves = false) ? new Promise(() => {}) : json.call(this); }; })()"""
+"""A page that dies over the word that an objective is written."""
 NO_NEWS = answers("/api/changes", "Date.now() - (window.began ??= Date.now()) > 4000 ? {tags: body.have} : null")
 """A page that hears of nothing any more, once it is drawn and a few seconds old."""
 
@@ -182,6 +185,11 @@ SAYS_DONE = [
     Tooth("R2 tick; R2 tick, with harm to a project's note", "an objective is ticked with another day", TICK, server="a tick has another day"),
     Tooth("R2 restore", "a memory that is brought back isn't on its list", [*DELETE, *RESTORE], server="a memory isn't listed again"),
     Tooth("R2 undo delete", "a delete that is undone leaves its memory off the list", [*DELETE, press("toast 1")], server="a memory isn't listed again"),
+    Tooth("R2 undo delete", "a delete that is undone puts its memory elsewhere on the list", [*DELETE, press("toast 1")], server="a memory is listed elsewhere"),
+    Tooth("R2 restore", "a memory that is brought back stands elsewhere on its list", [*DELETE, *RESTORE], server="a memory is listed elsewhere"),
+    Tooth("R2 apply", "an access is approved, and the vault stays open to Claude Code", APPLY, server="an approval loses: my-vault/**"),
+    Tooth("R2 add an objective, done without a word", "a form stays once its objective is there", OBJECTIVE,
+          DIES_OVER_IT),
     Tooth("R2 undo tick", "a tick that is undone stands", [*TICK, press("toast 1")], server=f"{DONE}: untick"),
     Tooth("R2 undo switch", "a switch that is undone stands", [*SWITCH, press("toast 1")], answers("/api/context-setting/undo", """{state: "undone"}""")),
     Tooth("R2 undo approve; R2 nothing was done, with harm to a Daily; R2 nothing was done, with harm to the record of drafts", "an approval that is taken back goes on", [OPEN, press("approve d2"), press("undo d2", then=12)], NO_UNDO),
@@ -199,6 +207,9 @@ SAYS_NOT_DONE = [
     Tooth("R2 save, though it is as it was", "a memory is said to have changed, and is as it was", SAVE, answers("/api/memories/change", """new Response('{"state": "changed", "warnings": []}')""")),
     Tooth("R2 reword, though it is as it was", "an objective is said to have changed, and is as it was", REWORD,
           answers("/api/objectives", """body.request ? new Response('{"state": "changed", "warnings": []}') : null""")),
+    Tooth("R2 set", "it says that it failed, and it is done: a number", [OPEN, go("#/settings/home"), write("today_lines", "7")], refused("/api/settings")),
+    Tooth("R2 add an objective, without a word", "Add does nothing", OBJECTIVE, DEAD % '[data-k^="save add"]'),
+    Tooth("R2 sign out, without a word", "Sign out does nothing", [OPEN, go("#/settings/about"), press("sign out")], DEAD % '[data-k="sign out"]'),
     Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
     Tooth("R2 bring back", "it says that it failed, and it is done: what was kept is brought back", [*KEEP, press("bring back")],
           answers("/api/memory-keep", """body.all ? (await ask(), new Response('{"error": "Not now"}', {status: 409})) : null""")),
@@ -269,8 +280,7 @@ STALE = [
     Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
           answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
     Tooth("R4 log/the bar", "a page doesn't reload once its text is saved", [*REWORD[:-1], {"do": "server", "what": "comes back in a new version"}, press("save reword 1"), go("#/log")],
-          answers("/api/objectives", "body.request ? (window.saves = true, null) : null") + """;
-(() => { const json = Response.prototype.json; Response.prototype.json = function () { return window.saves && !(window.saves = false) ? new Promise(() => {}) : json.call(this); }; })()"""),
+          DIES_OVER_IT),
     Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
           """(() => { const real = window.fetch.bind(window); window.fetch = (url, options = {}) => real(url, {...options, signal: undefined}); })()"""),
     Tooth("R4 project/roadmap again, after an answer that failed", "a page never tries again what failed",
@@ -279,6 +289,7 @@ STALE = [
     Tooth("R4 the page/api/changes, as its server never answers", "the server answers no more whether a view changed", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/changes"),
     Tooth("R4 the page/api/roadmap, as its server never answers", "the server never answers a view's question", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/roadmap"),
     Tooth("R4 home/sync", "a sync never ends", [OPEN, press("sync")], server="a sync never ends"),
+    Tooth("R4 any, shut out with a login that stands", "one tab signs out, and another is shut out with it", [OPEN, WORK, {**go("#/settings/about"), "tab": 1}, press("sign out", 1), wait(12)], server="a sign-out ends each login"),
     Tooth("R4 settings about, after its login ended", "a page stays when its login is over", [WORK, wait(3), go("#/settings/about"), {"do": "bind", "thread": "thread-bakery", "account": ""}], NO_NEWS, "a login never ends"),
     Tooth("R4 settings about/the bar, while its access can't be read", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),
     Tooth("R4 an address that names nothing", "a control leads nowhere", [OPEN, press("rail memories")], leads("#/nowhere")),
@@ -320,7 +331,7 @@ def _found(one: Try, steps: list[Step]) -> Iterator[list[Finding]]:
 def without_a_tooth() -> list[str]:
     """What a page may say is done, or isn't, and no page here is broken so."""
     of = [{each for tooth in them for each in tooth.finds.split("; ")} for them in (SAYS_DONE, SAYS_NOT_DONE)]
-    return [verb for verb in (*ASKS, "sign out", "sync") if f"R2 {verb}" not in of[0] or verb in ASKS and f"R2 {verb}" not in of[1]]
+    return [verb for verb in (*ASKS, "sync") if f"R2 {verb}" not in of[0] or f"R2 {verb}" not in of[1] and verb not in ("sign out", "sync")]
 
 
 def teeth(make: Callable[[], Stage], share: int = 0, of: int = 1, wanted: str = "") -> int:

@@ -185,7 +185,7 @@ ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
     "keep": ("/api/memory-keep", False), "bring back": ("/api/memory-keep", False), "mark": ("/api/seen", False), "tick": ("/api/objectives", True), "move": ("/api/objectives", True), "reword": ("/api/objectives", True), "add an objective": ("/api/objectives", True),
-    "fold": ("/api/fold-group", True),
+    "fold": ("/api/fold-group", True), "sign out": ("/api/bye", False),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
 NOT_DONE = {  # "No answer came, so it isn't known" claims neither
@@ -255,6 +255,11 @@ READ = {"md", "json", "jsonl", "toml", "lock"}
 
 def notes(found: dict[str, str]) -> dict[str, str]:
     return {rel: text for rel, text in found.items() if not rel.startswith("my-vault/.erudition/")}
+
+
+def _undo_of(id: str, text: str) -> str:
+    """How the trash names a memory that said this when it was deleted."""
+    return hashlib.sha256(f"{id}\0{hashlib.sha256(text.encode()).hexdigest()}".encode()).hexdigest()[:32]
 
 
 def in_the_trash(found: dict[str, str]) -> dict[str, tuple[str, str]]:
@@ -388,6 +393,8 @@ class Judge:
     claims: list[Claim] = field(default_factory=list)
     past: list[Claim] = field(default_factory=list)
     """What was done as the page said, and could still be undone."""
+    lists: dict[str, list[str]] = field(default_factory=dict)
+    """The list that each memory stood in when it was deleted, by its undo."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
     stands_refused: dict[tuple[int, str, str], str] = field(default_factory=dict)
@@ -396,6 +403,8 @@ class Judge:
     nothing to add."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
+    no_more: dict[int, set[str]] = field(default_factory=dict)
+    """The views of each tab with a text for something that is gone: it can only be copied or dropped."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
     """What each form was saved with last."""
     saved_as: dict[tuple[int, str], list[str]] = field(default_factory=dict)
@@ -588,6 +597,7 @@ class Judge:
         field or still waits for its answer, and is gone already where the tab
         was shut out."""
         self.left.pop(tab, None)
+        self.no_more.pop(tab, None)
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
         stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
         for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open)]:
@@ -612,6 +622,8 @@ class Judge:
             token = next((one.token for one in self.typed if one.tab == tab and one.key == edit), "")
             if token:
                 self._claim_line(tab, token, self.value(tab, edit))
+        elif f"keep {edit}" in look.keys() and kind in ("draft", "memory"):
+            pass  # it asks whether to drop what was typed, and a form of several fields without its Save doesn't go by Enter
         elif kind == "draft":
             self._claim_drafts(tab, "approve", [about], look)
         elif kind == "memory":
@@ -652,7 +664,7 @@ class Judge:
         elif word == "undo" and (trashed := f"my-vault/.erudition/memory-trash/{rest}.md") in self.before:
             rel, text = in_the_trash(self.before).get(rest, ("", ""))
             entries = ledger.listed_before(rest, self.before)
-            self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk()),
+            self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk(), self.lists.get(rest)),
                         lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text, self.before, rest))
         elif word == "undo":
             self._undone(tab, rest, control)
@@ -880,16 +892,17 @@ class Judge:
         rel = f"my-vault/.erudition/ui-marked{'-' + account if account else ''}.json"
         was = self.before.get(rel)
         self._claim(tab, "mark", "", r"$^", lambda: "no file says until when it was seen" if self.disk().get(rel) in (None, was) else None,
-                    lambda: None if self.disk().get(rel) == was else "it is marked as seen", goes="mark seen")
+                    lambda: None if self.disk().get(rel) == was else "it is marked as seen", rights=ledger.seen(tab, account), goes="mark seen")
 
     def _claim_memory(self, tab: int, verb: str, id: str) -> None:
         rel = memory_places(self.before).get(id, "")
-        was, entries = self.before.get(rel), ledger.listed(rel, self.before)
+        was, entries, stood = self.before.get(rel), ledger.listed(rel, self.before), ledger.list_of(rel, self.before)
         self._may_go(tab, was or "")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
+            self.lists[_undo_of(id, was or "")] = stood
             self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.listed(rel, self.disk()) else None,
-                        lambda: ledger.not_back(rel, was, entries, self.disk()), rights=ledger.memory_gone(tab, verb, rel, was or "", self.before))
+                        lambda: ledger.not_back(rel, was, entries, self.disk(), stood), rights=ledger.memory_gone(tab, verb, rel, was or "", self.before))
         else:
             whole = self.value(tab, f"text memory {id}")
             self._claim(tab, verb, id, r"Saved\.", lambda: None if ledger.lines(rel, self.disk().get(rel, "")) == ledger.lines(rel, whole) else "its file doesn't hold what stood in the field",
@@ -982,9 +995,11 @@ class Judge:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
         self._chosen_anew(key, account)
-        if value == str(json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key, ledger.UNSET.get(key))):
+        was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
+        if value == str(ledger.UNSET.get(key) if was is None else was):
             return  # it says so already
-        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}",
+        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}",
+                    lambda: None if held() == was or was is None and str(held()) != value else f"the settings hold {held()!r}", row=f"set-{key}",
                     rights=ledger.setting(tab, account, key, self.before.get(f"my-vault/{world.SETTINGS}", "")))
 
     def _claim_fold(self, tab: int, group: str, is_open: bool) -> None:
@@ -1032,15 +1047,24 @@ class Judge:
         return "log" in zones.get(world.LOGGED.get(mark, ""), []) and bool(LISTED[mark].fullmatch(f"{place}/{where}"))
 
     def _claim_access(self, tab: int) -> None:
-        was, planned = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0]
+        was, planned, here = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0], str(self.stage.vault.parent.resolve())
 
         def holds() -> str | None:
             wanted, approved = self._access(world.WANTED), self._access(world.APPROVED)
             if wanted != approved:
                 return f"{approved} is approved, not {wanted}"
+            now = self.disk()
+            for account, zones in approved.items():
+                rel = f"home/.claude-{account}/settings.json"
+                stand = {line.partition('"')[2][:-1] for line in ledger.lines(rel, now.get(rel, "")) if line.startswith("/permissions/deny/")}
+                own, reads = ledger.rules(here, ledger.OWN_REPO), "read" in zones.get(f"professional/{account}", [])
+                if missing := sorted((ledger.rules(here, *ledger.CLOSED) | (set() if reads else own)) - stand):
+                    return f"{rel} doesn't have {missing[0].replace(here, '')}"
+                if reads and own & stand:
+                    return f"{rel} closes the repo of an account that may read it"
             return f"{approved} is approved, and the page showed what would come of {planned[-1]}" if planned and approved not in planned else None
 
-        self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab))
+        self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab, here))
 
     def _unsynced(self) -> str:
         """What the remote doesn't have, as git tells it."""
@@ -1158,6 +1182,7 @@ class Judge:
             self.ledger.end(lambda right: right.tab in busy or right in self.late)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
+            (set.add if "This is gone. Your text is still here" in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
         self.last = dict(looks)
         for number, look in looks.items():
             self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
@@ -1296,7 +1321,8 @@ class Judge:
                 self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
-                if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
+                is_named = not of_some or any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look))
+                if is_named and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
                     self._is_mistaken(claim, f"the page says “{failed[-1]}”")
                 elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
@@ -1400,7 +1426,8 @@ class Judge:
         line, note = body.get("request", {}).get("line"), now.get(f"my-vault/{body.get('path')}", "")
         if text is not None and re.search(r"no such memory|This is gone", said):
             is_left_out = self.stage.held_until.get(rel, float("-inf")) >= asked_at(look, "/api/memories")
-            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there"
+            is_of_another = f"/.claude-{world.ACCOUNT}/" in rel and self.is_out(world.ACCOUNT)
+            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there" + (", as its account isn't in the approved access" if is_of_another else "")
         elif re.search(r"changed meanwhile|it changed", said) and (text is not None and hashlib.sha256(text.encode()).hexdigest() == body.get("version") or line and note.split("\n").count(line) == 1):
             seen = "though it is as it was"
         if seen:
@@ -1438,6 +1465,10 @@ class Judge:
         """Whether this tab's login is over for good."""
         return number in self.ended or number in self.barred
 
+    def is_shut_out(self, number: int, look: Look) -> bool:
+        """Whether this tab shows no view any more, though nobody ended its login or took its access."""
+        return self.place(look) == "out" and not self.is_over(number) and not self.shut_out(number)
+
     def is_out(self, account: str) -> bool:
         """Whether the approved access gives this account nothing, as its file says."""
         return account not in self._access(world.APPROVED)
@@ -1448,13 +1479,16 @@ class Judge:
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
-        if self.place(look) == "out" and "has stopped" not in look.out and claim.is_held:
-            return self.shut_out(claim.tab)
+        is_out = self.place(look) == "out" and "has stopped" not in look.out
+        if is_out and claim.is_held and (why := self.shut_out(claim.tab)):
+            return why
         own = self.requests(claim, look)
         is_refused = own[-1]["end"] in ("refused", "failed", "lost") if own else self.stopped.get(claim.tab, -1) >= claim.began
         """A page that knows that its server is gone doesn't even ask."""
-        if claim.since and is_refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
+        if claim.since and is_refused and (is_out or look.at.partition("?")[0] != claim.since.at.partition("?")[0]):
             return ", refused after the person went on"
+        if claim.toast and is_refused and not any(claim.about in key.split() for key in look.keys()):
+            return ", refused beside a draft that isn't shown"
         return claim.amid
 
     def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = IS_SO, when: str = "") -> None:
@@ -1549,7 +1583,7 @@ PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |\d+ of \d+ charact
 """What says how long ago something was, or what this tab alone was told of its own doing."""
 SMALL = re.compile(r"(?<!\w)\d+k?(?!\w)")
 ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
-         "only when it changed": re.compile(r" · changed .*$"), "only a number": SMALL}
+         "only a number": SMALL}
 
 SELECTED = re.compile(r"\b(\d+ selected:|Approve|Discard)$")
 DAY = re.compile(r"(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+")
@@ -1687,6 +1721,12 @@ class Compared:
         gone = {line[3] for lines in self.own.values() for line in lines if "Couldn't be read: There is nothing here to show" in _text(line)}
         return "after its project was deleted" if any(not (self.judge.stage.vault / f"01-Projects/{name}/{name}.md").exists() for name in gone) else ""
 
+    def was_changed_here(self) -> str:
+        """The person changed a note in its own view, whose text isn't asked for again. Its objectives are others by then."""
+        is_so = self.judge.place(self.look) == "note" and any(one["path"] == "/api/objectives" and one["end"] == "done" and one["ended"] / 1000 >= self.was_asked("/api/note") for one in self.look.sent)
+        controls = {_text(line) for side in (self.own, self.new) for lines in side.values() for line in lines if line[0]}
+        return "which isn't read again once the person changed it there" if is_so and not any(text in controls for _, _, text in self.found) else ""
+
     def draft_is_taken_for_handled(self) -> str:
         around = all(part == "bar" or region([(part, whose, text)], self.own, self.new).partition("/")[2].startswith(("Waiting", "Draft Log lines")) for part, whose, text in self.found)
         own, new = ({line[0] for line in side["app"]} for side in (self.own, self.new))
@@ -1725,13 +1765,14 @@ class Compared:
         if name == "only what is selected":
             is_so = any("1 selected:" in line[1] for line in self.own["app"]) and sum(line[0].startswith("approve ") for line in self.own["app"]) == 1
         elif name == "only what is declared":
-            is_so = is_tree and judge.moved_at > self.was_asked("/api/load-tree")
+            asked, stage = self.was_asked("/api/load-tree"), judge.stage
+            if is_tree and any(since - 1 <= asked <= stage.held_until[rel] + 1 for rel, since in stage.held_from.items()):
+                return "as a note was held when it was asked for"
+            is_so = is_tree and judge.moved_at > asked
         elif name == "only a number":
             is_so = is_tree and judge.grew.get(self.thread, float("-inf")) >= self.was_asked("/api/load-tree") - 3
-        elif name == "only who changed it":  # only a tab that saw its thread since knows what the thread did
+        else:  # who changed it: only a tab that saw its thread since knows what the thread did
             is_so = any(name == f"/api/thread {self.tab.thread}" for name in self.look.known) and judge.grew.get(self.tab.thread or "", float("-inf")) > float("-inf")
-        else:
-            is_so = any(one["path"] == "/api/objectives" and one["end"] == "done" and one["ended"] / 1000 >= self.was_asked("/api/note") for one in self.look.sent)
         return name if name and is_so else ""
 
     def session_is_new(self) -> str:
@@ -1782,7 +1823,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             one.found = others
             where = one.region()
     if not why:
-        for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled):
+        for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled, one.was_changed_here):
             if why := cause():
                 where = ""
                 break
