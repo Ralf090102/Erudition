@@ -1,0 +1,11 @@
+{
+  "name": "the server goes and comes back while a text for a compaction is typed on Home: what is new waits until the person stops",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "server", "what": "is killed"},
+    {"do": "press", "tab": 0, "k": "#to-home", "how": "click"},
+    {"do": "type", "tab": 0, "k": "compact text thread-shop", "text": "typedx1x"},
+    {"do": "server", "what": "starts"}
+  ]
+}

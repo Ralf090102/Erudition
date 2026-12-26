@@ -173,8 +173,11 @@ class Try:
         """The control that loads something again which couldn't be loaded, as
         the map names it, and why it couldn't. Where every answer was a good
         one, the server itself says that there is nothing, and a new tab tells
-        whether that is so."""
+        whether that is so. While a person writes, the page waits with what is
+        new, and this with it."""
         look = self.looks[number]
+        if look.writes:
+            return ""
         if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
             why = "after an answer that failed"
         elif self.judge.was_gone(number):

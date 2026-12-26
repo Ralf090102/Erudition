@@ -532,6 +532,8 @@ class Judge:
             claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
+        if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
+            return  # T3 Code was asked already, which the page says, and the text stays
         for one in self.typed:
             if one.tab == tab and one.edit == edit:
                 one.is_sent = True
@@ -861,6 +863,8 @@ class Judge:
         one = self.stage.tabs[tab]
         account = one.account or "personal" if one else "personal"
         name, _, value = key.partition(" ")
+        if control["tag"] == "input" and control["on"] is True and name != "open_in_threads":
+            return  # it is chosen already
         wanted: Any = value
         if name == "accent":  # each swatch holds its colour, and the theme's own is none
             wanted = "" if value == "own" else self.value(tab, key)
