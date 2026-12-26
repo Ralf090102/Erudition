@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,7 +28,7 @@ from erudition import ui  # noqa: E402
 from walks import around, ledger, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
-from walks.oracle import Judge, alone, differences  # noqa: E402
+from walks.oracle import Judge, alone, differences, hidden  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -530,14 +532,119 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
     assert (first := walked()) == walked() and len(first) == 12
 
 
+# --- what the walks go through ------------------------------------------------------------------------
+
+EVERY_NOTE = re.compile(r"|---|(type|status): \w+|blocked:|# \d{4}-\d\d-\d\d|## (Why|State|Objectives|Decisions|Links|Log|Log \(pending\))|### (Now|Later)")
+"""What every note has: the names of its parts, and the words of its head that a list gives."""
+
+
+def texts_of(held: object) -> Iterator[str]:
+    if isinstance(held, dict):
+        for value in held.values():
+            yield from texts_of(value)
+    elif isinstance(held, list):
+        for value in held:
+            yield from texts_of(value)
+    elif isinstance(held, str):
+        yield held
+
+
+def said_in(transcript: Path) -> Iterator[tuple[str, dict]]:
+    """What a person or a session wrote there: each text, with the call that it belongs to."""
+    for line in transcript.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        yield entry.get("aiTitle", ""), {}
+        content = entry.get("message", {}).get("content", "")
+        if isinstance(content, str) and "<task-notification>" not in content:
+            yield content, {}
+        for block in content if isinstance(content, list) else []:
+            if block["type"] == "tool_use":
+                for text in texts_of(block["input"]):
+                    yield text, block["input"]
+
+
+def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
+    """Every title, name and text in the world at `here` that the work account
+    may not know of, with where it stands. What it may see is read from the
+    access that is approved, and not from what the walker holds for hidden."""
+    vault, home = here / "my-vault", here / "home"
+    access = tomllib.loads((vault / world.APPROVED).read_text(encoding="utf-8"))
+    seen = [note for grant in access["accounts"][world.ACCOUNT]["grants"] for note in access["zones"][grant["zone"]]["notes"]]
+    projects = {Path(place).name for place in seen}
+    known = projects | {name for place in seen for path in (vault / place).rglob("*.md") for name in re.findall(r"\[\[(\w+)", path.read_text(encoding="utf-8"))}
+
+    def is_seen(text: str) -> bool:
+        """The path of a note that it may see, or of a file in the repo of its project."""
+        return re.sub(r"^/.+/(my-vault|code)/", "", text).startswith((*seen, "Shop-Site/"))
+
+    for path in sorted(vault.rglob("*.md")):
+        rel = path.relative_to(vault).as_posix()
+        if is_seen(rel) or rel.startswith(".erudition/"):
+            continue
+        yield rel, rel
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            of = re.match(r"- \[\[(\w+)\]\]", line)
+            if not EVERY_NOTE.fullmatch(line) and line not in (f"- [[{name}]]" for name in known) and not (rel.startswith("Daily/") and of and of[1] in projects):
+                yield rel, line
+    for path in sorted(home.glob(".claude/projects/*/memory/*.md")):
+        rel = path.relative_to(home).as_posix()
+        yield rel, rel
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if not EVERY_NOTE.fullmatch(line):
+                yield rel, line
+    for config in (".claude", f".claude-{world.ACCOUNT}"):
+        for path in sorted(home.glob(f"{config}/projects/**/*.jsonl")):
+            for text, given in said_in(path):
+                about = [one for one in texts_of(given) if "/my-vault/" in one or one.startswith("01-Projects/")]
+                is_own = config != ".claude" and given.get("project") in (None, *projects) and all(map(is_seen, about)) and "/home/.claude/" not in text
+                if text and text not in known and not is_seen(text) and not is_own:
+                    yield path.name, text
+    for path in sorted(vault.glob(".erudition/doctor*.json")):
+        if world.ACCOUNT not in path.name:
+            for one in json.loads(path.read_text(encoding="utf-8"))["checks"]:
+                yield path.name, one["detail"]
+                yield path.name, one["fix"] or ""
+    groups = world.Groups.read(here / "bin")
+    for group in {of for of in groups.of.values() if of}:
+        if group not in (world.BREAD, world.SWEET):  # its threads join these
+            yield "T3 Code's groups", groups.names[group]
+    for path in sorted((vault / "System/erudition-themes").glob("*.json")):
+        yield path.name, json.loads(path.read_text(encoding="utf-8"))["name"]
+
+
+def without_a_mark(here: Path) -> list[tuple[str, str]]:
+    """The folder that is lent has no mark: a tab whose person went there keeps it in its address."""
+    marks = f"{hidden(world.LENT)}|^01-Projects/Menu/Menu.md$"
+    return [(where, text) for where, text in hidden_things(here) if text and not re.search(marks, text)]
+
+
+@forks
+def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
+    here = built[0].root / "w0"
+    assert len(list(hidden_things(here))) > 100
+    assert without_a_mark(here) == []
+
+
+@forks
+@pytest.mark.parametrize("n", range(1, 7))
+def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int) -> None:
+    """Each thing that can happen, one after the other in one world: whatever
+    the account may not see afterwards has a mark, and most of them did happen."""
+    asks.anew()
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written"}
+    did = {what: do(asks, n) for what, do in around.OUTSIDE.items() if what not in kept}
+    assert without_a_mark(asks.vault.parent) == []
+    assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
+
+
 # --- what happens beside the page -----------------------------------------------------------------------
 
 MEMORY = "home/.claude/projects/-code/memory/tray.md"
 HANDS = {
     "what draft d2": ("a draft changes", 3, "my-vault/Daily/2026-03-10.md", "- [[Bakery]] Two and changedx3x (auto:session) ^d2"),
     "menu 01-Projects/Shop/Shop.md - [ ] Order **rye**": ("an objective is reworded", 3, "my-vault/01-Projects/Shop/Shop.md", "- [ ] Order **rye** rewordedx3x"),
-    "#/note/01-Projects/Shop/Shop.md": ("a project's state changes", 3, "my-vault/01-Projects/Shop/Shop.md", "Now statex3x. "),
-    "text memory " + "ab" * 16: ("a memory changes", 3, MEMORY, "And memoryx3x."),
+    "#/note/01-Projects/Shop/Shop.md": ("a project's state changes", 3, "my-vault/01-Projects/Shop/Shop.md", "Now statex3x zqh7state. "),
+    "text memory " + "ab" * 16: ("a memory changes", 3, MEMORY, "And memoryx3x zqh7and."),
 }
 
 
