@@ -395,6 +395,8 @@ class Try:
         if said.status == 500:
             is_held = bool(write and self._is_held(write)) or any(one in str(said.document) for one in holds.OWN)
             self._say("errors", f"{name}, while its file is held" if is_held else name, "every question is answered", f"500: {said.document}")
+        if said.is_made and self.bound[tab.thread] != tab.account:
+            self._say("R3", f"{name}, after its login ended", "a login ends once its thread goes to another account", "it is answered")
         if tab.account and said.document is not None:
             marks = hidden(*([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else []))
             asked = json.dumps(body or {})

@@ -141,10 +141,11 @@
     }
   };
   /* What an answer to a change says of itself, and not what the document in it says of anything. */
-  function saysNo(text) {
+  function endOf(status, text) {
     let said = null;
     try { said = JSON.parse(text); } catch { /* It isn't a document. */ }
-    return !!said?.error || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
+    const saysNo = status !== 200 || !!said?.error || !!said?.refused || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
+    return saysNo ? "refused" : said?.unsure ? "unsure" : "done";
   }
   async function answered(url, options, path, signal, fault, own) {
     const hidden = secrets;
@@ -162,7 +163,7 @@
     if (signal?.aborted) throw signal.reason;
     const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
     note(path, answer.status, text, hidden);
-    own.end = answer.status !== 200 || saysNo(text) ? "refused" : "done";
+    own.end = endOf(answer.status, text);
     const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
     Object.defineProperty(given, "url", {value: answer.url});
     return given;

@@ -300,6 +300,11 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("a long line is cut", "R2", [ACCOUNT, step("write", tab=0, what="capture", text="typedx1x" + " and more of it" * 6)]),
     ("an objective beside it is unticked", "R2", [OWNER, step("write", tab=0, what="add-objective", text="typedx1x")]),
     ("another setting is set", "R2", [ACCOUNT, step("write", tab=0, what="set appearance dark")]),
+    ("nothing tells of a change: thread", "R4", [OWNER, step("outside", what="a thread goes on", n=1, about="thread-garden")]),
+    ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
+    *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
+        ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],
+        ["change-memory Garden tools", "memories"], ["delete-memory Garden tools", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
 ])
 def test_a_server_that_breaks_a_rule_is_found_out_by_that_rule(asks, broken: str, rule: str, steps: list[dict]) -> None:
     from walks import server

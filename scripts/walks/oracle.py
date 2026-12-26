@@ -1213,17 +1213,19 @@ class Judge:
         elif not is_there:
             self._hold(claim, claim.holds(), "its form went as if it were done")
 
-    def requests(self, claim: Claim, look: Look) -> list[dict[str, Any]]:
-        """What the page sent for this claim: the changes of its kind that name what it is about."""
+    def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
+        """What the page sent for this claim: the changes of its kind that name
+        what it is about, since it began."""
         path, names = ASKS.get(claim.verb.removeprefix("undo "), ("", False))
         about = json.dumps(claim.asks or claim.about, ensure_ascii=False)[1:-1] if names else ""
-        return [one for one in look.sent if path and one["path"].startswith(path) and about in one["body"]]
+        old = [] if and_before or claim.since is None else [(one["began"], one["body"]) for one in claim.since.sent]
+        return [one for one in look.sent if path and one["path"].startswith(path) and about in one["body"] and (one["began"], one["body"]) not in old]
 
     def _cause(self, claim: Claim, look: Look) -> str:
         """Why the page took for failed what was done: its answer was lost, so
         that a second try is refused for the first one's doing, or it is still
         on its way. "" when neither is so."""
-        own = self.requests(claim, look)
+        own = self.requests(claim, look, and_before=True)
         if any(one["end"] == "lost" for one in own):
             return ", before its answer came"
         said = [at for text, at in claim.when.items() if claim.failed.search(text)]

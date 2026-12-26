@@ -323,7 +323,7 @@ jobs:
           UV_HTTP_RETRIES: "7"
       - run: python -m playwright install --with-deps --only-shell chromium
       - name: The rules find what they are for
-        run: python scripts/walks/run.py --teeth
+        run: python scripts/walks/run.py --teeth --walkers 3
       - name: The saved paths
         run: python scripts/walks/run.py --saved --walkers 3
 

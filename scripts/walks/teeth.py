@@ -16,6 +16,7 @@ from fnmatch import fnmatchcase
 from walks import world
 from walks.finding import Finding
 from walks.mapping import Map
+from walks.oracle import ASKS
 from walks.play import Step, Try, name_of, play
 from walks.stage import Stage
 
@@ -264,9 +265,18 @@ def _found(one: Try, steps: list[Step]) -> Iterator[list[Finding]]:
         yield [each.after(last) for each in one.judge.found]
 
 
+def without_a_tooth() -> list[str]:
+    """What a page may say is done, or isn't, and no page here is broken so."""
+    of = [{each for tooth in them for each in tooth.finds.split("; ")} for them in (SAYS_DONE, SAYS_NOT_DONE)]
+    return [verb for verb in (*ASKS, "sign out", "sync") if f"R2 {verb}" not in of[0] or verb in ASKS and f"R2 {verb}" not in of[1]]
+
+
 def teeth(make: Callable[[], Stage], share: int = 0, of: int = 1, wanted: str = "") -> int:
     """Play each of a share; 1 when one isn't found by its name, or another failure is."""
     stage, whole, wrong = make(), Map.load(), 0
+    if missing := without_a_tooth():
+        print(f"WRONG no page is broken for: {', '.join(missing)}", flush=True)
+        wrong += 1
     for tooth in [each for each in TEETH if wanted in each.what][share::of]:
         stage.sabotage, stage.broken = tooth.page, tooth.server
         one = Try(stage, whole)

@@ -65,7 +65,8 @@ class Look:
     """How many questions the page still waits for."""
     sent: list[dict[str, Any]] = field(default_factory=list)
     """Each change that it asked for since it was loaded, and its end: "done",
-    "refused", "failed" where it never left, "lost" where nobody heard of it."""
+    "refused", "unsure" when the server says so itself, "failed" where it never
+    left, "lost" where nobody heard of it."""
     known: dict[str, int] = field(default_factory=dict)
     """When each question that had a good answer was asked last, by its path and what it was about."""
     missed: dict[str, int] = field(default_factory=dict)
