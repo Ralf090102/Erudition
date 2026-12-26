@@ -1111,6 +1111,33 @@ def test_a_transcript_that_cant_be_read_is_left_out_and_said_once(world, tidying
     assert unopened(world, tidying) == {"three"}
 
 
+def test_a_page_that_only_follows_tries_a_broken_transcript_once_a_minute(world, tidying, monkeypatch, clock):
+    """It asks every second. A person who loads Memories has it tried at once."""
+    one, _ = aged(world, "one", "two")
+    path, tried, real = Session(world).reads(one).ends(days=1), list[Path](), sessions.ClaudeReader.read
+
+    def fails(self) -> sessions.Record:
+        if self.path == path:
+            tried.append(path)
+            raise KeyError("a line nobody knows")
+        return real(self)
+
+    def follow() -> None:
+        for _ in range(5):
+            assert tidying._ask(None).content["state"] == "ready"
+
+    monkeypatch.setattr(sessions.ClaudeReader, "read", fails)
+    assert unopened(world, tidying) == {"one", "two"}
+    follow()
+    before, built = len(tried), tidying.documents.built
+    follow()
+    assert (len(tried), tidying.documents.built) == (before, built)
+    clock.passes(seconds=memoryuse.ROUND + 1)
+    follow()
+    assert len(tried) == before + 1
+    assert unopened(world, tidying) == {"one", "two"} and len(tried) == before + 2
+
+
 @pytest.mark.parametrize("raised", [SystemExit(3), KeyboardInterrupt(), MemoryError(), GeneratorExit()])
 def test_whatever_a_reader_raises_the_answer_gets_ready(world, tidying, provider, monkeypatch, capsys, raised):
     """The one it can't read is left out, and the rest is read."""

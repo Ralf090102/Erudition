@@ -735,12 +735,14 @@ class _Kept:
 class _Known:
     """What some transcripts say: the files and folders `opened` in them;
     those still to be read; those of which another state than the present one
-    is known; and those with a command that can have opened anything."""
+    is known; those `given_up`, which nobody can read; and those with a
+    command that can have opened anything."""
 
     opened: set[File]
     folders: set[Named]
     missing: list[_Transcript]
     passing: list[_Transcript]
+    given_up: list[_Transcript]
     untold: list[_Transcript]
 
 
@@ -794,13 +796,13 @@ class _Sessions:
             self.readers = {name: reader for name, reader in self.readers.items() if name[0] in held}
 
     def known(self, written: Iterable[_Transcript], since: int) -> _Known:
-        found = _Known(set(), set(), [], [], [])
+        found = _Known(set(), set(), [], [], [], [])
         for transcript in written:
             kept = self.kept.get(transcript.path)
             if kept is None or not (kept.stamp == transcript.stamp or kept.turn >= since and (kept.stamp or kept.failed >= TRIES)):
                 found.missing.append(transcript)
             elif kept.stamp != transcript.stamp:
-                found.passing.append(transcript)
+                (found.passing if kept.stamp else found.given_up).append(transcript)
             found.opened.update(kept.opened if kept else ())
             found.folders.update(kept.folders if kept else ())
             if kept and any(map(_is_untold, kept.folders)):
@@ -880,11 +882,13 @@ Dated = tuple[tuple[Path, Stamp | None], ...]
 class _Shelves:
     """The transcripts of each account's folder as they were looked at last.
     A page asks every second and thousands take a while to look at, so
-    beyond `A_SECOND` of them a look serves the longer the more there are."""
+    beyond `A_SECOND` of them a look serves the longer the more there are.
+    `asked` counts the looks that a person asked for."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self.kept: dict[tuple[str, Path], tuple[float, Dated | None]] = {}
+        self.asked = 0
 
     def look(self, name: str, folder: Path) -> Dated:
         """The same list again while nothing changed, so that it takes no time
@@ -899,6 +903,8 @@ class _Shelves:
         return dated
 
     def look_again(self) -> None:
+        """For a person who loads what a page else only follows."""
+        self.asked += 1
         self.kept = {name: (-math.inf, dated) for name, (_, dated) in list(self.kept.items())}
 
 
@@ -1191,6 +1197,9 @@ class Tidying:
         if is_open and sources.asked is not None:
             for transcript in (*known.missing, *known.passing):
                 sources.asked.lost("file", str(transcript.listed_as))
+            if known.given_up:
+                sources.value("a person's loads", lambda: self.shelves.asked)
+                sources.changes_at(sources.now + dt.timedelta(seconds=ROUND))
         if is_open and known.missing:
             return None, None
         self.sessions.answered(viewer)
