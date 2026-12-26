@@ -50,7 +50,7 @@ Three smaller ones went with them. A digest whose state is held at its end says 
 
 | Place | What one failed read led to | Now |
 |---|---|---|
-| An account's drafts, on Home, beside a thread and for its agents | The drafts of a project whose note is held weren't listed, and nothing said so | "Couldn't read the note of …" stands in their place |
+| An account's drafts, on Home and beside a thread | The drafts of a project whose note is held weren't listed, and nothing said so | "Couldn't read the note of …" stands in their place |
 | A project's page, its roadmap, inputs and decisions, and a tick | "There is no such note", for the owner too, and the page let go of what it had | "Try again", and the page keeps what it had |
 
-Which project's note can't be read is only told for a project that the account may log to, whose name it has anyway; a held note of another's is waited for by nobody and changes no answer. An id that can't be judged for that reason isn't written into the list of refusals. A line that an agent logs is cleaned of half characters now too: until then such a call ended with the encoder's error, which this page had said wrongly.
+Such a note is named only to an account that may read it; one that may only log there reads "Couldn't read a project's note". A held note of a project that it may not log to is waited for by nobody and changes no answer. An id that can't be judged for that reason isn't written into the list of refusals. This page had said that a line which an agent logs is cleaned of half characters as well: it isn't, and what the agents' tools do in these cases stays in the backlog.

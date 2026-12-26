@@ -2,6 +2,7 @@
 is changed. Another program can hold it for a moment (a virus scanner on
 Windows does): what couldn't be read is never written over."""
 
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -13,13 +14,13 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import capture, dailynote, digest, git_utils, gitsource, home, logline, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui
+from erudition import access, capture, dailynote, digest, git_utils, gitsource, home, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui, vaultscan
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
 from test_digest import WIDGET_SID, git, transcript
 from test_digest import world as digested  # noqa: F401
 from test_memory_mirror import world as mirrored  # noqa: F401
-from test_page_data import Page
+from test_page_data import Page, acme_view
 from test_sync_cut_off import _all_came_in, behind, cut_off, machines, session, world  # noqa: F401
 
 NOW = dt.datetime(2026, 3, 10, 9, tzinfo=dt.timezone.utc)
@@ -238,7 +239,6 @@ def test_half_a_character_costs_no_other_line_of_its_day(digests, monkeypatch, c
         monkeypatch.setattr(summarise, "_parse_reply", lambda _: (said.what, ""))
     else:
         monkeypatch.setattr(digest, "summarise", lambda *_, **__: said)
-        monkeypatch.setattr(logline, "_one_line", str)
     errors = digests.run(5).errors
     drew, commits = "Drew a \N{REPLACEMENT CHARACTER}" in digests.said_of(5), "^git-20261205" in digests.said_of(5)
     assert (drew, commits, len(errors)) == (cleaned, True, not cleaned)
@@ -515,6 +515,31 @@ def test_an_account_is_told_that_a_projects_drafts_arent_listed(tmp_path, monkey
     held.clear()
     assert ("draft", "b1") in told() and ("draft", "b1") in told("/api/thread", thread="thread-bakery") and note not in told()
     page.close()
+
+
+def test_a_held_note_that_an_account_may_not_read_isnt_named(tmp_path, monkeypatch, held):
+    """One that it may log to and nothing else."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    may, page = access.AccountView.may, Page("acme")
+    monkeypatch.setattr(access.AccountView, "may", lambda view, rel, action: action == "log" and may(view, rel, action))
+    held.add("Bakery.md")
+    said = json.dumps(page.ask("/api/home")[1]["needs_you"])
+    page.close()
+    assert "Couldn't read a project's note" in said and "Bakery" not in said, vault
+
+
+@pytest.mark.parametrize("is_scanned", [True, False])
+def test_the_held_projects_are_those_an_account_may_log_to(tmp_path, monkeypatch, held, is_scanned):
+    vault = page_world.build(tmp_path, monkeypatch)
+    for rel in ("Bakery/Shop/Shop.md", "Bakery/Open/Open.md", "Bakery/Shop/Deep/Deep.md"):
+        (vault / "01-Projects" / rel).parent.mkdir(parents=True)
+        (vault / "01-Projects" / rel).write_text("---\ntype: project\n---\n", encoding="utf-8")
+    for name in ("Bakery.md", "Shop.md", "Deep.md", "Garden.md"):
+        held.add(name)
+    view = acme_view(vault)
+    view = dataclasses.replace(view, scan=vaultscan.Kept(vault).scan()) if is_scanned else view
+    assert list(pending.unread_projects(view, "01-Projects")) == ["01-Projects/Bakery/Bakery.md", "01-Projects/Bakery/Shop/Shop.md"]
+    assert list(pending.unread_projects(view, "No-Such-Folder")) == [] and view.projects() == ["Open"]
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])

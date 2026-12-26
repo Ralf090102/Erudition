@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -220,7 +220,7 @@ def scope_review(
     share = _scope_review(vault, interface, view, approve, discard, edits, days, today)
     if not share.refused:
         return share
-    if any(view.unread_projects(interface.folders.projects)):
+    if any(unread_projects(view, interface.folders.projects)):
         return dataclasses.replace(share, is_project_held=True)
     return _scope_review(vault, interface, view, approve, discard, edits, days, today)
 
@@ -255,6 +255,29 @@ def _scope_review(
                 continue
         kept_edits[id] = text
     return ScopedReview(kept_approve, kept_discard, kept_edits, refused, bool(refused and errors))
+
+
+def unread_projects(view: AccountView, projects_root: str) -> Iterator[str]:
+    """The notes that can't be read now of those the account may log to, by
+    where they are and their name: `view.projects` leaves such a project out.
+    In the view's `scan`, or from disk, where each that is held is waited for."""
+    vault, scan, root = Path(view.vault_path), view.scan, projects_root.strip("/")
+
+    def folders(rel: str) -> list[str]:
+        names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        return [f"{rel}/{name}" for name in sorted(names)]
+
+    if scan is None and not (vault / root).is_dir():
+        return
+    for first in folders(root):
+        for folder in (first, *folders(first)):
+            note = f"{folder}/{folder.rpartition('/')[2]}.md"
+            if not (scan.has(note) if scan else (vault / note).is_file()) or not view.may(note, "log"):
+                continue
+            try:
+                scan.raw(note) if scan else dailynote.bytes_in(vault / note)
+            except OSError:
+                yield note
 
 
 def unread_count(errors: list[str]) -> list[str]:

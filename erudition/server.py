@@ -661,10 +661,8 @@ def list_pending(days: int = 14) -> str:
     view, interface = _log_session()
     items, errors = pending.list_pending(VAULT_PATH, interface, days)
     if view is not None:
-        root = interface.folders.projects
-        errors = pending.unread_count(errors) + [f"⚠️ The note of {name} couldn't be read; its pending lines aren't listed."
-                                                 for name in view.unread_projects(root)]
-        items = pending.scope_lines(items, view, root)
+        items = pending.scope_lines(items, view, interface.folders.projects)
+        errors = pending.unread_count(errors)
     return pending.format_list(items, errors)
 
 
@@ -692,7 +690,7 @@ def resolve_pending(
     if view is not None:
         share = pending.scope_review(VAULT_PATH, interface, view, approve, discard, edits)
         approve, discard, edits = share.approve, share.discard, share.edits
-        refused = [_review_refusal(view, interface.folders.projects, item, share) for item in share.refused]
+        refused = [_review_refusal(view, interface.folders.projects, item) for item in share.refused]
         if not (approve or discard or edits):
             return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
@@ -703,13 +701,10 @@ def resolve_pending(
     return "\n".join(refused + [report.message()]) + "".join(_after_write(rel, "review") for rel in report.paths)
 
 
-def _review_refusal(view: AccountView, root: str, refused: pending.RefusedReview, share: pending.ScopedReview) -> str:
-    unsure = f"Nothing done with id {refused.id}: a note can't be read now. Try again."
-    if share.is_project_held:
-        return unsure
+def _review_refusal(view: AccountView, root: str, refused: pending.RefusedReview) -> str:
     if refused.project is None:
         _record(view.account, "log", pending.NOT_LISTED, f"id {refused.id}"[:64])
-        return unsure if share.is_unsure else f"Refused: id {refused.id} not found."
+        return f"Refused: id {refused.id} not found."
     decision = access.decide_log(view.table, view.account, refused.project, VAULT_PATH, root)
     return _refuse(view, "log", f"[[{refused.project}]]", decision)
 

@@ -661,8 +661,12 @@ class _AccountHome(_Home):
 
     def _drafts(self) -> Iterator[dict[str, Any]]:
         """A project whose note can't be read now counts as none."""
-        for name in self.view.unread_projects(self.interface.folders.projects):
-            yield _item("error", f"Couldn't read the note of {name}", "Its drafts aren't listed until it can be read.", project=name)
+        for note in pending.unread_projects(self.view, self.interface.folders.projects):
+            if self.view.may(note, "read"):
+                yield _item("error", f"Couldn't read the note of {Path(note).stem}", "Its drafts aren't listed until it can be read.",
+                            project=Path(note).stem)
+            else:
+                yield _item("error", "Couldn't read a project's note", "Its drafts aren't listed until it can be read.")
         yield from super()._drafts()
 
     def unread_message(self, dailies: list[str]) -> str:

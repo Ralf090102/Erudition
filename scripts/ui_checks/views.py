@@ -384,6 +384,45 @@ def check_what_the_server_couldnt_answer_is_asked_again(site: Callable[..., Site
     s.trouble[:] = [text for text in s.trouble if "500" not in text and "400" not in text]
 
 
+def check_an_age_goes_on_while_nothing_changes(site: Callable[..., Site]) -> None:
+    """Health stays open from the morning on: nothing of it changes and no
+    midnight comes."""
+    page = site(shop, page_world).page
+    checked = (ui_world.NOW - dt.timedelta(hours=2, minutes=5)).isoformat()
+    answers(page, "/api/home", lambda home: home["health"].update(lint={"errors": 0, "warnings": 1, "checked_at": checked}))
+    page.reload()
+    go(page, "#/health")
+    page.get_by_text("checked 2 hours ago").wait_for()
+    shell.settled(page)
+    asked = shell.requests_of(page)
+    page.clock.fast_forward(5 * 3_600_000)
+    page.get_by_text("checked 7 hours ago").wait_for(timeout=3_000)
+    assert "/api/home?poll=1" not in [path for _, path in asked], "something did change"
+
+
+def check_what_goes_on_failing_is_asked_ever_more_seldom(site: Callable[..., Site]) -> None:
+    """Two of them side by side: the project's roadmap, and the project itself
+    without a tag that would say when it is over."""
+    s, asked = site(shop, page_world), list[str]()
+    page = s.page
+    fails = lambda route: (asked.append(route.request.url.rpartition("/")[2]), route.fulfill(status=500, json={"error": "The disk is full"}))  # noqa: E731
+    for path in ("roadmap", "project"):
+        page.route(f"**/api/{path}", fails)
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: len(asked) >= 1)
+    for _ in range(25):
+        page.clock.fast_forward(1_000)
+        page.wait_for_timeout(120)
+    assert all(3 <= asked.count(one) <= 6 for one in ("project", "roadmap")), asked
+    go(page, "#/memories")
+    page.wait_for_timeout(300)
+    gone = asked.count("roadmap")
+    page.clock.fast_forward(120_000)
+    page.wait_for_timeout(500)
+    assert asked.count("roadmap") == gone, "nobody looks at it any more"
+    shell.expected_trouble(s, "500")
+
+
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     """Waits for the page to have handled every answer it asked for, not for
     a fixed time: under load a view's first answers came after 500 ms and

@@ -300,23 +300,6 @@ def test_resolve_pending_personal_and_unknown_ids_refuse_alike(scoped_server, va
     assert "^home2222" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
 
 
-def test_drafts_of_a_project_whose_note_is_held_arent_called_gone(scoped_server, vault, held):
-    held.add("Tundra.md")
-    listed = scoped_server.list_pending()
-    assert "The note of Tundra couldn't be read; its pending lines aren't listed." in listed and "work1111" not in listed
-    for id in ("work1111", "home2222", "zzzz"):
-        assert scoped_server.resolve_pending(approve=[id]) == f"Nothing done with id {id}: a note can't be read now. Try again."
-    assert not refusals.read(vault)
-    held.clear()
-    assert scoped_server.resolve_pending(approve=["work1111"]) == "Approved 1: work1111"
-
-
-def test_an_id_that_isnt_there_isnt_called_gone_while_a_daily_cant_be_read(scoped_server, vault):
-    (vault / f"Daily/{D1}.md").write_bytes(b"## Log (pending)\n- caf\xe9\n")
-    assert scoped_server.resolve_pending(approve=["zzzz"]) == "Nothing done with id zzzz: a note can't be read now. Try again."
-    assert [one["path"] for one in refusals.read(vault)] == ["id zzzz"]
-
-
 def test_resolve_pending_mixed_ids_proceed_individually(scoped_server):
     result = scoped_server.resolve_pending(approve=["home2222", "work1111"])
     assert result.splitlines() == [

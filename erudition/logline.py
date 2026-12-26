@@ -176,8 +176,10 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
-    arrow, no `^id`, one line."""
-    text = _one_line(text).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    arrow, no `^id`, one line, and no half of a character that JSON can
+    carry and UTF-8 can't."""
+    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = _one_line(whole).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -321,10 +323,7 @@ def _check(interface: Interface, project: str, what: str, source: str, id: str) 
 
 
 def _one_line(text: str) -> str:
-    """In one line, without a half of a character, which JSON can carry and
-    UTF-8 can't."""
-    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-    return " ".join(whole.split())
+    return " ".join(text.split())
 
 
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
