@@ -130,15 +130,18 @@ const O = {to: null, turn: 0, going: false, told: null}, GOING_MS = 10_000, STAY
 const canOpen = machine => machine.has_page && machine.paired;
 /* A thread's tab is its agent's too, so no machine leads anywhere there, and
    on another machine's page the list is that machine's (v22 D20). */
+const leadsTo = machine => canOpen(machine) && !S.elsewhere && !S.thread;
+/* The machines whose page can be opened from this tab, by name. */
+export const opensHere = () => (rail()?.machines ?? []).filter(leadsTo).map(({name}) => name);
 function machines(list) {
   const others = list.filter(machine => !machine.this_machine), isOpen = others.some(canOpen);
   const note = S.elsewhere ? others.length ? `Other machines open from ${S.elsewhere.visitor}` : null
     : S.thread && isOpen ? ["Open Erudition with ", h("code", {}, "erudition ui"), " to go to another machine's page."] : null;
   return h("section", {class: "machines"}, label("Machines", "Threads"), h("ul", {}, list.map(machine => {
-    const ok = machine.state === "ok", state = ok ? null : `, ${machine.state}`, leads = canOpen(machine) && !S.elsewhere && !S.thread;
+    const ok = machine.state === "ok", state = ok ? null : `, ${machine.state}`;
     const isShown = machine.this_machine && (S.elsewhere || isOpen), why = O.told?.machine === machine.name ? whyNot(O.told) : null;
     return h("li", {"aria-current": isShown ? "true" : null}, h("span", {class: ok ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
-      h("span", {class: "name"}, leads ? leadTo(machine.name) : machine.name, state),
+      h("span", {class: "name"}, leadsTo(machine) ? leadTo(machine.name) : machine.name, state),
       isCount(machine.threads) ? h("span", {class: "mono muted"}, String(machine.threads)) : null, why ? h("p", {class: "bad small"}, why) : null);
   })), note ? h("p", {class: "small muted"}, note) : null);
 }

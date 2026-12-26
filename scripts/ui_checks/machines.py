@@ -190,6 +190,15 @@ def goes_to(page: Page, name: str) -> None:
     strip(page).get_by_text(name, exact=True).wait_for()
 
 
+SIGN_OUT_HERE_ONLY = "Ends this tab's login. To open the page again, run erudition ui, or ask the agent in the thread."
+
+
+def of_signing_out(page: Page) -> str:
+    """What Settings says beside the button."""
+    go(page, "#/settings/about")
+    return squeeze(page.locator("#set-sign_out").inner_text()).removeprefix("Sign out ").removesuffix(" Sign out of this page")
+
+
 def long_log(vault: Path) -> None:
     """Both accounts' Log is several screens long."""
     lines = "".join(f"- [[Bakery]] Line {i} of the day → done (manual) ^m{i}\n" for i in range(60))
@@ -311,6 +320,7 @@ def check_a_threads_tab_leads_to_no_other_machine(site: Callable[..., Site]) -> 
         rail.get_by_text(LAPTOP, exact=True).wait_for()
         assert rail.get_by_role("link").count() == rail.get_by_role("button").count() == 0
         assert squeeze(rail.locator("p").inner_text()) == "Open Erudition with erudition ui to go to another machine's page."
+        assert of_signing_out(page) == SIGN_OUT_HERE_ONLY
 
 
 ACME_MAY_NOT = ("Garden", "Order seeds", "Check the two beds")
@@ -608,8 +618,8 @@ def remove_all(s: Two, name: str = LAPTOP) -> None:
 
 def check_a_page_there_ends_within_two_seconds_and_says_where_to_go(site: Callable[..., Site]) -> None:
     """Rule 5's last: the pairing removed, the switch turned off, signed out,
-    the account's access taken away.
-    Back then finds the visitor's own page, which can't open it any more."""
+    the account's access taken away. Back then finds the visitor's own page,
+    whose login goes on, as the row beside Sign out says on both."""
     s, page = at_the_laptop(site)
 
     def ends(by: Callable[[], object]) -> None:
@@ -635,9 +645,16 @@ def check_a_page_there_ends_within_two_seconds_and_says_where_to_go(site: Callab
     assert s.tell(LAPTOP, "switch", on=True)["why"] is None
     s.machines.sync()
     goes_to(page, LAPTOP)
-    go(page, "#/settings/about")
+    assert of_signing_out(page) == (f"Ends this tab's login on {LAPTOP}. Its login on {DESK} stays: sign out there too, or close the tab. "
+                                    f"To open the page again, go back to {DESK} and open {LAPTOP} again.")
     page.get_by_role("button", name="Sign out of this page").click()
     page.get_by_text(f"You signed out of this page. To open it again, go back to {DESK} and open {LAPTOP} again.").wait_for()
+    page.go_back()
+    page.go_back()
+    page.wait_for_url(re.compile("^http://127"))
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert of_signing_out(page) == (f"Ends this tab's login on {DESK}. If this tab also opened the page of {LAPTOP}, its login there stays: sign out there too, or close the tab. "
+                                    "To open the page again, run erudition ui, or ask the agent in the thread.")
     acme = s.open(DESK, "acme")
     goes_to(acme, LAPTOP)
     without_acme(s.vaults[LAPTOP])
@@ -996,6 +1013,7 @@ def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) 
     row.get_by_text("Only the personal account can change this.").wait_for()
     assert "On. Paired with desk-pc." in squeeze(row.inner_text()) and "tail0000" not in acme.evaluate(HELD)
     assert acme.locator(".tab-machines").get_by_role("button").count() == its_switch(acme).count() == 0
+    assert of_signing_out(acme) == SIGN_OUT_HERE_ONLY
     mine = s.open(LAPTOP, at=MACHINES_TAB)
     its_switch(mine).wait_for()
     s.kill(LAPTOP)
@@ -1028,6 +1046,7 @@ def check_before_the_release_the_tab_is_what_it_was(site: Callable[..., Site]) -
         page.wait_for_timeout(1_500)
         assert page.locator(".settings-tab > *").evaluate_all("all => all.every(el => el.matches('h2, .set[id^=set-machine-]'))")
         assert not [url for url in asked if "/api/machines" in url] and page.locator("#rail .machines").locator("button, [aria-current], p").count() == 0
+        assert of_signing_out(page) == SIGN_OUT_HERE_ONLY
 
 
 # --- the look ----------------------------------------------------------------------

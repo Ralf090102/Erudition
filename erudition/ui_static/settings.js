@@ -20,7 +20,7 @@ import * as captures from "./capture.js";
 import * as access from "./access.js";
 import * as machines from "./machines.js";
 import * as drafts from "./drafts.js";
-import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
+import {homeDoc, homeFailed, refresh, drawRail, opensHere} from "./rail.js";
 import {bar} from "./ridge.js";
 
 const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Context window"],
@@ -252,9 +252,18 @@ function aboutTab(doc) {
       : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
     row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,
       h("small", {class: "licences"}, FONTS.map(([name, file]) => h("a", {href: `/fonts/${file}-OFL.txt`, "data-k": `licence ${file}`}, `${name} licence`)))),
-    row("sign_out", "Sign out", `Ends this tab's login. To open the page again, ${toReopen("erudition ui")}`,
+    row("sign_out", "Sign out", `${whatEnds(doc)} To open the page again, ${toReopen("erudition ui")}`,
       btn("Sign out of this page", signOut, "sign out")),
   ];
+}
+/* A tab has a login of its own on each machine whose page it opened, and
+   signing out ends the one of the page it stands on. */
+const STAYS = "stays: sign out there too, or close the tab.", eitherOf = new Intl.ListFormat("en-GB", {type: "disjunction"});
+function whatEnds(doc) {
+  if (S.elsewhere) return `Ends this tab's login on ${S.elsewhere.host}. Its login on ${S.elsewhere.visitor} ${STAYS}`;
+  const others = opensHere();
+  if (!others.length) return "Ends this tab's login.";
+  return `Ends this tab's login on ${doc.rail.machines.find(machine => machine.this_machine).name}. If this tab also opened the page of ${eitherOf.format(others)}, its login there ${STAYS}`;
 }
 /* Waits for the drafts that are held and the lines on their way to the
    inbox, and stays when one didn't arrive. What it says of a draft follows
