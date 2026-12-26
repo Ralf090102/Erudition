@@ -37,6 +37,8 @@ from walks.stage import Stage
 NUMBERS = st.integers(0, 2**48)
 STEPS = 45
 UNDO_MS = 6000
+LONG = 9.0
+"""Seconds in which a change is sent after its Undo, asked for again and answered."""
 CHANGES = ("write", "hold", "undo")
 OFTEN = (*CHANGES, "field")
 HOLDS = ("a file is held", "the vault is being written")
@@ -420,17 +422,22 @@ class Walk:
         """The trouble, and the change is due after it. A server ends just
         after the change, and the net is away for longer than a change waits
         for its Undo."""
+        control = self.one.map.find(step["k"], self.place(step["tab"]))
+        lets_be = control is not None and (control.kind == "hold" or "asks" in control.more) and lot.random() < 0.5
+        """The change is sent only after its Undo, and its answer comes after that."""
         if one["do"] == "server":
             self.plan.clear()
-            self.plan.extend([{"do": "server", "what": "is killed"}, {"do": "server", "what": "starts"}])
-            return {**step, "then": lot.choice((0, 1.2, 7.0))}
+            self.plan.extend([{"do": "server", "what": "is killed", **({"then": LONG} if lets_be else {})}, {"do": "server", "what": "starts"}])
+            return {**step, "then": lot.choice((0, 1.2) if lets_be else (0, 1.2, 7.0))}
         self.due.append(step)
-        self._goes_on(lot, step, f"{step['k'].partition(' ')[0]} with {title(one)}")
-        if len(self.due) == 1 and one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
-            step["then"] = 0  # who saved goes on writing before it is answered
-            self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
+        if lets_be:
+            step["then"] = LONG
+        else:
+            self._goes_on(lot, step, f"{step['k'].partition(' ')[0]} with {title(one)}")
+            if len(self.due) == 1 and one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
+                step["then"] = 0  # who saved goes on writing before it is answered
+                self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
-            control = self.one.map.find(step["k"], self.place(step["tab"]))
             if control and "asks" in control.more and one["how"] in ("failed", "lost", "never") and lot.random() < 0.75:
                 one = {**one, "times": control.more["asks"]}  # else the second asking hides the first one's end
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)

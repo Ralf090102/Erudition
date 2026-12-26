@@ -848,7 +848,7 @@ class Judge:
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
-        if self.place(look) == "out" and claim.is_held:
+        if self.place(look) == "out" and "has stopped" not in look.out and claim.is_held:
             return ", before the tab was shut out"
         is_refused = claim.since and look.refused > claim.since.refused or self.stopped.get(claim.tab, -1) >= claim.began
         if claim.since and is_refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
@@ -897,7 +897,7 @@ class Judge:
                 one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
             self.typed.remove(one)
-            if self.place(look) == "out" or one.tab in self.ended:
+            if self.place(look) == "out" and "has stopped" not in look.out or one.tab in self.ended:
                 continue
             gone = ", after its note was renamed or deleted" if one.is_orphan else ", as its note couldn't be read" if one.is_unread else ", while its save was on its way" if one.is_later else one.left or self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")

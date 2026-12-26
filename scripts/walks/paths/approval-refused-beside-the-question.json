@@ -1,0 +1,13 @@
+{
+  "name": "an approval is refused, and the form asks whether to drop the text",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery"},
+    {"do": "press", "k": "edit d4", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 85311, "about": "d4"},
+    {"do": "type", "tab": 0, "k": "what draft d4", "text": "[[Bakery]] typedx37n6x **now**", "then": 0},
+    {"do": "key", "key": "Escape", "tab": 0},
+    {"do": "press", "tab": 0, "k": "save draft d4", "how": "click", "then": 7.0}
+  ]
+}

@@ -165,7 +165,7 @@
     if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || (place.closest("form.edit") ? "a form" : "") || place.id || place.className || place.getAttribute("role"), text]);
   }
   /* The draft in whose item it stands. */
-  const draftOf = place => place.closest(".item")?.querySelector("[data-k^='approve '], [data-k^='save draft ']")?.dataset.k.replace(/^.* /, "draft ");
+  const draftOf = place => place.closest(".item")?.querySelector("[data-k^='approve '], [data-k^='what draft ']")?.dataset.k.replace(/^.* /, "draft ");
   new MutationObserver(changes => {
     for (const change of changes) {
       hear(change.target.nodeType === 1 ? change.target : change.target.parentElement);
