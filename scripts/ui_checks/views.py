@@ -1856,7 +1856,7 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
 
 INSTALLING = f"Installing {NEXT}. This page comes back by itself."
 BEFORE = update_world.OLD
-KEEP = f"Running sessions keep {NOW} until they end."
+KEEP = "Running sessions keep the version they began with until they end."
 
 
 class Installed:

@@ -9,9 +9,14 @@ throwaway vault instead of whatever's on the real machine.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+import math
 import os
+import shutil
+import signal
 import time
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -94,19 +99,103 @@ def _this_runs_temp(tmp_path_factory):
     os.environ[own_temp.BASE] = str(tmp_path_factory.getbasetemp())
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _ctrl_c_reaches_what_a_test_starts():
+    """A shell that puts the suite in the background (`&`) has it ignore
+    Ctrl-C. Every program a test starts would take that over, and so would
+    the test's own process: the tests that press it waited in vain."""
+    before = signal.getsignal(signal.SIGINT)
+    if before is signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+FAILED = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    item.stash[FAILED] = item.stash.get(FAILED, False) or report.failed
+
+
+def deleted(folder: Path) -> None:
+    """Deletes a folder of this run, as far as that is possible: what a
+    process still holds stays, and goes with the run's own folder."""
+    # platform: Windows deletes no read-only file, as git's objects are, and pytest leaves those; elsewhere it is the folder that has to be writable.
+    for place, folders, files in os.walk(folder):
+        for path in (os.path.join(place, name) for name in ("", *folders, *files)):
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+OVER: list[tuple[float, Path]] = []
+"""The folders of the tests that passed, each with the time it is emptied."""
+STILL_AT_WORK = 60.0
+
+
+def _empty_those_over(now: float) -> None:
+    """Their names stay taken until the run ends: the next test would get the
+    same paths, and Erudition knows what it has read by its path."""
+    while OVER and OVER[0][0] <= now:
+        _, folder = OVER.pop(0)
+        deleted(folder)
+        folder.mkdir(exist_ok=True)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """What tests share is in the run's folder until its end, and pytest
+    keeps the folders of the last three runs: only a failed one is looked at.
+    A worker's folder is in that of the run which started it."""
+    made = session.config._tmp_path_factory
+    if made._basetemp is None:
+        return
+    if exitstatus == 0 and made._given_basetemp is None:
+        deleted(made._basetemp)
+        return
+    _empty_those_over(math.inf)
+    for folder in made._basetemp.iterdir():
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+
+
 @pytest.fixture(autouse=True)
-def _no_real_home(tmp_path_factory, monkeypatch):
+def _no_real_home(request, tmp_path_factory, monkeypatch):
     """Every test starts with HOME in a temp folder: an approved lock names
     config folders like `~/.claude-work/.claude`, and `denyrules.regenerate`
     rewrites the settings.json in each one that exists, and an upgrade writes
     into the folder of this machine's versions, which Windows names by
-    LOCALAPPDATA. A test that needs its own home sets HOME again."""
+    LOCALAPPDATA. A test that needs its own home sets HOME again.
+
+    What is in its folders is deleted unless it failed, `STILL_AT_WORK` seconds
+    later: a server that it started can still ask one of its programs, and
+    takes no answer for a failed one. pytest's own `tmp_path_retention_policy`
+    does it at once, before what the test changed is undone (what deletes can
+    be among that), and gives the path away again."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
     monkeypatch.delenv("ERUDITION_HOME", raising=False)
+    yield
+    monkeypatch.undo()
+    if not request.node.stash.get(FAILED, False):
+        given = request.node.funcargs or {}  # platform: pytest has let go of them where Ctrl-C ends a run
+        folders = (home, *(given.get(name) for name in ("tmp_path", "short_path")))
+        OVER.extend((time.monotonic() + STILL_AT_WORK, folder) for folder in folders if folder)
+    _empty_those_over(time.monotonic())
+
+
+@pytest.fixture
+def short_path(tmp_path_factory):
+    """As `tmp_path`, but its name doesn't hold the test's: for paths that
+    hold it more than once, or that a program on Windows has to open."""
+    return tmp_path_factory.mktemp("t")
 
 
 THREAD_VARS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT")

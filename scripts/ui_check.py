@@ -17,7 +17,9 @@ start at `ui_world.NOW`, so the vault's dates stay "today". Doctor and the
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
+import functools
 import importlib
 import json
 import os
@@ -62,6 +64,53 @@ first = int(os.environ["UI_CHECK_PORTS"])
 ui.PORTS = range(first, first + 99)
 sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(split_after=float(os.environ["UI_CHECK_SPLIT_AFTER"])), (sys.executable, "-c", "print('{}')")))
 """
+SWEEPER = """\
+import json, os, shutil, signal, socket, sys, time
+folder, over = sys.argv[1], []
+
+def lets_be_deleted(path):
+    # platform: Windows deletes no read-only file, as git's objects are; elsewhere it is the folder that has to be writable.
+    if not os.path.islink(path):
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+
+def is_gone(path):
+    lets_be_deleted(path)
+    for place, folders, files in os.walk(path):
+        for name in [*folders, *files]:
+            lets_be_deleted(os.path.join(place, name))
+    shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+def end_servers():
+    for place, folders, files in os.walk(folder):
+        if os.path.basename(place) == ".erudition" and "ui.json" in files:
+            try:
+                with open(os.path.join(place, "ui.json"), encoding="utf-8") as file:
+                    said = json.load(file)
+                socket.create_connection(("127.0.0.1", said["port"]), 1).close()
+                os.kill(said["pid"], signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+
+for line in sys.stdin:
+    over = [path for path in (*over, line.rstrip("\\n")) if not is_gone(path)]
+away = 0
+for _ in range(200):
+    end_servers()
+    was_away = not os.path.lexists(folder)
+    away = away + 1 if is_gone(folder) and was_away else 0
+    if away == 5:
+        break
+    time.sleep(0.2)
+"""
+"""Deletes one run's folder: of each check that is over, named on a line, and
+all of it once the run has ended, also when that was killed, which is when no
+line can come any more. Until then what still runs writes on, a git that a
+server began among it, so the folder has to stay away for a moment. The
+servers that it ends are those that the folder names and that answer."""
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
 
@@ -903,6 +952,33 @@ def all_the_while(page: Page, seconds: int, change: Callable[[int], object]) -> 
 # --- running ------------------------------------------------------------------
 
 
+@functools.cache
+def this_run() -> tuple[Path, Callable[[Path], None]]:
+    """The one folder that everything this run makes is in, and how to say
+    that a folder in it is no longer needed. A process of its own deletes
+    them (`SWEEPER`), by the Python below this environment, which `uv run
+    --with` takes away with the run."""
+    folder = Path(tempfile.mkdtemp(prefix="ui-check-"))
+    apart: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
+    sweeper = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-I", "-S", "-c", SWEEPER, str(folder)], stdin=subprocess.PIPE,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", cwd=folder.parent, **apart)
+    assert sweeper.stdin
+    said = sweeper.stdin
+
+    def is_over(one: Path) -> None:
+        said.write(f"{one}\n")
+        said.flush()
+
+    def ends() -> None:
+        said.close()
+        sweeper.wait(60)
+        if folder.exists():
+            print(f"left behind: {folder}", file=sys.stderr)
+
+    atexit.register(ends)
+    return folder, is_over
+
+
 @contextmanager
 def world(browser: Browser) -> Iterator[Callable[..., Site]]:
     """Makes servers for one check, each on a fresh vault that goes with it.
@@ -910,18 +986,21 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
     anything."""
     sites: list[Site] = []
     folders: list[Path] = []
+    run, is_over = this_run()
+
+    def another_folder() -> Path:
+        folders.append(Path(tempfile.mkdtemp(prefix="", dir=run)))
+        return folders[-1]
 
     def site(change: Callable[[Path], None], base: ModuleType = ui_world, **context) -> Site:
-        folders.append(Path(tempfile.mkdtemp(prefix="ui-check-")))
-        vault = base.build(folders[-1], Env())
+        vault = base.build(another_folder(), Env())
         change(vault)
         sites.append(Site(browser, vault, **context))
         return sites[-1]
 
     def beside(made: Callable[[Browser, Path], Site]) -> Site:
         """Another kind of `Site`, in a folder of its own."""
-        folders.append(Path(tempfile.mkdtemp(prefix="ui-check-")))
-        sites.append(made(browser, folders[-1]))
+        sites.append(made(browser, another_folder()))
         return sites[-1]
 
     site.beside, site.made = beside, sites  # type: ignore[attr-defined]
@@ -933,7 +1012,7 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
         for s in sites:
             s.close()
         for folder in folders:
-            shutil.rmtree(folder, ignore_errors=True)
+            is_over(folder)
 
 
 VIEWS = ("shell", "home", "thread", "project", "settings", "views", "machines")

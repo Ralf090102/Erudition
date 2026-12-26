@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 
 import pace
 from ui_check import *  # noqa: F403
-from ui_checks.views import read_on
+from update_world import NEXT, NOW
+from ui_checks.views import INSTALLING, Installed, read_on, ready, says_update
 
 from erudition import lint
 
@@ -423,6 +424,101 @@ def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> No
     page.wait_for_timeout(7_000)
     assert len(reloads) == 1 and page.url == f"{s.origin}/#/search" and not page.locator("#gone").is_visible()
     assert page.evaluate("document.querySelector('meta[name=version]').content") == "99.0.0"
+    without_a_server(s)
+
+
+def pressed_install(page: Page) -> None:
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+
+
+def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[..., Site], shots: Path) -> None:
+    """The tab that saw the install begin says so in the bar, as calmly as it
+    says that a new version waits, and on Home for as long as it runs. A
+    server that doesn't come back has stopped, though an install took it."""
+    here = Installed(site(shop, page_world), ready)
+    s, page = here.s, here.tab("#/")
+    says = page.locator("#needs .installing")
+    pressed_install(page)
+    toast(page, INSTALLING).wait_for(state="detached", timeout=20_000)
+    assert says.inner_text() == INSTALLING and page.locator("#needs").get_by_text("ready to install").count() == 0
+    shots_at(page, shots, "installing-home")
+    go(page, "#/waiting")
+    page.locator("#app .installing").get_by_text(INSTALLING).wait_for()
+
+    s.kill()
+    bar(page, INSTALLING).wait_for(timeout=7_000)
+    assert "calm" in (page.locator("#gone").get_attribute("class") or "")
+    shots_at(page, shots, "installing-bar")
+    no_findings(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("#capture-text").fill("Buy string")
+    page.locator("#capture-text").press("Enter")
+    toast(page, "Not added to the inbox: Erudition is being updated.").wait_for(timeout=12_000)
+    assert page.get_by_text("Erudition has stopped").count() == 0
+
+    s.context.clock.run_for(95_000)
+    bar(page, "Erudition has stopped. This page is from").wait_for(timeout=7_000)
+    assert "calm" not in (page.locator("#gone").get_attribute("class") or "")
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    without_a_server(s)
+
+
+def check_no_answer_to_the_install_button_is_said_until_the_server_is_back(site: Callable[..., Site]) -> None:
+    here = Installed(site(shop, page_world), ready)
+    page = here.tab()
+    page.get_by_role("button", name="Install", exact=True).click()
+    here.s.kill()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+    said = page.locator("#app .update").get_by_text("Erudition has stopped.")
+    said.wait_for()
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    said.wait_for(state="detached", timeout=3_000)
+    says_update(page, f"Erudition {NEXT} is ready to install.")
+    page.get_by_role("button", name="Install", exact=True).wait_for()
+    assert here.machine.ran() == []
+    without_a_server(here.s)
+
+
+def check_health_says_its_version_before_the_vault_is_read(site: Callable[..., Site], shots: Path) -> None:
+    """As after an update: a server that has just started takes seconds."""
+    s, held = site(shop, page_world), []
+    s.page.route("**/api/home*", held.append)
+    s.page.goto(f"{s.origin}/#/health")
+    s.page.reload()
+    line = s.page.locator("#health").get_by_text(f"This page runs Erudition {ui.erudition.__version__}.")
+    line.wait_for()
+    shots_at(s.page, shots, "health-early")
+    s.page.unroute("**/api/home*")
+    for route in held:
+        with maybe_given_up():
+            route.continue_()
+    s.page.get_by_role("heading", name="Machines").wait_for()
+    assert line.count() == 0
+
+
+def check_a_reload_that_takes_its_time_is_asked_for_once(site: Callable[..., Site]) -> None:
+    """The document lives on until the next one comes, and what brought the
+    reload comes again meanwhile: the timer, and each answer of the server.
+    One that somebody stops, as with Esc, is asked for again."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    reloads, held = loads(page), []
+    page.route(f"{s.origin}/", held.append)
+    s.kill()
+    s.start("99.0.0")
+    until(lambda: page.wait_for_timeout(50) or bool(held), 8)
+    page.wait_for_timeout(3_000)
+    assert len(reloads) == 1, reloads
+
+    s.context.new_cdp_session(page).send("Page.stopLoading")
+    until(lambda: page.wait_for_timeout(50) or len(held) == 2, 12)
+    held[1].continue_()
+    page.wait_for_selector("#app[aria-busy=false]")
+    page.wait_for_timeout(1_500)
+    assert len(reloads) == 2 and not page.locator("#gone").is_visible()
     without_a_server(s)
 
 
@@ -1059,6 +1155,33 @@ def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots
     assert not page.locator("#rail").is_visible() and page.url.endswith("#/memories")
     page.set_viewport_size({"width": 900, "height": 900})
     assert page.locator("#rail").is_visible() and not menu.is_visible()
+
+
+def check_the_sidebar_says_the_whole_version_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    """v22/08, rule 2: as Health and Settings do, beside the name, on one line
+    and whole. Under 900 px the sidebar is the menu's sheet."""
+    s = site(shop, page_world)
+    says = {"erudition": "0.25.0"}
+    answers(s.context, "/api/home", lambda home: home.update(says))
+    page = s.beside(SHOP, at="#/")
+    version, name = page.locator("#version"), page.locator("#rail .brand-name")
+    for given in ("0.25.0", "0.25.10", "10.25.10"):
+        says["erudition"] = given
+        poll(page)
+        soon(page, lambda given=given: version.text_content() == given)
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            for width in (1280, 900, 560, 400):
+                page.set_viewport_size({"width": width, "height": 900})
+                if width < 900 and not page.locator("#rail").is_visible():
+                    page.get_by_role("button", name="Menu", exact=True).click()
+                page.locator("#rail").wait_for()
+                inner = page.locator("#rail .rail-top").evaluate("el => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)")
+                here, beside = version.bounding_box(), name.bounding_box()
+                assert here and beside and here["x"] >= beside["x"] + beside["width"] + 4 and here["x"] + here["width"] <= inner + 0.5, (given, width, here, beside, inner)
+                assert here["height"] < 24 and version.evaluate("el => el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === 'inline'"), (given, width, here)
+                if given == "0.25.10":
+                    page.screenshot(path=shots / f"version-{width}-{scheme}.png")
 
 
 def check_slash_focuses_search_at_every_width(site: Callable[..., Site]) -> None:

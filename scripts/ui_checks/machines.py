@@ -461,7 +461,7 @@ def much_to_do(home: dict) -> None:
     would push, and a version to install."""
     home["sync"] = {"state": "held", "at": None, "lines": [], "files": ["System/machines.toml"], "version": "first"}
     update = {"state": "ready", "line": "Erudition 0.99.0 is ready to install.", "installed": "0.98.0", "to": "0.99.0", "looked": None,
-              "button": {"label": "Install", "to": "0.99.0", "ask": "Install 0.99.0? Running sessions keep 0.98.0 until they end."}}
+              "button": {"label": "Install", "to": "0.99.0", "ask": "Install 0.99.0? Running sessions keep the version they began with until they end."}}
     home["update"] = update
     if home["waiting"]["state"] == "ok" and not any(item["kind"] == "update" for item in home["waiting"]["items"]):
         home["waiting"]["items"].insert(0, {**home["waiting"]["items"][0], "kind": "update", "title": update["line"], "detail": None, "note": None,

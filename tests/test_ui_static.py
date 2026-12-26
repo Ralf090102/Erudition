@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import erudition
-from erudition import ui
+from erudition import ui, upgrade
 from test_ui_server import start, vault  # noqa: F401  (fixtures)
 
 FOLDER = Path(ui.__file__).parent / "ui_static"
@@ -161,15 +161,16 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
             and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
 
 
-LEFT_OVER = {"health.js healthPanel"}
-"""Known and not removed yet: `health.js` is outside v21/05's files."""
+def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
+    """After that it says that Erudition has stopped, which is wrong before."""
+    said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))
+    assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
 
 def test_no_script_exports_what_nothing_uses():
     """A part of a view that moved to another script leaves nothing behind
     (`log.js` kept Home's old story for two releases)."""
-    dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
-    assert set(dead) <= LEFT_OVER, dead
+    assert _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS}) == []
 
 
 # --- v22/06: a page seen from another machine ---------------------------------
@@ -185,7 +186,6 @@ IN_SCRIPTS = {
     ("access.js", " in your own terminal, and this page takes over."): OWN,
     ("access.js", " in your own terminal adds one."): OWN,
     ("dom.js", "${label} on this machine"): SAT_AT,
-    ("health.js", "This machine is fine"): NAMED,
     ("health.js", "this machine"): OWN,
     ("health.js", "Notes haven't been checked on this machine."): NAMED,
     ("health.js", "this machine is fine"): NAMED,

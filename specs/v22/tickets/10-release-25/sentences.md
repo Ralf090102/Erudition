@@ -47,6 +47,10 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 **08 part E** wrote its own sentences into the Recovery section.
 
+**08 part D2**, near "Update on the page"
+
+- The last lines of an upgrade name each account that still needs `erudition bootstrap`, or say that there is nothing to do.
+
 ## CLAUDE.md
 
 **01**
@@ -99,3 +103,19 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 **07**
 
 - Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
+
+**08 part D1**
+
+- A name on `changes.Sources.value` stands for one thing in every builder: documents of one moment share it. A new document joins `test_documents_of_one_look_are_what_each_is_alone`.
+- The look is followed in every view (`settings.followed`). Home carries `access_mark` and `machines_mark`, which say only that the owner's table or machines may have changed.
+- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. A note, Objectives and Memories use it; a project and a thread wait for the end of typing.
+
+**08 part D2**
+
+- `tests/conftest.py` empties a passed test's folders 60 seconds after it, so `tmp_path_retention_policy` isn't set. Use `short_path` for paths that Windows has to open.
+- `scripts/ui_check.py` has a second process that deletes its run's folder however it ends.
+- What an upgrade says at its end comes from `upgrade.left_to_do`.
+
+## DESIGN.md
+
+- **08 part D2:** The bar is `panel` with `panel-text` also while an update that this tab saw begin installs.
