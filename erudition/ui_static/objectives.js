@@ -72,7 +72,9 @@ function take(path, {sections, writable}) {
 }
 
 /* It was asked on an item, whose `id` it is, or by saving an `edit`. A list
-   that is older than the one shown is left, and the view is read again. */
+   that is older than the one shown is left, and the view is read again. One
+   that was read while this was on its way can be from before it: then it
+   hasn't the line. */
 async function change(path, request, {edit = null, id = null}, done) {
   const turn = orderOf(path).ask();
   S.changes++;
@@ -87,7 +89,7 @@ async function change(path, request, {edit = null, id = null}, done) {
     if (edit) saved(edit);
     for (const other of rewords(path)) if (other.line === request.line) other.line = said.line;
   }
-  if (isNews) take(path, said);
+  if (isNews || made && !items(path).some(({line}) => line === said.line)) take(path, said);
   if (made) {
     done(said.line);
     said.warnings.forEach(text => notify(text));
