@@ -973,7 +973,7 @@ def test_a_tab_at_the_door_keeps_its_machine_paired(open_door):
     tab, now = open_door.tab(), time.time()
     open_door.server.session.clock = lambda: now + 6 * DAY
     assert looks(tab) == (200, None)
-    assert [one.used for one in open_door.server.host.pairings()] == [dt.date.fromtimestamp(now + 6 * DAY)]
+    assert [one.used for one in open_door.server.host.pairings()] == [dt.datetime.fromtimestamp(now + 6 * DAY, dt.timezone.utc).date()]
 
 
 def test_a_tab_that_closes_at_the_door_sends_what_it_held(open_door, vault):
