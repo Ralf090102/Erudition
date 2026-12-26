@@ -9,9 +9,13 @@ throwaway vault instead of whatever's on the real machine.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
+import shutil
+import signal
 import time
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -94,8 +98,51 @@ def _this_runs_temp(tmp_path_factory):
     os.environ[own_temp.BASE] = str(tmp_path_factory.getbasetemp())
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _ctrl_c_reaches_what_a_test_starts():
+    """A shell that puts the suite in the background (`&`) has it ignore
+    Ctrl-C. Every program a test starts would take that over, and so would
+    the test's own process: the tests that press it waited in vain."""
+    before = signal.getsignal(signal.SIGINT)
+    if before is signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+FAILED = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    item.stash[FAILED] = item.stash.get(FAILED, False) or report.failed
+
+
+def deleted(folder: Path) -> None:
+    """Deletes a folder of this run, as far as that is possible: what a
+    process still holds stays, and goes with the run's own folder."""
+    # platform: Windows deletes no read-only file, as git's objects are, and pytest leaves those; elsewhere it is the folder that has to be writable.
+    for place, folders, files in os.walk(folder):
+        for path in (os.path.join(place, name) for name in ("", *folders, *files)):
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """What tests share is in the run's folder until its end, and pytest
+    keeps the folders of the last three runs: only a failed one is looked at.
+    A worker's folder is in that of the run which started it."""
+    made = session.config._tmp_path_factory
+    if exitstatus == 0 and made._given_basetemp is None and made._basetemp is not None:
+        deleted(made._basetemp)
+
+
 @pytest.fixture(autouse=True)
-def _no_real_home(tmp_path_factory, monkeypatch):
+def _no_real_home(request, tmp_path_factory, monkeypatch):
     """Every test starts with HOME in a temp folder: an approved lock names
     config folders like `~/.claude-work/.claude`, and `denyrules.regenerate`
     rewrites the settings.json in each one that exists, and an upgrade writes
@@ -107,6 +154,18 @@ def _no_real_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
     monkeypatch.delenv("ERUDITION_HOME", raising=False)
+    yield
+    if not request.node.stash.get(FAILED, False):
+        for folder in (home, *(request.node.funcargs.get(name) for name in ("tmp_path", "short_path"))):
+            if folder:
+                deleted(folder)
+
+
+@pytest.fixture
+def short_path(tmp_path_factory):
+    """As `tmp_path`, but its name doesn't hold the test's: for paths that
+    hold it more than once, or that a program on Windows has to open."""
+    return tmp_path_factory.mktemp("t")
 
 
 THREAD_VARS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT")

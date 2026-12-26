@@ -1,0 +1,80 @@
+"""What a run of this suite leaves behind, and what it takes over from the
+shell it is started in (v22/08, fixes 18 and 19). Each test starts a small
+run of its own with the suite's settings and its `conftest.py`."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import own_temp
+
+TESTS = Path(__file__).resolve().parent
+PROBE = '''\
+import os
+from pathlib import Path
+import pytest
+
+def fills(folder):
+    """As git leaves a repo: Windows deletes no read-only file, and
+    elsewhere it is a read-only folder whose files can't be deleted."""
+    objects = folder / "repo" / "objects"
+    objects.mkdir(parents=True)
+    (objects / "ab12").write_text("kept by git")
+    (objects / "ab12").chmod(0o444)
+    objects.chmod(0o555)
+
+@pytest.fixture(scope="module")
+def shared(tmp_path_factory):
+    fills(tmp_path_factory.mktemp("shared"))
+
+def test_passes(tmp_path, shared):
+    fills(tmp_path), fills(Path.home())
+
+def test_is_skipped(tmp_path):
+    fills(tmp_path)
+    pytest.skip("not here")
+
+def test_fails(tmp_path):
+    fills(tmp_path), fills(Path.home())
+    assert "RED" not in os.environ
+'''
+
+
+def runs(*args: str, **more) -> subprocess.CompletedProcess:
+    """A suite of its own. It is no worker of the one that this test is in."""
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_") and name != own_temp.BASE}
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-c", str(TESTS.parent / "pyproject.toml"), "--rootdir", str(TESTS.parent), "-p", "conftest", *args],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd=TESTS.parent,
+                          **{**more, "env": {**kept, "PYTHONPATH": str(TESTS), **more.get("env", {})}})
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
+@pytest.mark.parametrize("red", [False, True], ids=["all passed", "one failed"])
+def test_a_run_keeps_only_the_folders_of_what_failed(tmp_path, red, workers):
+    probe, temp = tmp_path / "probe" / "test_probe.py", tmp_path / "temp"
+    probe.parent.mkdir(), temp.mkdir()
+    probe.write_text(PROBE, encoding="utf-8")
+
+    done = runs("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(temp), **({"RED": "1"} if red else {})})
+
+    assert ("1 failed, 1 passed, 1 skipped" if red else "2 passed, 1 skipped") in done.stdout, done.stdout
+    left = [file for file in temp.rglob("ab12") if not any(part.is_symlink() for part in file.parents)]
+    assert sorted(file.parents[2].name.rstrip("0123456789") for file in left) == (["home", "shared", "test_fails"] if red else [])
+    assert red or not list(temp.glob("*/pytest-[0-9]*")), "the run's own folder"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no shell there has a program ignore Ctrl-C")
+def test_a_suite_that_a_shell_put_in_the_background_can_press_ctrl_c():
+    """`&` starts it with Ctrl-C ignored, which every program that it starts
+    takes over: the server under test never ended, and a press in the test's
+    own process did nothing."""
+    pressing = [f"{TESTS / 'test_ui_server.py'}::test_ctrl_c_stops_it",
+                f"{TESTS / 'test_page_speed.py'}::test_no_later_signal_breaks_into_the_way_out"]
+    done = runs(*pressing, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+    assert "3 passed" in done.stdout, done.stdout

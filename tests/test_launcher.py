@@ -449,22 +449,41 @@ def test_each_shell_takes_the_same_form_of_current(broken, tmp_path, shell):
     assert ran == {**dict.fromkeys(ran, "0.22.10"), "as it is": "0.9.0"}
 
 
-STARTS, SWITCHES = 500, 100
+STARTS, MOMENTS = 500, 10
+MOMENT, REST = 0.02, 0.3
+"""Seconds that `current` is changed without a pause, and seconds until it is
+again. An upgrade changes it once and a way back is minutes later, while a
+start on Windows looks three times within a tenth of a second: a writer that
+never rested took all three from it now and then (2 of 500 starts on a loaded
+PC). The rest is longer than a start looks, so no more than one look of a
+start meets a change."""
+TAKEN_AWAY = 0.023
+"""The longest that Windows took the name away while the file was replaced."""
 
 
 @pytest.mark.timeout(600)
-def test_no_start_fails_while_current_is_changed(tmp_path):
-    """Each start reads `current` anew; the writer is the one an upgrade uses
-    and never rests while something starts: with 100 changes in all, a
-    launcher on Windows that looked only once went unnoticed."""
-    machine = Machine(tmp_path, "windows" if WINDOWS else "posix", "0.22.0", "0.23.0")
+@pytest.mark.parametrize("away", [0, TAKEN_AWAY], ids=["as this system replaces it", "as Windows does when that is slow"])
+def test_no_start_fails_while_current_is_changed(tmp_path, away):
+    """Each start reads `current` anew; the writer is the one an upgrade uses.
+    With the name taken away, a launcher that looked only once fails here on
+    every system; the shell's isn't run with it, since no replace elsewhere
+    leaves a moment without the name."""
+    machine = Machine(tmp_path, "windows" if WINDOWS or away else "posix", "0.22.0", "0.23.0")
     there = Versions(machine.home)
     with ThreadPoolExecutor(4) as pool:
         running = [pool.submit(machine.run, "--version") for _ in range(STARTS)]
-        for turn in itertools.count():
-            if turn >= SWITCHES and all(one.done() for one in running):
+        for moment in itertools.count():
+            if moment >= MOMENTS and all(one.done() for one in running):
                 break
-            there.switch(("0.22.0", "0.23.0")[turn % 2])
+            until = time.monotonic() + MOMENT
+            for version in itertools.cycle(("0.22.0", "0.23.0")):
+                if away:
+                    (machine.home / "current").unlink()
+                    time.sleep(away)
+                there.switch(version)
+                if time.monotonic() >= until and version == ("0.22.0", "0.23.0")[moment % 2]:
+                    break
+            time.sleep(REST)
     said = Counter((done.returncode, done.stdout.strip(), done.stderr) for done in (one.result() for one in running))
     assert set(said) == {(0, b"erudition 0.22.0", b""), (0, b"erudition 0.23.0", b"")} and min(said.values()) >= STARTS // 10, said
 
