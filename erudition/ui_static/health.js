@@ -1,35 +1,18 @@
-/* Health: each machine's doctor report and the notes' lint, folded under
-   one line. Home shows it below its columns; the `health` route shows it
-   open, under its summary. This machine's row says which version it uses, and
-   its button installs another (`updatePart`). */
+/* Health: each machine's doctor report and the notes' lint, under one line
+   that sums them up. This machine's row says which version it uses, and its
+   button installs another (`updatePart`). */
 
 import {S, address, draw, drawSoon, here, passFocus} from "./state.js";
-import {h, btn, muted, table, fold, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
+import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
 
-/* `open` is the key the fold's state is kept under: Home's, by default,
-   and the route's own, so a visit to one leaves the other as it was. */
-export const below = (key, name, line, body, open = key) => h("section", {id: key}, fold(open, [h("b", {}, name), h("span", {class: "muted"}, ` ${line}`)], h("div", {class: "small"}, body)));
-export const foldState = panel => panel.state === "error" ? "Couldn't be read" : "Off";
-
 function machineTrouble(machine) {
   const count = Object.values(machine.accounts).reduce((sum, account) => sum + account.failed.length, 0);
   return {failed: `${machine.host}: ${plural(count, "check")} failed`, silent: `${machine.host} is silent`,
     never: `${machine.host} has never reported`, unreadable: `${machine.host}: report can't be read`}[machine.state];
-}
-/* The notes' errors come first, then their warnings, then the machines,
-   so the line never says "fine" over counts that aren't (F5). */
-function healthLine(panel, running) {
-  const trouble = panel.machines.map(machineTrouble).filter(Boolean), count = panel.machines.length, lint = panel.lint;
-  const fine = count === 1 ? "This machine is fine" : count === 2 ? "Both machines fine" : `All ${count} machines fine`;
-  const machines = trouble.length > 2 ? `${trouble.length} of ${count} machines need a look` : trouble.join(", ") || fine;
-  const notes = lint && (lint.errors || lint.warnings) ? `${[lint.errors ? plural(lint.errors, "error") : null, lint.warnings ? plural(lint.warnings, "warning") : null]
-    .filter(Boolean).join(" and ")} in notes` : null;
-  const line = notes ? `${notes}; ${machines.charAt(0).toLowerCase()}${machines.slice(1)}` : machines;
-  return here(running ? `${line}, checking now` : line);
 }
 /* As `pins.older` has it: what isn't `1.2.3`, such as a build of one's own,
    is older than each that is. */
@@ -151,13 +134,8 @@ const apart = panel => panel.state === "ok" && panel.machines.some(machine => ma
 
 const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(hoursSince(panel.lint.checked_at))}.`
   : here("Notes haven't been checked on this machine.");
-export function healthPanel(panel, running, open = "health") {
-  if (panel.state !== "ok") return below("health", "Health", foldState(panel), [stateText(panel, "health"), apart(panel)], open);
-  return below("health", "Health", healthLine(panel, running), [panel.message ? h("p", {class: "bad"}, here(panel.message)) : null,
-    table(panel.machines.map(machine => machineRow(machine, panel))), apart(panel), panel.problems.map(problemRow), h("p", {class: "muted"}, lintLine(panel))], open);
-}
 
-/* --- the route: the same report, open, under its summary --- */
+/* --- the route --- */
 
 export const load = () => refresh();
 const checksOf = (panel, key) => panel.machines.reduce((all, machine) => all + Object.values(machine.accounts).reduce((n, account) => n + account[key].length, 0), 0);

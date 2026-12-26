@@ -1061,6 +1061,33 @@ def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots
     assert page.locator("#rail").is_visible() and not menu.is_visible()
 
 
+def check_the_sidebar_says_the_whole_version_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    """v22/08, rule 2: as Health and Settings do, beside the name, on one line
+    and whole. Under 900 px the sidebar is the menu's sheet."""
+    s = site(shop, page_world)
+    says = {"erudition": "0.25.0"}
+    answers(s.context, "/api/home", lambda home: home.update(says))
+    page = s.beside(SHOP, at="#/")
+    version, name = page.locator("#version"), page.locator("#rail .brand-name")
+    for given in ("0.25.0", "0.25.10", "10.25.10"):
+        says["erudition"] = given
+        poll(page)
+        soon(page, lambda given=given: version.text_content() == given)
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            for width in (1280, 900, 560, 400):
+                page.set_viewport_size({"width": width, "height": 900})
+                if width < 900 and not page.locator("#rail").is_visible():
+                    page.get_by_role("button", name="Menu", exact=True).click()
+                page.locator("#rail").wait_for()
+                inner = page.locator("#rail .rail-top").evaluate("el => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)")
+                here, beside = version.bounding_box(), name.bounding_box()
+                assert here and beside and here["x"] >= beside["x"] + beside["width"] + 4 and here["x"] + here["width"] <= inner + 0.5, (given, width, here, beside, inner)
+                assert here["height"] < 24 and version.evaluate("el => el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === 'inline'"), (given, width, here)
+                if given == "0.25.10":
+                    page.screenshot(path=shots / f"version-{width}-{scheme}.png")
+
+
 def check_slash_focuses_search_at_every_width(site: Callable[..., Site]) -> None:
     s = site(normal)
     for width in (1280, 400):

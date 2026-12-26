@@ -162,7 +162,8 @@ td:first-child { min-width: 88px; }
 .brand .mark rect { fill: var(--accent-fill); }
 .brand .mark path { fill: var(--accent-fill-fg); }
 .brand-name { font: 400 var(--typography-brand-font-size)/0.95 var(--typography-brand-font-family); letter-spacing: 0.04em; text-transform: uppercase; }
-#version { margin-left: auto; }
+.brand a { flex: none; }
+#version { margin-left: auto; padding-left: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #find { position: relative; margin-top: 14px; }
 #find input { padding-right: 32px; background: none; }
 #find input::-webkit-search-cancel-button { display: none; }
