@@ -1465,6 +1465,45 @@ def _started_again(s: Site) -> Site:
     return s
 
 
+def check_a_groups_card_says_what_its_threads_do_under_its_whole_name(site: Callable[..., Site]) -> None:
+    """The most urgent state and how many are in each, a project's letter only
+    beside another one, and a name that has no room on the screen whole in the
+    text and in its tip."""
+    long = ("Bread week and all " * 11)[:200].strip()
+    rows = [row(name, title, share, state, ridge=None, turns=None, frees=None) for name, title, share, state in (
+        ("thread-b", "Import the old tickets", 0.36, "working"), ("thread-c", "Weekly digest", 0.22, "working"), ("thread-d", "Shelf labels", 0.12, "idle"),
+        ("thread-e", "Oven times", 0.1, "waiting"), ("thread-f", "Flour prices", 0.08, "working"))]
+    given = grouped([*threads()[:1], *rows], {"works": (long, ["thread-b", "thread-c", "thread-d"]), "waits": ("Ovens", ["thread-e", "thread-f"])})
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    texts = [squeeze(text).upper() for text in inner_texts(page.locator("#app .group"))]
+    assert len(texts) == 2 and texts[0].startswith("3 THREADS · 2 WORKING BREAD WEEK AND ALL") and texts[0].endswith(" WORKING"), texts
+    assert texts[1].startswith("2 THREADS · 1 WORKING · 1 WAITING ON YOU OVENS OVEN TIMES") and texts[1].endswith(" WAITING ON YOU"), texts
+    name = page.locator("#app .group-name").first
+    assert name.text_content() == name.get_attribute("title") == long
+    assert name.locator("bdi").evaluate("el => el.scrollWidth > el.clientWidth") and name.bounding_box()["height"] < 30  # type: ignore[index]
+
+
+def check_a_group_folded_in_another_tab_stays_open_round_the_focus(site: Callable[..., Site]) -> None:
+    """Also when that is on the button of who else is open, or on one of their
+    links, which is no card of the group's."""
+    given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, {"g": 2}, ["g"])
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    others = page.locator("[data-k='others g']")
+    others.click()
+    for held in ("others g", "card g-more-1", "card thread-c"):
+        page.locator(f"[data-k='{held}']").focus()
+        given["grouped"][0]["is_open"] = False
+        poll(page)
+        page.wait_for_timeout(400)
+        assert is_unfolded(page) and focused(page) == held, held
+        page.locator("[data-k=title]").focus()
+        soon(page, lambda: not is_unfolded(page))
+        given["grouped"][0]["is_open"] = True
+        poll(page)
+        soon(page, lambda: is_unfolded(page))
+        settled(page)
+
+
 def check_a_thread_that_waits_in_a_folded_group_keeps_its_line(site: Callable[..., Site]) -> None:
     rows = threads()
     rows[1]["state"] = "waiting"

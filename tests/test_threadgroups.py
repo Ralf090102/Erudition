@@ -17,12 +17,13 @@ import threading
 import time
 from collections.abc import Callable, Collection
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import page_world
 import ui_world
-from erudition import threadgroups, threadpage
+from erudition import threadgroups, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.threadgroups import Known, Word
 from test_page_data import Page
@@ -199,8 +200,8 @@ class Tab(Page):
             until(self.rests)
 
 
-def until(holds: Callable[[], object]) -> None:
-    end = time.perf_counter() + 60
+def until(holds: Callable[[], object], seconds: float = 60) -> None:
+    end = time.perf_counter() + seconds
     while not holds():
         assert time.perf_counter() < end, "it never came"
         time.sleep(0.01)
@@ -371,6 +372,32 @@ def test_a_group_stands_where_its_fullest_thread_does_and_says_the_most_urgent_s
     assert [project["letter"] for project in row["projects"]] == ["B"], "the Garden's note names no repo here"
 
 
+def test_a_groups_row_is_made_of_all_its_threads_also_of_those_that_are_quiet_or_elsewhere(world, tab):
+    """Rules 2, 3, 4, 8 and 9 on one group: two threads that work for hours on
+    Home, and three quiet ones which were written after them."""
+    note = world.vault / "01-Projects/Garden/Garden.md"
+    note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", "type: project\nrepo: Garden\n"), encoding="utf-8")
+    ages = {"full": 600, "small": 580, "first": 500, "last": 300, "second": 400}
+    for name, ago in ages.items():
+        world.thread(name, ago=ago, tokens=90_000 if name == "full" else 10_000, folder="Garden" if name == "last" else "Shop-Site")
+        world.says[name]["group"] = {"id": "bread", "name": f"As {name} has it"}
+    page = tab()
+    T3Code(world, page, works=["full", "small"])
+    page.told()
+    since = {name: ui_world.NOW.astimezone(dt.timezone.utc) - dt.timedelta(minutes=ago) for name, ago in ages.items()}
+    home, project = row_of(page.home()), row_of(page.project())
+    assert home and project
+    for row, more, elsewhere in ((home, ["last", "second", "first"], 0), (project, ["second", "first"], 1)):
+        assert (row["name"], row["threads"], row["total"], [one["thread"] for one in row["more"]], row["elsewhere"]) == (
+            "As last has it", ["full", "small"], 2 + len(more), more, elsewhere)
+        assert (row["state"], row["working"], row["waiting"]) == ("working", 2, 0)
+        assert dt.datetime.fromisoformat(row["since"].replace("Z", "+00:00")) == since["small"]
+    assert [[one["letter"] for one in row["projects"]] for row in (home, project)] == [["B", "G"], ["B"]], "the Garden has a quiet one only"
+    threadpage.lookup(world.vault, "second").transcript.unlink()
+    row = row_of(page.home())
+    assert row and (row["total"], [one["thread"] for one in row["more"]]) == (4, ["last", "first"])
+
+
 def said_of(world: World, thread: str, status: str = "completed", pending: int = 0) -> threadpage.T3Said:
     """`t3 thread show`'s word on a thread of the world without a program."""
     says = {**page_world.T3_SHOWN, **world.says.get(thread, {})}
@@ -473,7 +500,7 @@ def test_a_tab_that_is_looked_at_again_has_its_groups_at_once_and_asks_for_the_l
         assert "one" in t3_code.shows()
     assert t3_code.lists() == []
     assert row_of(page.home()) == before
-    until(lambda: {"p-page", "p-tools"} <= set(t3_code.lists()))
+    until(lambda: {"p-page", "p-tools"} <= set(t3_code.lists()), page.server.t3.limits.t3_every - 3)
 
 
 def test_a_t3_code_too_old_to_know_of_groups_leaves_every_card_alone(world, tab):
@@ -514,6 +541,60 @@ def test_a_slow_list_holds_up_no_answer_and_no_row_becomes_a_card(world, tab):
     cakes, bread = row_of(document, "cakes"), row_of(document)
     assert cakes and (cakes["is_lone"], cakes["total"], [one["thread"] for one in cakes["more"]]) == (False, 2, ["its-other"])
     assert bread and (bread["is_lone"], bread["total"], bread["more"]) == (False, 2, [])
+
+
+def test_who_else_is_open_isnt_told_before_the_list_of_each_project_on_home_is_there(world, tab, clock):
+    for name, ago, project in (("one", 5, "p-page"), ("quiet", 500, "p-page"), ("far", 6, "p-tools"), ("far-quiet", 500, "p-tools")):
+        world.thread(name, ago=ago, projectId=project, folder="Tools" if project == "p-tools" else "Shop-Site")
+    page = tab()
+    t3_code = T3Code(world, page, lost=["p-tools", str(world.root / "code/Tools")])
+    page.told()
+    row = row_of(page.home())
+    assert row and (sorted(row["threads"]), row["total"], row["more"]) == (["far", "one"], 2, None)
+    t3_code.lost = ()
+    page.stays_open(clock, 130, step=10)
+    row = row_of(page.home())
+    assert row and (row["total"], [one["thread"] for one in row["more"]]) == (4, ["quiet", "far-quiet"])
+
+
+def test_a_word_is_as_new_as_its_question_however_late_the_answer_comes(world, tab, clock):
+    """Of `show` and the list, each once held up while the other one, asked
+    for later, has the news."""
+    for name in ("one", "two"):
+        world.thread(name)
+    page = tab()
+    T3Code(world, page, works=["one"])
+    page.told()
+
+    def is_in(group: str) -> bool:
+        return "one" in (row_of(page.home(), group) or {"threads": []})["threads"]
+
+    def goes_over_to(group: str, asker: ui.T3Watch | ui.T3Lists, held: str, after: float, other: float) -> None:
+        """`after` so many seconds `asker` asks about `held`, and gets the
+        answer once that of the `other`, asked for later, was heard."""
+        ask, asked, let_go = asker.ask, threading.Event(), threading.Event()
+
+        def answers(what: str) -> Any:
+            found = ask(what)
+            if what == held:
+                asked.set()
+                assert let_go.wait(60)
+            return found
+
+        asker.ask = answers
+        clock.passes(after)
+        page.home()
+        assert asked.wait(30)
+        world.says["one"]["group"] = {"id": group, "name": NAMES[group]}
+        clock.passes(other)
+        until(lambda: is_in(group))
+        asker.ask = ask
+        let_go.set()
+        until(lambda: page.home() and page.rests())
+        assert is_in(group), held
+
+    goes_over_to("cakes", page.server.t3, "one", after=16, other=61)
+    goes_over_to("bread", page.server.t3.lists, "p-page", after=61, other=16)
 
 
 def test_a_quiet_thread_that_left_its_group_is_gone_by_the_lists_word_though_show_is_old(world, tab, clock):
@@ -698,6 +779,9 @@ def test_an_open_group_is_remembered_for_the_account_and_over_a_new_server(world
     assert (row_of(again.home()) or {})["is_open"], "a new server, and another setting saved since"
     assert again.ask("/api/fold-group", {"group": "bread", "open": False}) == (200, {"ok": True})
     assert not (row_of(again.home()) or {})["is_open"] and threadpage.settings(world.vault, "personal")["today_lines"] == 20
+    assert work.ask("/api/fold-group", {"group": "bread", "open": True}) == (200, {"ok": True})
+    assert [threadpage.open_groups(world.vault, account) for account in ACCOUNTS] == [[], ["bread"]], "each account's own"
+    assert [(row_of(one.home()) or {})["is_open"] for one in (page, work)] == [False, True]
 
 
 def test_fifty_open_groups_are_remembered_and_the_one_opened_first_goes(vault):
