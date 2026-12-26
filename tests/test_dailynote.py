@@ -172,6 +172,13 @@ def test_a_file_without_a_json_object_reads_as_empty(tmp_path, text):
     assert dailynote.read_json(path) == {}
 
 
+def test_a_json_file_with_a_byte_order_mark_is_read(tmp_path):
+    """PowerShell 5 writes the mark with `Set-Content -Encoding utf8`."""
+    path = tmp_path / "settings.json"
+    path.write_text('{"name": "Günter"}', encoding="utf-8-sig")
+    assert dailynote.read_json(path) == {"name": "Günter"}
+
+
 def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(tmp_path):
     """Nor does it get one that it hadn't."""
     world = access_world.build(tmp_path)

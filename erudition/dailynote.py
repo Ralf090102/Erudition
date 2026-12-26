@@ -25,6 +25,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from erudition.manifest import text_in
+
 WORKDIR = ".erudition"
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
@@ -184,7 +186,7 @@ def read_json(path: Path) -> dict:
     """The JSON object in `path`; empty when the file is missing, unreadable,
     nested too deep to read or holds anything else."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text_in(path.read_bytes()))
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}

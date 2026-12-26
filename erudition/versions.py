@@ -32,8 +32,11 @@ is read as well, uv's program stays and is bridged (`erudition.launcher`).
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import csv
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -253,18 +256,36 @@ def _patiently(do: Callable[[], object]) -> None:
 class Versions:
     """The versions under `home`. `step` is told each step that is done, so
     that a test can end the process there. `problems`: what couldn't be
-    written or deleted and stops no upgrade."""
+    written or deleted and stops no upgrade. `damaged`: the versions that
+    count as ones that can't run, and why (`look_for_damage`)."""
 
     def __init__(self, home: Path, step: Callable[[str], None] = lambda name: None) -> None:
         self.home, self.folders, self.step = home, home / "versions", step
         self.problems: list[str] = []
+        self.damaged: dict[str, str] = {}
 
     def folder(self, version: str) -> Path:
         return self.folders / version
 
     def is_whole(self, version: str) -> bool:
         python, program = (str(self.folder(version) / name) for name in (PYTHON, PROGRAM))
-        return has(python) and os.access(python, os.X_OK) and has(program)
+        return version not in self.damaged and has(python) and os.access(python, os.X_OK) and has(program)
+
+    def look_for_damage(self) -> None:
+        """Have the version in use count as one that can't run when it is
+        damaged, and then each other one that is: they can share a file, as
+        uv links all of them to its cache."""
+        current = self.current()
+        for version in dict.fromkeys([current, *self.names()]) if current else ():
+            why = damage(self.folder(version), self.problems.append) or self._doesnt_start(version)
+            if why:
+                self.damaged[version] = why
+            elif version == current:
+                return
+
+    def _doesnt_start(self, version: str) -> str | None:
+        said = _ask([*command(self.folder(version)), "--version"], CHECK_SECONDS, self.home)
+        return None if said.out.strip() == f"erudition {version}" else f"it doesn't start ({said.out.strip() or said.why})"
 
     def names(self) -> list[str]:
         """The versions that are there and can run, the oldest first."""
@@ -285,10 +306,14 @@ class Versions:
 
     def current(self) -> str | None:
         """The version in use, None when there is no `current` or it names
-        none that can run: the launcher then runs the newest. One that can't be
-        read may name any: Refusal, where the launcher can't wait as long."""
-        version = named(self._holds("current"))
+        none that can run: the launcher then runs the newest."""
+        version = self.named()
         return version if version is not None and self.is_whole(version) else None
+
+    def named(self) -> str | None:
+        """What `current` names, whether that can run or not. One that can't be
+        read may name any: Refusal, where the launcher can't wait as long."""
+        return named(self._holds("current"))
 
     def switch(self, version: str) -> None:
         """Have `current` name `version`. A `state.json` that can't be read
@@ -423,21 +448,36 @@ class Versions:
         """Have `wheel.version` in its folder, compared with the wheel and
         checked. One that is there already is compared and checked again, and
         made anew when it fails either. `old` starts the version in use.
-        Raises Failed, and then nothing of a new folder is left."""
+        Raises Failed, and then nothing of a new folder is left.
+
+        A new one that fails is made once more past uv's cache, whose files
+        can be damaged: uv compares none of them with anything. That takes the
+        network for the dependencies too. The cache stays as it is, since
+        other programs use it, and is named in `problems`."""
         version, folder = wheel.version, self.folder(wheel.version)
-        new = self.folders / f"{NEW}{version}-{secrets.token_hex(4)}"
+        new, again = (self.folders / f"{NEW}{version}-{secrets.token_hex(4)}" for _ in range(2))
         holder = new.with_name(f"{new.name}.wheel")
 
         def tried(place: Path) -> None:
             self.problems.extend(check(version, command(place), old, vault, accounts, self.home))
 
+        _load_mcp()
         try:
             data = self._judged(wheel, holder)
             there = self._stays(version, data, tried)
             if there is True:
                 return
-            self._install(uv, wheel, data, holder, new)
-            tried(new)
+            try:
+                self._install(uv, wheel, data, holder, new)
+                tried(new)
+            except Failed as failed:
+                self.step("past the cache")
+                self._install_past_the_cache(failed, uv, wheel, data, holder, again)
+                tried(again)
+                new, again = again, new
+                if _believe(new) != str(failed):
+                    self.problems.append(f"with uv's cache {version} came to this: {WORDS[failed.check]} ({failed}). Made without it, it is good, "
+                                         "so that cache may be damaged, for other programs too; uv cache clean empties it")
             self.step("checked")
             _on_the_disk(new)
             if there is not None and not self._set_aside(version):
@@ -447,7 +487,7 @@ class Versions:
         except OSError as exc:
             raise Failed("install", str(exc)) from exc
         finally:
-            for left in (new, holder):
+            for left in (new, again, holder):
                 if os.path.lexists(left):
                     self._delete(left)
 
@@ -476,7 +516,9 @@ class Versions:
         if is_link(folder):
             raise Failed("files", no_folder(folder))
         try:
-            if why := self._unlike(version, data):
+            if version in self.damaged:
+                raise Failed("install", self.damaged[version])
+            if why := damage(folder, self.problems.append) or self._unlike(version, data):
                 raise Failed("files", why)
             tried(folder)
         except Failed as failed:
@@ -498,11 +540,26 @@ class Versions:
                 return why
             time.sleep(0.05)
 
-    def _install(self, uv: str, wheel: Wheel, data: bytes, holder: Path, new: Path) -> None:
+    def _install_past_the_cache(self, failed: Failed, *what: Any) -> None:
+        """Raises Failed for what `failed` before when uv can't do it: the
+        network that it takes says nothing about the version."""
+        try:
+            self._install(*what, "--no-cache")
+        except Failed as again:
+            if again.check != "install" or str(again) == str(failed):
+                raise
+            raise Failed(failed.check, f"{failed}; without uv's cache, which needs the network, it couldn't be installed: {again}") from again
+
+    def _install(self, uv: str, wheel: Wheel, data: bytes, holder: Path, new: Path, *how: str) -> None:
         """Make the folder `new` with uv and compare it with the wheel. Given
         by its path, the wheel is what uv takes: no index is asked for this
-        package, and the path is a new one, so uv's cache knows nothing of it.
-        uv gets its hash too, since it runs the new folder's Python before
+        package. That doesn't keep uv's cache out: since 0.14 uv knows a wheel
+        there by its hash, whatever its path. A file in the cache is the same
+        one as in each folder that uv linked to it, damaged when that is, so
+        the dependencies are compared with their own records too. With
+        `--no-cache` they come from the index, and a record that is wrong
+        there is no damage.
+        uv gets the wheel's hash, since it runs the new folder's Python before
         anything can be compared (one from before 0.5.3 looks at it only when
         it is told to). The file is read again once uv has read it,
         and what uv made of it is compared with the bytes that were judged."""
@@ -511,19 +568,19 @@ class Versions:
         # platform: uv takes the first Python it finds, and macOS' own 3.9 often is that; the wheel would then be refused.
         wanted = None if "UV_PYTHON" in os.environ else upgrade.python_wanted(data)
         asked = ["--python", wanted] if wanted else []
-        self._uv([uv, "venv", "--relocatable", "--no-project", "--no-config", *asked, str(new)])
+        self._uv([uv, "venv", "--relocatable", *how, "--no-project", "--no-config", *asked, str(new)])
         self.step("venv")
         given = holder / "judged.txt"
         given.write_text(f"{upgrade.PACKAGE} @ {(holder / wheel.name).as_uri()} --hash=sha256:{wheel.sha256}\n", encoding="utf-8")
         try:
-            self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
+            self._uv([uv, "pip", "install", *how, "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
                       "--python", str(new / PYTHON), "--verify-hashes", "-r", str(given)])
         except Failed:
             _held_to(wheel, holder / wheel.name)
             raise
         self.step("installed")
         _held_to(wheel, holder / wheel.name)
-        if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True):
+        if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True) or (None if how else damage(new, self.problems.append)):
             raise Failed("files", why)
         self.step("compared")
 
@@ -790,10 +847,11 @@ class Versions:
         return launcher.for_windows(self.home, python)
 
 
-def _bytes_of(path: Path) -> bytes:
+def _bytes_of(path: Path, patience: float | None = None) -> bytes:
     """What the file at `path` holds, nothing for what can't be read: one
-    that another program holds is waited for as long as a write would be."""
-    until = time.monotonic() + HELD_SECONDS
+    that another program holds is waited for, `patience` seconds or as long as
+    a write would be."""
+    until = time.monotonic() + (HELD_SECONDS if patience is None else patience)
     while True:
         try:
             return path.read_bytes()
@@ -846,7 +904,7 @@ def no_folder(link: Path) -> str:
 
 
 def _close(folder: Path) -> str:
-    return f"close the sessions that run from {folder} and try again"
+    return f"close the sessions and pages that run from {folder} (a page's server ends ten minutes after its last tab) and try again"
 
 
 def _held_to(wheel: Wheel, path: Path) -> bytes:
@@ -855,6 +913,59 @@ def _held_to(wheel: Wheel, path: Path) -> bytes:
     if hashlib.sha256(data).hexdigest() != wheel.sha256:
         raise Failed("files", f"{path.name} isn't the file any more that PyPI names (its SHA-256 differs)")
     return data
+
+
+def damage(folder: Path, unread: Callable[[str], object] = lambda why: None) -> str | None:
+    """Which file in this environment isn't the one that its package's record
+    has the hash of, else None. What has no hash there, as what Python
+    compiled, isn't looked at. A file that can't be read is no damage:
+    `unread` is told of it, and only the first one is waited for."""
+    patience = HELD_SECONDS
+    for record in _records(folder):
+        rows = _rows(record, patience)
+        for name, wanted in [(row[0], row[1]) for row in rows if row[1].startswith("sha256=")] if rows else [(f"{record.parent.name}/{record.name}", "")]:
+            path = record.parent.parent / name
+            if not path.is_file():
+                return f"{name} is missing"
+            if _hash(path, patience) == wanted:
+                continue
+            if not _is_shut(path):
+                return f"{name} isn't as it was packed"
+            patience = 0
+            unread(f"{path} can't be read, so nobody can tell whether it is damaged; another program may have it open")
+    return None
+
+
+def _believe(folder: Path) -> str | None:
+    """Take this environment for whole, which came from the index as it is
+    and works: a record that is wrong about a file there, as where two packages
+    have the same one, loses the hash of it. What `damage` said before."""
+    found = damage(folder)
+    for record in _records(folder) if found else ():
+        rows = _rows(record)
+        right = [[row[0], "", ""] if row[1] and _hash(record.parent.parent / row[0]) != row[1] else row for row in rows]
+        if right != rows:
+            text = io.StringIO()
+            csv.writer(text, lineterminator="\n").writerows(right)
+            put(record, text.getvalue().encode())
+    return found
+
+
+def _records(folder: Path) -> list[Path]:
+    return sorted(path for layout in ("Lib", "lib/python*") for path in folder.glob(f"{layout}/site-packages/*.dist-info/RECORD"))
+
+
+def _rows(record: Path, patience: float | None = None) -> list[list[str]]:
+    """Each file of a package, its hash and its size; none for what is no record."""
+    try:
+        return [row for row in csv.reader(_bytes_of(record, patience).decode().splitlines()) if len(row) > 1]
+    except (ValueError, csv.Error):
+        return []
+
+
+def _hash(path: Path, patience: float | None = None) -> str:
+    """As a record writes it."""
+    return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(_bytes_of(path, patience)).digest()).decode().rstrip("=")
 
 
 def _on_the_disk(folder: Path) -> None:
@@ -1059,13 +1170,27 @@ def _ask(argv: Sequence[str], seconds: float, folder: Path) -> _Said:
     return _Said(done.stdout, upgrade._last_line(done.stderr) or f"exit {done.returncode}", done.returncode)
 
 
-def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
-    """Why the MCP server doesn't answer `initialize` and list its tools, else
-    None. Without a vault it gets an empty one: it doesn't start without."""
+def _load_mcp() -> None:
+    """What asks a version's server. Raises Failed when it can't be loaded:
+    that is damage here, whatever the other version is like."""
     if WINDOWS:
         # platform: uv's program is a zip file at its end and stands on the `sys.path` of what it starts. What `mcp` imports
         # platform: keeps each zip file there open, and Windows then neither replaces nor renames the program (error 32).
         sys.path[:] = [entry for entry in sys.path if not entry.lower().endswith(".exe")]
+    try:
+        import anyio  # noqa: F401
+        import mcp.client.stdio  # noqa: F401
+    except Exception as exc:
+        from erudition.upgrade import MEND
+
+        raise Failed("server", f"this erudition can't ask it, since it is damaged itself ({type(exc).__name__}: {exc}); "
+                               f"close every session, then run {MEND}") from exc
+
+
+def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
+    """Why the MCP server doesn't answer `initialize` and list its tools, else
+    None. Without a vault it gets an empty one: it doesn't start without."""
+    _load_mcp()
     import anyio
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client

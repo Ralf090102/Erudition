@@ -44,6 +44,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0
 READ_TRIES, READ_PAUSE = 25, 0.01
 LOOKS, LOOK_PAUSE = 3, 0.05
 YES = 77
+MEND = "uv tool install --force --no-cache erudition-mcp, then erudition upgrade"
 NOTE = (r"""{"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedMCPToolOutput": "{\"note\": \"Erudition couldn't check this """
         r"""thread, so its content is hidden. Run erudition doctor from the personal account.\"}"}}""")
 ASK = """import sys
@@ -238,10 +239,14 @@ def ends_with_this_process() -> Callable[[Any], object]:
     return lambda child: kernel32.AssignProcessToJobObject(job, int(child._handle))
 
 
+def failed(which: str, exc: Exception) -> None:
+    say(f"the {which} failed ({type(exc).__name__}: {exc}); to mend it, close every session, then run {MEND}")
+
+
 def run_version(home: str, args: list[str]) -> int:
     version = choose(home)
     if version is None:
-        say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
+        say(f"no version under {os.path.join(home, 'versions')} can run; install one: {MEND}")
         return code_for_nothing(args)
     return start_version(home, version, args)
 
@@ -260,7 +265,7 @@ def main() -> None:
     try:
         code = run_version(HOME, args)
     except Exception as exc:  # noqa: BLE001
-        say(f"the launcher failed ({type(exc).__name__}: {exc})")
+        failed("launcher", exc)
         code = code_for_nothing(args)
     leave(code)
 
@@ -281,7 +286,7 @@ def instead_of(before: Callable[[], object]) -> object:
         if version is not None:
             leave(start_version(HOME, version, args))
     except Exception as exc:  # noqa: BLE001
-        say(f"the bridge failed ({type(exc).__name__}: {exc})")
+        failed("bridge", exc)
         leave(code_for_nothing(args))
     if not is_guard(args) and not is_filter(args):
         return before()
