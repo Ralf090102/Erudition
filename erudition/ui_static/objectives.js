@@ -5,8 +5,8 @@
    began). Where a line is its text with something around it, the server sends
    the two ends in its place. */
 
-import {S, address, draw, drawSoon, edits, isChanged, open, sending, saved, passFocus, drawAnswer} from "./state.js";
-import {h, btn, limited, field, editForm, fold, GONE} from "./dom.js";
+import {S, address, answered, draw, drawSoon, edits, inOrder, isChanged, open, reload, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {h, btn, limited, failure, field, editForm, fold, GONE} from "./dom.js";
 import {plain, unique} from "./format.js";
 import {call, read, tagOf} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
@@ -15,14 +15,20 @@ import {notify} from "./toasts.js";
 const MAX_ITEMS = 8;
 const CHANGED = "This changed meanwhile.", TWICE = "This objective is there twice; change one of them in Obsidian.";
 /* `adds`, by path: what "Add an objective" goes by, from the list itself or
-   from a view that has one of its own (`mayAdd`). */
-const O = {lists: new Map(), adds: new Map(), ticking: new Map(), justTicked: new Set(), menu: null, told: null, rewords: 0};
+   from a view that has one of its own (`mayAdd`). `orders`, by path: which
+   answer its list is from. */
+const O = {lists: new Map(), orders: new Map(), adds: new Map(), ticking: new Map(), justTicked: new Set(), menu: null, told: null, rewords: 0};
 const LATER = /^later$/i, NOT_NEXT = /^(later|someday)$/i, NOW = /^now$/i;
 
 export const mark = () => S.changes;
 export const listed = path => JSON.stringify(O.lists.get(path));
+function orderOf(path) {
+  if (!O.orders.has(path)) O.orders.set(path, inOrder());
+  return O.orders.get(path);
+}
 export function feed(path, list, from) {
   if (from !== S.changes) return false;
+  orderOf(path).isRead();
   take(path, list);
   return true;
 }
@@ -45,10 +51,12 @@ const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
 /* The item a reword belongs to: the one with its line, else the only one
-   that says the same, such as one ticked meanwhile. Never a guess. */
+   that says the same, such as one ticked meanwhile, or that says what was
+   sent, while nobody knows what came of that. Never a guess. */
 function itemOf(edit, all) {
-  const own = all.filter(item => item.line === edit.line), alike = own.length ? own : all.filter(item => item.text === edit.from.text);
-  return alike.length === 1 ? alike[0] : null;
+  const saying = text => all.filter(item => item.text === text);
+  const own = [all.filter(item => item.line === edit.line), saying(edit.from.text), edit.isOpen ? saying(edit.sent.text.trim()) : []].find(some => some.length);
+  return own?.length === 1 ? own[0] : null;
 }
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
@@ -63,30 +71,34 @@ function take(path, {sections, writable}) {
   }
 }
 
-/* It was asked on an item, whose `id` it is, or by saving an `edit`. */
+/* It was asked on an item, whose `id` it is, or by saving an `edit`. A list
+   that is older than the one shown is left, and the view is read again. */
 async function change(path, request, {edit = null, id = null}, done) {
+  const turn = orderOf(path).ask();
   S.changes++;
   if (edit) sending(edit);
   const said = await call("/api/objectives", {path, request});
   S.changes++;
   O.ticking.delete(id);
-  const made = said.state === "done";
+  if (edit) answered(edit, said);
+  const made = said.state === "done", isNews = !!said.sections && orderOf(path).isNews(turn);
   if (made) {
     O.told = null;
     if (edit) saved(edit);
     for (const other of rewords(path)) if (other.line === request.line) other.line = said.line;
   }
-  if (said.sections) take(path, said);
+  if (isNews) take(path, said);
   if (made) {
     done(said.line);
     said.warnings.forEach(text => notify(text));
   } else {
-    const text = said.state !== "changed" ? `Not saved: ${said.error ?? (said.warnings[0] ?? said.state).replace(/\.$/, "")}.`
+    const text = said.state !== "changed" ? failure("Not saved", said, said.error ?? said.warnings[0] ?? said.state)
       : isTwice(request.line, items(path)) ? TWICE : CHANGED;
     if (edit) edit.told = text;
     else O.told = {path, id, text};
   }
   drawAnswer(edit);
+  if (said.sections && !isNews) reload();
 }
 const undo = (path, request, control) => ["Undo", () => change(path, request, {}, line => passFocus(`${control} ${idOf(path, line)}`, request.line))];
 
