@@ -60,6 +60,7 @@ class Try:
         tab = self.stage.tabs[step["tab"]] if "tab" in step and step["tab"] < len(self.stage.tabs) else None
         if "tab" in step and (tab is None or tab.page.is_closed()):
             return None
+        named, step = step, self._as_drawn(step)
         if tab and tab.hidden and step["do"] not in UNSEEN or tab and step["do"] in ("press", "type") and not self._reaches(step, tab):
             return None  # before the judge hears of it
         self.at.append({number: look.at for number, look in self.looks.items()})
@@ -70,7 +71,7 @@ class Try:
         if getattr(self, f"_{step['do']}")(step, tab) is None:
             self.at.pop()
             return None
-        self.steps.append(step)
+        self.steps.append(named)
         self.stage.settle(0)
         before = dict(self.judge.last)
         self._look(is_quiet=False)
@@ -83,6 +84,13 @@ class Try:
             if then >= QUIET and not self.stage.later and not self.judge.found:
                 self._compare(step)
         return True
+
+    def _as_drawn(self, step: Step) -> Step:
+        """A control whose name varies from world to world stands in a step by
+        its name on the map: its own is the one that is drawn now."""
+        if not (one := next((one for one in self.map.controls if one.more.get("varies") and one.k == step.get("k")), None)):
+            return step
+        return {**step, "k": next((key for key in self.looks[step["tab"]].keys() if self.map.find(key) == one), one.k)}
 
     def _reaches(self, step: Step, tab: Tab) -> bool:
         """Whether the control is still there, and nothing lies over it."""

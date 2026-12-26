@@ -14,8 +14,9 @@ A part holds
   `fills` what is typed in it, `takes` what it accepts of that (anything else
   stays the person's own text), `at` the address where it surely stands, or some, and
   `from` the places to look for it. `asks` is how often the page sends it before it
-  says that it failed. `before` and `first` are the steps that
-  bring it about, before the view is come to and after: `fit` is `[every,
+  says that it failed. One that `varies` has another name in each world, so
+  a step says its `k` and presses the one that is there. `before` and `first`
+  are the steps that bring it about, before the view is come to and after: `fit` is `[every,
   rest]`, the numbers of an event that will do, `about: "shown"` aims it at
   what the tab shows, and `unless` leaves a press out where that is there
   already. A `generic` one is walked by its exact ones;

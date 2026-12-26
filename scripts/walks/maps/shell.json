@@ -27,7 +27,7 @@
     {"k": "copy *", "does": "copies a command", "kind": "show", "on": ["home", "waiting", "health"], "who": "owner"},
     {"k": "sync", "does": "syncs the vault now", "kind": "ask", "on": ["home", "thread"]},
     {"k": "access sync", "does": "syncs the access that was just approved", "kind": "ask", "on": ["settings access"], "who": "owner", "after": "a sync that failed", "first": [{"do": "outside", "what": "a change of access waits", "fit": [4, 1]}, {"do": "go", "at": "#/"}, {"do": "go", "at": "#/settings/access"}, {"do": "press", "k": "access look"}, {"do": "press", "k": "access apply"}]},
-    {"k": "sync *", "does": "sends changed access files", "kind": "ask", "on": ["home"], "who": "owner", "after": "a sync that found changed access files", "first": [{"do": "outside", "what": "a change of access waits", "fit": [4, 1]}, {"do": "press", "k": "sync", "then": 3}]}
+    {"k": "sync *", "does": "sends changed access files", "kind": "ask", "varies": true, "on": ["home"], "who": "owner", "after": "a sync that found changed access files", "first": [{"do": "outside", "what": "a change of access waits", "fit": [4, 1]}, {"do": "press", "k": "sync", "then": 3}]}
   ],
   "left_out": [
     {"k": "title", "why": "a heading that only holds the focus; pressing it does nothing"},

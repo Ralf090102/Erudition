@@ -329,7 +329,7 @@ class Walk:
             ways = ["click"] * 6 + ["Enter"] * 2
         elif isinstance(drawn["on"], bool):
             ways = ["click"] * 6 + ["Space"] * 2
-        return {**(step or {}), "do": "press", "tab": tab, "k": key, "how": lot.choice(ways)}
+        return {**(step or {}), "do": "press", "tab": tab, "k": control.k if control and control.more.get("varies") else key, "how": lot.choice(ways)}
 
     def typed(self, lot: random.Random, tab: int, key: str, step: Step | None = None) -> Step:
         control = self.one.map.find(key, self.place(tab))

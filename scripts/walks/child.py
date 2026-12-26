@@ -205,20 +205,45 @@ def counted(server) -> None:
 
 
 def waits_for_others(ui) -> None:
-    """A document that is asked for while T3 Code is being asked, or while a
-    thread is split, waits a moment for that, once for each word of T3 Code:
-    else a busy machine decides which of the two comes first. A slow T3 Code is
-    a disturbance of its own."""
+    """A document that is asked for while T3 Code is being asked, while a
+    thread is split or while the vault is synced, waits a moment for that, once
+    for each word of T3 Code and each sync: else a busy machine decides which
+    of the two comes first. A slow T3 Code is a disturbance of its own. A sync
+    that a person asked for is seen first: it waits for the document that says
+    so."""
     ask, waited = ui.Server.ask, set()
+    ask_sync, sync, synced, seen = ui.Syncer.ask, ui.syncing.sync, ui.Server._synced, threading.Event()
+    seen.set()
+
+    def open_ones(server) -> list[object]:
+        sync_now = server.syncer.worker if seen.is_set() else None
+        return [one for one in (*list(server.t3.asking.values()), sync_now) if one is not None and one not in waited]
 
     def after(self, *given, **more):
-        until = time.perf_counter() + 0.5
-        while time.perf_counter() < until and (is_split_under_way(self) or any(one not in waited for one in list(self.t3.asking.values()))):
+        until = time.perf_counter() + (2 if self.syncer.worker is not None else 0.5)
+        while time.perf_counter() < until and (is_split_under_way(self) or open_ones(self)):
             time.sleep(0.002)
-        waited.update(self.t3.asking.values())
+        waited.update(open_ones(self))
         return ask(self, *given, **more)
 
-    ui.Server.ask = after
+    def asked(self, push_access=None, at_once=False):
+        if at_once:
+            seen.clear()
+        return ask_sync(self, push_access, at_once)
+
+    def once_seen(*given, **more):
+        seen.wait(0.5)
+        seen.set()
+        return sync(*given, **more)
+
+    def tells(self, *given):
+        try:
+            return synced(self, *given)
+        finally:
+            seen.set()
+
+    ui.Server.ask, ui.Server._synced = after, tells
+    ui.Syncer.ask, ui.syncing.sync = asked, once_seen
 
 
 def notes_refusals(ui, place: Path) -> None:
