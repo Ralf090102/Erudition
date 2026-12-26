@@ -1448,6 +1448,11 @@ class Compared:
     def was_asked(self, path: str) -> float:
         return asked_at(self.look, path)
 
+    def beside(self) -> list[tuple[str, str, str]]:
+        """What differs in the rail and in the title's number, which every view keeps current."""
+        names = {re.sub(r"^\(\d+\) ", "", text) for part, _, text in self.found if part == "title"}
+        return [one for one in self.found if one[0] == "rail" or one[0] == "title" and len(names) == 1]
+
     # --- the whole view, by its cause
 
     def untold(self) -> str:
@@ -1484,10 +1489,11 @@ class Compared:
         return "which couldn't be read a moment ago" if says and (is_so or was_gone) else ""
 
     def has_failed(self) -> str:
-        """What stands beside every view is Home's document. The last answer to
-        the question for it was none, and nothing here says so."""
+        """What stands beside every view is Home's document, and so is what
+        waits. The last answer to the question for it was none, and nothing
+        here says so."""
         name = "/api/home"
-        is_so = self.region().split("/")[0] in ("title", "rail") and self.look.missed.get(name, -1) > self.look.known.get(name, -1)
+        is_so = (self.region().split("/")[0] in ("title", "rail") or self.judge.place(self.look) == "waiting") and self.look.missed.get(name, -1) > self.look.known.get(name, -1)
         return "as the last question for it failed" if is_so else ""
 
     def differs_in_one_thing(self) -> str:
@@ -1530,8 +1536,11 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     if not one.found:
         judge.is_current(number, look.at)
         return None
+    is_followed = place["follows"]
+    if beside := one.beside():
+        one.found, is_followed = beside, True
     name, where, why = place["name"], one.region(), ""
-    if not place["follows"] and judge.shown.get(number) != look.at:
+    if not is_followed and judge.shown.get(number) != look.at:
         tab.run("() => __walk.hide(false)")
         stage.settle(QUIET)
         again = Compared(judge, tab, look, *_twice(judge, tab, look, late))
@@ -1539,7 +1548,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             where, why = "", "until its tab is shown again"
         else:
             one, where = again, again.region()
-    elif place["follows"]:
+    elif is_followed:
         others = [each for each in one.found if region([each], one.own, one.new) not in place.get("once", ())]
         if not others and max(one.was_asked("/api/inputs"), one.was_asked("/api/roadmap")) < judge.others_at:
             why = "until the view is entered again"
@@ -1553,7 +1562,9 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
                 break
     if not why and number in judge.broken:
         where, why = "", "after a script failed"
-    why = why or one.wasnt_read() or one.has_failed() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed()
+    if not why and (why := one.has_failed()) and beside:
+        name = "any"  # the rail and the title stand beside every view, as the inbox field does
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))
