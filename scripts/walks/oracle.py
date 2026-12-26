@@ -817,6 +817,10 @@ class Judge:
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open):
                 claim.heard = new
                 continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
+            told = [text for text in new if claim.done.search(text)]
+            if not claim.toast and look.open and told and any(one is not claim and one.tab == claim.tab and one.row == claim.row and one.done.search(told[-1]) for one in them):
+                claim.heard = new
+                continue  # two were asked for, one answer is here, and its words fit both
             if claim.is_past:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)

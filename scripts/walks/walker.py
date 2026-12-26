@@ -403,7 +403,7 @@ class Walk:
         return {"do": "night"}
 
     def _net(self, tab: int, one: dict[str, Any]) -> Step:
-        return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for") if key in one}, "then": 0}
+        return {"do": "net", "tab": tab, "on": one["of"], **{key: one[key] for key in ("how", "ms", "for", "times") if key in one}, "then": 0}
 
     def _change(self, step: Step, place: str) -> str:
         """The control that this step changes a file with, or "": an Undo is one
@@ -430,6 +430,9 @@ class Walk:
             step["then"] = 0  # who saved goes on writing before it is answered
             self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
+            control = self.one.map.find(step["k"], self.place(step["tab"]))
+            if control and "asks" in control.more and one["how"] in ("failed", "lost", "never") and lot.random() < 0.75:
+                one = {**one, "times": control.more["asks"]}  # else the second asking hides the first one's end
             return self._net(step["tab"], {**one, "for": one["for"] + UNDO_MS} if "for" in one else one)
         about = self._subject(step) or self.in_hand(step["tab"])
         return {"do": "outside", "what": one["what"], "n": lot.randrange(100_000), **({"about": about} if about else {}), "then": 0}

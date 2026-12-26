@@ -18,7 +18,7 @@
     {"k": "rail menu", "does": "opens and closes the rail in a narrow window", "kind": "show", "on": ["home"], "narrow": true},
     {"k": "band *", "does": "leads back along the way above the view", "kind": "lead", "on": ["thread", "project", "log"]},
     {"k": "#q", "does": "searches while it is typed in", "kind": "field", "on": ["home", "thread", "project"], "fills": "search"},
-    {"k": "#capture-text", "does": "holds a line for the inbox, which Enter adds", "kind": "field", "on": ["home", "thread", "project", "memories"], "fills": "words"},
+    {"k": "#capture-text", "does": "holds a line for the inbox, which Enter adds", "kind": "field", "on": ["home", "thread", "project", "memories"], "fills": "words", "asks": 2},
     {"k": "toast *", "does": "takes back what the message says", "kind": "undo", "on": ["home", "project", "memories", "thread"], "first": [{"do": "type", "k": "#capture-text", "send": true, "then": 0}]},
     {"k": "close peek", "does": "closes the note beside the view", "kind": "show", "on": ["thread", "project", "search"], "at": ["#/search/oven", "#/thread/thread-bakery"], "first": [{"do": "press", "k": ["story *", "hit note * * *"]}]},
     {"k": "open peek", "does": "opens the peeked note as a view", "kind": "lead", "on": ["thread", "project", "search"], "at": ["#/search/oven", "#/thread/thread-bakery"], "first": [{"do": "press", "k": ["story *", "hit note * * *"]}]},
