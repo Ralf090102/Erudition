@@ -1,0 +1,28 @@
+/* Another machine's page (v22/06): the strip that says whose it is, above
+   every view, and the names in the rail that lead there. */
+#away { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  padding: 10px var(--spacing-page); background: var(--surface); border-bottom: 1px solid var(--border); }
+#away .whose { min-width: 0; font: var(--typography-view-title-font-weight) var(--typography-view-title-font-size)/var(--typography-view-title-line-height) var(--typography-view-title-font-family); }
+:root:has(#away:not([hidden])) { scroll-padding-top: var(--strip); }
+:root:has(#away:not([hidden])) :is(#gone, .bulk) { top: var(--strip); }
+:root:has(#away:not([hidden])) #peek { top: var(--strip); }
+:root:has(#away:not([hidden])) .contents { top: calc(var(--strip) + 16px); max-height: calc(100vh - var(--strip) - 32px); }
+@media (min-width: 900px) {
+  :root:has(#away:not([hidden])) #rail { top: var(--strip); height: calc(100vh - var(--strip)); }
+}
+@media (max-width: 899.98px) {
+  #away { padding: 8px var(--spacing-page-narrow); }
+  :root:has(#away:not([hidden])) #rail.open { top: var(--strip); }
+}
+@media print {
+  #away { position: static; }
+}
+
+.machines li { flex-wrap: wrap; }
+#rail .machines .name:has(button) { overflow: visible; white-space: normal; }
+.machines button { display: inline; padding: 4px 0; border: 0; border-radius: var(--rounded-key); background: none; font: inherit; text-align: left; white-space: normal;
+  overflow-wrap: anywhere; }
+.machines button:is(:hover, :focus-visible) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+.machines li[aria-current] .name { font-weight: 600; }
+.machines li > p { flex: 0 0 100%; padding: 2px 0 6px 15px; }
+.machines ul + p { margin-top: 8px; }

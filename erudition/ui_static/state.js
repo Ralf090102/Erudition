@@ -5,10 +5,17 @@ export const S = {
   key: null, thread: null, out: false, gone: false, loadedAt: null,
   route: {name: "home", arg: "", params: new URLSearchParams()}, entry: null, restore: null,
   home: null, all: new Set(), open: new Set(), focus: null,
-  changes: 0, look: null, settings: {},
+  changes: 0, look: null, settings: {}, elsewhere: null,
 };
 export const UNDO_MS = 6_000;
 export const $ = id => document.getElementById(id);
+
+/* `elsewhere` is there when the page is another machine's than the one the
+   person sits at (v22): `{host, visitor, page, vault}`, the two machines'
+   names, the visitor's own page and the name of its vault's folder. What is
+   said of "this machine" is then said of the host by its name. */
+export const here = text => S.elsewhere && text ? text.replace(/\bin your own terminal\b/gi, () => `in a terminal on ${S.elsewhere.host}`)
+  .replace(/\bthis machine\b/gi, () => S.elsewhere.host) : text;
 
 /* `draw` shows what a person just did. `drawSoon` shows news from outside: it
    waits while they type or have text selected. */
