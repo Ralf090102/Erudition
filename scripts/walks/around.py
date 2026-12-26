@@ -726,28 +726,30 @@ def access_asked(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-HOLDS = 5.0
+def holds_for(n: int) -> float:
+    """Seconds: within those that the server waits for, or in one case of ten longer."""
+    return 12.0 if n % 10 == 9 else 5.0
 
 
 def note_held(stage: Stage, n: int) -> Did | None:
-    """Another program holds a file for five seconds: nobody can open it."""
+    """Another program holds a file for some seconds: nobody can open it."""
     path = _file(stage) or (transcript(stage, stage.about) if stage.about in world.THREADS else None) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
     if not path.exists() or str(path) in holds.OWN:
         return None
     stage.hold(path, True)
     stage.patience = 60
-    stage.later.append((stage.elapsed + HOLDS, lambda: stage.hold(path, False)))
+    stage.later.append((stage.elapsed + holds_for(n), lambda: stage.hold(path, False)))
     return ()
 
 
 def vault_locked(stage: Stage, n: int) -> Did | None:
-    """Another session writes the vault for five seconds."""
+    """Another session writes the vault for some seconds."""
     lock = stage.vault / ".erudition/log.lock"
     if lock.exists():
         return None
     lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
     stage.patience = 60
-    stage.later.append((stage.elapsed + HOLDS, lambda: lock.unlink(missing_ok=True)))
+    stage.later.append((stage.elapsed + holds_for(n), lambda: lock.unlink(missing_ok=True)))
     return ()
 
 

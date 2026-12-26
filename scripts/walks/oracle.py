@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from walks.stage import Look, Stage, Tab
 
 RULES = ("R1", "R2", "R3", "R4", "errors")
-LASTS = {"a file is held": 6.0, "the vault is being written": 6.0, "another machine pushes": float("inf")}
+LASTS = {"a file is held": lambda n: around.holds_for(n) + 1, "the vault is being written": lambda n: around.holds_for(n) + 1, "another machine pushes": lambda n: float("inf")}
 """Seconds that something goes on around the page after it began."""
 WORDS = re.compile(r"[a-z]+x\d+(?:n\d+)?x")
 """What the walk writes itself: a word that stands nowhere else."""
@@ -346,6 +346,9 @@ class Judge:
     words: dict[str, str] = field(default_factory=dict)
     """What other programs wrote and must stay, with who did."""
     ledger: ledger.Ledger = field(default_factory=ledger.Ledger)
+    late: list[ledger.Right] = field(default_factory=list)
+    """What a tab sent as it went while no server was there: the browser can
+    still bring it to the next one."""
     drafts: dict[str, set[str]] = field(default_factory=dict)
     """Each draft by its id, in all the words it ever had."""
     is_unread: bool = False
@@ -1004,7 +1007,7 @@ class Judge:
             self.shaken.discard(step["tab"])
             self.mistaken.pop(step["tab"], None)
             self.ticked_in.pop(step["tab"], None)
-        self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), 0))
+        self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), lambda n: 0)(step.get("n", 0)))
         if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
         elif mine is not None:
@@ -1052,7 +1055,7 @@ class Judge:
         if is_quiet:
             self._harms(self.disk())  # a claim is judged by the disk as it is by then, and what it did is its right
             busy = {claim.tab for claim in self.claims} | {number for number, look in looks.items() if look.open or look.toasts}
-            self.ledger.end(lambda right: right.tab in busy)
+            self.ledger.end(lambda right: right.tab in busy or right in self.late)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
         self.last = dict(looks)
@@ -1137,6 +1140,7 @@ class Judge:
             if look is None or claim.is_left:
                 if is_quiet:
                     self.claims.remove(claim)
+                    self.late += claim.rights if claim.left else []
                     if claim.is_held and not claim.verb.startswith("undo"):
                         self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
                     elif claim.is_held and not claim.others:

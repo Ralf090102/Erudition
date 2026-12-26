@@ -3,7 +3,10 @@
   "also": [
     ["R2", "approve, as the net was away when the tab went", ""],
     ["R2", "add, as the net was away when the tab went", ""],
-    ["R1", "any/#capture-text, as the net was away when the tab went", ""]
+    ["R1", "any/#capture-text, as the net was away when the tab went", ""],
+    ["R1", "home/what, as the net was away when the tab went", ""],
+    ["R1", "waiting/what, as the net was away when the tab went", ""],
+    ["R1", "thread/what, as the net was away when the tab went", ""]
   ],
   "walker": "page",
   "steps": [
