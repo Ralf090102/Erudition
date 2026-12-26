@@ -365,6 +365,47 @@ def check_why_another_machines_page_didnt_open(site: Callable[..., Site]) -> Non
     page.wait_for_function("name => ![...document.querySelectorAll('#rail .machines [role=link]')].some(el => el.textContent.includes(name))", arg=LAPTOP)
 
 
+def home_comes_again(page: Page) -> None:
+    with page.expect_response(re.compile("/api/home")):
+        poll(page)
+    page.wait_for_timeout(100)
+
+
+def check_not_paired_any_more_is_said_until_it_is_paired_again(site: Callable[..., Site]) -> None:
+    """Rule 3, from the answer on: by a code typed in this tab, and by one
+    typed in another. When the visitor can't write its file, its list has the
+    machine paired all along: that is played in Home's answers."""
+    s = two(site)
+    s.pair()
+    page, there, another = s.open(DESK, at="#/log"), s.open(LAPTOP), s.open(DESK)
+    sentence = of_row(page, LAPTOP).get_by_text(f"This machine isn't paired with {LAPTOP} any more.")
+    can_write = [False]
+    answers(page, "/api/home", lambda home: can_write[0] or [one.update(paired=True) for one in home["rail"]["machines"] if one["name"] == LAPTOP])
+    for way in ("this tab", "another tab"):
+        s.asks(there, "remove", id=s.asks(there, "state")["paired"][0]["id"])
+        machine_link(page, LAPTOP).click()
+        sentence.wait_for()
+        if not can_write[0]:
+            home_comes_again(page)
+            assert sentence.is_visible()
+            can_write[0] = True
+            home_comes_again(page)
+        machine_link(page, LAPTOP).wait_for(state="hidden")
+        assert sentence.is_visible(), way
+        code = s.asks(there, "code")["code"]
+        if way == "this tab":
+            page.get_by_role("link", name="Pair it again in Settings").click()
+            code_field(page, LAPTOP).fill(code)
+            assert sentence.is_visible()
+            page.keyboard.press("Enter")
+            page.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
+        else:
+            s.asks(another, "pair", machine=LAPTOP, code=code)
+            home_comes_again(page)
+        machine_link(page, LAPTOP).wait_for()
+        assert sentence.count() == 0, way
+
+
 # --- what differs there -----------------------------------------------------------
 
 

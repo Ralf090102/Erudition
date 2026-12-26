@@ -41,6 +41,7 @@ export async function refresh(visit = false, limit = undefined) {
 /* app.js draws the rail with it, once nothing would move under a person. */
 function news() {
   document.title = tabTitle(R.part);
+  isPairedByNow();
   dispatchEvent(new Event("home-changed"));
 }
 export const followed = {name: "home", held: homeDoc, load: limit => refresh(false, limit), lost() {}};
@@ -173,6 +174,19 @@ async function openMachine(name) {
   say([whyNot(O.told)].flat().map(part => part.textContent ?? part).join(""));
   if (said.reason === "unpaired") refresh();
   drawRail();
+}
+/* "Not paired any more" ends once this machine is paired with that one again:
+   by a code typed in this tab, which says so, or in another one. That is seen
+   by the list, which has it unpaired first. When the visitor couldn't write
+   its file, the list has it paired all along, and that says nothing. */
+export function pairedAgain(name) {
+  if (O.told?.reason === "unpaired" && O.told.machine === name) O.told = null;
+}
+function isPairedByNow() {
+  const machine = O.told && (rail()?.machines ?? []).find(({name}) => name === O.told.machine);
+  if (!machine) return;
+  if (!machine.paired) O.told.wasUnpaired = true;
+  else if (O.told.wasUnpaired) pairedAgain(machine.name);
 }
 /* The link opens the page once, so it is followed and kept nowhere. */
 function goThere(link) {

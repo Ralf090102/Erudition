@@ -12,7 +12,7 @@ import {S, draw, drawSoon, edits, isChanged, passFocus, say} from "./state.js";
 import {h, btn, bad, failed, field, muted, reason} from "./dom.js";
 import {shortDay, unique} from "./format.js";
 import {call, keep, kept, read} from "./server.js";
-import {homeDoc, refresh, whyNotOpen} from "./rail.js";
+import {homeDoc, pairedAgain, refresh, whyNotOpen} from "./rail.js";
 import {takeOver} from "./access.js";
 
 /* `state` is the server's last word, and `turn` counts the questions, so that
@@ -265,6 +265,7 @@ async function pair(name, edit) {
   }
   edits.delete(edit.key);
   M.paired = name;
+  pairedAgain(name);
   say(pairedWith(name));
   passFocus("enter", `code ${name}`);
   await refresh();
