@@ -503,6 +503,21 @@ def _unticks_another(ui) -> None:
     _after(ui, "/api/objectives", does)
 
 
+def _ticks_with_another_day(ui) -> None:
+    def does(vault, body):
+        path = vault / body["path"]
+        if body.get("request", {}).get("do") == "tick":
+            path.write_text(re.sub(r"✅ \d{4}-\d\d-\d\d", "✅ 2020-01-01", path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    _after(ui, "/api/objectives", does)
+
+
+def _forgets_the_list(ui) -> None:
+    from erudition import memories
+
+    memories.Memories._put_lines_back = lambda self, place, gone: None
+
+
 def _sets_another(ui) -> None:
     def does(vault, body):
         path = vault / ".erudition/ui-settings.json"
@@ -515,7 +530,7 @@ def _sets_another(ui) -> None:
 BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
-          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "another setting is set": _sets_another,
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "another setting is set": _sets_another,
           "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
 After a colon stands where: `what is done goes again: untick`."""

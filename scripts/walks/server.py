@@ -40,7 +40,7 @@ from walks import around, holds, ledger, world
 from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
-from walks.oracle import disk, draft_stands, given, hidden, in_the_trash, memory_places, notes, objective_counts, section_of
+from walks.oracle import disk, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts, section_of
 
 Body = dict[str, Any]
 Files = dict[str, str]
@@ -254,7 +254,7 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         if one["done"]:
             yield f"untick {words}", lambda text, line=line, words=words: ask(counts(words, 1, -1), do="untick", line=line)
         else:
-            yield f"tick {words}", lambda text, line=line, words=words: ask(counts(words, -1, 1), do="tick", line=line)
+            yield f"tick {words}", lambda text, line=line, words=words: ask(lambda was, now: counts(words, -1, 1)(was, now) or (None if is_done_on(now.get(rel, ""), words, today) else "its line isn't done today"), do="tick", line=line)
         yield f"reword {words}", lambda text, line=line, is_done=one["done"]: ask(counts(text, int(not is_done), int(is_done)), do="reword", line=line, text=text)
         to = "Later" if one["section"] != "Later" else "Now"
         yield f"move {words}", lambda text, line=line, words=words, to=to: ask(moved(words, to), do="move", line=line, section=to)
@@ -275,7 +275,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
                          ledger.memory(0, places.get(id, ""), body["text"]))
 
         def delete(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
-            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.is_listed(places.get(id, ""), now) else None,
+            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.listed(places.get(id, ""), now) else None,
                          ledger.memory_gone(0, "delete", places.get(id, ""), whole))
 
         yield f"change-memory {title}", change
@@ -283,7 +283,8 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
     for one in listed["trash"]:
         rel, whole = trash.get(one["undo"], ("", ""))
         yield f"restore-memory {one['title']}", lambda text, undo=one["undo"], rel=rel, whole=whole: Write(
-            "/api/memories/undo", {"undo": undo}, _is_done, lambda was, now: None if now.get(rel) == whole else f"{rel} doesn't hold what went to the trash",
+            "/api/memories/undo", {"undo": undo}, _is_done,
+            lambda was, now: ledger.not_back(rel, whole, ledger.listed_before(undo, was), now),
             ledger.memory_gone(0, "restore", rel, whole))
 
 

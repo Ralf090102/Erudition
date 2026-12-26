@@ -167,6 +167,9 @@ SAYS_DONE = [
     Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
           "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
     Tooth("R2 sync", "what is synced was never sent", [OPEN, outside("a Log line is added"), press("sync"), wait(4)], server="a sync sends nothing"),
+    Tooth("R2 tick; R2 tick, with harm to a project's note", "an objective is ticked with another day", TICK, server="a tick has another day"),
+    Tooth("R2 restore", "a memory that is brought back isn't on its list", [*DELETE, *RESTORE], server="a memory isn't listed again"),
+    Tooth("R2 undo delete", "a delete that is undone leaves its memory off the list", [*DELETE, press("toast 1")], server="a memory isn't listed again"),
     Tooth("R2 undo tick", "a tick that is undone stands", [*TICK, press("toast 1")], server=f"{DONE}: untick"),
     Tooth("R2 undo switch", "a switch that is undone stands", [*SWITCH, press("toast 1")], answers("/api/context-setting/undo", """{state: "undone"}""")),
     Tooth("R2 undo approve; R2 nothing was done, with harm to a Daily; R2 nothing was done, with harm to the record of drafts", "an approval that is taken back goes on", [OPEN, press("approve d2"), press("undo d2", then=12)], NO_UNDO),
@@ -249,6 +252,8 @@ STALE = [
     Tooth("R4 settings about, after its login ended", "a page stays when its login is over", [WORK, wait(3), go("#/settings/about"), {"do": "bind", "thread": "thread-bakery", "account": ""}], NO_NEWS, "a login never ends"),
     Tooth("R4 settings about/the bar, while its access can't be read", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),
     Tooth("R4 an address that names nothing", "a control leads nowhere", [OPEN, press("rail memories")], leads("#/nowhere")),
+    Tooth("R4 an address that names nothing", "a control leads to a project's page of a note that is no project", [OPEN, press("rail memories")], 
+          """addEventListener("hashchange", () => { if (location.hash === "#/memories") location.hash = "#/project/01-Projects/Bakery/Oven.md"; })"""),
     Tooth("R4 an address without a place on the map", "a view that the map doesn't know", [OPEN, press("rail memories")], leads("#/elsewhere")),
 ]
 

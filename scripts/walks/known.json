@@ -51,10 +51,12 @@
   "passes_over": {
     "compaction-never-answered.json": ["open/R4-21.json"],
     "lines-of-the-log-for-one-who-may-log.json": ["open/R4-1.json"],
+    "mark-goes-with-its-memory.json": ["open/R4-3.json"],
     "memory-deleted-at-the-second-try.json": ["open/R4-3.json"],
     "old-refusal-drawn-again.json": ["open/R2-2.json", "open/R4-21.json"],
     "refusal-of-another-project-drawn-again.json": ["open/R4-2.json"],
     "reword-undone-after-all-was-removed.json": ["open/R4-1.json"],
-    "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"]
+    "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"],
+    "version-while-a-save-was-lost.json": ["open/R2-2.json"]
   }
 }

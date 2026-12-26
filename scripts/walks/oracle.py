@@ -269,6 +269,10 @@ def objective_counts(text: str, words: str) -> tuple[int, int]:
     return marks.count(" "), len(marks) - marks.count(" ")
 
 
+def is_done_on(text: str, words: str, *days: str) -> bool:
+    return any(objective_counts(line, words)[1] and line.endswith(tuple(f" ✅ {day}" for day in days)) for line in text.split("\n"))
+
+
 def hidden(*taken: str) -> str:
     """What the work account may not be told, as a pattern for the page and for
     a server's answer: every mark that begins so, and the paths it may not see."""
@@ -555,7 +559,8 @@ class Judge:
             self._claim_drafts(tab, rest.split(" ")[0], rest.split(" ")[1:], look)
         elif word == "undo" and (trashed := f"my-vault/.erudition/memory-trash/{rest}.md") in self.before:
             rel, text = in_the_trash(self.before).get(rest, ("", ""))
-            self._claim(tab, "restore", rest, r"It is back\.", lambda: None if self.disk().get(rel) == text else f"{rel} doesn't hold what went to the trash",
+            entries = ledger.listed_before(rest, self.before)
+            self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk()),
                         lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text))
         elif word == "undo":
             self._undone(tab, rest, control)
@@ -673,7 +678,7 @@ class Judge:
         rel, words = self._objective(rest)
         self.ticked[tab] = self.last[tab].at
         self.ticked_in.setdefault(tab, set()).add(words)
-        was = objective_counts(self.before.get(rel, ""), words)
+        was, day = objective_counts(self.before.get(rel, ""), words), around.today(self.stage)
 
         def holds() -> str | None:
             text = self.disk().get(rel, "")
@@ -681,7 +686,9 @@ class Judge:
             claim = next((one for one in self.claims if one.verb == "tick" and one.about == rest), None)
             if claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
                 return None
-            return None if now == (was[0] - step, was[1] + step) else f"{was} of these lines were open and done, now {now}"
+            if now != (was[0] - step, was[1] + step):
+                return f"{was} of these lines were open and done, now {now}"
+            return None if not is_ticked or is_done_on(text, words, day, around.today(self.stage)) else "its line isn't done today"
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
                     lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.objective(tab, "tick", rel, words), asks=words)
@@ -773,12 +780,12 @@ class Judge:
 
     def _claim_memory(self, tab: int, verb: str, id: str) -> None:
         rel = memory_places(self.before).get(id, "")
-        was = self.before.get(rel)
+        was, entries = self.before.get(rel), ledger.listed(rel, self.before)
         self._may_go(tab, was or "")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
-            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.is_listed(rel, self.disk()) else None,
-                        lambda: None if self.disk().get(rel) == was else "its file is gone", rights=ledger.memory_gone(tab, verb, rel, was or ""))
+            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.listed(rel, self.disk()) else None,
+                        lambda: "its file is gone" if rel not in self.disk() else ledger.not_back(rel, was or "", entries, self.disk()), rights=ledger.memory_gone(tab, verb, rel, was or ""))
         else:
             whole = self.value(tab, f"text memory {id}")
             self._claim(tab, verb, id, r"Saved\.", lambda: None if ledger.lines(rel, self.disk().get(rel, "")) == ledger.lines(rel, whole) else "its file doesn't hold what stood in the field",
@@ -1033,7 +1040,7 @@ class Judge:
         self.last = dict(looks)
         for number, look in looks.items():
             self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
-        today = around.now(self.stage).astimezone().date().isoformat()
+        today = around.today(self.stage)
         if self.day and today != self.day:
             self.midnight = self.stage.elapsed
         self.day = today

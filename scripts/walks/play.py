@@ -195,8 +195,9 @@ class Try:
         return bad > good
 
     def _names_nothing(self, at: str) -> bool:
+        """An address of no view, or a project's of a note that is none."""
         place = self.map.place_of(at)
-        return place is not None and place["name"] == "unknown"
+        return place is not None and (place["name"] == "unknown" or place["name"] == "project" and any(look.at == at and "This note isn't a project: " in look.text for look in self.looks.values()))
 
     def _comes_to_rest(self, tab: Tab, number: int) -> Finding | None:
         """The page waits for no answer, says no more that its server is gone,

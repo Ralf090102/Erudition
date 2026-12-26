@@ -107,10 +107,22 @@ def memory_places(found: dict[str, str]) -> dict[str, str]:
     return ids
 
 
-def is_listed(rel: str, now: Files) -> bool:
-    """Whether the list beside this memory still names it."""
+def listed(rel: str, now: Files) -> set[str]:
+    """The lines of the list beside this memory that name it."""
     folder, _, name = rel.rpartition("/")
-    return f"]({name})" in now.get(f"{folder}/{INDEX}", "")
+    return {line.strip() for line in now.get(f"{folder}/{INDEX}", "").split("\n") if f"]({name})" in line}
+
+
+def listed_before(undo: str, now: Files) -> set[str]:
+    """The lines that went with a deleted memory, as its record in the trash has them."""
+    return {one["line"].strip() for one in json.loads(now.get(f"my-vault/.erudition/memory-trash/{undo}.json", "{}")).get("index", [])}
+
+
+def not_back(rel: str, text: str, entries: set[str], now: Files) -> str | None:
+    """What a memory that was deleted lacks to be as it was."""
+    if now.get(rel) != text:
+        return f"{rel} doesn't hold what went to the trash"
+    return None if entries <= listed(rel, now) else "the list of the memories doesn't name it again"
 
 
 def is_over(mark: str, now: Files) -> bool:

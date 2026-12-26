@@ -35,6 +35,10 @@ def now(stage: Stage) -> dt.datetime:
     return world.ui_world.NOW + dt.timedelta(seconds=stage.elapsed + stage.jumped)
 
 
+def today(stage: Stage) -> str:
+    return now(stage).astimezone().date().isoformat()
+
+
 def since_midnight(stage: Stage) -> float:
     return 24 * 3600 - to_midnight(stage)
 
