@@ -36,6 +36,7 @@ import base64
 import contextlib
 import csv
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -276,7 +277,7 @@ class Versions:
         uv links all of them to its cache."""
         current = self.current()
         for version in dict.fromkeys([current, *self.names()]) if current else ():
-            why = damage(self.folder(version)) or self._doesnt_start(version)
+            why = damage(self.folder(version), self.problems.append) or self._doesnt_start(version)
             if why:
                 self.damaged[version] = why
             elif version == current:
@@ -470,8 +471,9 @@ class Versions:
                 self._install_past_the_cache(failed, uv, wheel, data, holder, again)
                 tried(again)
                 new, again = again, new
-                self.problems.append(f"with uv's cache {version} came to this: {WORDS[failed.check]} ({failed}). Made without it, it is good, "
-                                     "so that cache may be damaged, for other programs too; uv cache clean empties it")
+                if _believe(new) != str(failed):
+                    self.problems.append(f"with uv's cache {version} came to this: {WORDS[failed.check]} ({failed}). Made without it, it is good, "
+                                         "so that cache may be damaged, for other programs too; uv cache clean empties it")
             self.step("checked")
             _on_the_disk(new)
             if there is not None and not self._set_aside(version):
@@ -510,7 +512,7 @@ class Versions:
         if is_link(folder):
             raise Failed("files", no_folder(folder))
         try:
-            if why := damage(folder) or self._unlike(version, data):
+            if why := damage(folder, self.problems.append) or self._unlike(version, data):
                 raise Failed("files", why)
             tried(folder)
         except Failed as failed:
@@ -572,7 +574,7 @@ class Versions:
             raise
         self.step("installed")
         _held_to(wheel, holder / wheel.name)
-        if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True) or (None if how else damage(new)):
+        if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True) or (None if how else damage(new, self.problems.append)):
             raise Failed("files", why)
         self.step("compared")
 
@@ -839,10 +841,11 @@ class Versions:
         return launcher.for_windows(self.home, python)
 
 
-def _bytes_of(path: Path) -> bytes:
+def _bytes_of(path: Path, patience: float | None = None) -> bytes:
     """What the file at `path` holds, nothing for what can't be read: one
-    that another program holds is waited for as long as a write would be."""
-    until = time.monotonic() + HELD_SECONDS
+    that another program holds is waited for, `patience` seconds or as long as
+    a write would be."""
+    until = time.monotonic() + (HELD_SECONDS if patience is None else patience)
     while True:
         try:
             return path.read_bytes()
@@ -906,24 +909,57 @@ def _held_to(wheel: Wheel, path: Path) -> bytes:
     return data
 
 
-def damage(folder: Path) -> str | None:
+def damage(folder: Path, unread: Callable[[str], object] = lambda why: None) -> str | None:
     """Which file in this environment isn't the one that its package's record
     has the hash of, else None. What has no hash there, as what Python
-    compiled, isn't looked at."""
-    for record in sorted(path for layout in ("Lib", "lib/python*") for path in folder.glob(f"{layout}/site-packages/*.dist-info/RECORD")):
-        try:
-            rows = [row for row in csv.reader(_bytes_of(record).decode().splitlines()) if len(row) > 1]
-        except (ValueError, csv.Error):
-            rows = []
-        if not rows:
-            return f"{record.parent.name}/RECORD can't be read"
-        for name, wanted in ((row[0], row[1].removeprefix("sha256=")) for row in rows if row[1].startswith("sha256=")):
+    compiled, isn't looked at. A file that can't be read is no damage:
+    `unread` is told of it, and only the first one is waited for."""
+    patience = HELD_SECONDS
+    for record in _records(folder):
+        rows = _rows(record, patience)
+        for name, wanted in [(row[0], row[1]) for row in rows if row[1].startswith("sha256=")] if rows else [(f"{record.parent.name}/{record.name}", "")]:
             path = record.parent.parent / name
             if not path.is_file():
                 return f"{name} is missing"
-            if base64.urlsafe_b64encode(hashlib.sha256(_bytes_of(path)).digest()).decode().rstrip("=") != wanted:
+            if _hash(path, patience) == wanted:
+                continue
+            if not _is_shut(path):
                 return f"{name} isn't as it was packed"
+            patience = 0
+            unread(f"{path} can't be read, so nobody can tell whether it is damaged; another program may have it open")
     return None
+
+
+def _believe(folder: Path) -> str | None:
+    """Take this environment for whole, which came from the index as it is
+    and works: a record that is wrong about a file there, as where two packages
+    have the same one, loses the hash of it. What `damage` said before."""
+    found = damage(folder)
+    for record in _records(folder) if found else ():
+        rows = _rows(record)
+        right = [[row[0], "", ""] if row[1] and _hash(record.parent.parent / row[0]) != row[1] else row for row in rows]
+        if right != rows:
+            text = io.StringIO()
+            csv.writer(text, lineterminator="\n").writerows(right)
+            put(record, text.getvalue().encode())
+    return found
+
+
+def _records(folder: Path) -> list[Path]:
+    return sorted(path for layout in ("Lib", "lib/python*") for path in folder.glob(f"{layout}/site-packages/*.dist-info/RECORD"))
+
+
+def _rows(record: Path, patience: float | None = None) -> list[list[str]]:
+    """Each file of a package, its hash and its size; none for what is no record."""
+    try:
+        return [row for row in csv.reader(_bytes_of(record, patience).decode().splitlines()) if len(row) > 1]
+    except (ValueError, csv.Error):
+        return []
+
+
+def _hash(path: Path, patience: float | None = None) -> str:
+    """As a record writes it."""
+    return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(_bytes_of(path, patience)).digest()).decode().rstrip("=")
 
 
 def _on_the_disk(folder: Path) -> None:

@@ -1257,6 +1257,7 @@ class _Beside:
         is what is in use, and stays so until there is a whole one again."""
         if not self.args.back:
             self.versions.look_for_damage()
+            self.say_problems()
             for version, why in self.versions.damaged.items():
                 print(f"⚠️ upgrade: {version} is damaged: {why}")
 

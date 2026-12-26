@@ -44,6 +44,7 @@ from erudition import bootstrap, doctor, launch, launcher, pins, upgrade, versio
 from erudition.launcher.windows import rank
 from erudition.versions import State, Versions
 from pace import SLOW, passes
+from test_access_runs import really_held
 from test_doctor_json import a_claude, what_bootstrap_takes
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
 from test_ui_server import keeps_a_port_of_its_own
@@ -1764,7 +1765,9 @@ def test_a_folder_that_differs_keeps_its_name_when_there_is_no_other_to_take_it(
     code, out = machine.upgrade(capsys, which=lambda name: uv, step=shut)
 
     assert (code, machine.names(), machine.says()) == (1, [OLD, NEW], f"erudition {OLD}"), out
-    assert folder.stat().st_ino == was and "erudition/more.py isn't in it" in out[-1]
+    kept_shut_too = f"⚠️ upgrade: {cli} can't be read, so nobody can tell whether it is damaged; another program may have it open"
+    assert (out[-1] == kept_shut_too) == (change == "a file that stays shut"), out
+    assert folder.stat().st_ino == was and [line for line in out if line.startswith("❌ ") and "erudition/more.py isn't in it" in line], out
 
 
 def one_whose_dependency_is_damaged(machine: Machine) -> dict:
@@ -1932,21 +1935,67 @@ def test_what_uvs_cache_damages_is_made_once_more_past_it(machine, capsys, name,
     nothing_is_there_that_nobody_compared(machine, out)
 
 
+PACKED_WRONG = {
+    "a wrong hash": lambda: [("depone-1.1-py3-none-any.whl", changed_after_its_record(made_wheel("1.1", "depone"), "depone/__init__.py"))],
+    "a file of two packages": lambda: [("depone-1.1-py3-none-any.whl", made_wheel("1.1", "depone", requires=("deptwo",))),
+                                       ("deptwo-1.0-py3-none-any.whl", made_wheel("1.0", "deptwo", more={"depone/__init__.py": "two = 'deptwo has one too'\n"}))],
+}
+
+
 @pytest.mark.timeout(300)
-def test_a_dependency_that_was_packed_with_a_wrong_record_stops_no_upgrade(machine, capsys):
-    """Nothing is damaged there: it comes from the index as it is."""
-    _index(machine.world["pypi"], ("depone-1.1-py3-none-any.whl", changed_after_its_record(made_wheel("1.1", "depone"), "depone/__init__.py")))
+@pytest.mark.parametrize("wheels", PACKED_WRONG.values(), ids=PACKED_WRONG)
+def test_a_dependency_that_was_packed_with_a_wrong_record_stops_no_upgrade(machine, capsys, wheels):
+    """Nothing is damaged there: it comes from the index as it is, so uv's
+    cache isn't blamed, and each later run finds a whole version."""
+    _index(machine.world["pypi"], *wheels())
     machine.install(OLD)
     machine.release(NEW, **needing_depone(NEW))
+
     code, out = machine.upgrade(capsys)
-    assert (code, machine.says()) == (0, f"erudition {NEW}") and versions.damage(machine.versions.folder(NEW)) == "depone/__init__.py isn't as it was packed", out
+
+    assert (code, machine.says()) == (0, f"erudition {NEW}") and not [line for line in out if "cache" in line], out
+    folder = machine.versions.folder(NEW)
+    for _ in range(2):
+        assert machine.upgrade(capsys) == (0, [f"✅ upgrade: {NEW} installed (pypi), matches the pin"])
+    damage(folder, "depone-1.1.dist-info/METADATA")
+    assert versions.damage(folder) == "depone-1.1.dist-info/METADATA isn't as it was packed", "what the record is right about is looked at"
+
+
+@contextlib.contextmanager
+def kept_shut(path: Path) -> Iterator[None]:
+    """On Windows another program has it open for itself; elsewhere nobody may read it."""
+    if WINDOWS:
+        with really_held(path):
+            yield
+        return
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(0o644)
+
+
+@pytest.mark.timeout(300)
+def test_a_file_that_another_program_keeps_shut_is_not_called_damaged(machine, capsys, monkeypatch):
+    machine.install(NEW, **needing_depone(NEW, imports=False))
+    monkeypatch.setattr(versions, "HELD_SECONDS", 0.1)
+    [file] = machine.versions.folder(NEW).glob("**/site-packages/depone/__init__.py")
+    for shut in (file, next(machine.versions.folder(NEW).glob("**/depone-*.dist-info/RECORD"))):
+        with kept_shut(shut):
+            code, out = machine.upgrade(capsys)
+        assert (code, out) == (0, [f"⚠️ upgrade: {shut} can't be read, so nobody can tell whether it is damaged; another program may have it open",
+                                   f"✅ upgrade: {NEW} installed (pypi), matches the pin"])
+    damaged = damage(machine.versions.folder(NEW), "depone-*.dist-info/METADATA")
+    with kept_shut(file):
+        code, out = machine.upgrade(capsys)
+    assert code == 1 and f"⚠️ upgrade: {NEW} is damaged: {damaged.parent.name}/METADATA isn't as it was packed" in out, "the others are looked at all the same"
 
 
 @pytest.mark.parametrize("change, why", [
     (lambda site: None, None), (lambda site: (site / "one/__pycache__/a.pyc").write_bytes(b"compiled anew"), None),
     (lambda site: (site / "one/a.py").write_bytes(b""), "one/a.py isn't as it was packed"), (lambda site: (site / "one/__init__.py").unlink(), "one/__init__.py is missing"),
-    (lambda site: (site / "two-1.0.dist-info/RECORD").write_bytes(b""), "two-1.0.dist-info/RECORD can't be read"),
-    (lambda site: (site / "two-1.0.dist-info/RECORD").write_bytes(b"\xff\xfe,,\n"), "two-1.0.dist-info/RECORD can't be read")],
+    (lambda site: (site / "two-1.0.dist-info/RECORD").write_bytes(b""), "two-1.0.dist-info/RECORD isn't as it was packed"),
+    (lambda site: (site / "two-1.0.dist-info/RECORD").write_bytes(b"\xff\xfe,,\n"), "two-1.0.dist-info/RECORD isn't as it was packed")],
     ids=["nothing", "what Python compiled", "a file cut to nothing", "an empty file gone", "a record cut to nothing", "a record of other bytes"])
 @pytest.mark.parametrize("layout", ["Lib", "lib/python3.12"])
 def test_which_file_of_an_environment_is_damaged(tmp_path, layout, change, why):
