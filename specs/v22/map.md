@@ -344,7 +344,6 @@ Up to three tabs are open, of the owner and of a work account.
 
 | Control | Why |
 |---|---|
-| `#away` | the strip above another machine's page, which is no control: `drawn` takes its `aside` for an `a` |
 | `* *` | what `field` and `named` make of their names: each stands on the map under the name its caller gives |
 | `access done` | a heading that only holds the focus |
 | `access of` | a heading that only holds the focus |

@@ -286,7 +286,7 @@ def unmapped(whole: Map, keys: list[Drawn]) -> list[str]:
             seen.add(_shape(k))
             if _shape(k) not in known:
                 said.append(f"the map says that `{name[1]}` in {name[0]} can be `{k}`, which is neither a control there nor left out")
-    fixed = {f"#{found}" for found in re.findall(r'<(?:a|input|button)[^>]* id="([\w-]+)"', (SCRIPTS / "index.html").read_text(encoding="utf-8"))}
+    fixed = {f"#{found}" for found in re.findall(r'<(?:a|input|button)\b[^>]* id="([\w-]+)"', (SCRIPTS / "index.html").read_text(encoding="utf-8"))}
     said += [f"index.html has the control `{k}`, which isn't on the map" for k in sorted(fixed - known.keys())]
     of = {_shape(one.k): _shape(one.more["of"]) for one in whole.controls if "of" in one.more}
     said += [f"the map has `{k}`, which no script draws" for shape, k in known.items() if of.get(shape, shape) not in seen | fixed]
