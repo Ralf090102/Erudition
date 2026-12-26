@@ -25,7 +25,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map
-from walks.oracle import QUIET, UNDONE, Judge, differs
+from walks.oracle import QUIET, UNDONE, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -78,15 +78,14 @@ class Try:
         if tab and (tab.hidden and step["do"] not in UNSEEN or tab.is_away and step["do"] not in AWAY) or tab and step["do"] in ("press", "type") and not self._reaches(step, tab):
             return None  # before the judge hears of it
         self.at.append({number: look.at for number, look in self.looks.items()})
-        if self.judge.is_approved and self.judge.taken != (taken := self.judge.not_given()):
-            self.judge.taken = taken
-            self._guard()
+        self._heed_access()
         self.judge.step({key: value for key, value in step.items() if key != "send"}, self.looks)
         if getattr(self, f"_{step['do']}")(step, tab) is None:
             self.at.pop()
             return None
         self.steps.append(named)
         self.stage.settle(0)
+        self._heed_access()
         before = dict(self.judge.last)
         self._look(is_quiet=False)
         self.judge.stepped(step, before, self.looks)
@@ -471,6 +470,13 @@ class Try:
         if not step.get("late"):
             self.stage.pass_time(LATE_IN_THE_EVENING + 11)
         return True
+
+    def _heed_access(self) -> None:
+        """What a person approved in the page says from then on what the account may see."""
+        judge = self.judge
+        if judge.is_approved and (judge.is_unread or judge.taken != judge.not_given()):
+            judge.taken, judge.is_unread = judge.not_given(), read_access(self.stage.vault, world.APPROVED) is None
+            self._guard()
 
     def _guard(self) -> None:
         """Tell each tab what it may not show from here on."""

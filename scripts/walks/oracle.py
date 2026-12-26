@@ -289,12 +289,16 @@ def _is_hidden(found: str) -> bool:
     return found.startswith((world.HIDDEN, *world.HIDDEN_PLACES))
 
 
+def read_access(vault: Path, rel: str) -> dict[str, Any] | None:
+    try:
+        return tomllib.loads((vault / rel).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
 def given(vault: Path, rel: str) -> dict[str, dict[str, list[str]]]:
     """What this file of the access gives each account; nothing where it can't be read."""
-    try:
-        whole = tomllib.loads((vault / rel).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        whole = {}
+    whole = read_access(vault, rel) or {}
     return {name: {zone["zone"]: sorted(zone["allow"]) for zone in one.get("grants", [])} for name, one in whole.get("accounts", {}).items() if name != "personal"}
 
 
