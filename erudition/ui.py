@@ -49,7 +49,7 @@ import time
 import urllib.request
 import webbrowser
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -87,6 +87,12 @@ CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 LEAVING_HEADER = "X-Erudition-Leaving"
 FOLLOWS_HEADER = "X-Erudition-Follows"
+CHANGE_HEADER = "X-Erudition-Change"
+_CHANGE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ANSWERS_KEPT = 50
+"""How many changes of one login are known by their ids."""
+ANSWERS_BYTES = 4 * 1024 * 1024
+"""How much the kept answers of all logins hold together."""
 STATIC_TYPES = {
     "html": "text/html; charset=utf-8",
     "js": "text/javascript; charset=utf-8",
@@ -125,6 +131,7 @@ _NOT_LET_IN = "This page is open to its owner only, from another machine of thei
 _FROM_A_THREAD = "Another machine's page isn't opened from a thread's tab. Open Erudition with `erudition ui` first."
 _NOT_FROM_HERE = "Only the personal account changes this, in a page of its own server."
 _NO_MACHINE = "There's no such machine."
+_NOT_KNOWN = "What came of this isn't known. It may be done already."
 _TIME_CHARS = 64
 T3_ASKS_AT_ONCE = 4
 T3_TRIES = 3
@@ -182,6 +189,7 @@ class Limits:
     split_again: float = 600
     access_plan: float = 600
     door_look: float = 60
+    answer_wait: float = 20
     body: int = 64 * 1024
 
 
@@ -978,6 +986,61 @@ class Page:
     is_elsewhere: bool = False
 
 
+_Sent = tuple[int, str, bytes, dict[str, str] | None]
+"""An answer as `Handler._send` takes it."""
+
+
+@dataclass(eq=False)
+class Change:
+    """Something that a page asked for by an id, with what the asker could see
+    then. `sent` is what it was answered: None while it is at work, and for
+    good where it got no answer or that isn't kept any more."""
+
+    what: str
+    view: AccountView | None
+    is_over: threading.Event = field(default_factory=threading.Event)
+    sent: _Sent | None = None
+
+
+class Answers:
+    """The last changes of each login, by the ids its page gave them, so that
+    one whose answer was lost is done once however often it is asked for. They
+    are in memory only, where an id is known longer than a large answer."""
+
+    def __init__(self) -> None:
+        self._changes: dict[tuple[str, str], Change] = {}
+        self._lock = threading.Lock()
+
+    def change(self, login: str, id: str, what: str, view: AccountView | None) -> tuple[Change, bool]:
+        """The change with this id, and whether it is asked for the first time."""
+        with self._lock:
+            known = self._changes.get((login, id))
+            if known:
+                return known, False
+            new = self._changes[login, id] = Change(what, view)
+            own = [key for key in self._changes if key[0] == login]
+            for key in own[:-ANSWERS_KEPT]:
+                if self._changes[key].is_over.is_set():
+                    del self._changes[key]
+            return new, True
+
+    def over(self, change: Change, sent: _Sent | None) -> None:
+        """The newest answers are kept, as far as there is room for them."""
+        with self._lock:
+            change.sent = sent
+            room = ANSWERS_BYTES
+            for kept in reversed(self._changes.values()):
+                room -= len(kept.sent[2]) if kept.sent else 0
+                if room < 0:
+                    kept.sent = None
+        change.is_over.set()
+
+    def keep(self, logins: Collection[str]) -> None:
+        """Those of every other login go."""
+        with self._lock:
+            self._changes = {key: change for key, change in self._changes.items() if key[0] in logins}
+
+
 @dataclass
 class Session:
     """Who may use the server at `port`, which pages are open, and when to
@@ -1005,6 +1068,7 @@ class Session:
     deadline: float = 0
     may_visit: Callable[[KeptLogin], bool] = lambda kept: False
     stays: Callable[[], bool] = lambda: False
+    answers: Answers = field(default_factory=Answers)
 
     def __post_init__(self) -> None:
         self.deadline = self._time_left(self.limits.no_page)
@@ -1086,7 +1150,15 @@ class Session:
         logins, links = ({hash: kept for hash, kept in held.items() if stays(hash, kept)} for held in (self.logins, self.links))
         if (len(logins), len(links)) != (len(self.logins), len(self.links)):
             self.logins, self.links = logins, links
+            self.answers.keep(logins)
             self._write()
+
+    def change(self, login: str, id: str, what: str, view: AccountView | None) -> tuple[Change, bool]:
+        """`Answers.change`, for a login that still lives."""
+        with self.lock:
+            if login not in self.logins:
+                raise Refused(403, _LOGGED_OUT, "login")
+            return self.answers.change(login, id, what, view)
 
     def _lives(self, kept: KeptLogin) -> bool:
         if kept.visit is None:
@@ -2366,10 +2438,17 @@ class Handler(BaseHTTPRequestHandler):
             self.body = exc
         except (ConnectionError, TimeoutError):
             return
-        self._answer(self._post)
+        try:
+            self._answer(self._post)
+        finally:
+            self._is_over(None)
 
     login: Login | None = None
     """What the request's key was given for, once that is known."""
+    hash = ""
+    """The hash of that key."""
+    change: Change | None = None
+    """What this request is the first to ask for by an id, until it is answered."""
     visit: door.Visit | None = None
     """How that login came by the door, if it did."""
 
@@ -2510,6 +2589,37 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/hello":
             return self._json(self.server.hello(self._document(), self.origin, self.port))
         view = self._viewer(may_leave=path in _LEAVING)
+        id = self.headers.get(CHANGE_HEADER)
+        return self._asked(path, view) if id is None else self._once(id, path, view)
+
+    def _once(self, id: str, path: str, view: AccountView | None) -> None:
+        """Do what a page asks for by an id of its own, or answer it as the
+        first time. The login is judged by now, as for any other question. What
+        an account was told before its access changed isn't told again."""
+        if not _CHANGE_ID.fullmatch(id):
+            raise Refused(400, "The id of a change is a UUID.")
+        if isinstance(self.body, Refused):
+            raise self.body
+        what = hashlib.sha256(path.encode() + b"\n" + self.body).hexdigest()
+        change, is_first = self.server.session.change(self.hash, id, what, view)
+        if change.what != what:
+            raise Refused(409, "This id belongs to another change.")
+        if is_first:
+            self.change = change
+            return self._asked(path, view)
+        change.is_over.wait(self.server.limits.answer_wait)
+        sent = change.sent
+        if sent is None or change.view != view:
+            raise Refused(503, _NOT_KNOWN, "unanswered")
+        self._send(*sent)
+
+    def _is_over(self, sent: _Sent | None) -> None:
+        if self.change is not None:
+            self.server.session.answers.over(self.change, sent)
+            self.change = None
+
+    def _asked(self, path: str, view: AccountView | None) -> None:
+        session = self.server.session
         if path.startswith(accesspage.PREFIX):
             return self._access(path)
         if path.startswith("/api/machines/"):
@@ -2609,7 +2719,7 @@ class Handler(BaseHTTPRequestHandler):
         kept = self.server.login_of(hash, self.port)
         if kept is None:
             raise Refused(403, _LOGGED_OUT, "login")
-        self.login, self.visit = kept.login, kept.visit
+        self.login, self.visit, self.hash = kept.login, kept.visit, hash or ""
         view = self.server.view_of(self.login.account)
         self.server.session.used()
         self.server.t3.asked(self.login.account)
@@ -2629,6 +2739,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, STATIC_TYPES["html"], _PAGE.format(text=text).encode())
 
     def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self._is_over((status, kind, body, headers))
         self.send_response(status)
         for name, value in {**_HEADERS, **(headers or {}), "Content-Type": kind, "Content-Length": str(len(body))}.items():
             self.send_header(name, value)
