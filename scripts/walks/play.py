@@ -170,13 +170,18 @@ class Try:
 
     def _again(self, tab: Tab, number: int) -> str:
         """The control that loads something again which couldn't be loaded, as
-        the map names it. Where every answer was a good one, the server itself
-        says that there is nothing, and a new tab tells whether that is so."""
+        the map names it, and why it couldn't. Where every answer was a good
+        one, the server itself says that there is nothing, and a new tab tells
+        whether that is so."""
         look = self.looks[number]
-        if all(at <= look.known.get(name, -1) for name, at in look.missed.items()):
+        if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
+            why = "after an answer that failed"
+        elif self.judge.was_gone(number):
+            why = "after its server was gone"
+        else:
             return ""
         drawn = {*self.looks[number].keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
-        return next((control.k.removesuffix(" *") for key in sorted(drawn) if (control := self.map.find(key)) and "again" in control.k.split(" ")), "")
+        return next((f'{control.k.removesuffix(" *")}, {why}' for key in sorted(drawn) if (control := self.map.find(key)) and "again" in control.k.split(" ")), "")
 
     def _names_nothing(self, at: str) -> bool:
         place = self.map.place_of(at)
@@ -213,7 +218,7 @@ class Try:
         if SYNCING in look.text:
             return Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later")
         if again := self._again(tab, number):
-            return Finding("R4", f"{place}/{again}, after an answer that failed", "what couldn't be loaded is there soon after the server is well", f"{MOST_WAIT} seconds later it still offers “{again}”")
+            return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{MOST_WAIT} seconds later it still offers “{again.partition(', ')[0]}”")
         return None
 
     def finish(self) -> Iterator[str]:
@@ -309,8 +314,7 @@ class Try:
             self.judge.step({**step, "do": "type"}, self.looks)
             tab.page.keyboard.press("Enter")
         if is_setting:
-            if fills != "colour":
-                self.judge.set_number(number, key, text)
+            self.judge.set_typed(number, "accent" if fills == "colour" else key, text)
             tab.page.keyboard.press("Tab")
         return True
 

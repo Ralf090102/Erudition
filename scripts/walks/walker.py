@@ -356,7 +356,7 @@ class Walk:
                 step["send"] = True
             return step
         token = f"typedx{self.number}n{self.taken}x"
-        shape = lot.choice(("Buy {} flour",) * 6 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞", "{} " + "and more of it " * 12))
+        shape = lot.choice(("Buy {} flour",) * 5 + ("{} " + "and more of it " * 12,) * 2 + ("{} → done", "[[Bakery]] {} **now**", "  {}  ", "- [ ] {} #tag", "{} “ünï” 🍞"))
         step["text"] = shape.format(token)
         if fills == "words" and lot.random() < (0.7 if key == "#capture-text" else 0.2):
             step["send"] = True

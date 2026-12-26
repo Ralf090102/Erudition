@@ -883,8 +883,8 @@ class Judge:
         accounts = {number: tab.account or "personal" for number, tab in enumerate(self.stage.tabs) if tab}
         self.claims = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) != ("set", name, account)]
 
-    def set_number(self, tab: int, key: str, value: str) -> None:
-        """A number was typed and left: from here on it is a setting."""
+    def set_typed(self, tab: int, key: str, value: str) -> None:
+        """A number or a colour was typed and left: from here on it is a setting."""
         one = self.stage.tabs[tab]
         account = one.account or "personal" if one else "personal"
 
@@ -1004,6 +1004,11 @@ class Judge:
             self.shown = {tab: at for tab, at in self.shown.items() if tab == mine}
             if step["do"] in ("open", "reload", "show") or mine in before and mine in looks and before[mine].at != looks[mine].at:
                 self.is_current(mine, looks[mine].at)
+
+    def was_gone(self, tab: int) -> bool:
+        """Whether the tab took its server for gone since it was compared last.
+        A page that does so doesn't even ask."""
+        return self.stopped.get(tab, float("-inf")) >= self.shown_at.get(tab, 0)
 
     def is_current(self, tab: int, at: str) -> None:
         """The tab was just read, or compared: it shows what a new one shows."""
@@ -1484,9 +1489,7 @@ class Compared:
         """It says that it couldn't be read, and nobody asked again since."""
         says = any(whose == "the open tab" and re.search(r"couldn't be (read|loaded)|^Couldn't be read: |failed\.$", text) for _, whose, text in self.found)
         is_so = any(at > self.look.known.get(name, -1) for name, at in self.look.missed.items()) or any(0 <= at / 1000 - self.judge.unread_at <= 1 for at in self.look.known.values())
-        was_gone = self.judge.stopped.get(self.number, float("-inf")) >= self.judge.shown_at.get(self.number, 0)
-        """A page that knows that its server is gone doesn't even ask."""
-        return "which couldn't be read a moment ago" if says and (is_so or was_gone) else ""
+        return "which couldn't be read a moment ago" if says and (is_so or self.judge.was_gone(self.number)) else ""
 
     def has_failed(self) -> str:
         """What stands beside every view is Home's document, and so is what

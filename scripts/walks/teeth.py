@@ -156,6 +156,7 @@ SAYS_DONE = [
     Tooth("R2 set", "a setting isn't kept", [OPEN, go("#/settings/context"), press("breakdown_open all")], server=DONE),
     Tooth("R2 set", "a theme isn't kept", [*LOOK, press("theme", how="ArrowDown")], server=DONE),
     Tooth("R2 set", "an accent isn't kept", [*LOOK, press("accent Blue")], server=DONE),
+    Tooth("R2 set", "a typed colour isn't kept", [*LOOK, write("accent hex", "#00ff88")], server=DONE),
     Tooth("R2 set", "a number isn't kept", [OPEN, go("#/settings/home"), write("today_lines", "7")], server=DONE),
     Tooth("R2 set", "night isn't kept", [OPEN, press("rail dark")], server=DONE),
     Tooth("R1 thread/compact; R2 compact", "T3 Code is sent nothing", COMPACT, server=DONE),
