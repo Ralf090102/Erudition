@@ -567,7 +567,6 @@ class T3Watch:
         while True:
             thread, began = self._next(), time.monotonic()
             try:
-                self.groups.asked(began)
                 found = None if self.stopped.is_set() else self.ask(thread)
                 if found is not None and found.grouping is not None:
                     self.groups.hear(thread, found.grouping, began)
@@ -600,9 +599,9 @@ class T3Lists:
 
     A list is asked for by the project's id once T3 Code said it, before that
     by the folder a session began in, if it is still there: one list names the
-    project of all its threads. One that T3 Code doesn't give is asked for half
-    as often each time, `MOST_SELDOM` times as seldom at most. A failure is
-    said as `T3Watch` says one."""
+    project of all its threads. One that T3 Code doesn't give while it gives
+    others is asked for half as often each time, `MOST_SELDOM` times as seldom
+    at most. A failure is said as `T3Watch` says one."""
 
     def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
         self.watch, self.ask = watch, ask
@@ -613,7 +612,7 @@ class T3Lists:
         """The accounts with a page that is looked at, and when it asked last."""
         self.asked: dict[str, tuple[float, int]] = {}
         """When each list was asked for last, by its project's id or a folder,
-        and how often in a row it wasn't given."""
+        and how often in a row it wasn't given while T3 Code gave others."""
         self.folders: dict[Path, str] = {}
         self.projects: dict[str, str] = {}
         """The id of the project that a folder was found to be in."""
@@ -704,10 +703,10 @@ class T3Lists:
 
     def _ask_for(self, place: str) -> None:
         began = time.monotonic()
-        self.watch.groups.asked(began, place)
+        was_silent = self.watch.groups.asked(began, place)
         words = self.ask(place)
         if words is None:
-            self.asked[place] = began, self.asked.get(place, (began, 0))[1] + 1
+            self.asked[place] = began, self.asked.get(place, (began, 0))[1] + (not was_silent)
             return
         project = next((word.project for word in words.values() if word.project), None)
         if project and project != place:

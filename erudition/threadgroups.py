@@ -75,9 +75,10 @@ class _Kept:
 
 class Groups:
     """T3 Code's words on its threads' groups. They stand while nobody asks for
-    newer ones, and for `stands` seconds from the first ask that it leaves
-    without an answer; so does the list of a project. Every moment is one of
-    `time.monotonic`, and `at` is when an answer was asked for."""
+    newer ones, and for `stands` seconds from the first list that it is asked for
+    and gives nothing after; so does the list of a project. That it knows a
+    thread no more is no silence. Every moment is one of `time.monotonic`, and
+    `at` is when an answer was asked for."""
 
     def __init__(self, stands: float):
         self.stands = stands
@@ -88,13 +89,15 @@ class Groups:
         self._not_given_since: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def asked(self, at: float, project: str | None = None) -> None:
-        """T3 Code is asked for a word, or for the list of `project`."""
+    def asked(self, at: float, project: str) -> bool:
+        """T3 Code is asked for the list of `project`. Whether it gave
+        nothing since it was asked for one before."""
         with self._lock:
-            if self._silent_since is None:
+            was_silent = self._silent_since is not None
+            if not was_silent:
                 self._silent_since = at
-            if project is not None:
-                self._not_given_since.setdefault(project, at)
+            self._not_given_since.setdefault(project, at)
+            return was_silent
 
     def hear(self, thread: str, word: Word, at: float) -> None:
         with self._lock:
