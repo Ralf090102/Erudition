@@ -1540,11 +1540,13 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     if not one.found:
         judge.is_current(number, look.at)
         return None
-    is_followed = place["follows"]
-    if beside := one.beside():
+    is_followed, why = place["follows"], one.day_is_over()
+    if beside := [] if why else one.beside():
         one.found, is_followed = beside, True
-    name, where, why = place["name"], one.region(), ""
-    if not is_followed and judge.shown.get(number) != look.at:
+    name, where = place["name"], "" if why else one.region()
+    if why:
+        pass
+    elif not is_followed and judge.shown.get(number) != look.at:
         tab.run("() => __walk.hide(false)")
         stage.settle(QUIET)
         again = Compared(judge, tab, look, *_twice(judge, tab, look, late))
@@ -1560,7 +1562,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             one.found = others
             where = one.region()
     if not why:
-        for cause in (one.untold, one.day_is_over, one.project_is_gone, one.draft_is_taken_for_handled):
+        for cause in (one.untold, one.project_is_gone, one.draft_is_taken_for_handled):
             if why := cause():
                 where = ""
                 break

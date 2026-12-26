@@ -66,6 +66,8 @@ class Answer:
 
 GONE = Answer(0, None)
 """No server was there."""
+ANSWERS = 10
+"""Seconds in which a server that runs answers each question."""
 
 
 @dataclass
@@ -357,7 +359,7 @@ class Asks(Ground):
         self.tabs: list[Tab] = []
 
     def ask(self, origin: str, key: str, path: str, body: Body | None = None, follows: bool = False) -> Answer:
-        connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=ANSWERS)
         headers = {"X-Erudition-Key": key, "Origin": origin, "Content-Type": "application/json", **({"X-Erudition-Follows": "1"} if follows else {})}
         try:
             connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
@@ -396,6 +398,8 @@ class Try:
         not see, and never that it broke."""
         said = self.stage.ask(self.stage.origin, tab.key, path, body, follows)
         name = path.removeprefix("/api/").partition("?")[0]
+        if said is GONE and self.stage.pid:
+            self._say("R4", f"{name}, as no answer comes", "every question is answered", f"{ANSWERS} seconds later there was no answer")
         if said.status == 500:
             is_held = bool(write and self._is_held(write)) or any(one in str(said.document) for one in holds.OWN)
             self._say("errors", f"{name}, while its file is held" if is_held else name, "every question is answered", f"500: {said.document}")

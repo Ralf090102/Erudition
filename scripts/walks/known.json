@@ -43,6 +43,7 @@
     "open/R4-24.json",
     "open/errors-1.json",
     "server/open/R4-6.json",
+    "server/open/R4-25.json",
     "server/open/errors-2.json"
   ],
   "passes_over": {

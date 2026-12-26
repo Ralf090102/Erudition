@@ -229,6 +229,8 @@ STALE = [
     Tooth("R4 project/roadmap again, after an answer that failed", "a page never tries again what failed",
           [OPEN, {"do": "net", "tab": 0, "how": "failed", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
           answers("/api/roadmap", "window.asked ? Promise.reject(new TypeError('gone')) : (window.asked = true, null)")),
+    Tooth("R4 the page/api/changes, as its server never answers", "the server answers no more whether a view changed", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/changes"),
+    Tooth("R4 the page/api/roadmap, as its server never answers", "the server never answers a view's question", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/roadmap"),
     Tooth("R4 home/sync", "a sync never ends", [OPEN, press("sync")], server="a sync never ends"),
     Tooth("R4 settings about, after its login ended", "a page stays when its login is over", [WORK, wait(3), go("#/settings/about"), {"do": "bind", "thread": "thread-bakery", "account": ""}], NO_NEWS, "a login never ends"),
     Tooth("R4 settings about/the bar", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),

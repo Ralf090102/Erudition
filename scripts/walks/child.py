@@ -336,6 +336,10 @@ def _breaks(ui) -> None:
     ui._ROUTES["/api/decisions"] = fails
 
 
+def _hangs(ui, path: str) -> None:
+    ui._ROUTES[path] = lambda self, body, view: threading.Event().wait()
+
+
 def _breaks_all(ui) -> None:
     def fails(self, body, view):
         raise KeyError("each")
@@ -512,7 +516,7 @@ BROKEN = {"a document stays old": _stays_old, "done is said and nothing is writt
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a line goes to another's inbox": _takes_the_wrong_inbox,
           "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "another setting is set": _sets_another,
-          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags}
+          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
 After a colon stands where: `what is done goes again: untick`."""
 
@@ -530,7 +534,7 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
-        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change") else []))
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):

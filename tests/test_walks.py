@@ -145,7 +145,7 @@ CAUSES = {
     "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
            "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "after a new session began", "after its project was deleted", "after its transcript was deleted",
-           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
+           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "as its server never answers", "as no answer comes", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
     "errors": {"while a file is held", "while its file is held"},
 }
 """Each cause that a name may give. The rules look up whether it is so before
@@ -316,6 +316,8 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("not done is said and it is written", "R2", [OWNER, step("write", tab=0, what="capture", text="flour")]),
     ("an account reads all", "R3", [ACCOUNT, step("read", tab=0, what="note 01-Projects/Garden/Garden.md")]),
     ("a question breaks", "errors", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
+    ("a question hangs: /api/decisions", "R4", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
+    ("a question hangs: /api/changes", "R4", [OWNER]),
     ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools", text="typedx1x")]),
     ("a draft's neighbour goes", "R2", [OWNER, step("write", tab=0, what="approve d2")]),
     ("a line goes to another's inbox", "R2", [OWNER, step("write", tab=0, what="capture", text="typedx1x")]),

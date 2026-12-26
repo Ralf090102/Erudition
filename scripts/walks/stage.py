@@ -73,6 +73,8 @@ class Look:
     """The same of those that had none."""
     waits: list[tuple[str, bool]] = field(default_factory=list)
     """The questions that it waits for, and whether the net will never answer them."""
+    mute: list[str] = field(default_factory=list)
+    """The questions that the server left without an answer, though it was there."""
     barrier: str = ""
     """What the next change would meet on its way to the server, as a step says it."""
     told: bool = True

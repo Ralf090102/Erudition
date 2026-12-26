@@ -102,17 +102,34 @@
   /* One question after the other, so that the server hears them in the order
      they were asked in on each try. One it holds back keeps the others for a
      second. Which overlap is a fault of the net's to say. */
-  let line = Promise.resolve();
+  let line = Promise.resolve(), isMute = false;
+  /* What the server hasn't answered. After the patience of a whole wait it
+     is one that never answers: time goes on without it, and the page is left
+     to its own limits. */
+  const flights = new Set(), mute = new Set();
+  function giveUp() {
+    isMute ||= flights.size > 0;
+    for (const one of flights) { mute.add(one.path); one.isLost = true; asked--; one.cut.abort(); one.isDone(); }
+    flights.clear();
+  }
+  const aborted = signal => new Promise((_, fail) => signal?.addEventListener("abort", () => fail(signal.reason)));
   async function carried(url, options) {
+    const one = {path: pathOf(url).split("?")[0], isLost: false, cut: new AbortController()};
+    flights.add(one);
     asked++;
     const first = line;
-    let isDone;
-    line = new Promise(done => { isDone = done; });
+    line = new Promise(done => { one.isDone = done; });
     try {
-      if (!options?.keepalive) await Promise.race([first, new Promise(done => real.setTimeout(done, 1000))]);
-      const {signal, ...rest} = options ?? {}, answer = await real.fetch(url, rest), body = await answer.arrayBuffer();
+      if (!options?.keepalive) await Promise.race([first, new Promise(done => real.setTimeout(done, isMute ? 100 : 1000))]);
+      const {signal, ...rest} = options ?? {}, answer = await real.fetch(url, {...rest, signal: one.cut.signal}), body = await answer.arrayBuffer();
       return {answer, body};
-    } finally { asked--; isDone(); }
+    } catch (error) {
+      if (one.isLost) await never(options?.signal);
+      throw error;
+    } finally {
+      if (flights.delete(one)) asked--;
+      one.isDone();
+    }
   }
   window.fetch = async (url, options = {}) => {
     const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
@@ -156,7 +173,7 @@
     }
     if (fault?.how === "failed") throw new TypeError("Failed to fetch");
     if (fault?.how === "held") await Promise.race([wait(fault.ms), never(signal)]);
-    const {answer, body} = await carried(url, options);
+    const {answer, body} = await Promise.race([carried(url, options), aborted(signal)]);
     if (fault?.how === "slow") await Promise.race([wait(fault.ms), never(signal)]);
     if (fault?.how === "lost") throw new TypeError("Failed to fetch");
     if (fault?.how === "never") await never(signal);
@@ -222,6 +239,7 @@
   addEventListener("securitypolicyviolation", event => trouble.push(`refused by the page's policy: ${event.blockedURI}`));
 
   /* --- time goes on --- */
+  const PATIENCE = 8000;
   let held = false, stoppedAt = null;
   /* Until every question has its answer and what waits for it has run. One
      that the server holds back is given `patience` real milliseconds. */
@@ -235,14 +253,18 @@
       }
       if (asked === 0) { still++; continue; }
       still = 0;
-      if (real.Date.now() - since > patience) { held = true; return; }
+      if (real.Date.now() - since > (isMute ? Math.min(patience, 500) : patience)) {
+        held = true;
+        if (patience >= PATIENCE) giveUp();
+        return;
+      }
       await new Promise(done => real.setTimeout(done, 1));
     }
     held = false;
   }
   /* Until the browser drew once: only then does it tell the page of sizes. */
   const drawnOnce = () => new Promise(done => { real.frame(() => done()); real.setTimeout(done, 100); });
-  async function advance(ms, patience = 8000, draws = true) {
+  async function advance(ms, patience = PATIENCE, draws = true) {
     /* A page that has just reloaded runs its scripts first. */
     for (const since = real.Date.now(); document.readyState !== "complete" && real.Date.now() - since < patience;) await new Promise(done => real.setTimeout(done, 1));
     const end = goal ??= Math.round(now + ms);
@@ -421,7 +443,7 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
+    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
