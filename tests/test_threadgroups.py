@@ -521,6 +521,23 @@ def test_lists_are_asked_for_one_at_a_time_as_often_as_their_threads_matter_and_
     assert not asked
 
 
+def test_the_list_of_a_thread_that_works_on_home_is_asked_for_however_old_its_transcript_is(world, tab, clock):
+    """It waits for something since fifteen days, as T3 Code says."""
+    name = world.thread("works", projectId="p-w")
+    (world.root / "bin/t3-status").write_text("running", encoding="utf-8")
+    page = tab()
+    page.told()
+    bound = threadpage.lookup(world.vault, name)
+    assert bound
+    long_ago = time.time() - 15 * 24 * 3600
+    os.utime(bound.transcript, (long_ago, long_ago))
+    page.home()
+    asked = page.server.t3.lists.asked["p-w"]
+    clock.passes(16)
+    assert name in [row["thread"] for row in page.home()["threads"]]
+    until(lambda: page.server.t3.lists.asked["p-w"] > asked)
+
+
 def test_a_folder_that_names_no_project_is_asked_for_ever_less_often(world, tab, clock):
     """And a folder that is gone isn't asked for at all."""
     world.thread("lost", None, folder="Nowhere", ago=500, archived=True)

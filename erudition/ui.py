@@ -654,7 +654,7 @@ class T3Lists:
         long T3 Code takes to answer."""
         limits = self.watch.limits
         self.next_at = look_again = time.monotonic() + limits.t3_every
-        threads = self.watch.threads.written_in(limits.t3_lists_written, self.watch.lately())
+        threads = self.watch.threads.on_home_or_written_in(limits.t3_lists_written, self.watch.lately())
         while True:
             due, now = self._due_at(threads), time.monotonic()
             late = [place for place, (_, at) in due.items() if at <= now]

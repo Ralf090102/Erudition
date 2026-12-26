@@ -669,15 +669,15 @@ class Threads:
         since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
         return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, None, since)]
 
-    def written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
-        """Every bound thread on this machine, of any account, whose transcript
-        was written in the last `seconds`, the one written last first, and
-        whether it is on Home for one of `viewers`. Its days are those of the
-        date that Home goes by."""
-        oldest = dt.datetime.now(dt.timezone.utc).timestamp() - seconds
+    def on_home_or_written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
+        """Every bound thread on this machine, of any account, that is on Home
+        for one of `viewers` or whose transcript was written in the last
+        `seconds`, the one written last first, and whether it is on Home."""
+        oldest = time.time() - seconds
         stamped = [(bound, stamp(bound.transcript)) for bound in self._bound(None)]
         on_home = frozenset[str]().union(*(self._shown_on_home.get(viewer, frozenset()) for viewer in viewers))
-        found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped if written and written.mtime / 1e9 >= oldest]
+        found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped
+                 if written and (bound.thread in on_home or written.mtime / 1e9 >= oldest)]
         return [(bound, is_on_home) for bound, is_on_home, _ in sorted(found, key=lambda one: one[2], reverse=True)]
 
     def bound_to(self, view: AccountView | None, sources: Sources) -> dict[str, Bound]:
