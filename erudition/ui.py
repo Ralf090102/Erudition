@@ -582,7 +582,7 @@ class T3Watch:
 
 
 MOST_SELDOM = 10
-"""How many times as seldom a list is asked for that T3 Code never gives."""
+"""How many times as seldom as others a list is asked for that T3 Code never gives."""
 LISTS = "the lists"
 """What `T3Watch.asking` holds while lists are asked for; no thread's id has a
 space in it."""
@@ -601,8 +601,8 @@ class T3Lists:
     A list is asked for by the project's id once T3 Code said it, before that
     by the folder a session began in, if it is still there: one list names the
     project of all its threads. One that T3 Code doesn't give is asked for half
-    as often each time, down to `MOST_SELDOM`. A failure is said as `T3Watch`
-    says one."""
+    as often each time, `MOST_SELDOM` times as seldom at most. A failure is
+    said as `T3Watch` says one."""
 
     def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
         self.watch, self.ask = watch, ask

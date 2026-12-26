@@ -754,8 +754,8 @@ def test_a_list_that_isnt_given_is_asked_for_ever_less_often_and_never_more_ofte
         clock.passes(60)
         page.home()
         until(page.rests)
-    at = {place: [round(when / 60) for kind, what, when in t3_code.asked if kind == "list" and what.endswith(place)] for place in ("p-near", "p-near-lost", "p-far", "p-far-lost")}
-    gaps = {place: [after - before for before, after in itertools.pairwise(when)] for place, when in at.items()}
+    at = {place: [when for kind, what, when in t3_code.asked if kind == "list" and what.endswith(place)] for place in ("p-near", "p-near-lost", "p-far", "p-far-lost")}
+    gaps = {place: [round((after - before) / 60) for before, after in itertools.pairwise(when)] for place, when in at.items()}
     assert set(gaps["p-near"][1:]) == {1} and gaps["p-near-lost"][-6:] == [10] * 6 and gaps["p-near-lost"][:4] == sorted(gaps["p-near-lost"][:4])
     assert set(gaps["p-far"]) == {10} and gaps["p-far-lost"][-3:] == [20, 40, 80]
     assert not [place for place in t3_code.lists() if "Merged" in place]
