@@ -1,5 +1,5 @@
 {
-  "name": ["R2", "set, with harm to the page's settings, while its file was held", ""],
+  "name": "a setting is saved while another program holds the file with those of every account",
   "walker": "page",
   "steps": [
     {"do": "outside", "what": "a setting of the page changes", "n": 63889},
@@ -7,7 +7,5 @@
     {"do": "go", "tab": 0, "at": "#/settings/appearance"},
     {"do": "outside", "what": "a file is held", "n": 32751, "then": 0},
     {"do": "press", "k": "accent Green", "tab": 0, "how": "click"}
-  ],
-  "expected": "nothing else on the disk changes",
-  "seen": "my-vault/.erudition/ui-settings.json: “/acme/near_limit: 79” is gone"
+  ]
 }

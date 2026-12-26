@@ -7,7 +7,8 @@
 import {S, $, routeOf} from "./state.js";
 import {h, title, muted, inObsidian} from "./dom.js";
 import {stem} from "./format.js";
-import {call} from "./server.js";
+import {read} from "./server.js";
+import {beside} from "./live.js";
 import {drawn, refusal, toLine, dropImages} from "./note.js";
 import {goRound} from "./rail.js";
 
@@ -41,9 +42,10 @@ function open(link) {
   $("peek").focus();
   load(path, params, head, body);
 }
-async function load(path, params, head, body) {
-  const turn = ++P.asked, note = await call("/api/note", {path});
+async function load(path, params, head, body, limit = undefined) {
+  const turn = ++P.asked, note = await read("/api/note", {path}, limit);
   if (turn !== P.asked) return;
+  beside("peek", note, longer => load(path, params, head, body, longer), () => turn === P.asked && isOpen());
   if (body.contains(document.activeElement)) $("peek").focus();
   if (note.error) return body.replaceChildren(named(title(stem(path))), ...[refusal(note, () => load(path, params, head, body))].flat());
   const {heading, text, properties, inProperties, lost, isFound, cut} = drawn(note, params);

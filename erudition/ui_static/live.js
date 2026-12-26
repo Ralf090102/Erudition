@@ -3,13 +3,14 @@
    the tab is seen and logged in, one question names every document that is
    shown with its tag, and each that has another tag by now is loaded. This is
    the one place that asks whether anything changed: a view says what it
-   follows, and a document it loads by itself goes through `loading` too. */
+   follows, and a document it loads by itself goes through `loading` too. What
+   else a view shows is told to `beside`, which asks for it again. */
 
-import {S} from "./state.js";
+import {S, $, draw} from "./state.js";
 import {h} from "./dom.js";
-import {question, tagOf} from "./server.js";
+import {READ_MS, question, tagOf} from "./server.js";
 
-const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000;
+const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000, UNTOLD_MS = 10_000;
 const loads = new Map();
 let shown = () => [], timer = 0, asking = false, atOnce = false;
 
@@ -17,18 +18,24 @@ let shown = () => [], timer = 0, asking = false, atOnce = false;
    load(limit), lost()}`: the document it has, how to load it and wait for it
    no longer than `limit` ms, and what to do when there is none any more. */
 export const follow = topics => { shown = topics; };
+/* What `held` gives for a document that something was done to here since it
+   was loaded: it is loaded again whatever the server's tag is, which can be the
+   old one's when another tab took it back. */
+export const STALE = {};
 
 const loadOf = name => {
-  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, tried: undefined, refused: false, limit: LIMIT_MS});
+  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, lacks: 0, tried: undefined, refused: false, limit: LIMIT_MS});
   return loads.get(name);
 };
 /* The answer to a load of the topic `name`, which every load of it goes
    through, or null when it doesn't count. One counts although a newer load is
    on its way, and one older than the newest answer doesn't. A load that nobody
    answered stands in no answer's way, and counts only while none came since it
-   was asked. `tried` is the tag that asked for a load which failed: only
-   another tag asks for the next. A load that nobody answered tried nothing,
-   and neither did one whose answer didn't count.
+   was asked. `tried` is the tag that asked for a load which failed. After a
+   refusal only another tag asks for the next, and after a failure that names
+   its own tag, which changes once it is over. A failure without one is tried
+   again, ever more seldom (`lacks` counts them). A load that nobody answered
+   tried nothing, and neither did one whose answer didn't count.
    One that isn't answered within the `limit` is given up, so what changes
    after it isn't held up; one that took longer than usual, answered or given
    up, gives the next twice that time. */
@@ -45,6 +52,7 @@ export async function loading(name, answer) {
     }
     if (isAnswer) counted(load, turn);
     load.failed = !!said.error;
+    load.lacks = isLacking(said) && tagOf(said) === undefined ? load.lacks + 1 : 0;
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
     else if (!isAnswer) load.tried = undefined;
     return said;
@@ -52,6 +60,9 @@ export async function loading(name, answer) {
     load.under--;
   }
 }
+/* There is no answer, or the server couldn't make one: another time it may. */
+const isLacking = said => !!said.error && !(said.status < 500);
+const waitAfter = lacks => Math.min(LOAD_MS * 2 ** (lacks - 1), SELDOM_MS);
 function counted(load, turn) {
   load.newest = turn;
   load.answers++;
@@ -86,25 +97,32 @@ async function compare() {
   const had = new Map(shown().map(topic => [topic.name, tag(topic)]));
   const said = await question(Object.fromEntries(had));
   if (!said || !seen()) return EVERY_MS;
-  if (!said.error) for (const load of loads.values()) load.refused = false;
+  if (!said.error) {
+    for (const load of loads.values()) load.refused = false;
+    askOthers();
+  }
   const waits = shown().filter(topic => had.has(topic.name))
     .map(topic => said.error ? refused(topic) : changed(topic, had.get(topic.name), said.tags[topic.name]));
   return Math.min(EVERY_MS, ...waits);
 }
 /* What the answer means for one topic, and in how long it may be loaded. An
    answer is about the document that was named: one loaded or asked for since
-   is newer. */
+   is newer. One that came without a tag (of a thread in which no session has
+   begun) isn't gone when the server knows none either: it is loaded again now
+   and then, since nobody tells what changes in it. */
 function changed(topic, had, now) {
   const load = loadOf(topic.name);
   if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
     load.tried = undefined;
-    if (!had) return EVERY_MS;
+    if (!topic.held()) return EVERY_MS;
+    if (!had && topic.held() !== STALE) return performance.now() - load.at < UNTOLD_MS ? EVERY_MS : again(topic, load, () => {});
     counted(load, load.asked + 1);
     topic.lost();
     return EVERY_MS;
   }
-  if (now === load.tried || now === had && !load.failed) return EVERY_MS;
+  const isTooSoon = !load.lacks || performance.now() - load.at < waitAfter(load.lacks);
+  if (now === load.tried && isTooSoon || now === had && !load.failed) return EVERY_MS;
   return again(topic, load, () => { load.tried = now; });
 }
 function refused(topic) {
@@ -120,6 +138,39 @@ function again(topic, load, note) {
   return EVERY_MS;
 }
 next(EVERY_MS);
+
+/* What a view shows beside its documents (a project's roadmap, a thread's tree,
+   a search) has no tag to ask about. Each answer to such a question is told
+   here with its `name`. One that the server couldn't give is asked for again
+   by `load(limit)`, once a question for news is answered, ever more seldom and
+   each time waited for longer; a refusal stands. One that was given is asked
+   for again after `every` ms, if it gets old. Both only while it `isWanted`. */
+const others = new Map();
+export function beside(name, said, load, isWanted, every = null) {
+  const lacks = isLacking(said) ? (others.get(name)?.lacks ?? 0) + 1 : 0;
+  if (!lacks && (said.error || !every)) return void others.delete(name);
+  others.set(name, {lacks, load, isWanted, at: performance.now() + (lacks ? waitAfter(lacks) : every)});
+}
+/* A view that is entered again asks by itself. */
+export function dropUnwanted() {
+  for (const [name, one] of others) if (!one.isWanted()) others.delete(name);
+}
+function askOthers() {
+  dropUnwanted();
+  for (const one of [...others.values()].filter(one => performance.now() >= one.at)) {
+    one.at = Infinity;
+    one.load(Math.min(READ_MS * 2 ** one.lacks, 6 * READ_MS));
+  }
+}
+
+/* Drawn without what is gone, or no longer this account's to see. That waits
+   for no typing, whose text is an open edit, and for no selection: in the page
+   it would keep the words standing. */
+export function dropNow() {
+  const chosen = getSelection();
+  if (!chosen.isCollapsed && $("app").contains(chosen.anchorNode)) chosen.removeAllRanges();
+  draw();
+}
 
 /* --- drawing again ---
    A new drawing takes the old one's place, except for what a person or a

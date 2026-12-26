@@ -263,12 +263,11 @@ def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site])
 
 
 def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) -> None:
-    """`writable` false in both answers stands in for an account that may
-    only read the note, a 503 for a vault that can't be read just then."""
+    """`writable` false in the answer stands in for an account that may only
+    read the note, a 503 for a vault that can't be written just then: what
+    was typed stays."""
     s = site(normal, page_world)
-    read_only = [lambda said: said["objectives"].update(writable=False), lambda said: said.update(writable=False)]
-    for path, change in zip(("/api/project", "/api/objectives"), read_only, strict=True):
-        answers(s.page, path, change)
+    answers(s.page, "/api/project", lambda said: said["objectives"].update(writable=False))
     go(s.page, PROJECT)
     view_of(s.page).get_by_text("This account may read this note but not change it").wait_for()
     s.page.wait_for_timeout(300)
@@ -278,9 +277,11 @@ def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) 
     s = site(normal, page_world)
     s.page.route("**/api/objectives", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
     go(s.page, PROJECT)
-    objective(s.page, "Holiday menu page").wait_for()
-    s.page.wait_for_timeout(300)
-    assert adder_of(s.page).count() == 0
+    adder_of(s.page).click()
+    s.page.keyboard.type("Ask the baker")
+    s.page.keyboard.press("Enter")
+    view_of(s.page).get_by_text("Not saved: The vault is busy.").wait_for()
+    assert s.page.get_by_label("New objective").input_value() == "Ask the baker"
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
     s.close()
 
@@ -388,6 +389,50 @@ def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]
     s.trouble.clear()
 
 
+def check_an_old_decision_that_is_reworded_shows_in_the_list_that_is_open(site: Callable[..., Site]) -> None:
+    """Another program rewords one of last year's: the newest three, which the
+    project brings, stay as they were, and so do the places of all others.
+    The same for a line of the activity on a page that a person opened."""
+    s = site(decided, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    soon(page, lambda: decisions_say(page) == (82, ["Close"]))
+    activity = view_of(page).locator(".activity")
+    while (more := activity.locator(".earlier button")).count():
+        shown = activity.locator(".timeline li").count()
+        more.click()
+        soon(page, lambda shown=shown: activity.locator(".timeline li").count() > shown)
+    assert activity.get_by_text("Decided: old way number 3.").count() == 1
+    text = note.read_text(encoding="utf-8")
+    note.write_text(text.replace("old way number 3. Why: it was at hand.", "old way number 3. Why: nobody knew better."), encoding="utf-8")
+    soon(page, lambda: decisions_of(page).get_by_text("nobody knew better.").count() == 1)
+    note.write_text(text.replace("old way number 3.", "third old way."), encoding="utf-8")
+    soon(page, lambda: decisions_of(page).get_by_text("third old way.").count() == 1)
+    soon(page, lambda: activity.get_by_text("Decided: third old way.").count() == 1)
+    assert decisions_say(page) == (82, ["Close"]) and page.get_by_text("old way number 3.").count() == 0
+
+
+def check_a_projects_objectives_come_with_the_project(site: Callable[..., Site]) -> None:
+    """In one request, each text once; a line that holds a date in the middle
+    of its text can be ticked as the others."""
+    odd = "- [ ] Water daily \u27052026-01-01 \U0001f4c5 2027-01-01 ^water"
+
+    def with_an_odd_one(vault: Path) -> None:
+        normal(vault)
+        note = vault / BAKERY
+        note.write_text(note.read_text(encoding="utf-8").replace("- [ ] Holiday menu page\n", f"- [ ] Holiday menu page\n{odd}\n"), encoding="utf-8")
+
+    s = site(with_an_odd_one, page_world)
+    page, asked = s.page, []
+    page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    go(page, PROJECT)
+    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").check()
+    toast(page, "Ticked.")
+    soon(page, lambda: "- [x] Water daily" in note_of(s) and exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").is_checked())
+    assert asked.count("objectives") == 1 and "project" in asked, asked
+
+
 def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[..., Site]) -> None:
     """The project is loaded again and its decisions after it: until those are
     there the ones that are open stay, and a refusal leaves them too."""
@@ -403,7 +448,7 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
         text = note.read_text(encoding="utf-8")
         note.write_text(text.replace("## Decisions\n", f"## Decisions\n- 2026-03-10: {words}.\n"), encoding="utf-8")
         poll(page)
-        soon(page, lambda: len(asked) == 1)
+        soon(page, lambda: len(asked) >= 1)
         assert decisions_say(page) == (82, ["Close"])
 
     decide("candles too")
@@ -411,7 +456,9 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
     decisions_of(page).get_by_text("The decisions couldn't be read: The vault is busy.").wait_for()
     assert decisions_say(page) == (82, ["Close"])
     decide("no candles after all")
-    asked.pop().continue_()
+    page.unroute("**/api/decisions")
+    for route in asked:
+        route.continue_()
     soon(page, lambda: decisions_say(page) == (84, ["Close"]))
     assert "no candles after all" in inner_texts(decisions_of(page).locator(".decisions li"))[0]
     assert decisions_of(page).get_by_text("couldn't be read").count() == 0
@@ -1262,7 +1309,7 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_roadmap_is_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """A project that changed, a tab shown again and an older Activity page
     leave the roadmap; until its answer nothing is drawn."""
     s = site(busy, page_world)
@@ -1284,9 +1331,12 @@ def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
     page.unroute("**/api/roadmap")
-    go(page, "#/memories")
-    go(page, PROJECT)
+    page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("roadmap") == 2)
+    go(page, "#/memories")
+    page.clock.fast_forward(60_000)
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("roadmap") == 3)
 
 
 def check_a_work_account_sees_the_roadmap_of_its_own_repo(site: Callable[..., Site]) -> None:
@@ -1483,7 +1533,7 @@ def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) ->
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_inputs_are_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """The home poll asks for the project and leaves the inputs; until their
     answer nothing is drawn."""
     s = site(declaring, page_world)
@@ -1504,9 +1554,13 @@ def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(100)
     assert asked.count("inputs") == 1, asked
     page.unroute("**/api/inputs")
-    go(page, "#/memories")
-    go(page, PROJECT)
+    tells(page, told())
+    page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("inputs") == 2)
+    go(page, "#/memories")
+    page.clock.fast_forward(60_000)
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("inputs") == 3)
 
 
 def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:

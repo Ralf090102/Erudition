@@ -248,6 +248,7 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -680,7 +681,8 @@
     "search": 0,
     "obsidian": 0
    },
-   "access_here": true
+   "access_here": true,
+   "access_mark": "<mark>"
   }
  },
  {
@@ -3565,7 +3567,8 @@
     }
    ],
    "cut": false,
-   "open": "<vault>/01-Projects/Bakery/Oven.md"
+   "open": "<vault>/01-Projects/Bakery/Oven.md",
+   "objectives": null
   }
  },
  {
@@ -3623,7 +3626,8 @@
    ],
    "linked_from": [],
    "cut": false,
-   "open": "<vault>/01-Projects/Garden/Beds.md"
+   "open": "<vault>/01-Projects/Garden/Beds.md",
+   "objectives": null
   }
  },
  {
@@ -3855,7 +3859,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -3904,7 +3909,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -3913,7 +3919,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -3922,7 +3929,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -3931,6 +3939,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -4003,7 +4015,8 @@
      }
     ],
     "total": 6,
-    "page": 0
+    "page": 0,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [
@@ -4122,7 +4135,8 @@
     "items": [
      {
       "text": "Check the two beds",
-      "line": "- [ ] Check the two beds",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Now",
@@ -4131,7 +4145,8 @@
      },
      {
       "text": "Order seeds",
-      "line": "- [ ] Order seeds",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Now",
@@ -4140,7 +4155,8 @@
      },
      {
       "text": "Compost",
-      "line": "- [ ] Compost",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -4149,7 +4165,8 @@
      },
      {
       "text": "Fence",
-      "line": "- [ ] Fence",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -4158,6 +4175,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     "Now",
+     "Later"
+    ],
     "done": 0,
     "total": 4
    },
@@ -4190,7 +4211,8 @@
      }
     ],
     "total": 4,
-    "page": 0
+    "page": 0,
+    "stamp": "0949f47cd420"
    },
    "links": {
     "nodes": [
@@ -4319,7 +4341,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -4368,7 +4391,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -4377,7 +4401,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -4386,7 +4411,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -4395,6 +4421,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -4430,7 +4460,8 @@
    "activity": {
     "items": [],
     "total": 6,
-    "page": 1
+    "page": 1,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [
@@ -4865,6 +4896,7 @@
      "version": "047cb8c43396c81ae2f0e9cb90396611a61b0adf788fee429e88ce500ba8a24e"
     }
    ],
+   "left_out": false,
    "trash": [],
    "new": {
     "items": [
@@ -4983,6 +5015,7 @@
      "version": "047cb8c43396c81ae2f0e9cb90396611a61b0adf788fee429e88ce500ba8a24e"
     }
    ],
+   "left_out": false,
    "trash": [
     {
      "undo": "0a23972afd97076a1995a6d4ffe125ed",
@@ -5464,6 +5497,7 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -5897,7 +5931,8 @@
     "search": 1,
     "obsidian": 0
    },
-   "access_here": true
+   "access_here": true,
+   "access_mark": "<mark>"
   }
  },
  {
@@ -7021,13 +7056,15 @@
      "holds": [
       "01-Projects/Bakery",
       "github.com/acme/shop-site"
-     ]
+     ],
+     "has_project": true
     },
     {
      "zone": "shared/recipes",
      "holds": [
       "01-Projects/Garden"
-     ]
+     ],
+     "has_project": true
     }
    ],
    "waiting": [

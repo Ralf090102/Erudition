@@ -4,7 +4,7 @@
    opening on its items. Every share on the page is of one base, the point
    where the thread compacts by itself, so the legend and the list agree. */
 
-import {S, draw} from "./state.js";
+import {S, draw, here} from "./state.js";
 import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, plural, unique} from "./format.js";
 import {bar, legend as names, ridge, stepName, GROUPS} from "./ridge.js";
@@ -242,7 +242,7 @@ export function breakdown(context, asking, live, swap) {
       : h("p", {class: "small muted"}, known(context) || context.split ? "This program names nothing item by item." : asking ? "Asking what fills it\u2026" : "What fills it isn't known right now."),
     compacted ? h("p", {class: "small muted"}, summary == null ? `Just compacted: the summary and the set-up, \u2248${tokens(context.tokens)}.`
       : `Just compacted: the summary, \u2248${tokens(summary)}.`) : null,
-    changedHere(live), live?.refused ? h("p", {class: "small muted"}, `Nothing can be changed here: ${live.refused}.`) : null,
+    changedHere(live), live?.refused ? h("p", {class: "small muted"}, `Nothing can be changed here: ${here(live.refused)}.`) : null,
     rows.length ? h("p", {class: "small muted key"}, "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.") : null);
 }
 

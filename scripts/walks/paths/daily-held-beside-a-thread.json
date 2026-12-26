@@ -1,0 +1,9 @@
+{
+  "name": "another program holds a Daily that may hold drafts: the thread's page says so, and doesn't break",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a Log line is added", "n": 1, "then": 0},
+    {"do": "outside", "what": "a file is held", "n": 1}
+  ]
+}

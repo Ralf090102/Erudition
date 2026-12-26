@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import re
 import secrets
 import threading
@@ -31,9 +32,11 @@ from typing import Any
 from erudition import access, access_plan, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.access_plan import NAMED, AccessCliError, Moves, Plan, Prescan, Reach
+from erudition.changes import Sources
 from erudition.interface import InterfaceError
 from erudition.manifest import ManifestError, path_under
 from erudition.vault import Vault
+from erudition.vaultscan import Scan
 
 PREFIX = "/api/access"
 REFUSED = "Access can't be changed from here."
@@ -81,12 +84,13 @@ class Desk:
         except _BROKEN as exc:
             return {"state": "error", "message": access.shown(str(exc.__cause__ or exc))}
         table, lock = plan.table, plan.lock if isinstance(plan.lock, AccessTable) else AccessTable()
+        with_projects = _with_projects(self.vault, table)
         return {
             "state": "ok",
             "accounts": [{"account": spec.id, "allow": _grants(spec), "in_force": _grants(lock.accounts.get(spec.id))}
                          for spec in sorted(table.accounts.values(), key=lambda spec: spec.id) if spec.id != PERSONAL],
-            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos, *zone.remotes)]}
-                      for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
+            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos, *zone.remotes)],
+                       "has_project": zone.id in with_projects} for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
             "waiting": [in_words(line) for line in _waiting(plan)],
         }
 
@@ -158,6 +162,33 @@ def _wanted(body: Mapping[str, Any]) -> dict[tuple[str, str], list[str]]:
             raise Refusal(400, NOT_LISTED)
         wanted[account, zone] = [action for action in ACTIONS if action in allow]
     return wanted
+
+
+def mark(vault: Path, manifest_path: str, sources: Sources) -> str:
+    """Another word once `Desk.table` may say something else, for a page that
+    shows the table: made of the manifest, the lock and the projects' notes."""
+    files = {path: sources.stamp(path) for path in (vault / manifest_path, vault / access.LOCK_PATH)}
+    try:
+        texts = sources.made("access is made of", files, lambda: [path.read_bytes() if stamp else b"" for path, stamp in files.items()])
+        notes = _projects(sources.scan.setup.declared, sources.scan) if sources.scan else []
+    except (OSError, *_BROKEN) as exc:
+        sources.part_failed(exc)
+        return ""
+    return hashlib.sha256(repr((texts, notes)).encode()).hexdigest()[:16]
+
+
+def _projects(vault: Vault, scan: Scan | None = None) -> list[str]:
+    interface = vault.interface
+    return access._project_notes(vault.path, interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES, scan)
+
+
+def _with_projects(vault: Path, table: AccessTable) -> set[str]:
+    """The zones that hold a project's note: a right to log does something
+    there alone. Each zone, when that can't be told."""
+    try:
+        return {access.zone_of(table, note) for note in _projects(Vault(vault))}
+    except (OSError, *_BROKEN):
+        return set(table.zones)
 
 
 def _grants(account: access.AccountSpec | None) -> dict[str, list[str]]:

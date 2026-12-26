@@ -1,0 +1,27 @@
+{
+  "name": ["R4", "the page/api/compact, as it is never answered", ""],
+  "also": [
+    ["R4", "the page/api/objectives, as it is never answered", ""],
+    ["R4", "the page/api/drafts, as it is never answered", ""],
+    ["R4", "the page/api/capture, as it is never answered", ""],
+    ["R4", "the page/api/settings, as it is never answered", ""],
+    ["R4", "the page/api/seen, as it is never answered", ""],
+    ["R4", "the page/api/sync, as it is never answered", ""],
+    ["R4", "the page/api/memories/change, as it is never answered", ""],
+    ["R4", "the page/api/memories/delete, as it is never answered", ""],
+    ["R4", "the page/api/memories/undo, as it is never answered", ""],
+    ["R4", "the page/api/memory-keep, as it is never answered", ""],
+    ["R4", "the page/api/context-setting, as it is never answered", ""],
+    ["R4", "the page/api/context-setting/undo, as it is never answered", ""],
+    ["R4", "the page/api/access/apply, as it is never answered", ""],
+    ["R4", "the page/api/fold-group, as it is never answered", ""]
+  ],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "compact thread-shop"}
+  ],
+  "expected": "the page gives up on a question that stays without an answer",
+  "seen": "30 seconds later it still waits for /api/compact"
+}

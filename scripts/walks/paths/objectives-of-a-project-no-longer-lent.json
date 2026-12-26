@@ -1,0 +1,9 @@
+{
+  "name": "a part of the work account's access is taken away while it looks at the objectives: what it lost goes from the page",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1}
+  ]
+}

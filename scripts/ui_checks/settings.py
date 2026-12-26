@@ -7,6 +7,7 @@ from __future__ import annotations
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
+from ui_checks.views import NOTHING, THEIRS, caret, typed_in
 
 import erudition
 from erudition.access import load_lock
@@ -331,6 +332,29 @@ def check_a_second_tab_takes_a_changed_accent_within_10_s(site: Callable[..., Si
     saved = time.monotonic()
     until(lambda: other.evaluate(ACCENT_NOW) == blue, within=10)
     print(f"  the other tab took it after {time.monotonic() - saved:.1f} s")
+
+
+def check_the_themes_follow_the_vault(site: Callable[..., Site]) -> None:
+    """A theme's file comes and goes while Appearance is open. A colour that
+    is half typed stays as it is, with the caret in it."""
+    s = site(shop, page_world)
+    page = appearance_tab(s)
+    dusky_there = page.get_by_label("Theme", exact=True).locator("option", has_text="Dusky")
+    assert dusky_there.count() == 0
+    ui_world.write(s.vault, f"{themes.FOLDER}/Dusky.json", DUSKY)
+    dusky_there.wait_for(state="attached", timeout=WITHIN)
+    field = page.get_by_label("Accent as a hex colour")
+    field.fill("#84")
+    page.keyboard.press("ArrowLeft")
+    now = "[document.activeElement.getAttribute('aria-label'), document.activeElement.value, document.activeElement.selectionStart]"
+    before, element = page.evaluate(now), field.element_handle()
+    assert before == ["Accent as a hex colour", "#84", 2]
+    (s.vault / themes.FOLDER / "Dusky.json").unlink()
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.evaluate(now) == before and element.evaluate("el => el === document.activeElement")
+    page.keyboard.press("Tab")
+    dusky_there.wait_for(state="detached", timeout=WITHIN)
+    assert field.input_value() == "#84"
 
 
 def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> None:
@@ -934,6 +958,57 @@ def check_access_is_granted_from_the_page(site: Callable[..., Site], shots: Path
     theirs.get_by_text("Check the two beds").first.wait_for()
 
 
+def check_until_apply_is_pressed_it_says_that_nothing_changed(site: Callable[..., Site]) -> None:
+    """Beside the button, as long as that is so."""
+    s = site(granting)
+    page, before = access_tab(s), access_files(s)
+    box(page, "shared/recipes", "read").check()
+    look_at_it(page)
+    beside = page.locator(".acts", has=page.get_by_role("button", name="Apply", exact=True)).get_by_text("Nothing has changed yet.", exact=True)
+    assert beside.is_visible() and access_files(s) == before
+    held: list[Route] = []
+    page.route("**/api/access/apply", held.append)
+    page.get_by_role("button", name="Apply", exact=True).click()
+    page.get_by_role("button", name="Applying…").wait_for()
+    soon(page, lambda: len(held) == 1)
+    assert beside.count() == 0 and page.get_by_text("Nothing has changed yet.").count() == 0, "said of an apply that is on its way"
+    held[0].continue_()
+    access_part(page, "Applied").wait_for()
+    assert page.get_by_text("Nothing has changed yet.").count() == 0 and has_now(s)["shared/recipes"] == ("read",)
+
+
+def granting_a_shelf(vault: Path) -> None:
+    """Beside `granting`'s zones one without a project, and one that acme
+    may log to and that has none any more."""
+    granting(vault)
+    text = manifest_of(vault).read_text(encoding="utf-8")
+    ui_world.write(vault, "System/machines.toml", text.replace('"log"] }]', '"log"] }, { zone = "shared/attic", allow = ["read", "log"] }]')
+                   + '\n[zones."shared/shelf"]\nnotes = ["Ideas"]\n\n[zones."shared/attic"]\nnotes = ["01-Projects/Attic"]\n')
+    ui_world.write(vault, "01-Projects/Attic/Boxes.md", "# Boxes\n")
+    approve_all(vault)
+
+
+def check_log_has_a_box_only_where_it_does_something(site: Callable[..., Site], shots: Path) -> None:
+    """In a zone with a project, and where the right is there already, to
+    take it back. A project that comes brings the box."""
+    s = site(granting_a_shelf)
+    page = access_tab(s)
+    boxes = {zone: [action for action in ("read", "write", "log") if box(page, zone, action).count()]
+             for zone in ("professional/acme", "shared/recipes", "shared/tools", "shared/shelf", "shared/attic")}
+    assert boxes == {**dict.fromkeys(boxes, ["read", "write", "log"]), "shared/shelf": ["read", "write"]}, boxes
+    row = page.locator(".access-of tbody tr", has_text="shared/shelf")
+    assert row.locator("td").count() == 3 and "No project to log about" in (row.locator("td").last.text_content() or "")
+    page.get_by_text("A zone without a project has no box for Log.").wait_for()
+    seen_at_every_width(page, shots, "no-log-box")
+    box(page, "shared/attic", "log").uncheck()
+    assert box(page, "shared/attic", "log").count() == 1 and page.get_by_text("Changed here, not applied yet").count() == 1
+    text = look_at_it(page)
+    assert "acme's access to shared/attic changes to: read (before: read, add Log lines)" in text, text
+    apply_it(page)
+    assert has_now(s)["shared/attic"] == ("read",)
+    soon(page, lambda: box(page, "shared/attic", "log").count() == 0)
+
+
 def check_what_waits_is_seen_before_it_is_approved(site: Callable[..., Site], shots: Path) -> None:
     """A change somebody made to the manifest waits. It leads from Home to
     the tab, is listed before anything is ticked and first in every plan;
@@ -1011,6 +1086,50 @@ def check_access_is_taken_away_from_the_page(site: Callable[..., Site], shots: P
     expected_trouble(s, "404", "403")
 
 
+def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Callable[..., Site]) -> None:
+    """Four tabs of acme's, open side by side: in one a person has chosen
+    words of the note, in another they type. The owner takes the project away
+    in another program, and then the account's own folder."""
+    s = site(shop, page_world)
+    at = {"note": f"#/note/{BAKERY}", "other note": f"#/note/{OVEN}", "objectives": "#/objectives", "memories": "#/memories"}
+    tabs = {name: s.beside("thread-bakery", "acme", at=hash) for name, hash in at.items()}
+    words = {"note": "Holiday menu page", "other note": "220 degrees", "objectives": "Holiday menu page"}
+    for name, word in words.items():
+        tabs[name].get_by_text(word).first.wait_for()
+    memory(tabs["memories"], "Deploying the shop").wait_for()
+    tabs["note"].locator(".note .text p").first.select_text()
+    typing = tabs["objectives"]
+    typing.locator(".project-objectives", has_text="Bakery").get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing)
+    typing.wait_for_timeout(WITHIN)
+
+    def approved(old: str, new: str) -> float:
+        manifest_of(s.vault).write_text(re.sub(old, new, manifest_of(s.vault).read_text(encoding="utf-8"), count=1, flags=re.MULTILINE), encoding="utf-8")
+        approve_all(s.vault)
+        return time.monotonic()
+
+    def gone(what: dict[str, str], since: float) -> None:
+        left, took = dict(what), {}
+        while left:
+            assert time.monotonic() - since < 6, f"still there after 6 s: {left}"
+            for name in [*left]:
+                if left[name] not in tabs[name].evaluate(HELD):
+                    took[name] = time.monotonic() - since
+                    del left[name]
+            typing.wait_for_timeout(20)
+        print("  gone after " + ", ".join(f"{seconds:.1f} s ({name})" for name, seconds in took.items()))
+        assert max(took.values()) < WITHIN / 1000 + 0.5, took
+
+    gone(words, approved("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]'))
+    assert typed_in(typing) == ["Half a thought"] and typing.get_by_text(THEIRS).count() == 1
+    assert caret(typing) == before, "they can't go on where they were"
+    for name in ("note", "other note"):
+        tabs[name].get_by_text(NOTHING).wait_for(timeout=1_000)
+    gone({"memories": "Deploying the shop"}, approved("claude-acme", "claude-baker"))
+
+
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"
 
 
@@ -1038,6 +1157,27 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     poll(page)
     told(page, "Access changed since you looked. Look again.")
     assert access_part(page, "What changes").count() == 0 and box(page, "shared/tools", "read").is_checked()
+
+
+def check_the_table_follows_the_vault(site: Callable[..., Site]) -> None:
+    """Without a plan and without a press: a grant that another program writes
+    into the manifest waits here, and is gone when it is taken out; a zone
+    whose project is one no longer loses its box for Log. A box that was
+    ticked meanwhile stays ticked."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    text = manifest_of(s.vault).read_text(encoding="utf-8")
+    for now, is_there in ((text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'), "visible"), (text, "detached")):
+        ui_world.write(s.vault, "System/machines.toml", now)
+        access_part(page, "Waiting for your approval").wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
+    tools, log = s.vault / "01-Projects/Tools/Tools.md", box(page, "shared/tools", "log")
+    text = tools.read_text(encoding="utf-8")
+    for now, is_there in ((text.replace("type: project", "type: note"), "detached"), (text, "visible")):
+        tools.write_text(now, encoding="utf-8", newline="\n")
+        log.wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
 
 
 def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:

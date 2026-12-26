@@ -270,7 +270,7 @@ def test_every_question_a_server_answers_is_asked_or_left_out_with_a_reason() ->
     tab = server.Tab("", world.SHOP, "", "", world.BAKERY)
     asked = {find("x y")[0].partition("?")[0] for find in server.READS.values()} | {find("x")[0].partition("?")[0] for find in server.TOPIC.values()}
     listed = {"needs_you": {"items": [{"kind": "draft", "id": "d1", "line": "- x"}]}}
-    objectives = {"objectives": {"writable": True, "items": [{"line": "- [ ] x", "text": "x", "done": False, "section": "Now"}]}}
+    objectives = {"objectives": {"writable": True, "items": [{"before": "- [ ] ", "text": "x", "after": "", "done": False, "section": "Now"}]}}
     memory = {"id": "a", "version": "b", "text": "c", "title": "d", "writable": True}
     tab.held = {"home": server.Answer(200, listed), f"project:{world.BAKERY}": server.Answer(200, objectives),
                 f"settings:{world.SHOP}": server.Answer(200, {"settings": {"servers": {"weather": "on"}, "changed": [{"id": "c1", "item": "weather", "before": "on"}]}})}
@@ -519,7 +519,7 @@ def test_a_walk_that_finds_something_new_ends_red_and_writes_its_path_down(folde
     assert code == 1 and "new failures: 1" in said, said
     found, = (folder.parent / "found").glob("*.json")
     held = json.loads(found.read_text(encoding="utf-8"))
-    assert held["name"][0] == "errors" and len(held["steps"]) == 2
+    assert held["name"][0] == "errors" and len(held["steps"]) <= 2, "each question breaks, and those of the opened page too"
 
 
 @forks

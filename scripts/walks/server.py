@@ -177,7 +177,8 @@ def writes(tab: Tab, n: int, today: str, files: Files | None = None) -> Iterator
                                         ledger.capture(0, world.INBOXES[tab.account], text))
     project = tab.document(f"project:{tab.project}").get("objectives") or {}
     if project.get("writable"):
-        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, project.get("items", []), today)
+        items = [{**one, "line": one.get("line") or f"{one['before']}{one['text']}{one['after']}"} for one in project.get("items", [])]
+        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, items, today)
     listed = tab.read.get("memories")
     if listed and listed.is_made:
         yield from _memory_writes(listed.document, memory_places(files or {}), in_the_trash(files or {}))

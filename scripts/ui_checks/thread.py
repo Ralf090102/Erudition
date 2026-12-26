@@ -505,20 +505,57 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     assert compactions.count() == 2
 
 
+def check_a_daily_that_cant_be_read_is_told_beside_a_thread(site: Callable[..., Site], shots: Path) -> None:
+    """Its item is no draft: the page drew it as one and broke. What was
+    typed for a draft isn't called gone while nobody can say so."""
+    s = site(shop, page_world)
+    for at in ("", "#/", "#/waiting", "#/project/01-Projects/Bakery/Bakery.md"):
+        page = s.beside("thread-shop")
+        answers(page, "/api/project", lambda answer: answer["waiting"].update(items=[item for item in answer["waiting"]["items"] if item["kind"] == "draft"]))
+        go(page, at) if at else None
+        page.locator("[data-k^='edit d']").first.click()
+        page.get_by_label("What happened").fill("Typed for it")
+        page.get_by_label("What happened").blur()
+        errors: list[str] = []
+        page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+        unread = {"kind": "error", "title": "Couldn't read a Daily note that may hold drafts", "detail": "Another program holds it.", "account": "", "note": None}
+        answers(page, "/api/thread", lambda answer, unread=unread: answer.update(drafts=[unread]))
+        answers(page, "/api/home", lambda answer, unread=unread: [
+            answer[part].update(items=[item for item in answer[part]["items"] if item["kind"] != "draft"] + [unread]) for part in ("needs_you", "waiting")])
+        answers(page, "/api/project", lambda answer, unread=unread: answer["waiting"].update(items=[unread]))
+        poll(page)
+        page.get_by_text("Couldn't read a Daily note that may hold drafts").first.wait_for(timeout=8_000)
+        assert page.get_by_label("What happened").input_value() == "Typed for it"
+        assert not page.get_by_text("This is gone").count() and not errors, errors
+        page.screenshot(path=shots / f"unread-daily-{len(at)}.png")
+        close_tab(page)
+
+
+def stays_unknown(page: Page) -> None:
+    """No server tells of such a thread, and that isn't the news that it is gone."""
+    for _ in range(3):
+        with page.expect_response("**/api/changes"):
+            page.clock.fast_forward(1_000)
+        settled(page)
+    assert page.get_by_text("Erudition doesn't know what runs in this thread.").count() == 1
+    assert page.get_by_text("couldn't be loaded").count() == 0
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator("#needs").count() == 1, "the drafts are known all the same"
+    stays_unknown(page)
+    assert page.locator("#needs").count() == 1
     threadpage.bind(s.vault, "thread-new", str(s.vault.parent / "home/.claude/projects/-code/44444444-2222-4333-8444-555555555555.jsonl"))
     new = s.beside("thread-new")
     new.get_by_text("This thread has just started.").wait_for()
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    go(page, "#/log")
-    go(page, "#/thread")
-    page.get_by_text("The story couldn't be read. disk full").wait_for()
+    page.clock.fast_forward(10_000)
+    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=4_000)
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -1121,6 +1158,7 @@ def check_a_thread_the_account_may_not_see_shows_nothing_of_it(site: Callable[..
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator(".thread-panel, #fills, #story").count() == 0
     assert "Plan the beds" not in (page.locator("#app").text_content() or "")
+    stays_unknown(page)
 
 
 def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> None:
@@ -1946,10 +1984,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
     page.get_by_text("How it got here couldn't be read.").wait_for()
     assert page.get_by_text("The transcript can't be read.").count() == 1
+    page.get_by_role("button", name="Try again").click()
+    page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
+    soon(page, lambda: len(held) == 1)
+    held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
+    page.get_by_text("How it got here couldn't be read.").wait_for()
     page.get_by_role("button", name=WHAT).click()
     page.locator("#fills .free").wait_for()
     page.get_by_role("button", name=HOW).click()
-    page.get_by_role("button", name="Try again").click()
     page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
     soon(page, lambda: len(held) == 1)
     held.pop().continue_()
