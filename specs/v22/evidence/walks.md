@@ -5,6 +5,9 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | Fault | Cause | Cure |
 |---|---|---|
 | `R2-11`, `errors-2` | Whoever changes a file of the vault's `.erudition/` read it with `dailynote.read_json`, for which a file that it can't open is an empty one, and wrote that back. Seen for the settings of every account; the same lay in the counts, the groups left open, the thread map of all machines, what each account has seen, the ids of captures, the digest's state and the commits it counted | `dailynote.json_to_change` waits for a file that is held, and gives up with its error instead of an empty object. The server answers any such question with "Another program is writing to the vault. Try again." and names no file. `tests/test_written_back.py` holds nine such files, each lost before |
+| `R2-7`, `errors-1` | A draft whose project's note can't be read counts as nobody's, and one whose Daily can't be read is no draft at all but a line that says so, which the thread's page drew as a draft and broke on | The server waits for the projects' notes before it calls an account's draft handled, and answers "a note can't be read or written now" while it can't tell. The page draws that line as what it is, and calls no typed text gone beside it |
+| `R2-12` | The list of memories leaves out what it can't read, and told nobody; one read at a bad moment stayed so until something else changed | The list says "Not every memory is listed: one can't be read now.", a typed text stays with "It may still be there, but it can't be read now. Your text is kept.", and the list is built again at the next look |
+| `R4-26` | The Objectives beside a project were asked for once | 08's part D1: they are followed as every other document |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 
@@ -34,3 +37,5 @@ Three smaller ones went with them. A digest whose state is held at its end says 
 - a Daily that isn't UTF-8, until somebody mends it (older than v22).
 
 **What the fourth reader found (critic 4, 2026-12-27).** A Daily that can be read and not replaced, as when a program on Windows has it open, let the summariser be paid at each run all the same. What it said is kept with what is owed now, until it stands in the Daily or the session goes on. And while one repo of a project failed for good, lines of its other repo that a person had deleted or reworded came back: a line from before the usual two days is written only if it was itself owed, or if a commit was found for it that wasn't counted before.
+
+**What the fifth reader found (critic 5, 2026-12-27).** Half of a character, as a reply that was cut can end in, can't be written as UTF-8. That failure counted as the Daily's, so one such summary kept its whole day out for 45 days, which no version did before. Only what fails to be read or replaced counts as the Daily's now, and every Log line is cleaned of such halves, a line that an agent logs too. The reader broke the code in 21 places, and 19 were seen; the other two are about speed.

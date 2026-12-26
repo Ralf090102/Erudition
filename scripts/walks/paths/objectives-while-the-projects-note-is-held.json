@@ -1,11 +1,9 @@
 {
-  "name": ["R4", "project/app/Objectives, as the last question for it failed", ""],
+  "name": "a project is opened while another program holds its note: its objectives are there as soon as the note can be read",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
     {"do": "outside", "what": "a file is held", "n": 0, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
     {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"}
-  ],
-  "expected": "the open tab shows what a new one shows",
-  "seen": "a new tab shows “Objectives Add an objective”"
+  ]
 }

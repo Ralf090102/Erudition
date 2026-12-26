@@ -505,6 +505,32 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     assert compactions.count() == 2
 
 
+def check_a_daily_that_cant_be_read_is_told_beside_a_thread(site: Callable[..., Site], shots: Path) -> None:
+    """Its item is no draft: the page drew it as one and broke. What was
+    typed for a draft isn't called gone while nobody can say so."""
+    s = site(shop, page_world)
+    for at in ("", "#/", "#/waiting", "#/project/01-Projects/Bakery/Bakery.md"):
+        page = s.beside("thread-shop")
+        answers(page, "/api/project", lambda answer: answer["waiting"].update(items=[item for item in answer["waiting"]["items"] if item["kind"] == "draft"]))
+        go(page, at) if at else None
+        page.locator("[data-k^='edit d']").first.click()
+        page.get_by_label("What happened").fill("Typed for it")
+        page.get_by_label("What happened").blur()
+        errors: list[str] = []
+        page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+        unread = {"kind": "error", "title": "Couldn't read a Daily note that may hold drafts", "detail": "Another program holds it.", "account": "", "note": None}
+        answers(page, "/api/thread", lambda answer, unread=unread: answer.update(drafts=[unread]))
+        answers(page, "/api/home", lambda answer, unread=unread: [
+            answer[part].update(items=[item for item in answer[part]["items"] if item["kind"] != "draft"] + [unread]) for part in ("needs_you", "waiting")])
+        answers(page, "/api/project", lambda answer, unread=unread: answer["waiting"].update(items=[unread]))
+        poll(page)
+        page.get_by_text("Couldn't read a Daily note that may hold drafts").first.wait_for(timeout=8_000)
+        assert page.get_by_label("What happened").input_value() == "Typed for it"
+        assert not page.get_by_text("This is gone").count() and not errors, errors
+        page.screenshot(path=shots / f"unread-daily-{len(at)}.png")
+        close_tab(page)
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")

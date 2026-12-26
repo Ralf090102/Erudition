@@ -266,7 +266,7 @@ function editsGone(path, items) {
   P.drafts.set(path, own);
   drafts.forEach(item => own.add(item.id));
   const others = [...edits.values()].filter(edit => edit.kind === "draft" && !own.has(edit.id));
-  return editsWithout([...drafts, ...others], true);
+  return editsWithout([...drafts, ...others], !items.some(item => item.kind === "error"));
 }
 function waitingCard(doc) {
   P.host = hostNow();

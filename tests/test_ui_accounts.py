@@ -213,7 +213,7 @@ def test_a_failure_names_no_note(start_as, vault, monkeypatch):
     _, said = send(server, approve=["b1"])
     assert json.loads(said) == answer(approved=["b1"], warnings=["Saved, but a step after it failed."])
     note.write_bytes(b"\xff")
-    reason = "a Daily note can't be read or written"
+    reason = "a note can't be read or written now"
     assert json.loads(send(server, approve=["b1"])[1]) == answer(failed=[{"id": "b1", "reason": reason}])
     ui_world.write(vault, "System/note-interface.toml", "[folders\n")
     status, said = send(server, approve=["b1"])

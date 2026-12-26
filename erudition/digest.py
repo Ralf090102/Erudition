@@ -178,7 +178,7 @@ class Owed:
             raise self._held[day]
         try:
             yield
-        except _CANT_BE_WRITTEN as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             self._held[day] = exc
             raise
 

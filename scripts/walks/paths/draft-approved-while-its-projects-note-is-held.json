@@ -1,0 +1,9 @@
+{
+  "name": "a draft is approved while another program holds its project's note: it goes, or it is said to wait, and it is never called handled",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 2.0},
+    {"do": "outside", "what": "a file is held", "n": 1, "about": "01-Projects/Bakery/Bakery.md", "then": 9.0}
+  ]
+}

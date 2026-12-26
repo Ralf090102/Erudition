@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 import page_world
-from erudition import capture, dailynote, digest, git_utils, gitsource, home, memory_sync, pending, refusals, sessions, state, syncing, threadpage, threads, ui
+import ui_world
+from erudition import capture, dailynote, digest, git_utils, gitsource, home, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
 from test_digest import WIDGET_SID, git, transcript
@@ -36,15 +37,18 @@ class Holds(dict[str, float]):
 @pytest.fixture
 def held(monkeypatch) -> Holds:
     """Whoever waits for a file has waited its whole time after three tries."""
-    names, reads = Holds(), Path.read_bytes
+    names = Holds()
 
-    def read(path: Path) -> bytes:
-        if names.get(path.name, 0) > 0:
-            names[path.name] -= 1
-            raise PermissionError(13, "It is being used by another process", str(path))
-        return reads(path)
+    def reader(reads: Callable) -> Callable:
+        def read(path: Path, *given, **more):
+            if names.get(path.name, 0) > 0:
+                names[path.name] -= 1
+                raise PermissionError(13, "It is being used by another process", str(path))
+            return reads(path, *given, **more)
+        return read
 
-    monkeypatch.setattr(Path, "read_bytes", read)
+    monkeypatch.setattr(Path, "read_bytes", reader(Path.read_bytes))
+    monkeypatch.setattr(Path, "read_text", reader(Path.read_text))
     monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.02)
     return names
 
@@ -249,6 +253,20 @@ class Digests:
 @pytest.fixture
 def digests(digested, monkeypatch) -> Digests:  # noqa: F811
     return Digests(digested, monkeypatch)
+
+
+@pytest.mark.parametrize("cleaned", [True, False], ids=["a reply", "a line that nobody cleaned"])
+def test_half_a_character_costs_no_other_line_of_its_day(digests, monkeypatch, cleaned):
+    """UTF-8 has no such half, and a reply that was cut can end in one. The
+    whole day counted as a Daily that can't be written, for 45 days."""
+    said = summarise.Summary("Drew a \ud83d", "", "llm")
+    if cleaned:
+        monkeypatch.setattr(summarise, "_parse_reply", lambda _: (said.what, ""))
+    else:
+        monkeypatch.setattr(digest, "summarise", lambda *_, **__: said)
+    errors = digests.run(5).errors
+    drew, commits = "Drew a \N{REPLACEMENT CHARACTER}" in digests.said_of(5), "^git-20261205" in digests.said_of(5)
+    assert (drew, commits, len(errors)) == (cleaned, True, not cleaned)
 
 
 def test_a_daily_that_cant_be_read_costs_only_its_own_lines_and_only_until_it_can(digests, held):
@@ -458,6 +476,43 @@ def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch
     assert said.discarded == ["d1", "d2"] and not said.failed and len(asked) == 1, "every other writer waits as long"
     assert said.unrecorded == "The digest can't be told of d1, d2 now, so they may be drafted again"
     assert not any(f"^{id}" in note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md") for id in ("d1", "d2"))
+
+
+@pytest.mark.parametrize("reads", [1, float("inf")], ids=["for a moment", "for longer"])
+@pytest.mark.parametrize("verb", ["approve", "discard"])
+def test_an_accounts_draft_isnt_gone_while_its_projects_note_is_held(tmp_path, monkeypatch, held, verb, reads):
+    """The page left it out until it was loaded anew, and said that somebody
+    else had handled it."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    ui_world.daily(vault, dt.date.today().isoformat(), "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    page = Page("acme")
+    draft = next(item for item in page.ask("/api/home")[1]["needs_you"]["items"] if item["kind"] == "draft")
+    held.add("Bakery.md", reads)
+    body = {"approve": [], "discard": [], "edits": {}, "expected": {draft["id"]: draft["line"]}, verb: [draft["id"]]}
+    said = page.ask("/api/drafts", body)[1]
+    done = {"approve": "approved", "discard": "discarded"}[verb]
+    assert (said["gone"], said[done], [one["id"] for one in said["failed"]]) == (([], [draft["id"]], []) if reads == 1 else ([], [], [draft["id"]]))
+    held.clear()
+    assert page.ask("/api/drafts", {**body, verb: ["nobodys"], "expected": {"nobodys": "x"}})[1]["gone"] == ["nobodys"]
+    page.close()
+    assert (f"^{draft['id']}" in "".join(note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md"))) == (verb == "approve" or reads > 1)
+
+
+def test_the_list_of_memories_says_that_it_leaves_one_out(tmp_path, monkeypatch, held):
+    page_world.build(tmp_path, monkeypatch)
+    monkeypatch.setattr(memories, "_LISTING_WAIT", 0)
+    page = Page()
+
+    def listed() -> tuple[bool, int]:
+        said = page.ask("/api/memories", {})[1]
+        return said["left_out"], len(said["memories"])
+
+    held.add("tools.md")
+    is_left_out, number = listed()
+    assert is_left_out
+    held.clear()
+    assert listed() == (False, number + 1)
+    page.close()
 
 
 def test_a_memory_that_was_deleted_goes_from_the_mirror_though_its_record_was_held(mirrored, held):  # noqa: F811

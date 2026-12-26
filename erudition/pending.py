@@ -235,6 +235,19 @@ def scope_review(
     return ScopedReview(kept_approve, kept_discard, kept_edits, refused)
 
 
+def projects_can_be_read(vault: Path, projects_root: str) -> bool:
+    """Whether every project's note can be read, those that another program
+    holds after a wait. One that can't counts as no project, so its drafts
+    count as none that the account may log to."""
+    root = Path(vault) / projects_root
+    try:
+        for folder in (folder for level in ("*", "*/*") for folder in root.glob(level) if folder.is_dir()):
+            dailynote.bytes_in(folder / f"{folder.name}.md")
+    except OSError:
+        return False
+    return True
+
+
 def unread_count(errors: list[str]) -> list[str]:
     """The scope-mode form of list_pending's warnings: a count, since each
     warning names a Daily (its date) and the error text."""

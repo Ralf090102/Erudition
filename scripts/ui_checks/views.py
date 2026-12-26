@@ -295,6 +295,36 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "404" not in text]
 
 
+def check_typed_text_isnt_called_gone_while_its_memory_is_held(site: Callable[..., Site], shots: Path) -> None:
+    """The list says that it leaves one out, and the text can be saved once
+    the memory can be read."""
+    s, page = working(site, at="#/memories")
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.locator("textarea").fill(tools.read_text(encoding="utf-8").replace("shed", "cellar"))
+    page.locator("textarea").blur()
+    held = {"now": True}
+
+    def without(said: dict) -> None:
+        if held["now"]:
+            said.update(left_out=True, memories=[one for one in said["memories"] if one["title"] != "Garden tools"])
+
+    answers(page, "/api/memories", without)
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_text("It may still be there, but it can't be read now. Your text is kept.").wait_for()
+    page.get_by_text("Not every memory is listed: one can't be read now.").wait_for()
+    assert not page.get_by_text("This is gone").count() and "cellar" in page.locator("textarea").input_value()
+    page.screenshot(path=shots / "memory-held.png")
+    held["now"] = False
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Saved.").wait_for()
+    assert "cellar" in tools.read_text(encoding="utf-8") and not page.get_by_text("can't be read now").count()
+
+
 def handled(page: Page) -> None:
     """Until the page has read every answer it asked for (`ANSWERS_HANDLED`).
     Polled from here: the page's CSP refuses the string `wait_for_function`

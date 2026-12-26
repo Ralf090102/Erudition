@@ -108,7 +108,7 @@ _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
 _VAULT_BUSY = "Another program is writing to the vault. Try again."
-_UNREAD = "a Daily note can't be read or written"
+_UNREAD = "a note can't be read or written now"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
 _STEP_FAILED = "Saved, but a step after it failed."
@@ -1811,7 +1811,7 @@ class Server(_Listener):
             sources.changes_at(dt.datetime.fromisoformat(one["deleted"]) + memories.KEEP + dt.timedelta(seconds=1))
         live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
         new = home.new_since(self.config, sources.now, view, live, sources)
-        return {"memories": listing, "trash": trash, "new": new, "problems": problems}
+        return {"memories": listing, "left_out": found.left_out, "trash": trash, "new": new, "problems": problems}
 
     def _to_tidy(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
         return self.tidying.answer(view, sources)
@@ -2180,8 +2180,14 @@ class Server(_Listener):
         interface = Vault.of(self.config).interface
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
-        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits,
-                                     home.DRAFT_DAYS, today)
+
+        def asked() -> pending.ScopedReview:
+            return pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits, home.DRAFT_DAYS, today)
+
+        share = asked()
+        can_be_read = not share.refused or pending.projects_can_be_read(vault, interface.folders.projects)
+        if share.refused and can_be_read:
+            share = asked()
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
@@ -2189,7 +2195,7 @@ class Server(_Listener):
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")
-        unread = gone and pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1]
+        unread = gone and (not can_be_read or pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1])
         missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if unread else pending.ResolveReport(unknown=gone)
         if not (share.approve or share.discard):
             return _draft_answer(missing, [])

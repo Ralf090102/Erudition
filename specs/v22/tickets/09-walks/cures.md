@@ -14,7 +14,7 @@ The faults are those of [walker.md](../../evidence/walker.md). They are put side
 | **F, a day goes by** | A view is drawn when its document changes, and an age changes without one | `R4-16`, `R4-27`, `R4-15` | One clock in `live.js` draws the view anew at midnight, and once a minute if it shows an age | `live.js`, `format.js`, `home.js`, `health.js`, `note.js` |
 | **G, a text whose note goes** | The edit belongs to a place in a document, and when the place is gone no view shows it | `R1-2` | As drafts do it (`editsWithout`): the view that would have held it shows the text with "This is gone. Your text is still here to copy." | `objectives.js`, `project.js`, `note.js` |
 
-`R4-1` to `R4-4`, `R4-8` and `R3-2` are D1's; `R2-11` and `errors-2` are cured (`walks.md`).
+`R4-1` to `R4-4`, `R4-8` and `R3-2` are D1's; `R2-11`, `errors-2` and set C are cured (`walks.md`).
 
 ### Set A
 

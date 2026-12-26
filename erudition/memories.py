@@ -336,8 +336,9 @@ class Memories:
         for path in self._files(place):
             try:
                 data = self._data(place, path)
-            except OSError:
+            except OSError as exc:
                 self.left_out = True
+                self.sources.part_failed(exc)
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):
                 yield path, data
