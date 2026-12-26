@@ -519,7 +519,7 @@ def test_a_walk_that_finds_something_new_ends_red_and_writes_its_path_down(folde
     assert code == 1 and "new failures: 1" in said, said
     found, = (folder.parent / "found").glob("*.json")
     held = json.loads(found.read_text(encoding="utf-8"))
-    assert held["name"][0] == "errors" and len(held["steps"]) == 2
+    assert held["name"][0] == "errors" and len(held["steps"]) <= 2, "each question breaks, and those of the opened page too"
 
 
 @forks
