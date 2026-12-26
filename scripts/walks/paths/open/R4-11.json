@@ -1,6 +1,5 @@
 {
-  "name": ["R4", "thread/app/How it got here, only a number", "threads use many tools"],
-  "also": [["R4", "thread/app/How it got here, only a number", "*"]],
+  "name": ["R4", "thread/app/How it got here, only a number", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-shop"},

@@ -1,6 +1,5 @@
 {
-  "name": ["R4", "thread, as its server never says that it changed", ""],
-  "also": [["R4", "*, as its server never says that it changed", ""]],
+  "name": ["R4", "thread, as a thread's account isn't in the approved access", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

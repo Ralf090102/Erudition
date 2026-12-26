@@ -7,6 +7,8 @@
     {"do": "outside", "what": "many objectives are added", "n": 86564},
     {"do": "outside", "what": "an objective is ticked", "n": 26799},
     {"do": "outside", "what": "an objective is reworded", "n": 44085},
+    {"do": "hide", "tab": 0},
+    {"do": "show", "tab": 0},
     {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "how": "click"},
     {"do": "outside", "what": "a file is held", "n": 56918, "about": "01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "then": 0},
     {"do": "press", "tab": 0, "k": "do move 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "how": "Space"},

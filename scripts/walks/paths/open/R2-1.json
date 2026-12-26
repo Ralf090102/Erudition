@@ -1,6 +1,15 @@
 {
-  "name": ["R2", "approve, before the tab was shut out", ""],
-  "also": [["R2", "discard, before the tab was shut out", ""], ["R2", "add, before the tab was shut out", ""]],
+  "name": ["R2", "approve, before its account lost its access", ""],
+  "also": [
+    ["R2", "approve, before its access couldn't be read", ""],
+    ["R2", "approve, before its thread went to another account", ""],
+    ["R2", "discard, before its account lost its access", ""],
+    ["R2", "discard, before its access couldn't be read", ""],
+    ["R2", "discard, before its thread went to another account", ""],
+    ["R2", "add, before its account lost its access", ""],
+    ["R2", "add, before its access couldn't be read", ""],
+    ["R2", "add, before its thread went to another account", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

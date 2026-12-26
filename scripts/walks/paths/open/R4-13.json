@@ -1,6 +1,9 @@
 {
-  "name": ["R4", "waiting/app, only what is selected", "a Daily is deleted"],
-  "also": [["R4", "*, only what is selected", "*"]],
+  "name": ["R4", "waiting/app, only what is selected", ""],
+  "also": [
+    ["R4", "home/app, only what is selected", ""],
+    ["R4", "thread/app, only what is selected", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

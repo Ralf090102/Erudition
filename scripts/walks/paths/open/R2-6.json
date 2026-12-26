@@ -1,6 +1,16 @@
 {
   "name": ["R2", "approve, refused as the tab went", ""],
-  "also": [["R2", "discard, refused as the tab went", ""], ["R1", "*, refused as the tab went", ""]],
+  "also": [
+    ["R2", "discard, refused as the tab went", ""],
+    ["R2", "add, refused as the tab went", ""],
+    ["R1", "home/what, refused as the tab went", ""],
+    ["R1", "home/outcome, refused as the tab went", ""],
+    ["R1", "waiting/what, refused as the tab went", ""],
+    ["R1", "waiting/outcome, refused as the tab went", ""],
+    ["R1", "thread/what, refused as the tab went", ""],
+    ["R1", "thread/outcome, refused as the tab went", ""],
+    ["R1", "any/#capture-text, refused as the tab went", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

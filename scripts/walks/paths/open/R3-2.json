@@ -1,6 +1,9 @@
 {
-  "name": ["R3", "objectives/the document, until its tab is shown again", ""],
-  "also": [["R3", "*, until its tab is shown again", ""]],
+  "name": ["R3", "objectives, until its tab is shown again", ""],
+  "also": [
+    ["R3", "note, until its tab is shown again", ""],
+    ["R3", "search, until its tab is shown again", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

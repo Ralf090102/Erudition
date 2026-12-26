@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "thread/app/Bakery", "press new *"],
+  "name": ["R4", "thread/app/Bakery, as two answers crossed", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

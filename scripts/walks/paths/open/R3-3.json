@@ -1,6 +1,8 @@
 {
-  "name": ["R3", "waiting/the document, while its access can't be read", ""],
-  "also": [["R3", "memories/the document, while its access can't be read", ""]],
+  "name": ["R3", "waiting, while its access can't be read", ""],
+  "also": [
+    ["R3", "memories, while its access can't be read", ""]
+  ],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
