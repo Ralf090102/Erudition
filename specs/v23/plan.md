@@ -11,7 +11,7 @@ build: sequential
 
 A red CI run means that something is really wrong, and the tests take less time, with no correctness check dropped. And Erudition makes nobody wait for work it could leave out: with the page open in every thread its server takes a quarter of the processor time while nobody uses a page, and its hooks take about half to three quarters of their time.
 
-The first half (01 to 07) was signed off on 2026-12-25. The second (08 and 10 to 15) was scoped on 2026-12-26 and is **not signed off yet**.
+The first half (01 to 07) was signed off on 2026-12-25. The second (08 and 10 to 15) was scoped and signed off on 2026-12-26.
 
 **Proof from outside:** of the first 40 finished runs of Tests after ticket 06 is on `main`, and the runs of Speed in the same days, at most one is a false alarm: red for a time, a clock, a port or a busy machine, with nothing wrong in the change. Ticket 07 counts them.
 
@@ -106,7 +106,7 @@ Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 includ
 2. Merging the three pull requests without asking once their checks are green.
 3. `Speed` as a required check of `main`, set in the repo's settings after 05 is merged.
 
-**Asked on 2026-12-26 for 08 to 15, still open:**
+**Asked on 2026-12-26 for 08 and 10 to 15. The user agreed to all of it that day** ("yes to all three"), the corrected targets included:
 
 4. The second half as it stands here, the corrected targets of the page's server among it, built one ticket at a time like the first.
 5. Merging its pull requests and releasing 0.26.0, with `erudition pin 0.26.0` from the work account, without asking once the checks and a fresh reviewer are green. What would change what an account may see or do comes to the user first.
@@ -128,3 +128,4 @@ Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 includ
 - 2026-12-25: signed off by the user, who wants nothing built before v22 is closed. `status` stays `planning` until that day. Then: bring this branch up to `main`, set `status: building`, take the midnight entry out of `specs/backlog.md`, and begin with 01.
 - 2026-12-26: the user adds the speed work (D10 to D14, Q1 to Q5 answered "yes to all"). Tickets 08 to 15 are written and wait for a sign-off of their own. A spec critic read them against the code (23 points), and a second one read 11 and 12 again (9 points); all are taken up. The largest were a push that would have been refused (12, rule 7), a change of access that a start could have missed for a whole session (12, rule 2) and a guard that could have allowed when something didn't load (11, rule 4). A replay done again dropped 09 and corrected the server's targets.
 - 2026-12-26: from v22, for 04: v22/08 already keeps test runs away from midnight on the Mac and on Linux, with one of two time zones. A zone that is always at noon, as 04 has it, makes tests fail at some hours, since they hold a fixed time in UTC against a day. 04 is read anew against that before it starts; what is left may be Windows alone.
+- 2026-12-26: 08 and 10 to 15 signed off by the user, with "Needed" 4 to 6. As for the first half, `status` stays `planning` until v22 is closed.
