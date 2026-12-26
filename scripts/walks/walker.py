@@ -46,8 +46,10 @@ OFTEN = (*CHANGES, "field")
 SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of", "failed": "isn't done", "server": "isn't done", "outside": "is refused", "refused": "is refused", "slow": "is late", "held": "is late"}
 """What becomes of a change by each trouble: a change meets one of each sort before it meets the next of any."""
 HOLDS = ("a file is held", "a note is written and held", "the vault is being written")
-THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
-           {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
+THREATS = ({"do": "server", "what": "comes back in a new version"}, {"do": "reload"}, {"do": "hide"}, {"do": "night"}, {"do": "go"},
+           {"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "key", "key": "Escape"})
+"""What can happen to a text that is typed, in the order in which each kind of
+form meets it: first what makes the page itself load again."""
 ENOUGH, LONG_RUN = 20, 2500
 """How often each way is to be walked in an hour by all walkers together, and
 after how many steps of one it catches up on what was walked less."""
@@ -163,8 +165,9 @@ class Chooser:
         self.met[change, "written on"] += 1
         return True
 
-    def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
-        lot.shuffle(them)
+    def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]], is_ordered: bool = False) -> dict[str, Any]:
+        if not is_ordered:
+            lot.shuffle(them)
         one = min(them, key=lambda one: self.met[what, title(one)] + (0 if self._is_own((what, title(one))) else 1))
         self.met[what, title(one)] += 1
         return one
@@ -563,10 +566,13 @@ class Walk:
         aimed = [one for one in self.chooser.map.around if any(kind in kinds for kind in one.get("aims", ()))]
         if aimed and lot.random() < 0.5:
             return {"do": "outside", "what": self.chooser.met_least(lot, name, aimed)["what"], "n": lot.randrange(100_000), "about": about}
-        step = dict(self.chooser.met_least(lot, name, list(THREATS)))
-        if step["do"] in ("server", "night"):
+        step = dict(self.chooser.met_least(lot, "the inbox" if typed.key.startswith("#") else typed.edit.split(" ")[0], list(THREATS), is_ordered=True))
+        if step["do"] in ("server", "night") and lot.random() < 0.5:
             return step
         self.plan.clear()
+        if step["do"] in ("server", "night"):  # the page waits for who is typing, so the person puts it down first
+            self.plan.append({**step, "then": 7.0})
+            step = {"do": "go"}
         if step["do"] == "go":
             step["at"] = self.address(lot, lot.choice([place["name"] for place in self.one.map.places if "at" in place]), self.account(typed.tab))
             self.plan.append({"do": "go", "tab": typed.tab, "at": typed.at or "#/"})

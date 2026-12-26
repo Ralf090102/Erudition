@@ -118,10 +118,11 @@ def listed_before(undo: str, now: Files) -> set[str]:
     return {one["line"].strip() for one in json.loads(now.get(f"my-vault/.erudition/memory-trash/{undo}.json", "{}")).get("index", [])}
 
 
-def not_back(rel: str, text: str, entries: set[str], now: Files) -> str | None:
-    """What a memory that was deleted lacks to be as it was."""
+def not_back(rel: str, text: str | None, entries: set[str], now: Files) -> str | None:
+    """What a memory that was deleted lacks to be as it was. `text` is None
+    when there was none by then."""
     if now.get(rel) != text:
-        return f"{rel} doesn't hold what went to the trash"
+        return f"{rel} doesn't hold what went to the trash" if rel in now else "its file is gone"
     return None if entries <= listed(rel, now) else "the list of the memories doesn't name it again"
 
 

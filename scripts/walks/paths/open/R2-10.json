@@ -1,5 +1,6 @@
 {
   "name": ["R2", "set in the rail, as its save failed", ""],
+  "also": [["R2", "set in the rail, as its page took the server for gone", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
