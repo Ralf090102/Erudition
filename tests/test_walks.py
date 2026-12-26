@@ -22,10 +22,10 @@ from test_ui_server import OWN_PORTS
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import around, processes, run  # noqa: E402
+from walks import around, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
-from walks.oracle import alone, differences  # noqa: E402
+from walks.oracle import Judge, alone, differences  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -141,7 +141,7 @@ CAUSES = {
     "R1": {"after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
     "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
-           "as the net was away when the tab went", "as its server was gone when the tab went"},
+           "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed"},
     "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
            "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "after a new session began", "after its project was deleted", "after its transcript was deleted",
@@ -192,6 +192,28 @@ def test_what_two_tabs_differ_in_alone_has_a_name() -> None:
     assert said(["Buy typedx1x"], ["Buy typedx2x"]) == "", "a number in a word is the word's"
     assert said(["40 items", "Reply"], ["41 items", "Reply", "The rest"]) == ""
     assert said(["Reply", "Tool"], ["Tool", "Reply"]) == ""
+
+
+LOG_ONLY = {"shared/menu": ["log"], "professional/acme": ["write", "log"]}
+
+
+@pytest.mark.parametrize("mark, where, rights, is_given", [
+    (world.LENT_LINE, "home/the answer to /api/home", LOG_ONLY, True),
+    (world.LENT_LINE, "home/app/Log", LOG_ONLY, True),
+    (world.OWN_DRAFT, "thread/app/Waiting for you, #", LOG_ONLY, True),
+    (world.OWN_DRAFT, "home/an open form", LOG_ONLY, True),
+    (world.OWN_DRAFT, "project/app", LOG_ONLY, False),
+    (world.OWN_DRAFT, "home/the note beside the view", LOG_ONLY, False),
+    (f"{world.OWN}state", "home/the answer to /api/home", LOG_ONLY, False),
+    (f"{world.LENT}plum", "home/app/Objectives", LOG_ONLY, False),
+    (world.OWN_DRAFT, "home/app/Waiting on you", {"shared/menu": ["read", "log"]}, False),
+    (f"{world.LENT}plum", "home/app/Objectives", {"shared/menu": ["read"]}, True),
+    (f"{world.HIDDEN}photos", "home/app/Waiting on you", {"shared/menu": ["read", "log"], **LOG_ONLY}, False),
+])
+def test_who_may_only_log_for_a_project_is_told_its_log_lines_and_drafts_and_nothing_else(mark: str, where: str, rights: dict, is_given: bool) -> None:
+    judge = SimpleNamespace(is_approved=True, _access=lambda rel: {world.ACCOUNT: rights})
+    place, _, part = where.partition("/")
+    assert Judge._is_given(judge, mark, part, place) is is_given
 
 
 def test_a_new_path_gets_the_next_number_of_its_rule_and_reads_as_it_was_found(tmp_path: Path) -> None:
@@ -301,6 +323,7 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("an objective beside it is unticked", "R2", [OWNER, step("write", tab=0, what="add-objective", text="typedx1x")]),
     ("another setting is set", "R2", [ACCOUNT, step("write", tab=0, what="set appearance dark")]),
     ("nothing tells of a change: thread", "R4", [OWNER, step("outside", what="a thread goes on", n=1, about="thread-garden")]),
+    ("what is done goes again: /api/context-setting/undo", "R2", [OWNER, step("write", tab=0, what="turn off my-notes"), step("write", tab=0, what="undo-setting my-notes")]),
     ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
     *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
         ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],

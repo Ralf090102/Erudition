@@ -36,6 +36,8 @@ from walks.stage import Stage
 
 NUMBERS = st.integers(0, 2**48)
 STEPS = 45
+ANOTHER = 5000
+"""What a second text of one step has more in its token than the first."""
 UNDO_MS = 6000
 LONG = 9.0
 """Seconds in which a change is sent after its Undo, asked for again and answered."""
@@ -640,7 +642,7 @@ class Walk:
             if then is not None:
                 step["then"] = then
         if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (key := self._written(step)) and self.chooser.writes_on(lot, change):
-            self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken}x and more"}])
+            self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken + ANOTHER}x and more"}])
             return self._net(step["tab"], lot.choice([one for one in self.one.map.around if one["do"] == "net" and one["of"] == "write" and one["how"] in ("slow", "held")]))
         if change and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
             return self._in_its_way(lot, step, change, trouble)

@@ -327,6 +327,11 @@
   };
   /* What stands around an open form: the draft or the memory that it is about, and the button that opened it. */
   const BLOCK = ".item, details";
+  /* That of a thing which is gone stands in a card of its own, under its name. */
+  const blockOf = el => {
+    const card = el.closest("section.card");
+    return el.closest(BLOCK) ?? (card && [...card.children].every(one => one.matches("h2, form.edit")) ? card : el);
+  };
   const openForms = () => [...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, ""));
   /* `mine`: the objectives that a person ticked in the tab. They stay there, and a new tab leaves them out.
      `edited`: the forms that are open in the tab, by their edits' names. */
@@ -339,7 +344,7 @@
       for (const el of document.querySelectorAll("[data-k]")) {
         const key = el.dataset.k;
         if (kind === "add" && key === name) aside.add(el);
-        if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(el.closest(BLOCK) ?? el);
+        if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
       }
     }
     for (const id of ["gone", "rail", "bar", "app"]) {

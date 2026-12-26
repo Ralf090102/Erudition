@@ -31,8 +31,10 @@ import ui_world  # noqa: E402
 HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 """What the marks begin with: of what the work account may never see, of what
 one grant lends it, and of its own things, which end with its access."""
-LENT_LINE = f"{LENT}good"
-"""It stands in the Log, where whoever may log for the project reads it too."""
+LENT_LINE, OWN_DRAFT = f"{LENT}good", f"{OWN}holiday"
+LOGGED = {LENT_LINE: "shared/menu", OWN_DRAFT: "professional/acme"}
+"""The marks that stand in a line of the Log and in a draft, each with the zone
+of its project: whoever may log there is told of them."""
 HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "System/machines", "System/access")
 """Paths the work account may never see, as an answer can name a note without a
 word of what stands in it."""
@@ -206,7 +208,7 @@ DRAFTS = {
 - [[Bakery]] Cleaned the window (auto:session, acme) ^d7
 - [[Bakery]] Fixed the bell (auto:session, acme) ^d8
 """,
-    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN}holiday (auto:session, acme) ^d1\n- [[Garden]] Drew the beds (auto:session) ^d9\n",
+    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN_DRAFT} (auto:session, acme) ^d1\n- [[Garden]] Drew the beds (auto:session) ^d9\n",
 }
 MEMORIES = {
     "home/.claude/projects/-code-garden/memory/tools.md": f"---\nname: Garden tools\ndescription: Where they are, {HIDDEN}tools.\n---\n\nIn the shed.\n",

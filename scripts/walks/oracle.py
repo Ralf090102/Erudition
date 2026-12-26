@@ -185,6 +185,9 @@ NOT_DONE = {  # "No answer came, so it isn't known" claims neither
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
 BESIDE = "the note beside the view"
+LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /api/home"),
+          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|(home|thread)/an open form|thread/app/Waiting for you, #|\w+/the answer to /api/(home|thread)")}
+"""Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 UNREAD_DAILY = "Couldn't read a Daily note"
@@ -906,13 +909,16 @@ class Judge:
         zones = self._access(world.APPROVED).get(world.ACCOUNT, {})
         return {what for what, zone in (("part", "shared/menu"), ("whole", f"professional/{world.ACCOUNT}")) if "read" not in zones.get(zone, [])}
 
-    def _is_given(self, mark: str) -> bool:
-        """Whether the owner gave the account a moment ago what it is told
-        here: its folder to read, or its lines in the Log to one who may log."""
-        if not self.is_approved or not mark.startswith(world.LENT):
+    def _is_given(self, mark: str, where: str, place: str) -> bool:
+        """Whether the account may still know this, as access is approved now:
+        what lies in a zone that it may read, and of one where it may log the
+        lines of the Log and the drafts, where the page lists them."""
+        if not self.is_approved or _is_hidden(mark):
             return False
-        rights = self._access(world.APPROVED).get(world.ACCOUNT, {}).get("shared/menu", [])
-        return "read" in rights or "log" in rights and mark == world.LENT_LINE
+        zones = self._access(world.APPROVED).get(world.ACCOUNT, {})
+        if mark.startswith(world.LENT) and "read" in zones.get("shared/menu", []):
+            return True
+        return "log" in zones.get(world.LOGGED.get(mark, ""), []) and bool(LISTED[mark].fullmatch(f"{place}/{where}"))
 
     def _claim_access(self, tab: int) -> None:
         was, planned = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0]
@@ -1051,7 +1057,7 @@ class Judge:
         is_untold = self.is_unread and "Not up to date: " in look.text
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
-                if self._is_given(mark):
+                if self._is_given(mark, where, self.place(look)):
                     continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     place = f"{self.place(look)}/{where}"
@@ -1192,7 +1198,7 @@ class Judge:
         elif own[-1]["end"] == "refused" and not claim.others:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
         if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard:
-            self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+            self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""

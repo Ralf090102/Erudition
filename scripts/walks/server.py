@@ -293,17 +293,21 @@ def _setting_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str
                 ledger.setting(0, tab.account, name, files.get(f"my-vault/{world.SETTINGS}", "")))
     settings = (tab.document(f"settings:{tab.shown}").get("settings") or {})
     place = f"home/{'.claude-acme' if tab.account else '.claude'}/settings.json"
+
+    def is_off(key: str, now: Files) -> bool:
+        return f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))
+
     for key, state in ({"my-notes": "on", "weather": "on", **(settings.get("servers") or {})} if settings else {}).items():  # it names those that are off, or were
         other = "on" if "off" in json.dumps(state) else "off"
         yield f"turn {other} {key}", lambda text, key=key, to=other: Write(
             "/api/context-setting", {"thread": tab.shown, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
-            lambda was, now: None if (f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))) == (to == "off")
-            else f"{key} isn't {to} in {place}", ledger.switch(0, tab.account, [key]))
+            lambda was, now: None if is_off(key, now) == (to == "off") else f"{key} isn't {to} in {place}", ledger.switch(0, tab.account, [key]))
     for one in settings.get("changed") or []:
         if isinstance(one, dict) and isinstance(one.get("id"), str):
-            key = one.get("key", "")
-            yield f"undo-setting {key}", lambda text, id=one["id"], key=key: Write("/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer, lambda was, now: None,
-                                                                                            ledger.switch(0, tab.account, [key]))
+            key = one["item"]
+            yield f"undo-setting {key}", lambda text, id=one["id"], key=key, to=one["before"]: Write(
+                "/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer,
+                lambda was, now: None if is_off(key, now) == (to == "off") else f"{key} isn't {to} again in {place}", ledger.switch(0, tab.account, [key]))
 
 
 # --- one try ------------------------------------------------------------------------------------
