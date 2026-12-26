@@ -29,6 +29,7 @@ from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
 MOST_TABS = 3
+SYNCING = "Syncing…"
 MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
 four questions in a row fail."""
@@ -125,7 +126,7 @@ class Try:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return False
-            if not look.open and not look.out:
+            if not look.open and not look.out and SYNCING not in look.text:
                 drawn = {*look.keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
                 return not any("again" in control.k.split(" ") for key in drawn if (control := self.map.find(key)))
             self.stage.pass_time(1)
@@ -135,9 +136,11 @@ class Try:
                 return False
         if WAITS_FOR_TEXT in self.looks[number].out and (self.looks[number].open or "access back" in self.looks[number].keys() or any(value for key, value, _ in self.looks[number].fields if key != "#q") or any(one.tab == number for one in self.judge.owed()) or number in self.judge.shaken):
             return False
-        if self.looks[number].out:
-            self.judge.found.append(Finding("R4", f"{self.judge.map.place_of(self.looks[number].at)['name']}/the bar", "the page is there again soon after its server is",  # type: ignore[index]
-                                            f"it still says “{self.looks[number].out[:120]}”"))
+        look, place = self.looks[number], self.judge.map.place_of(self.looks[number].at)["name"]  # type: ignore[index]
+        if look.out:
+            self.judge.found.append(Finding("R4", f"{place}/the bar", "the page is there again soon after its server is", f"it still says “{look.out[:120]}”"))
+        elif SYNCING in look.text and not look.open:
+            self.judge.found.append(Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later"))
         return False
 
     def finish(self) -> Iterator[str]:

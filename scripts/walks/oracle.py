@@ -851,7 +851,7 @@ class Judge:
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
             failed = [text for text in said if claim.failed.search(text)]
-            ends = [bool(claim.done.search(text)) for text in new if claim.done.search(text) or claim.failed.search(text)]
+            ends = [bool(claim.done.search(text)) for text in new if claim.done.search(text) or claim.failed.search(text) and (claim.toast or text not in claim.told)]
             if (look.open or ends and ends[-1]) and all(text in claim.told for text in failed):
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
