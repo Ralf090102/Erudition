@@ -1,0 +1,17 @@
+{
+  "name": "an account may only log for a project: it is told that project's lines of the Log",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 1, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 1, "k": "input 01-Projects/Bakery/Bakery.md 0 0 01-Projects/Bakery/Oven.md", "how": "click"},
+    {"do": "press", "tab": 1, "k": "note 01-Projects/Bakery/Bakery.md Decisions", "how": "click"},
+    {"do": "press", "tab": 0, "k": "access waits", "how": "click"},
+    {"do": "press", "tab": 0, "k": "tick acme shared/menu read", "how": "click"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 82278, "about": "access look"},
+    {"do": "press", "k": "access look", "tab": 0, "how": "click"},
+    {"do": "press", "k": "access apply", "tab": 0, "how": "click"}
+  ]
+}

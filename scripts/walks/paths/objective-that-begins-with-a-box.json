@@ -1,0 +1,12 @@
+{
+  "name": "an objective whose words begin with a box is ticked",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "k": "add 01-Projects/Bakery/Bakery.md", "tab": 0, "how": "click"},
+    {"do": "type", "k": "text add 01-Projects/Bakery/Bakery.md", "tab": 0, "text": "- [ ] typedx159n40x #tag"},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] typedx159n40x #tag", "how": "click"}
+  ]
+}

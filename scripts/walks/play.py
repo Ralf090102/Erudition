@@ -63,6 +63,9 @@ class Try:
         if tab and tab.hidden and step["do"] not in UNSEEN or tab and step["do"] in ("press", "type") and not self._reaches(step, tab):
             return None  # before the judge hears of it
         self.at.append({number: look.at for number, look in self.looks.items()})
+        if self.judge.is_approved and self.judge.taken != (taken := self.judge.not_given()):
+            self.judge.taken = taken
+            self._guard()
         self.judge.step({key: value for key, value in step.items() if key != "send"}, self.looks)
         if getattr(self, f"_{step['do']}")(step, tab) is None:
             self.at.pop()
@@ -172,6 +175,7 @@ class Try:
 
     def _press(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab
+        self.judge.is_approved |= step["k"] == "access apply"
         return self.stage.press(tab, step["k"], step.get("how", "click")) or None
 
     def _key(self, step: Step, tab: Tab | None) -> bool | None:

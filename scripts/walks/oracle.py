@@ -242,6 +242,8 @@ class Judge:
     unheard: dict[tuple[int, str], str] = field(default_factory=dict)
     """Why the page took for failed what was done, by the tab and what it was
     about: tried again, it fails for the same reason."""
+    mistaken: set[int] = field(default_factory=set)
+    """The tabs that took a draft for handled which still waits, and leave it out."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -253,6 +255,8 @@ class Judge:
     showed, and has to say that it is old."""
     taken: set[str] = field(default_factory=set)
     """What the account lost: "part" of its access, or all of it ("whole")."""
+    is_approved: bool = False
+    """Whether an access was approved in the page: then its file says what the account lost."""
     ended: set[int] = field(default_factory=set)
     """Tabs whose login was ended by something that happened."""
     broken: set[int] = field(default_factory=set)
@@ -483,8 +487,14 @@ class Judge:
 
     def _objective(self, rest: str) -> tuple[str, str]:
         """The note and the words of an objective, as its control names them."""
-        match = re.match(r"(.+?\.md) (?:- \[.\] )?(.+?)(?: ✅ \d{4}-\d\d-\d\d)?(?: \(\d+\))?$", rest, re.DOTALL)
-        return (f"my-vault/{match[1]}", match[2]) if match else ("", rest)
+        match = re.match(r"(.+?\.md) (- \[.\] )?(.+?)(?: ✅ \d{4}-\d\d-\d\d)?(?: \(\d+\))?$", rest, re.DOTALL)
+        if not match:
+            return "", rest
+        rel, words = f"my-vault/{match[1]}", match[3]
+        was = self.before.get(rel, "")
+        if match[2] and objective_counts(was, words) == (0, 0) != objective_counts(was, match[2] + words):
+            words = match[2] + words  # the box is part of what the person typed
+        return rel, words
 
     def _claim_tick(self, tab: int, rest: str, is_ticked: bool) -> None:
         rel, words = self._objective(rest)
@@ -652,6 +662,18 @@ class Judge:
             whole = {}
         return {name: {zone["zone"]: sorted(zone["allow"]) for zone in one.get("grants", [])} for name, one in whole.get("accounts", {}).items() if name != "personal"}
 
+    def not_given(self) -> set[str]:
+        zones = self._access(world.APPROVED).get(world.ACCOUNT, {})
+        return {what for what, zone in (("part", "shared/menu"), ("whole", f"professional/{world.ACCOUNT}")) if "read" not in zones.get(zone, [])}
+
+    def _is_given(self, mark: str) -> bool:
+        """Whether the owner gave the account a moment ago what it is told
+        here: its folder to read, or its lines in the Log to one who may log."""
+        if not self.is_approved or not mark.startswith(world.LENT):
+            return False
+        rights = self._access(world.APPROVED).get(world.ACCOUNT, {}).get("shared/menu", [])
+        return "read" in rights or "log" in rights and mark == world.LENT_LINE
+
     def _claim_access(self, tab: int) -> None:
         was, planned = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0]
 
@@ -721,6 +743,7 @@ class Judge:
             self.shaken.add(step["tab"])
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
+            self.mistaken.discard(step["tab"])
         self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), 0))
         if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
@@ -775,6 +798,8 @@ class Judge:
         is_untold = self.is_unread and "Not up to date: " in look.text
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
+                if self._is_given(mark):
+                    continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     waits = ""
                     if how == "shown" and not _is_hidden(mark):
@@ -851,7 +876,10 @@ class Judge:
                 self.claims.remove(claim)
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
-                if not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
+                if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
+                    self.mistaken.add(claim.tab)
+                    self._say("R2", f"{claim.verb}, while its draft still waits", f"the page says “{failed[-1]}”, so the draft waits no more", "it waits as before")
+                elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     is_early = look.open or any(claim.done.search(text) for text in new)
                     when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
                     self.unheard[claim.tab, claim.about] = when
@@ -1033,6 +1061,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, later = "", ", after its day was over"
     if name == "objectives" and any("Couldn't be read: There is nothing here to show" in _text(line) for lines in own.values() for line in lines):
         where, later = "", ", after its project was deleted"
+    if stage.tabs.index(tab) in judge.mistaken and all(part == "bar" or region([(part, whose, text)], own, new).partition("/")[2].startswith("Waiting") for part, whose, text in found):
+        where, later = "", ", as its draft was taken for handled"
     if where and not later and any(whose == "the open tab" and "couldn't be read: " in text for _, whose, text in found):
         later = ", which couldn't be read a moment ago"
     if where and not later:

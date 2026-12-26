@@ -14,12 +14,16 @@
 | 2 | 22,161 (97) | 1,573 | 612 | 8 | 4 | 4.5 GB |
 | 3 | 20,686 (92) | 1,454 | 530 | 8 | 3 | 4.5 GB |
 | 4 | 22,801 (101) | 1,555 | 577 | 6 | 3 | 4.5 GB |
+| 5 | 20,127 (88) | 1,599 | 701 | 10 | 5 | 4.6 GB |
+| 6 | 27,920 (124) | 1,909 | 816 | 3 | 1 | 4.7 GB |
 
 "New" is what failed three times of three and has no path in `paths/open/` under its name. Most were flaws of the oracle: a message read as an answer to another change, a view that the page itself had narrowed, a login that had ended. Each was cured in the oracle and played again. The true ones have a path below, or are named beside the path that has the same cause (`also`).
 
-In the fourth hour each of the map's 238 ways (148 controls, 14 moves of a person, 76 things around the page) was walked at least 20 times, and at least 9 times by each of the two accounts where both can. 72 of them stayed under 20 for one of the two: at 100 steps a minute an hour holds 48 steps for each way and account, and a way takes three to eight. In the first hour, before a walk went straight to what it had pressed least, 62 ways had stayed under 20.
+The walker itself was changed between the hours, so that it finds more: before the fifth it learned to let a change be when something stands in its way, to write on while a text is saved, and to try the plainest trouble first. That is why the fifth found more again.
 
-No walker had to begin again, and nothing was left after the end. In hours 1, 2 and 4 one walk broke off by a flaw of the walker; the one of hours 2 and 4 is cured.
+In the sixth hour each of the map's 238 ways (148 controls, 14 moves of a person, 76 things around the page) was walked at least 20 times, and at least 16 times by each of the two accounts where both can. 39 of them stayed under 20 for one of the two: at 124 steps a minute an hour holds 58 steps for each way and account, and a way takes three to eight. In the fifth, which was slower, four ways had ended at 17 to 19; since then a long run catches up on what it walked least.
+
+No walker had to begin again, and nothing was left after the end. In hours 1, 2 and 4 one walk broke off by a flaw of the walker; the one of hours 2 and 4 is cured, and none broke off since.
 
 ## The faults
 
@@ -43,6 +47,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-4` | 5 | "Discarded.", the net is away for a few seconds so that the bar says "Erudition has stopped", and the person reloads: the discard is lost and the browser doesn't ask. | no |
 | `R2-5` | 6 | The page says "This changed meanwhile." about its own save, as long as the slow answer to it is on its way; also when Save is pressed twice. | no |
 | `R2-6` | 5 | A draft is changed to begin with `[[Project]]` and approved, and the person reloads: the server refuses it, the page that would say so is gone, and with it the text. | no |
+| `R2-7` | 3 | A work account approves a draft while another program holds the project's note: the page says "Already handled elsewhere.", the draft waits as before, and this tab leaves it out until it is loaded anew. | no |
 
 ### What an account may not see (R3)
 

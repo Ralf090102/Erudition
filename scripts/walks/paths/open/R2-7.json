@@ -1,0 +1,12 @@
+{
+  "name": ["R2", "approve, while its draft still waits", ""],
+  "also": [["R2", "discard, while its draft still waits", ""], ["R4", "*, as its draft was taken for handled", ""]],
+  "walker": "page",
+  "expected": "the page says “Already handled elsewhere.”, so the draft waits no more",
+  "seen": "it waits as before, and this tab leaves it out until it is loaded anew: the server takes a draft whose project's note can't be read for gone",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 2.0},
+    {"do": "outside", "what": "a file is held", "n": 1, "about": "01-Projects/Bakery/Bakery.md", "then": 9.0}
+  ]
+}

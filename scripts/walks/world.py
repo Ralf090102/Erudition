@@ -30,6 +30,8 @@ import ui_world  # noqa: E402
 HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 """What the marks begin with: of what the work account may never see, of what
 one grant lends it, and of its own things, which end with its access."""
+LENT_LINE = f"{LENT}good"
+"""It stands in the Log, where whoever may log for the project reads it too."""
 HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "System/machines", "System/access")
 """Paths the work account may never see, as an answer can name a note without a
 word of what stands in it."""
@@ -183,7 +185,7 @@ LOG = {
 - [[Bakery]] Fixed the order form → Live, two orders resent (session, acme) ^s1
 - [[Bakery]] 22 commits → latest: tidy the form (auto:git) ^git-1
 - [[Bakery]] Fixed the form rejecting long names (manual)
-- [[Menu]] Baked a plum cake → {LENT}good (manual) ^m1
+- [[Menu]] Baked a plum cake → {LENT_LINE} (manual) ^m1
 {"".join(f"- [[Bakery]] Sold tray {i} → done (session, acme) ^t{i}" + chr(10) for i in range(6))}""",
     "2026-03-09": f"- [[Garden]] Sharpened the spade {HIDDEN}spade (manual) ^y1\n- [[Bakery]] Swept the shop (manual) ^y2\n- [[Bakery]] Washed the trays (manual) ^y3\n"
                   "- [[Bakery]] Paid the miller (manual) ^y4\n- [[Bakery]] Wrote to the baker (manual) ^y5\n",
