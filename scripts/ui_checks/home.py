@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import sys
 
+from erudition import threadgroups
 from ui_check import *  # noqa: F403
 from ui_checks.shell import settled, sowing
 
@@ -93,13 +94,14 @@ def stub(target: object, path: str, change: Callable[[dict], object]) -> None:
 
 
 def stubbed(site: Callable[..., Site], rows: list[dict] | None, change: Callable[[Path], None] = normal, base: ModuleType = ui_world,
-            home: Callable[[dict], object] | None = None, **context) -> Site:
-    """A server on `change`'s vault whose `/api/active` answers `rows`, and
-    whose `/api/home` answers go through `home` first."""
+            home: Callable[[dict], object] | None = None, grouped: list[dict] | None = None, **context) -> Site:
+    """A server on `change`'s vault whose `/api/active` answers `rows`, with
+    `grouped` as it is by then, and whose `/api/home` answers go through
+    `home` first."""
     s = site(change, base, **context)
     if rows is not None:
         given = copy.deepcopy(rows)
-        stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(given), problems=[]))
+        stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(given), grouped=copy.deepcopy(grouped or []), problems=[]))
     if home:
         stub(s.context, "/api/home", home)
     s.page.reload()
@@ -1310,3 +1312,314 @@ def check_the_focus_never_goes_to_a_control_that_acts_on_something_else(site: Ca
     page.keyboard.press("Enter")
     page.wait_for_timeout(500)
     assert page.locator(".toast").count() == 0 and sent == []
+
+
+# --- the groups of T3 Code (v22/07) ----------------------------------------------------------
+
+BREAD = {"id": "g-bread", "name": "Bread week"}
+BAKED = {"thread-dough": ("Mix the dough", "Shop-Site", 80_000, "07:30"), "thread-crust": ("Score the crust", "Shop-Site", 40_000, "07:40"),
+         "thread-beds": ("Feed the starter", "Garden", 30_000, "07:20"), "thread-old": ("Order the flour", "Shop-Site", 20_000, None)}
+"""What the group of `baking` holds beside `SHOP`: title, folder, tokens and
+when it was written, None for the day before."""
+
+
+def baked(vault: Path, thread: str, tokens: int | None = None) -> page_world.Transcript:
+    named, folder, size, at = BAKED[thread]
+    log = page_world.Transcript(f"66666666-2222-4333-8444-{list(BAKED).index(thread):012}", vault.parent / "code" / folder)
+    log.prompt(named)
+    log.title(named)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, tokens or size)
+    day, minute = ("2026-03-10", at) if at else ("2026-03-09", "07:00")
+    log.lines = [re.sub(r"2026-03-10T07:\d\d", f"{day}T{minute}", line) for line in log.lines]
+    threadpage.bind(vault, thread, str(log.save(vault.parent / "home" / ".claude")))
+    return log
+
+
+def t3_groups(vault: Path, **groups: dict | None) -> None:
+    """T3 Code has these threads in these groups from now on."""
+    page_world.t3_says(vault.parent / "bin", {name.replace("_", "-"): {"folder": str(vault.parent / "code/Shop-Site"), "group": group}
+                                              for name, group in groups.items()})
+
+
+def baking(vault: Path) -> None:
+    """`shop`, whose Garden note names its repo, with four more threads. T3
+    Code has all but the fullest one, `SHOP`, in the group Bread week, and one
+    of them isn't on Home."""
+    shop(vault)
+    note = vault / "01-Projects/Garden/Garden.md"
+    note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", "type: project\nrepo: Garden\n"), encoding="utf-8")
+    for thread in BAKED:
+        baked(vault, thread)
+    t3_groups(vault, thread_shop=None, thread_dough=BREAD, thread_crust=BREAD, thread_beds=BREAD, thread_old=BREAD)
+
+
+def group(page: Page, name: str = "Bread week") -> Locator:
+    return page.locator("#app .group", has=page.locator(".group-name", has_text=re.compile(rf"^{re.escape(name)}$")))
+
+
+def folds(page: Page, name: str = "Bread week") -> Locator:
+    return page.locator("#app").get_by_role("button", name=name, exact=True)
+
+
+def is_unfolded(page: Page, name: str = "Bread week") -> bool:
+    return folds(page, name).get_attribute("aria-expanded") == "true"
+
+
+def in_ui_settings(vault: Path, account: str = "personal") -> list[str]:
+    path = vault / ".erudition/ui-settings.json"
+    return json.loads(path.read_text(encoding="utf-8")).get(account, {}).get("open_groups", []) if path.exists() else []
+
+
+def check_a_groups_threads_are_one_card_that_opens(site: Callable[..., Site]) -> None:
+    """With the server's own rows, by mouse and by keyboard. The cards follow
+    the button, and the one that isn't on Home has a line of its own."""
+    s = site(baking, page_world)
+    page = s.page
+    folds(page).wait_for(timeout=8_000)
+    cards = page.locator("#working > .cards > .thread-card")
+    soon(page, lambda: "4 THREADS" in group(page).inner_text().upper())
+    text = squeeze(group(page).inner_text()).upper()
+    assert text == "B G 4 THREADS BREAD WEEK MIX THE DOUGH 48% 80K OF 167K IDLE SINCE 08:40", text
+    assert "SCORE THE CRUST" not in text and page.locator("#working .cards").get_by_role("link", name="Score the crust").count() == 0
+    order = inner_texts(cards.locator(".card-title"))
+    assert order[0] == "Bread week", order
+    box = group(page).bounding_box()
+    assert box
+    page.mouse.click(box["x"] + box["width"] - 12, box["y"] + box["height"] - 12)
+    soon(page, lambda: is_unfolded(page))
+    assert focused(page) == "group g-bread"
+    assert inner_texts(group(page).locator("h4")) == ["Mix the dough", "Score the crust", "Feed the starter"]
+    stops = []
+    for _ in range(4):
+        page.keyboard.press("Tab")
+        stops.append(focused(page))
+    assert stops == ["card thread-dough", "card thread-crust", "card thread-beds", "others g-bread"], stops
+    assert page.evaluate("[document.activeElement.textContent, document.activeElement.ariaExpanded]") == ["1 more open", "false"]
+    page.keyboard.press("Enter")
+    line = group(page).locator(".others li")
+    assert squeeze(line.inner_text()).upper() == "ORDER THE FLOUR BAKERY · IDLE SINCE 9 MAR, 08:00", line.inner_text()
+    assert focused(page) == "others g-bread" and line.get_by_role("link").get_attribute("href") == "#/thread/thread-old"
+    folds(page).focus()
+    page.keyboard.press("Space")
+    soon(page, lambda: not is_unfolded(page))
+    assert focused(page) == "group g-bread" and group(page).locator("a").count() == 0
+
+
+def check_an_open_group_is_remembered_and_its_others_are_folded_again(site: Callable[..., Site]) -> None:
+    """Over another view, a reload and a new server, for this account only."""
+    s = site(baking, page_world)
+    page = s.page
+    folds(page).click()
+    soon(page, lambda: in_ui_settings(s.vault) == ["g-bread"])
+    page.get_by_role("button", name="1 more open").click()
+    group(page).get_by_role("link", name="Order the flour").wait_for()
+    go(page, "#/health")
+    go(page, "#/")
+    assert is_unfolded(page) and group(page).get_by_role("link", name="Order the flour").count() == 0
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    folds(page).wait_for(timeout=8_000)
+    assert is_unfolded(page)
+    s.kill()
+    s.start()
+    page = s.open(s.link)
+    folds(page).wait_for(timeout=8_000)
+    assert is_unfolded(page)
+    folds(page).click()
+    soon(page, lambda: in_ui_settings(s.vault) == [])
+    s.trouble.clear()
+
+
+def check_the_panels_thread_stands_in_its_open_group_as_a_line(site: Callable[..., Site]) -> None:
+    """The fullest thread is in a group, and waits on an answer. Folded, the
+    group is another card, and the thread's line below stays in both."""
+    s = site(baking, page_world)
+    t3_groups(s.vault, thread_shop=BREAD, thread_dough=BREAD, thread_crust=BREAD)
+    s = _started_again(s)
+    page = s.page
+    folds(page).wait_for(timeout=8_000)
+    soon(page, lambda: "3 THREADS" in group(page).inner_text().upper())
+    assert page.locator("#working .feature h3").inner_text() == "Order form and prices"
+    folds(page).click()
+    line = group(page).locator(".shown-above")
+    line.wait_for()
+    assert squeeze(line.inner_text()).upper() == "ORDER FORM AND PRICES SHOWN ABOVE", line.inner_text()
+    assert inner_texts(group(page).locator("h4")) == ["Mix the dough", "Score the crust"]
+    assert page.locator("[data-k='card thread-shop']").count() == 1, "the panel alone links to it"
+
+
+def _started_again(s: Site) -> Site:
+    """The page of a server that hears T3 Code for the first time."""
+    s.kill()
+    s.start()
+    s.page.close()
+    s.page = s.open(s.link)
+    s.trouble.clear()
+    return s
+
+
+def check_a_thread_that_waits_in_a_folded_group_keeps_its_line(site: Callable[..., Site]) -> None:
+    rows = threads()
+    rows[1]["state"] = "waiting"
+    given = grouped(rows, {"g": ("Bread week", ["thread-b", "thread-c"])})
+    s = stubbed(site, given["threads"], home=asking(question("thread-b", "Import the old tickets", "Which year first?")), grouped=given["grouped"])
+    page = s.page
+    assert "2 THREADS · 1 WAITING ON YOU" in squeeze(group(page).inner_text()).upper()
+    needs = page.locator("#needs .item.question", has_text="Which year first?")
+    assert needs.count() == 1 and needs.get_by_role("link", name="Open in T3 Code").count() == 1
+    folds(page).click()
+    soon(page, lambda: is_unfolded(page))
+    assert needs.count() == 1 and "WAITING ON YOUR ANSWER" in group(page).locator(".cards").inner_text().upper()
+    given = grouped(threads("waiting"), {"g": ("Bread week", ["thread-a", "thread-c"])}, opened=["g"])
+    s = stubbed(site, given["threads"], home=asking(question("thread-a", "Retry failed card payments", None)), grouped=given["grouped"])
+    assert squeeze(group(s.page).locator(".shown-above").inner_text()).upper() == "RETRY FAILED CARD PAYMENTS SHOWN ABOVE WAITING ON YOU"
+    assert "Only the thread above waits on you." not in s.page.locator("#needs").inner_text(), "the vault's own items wait too"
+
+
+def check_text_and_focus_stay_when_a_group_forms_round_their_thread(site: Callable[..., Site]) -> None:
+    """The text about compacting is typed in the panel while its thread joins
+    a group, and the focus is on a card while a group forms round it: that
+    group is open for as long as the focus stays in it, and nothing is
+    remembered."""
+    s = site(baking, page_world)
+    page = s.page
+    t3_groups(s.vault, thread_shop=None, thread_dough=None, thread_crust=None, thread_beds=None)
+    s = _started_again(s)
+    page = s.page
+    settled(page)
+    text = page.get_by_label("What the compaction should keep, if anything")
+    text.click()
+    page.keyboard.type("keep the pri")
+    t3_groups(s.vault, thread_shop=BREAD, thread_dough=BREAD, thread_crust=None, thread_beds=None)
+    page.clock.fast_forward(1_000)
+    page.keyboard.type("ces")
+    page.wait_for_timeout(18_000)
+    page.keyboard.type(" and the dates")
+    assert text.input_value() == "keep the prices and the dates" and page.locator("#working .feature h3").inner_text() == "Order form and prices"
+    text.fill("")
+    page.locator("[data-k='card thread-crust']").focus()
+    folds(page).wait_for(timeout=20_000)
+    t3_groups(s.vault, thread_shop=BREAD, thread_dough=BREAD, thread_crust=BREAD, thread_beds=None)
+    page.locator(".group .where", has_text="3 threads").wait_for(timeout=25_000)
+    assert focused(page) == "card thread-crust" and is_unfolded(page), focused(page)
+    assert in_ui_settings(s.vault) == []
+    page.get_by_role("link", name="Whole log").focus()
+    soon(page, lambda: not is_unfolded(page))
+    assert focused(page) == "whole log"
+
+
+def check_a_group_whose_last_thread_leaves_while_it_is_open_goes(site: Callable[..., Site]) -> None:
+    given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, opened=["g"])
+    s = stubbed(site, given["threads"], grouped=given["grouped"])
+    page = s.page
+    assert is_unfolded(page)
+    page.locator("[data-k='card thread-c']").focus()
+    given["grouped"][:] = grouped(threads(), {"g": ("Bread week", ["thread-c"])}, opened=["g"])["grouped"]
+    poll(page)
+    soon(page, lambda: page.locator("#app .group").count() == 0)
+    assert focused(page) == "card thread-c"
+    card = page.locator("#working > .cards > .thread-card").nth(1)
+    assert squeeze(card.inner_text()).upper().startswith("G GARDEN · MY-LAPTOP · BREAD WEEK WEEKLY DIGEST"), card.inner_text()
+    given["grouped"].clear()
+    poll(page)
+    soon(page, lambda: "BREAD WEEK" not in page.locator("#working").inner_text().upper())
+    assert focused(page) == "card thread-c"
+
+
+def check_a_lone_thread_of_a_group_is_its_card_with_the_groups_name(site: Callable[..., Site]) -> None:
+    """In the panel too. A long name is cut there, and whole in its tip and
+    for a screen reader."""
+    long = "Bread week and everything that belongs to it " * 4
+    given = grouped(threads(), {"a": (long.strip(), ["thread-a"]), "b": ("", ["thread-b"])})
+    s = stubbed(site, given["threads"], grouped=given["grouped"])
+    page = s.page
+    assert page.locator("#app .group").count() == 0 and page.locator("#working .cards .thread-card").count() == 2
+    named = page.locator("#working .feature .in-group")
+    assert named.text_content() == named.get_attribute("title") == long.strip()
+    assert named.evaluate("el => el.scrollWidth > el.clientWidth") and named.evaluate("el => el.getClientRects().length") == 1
+    assert squeeze(page.locator("#working .cards .where").first.inner_text()).upper() == "A ATLAS · MY-LAPTOP · UNNAMED GROUP"
+
+
+def check_a_fold_counts_at_once_and_says_when_it_isnt_remembered(site: Callable[..., Site]) -> None:
+    """An answer that was on its way before the press turns nothing back, and
+    neither does a server that can't write."""
+    given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])})
+    s = stubbed(site, given["threads"], grouped=given["grouped"])
+    page, sent = s.page, []
+    page.route("**/api/fold-group", lambda route: (sent.append(route.request.post_data_json), route.fulfill(json={"ok": True})))
+    folds(page).click()
+    soon(page, lambda: is_unfolded(page) and sent == [{"group": "g", "open": True}])
+    poll(page)
+    page.wait_for_timeout(300)
+    assert is_unfolded(page), "a document made before the save folded it again"
+    given["grouped"][0]["is_open"] = True
+    poll(page)
+    page.wait_for_timeout(300)
+    given["grouped"][0]["is_open"] = False
+    poll(page)
+    soon(page, lambda: not is_unfolded(page))
+    page.unroute("**/api/fold-group")
+    page.route("**/api/fold-group", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
+    folds(page).click()
+    toast(page, "The group is open in this tab only: The vault is busy.")
+    poll(page)
+    page.wait_for_timeout(300)
+    assert is_unfolded(page)
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def many(count: int, state: str = "idle") -> list[dict]:
+    return [row(f"many-{n}", f"Loaf number {n + 1}", round(0.9 - n * 0.025, 3), state if n else "working", turns=None, frees=None,
+                letter="BGA"[n % 3], name=("Bakery", "Garden", "Atlas")[n % 3]) for n in range(count)]
+
+
+def grouped(rows: list[dict], groups: dict[str, tuple[str, list[str]]], more: dict[str, int] | None = None, opened: list[str] | None = None,
+            project: str | None = None) -> dict:
+    """What `/api/active` says of `rows` in these groups, made by the server's
+    own code: each group's name and threads, and how many `more` are open."""
+    others = {f"{id}-more-{n}": {"thread": f"{id}-more-{n}", "title": f"Quiet loaf {n + 1}" + ", and what became of it over the winter" * (n % 2),
+                                 "project": rows[n % len(rows)]["project"], "since": f"2026-03-0{9 - n % 5}T07:40:00.000Z"}
+              for id, count in (more or {}).items() for n in range(count)}
+    known = [threadgroups.Known(thread, id, name, True, True) for id, (name, threads) in groups.items()
+             for thread in (*threads, *(other for other in others if other.startswith(f"{id}-more-")))]
+    rows = sorted(rows, key=lambda one: -(one["share"] or 0))
+    return {"threads": rows, "grouped": threadgroups.shown(rows, known, others.get, opened or [], project)}
+
+
+GROUP_STATES: dict[str, tuple[dict, Callable[[dict], object] | None]] = {
+    "folded": (grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, {"g": 2}), None),
+    "open": (grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, {"g": 3}, ["g"]), None),
+    "panel": (grouped([*threads("waiting"), *many(30)[8:12]], {"g": ("Bread week", ["thread-a", "thread-c", "many-9"])}, {"g": 1}, ["g"]),
+              asking(question("thread-a", "Retry failed card payments", "Refund the whole order, or only the failed item?"))),
+    "only": (grouped(many(6), {"g": ("Bread week", ["many-0", "many-2", "many-4"]), "h": ("Garden", ["many-1", "many-3", "many-5"])}), None),
+    "one": (grouped(threads(), {"g": ("Bread week", ["thread-a"]), "h": ("Bread week", ["thread-b"])}), None),
+    "two": (grouped(threads(), {"g": ("Bread week", ["thread-a", "thread-b"])}, None, ["g"]), None),
+    "thirty": (grouped(many(30), {"g": ("Bread week", [f"many-{n}" for n in range(30)])}, {"g": 12}, ["g"]), None),
+    "waiting": (grouped(many(4, "waiting")[1:], {"g": ("Bread week", ["many-1", "many-2", "many-3"])}),
+                asking(*(question(f"many-{n}", f"Loaf number {n + 1}", "Rye or wheat?") for n in (1, 2, 3)))),
+    "names": (grouped(many(8), {"long": (("Bread week and all " * 11)[:200], ["many-0", "many-1", "many-6"]), "emoji": ("🍞🥐🥖", ["many-2", "many-3"]),
+                                "none": ("", ["many-4", "many-5"])}), None),
+    "names-open": (grouped(many(8), {"long": ("Bread" * 40, ["many-0", "many-1", "many-6"]), "emoji": ("🍞🥐🥖", ["many-2", "many-3"]), "none": ("", ["many-4", "many-5"])},
+                           {"emoji": 2}, ["long", "emoji"]), None),
+}
+
+
+def check_every_state_of_a_group_looks_right(site: Callable[..., Site], shots: Path) -> None:
+    """Night and day, at 1280, 560 and 400 px: it fits, no text lies over
+    text, axe finds nothing serious, and a name stays on one line."""
+    for name, (given, home) in GROUP_STATES.items():
+        for scheme in ("light", "dark"):
+            s = stubbed(site, given["threads"], home=home, grouped=given["grouped"], color_scheme=scheme)
+            for more in s.page.locator("[data-k^='others ']").all():
+                more.click()
+            s.page.locator("[data-k=title]").focus()
+            for width in WIDTHS:
+                s.page.set_viewport_size({"width": width, "height": 900})
+                s.page.wait_for_timeout(50)
+                fits(s.page, name)
+                no_text_over_text(s.page, f"group {name} {scheme} {width}")
+                tall = s.page.locator(".group-name").evaluate_all("all => all.filter(el => el.getBoundingClientRect().height > 30).map(el => el.textContent)")
+                assert not tall, (name, width, tall)
+                s.page.screenshot(path=shots / f"group-{name}-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
+            no_findings(s.page)
+            s.close()

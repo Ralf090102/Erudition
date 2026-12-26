@@ -12,6 +12,7 @@ from __future__ import annotations
 import shutil
 
 from ui_check import *  # noqa: F403
+from ui_checks.home import baking, folds, group, is_unfolded
 from ui_checks.shell import from_the_top, settled
 from ui_checks.views import peek_of, peeks, read_on
 
@@ -1638,3 +1639,38 @@ def check_a_button_of_the_projects_card_stays_under_the_focus(site: Callable[...
     assert focused(page) == "approve d2" and "Labelled the photos" in (card.text_content() or ""), (focused(page), card.text_content())
     page.get_by_role("link", name="Open the note").first.focus()
     page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=WITHIN)
+
+
+# --- the groups of T3 Code (v22/07) ----------------------------------------------------------
+
+
+def check_a_project_shows_its_own_threads_of_a_group(site: Callable[..., Site], shots: Path) -> None:
+    """The Bakery's page counts the Bakery's, says how many are elsewhere at
+    the end of the open row, and opens it for Home too."""
+    s = site(baking, page_world)
+    page = s.page
+    go(page, "#/project/01-Projects/Bakery/Bakery.md")
+    row = group(page)
+    row.locator(".where", has_text="3 threads").wait_for(timeout=8_000)
+    assert "elsewhere" not in row.inner_text() and "other projects" not in row.inner_text()
+    folds(page).click()
+    row.locator("h4").first.wait_for()
+    assert inner_texts(row.locator("h4")) == ["Mix the dough", "Score the crust"]
+    assert row.locator("> p").last.inner_text() == "1 more in other projects"
+    row.get_by_role("button", name="1 more open").click()
+    assert inner_texts(row.locator(".others a")) == ["Order the flour"]
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            fits(page, "a project's group")
+            page.screenshot(path=shots / f"project-group-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
+        no_findings(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    go(page, "#/project/01-Projects/Garden/Garden.md")
+    group(page).locator(".where", has_text="1 thread").wait_for(timeout=8_000)
+    assert squeeze(group(page).locator("> p").last.inner_text()) == "3 more in other projects", group(page).inner_text()
+    go(page, "#/")
+    folds(page).wait_for()
+    assert is_unfolded(page), "it is one group, wherever it was opened"

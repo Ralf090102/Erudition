@@ -13,7 +13,7 @@ import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js"
 import {call, read} from "./server.js";
 import {loading} from "./live.js";
 import {notify} from "./toasts.js";
-import {threadCard} from "./ridge.js";
+import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
@@ -26,7 +26,8 @@ const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", chec
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
 
-/* `docs` and `failures`, by path; `host`, the machine the cards were drawn
+/* `docs` and `failures`, by path; `askedAt`, when each document was asked
+   for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
    `ticking`, the ticks sent and not yet read back; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
@@ -37,7 +38,7 @@ const WEB = /^https?:\/\//i;
    `drafts`, by path, the ids of the drafts that waited on the project so far;
    `card`, what its card shows, and `isKept`, whether that is no longer the
    first thing. */
-const P = {docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -50,7 +51,7 @@ const shown = route => P.docs.get(pathOf(route));
 export const load = (route = S.route) => bring(route);
 async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
-  const path = pathOf(route), from = S.changes;
+  const path = pathOf(route), from = S.changes, at = asOf();
   const [said, goals] = await both(path, limit);
   if (from !== S.changes || !said) return;
   if (said.error) {
@@ -59,6 +60,7 @@ async function bring(route, limit = undefined) {
   } else {
     const before = P.docs.get(path);
     P.docs.set(path, said);
+    P.askedAt.set(path, at);
     if (goals && !goals.error) feed(path, goals, from);
     P.failures.delete(path);
     P.ticking.delete(path);
@@ -103,6 +105,7 @@ async function reread(path, doc) {
 export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
+  foldOthers();
   if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
   readRoadmap(pathOf(route));
@@ -312,11 +315,11 @@ function goal(path, item, writable, isNext) {
     h("label", {}, box, h("span", {}, plain(item.text))), state ? h("p", {class: "mono muted"}, state) : null);
 }
 const STATES = [["working", "working"], ["waiting", "waiting"], ["idle", "idle"]];
-function threads(doc) {
+function threads(doc, at) {
   const rows = doc.threads ?? [];
   const said = STATES.map(([state, word]) => [rows.filter(row => row.state === state).length, word]).filter(([n]) => n).map(([n, word]) => `${n} ${word}`);
   return h("section", {class: "threads", "aria-label": "Threads"}, head("Threads", said.length ? h("span", {class: "mono muted"}, said.join(" \u00b7 ")) : null),
-    rows.length ? h("div", {class: "cards"}, rows.map(row => threadCard(row))) : h("p", {class: "muted"}, "No thread is working on this."));
+    rows.length ? h("div", {class: "cards"}, threadCards(rows, doc.grouped ?? [], at)) : h("p", {class: "muted"}, "No thread is working on this."));
 }
 
 /* --- the roadmap --- */
@@ -446,7 +449,7 @@ export function view(el, route) {
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc), roadmap(path), inputs(path)),
+      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc, P.askedAt.get(path)), roadmap(path), inputs(path)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));
