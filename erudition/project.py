@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import functools
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
@@ -21,7 +22,7 @@ from typing import Any
 
 from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
 from erudition.access import AccountView
-from erudition.changes import Sources
+from erudition.changes import Sources, tag_of
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
 from erudition.manifest import folded, path_under
@@ -33,6 +34,7 @@ IN_THREAD_FROM = 12
 ACTIVITY_PAGE = 20
 LINKS_SHOWN = 40
 BLAME_SECONDS = 5.0
+STAMP_DIGITS = 12
 
 _DECISION = re.compile(r"(?P<date>\d{4}-\d\d-\d\d):\s*(?P<rest>.+)")
 _REASON = re.compile(r"\s+Why:\s*")
@@ -97,7 +99,8 @@ class _Project:
                        "last_touched": newest[0]["at"] if newest else None},
             "why": _paragraph(self.note, "Why"),
             "state": self.state(),
-            "decisions": None if decisions is None else {"items": decisions[:DECISIONS_SHOWN], "total": len(decisions)},
+            "decisions": None if decisions is None else {"items": decisions[:DECISIONS_SHOWN], "total": len(decisions),
+                                                         "stamp": _stamp_of(decisions)},
             "waiting": waiting,
             "objectives": goals,
             "threads": threads,
@@ -135,7 +138,8 @@ class _Project:
 
     def activity(self, page: int) -> dict[str, Any]:
         """The project's Log lines, objective ticks and dated decisions,
-        newest first, `ACTIVITY_PAGE` a `page`, and the total. Within a day
+        newest first, `ACTIVITY_PAGE` a `page`, the total, and the `stamp` of
+        them all, which tells a page that has them that one changed. Within a day
         the timed lines lead, newest first; then the untimed Log lines as
         Home lists them, the ticks and the decisions, each in its note's
         order. A tick is left out on a day a Log line holds its text."""
@@ -151,7 +155,8 @@ class _Project:
         decided = [{"kind": "decision", "at": item["date"], "text": item["decision"], "outcome": None}
                    for item in self.decisions or [] if item["date"]]
         merged = sorted([*logs, *ticks, *decided], key=_newest, reverse=True)
-        return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page}
+        return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page,
+                "stamp": _stamp_of(merged)}
 
     def log_entries(self) -> list[logline.LogEntry]:
         if self.interface is None:
@@ -232,17 +237,19 @@ class _Project:
     @functools.cached_property
     def objectives(self) -> dict[str, Any] | None:
         """Open ones in the note's order, then done ones newest first; None
-        without the section."""
+        without the section. Each has its text once: its line, which a tick
+        names, is `before`, `text` and `after` in a row, or `line` where a
+        stamp stands in the middle of the text."""
         if not _has_section(self.note, objectives.OBJECTIVES):
             return None
         listed = objectives.read(self.vault, self.rel, self.view, self.scan)
-        items = [{"text": item["text"], "line": item["line"], "done": item["done"], "done_on": _done_on(item["line"]),
+        items = [{"text": item["text"], **_around(item["line"], item["text"]), "done": item["done"], "done_on": _done_on(item["line"]),
                   "section": section["name"], "depth": item["depth"],
                   "in_thread": not item["done"] and self.in_thread(item["text"])}
                  for section in listed["sections"] for item in section["items"]]
         done = sorted((item for item in items if item["done"]), key=lambda item: item["done_on"] or "", reverse=True)
         return {"items": [item for item in items if not item["done"]] + done, "writable": listed["writable"],
-                "done": len(done), "total": len(items)}
+                "sections": [section["name"] for section in listed["sections"]], "done": len(done), "total": len(items)}
 
 
 def _refuse_other_types(rel: str, note: lint.Note, interface: Interface | None) -> None:
@@ -466,6 +473,15 @@ def _log_item(entry: logline.LogEntry) -> dict[str, Any]:
 
 def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
+
+
+def _around(line: str, text: str) -> dict[str, str]:
+    before, found, after = line.partition(text) if text else (line, "", "")
+    return {"before": before, "after": after} if found == text else {"line": line}
+
+
+def _stamp_of(items: list[dict[str, Any]]) -> str:
+    return tag_of(json.dumps(items, ensure_ascii=False))[:STAMP_DIGITS]
 
 
 def _done_on(line: str) -> str | None:

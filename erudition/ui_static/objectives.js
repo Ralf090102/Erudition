@@ -13,7 +13,9 @@ import {homeDoc, homeFailed, refresh} from "./rail.js";
 
 const MAX_ITEMS = 8;
 const CHANGED = "This changed meanwhile.", TWICE = "This objective is there twice; change one of them in Obsidian.";
-const O = {lists: new Map(), ticking: new Map(), justTicked: new Set(), menu: null, told: null, rewords: 0};
+/* `adds`, by path: what "Add an objective" goes by, from the list itself or
+   from a view that has one of its own (`mayAdd`). */
+const O = {lists: new Map(), adds: new Map(), ticking: new Map(), justTicked: new Set(), menu: null, told: null, rewords: 0};
 const LATER = /^later$/i, NOT_NEXT = /^(later|someday)$/i, NOW = /^now$/i;
 
 export const mark = () => S.changes;
@@ -47,8 +49,11 @@ function itemOf(edit, all) {
   const own = all.filter(item => item.line === edit.line), alike = own.length ? own : all.filter(item => item.text === edit.from.text);
   return alike.length === 1 ? alike[0] : null;
 }
+/* `sections` are the names of the note's headings. */
+export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
 function take(path, {sections, writable}) {
   O.lists.set(path, {sections, writable});
+  mayAdd(path, {writable, sections: sections.map(section => section.name)});
   const all = items(path);
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
@@ -112,7 +117,7 @@ function add(path, edit, control, added) {
     added?.();
   });
 }
-const addsTo = path => O.lists.get(path).sections.map(section => section.name).find(name => NOW.test(name ?? "")) ?? null;
+const addsTo = path => O.adds.get(path)?.sections.find(name => NOW.test(name ?? "")) ?? null;
 
 /* --- drawing. `openOnly` leaves out what is done and folds what is for later;
    what is being edited always shows. --- */
@@ -180,11 +185,11 @@ function menu(path, item, list) {
   return h("div", {class: "acts", onkeydown: event => { if (event.key === "Escape") close(); }},
     btn("Reword", edit, `do reword ${id}`), btn(`Move to ${word}`, () => move(path, item, target, word), `do move ${id}`));
 }
-/* "Add an objective" for a note that was fed and may be written; a text being
+/* "Add an objective" for a note known to be one that may be written; a text being
    typed stays. A view with its own list hears of an add through `added`. */
 export function adder(path, added) {
   const key = `add ${path}`, edit = edits.get(key);
-  if (!edit && !O.lists.get(path)?.writable) return null;
+  if (!edit && !O.adds.get(path)?.writable) return null;
   if (!edit) return btn("Add an objective", () => open(key, {text: ""}, {kind: "add", path}), key, "text");
   const save = () => {
     if (edit.now.text.trim()) return add(path, edit, key, added);
