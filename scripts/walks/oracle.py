@@ -113,6 +113,8 @@ class Claim:
     """Whether it takes back what was done already."""
     was_so: bool = False
     """Whether the disk showed it before another program wrote again."""
+    is_silent: bool = False
+    """Whether the page says only when it isn't done."""
     again: str = ""
     """What the page says when it is taken back, where that has an Undo of its own."""
     others: int = 0
@@ -127,6 +129,7 @@ NOT_DONE = {  # "No answer came, so it isn't known" claims neither
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
+    "fold": r"in this tab only",
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
@@ -288,6 +291,9 @@ class Judge:
     server took it."""
     ticks: set[int] = field(default_factory=set)
     """Tabs where a person ticked what no file says yet."""
+    unkept: dict[int, set[str]] = field(default_factory=dict)
+    """The groups that each tab said it holds open or folded alone, or may, by
+    their controls."""
     before: dict[str, str] = field(default_factory=dict)
     kept: dict[str, str] = field(default_factory=dict)
 
@@ -426,6 +432,8 @@ class Judge:
             self._claim_sign_out(tab)
         elif key in ("rail light", "rail dark"):
             self._claim_setting(tab, f"appearance {rest}", control, row="said")
+        elif word == "group":
+            self._claim_fold(tab, rest, is_open=control["on"] != "true")
         elif key == "access apply":
             self._claim_access(tab)
         elif key in ("sync", "access sync") or key.startswith("sync "):
@@ -643,6 +651,21 @@ class Judge:
         self._chosen_anew(key, account)
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}")
 
+    def _claim_fold(self, tab: int, group: str, is_open: bool) -> None:
+        """A group is open or folded for the account from here on. The page
+        says so only by showing it, and says when it isn't remembered."""
+        one = self.stage.tabs[tab]
+        account = one.account or "personal" if one else "personal"
+
+        def kept(found: dict[str, str]) -> bool:
+            return group in json.loads(found.get(f"my-vault/{world.SETTINGS}", "") or "{}").get(account, {}).get("open_groups", [])
+
+        was = kept(self.before)
+        self.unkept.get(tab, set()).discard(f"group {group}")
+        self._claim(tab, "fold", f"{group} of {account}", r"$^", lambda: None if kept(self.disk()) == is_open else f"the settings have it {'folded' if is_open else 'open'}",
+                    lambda: None if kept(self.disk()) == was else "the settings changed")
+        self.claims[-1].is_silent = True
+
     def _claim_sign_out(self, tab: int) -> None:
         one = self.stage.tabs[tab]
         key = one.run("() => sessionStorage.getItem('key')") if one else None
@@ -744,6 +767,7 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
             self.mistaken.discard(step["tab"])
+            self.unkept.pop(step["tab"], None)
         self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), 0))
         if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
@@ -874,6 +898,7 @@ class Judge:
                     self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
             elif failed:
                 self.claims.remove(claim)
+                self._isnt_kept(claim)
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
                 if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
@@ -884,6 +909,14 @@ class Judge:
                     when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
                     self.unheard[claim.tab, claim.about] = when
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", when)
+            elif claim.is_silent:
+                if any("isn't known" in text for text in said) or claim.others:
+                    self.claims.remove(claim)
+                    self._isnt_kept(claim)
+                elif is_quiet and not look.open:
+                    self.claims.remove(claim)
+                    if "has stopped" not in look.out:
+                        self._hold(claim, claim.holds(), "a group was opened or folded, and nothing says that it isn't remembered")
             elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
                 claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
@@ -892,6 +925,10 @@ class Judge:
                 self.past.append(claim)
             elif self.stage.elapsed - claim.began > (QUIET if not claim.toast and is_quiet and not look.open else 60):
                 self.claims.remove(claim)  # the page says nothing more of it
+
+    def _isnt_kept(self, claim: Claim) -> None:
+        if claim.is_silent:
+            self.unkept.setdefault(claim.tab, set()).add(f"group {claim.about.partition(' of ')[0]}")
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
@@ -1095,8 +1132,14 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str
     refused stays there as its person's own. An objective stays
     where it was ticked until the person goes on: "Show all" counts it there,
     and it takes the place of another in a list that is cut. What a person
-    unfolded can be folded again, also once it is short."""
+    unfolded can be folded again, also once it is short. A group is remembered,
+    but for one that the page said is open or folded in this tab alone, and one
+    that the focus holds open: that view is held to nothing."""
     own, new = tab.run("() => __walk.shows()"), fresh.run("() => __walk.shows()")
+    if any(judge.unkept.get(judge.stage.tabs.index(tab), ())) or tab.run("() => !!document.activeElement?.closest('.group .cards, .group .others')"):
+        stand = [{one["k"]: one["on"] for one in tab_.run("() => __walk.folds()") if one["k"].startswith("group ")} for tab_ in (tab, fresh)]
+        if any(stand[0][k] != stand[1][k] for k in stand[0].keys() & stand[1].keys()):
+            own["app"] = new["app"] = []
     if judge.ticked.get(judge.stage.tabs.index(tab)) == look.at:
         for part, lines in new.items():
             cut = {line[3] for line in lines if line[0].startswith("all objectives ")}
@@ -1140,7 +1183,7 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
     return not keeps_its_thread and not look.forms and not any(FORM.search(key) for key in look.keys())
 
 
-FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$)")
+FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |access look$|others )")
 
 
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:

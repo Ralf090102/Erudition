@@ -1,0 +1,17 @@
+{
+  "name": "a group is opened and the answer is lost, then folded and refused, and the server comes back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a thread begins", "n": 1},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "then": 20},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "net", "tab": 0, "how": "lost", "on": "/api/fold-group", "times": 1, "then": 0},
+    {"do": "press", "tab": 0, "k": "group g-bread", "how": "click", "then": 5},
+    {"do": "outside", "what": "a file is held", "n": 3, "then": 0},
+    {"do": "press", "tab": 0, "k": "group g-bread", "how": "click", "then": 7},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "press", "tab": 0, "k": "group g-bread", "how": "click"},
+    {"do": "server", "what": "starts", "then": 7}
+  ]
+}

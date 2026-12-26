@@ -8,7 +8,8 @@
    Whether a group is open is remembered for the account by the server. What
    a person pressed here counts until a document that was asked for after it
    was saved says the same, so a document that was on its way turns nothing
-   back, and a press in another tab shows here too. */
+   back, and a press in another tab shows here too. A save that no answer came
+   to can have been done; one that was refused counts in this tab alone. */
 
 import {S, address, draw, drawSoon} from "./state.js";
 import {h} from "./dom.js";
@@ -38,8 +39,9 @@ function turn(id, open) {
   saving = saving.then(async () => {
     if (presses.get(id) !== own) return;
     const said = await call("/api/fold-group", {group: id, open});
-    if (said.error) notify(`The group is ${open ? "open" : "folded"} in this tab only: ${said.error}.`);
-    else own.saved = ++answered;
+    if (!said.status) own.saved = ++answered;
+    if (said.error) notify(said.status ? `The group is ${open ? "open" : "folded"} in this tab only: ${said.error}.`
+      : `No answer came, so it isn't known whether the group stays ${open ? "open" : "folded"}.`);
   });
   draw();
 }

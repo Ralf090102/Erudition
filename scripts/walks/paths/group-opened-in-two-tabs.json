@@ -1,0 +1,20 @@
+{
+  "name": "a group is opened in one tab and folded in another, and its last thread leaves it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a thread begins", "n": 1},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "then": 20},
+    {"do": "press", "tab": 0, "k": "group g-bread", "how": "click"},
+    {"do": "press", "tab": 0, "k": "others g-bread", "how": "Enter"},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 1, "k": "group g-bread", "how": "Enter"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 63, "then": 20},
+    {"do": "press", "tab": 1, "k": "group g-bread", "how": "Space"},
+    {"do": "reload", "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 7, "then": 20},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 12, "then": 20},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 17, "then": 20}
+  ]
+}

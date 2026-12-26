@@ -1542,7 +1542,8 @@ def check_a_lone_thread_of_a_group_is_its_card_with_the_groups_name(site: Callab
 
 def check_a_fold_counts_at_once_and_says_when_it_isnt_remembered(site: Callable[..., Site]) -> None:
     """An answer that was on its way before the press turns nothing back, and
-    neither does a server that can't write."""
+    neither does a server that can't write. Where no answer came it may be
+    saved: the page says neither."""
     given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])})
     s = stubbed(site, given["threads"], grouped=given["grouped"])
     page, sent = s.page, []
@@ -1565,7 +1566,12 @@ def check_a_fold_counts_at_once_and_says_when_it_isnt_remembered(site: Callable[
     poll(page)
     page.wait_for_timeout(300)
     assert is_unfolded(page)
-    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+    page.unroute("**/api/fold-group")
+    page.route("**/api/fold-group", lambda route: route.abort())
+    folds(page).click()
+    toast(page, "No answer came, so it isn't known whether the group stays folded.")
+    assert not is_unfolded(page)
+    s.trouble[:] = [text for text in s.trouble if "503" not in text and "ERR_FAILED" not in text]
 
 
 def many(count: int, state: str = "idle") -> list[dict]:

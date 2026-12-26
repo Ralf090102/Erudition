@@ -46,6 +46,7 @@
     {"do": "outside", "what": "a thread ends", "aims": ["thread"], "does": "T3 Code no longer lists the thread as it did", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "a thread begins a new session", "aims": ["thread"], "does": "a new session of the same account starts in the thread, as after /clear", "on": ["thread", "home", "project"]},
     {"do": "outside", "what": "a thread begins", "does": "a session starts in a thread that Home didn't know", "on": ["home", "thread", "project"]},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "aims": ["thread"], "does": "a thread joins a group of T3 Code's, leaves it, gives it another name or is settled, or all threads are put into one", "on": ["home", "project"]},
     {"do": "outside", "what": "a subagent begins", "aims": ["thread"], "does": "a session starts a subagent in the background", "on": ["thread", "project"]},
     {"do": "outside", "what": "a subagent goes on", "aims": ["thread"], "does": "a subagent reads more, and its session stands still", "on": ["thread", "project"]},
     {"do": "outside", "what": "a subagent ends", "aims": ["thread"], "does": "a subagent's end is told to its session", "on": ["thread", "project"]},

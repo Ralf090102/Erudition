@@ -380,6 +380,57 @@ def thread_begins(stage: Stage, n: int) -> Did | None:
     return ()
 
 
+def _rests(stage: Stage, thread: str, account: str) -> None:
+    """A thread that was written in last on the day before."""
+    threadpage = world.page_world.threadpage
+    if threadpage._file(stage.vault, thread, ".json").exists():
+        return
+    bind(stage, thread, account)
+    path, day = transcript(stage, thread), (now(stage) - dt.timedelta(days=1)).astimezone(dt.timezone.utc)
+    assert path
+    path.write_text(re.sub(r'"timestamp": "[^T]+T\d\d', f'"timestamp": "{day:%Y-%m-%d}T07', path.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+
+
+NAMES = ("Bread week", "", "The week of the {} bread", "A name that goes on and on, {}, as nobody ever cut it short, " * 4, "**Bread** <b>week</b> 🍞")
+
+
+def group_changes(stage: Stage, n: int) -> Did | None:
+    """By the number: all threads are put into one group, a thread joins one,
+    leaves it, gives it another name, or is settled and taken up again. No
+    name holds a mark: an account knows the groups of its own threads."""
+    groups = world.Groups.read(stage.vault.parent / "bin")
+    thread, of = _thread(stage, n), world.BREAD if n // 5 % 3 else world.SWEET
+    match n % 5:
+        case 0:
+            for one, account in world.RESTS.items():
+                _rests(stage, one, account)
+            begun = [f"thread-new-{i}" for i in range(3) if transcript(stage, f"thread-new-{i}")]
+            groups.of = dict.fromkeys([*world.THREADS, *world.RESTS, *begun], world.BREAD)
+            groups.names.setdefault(world.BREAD, NAMES[0])
+        case 1:
+            if groups.of[thread] == of:
+                return None
+            groups.of[thread] = of
+            groups.names.setdefault(of, NAMES[0])
+        case 2:
+            if groups.of[thread] is None:
+                return None
+            groups.of[thread] = None
+        case 3:
+            named = groups.of[thread]
+            if named is None:
+                return None
+            groups.names[named] = NAMES[n // 5 % len(NAMES)].format(word(n, "week"))
+        case _:
+            them = [one for one in groups.of if groups.of[one]]
+            if not them:
+                return None
+            one = them[n // 5 % len(them)]
+            groups.settled.remove(one) if one in groups.settled else groups.settled.append(one)
+    groups.write()
+    return ()
+
+
 def _at_work(path: Path) -> list[Path]:
     """The files of the session's subagents that have no end yet."""
     said = path.read_text(encoding="utf-8")
@@ -770,6 +821,7 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a thread ends": thread_ends,
     "a thread begins a new session": session_begins,
     "a thread begins": thread_begins,
+    "a thread joins, leaves or renames a group": group_changes,
     "a subagent begins": subagent_begins,
     "a subagent goes on": subagent_goes_on,
     "a subagent ends": subagent_ends,

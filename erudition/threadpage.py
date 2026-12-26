@@ -672,8 +672,9 @@ class Threads:
     def written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
         """Every bound thread on this machine, of any account, whose transcript
         was written in the last `seconds`, the one written last first, and
-        whether it is on Home for one of `viewers`."""
-        oldest = time.time() - seconds
+        whether it is on Home for one of `viewers`. Its days are those of the
+        date that Home goes by."""
+        oldest = dt.datetime.now(dt.timezone.utc).timestamp() - seconds
         stamped = [(bound, stamp(bound.transcript)) for bound in self._bound(None)]
         on_home = frozenset[str]().union(*(self._shown_on_home.get(viewer, frozenset()) for viewer in viewers))
         found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped if written and written.mtime / 1e9 >= oldest]

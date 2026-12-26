@@ -8,8 +8,9 @@ see for now holds another mark: that one may no longer show once the access was
 taken back.
 
 `t3` and `claude` are shell scripts. `t3` says what the walk put into
-`bin/t3-said/`, writes what it is sent into `bin/t3-sent/`, and is slow, silent
-or broken as `bin/t3-mode` says."""
+`bin/t3-said/`, with the thread's group from `bin/t3-group/` and the list of all
+from `bin/t3-list` (`Groups`), writes what it is sent into `bin/t3-sent/`, and is
+slow, silent or broken as `bin/t3-mode` says."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import os
 import shutil
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -42,6 +44,11 @@ DAILY, EARLIER = "Daily/2026-03-10.md", "Daily/2026-03-05.md"
 SHOP, TALK = "thread-shop", "33333333-2222-4333-8444-555555555555"
 THREADS = {"thread-garden": "", "thread-shop": "", "thread-bakery": ACCOUNT}
 """Each thread with the account whose session is bound to it, "" for the owner."""
+BREAD, SWEET = "g-bread", "g-sweet"
+"""T3 Code's groups, which no thread is in at first."""
+RESTS = {"thread-rest": "", "thread-rest-shop": ACCOUNT}
+"""Threads that were quiet since the day before, with whose they are. They are
+there once all threads were put into one group."""
 INBOXES = {"": "00-Inbox", ACCOUNT: "00-Inbox/Acme"}
 APPROVED = "System/access.lock"
 WANTED = "System/machines.toml"
@@ -260,8 +267,16 @@ broken) echo "no such command"; exit 0 ;;
 esac
 if [ "$1 $2" = "thread show" ]; then
   [ "$mode" = silent ] && exec sleep 3
-  if [ -f "$here/t3-said/$3" ]; then exec cat "$here/t3-said/$3"; fi
-  echo '{"thread": {"threadId": "'"$3"'", "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": 0, "status": "completed", "pendingQuestionRequestIds": [], "link": "https://app.t3.codes/threads/env-page/'"$3"'"}}'
+  said='{"thread": {"threadId": "'"$3"'", "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": 0, "status": "completed", "pendingQuestionRequestIds": [], "link": "https://app.t3.codes/threads/env-page/'"$3"'"}}'
+  [ -f "$here/t3-said/$3" ] && said=$(cat "$here/t3-said/$3")
+  group='"settled": false, "snoozed": false'
+  [ -f "$here/t3-group/$3" ] && group=$(cat "$here/t3-group/$3")
+  printf '%s\\n' "${said%\\}\\}}, $group, \\"archived\\": false}}"
+elif [ "$1 $2 $3 $4" = "thread list --json --project" ]; then
+  [ "$mode" = silent ] && exec sleep 3
+  case "$5" in p-page | */code/*) exec cat "$here/t3-list" ;; esac
+  echo "No T3 Code project matches '$5'." >&2
+  exit 1
 elif [ "$1 $2 $3" = "thread send --json" ]; then
   [ "$mode" = refusing ] && exit 1
   { echo "$4"; cat; } > "$here/t3-sent/$$.part" && mv "$here/t3-sent/$$.part" "$here/t3-sent/$$"
@@ -288,6 +303,49 @@ def said(thread: str, status: str = "completed", questions: tuple[str, ...] = ()
         "threadId": thread, "projectId": "p-page", "providerInstanceId": "page", "status": status,
         "pendingRequestCount": len(questions) if requests is None else requests, "pendingQuestionRequestIds": list(questions),
         "link": f"https://app.t3.codes/threads/env-page/{thread}"}})
+
+
+@dataclass
+class Groups:
+    """What the stand-in in `folder` says of T3 Code's groups: the group of
+    each thread that it lists, None for one in none, the groups' names, and
+    which threads are settled."""
+
+    folder: Path
+    of: dict[str, str | None]
+    names: dict[str, str]
+    settled: list[str]
+
+    @classmethod
+    def read(cls, folder: Path) -> Groups:
+        return cls(folder, **json.loads((folder / "t3-groups.json").read_text(encoding="utf-8")))
+
+    def said(self, thread: str) -> dict[str, object]:
+        """The words on the thread's group as the page's server keeps them."""
+        group = self.of.get(thread)
+        return {"project": "p-page", "group": group, "group_name": self.names[group].strip() if group else "", "is_open": thread not in self.settled}
+
+    def write(self) -> None:
+        """Each thread's own words first and the list last, each file whole."""
+        def says(thread: str) -> dict[str, object]:
+            group = self.of[thread]
+            return {"settled": thread in self.settled, "snoozed": False, **({"group": {"id": group, "name": self.names[group]}} if group else {})}
+
+        for thread in self.of:
+            _put(self.folder / "t3-group" / thread, json.dumps(says(thread))[1:-1])
+        _put(self.folder / "t3-list", json.dumps([{"threadId": thread, "projectId": "p-page", **says(thread)} for thread in self.of]))
+        _put(self.folder / "t3-groups.json", json.dumps({"of": self.of, "names": self.names, "settled": self.settled}))
+
+
+def tells_groups(folder: Path) -> bool:
+    """Whether the stand-in in `folder` gives an answer that holds groups."""
+    mode = folder / "t3-mode"
+    return (folder / "t3").exists() and (mode.read_text(encoding="utf-8").strip() if mode.exists() else "") not in ("silent", "broken")
+
+
+def _put(path: Path, text: str) -> None:
+    path.with_suffix(".part").write_text(text, encoding="utf-8")
+    os.replace(path.with_suffix(".part"), path)
 
 
 class Goes(page_world.Transcript):
@@ -419,8 +477,9 @@ def _stand_ins(folder: Path) -> None:
         (folder / name).chmod(0o755)
     for left in folder.glob("fake*.py"):
         left.unlink()
-    for name in ("t3-said", "t3-sent"):
+    for name in ("t3-said", "t3-sent", "t3-group"):
         (folder / name).mkdir()
+    Groups(folder, dict.fromkeys(THREADS), {}, []).write()
     os.environ["T3CODE_CLI_PATH"] = str(folder / "t3")
 
 
