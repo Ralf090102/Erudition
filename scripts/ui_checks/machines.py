@@ -472,10 +472,15 @@ def at_the_laptop(site: Callable[..., Site], change: Callable[[Path], None] = no
 
 
 def check_what_is_done_at_the_machine_itself_is_said_and_not_offered(site: Callable[..., Site], shots: Path) -> None:
-    """Rule 5: an access change, a sync that would push access files and a
-    version to install."""
+    """Rule 5: an access change, a sync that would push access files, a
+    version to install, a command to copy. Going back a version isn't even
+    said. A command for the machine one sits at can be copied."""
     s, page = at_the_laptop(site)
-    answers(page, "/api/home", much_to_do)
+    ui_world.doctor_result(s.vaults[LAPTOP], [ui_world.check("skills", "fail", "not linked: recipes", "erudition bootstrap")])
+    ui_world.machine(s.vaults[LAPTOP], DESK, "2026-03-09T20:00:00Z", ["settings"], [])
+    newest = {"state": "level", "line": "0.99.0, up to date.", "to": "0.98.0", "button": {"label": "Go back to 0.98.0", "to": "0.98.0", "ask": "Go back to 0.98.0?"}}
+    is_newest: list[bool] = []
+    answers(page, "/api/home", lambda home: (much_to_do(home), is_newest and home["update"].update(newest)))
     poll(page)
     there = f"Do this at {LAPTOP}."
     waiting = page.locator("#needs li")
@@ -491,6 +496,15 @@ def check_what_is_done_at_the_machine_itself_is_said_and_not_offered(site: Calla
     row.get_by_text(there).wait_for()
     page.screenshot(path=shots / "door-health.png", full_page=True)
     assert "this page's machine" in row.inner_text() and row.get_by_role("button", name="Install").count() == 0
+    is_newest.append(True)
+    poll(page)
+    row = page.locator("tr", has_text="0.99.0, up to date.")
+    row.wait_for()
+    assert row.get_by_role("button").count() == row.get_by_text(there).count() == 0, row.inner_text()
+    go(page, "#/waiting")
+    with_a_command = page.locator("#app li", has=page.locator("p.command"))
+    assert with_a_command.locator(".title").all_inner_texts()[:2] == [f"Skills failed on {LAPTOP}", f"Settings failed on {DESK}"]
+    assert with_a_command.filter(has=page.get_by_role("button", name="Copy command")).locator(".title").all_inner_texts() == [f"Settings failed on {DESK}"]
     go(page, "#/settings/access")
     page.get_by_text(there).wait_for()
     page.screenshot(path=shots / "door-access.png", full_page=True)
@@ -520,9 +534,18 @@ def check_no_sentence_there_means_the_machine_one_sits_at(site: Callable[..., Si
     assert f"git isn't on {LAPTOP}" in said_of_it and f"in a terminal on {LAPTOP}" in said_of_it, said_of_it
 
 
-def check_a_note_there_opens_in_the_vault_one_sits_at(site: Callable[..., Site]) -> None:
+def check_a_note_there_says_whose_it_is_and_opens_in_the_vault_one_sits_at(site: Callable[..., Site]) -> None:
+    """Rule 4 as well: the strip stays above what is read and is printed with
+    it, in none of the red that stands for what wants a person."""
     s, page = at_the_laptop(site)
     go(page, f"#/note/{BAKERY}")
+    page.set_viewport_size({"width": 1280, "height": 300})
+    page.evaluate("scrollTo(0, 150)")
+    assert page.evaluate("scrollY") == 150 and strip(page).bounding_box()["y"] == 0
+    assert not [use for use in red_uses(page) if "#away" in use["at"]]
+    page.emulate_media(media="print")
+    assert strip(page).is_visible() and strip(page).inner_text().startswith(LAPTOP)
+    page.emulate_media(media="screen")
     link = page.get_by_role("link", name="Open in Obsidian on this machine")
     assert link.get_attribute("href") == f"obsidian://open?vault={s.vaults[DESK].name}&file={BAKERY.replace('/', '%2F')}", link.get_attribute("href")
 
@@ -584,7 +607,8 @@ def remove_all(s: Two, name: str = LAPTOP) -> None:
 
 
 def check_a_page_there_ends_within_two_seconds_and_says_where_to_go(site: Callable[..., Site]) -> None:
-    """Rule 5's last: the pairing removed, the switch turned off, signed out.
+    """Rule 5's last: the pairing removed, the switch turned off, signed out,
+    the account's access taken away.
     Back then finds the visitor's own page, which can't open it any more."""
     s, page = at_the_laptop(site)
 
@@ -614,6 +638,10 @@ def check_a_page_there_ends_within_two_seconds_and_says_where_to_go(site: Callab
     go(page, "#/settings/about")
     page.get_by_role("button", name="Sign out of this page").click()
     page.get_by_text(f"You signed out of this page. To open it again, go back to {DESK} and open {LAPTOP} again.").wait_for()
+    acme = s.open(DESK, "acme")
+    goes_to(acme, LAPTOP)
+    without_acme(s.vaults[LAPTOP])
+    acme.get_by_text(f"This account no longer has access on {LAPTOP}.").wait_for()
     s.expects_no_answers()
 
 
@@ -681,6 +709,7 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     s = two(site)
     laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK, at=MACHINES_TAB)
     assert not its_switch(laptop).is_checked() and its_part(laptop, "Pair another machine").count() == 0
+    laptop.locator("#set-pages").get_by_text("It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access and installing versions stay here.").wait_for()
     its_part(desk, "Enter a code").locator("li", has_text=LAPTOP).get_by_text(NO_PAGE).wait_for()
     assert machine_link(desk, LAPTOP).count() == code_field(desk, LAPTOP).count() == 0
     laptop.screenshot(path=shots / "machines-off.png", full_page=True)
@@ -696,6 +725,12 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     desk.locator("#app").get_by_text(f"That isn't the code that {LAPTOP} shows. Look again, and try once more.").wait_for()
     assert field.input_value() == "wrong" and focused(desk) == f"typed code {LAPTOP}"
     desk.screenshot(path=shots / "machines-wrong.png", full_page=True)
+    played = [""]
+    answers(desk, "/api/machines/pair", lambda said: played[0] and said.update(reason=played[0]))
+    for played[0], words in WHY_NOT_PAIRED.items():
+        field.press("Enter")
+        desk.locator("#app").get_by_text(words, exact=True).wait_for()
+    played[0] = ""
     field.fill(code.lower())
     desk.get_by_role("button", name="Pair", exact=True).click()
     desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
@@ -714,6 +749,12 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
 
 
 NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet."
+WHY_NOT_PAIRED = {
+    "none": f'{LAPTOP} shows no code. Press "Show a code" there first.',
+    "used": f"That code was used already. Show a new one on {LAPTOP}.",
+    "late": f"That code has run out. Show a new one on {LAPTOP}.",
+}
+"""The server's reasons are played: each wrong code counts there."""
 
 
 def check_remove_asks_and_ends_the_other_tab_within_two_seconds(site: Callable[..., Site]) -> None:
@@ -859,8 +900,17 @@ def check_a_code_ends_while_one_looks(site: Callable[..., Site]) -> None:
     part.get_by_text("A code can still be used that isn't shown here. A new one takes its place.").wait_for()
     assert part.locator(".code").count() == 0
     show_a_code_quickly(page)
+    left.append(540.0)
     page.clock.fast_forward(60_000)
-    part.locator(".code").wait_for()
+    page.locator("#code-left", has_text=re.compile(r"^(9:00|8:5\d)$")).wait_for()
+    asked: list[str] = []
+    page.on("requestfinished", lambda request: asked.append(request.url) if request.url.endswith("/api/machines/state") else None)
+    soon(page, lambda: len(asked) == 1)
+    assert part.locator(".code").is_visible()
+    s.tell(LAPTOP, "code")
+    left.clear()
+    part.get_by_text("A code can still be used that isn't shown here. A new one takes its place.").wait_for()
+    assert part.locator(".code").count() == 0
 
 
 def show_a_code_quickly(page: Page) -> None:
@@ -899,8 +949,8 @@ def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..
 
 
 def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site], shots: Path) -> None:
-    """Rule 6: no Tailscale; stopped after it was on; turned off and on again
-    while the first is under way; an entry that stays."""
+    """Rule 6: no Tailscale; stopped after it was on; an entry that stays;
+    turned on and straight back off, where the first answer doesn't count."""
     s = two(site)
     mine = s.machines.tailnet.machine(LAPTOP)
     mine.becomes(backend="Stopped")
@@ -921,15 +971,19 @@ def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site]
     assert not its_switch(page).is_checked()
     mine.plays()
     row.get_by_role("button", name="Turn it off again").click()
-    row.locator(".bad").wait_for(state="hidden")
-    mine.plays("after")
-    its_switch(page).click()
-    row.get_by_text("Turning on…").wait_for()
-    its_switch(page).click()
-    row.get_by_text("Turning off…").wait_for()
-    mine.plays()
-    row.get_by_text("Turning off…").wait_for(state="hidden", timeout=40_000)
-    assert not its_switch(page).is_checked() and s.tell(LAPTOP, "state")["on"] is False
+    row.locator(".bad, [role=status]").wait_for(state="hidden")
+    held: list[ThroughTheTailnet] = []
+    page.route("**/api/machines/switch", held.append)
+    for sent, says in ((1, "Turning on…"), (2, "Turning off…")):
+        its_switch(page).click()
+        row.get_by_text(says).wait_for()
+        soon(page, lambda sent=sent: len(held) == sent)
+    for one, is_on in zip(held, (True, False), strict=True):
+        answer = one.fetch()
+        assert answer.json()["on"] is is_on
+        one.fulfill(answer, answer.json())
+        page.wait_for_timeout(200)
+        assert not its_switch(page).is_checked() and row.get_by_text("Turning off…").is_visible() is is_on
 
 
 def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) -> None:
