@@ -1467,7 +1467,7 @@ class Judge:
 
 # --- R4 -----------------------------------------------------------------------------------------
 
-PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
+PASSING = re.compile(rf"^({UNSURE}|Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
 """What says how long ago something was, or what this tab alone was told of its own doing."""
 SMALL = re.compile(r"(?<!\w)\d+k?(?!\w)")
 ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),

@@ -1,5 +1,5 @@
 {
-  "name": "a reword is saved and every answer to it is lost: the page says that it may be saved already",
+  "name": "the answer to a reword is lost: the page asks for it once more by itself, and it is done once",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
