@@ -576,3 +576,238 @@ def check_a_tab_without_a_login_there_knows_no_names(site: Callable[..., Site]) 
     other.goto(page.url.split("#")[0])
     other.get_by_text("This tab isn't logged in. Open this page from Erudition on your other machine.").wait_for()
     assert "erudition ui" not in other.evaluate("document.body.innerText") and strip(other).is_hidden()
+
+
+# --- Settings: the switch, the codes and the paired machines ------------------------
+
+
+MACHINES_TAB = "#/settings/machines"
+
+
+def its_part(page: Page, name: str) -> Locator:
+    return page.locator(".tab-machines .access-part", has=page.get_by_role("heading", name=name, exact=True))
+
+
+def its_switch(page: Page) -> Locator:
+    return page.get_by_role("switch", name="Open this machine's page from your other machines")
+
+
+def code_field(page: Page, name: str) -> Locator:
+    return page.get_by_role("textbox", name=f"Code that {name} shows")
+
+
+def show_a_code(page: Page) -> str:
+    """A code as a person reads it: two groups of four."""
+    its_part(page, "Pair another machine").get_by_role("button", name=re.compile("^Show a")).click()
+    code = page.locator(".code")
+    code.wait_for()
+    text = squeeze(code.locator("[aria-hidden=true]").inner_text())
+    assert re.fullmatch(r"[A-Z2-9]{4} [A-Z2-9]{4}", text), text
+    assert re.fullmatch(r"(10:00|9:\d\d) left\. It is good for one machine\.", squeeze(page.locator("p:has(> #code-left)").inner_text()))
+    return text
+
+
+def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callable[..., Site], shots: Path) -> None:
+    """Eval 1, all of it on the pages: the switch, the code, typed at the other
+    machine, the name that becomes a link, and there."""
+    s = two(site)
+    laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK, at=MACHINES_TAB)
+    assert not its_switch(laptop).is_checked() and its_part(laptop, "Pair another machine").count() == 0
+    its_part(desk, "Enter a code").locator("li", has_text=LAPTOP).get_by_text(NO_PAGE).wait_for()
+    assert machine_link(desk, LAPTOP).count() == code_field(desk, LAPTOP).count() == 0
+    laptop.screenshot(path=shots / "machines-off.png", full_page=True)
+    its_switch(laptop).click()
+    laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for()
+    assert its_switch(laptop).is_checked() and focused(laptop) == "machine pages"
+    s.machines.sync()
+    code = show_a_code(laptop)
+    laptop.screenshot(path=shots / "machines-code.png", full_page=True)
+    field = code_field(desk, LAPTOP)
+    field.fill("wrong")
+    field.press("Enter")
+    desk.locator("#app").get_by_text(f"That isn't the code that {LAPTOP} shows. Look again, and try once more.").wait_for()
+    assert field.input_value() == "wrong" and focused(desk) == f"typed code {LAPTOP}"
+    desk.screenshot(path=shots / "machines-wrong.png", full_page=True)
+    field.fill(code.lower())
+    desk.get_by_role("button", name="Pair", exact=True).click()
+    desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
+    its_part(laptop, "Pair another machine").get_by_text(f"{DESK} is paired now.").wait_for(timeout=4_000)
+    row = its_part(laptop, "Paired machines").locator("li")
+    assert re.fullmatch(rf"{DESK} Paired \d+ \w+, last used \d+ \w+\. Ends \d+ \w+ if it isn't used\. Remove", squeeze(row.inner_text())), row.inner_text()
+    laptop.screenshot(path=shots / "machines-paired.png", full_page=True)
+    machine_link(desk, LAPTOP).wait_for()
+    assert code_field(desk, LAPTOP).count() == 0
+    desk.screenshot(path=shots / "machines-entered.png", full_page=True)
+    goes_to(desk, LAPTOP)
+    go(desk, MACHINES_TAB)
+    desk.locator("#app").get_by_text(f"Which machines may open this page is set at {LAPTOP}.").wait_for()
+    assert its_switch(desk).count() == 0 and not s.refused, s.refused
+    desk.screenshot(path=shots / "machines-at-the-door.png", full_page=True)
+
+
+NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet."
+
+
+def check_remove_asks_and_ends_the_other_tab_within_two_seconds(site: Callable[..., Site]) -> None:
+    """Eval 5, by the keyboard alone at the machine that removes."""
+    s, there = at_the_laptop(site)
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    part = its_part(page, "Paired machines")
+    remove = part.get_by_role("button", name="Remove")
+    for way in ("Escape", "Not now"):
+        remove.focus()
+        page.keyboard.press("Enter")
+        part.get_by_text(f"Remove {DESK}? It can't open this page until it is paired again.").wait_for()
+        assert focused(page) == f"remove no {DESK}"
+        page.keyboard.press("Escape" if way == "Escape" else "Enter")
+        part.get_by_role("button", name="Not now").wait_for(state="hidden")
+        assert focused(page) == f"remove {DESK}", (way, focused(page))
+    page.keyboard.press("Enter")
+    page.keyboard.press("Shift+Tab")
+    assert focused(page) == f"remove yes {DESK}"
+    page.keyboard.press("Enter")
+    began = time.monotonic()
+    there.get_by_text(GO_BACK).first.wait_for()
+    assert time.monotonic() - began < 2.5, time.monotonic() - began
+    page.locator("#app").get_by_text(f"{DESK} is removed.").wait_for()
+    assert focused(page) == "paired" and part.locator("li").count() == 0
+    s.expects_no_answers()
+
+
+def check_a_code_ends_while_one_looks(site: Callable[..., Site]) -> None:
+    """Eval 5: it runs out, it is typed wrong five times, a newer one of
+    another tab takes its place, a reload forgets it. Time is played in the
+    server's answers, since a code is timed by its own clock."""
+    s = two(site)
+    s.tell(LAPTOP, "switch", on=True)
+    s.machines.sync()
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    left = [30.0]
+    said_left = lambda said: said.get("code") and left and said["code"]["state"] == "open" and said["code"].update(left=left[0], state="open" if left[0] else "late")  # noqa: E731
+    answers(page, "/api/machines/state", said_left)
+    show_a_code_quickly(page)
+    page.locator("#code-left", has_text=re.compile(r"^0:(30|2\d)$")).wait_for(timeout=4_000)
+    page.clock.fast_forward(27_000)
+    page.locator("#code-left", has_text=re.compile(r"^0:0\d$")).wait_for()
+    left[0] = 0.0
+    part = its_part(page, "Pair another machine")
+    part.get_by_text("The code has run out.").wait_for()
+    assert part.locator(".code").count() == 0
+    left.clear()
+    part.get_by_role("button", name="Show a new code").click()
+    page.locator(".code").wait_for()
+    assert focused(page) == "code"
+    with s.tab(DESK) as desk:
+        for _ in range(5):
+            s.asks(desk, "pair", machine=LAPTOP, code="ABCDEFGH")
+    part.get_by_text("The code was typed wrong too often, so it is good no longer.").wait_for()
+    show_a_code_quickly(page)
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    part.get_by_text("A code can still be used that isn't shown here. A new one takes its place.").wait_for()
+    assert part.locator(".code").count() == 0
+    show_a_code_quickly(page)
+    page.clock.fast_forward(60_000)
+    part.locator(".code").wait_for()
+
+
+def show_a_code_quickly(page: Page) -> None:
+    its_part(page, "Pair another machine").get_by_role("button", name=re.compile("^Show a")).click()
+    page.locator(".code").wait_for()
+
+
+def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..., Site]) -> None:
+    """Eval 5: Tailscale takes its time at both machines. At the one it did
+    what it was asked, at the other nothing."""
+    s = two(site)
+    for name, plays in ((LAPTOP, "after"), (DESK, "silent")):
+        s.machines.tailnet.machine(name).plays(plays)
+    pages = [s.open(name, at=MACHINES_TAB) for name in (LAPTOP, DESK)]
+    for page in pages:
+        its_switch(page).click()
+        page.locator("#set-pages").get_by_text("Turning on…").wait_for()
+        page.wait_for_timeout(1_500)
+        page.reload()
+        page.wait_for_selector("#app[aria-busy=false]")
+        page.locator("#set-pages").get_by_text("Turning on…").wait_for()
+        assert its_switch(page).is_checked()
+    laptop, desk = pages
+    laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for(timeout=40_000)
+    s.machines.tailnet.machine(DESK).plays()
+    desk.locator("#set-pages").get_by_text("The page wasn't turned on. Try again.").wait_for(timeout=60_000)
+    assert not its_switch(desk).is_checked()
+    desk.locator("#set-pages").get_by_role("button", name="Try again").click()
+    desk.locator("#app").get_by_text("On, at https://desk-pc.tail0000.ts.net:").wait_for(timeout=40_000)
+
+
+def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site], shots: Path) -> None:
+    """Rule 6: no Tailscale; stopped after it was on; turned off and on again
+    while the first is under way; an entry that stays."""
+    s = two(site)
+    mine = s.machines.tailnet.machine(LAPTOP)
+    mine.becomes(backend="Stopped")
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    row = page.locator("#set-pages")
+    its_switch(page).focus()
+    page.keyboard.press("Space")
+    row.get_by_text("Tailscale isn't running on this machine. Start it and log in, then try again.").wait_for()
+    assert not its_switch(page).is_checked() and row.locator(".bad").count() == 1
+    page.screenshot(path=shots / "machines-no-tailscale.png", full_page=True)
+    mine.becomes(backend="Running")
+    row.get_by_role("button", name="Try again").click()
+    row.get_by_text("On, at https://").wait_for()
+    assert row.locator(".bad").count() == 0 and row.get_by_role("button").count() == 0
+    mine.plays("denied")
+    its_switch(page).click()
+    row.get_by_text("Tailscale didn't take back its entry for it").wait_for()
+    assert not its_switch(page).is_checked()
+    mine.plays()
+    row.get_by_role("button", name="Turn it off again").click()
+    row.locator(".bad").wait_for(state="hidden")
+    mine.plays("after")
+    its_switch(page).click()
+    row.get_by_text("Turning on…").wait_for()
+    its_switch(page).click()
+    row.get_by_text("Turning off…").wait_for()
+    row.get_by_text("Turning off…").wait_for(state="hidden", timeout=40_000)
+    assert not its_switch(page).is_checked() and s.tell(LAPTOP, "state")["on"] is False
+
+
+def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) -> None:
+    """Rule 6's last: the work account, and the owner's tab beside a thread of
+    another account. An address, a code and a day of last use aren't told."""
+    s = two(site, ui_world.with_acme)
+    s.pair()
+    acme = s.open(LAPTOP, "acme", at=MACHINES_TAB)
+    row = acme.locator("#set-pages")
+    row.get_by_text("Only the personal account can change this.").wait_for()
+    assert "On. Paired with desk-pc." in squeeze(row.inner_text()) and "tail0000" not in acme.evaluate(HELD)
+    assert acme.locator(".tab-machines").get_by_role("button").count() == its_switch(acme).count() == 0
+    s.kill(LAPTOP)
+    s.start(LAPTOP, "acme")
+    mine = s.open(LAPTOP, at=MACHINES_TAB)
+    mine.locator("#set-pages").get_by_text("This can't be changed here: this page was started by a work session.").wait_for()
+    assert its_switch(mine).count() == 0 and not [one for one in s.refused if one[0] == 403], s.refused
+
+
+def check_before_the_release_the_tab_is_what_it_was(site: Callable[..., Site]) -> None:
+    """Nothing but the list of the machines, and nothing is asked. The same
+    without a second machine once it is released (rule 7)."""
+    def alone(vault: Path) -> None:
+        manifest = vault / DEFAULT_MANIFEST_PATH
+        text = manifest.read_text(encoding="utf-8")
+        for host in ("desk-pc", "old-pc", "attic"):
+            text = re.sub(rf"\[hosts\.{host}\][^\[]*", "", text)
+        manifest.write_text(text, encoding="utf-8")
+        shutil.rmtree(vault / "System/health", ignore_errors=True)
+
+    for s in (two(site, released=False), two(site, alone, alone)):
+        page = s.open(LAPTOP, at=MACHINES_TAB)
+        asked: list[str] = []
+        page.on("request", lambda request, asked=asked: asked.append(request.url))
+        page.reload()
+        page.wait_for_selector("#app[aria-busy=false]")
+        page.locator("#set-machine-1").wait_for()
+        page.wait_for_timeout(1_500)
+        assert page.locator(".settings-tab > *").evaluate_all("all => all.every(el => el.matches('h2, .set[id^=set-machine-]'))")
+        assert not [url for url in asked if "/api/machines" in url] and page.locator("#rail .machines").locator("button, [aria-current], p").count() == 0

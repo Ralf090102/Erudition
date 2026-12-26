@@ -3,8 +3,9 @@
    address (`#/settings/<tab>`), so a tab can be linked and Back works.
    Appearance, Home and Context window change settings; Account and access
    shows a work account its own access and lets the owner change every
-   other's (access.js); Machines only shows what the server gives, and so does
-   About but for the look for new versions.
+   other's (access.js); Machines shows what the server gives and, under it, who
+   may open this page from another machine (machines.js); About only shows,
+   but for the look for new versions.
 
    A row is a name, one line about it and its control on the right. A
    control saves on change and says "Saved" by its row; a refused save puts
@@ -17,6 +18,7 @@ import {call, bye, dropKey, keep, startOver} from "./server.js";
 import * as look from "./look.js";
 import * as captures from "./capture.js";
 import * as access from "./access.js";
+import * as machines from "./machines.js";
 import * as drafts from "./drafts.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
@@ -229,13 +231,13 @@ function machinesTab(doc) {
   if (!list.length) return muted("No machine has reported yet.");
   /* A row's key becomes element ids: by place in the list, never by the
      name a machine chose, which may hold anything and repeat. */
-  return list.map((machine, at) => {
+  return [list.map((machine, at) => {
     const seen = machine.last_seen ? `last reported ${moment(machine.last_seen)}` : "no report yet";
     const state = [STATES[machine.state] ?? capital(machine.state), Number.isInteger(machine.threads) ? plural(machine.threads, "thread") : null];
     return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `${S.elsewhere ? "This page's machine" : "This machine"} · ${seen}` : capital(seen),
       h("span", {class: "state"}, h("span", {class: machine.state === "ok" ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
         h("span", {class: "small"}, state.filter(Boolean).join(" · "))));
-  });
+  }), machines.machinesPart(row, viewer(doc) === "personal")];
 }
 const FONTS = [["Anton", "anton"], ["Montserrat", "montserrat"], ["DM Mono", "dm-mono"]];
 const LOOKS = "Asks PyPI, where Erudition is published, for the newest version once a day while this page is open. It sends nothing about you or your notes.";
@@ -314,6 +316,7 @@ export function enter(route) {
   if (V.tabbed && S.restore) S.restore.focus = `tab ${V.tabbed}`;
   V.tabbed = null;
   access.arrive();
+  machines.arrive();
   load(route);
 }
 const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
@@ -336,7 +339,7 @@ export function view(el, route) {
     [body(tab)].flat(Infinity).filter(Boolean)));
 }
 export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error
-  : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady());
+  : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady()) && (tabOf(route)[0] !== "machines" || machines.isReady());
 export const title = () => "Settings";
 export function band() {
   const doc = homeDoc(), counts = doc ? [doc.rail?.account?.vault ? {label: "Vault", value: doc.rail.account.vault} : null,

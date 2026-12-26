@@ -233,7 +233,7 @@ function donePart() {
     lines("access done", did, "small muted"), syncLine(sync, "access sync"));
 }
 
-const TAKE_OVER = ["Access can't be changed here: this page was started by a work session. Run ", h("code", {}, "erudition ui"), " in your own terminal, and this page takes over."];
+export const takeOver = what => [`${what} can't be changed here: this page was started by a work session. Run `, h("code", {}, "erudition ui"), " in your own terminal, and this page takes over."];
 function seenFromElsewhere() {
   const panel = homeDoc()?.access;
   if (panel?.state !== "ok") return stateText(panel ?? {state: "error", message: null}, "access");
@@ -250,7 +250,7 @@ function seenFromElsewhere() {
 /* What Settings shows below the owner's own row. */
 export function accessPart() {
   if (S.elsewhere) return seenFromElsewhere();
-  if (!isHere()) return h("p", {}, TAKE_OVER.map(one => typeof one === "string" ? one : one.cloneNode(true)));
+  if (!isHere()) return h("p", {}, takeOver("Access"));
   if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad(NOT_KNOWN) : null];
   if (!A.doc) return muted("Loading");
   if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, load);
