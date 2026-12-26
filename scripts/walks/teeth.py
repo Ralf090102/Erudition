@@ -180,6 +180,10 @@ SAYS_NOT_DONE = [
     Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT),
     Tooth("R2 approve, without a word", "Approve does nothing", [OPEN, press("approve d2", then=12)], DEAD % '[data-k^="approve "]'),
     Tooth("R2 tick, without a word", "a box does nothing", TICK, DEAD % '[data-k^="objective "]'),
+    Tooth("R2 save, though it is there", "a memory is said to be gone, and is there", SAVE, answers("/api/memories/change", """new Response('{"error": "There is no such memory."}', {status: 404})""")),
+    Tooth("R2 save, though it is as it was", "a memory is said to have changed, and is as it was", SAVE, answers("/api/memories/change", """new Response('{"state": "changed", "warnings": []}')""")),
+    Tooth("R2 reword, though it is as it was", "an objective is said to have changed, and is as it was", REWORD,
+          answers("/api/objectives", """body.request ? new Response('{"state": "changed", "warnings": []}') : null""")),
     Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
     *(Tooth(f"R2 {verb}", f"it says that it failed, and it is done: {what}", steps, refused(path)) for verb, what, path, steps in (
         ("approve", "a draft is approved", "/api/drafts", [OPEN, press("approve d2"), SENT]),

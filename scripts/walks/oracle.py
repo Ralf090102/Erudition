@@ -180,7 +180,7 @@ ASKS = {
 NOT_DONE = {  # "No answer came, so it isn't known" claims neither
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
-    "save": r"Not saved|changed meanwhile|can't be changed", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
+    "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
     "add an objective": OBJECTIVE, "keep": r"Not kept|Not brought back", "mark": r"Couldn't mark",
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
@@ -1170,6 +1170,8 @@ class Judge:
                     self._say("R2", f"{claim.verb}, while its draft still waits", f"the page says “{failed[-1]}”, so the draft waits no more", "it waits as before")
                 elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
+                if not of_some:
+                    self._reason(claim, look, failed[-1], now)
             elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
                 claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
@@ -1204,7 +1206,7 @@ class Judge:
     def _is_dead(self, claim: Claim, look: Look) -> None:
         """The button was there, what it does isn't so, and the page neither asked its server nor said a word."""
         if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
-            self._say("R2", f"{claim.verb}, without a word", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
+            self._say("R2", f"{claim.verb}, {'after a script failed' if claim.tab in self.broken else 'without a word'}", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
@@ -1222,10 +1224,27 @@ class Judge:
         is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
         if failed:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
+            self._reason(claim, look, failed[-1], self.disk())
         elif not is_there:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
         elif not self.requests(claim, look):
             self._is_dead(claim, look)
+
+    def _reason(self, claim: Claim, look: Look, said: str, now: dict[str, str]) -> None:
+        """That a thing is gone or changed is a claim as well: it isn't so where
+        the disk still has it as the page asked for it to be changed."""
+        asked = self.requests(claim, look)[-1:]
+        if not asked:
+            return
+        body, seen = json.loads(asked[0]["body"]), ""
+        text = now.get(memory_places(now).get(body.get("id", ""), ""))
+        line, note = body.get("request", {}).get("line"), now.get(f"my-vault/{body.get('path')}", "")
+        if text is not None and re.search(r"no such memory|This is gone", said):
+            seen = "as its list leaves out what another program holds" if asked[0].get("state") == "busy" else "though it is there"
+        elif re.search(r"changed meanwhile|it changed", said) and (text is not None and hashlib.sha256(text.encode()).hexdigest() == body.get("version") or line and note.split("\n").count(line) == 1):
+            seen = "though it is as it was"
+        if seen:
+            self._say("R2", f"{claim.verb}, {seen}", f"what the page says of it is so: “{said[:80]}”", "the disk has it as the page asked for it to be changed")
 
     def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
         """What the page sent for this claim: the changes of its kind that name

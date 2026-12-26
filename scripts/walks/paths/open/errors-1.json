@@ -1,7 +1,8 @@
 {
   "name": ["errors", "an error: Cannot read properties of undefined (reading 'replace'), in unlinked of format.js, while a file is held", ""],
   "also": [
-    ["errors", "an error: Cannot read properties of undefined (reading 'split'), in asDay of format.js, while a file is held", ""]
+    ["errors", "an error: Cannot read properties of undefined (reading 'split'), in asDay of format.js, while a file is held", ""],
+    ["R2", "tick, after a script failed", ""]
   ],
   "walker": "page",
   "steps": [
