@@ -74,13 +74,16 @@ class Tab(Page):
     """A tab of `account`. Its server looks at the files at each question,
     where the questions of a second share one look at a real one, and those
     of `look_lively` while things change. `words` stands for what T3 Code
-    says of a thread: nothing, unless a test puts it there."""
+    says of a thread: nothing, unless a test puts it there. It gives none of
+    its lists, which the server asks for beside the questions: an answer would
+    end a group that a test told of, at any moment."""
 
     def __init__(self, account: str = "personal", **limits: float):
         super().__init__(account, **{"look_every": 0, "lively": 0, "t3_every": 3600, "split_after": 3600, **limits})
         self.account = account
         self.words: dict[str, threadpage.T3Said] = {}
         self.server.t3.ask = self.words.get
+        self.server.t3.lists.ask = lambda project: None
         self.server.started_as = "personal"
 
     def beside(self, account: str) -> Tab:
