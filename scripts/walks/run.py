@@ -535,6 +535,13 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
         stage.close()
 
 
+def left_out(steps: list[dict[str, Any]], taken: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first step of a path that wasn't taken. A walk ends with steps of
+    its own, such as a reload, so that their number says nothing."""
+    left = iter(taken)
+    return next((step for step in steps if step not in left), None)
+
+
 def play_saved(given: argparse.Namespace) -> int:
     """Play one path, or all: those in paths/ have to hold, and those in
     paths/open/ are known to fail."""
@@ -555,7 +562,8 @@ def play_saved(given: argparse.Namespace) -> int:
                 return by
 
             found, one = play(held["steps"], tuple(held["name"]) if is_open else None, None if is_open else is_known)
-            taken, is_whole = f"{len(one.steps)} of {len(held['steps'])} steps", len(one.steps) >= len(held["steps"])
+            missing = left_out(held["steps"], one.steps)
+            taken = f"{min(len(one.steps), len(held['steps']) - (missing is not None))} of {len(held['steps'])} steps"
             is_listed = file.is_relative_to(PATHS)
             listed = passes_over.get(file.relative_to(PATHS).as_posix(), []) if is_listed else []
             named = held["name"] if isinstance(held["name"], str) else " | ".join(held["name"])
@@ -563,9 +571,8 @@ def play_saved(given: argparse.Namespace) -> int:
             if found:
                 is_right = is_open and not given.path
                 say.append(f"{'fails, as is known' if is_right else 'FAILS'}: {file.name} after {taken}\n  {' | '.join(found.name)}\n  expected: {found.expected}\n  seen: {found.seen}")
-            elif not is_whole:
-                left, is_right = iter(one.steps), False
-                missing = next(step for step in held["steps"] if step != next(left, None))
+            elif missing:
+                is_right = False
                 say.append(f"FAILS: {file.name}, {named} ({taken})\n  this step can't be taken any more: {json.dumps(missing, ensure_ascii=False)}. Say the path anew")
             else:
                 is_right = not is_open and (not is_listed or sorted(passed) == sorted(listed))

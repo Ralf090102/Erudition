@@ -450,6 +450,13 @@ def test_what_a_process_started_is_known_after_it_is_over(tmp_path: Path) -> Non
     assert watched.end() == [] and processes.began(child) is None
 
 
+def test_a_step_that_was_left_out_isnt_made_up_for_by_what_ends_a_walk() -> None:
+    steps = [step("open"), step("press", k="sign out"), step("press", k="again")]
+    assert run.left_out(steps, [*steps, step("reload", tab=0)]) is None
+    assert run.left_out(steps, [*steps[:2], step("reload", tab=0)]) == steps[2]
+    assert run.left_out([steps[0], steps[1], steps[1]], steps[:2]) == steps[1]
+
+
 # --- the runner, as the program that a person or the job starts --------------------------------------------
 
 

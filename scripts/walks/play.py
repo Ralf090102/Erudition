@@ -189,6 +189,11 @@ class Try:
         return next((f'{control.k.removesuffix(" *")}, {why}' for key in sorted(drawn) if (control := self.map.find(key)) and "again" in control.k.split(" ")), "")
 
     @staticmethod
+    def _syncs(look: Look) -> bool:
+        """Whether it says so. While a person writes, the page waits with how it ended."""
+        return SYNCING in look.text and not look.writes
+
+    @staticmethod
     def _asks_in_vain(look: Look) -> bool:
         """Whether the last question for what changed had no good answer."""
         good, bad = (max((at for name, at in them.items() if name.startswith(NEWS)), default=-1) for them in (look.known, look.missed))
@@ -211,7 +216,7 @@ class Try:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return Finding("R4", "an address without a place on the map", "every address that the page leads to is on the map", look.at)
-            if not look.open and not look.out and SYNCING not in look.text and not self._again(tab, number) and not self._asks_in_vain(look):
+            if not look.open and not look.out and not self._syncs(look) and not self._again(tab, number) and not self._asks_in_vain(look):
                 break
             waited += tab.run("() => __walk.isWell()")
             self._goes_on_a_second()
@@ -229,7 +234,7 @@ class Try:
             return Finding("R4", f"the page{path}" + (", as it is never answered" if is_silent else ", as its server never answers" if path in look.mute else ""), "the page gives up on a question that stays without an answer", f"{MOST_WAIT} seconds later it still waits for {path}")
         if self._asks_in_vain(look):
             return Finding("R4", f"the page{NEWS}" + (", as its server never answers" if NEWS in look.mute else ""), "the page says that its server has stopped", f"for {MOST_WAIT} seconds none of these questions had a good answer, and it doesn't say so")
-        if SYNCING in look.text:
+        if self._syncs(look):
             return Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later")
         if again := self._again(tab, number):
             return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{MOST_WAIT} seconds later it still offers “{again.partition(', ')[0]}”")
