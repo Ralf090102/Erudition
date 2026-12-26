@@ -167,6 +167,13 @@ def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
     assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
 
+def test_a_page_hears_that_its_change_is_still_at_work_before_it_gives_up():
+    """It asks twice for a change that nobody answers, and says so within half
+    a minute."""
+    given = re.search(r"\bCHANGE_MS = ([\d_]+)", (FOLDER / "server.js").read_text(encoding="utf-8"))
+    assert given and ui.Limits().answer_wait + 3 <= int(given[1]) / 1000 <= 13
+
+
 LOOKED_AT = {
     "/api/thread", "/api/active", "/api/split", "/api/routine", "/api/unnamed", "/api/load-tree", "/api/inputs", "/api/note", "/api/project",
     "/api/decisions", "/api/roadmap", "/api/search", "/api/memories", "/api/look", "/api/count", "/api/memory-tidy", "/api/access", "/api/access/plan", "/api/machines/state"}

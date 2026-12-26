@@ -7,7 +7,7 @@
 import {S, $, edits, holds, isWaiting} from "./state.js";
 import {time, unsure} from "./format.js";
 
-const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500, MISSED = 3;
+const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, SAVED_MS = 500, MISSED = 3;
 /* As long as `erudition upgrade` waits at most for the page's server to end
    and for the next one to start (upgrade.py), and a little more. */
 const INSTALL_MS = 90_000;
@@ -203,10 +203,11 @@ function unanswered(isOneOfMany) {
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
    server is known to be gone or never proved itself. After `limit` ms it is
-   waited for no more: a load that has one follows from the server's word that
-   something changed, and what the server found then is new enough. `change` is
-   what `body` changes (below); one that `isAskedAgain` when nobody answers says nothing yet. */
-export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, change = null, isAskedAgain = false} = {}) {
+   waited for no more. A load that `follows` from the server's word that
+   something changed says so: what the server found then is new enough. `change`
+   is what `body` changes (below); one that `isAskedAgain` when nobody answers
+   says nothing yet. */
+export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false, change = null, isAskedAgain = false} = {}) {
   const login = path === "/api/login", noAnswer = isOneOfMany => isAskedAgain ? null : unanswered(path === CHANGES || isOneOfMany);
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
@@ -216,7 +217,7 @@ export async function ask(path, body, {keepalive = false, leaving = keepalive, l
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
-  if (limit && path !== CHANGES) headers["X-Erudition-Follows"] = "1";
+  if (follows) headers["X-Erudition-Follows"] = "1";
   if (change) {
     headers["X-Erudition-Change"] = change.id;
     change.isOut = true;
@@ -249,12 +250,12 @@ export async function ask(path, body, {keepalive = false, leaving = keepalive, l
    with `read`: it holds no reload back, since the page of the next version
    loads it again. */
 export const call = (path, body, leaving) => shown(isChange(path, body) ? changed(path, body, leaving) : read(path, body));
-export const read = (path, body, limit) => told(path, body, {limit});
+export const read = (path, body, limit) => told(path, body, {limit, follows: !!limit});
 async function told(path, body, how) {
   const answer = await ask(path, body, how);
   if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
   const given = await answer.json().catch(() => null);
-  if (answer.ok ? !given : given?.reason === "unanswered") return {error: "no answer"};
+  if (answer.ok ? !given : UNANSWERED.includes(given?.reason)) return {error: "no answer", isAtWork: given?.reason === AT_WORK};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
   if (answer.headers.has("X-Erudition-Tag")) tags.set(said, answer.headers.get("X-Erudition-Tag"));
   return said;
@@ -275,16 +276,22 @@ const isChange = (path, body) => CHANGING.has(path) && (path !== "/api/objective
    Night is a new wish. */
 const unsaid = new Map();
 holds({asks: () => [...unsaid.values()].some(({asking}) => asking)});
-/* When nobody answers it is asked for once more. After that nobody knows
-   whether it was done, unless it never left. */
+/* When nobody answers within `CHANGE_MS` it is asked for once more. After that
+   nobody knows whether it was done, unless it never left. As long as the
+   server says that it is still at it, which it does sooner than that
+   (`Limits.answer_wait`), the page asks on. */
+const AT_WORK = "working", UNANSWERED = ["unanswered", AT_WORK];
 async function changed(path, body, leaving = false) {
   const what = `${path} ${JSON.stringify(body)}`, change = unsaid.get(what) ?? {id: crypto.randomUUID(), asking: 0, isOut: false};
   for (const [other, {asking}] of unsaid) if (other !== what && !asking) unsaid.delete(other);
   unsaid.set(what, change);
-  const isLost = said => !!said.error && !said.status, how = {keepalive: leaving, change};
+  const isLost = said => !!said.error && !said.status, how = {keepalive: leaving, limit: leaving ? null : CHANGE_MS, change};
+  let said, tries = leaving ? 1 : 2;
   change.asking++;
-  let said = await told(path, body, {...how, isAskedAgain: !leaving});
-  if (isLost(said) && !leaving && !S.out) said = await told(path, body, how);
+  do {
+    said = await told(path, body, {...how, isAskedAgain: tries > 1});
+    tries = said.isAtWork ? 2 : tries - 1;
+  } while (isLost(said) && tries && !leaving && !S.out);
   change.asking--;
   if (isLost(said)) return change.isOut ? {error: unsure(), isLost: true} : said;
   if (unsaid.get(what) === change) unsaid.delete(what);

@@ -3129,8 +3129,9 @@ WASNT = "What you approved, discarded or added in the last seconds wasn't saved.
 def asked_changes(page: Page, path: str, *ends: str) -> list[tuple[str | None, dict]]:
     """The id and the body of each change that `page` asks `path` for from now
     on. One after the other they meet these `ends`: the server does it and its
-    answer never arrives ("lost"), or it never gets there ("failed"). All later
-    ones are answered."""
+    answer never arrives ("lost"), it never gets there ("failed"), or the
+    server says that it is still at it ("working"). All later ones are
+    answered."""
     asked: list[tuple[str | None, dict]] = []
 
     def meet(route: Route) -> None:
@@ -3141,12 +3142,20 @@ def asked_changes(page: Page, path: str, *ends: str) -> list[tuple[str | None, d
         end = ends[len(asked) - 1] if len(asked) <= len(ends) else ""
         if not end:
             return route.fallback()
+        if end == "working":
+            return route.fulfill(status=503, json={"error": "This is still at work.", "reason": "working"})
         if end == "lost":
             route.fetch()
         route.abort()
 
     page.route(f"**{path}", meet)
     return asked
+
+
+def watch_the_bar(page: Page) -> None:
+    """`window.bars` holds whatever the bar at the top says from now on."""
+    page.evaluate("""() => { window.bars = []; new MutationObserver(() => window.bars.push(document.getElementById('gone').textContent))
+        .observe(document.getElementById('gone'), {childList: true, attributes: true}); }""")
 
 
 def add_objective(page: Page, words: str) -> None:
@@ -3158,8 +3167,7 @@ def add_objective(page: Page, words: str) -> None:
 def check_a_change_whose_answer_is_lost_is_asked_again_by_itself(site: Callable[..., Site]) -> None:
     """By the same id, so it is done once, and the page never says that its server is gone."""
     s, page = working(site)
-    page.evaluate("""() => { window.bars = []; new MutationObserver(() => window.bars.push(document.getElementById('gone').textContent))
-        .observe(document.getElementById('gone'), {childList: true, attributes: true}); }""")
+    watch_the_bar(page)
     asked = asked_changes(page, "/api/objectives", "lost", "", "failed")
     for words in ("Fourth", "Fifth"):
         add_objective(page, words)
@@ -3197,6 +3205,35 @@ def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[...,
     row.locator("input[value=dark]:checked").wait_for()
     assert [body["appearance"] for _, body in asked] == ["dark", "dark", "light", "dark"] and len({id for id, _ in asked}) == 3
     expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_change_that_the_server_is_still_at_is_waited_for(site: Callable[..., Site]) -> None:
+    """A long one, such as a write that waits for a held file. It isn't said to
+    be unknown as long as the server knows of it, also when an answer in
+    between gets lost."""
+    s, page = working(site)
+    page.evaluate("""() => { window.told = []; new MutationObserver(() => window.told.push(document.body.innerText))
+        .observe(document.body, {childList: true, subtree: true, characterData: true}); }""")
+    asked = asked_changes(page, "/api/objectives", "failed", "working", "failed", "working", "working", "failed")
+    add_objective(page, "Fourth")
+    objective(page, "Fourth").wait_for()
+    page.locator("form.edit").wait_for(state="detached")
+    assert len({id for id, _ in asked}) == 1 and len(asked) == 7 and note_of(s).count("Fourth") == 1
+    told = "\n".join(page.evaluate("window.told"))
+    assert "No answer came" not in told and "Not saved" not in told and "has stopped" not in told
+    expected_trouble(s, "ERR_FAILED", "503")
+
+
+def check_a_change_that_is_never_answered_is_given_up(site: Callable[..., Site]) -> None:
+    """Twice by the same id, within half a minute. The server answers
+    everything else, so the page doesn't take it for gone."""
+    _, page = working(site)
+    watch_the_bar(page)
+    asked: list[str | None] = []
+    page.route("**/api/settings", lambda route: asked.append(route.request.headers.get("x-erudition-change")))
+    page.locator("#rail .switch").get_by_role("button", name="Night").click()
+    page.locator("#rail .account").get_by_text(UNKNOWN).wait_for(timeout=30_000)
+    assert len(asked) == 2 and len(set(asked)) == 1 and page.evaluate("window.bars") == []
 
 
 def check_a_save_on_its_way_isnt_sent_twice_or_taken_for_anothers(site: Callable[..., Site]) -> None:

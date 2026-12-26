@@ -1492,9 +1492,10 @@ def inbox(open_door, monkeypatch):
     return Counted(monkeypatch)
 
 
-def is_unanswered(said: tuple[int, str]) -> bool:
-    """What the page takes for no answer: nobody here knows what came of it."""
-    return said[0] == 503 and json.loads(said[1])["reason"] == "unanswered"
+def is_unanswered(said: tuple[int, str], reason: str = "unanswered") -> bool:
+    """What the page takes for no answer: nobody here knows what came of it,
+    or nobody knows yet (`working`), and then the page asks on."""
+    return said[0] == 503 and json.loads(said[1])["reason"] == reason
 
 
 @pytest.mark.parametrize("where", ["page", "door"])
@@ -1525,14 +1526,14 @@ def test_a_change_asked_again_while_it_is_at_work_waits_for_its_answer(open_door
     assert said == [{"done": 1}] * 3
 
 
-def test_a_change_that_stays_at_work_is_waited_for_only_so_long(open_door, inbox):
+def test_a_change_that_stays_at_work_is_said_to_be_so(open_door, inbox):
     open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
     tab = open_door.tab_here()
     inbox.goes_on.clear()
     first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
     first.start()
     assert inbox.at_work.acquire(timeout=20)
-    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)))
+    assert [is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working") for _ in range(2)] == [True, True]
     inbox.goes_on.set()
     first.join(20)
     assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}

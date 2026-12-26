@@ -132,6 +132,7 @@ _FROM_A_THREAD = "Another machine's page isn't opened from a thread's tab. Open 
 _NOT_FROM_HERE = "Only the personal account changes this, in a page of its own server."
 _NO_MACHINE = "There's no such machine."
 _NOT_KNOWN = "What came of this isn't known. It may be done already."
+_AT_WORK = "This is still at work."
 _TIME_CHARS = 64
 T3_ASKS_AT_ONCE = 4
 T3_TRIES = 3
@@ -189,7 +190,7 @@ class Limits:
     split_again: float = 600
     access_plan: float = 600
     door_look: float = 60
-    answer_wait: float = 20
+    answer_wait: float = 8
     body: int = 64 * 1024
 
 
@@ -2595,7 +2596,8 @@ class Handler(BaseHTTPRequestHandler):
     def _once(self, id: str, path: str, view: AccountView | None) -> None:
         """Do what a page asks for by an id of its own, or answer it as the
         first time. The login is judged by now, as for any other question. What
-        an account was told before its access changed isn't told again."""
+        an account was told before its access changed isn't told again. One
+        that takes long is said to be at work, before the page gives up."""
         if not _CHANGE_ID.fullmatch(id):
             raise Refused(400, "The id of a change is a UUID.")
         if isinstance(self.body, Refused):
@@ -2607,7 +2609,8 @@ class Handler(BaseHTTPRequestHandler):
         if is_first:
             self.change = change
             return self._asked(path, view)
-        change.is_over.wait(self.server.limits.answer_wait)
+        if not change.is_over.wait(self.server.limits.answer_wait):
+            raise Refused(503, _AT_WORK, "working")
         sent = change.sent
         if sent is None or change.view != view:
             raise Refused(503, _NOT_KNOWN, "unanswered")
