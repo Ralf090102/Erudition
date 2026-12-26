@@ -1094,7 +1094,7 @@ def check_a_draft_handled_elsewhere_is_said(site: Callable[..., Site]) -> None:
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
     interface = load_interface(s.vault, load_manifest(s.vault))
     pending.resolve_pending(s.vault, interface, ["d2"], today=ui_world.NOW.date())
-    s.page.locator(".toast", has_text="Already handled elsewhere.").wait_for(timeout=12_000)
+    s.page.locator(".toast", has_text="Already handled elsewhere: “Labelled the photos”.").wait_for(timeout=12_000)
     assert draft(s, "Labelled").count() == 0 and log_of(s, MARCH_10).count("^d2") == 1
 
 

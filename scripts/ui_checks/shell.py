@@ -3118,3 +3118,255 @@ def check_five_open_tabs_cost_next_to_nothing(site: Callable[..., Site]) -> None
           f"for a walk of {1000 * walk:.0f} ms and a pass of {1000 * a_pass:.0f}")
     assert all(0.7 * seconds <= many <= seconds + 1 for many in questions), questions
     assert share < limit
+
+
+# --- a change without an answer, and what goes with a tab (v22/09) --------------
+
+UNKNOWN = "No answer came, so this may be saved already."
+WASNT = "What you approved, discarded or added in the last seconds wasn't saved."
+
+
+def asked_changes(page: Page, path: str, *ends: str) -> list[tuple[str | None, dict]]:
+    """The id and the body of each change that `page` asks `path` for from now
+    on. One after the other they meet these `ends`: the server does it and its
+    answer never arrives ("lost"), or it never gets there ("failed"). All later
+    ones are answered."""
+    asked: list[tuple[str | None, dict]] = []
+
+    def meet(route: Route) -> None:
+        body = route.request.post_data_json
+        if path == "/api/objectives" and "request" not in body:
+            return route.fallback()
+        asked.append((route.request.headers.get("x-erudition-change"), body))
+        end = ends[len(asked) - 1] if len(asked) <= len(ends) else ""
+        if not end:
+            return route.fallback()
+        if end == "lost":
+            route.fetch()
+        route.abort()
+
+    page.route(f"**{path}", meet)
+    return asked
+
+
+def add_objective(page: Page, words: str) -> None:
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type(words)
+    page.keyboard.press("Enter")
+
+
+def check_a_change_whose_answer_is_lost_is_asked_again_by_itself(site: Callable[..., Site]) -> None:
+    """By the same id, so it is done once, and the page never says that its server is gone."""
+    s, page = working(site)
+    page.evaluate("""() => { window.bars = []; new MutationObserver(() => window.bars.push(document.getElementById('gone').textContent))
+        .observe(document.getElementById('gone'), {childList: true, attributes: true}); }""")
+    asked = asked_changes(page, "/api/objectives", "lost", "", "failed")
+    for words in ("Fourth", "Fifth"):
+        add_objective(page, words)
+        objective(page, words).wait_for()
+        page.locator("form.edit").wait_for(state="detached")
+        assert note_of(s).count(words) == 1, words
+    assert [body["request"]["text"] for _, body in asked] == ["Fourth", "Fourth", "Fifth", "Fifth"]
+    ids = [id for id, _ in asked]
+    assert ids[0] == ids[1] != ids[2] == ids[3] and None not in ids
+    assert page.get_by_text("Not saved").count() == page.get_by_text("No answer").count() == 0 and page.evaluate("window.bars") == []
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[..., Site]) -> None:
+    """The page says what it knows. Asked for again it is the same change; once
+    something else was asked for, the same words are a new wish."""
+    s, page = working(site)
+    asked = asked_changes(page, "/api/objectives", "lost", "failed")
+    add_objective(page, "Fourth")
+    page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
+    assert page.get_by_text("Not saved").count() == 0 and note_of(s).count("Fourth") == 1
+    page.locator("form.edit input").press("Enter")
+    page.locator("form.edit").wait_for(state="detached")
+    assert len({id for id, _ in asked}) == 1 and len(asked) == 3 and note_of(s).count("Fourth") == 1
+
+    go(page, "#/settings/appearance")
+    asked = asked_changes(page, "/api/settings", "lost", "lost")
+    row, rail = page.locator("#set-appearance"), page.locator("#rail .switch")
+    rail.get_by_role("button", name="Night").click()
+    page.locator("#rail .account").get_by_text(UNKNOWN).wait_for()
+    for name in ("Day", "Night"):
+        rail.get_by_role("button", name=name).click()
+        rail.locator("[aria-pressed=true]", has_text=name).wait_for()
+        page.locator("#rail .account .bad").wait_for(state="detached")
+    row.locator("input[value=dark]:checked").wait_for()
+    assert [body["appearance"] for _, body in asked] == ["dark", "dark", "light", "dark"] and len({id for id, _ in asked}) == 3
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_save_on_its_way_isnt_sent_twice_or_taken_for_anothers(site: Callable[..., Site]) -> None:
+    """The news that shows the reword comes before its answer. What is typed
+    until then stays."""
+    s, page = working(site)
+    held: list[Route] = []
+    page.route("**/api/objectives", held.append)
+    reword(page, "Second", "Seventh")
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(held) == 1)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert len(held) == 1
+    answer = held[0].fetch()
+    page.keyboard.type(" and more")
+    assert "- [ ] Seventh\n" in note_of(s)
+    poll(page)
+    page.evaluate("document.activeElement.blur()")
+    page.wait_for_timeout(600)
+    assert page.get_by_text("This changed meanwhile.").count() == 0
+    held[0].fulfill(response=answer)
+    toast(page, "Reworded.")
+    assert page.locator("form.edit input").input_value() == "Seventh and more" and page.locator("form.edit .bad").count() == 0
+    page.unroute("**/api/objectives")
+    page.locator("form.edit input").press("Enter")
+    until(lambda: "- [ ] Seventh and more\n" in note_of(s))
+
+
+def check_an_older_answer_never_takes_a_newer_ones_place(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.route("**/api/changes", lambda route: None)
+    held: list[Route] = []
+    page.route("**/api/objectives", lambda route: route.fallback() if held else held.append(route))
+    objective(page, "First").get_by_role("checkbox").click()
+    soon(page, lambda: len(held) == 1)
+    older = held[0].fetch()
+    add_objective(page, "Fourth")
+    objective(page, "Fourth").wait_for()
+    held[0].fulfill(response=older)
+    toast(page, "Ticked.")
+    page.wait_for_timeout(300)
+    assert objective(page, "Fourth").count() == 1 and objective(page, "First").get_by_role("checkbox").is_checked()
+
+
+def check_day_and_night_say_that_they_werent_kept(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, account = s.page, s.page.locator("#rail .account")
+    page.route("**/api/settings", lambda route: route.fulfill(**ANSWER_503))
+    account.get_by_role("button", name="Night").click()
+    account.get_by_text("Not saved: Another program is writing to the vault. Try again.").wait_for()
+    assert page.locator("#said").inner_text() == "Not saved: Another program is writing to the vault. Try again."
+    assert account.get_by_role("button", name="Day").get_attribute("aria-pressed") == "true"
+    page.unroute("**/api/settings")
+    account.get_by_role("button", name="Night").click()
+    account.locator("[aria-pressed=true]", has_text="Night").wait_for()
+    assert account.locator(".bad").count() == 0
+    expected_trouble(s, "503")
+
+
+def is_asked_as_it_goes(s: Site, page: Page) -> bool:
+    """Reloads the tab by its own doing. The browser's question is answered with staying."""
+    asked = s.trouble.count("a dialog opened")
+    page.evaluate("window.isHere = true; setTimeout(() => location.reload())")
+    for _ in range(100):
+        page.wait_for_timeout(50)
+        if s.trouble.count("a dialog opened") > asked:
+            s.trouble.remove("a dialog opened")
+            return True
+        with contextlib.suppress(PlaywrightError):
+            if page.evaluate("!window.isHere && document.querySelector('#app')?.getAttribute('aria-busy') === 'false'"):
+                return False
+    raise AssertionError("it neither asked nor went")
+
+
+def check_the_browser_asks_before_something_is_lost_and_not_else(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    page, field = s.page, capture_field(s.page)
+    page.locator("h1").first.click()
+    assert not is_asked_as_it_goes(s, page)
+    field.press_sequentially("half a line")
+    assert is_asked_as_it_goes(s, page) and field.input_value() == "half a line"
+    field.fill("")
+    add_line(page, "Ask about the seeds")
+    draft(s, "Labelled").get_by_role("button", name="Discard").click()
+    assert not is_asked_as_it_goes(s, page), "what waits goes out with the page"
+    until(lambda: inbox(s) == ["Ask about the seeds"] and "Labelled" not in waiting_in(s, MARCH_10))
+
+    draft(s, "Planned").get_by_role("button", name="Edit").click()
+    page.get_by_label("What happened").fill("My words")
+    page.keyboard.press("Enter")
+    toast(page, "Approved.")
+    assert is_asked_as_it_goes(s, page), "a refusal would find nobody with the words"
+    toast(page, "Approved.").get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Cancel").click()
+
+    draft(s, "Planned").get_by_role("button", name="Discard").click()
+    s.context.set_offline(True)
+    assert is_asked_as_it_goes(s, page), "the browser is offline"
+    s.context.set_offline(False)
+    toast(page, "Discarded.").get_by_role("button", name="Undo").click()
+    page.route("**/api/**", lambda route: route.abort())
+    come_back(page)
+    page.locator("#gone").get_by_text("Erudition has stopped.").wait_for()
+    draft(s, "Planned").get_by_role("button", name="Discard").click()
+    assert is_asked_as_it_goes(s, page), "the page knows that nobody answers"
+    toast(page, "Discarded.").get_by_role("button", name="Undo").click()
+    page.unroute("**/api/**")
+    expected_trouble(s, "ERR_FAILED", "ERR_INTERNET_DISCONNECTED")
+
+
+def check_a_refusal_is_told_where_the_person_is(site: Callable[..., Site], shots: Path) -> None:
+    """The view that is open shows no drafts: the foot names those that came
+    back, says why and that they wait, or gives the words of one that is gone."""
+    s = site(normal, permissions=["clipboard-read", "clipboard-write"])
+    page, note = s.page, s.vault / MARCH_10
+
+    def acts(words: str, name: str) -> None:
+        go(page, "#/")
+        draft(s, words).get_by_role("button", name=name, exact=True).click()
+        go(page, "#/memories")
+
+    def waits_out() -> None:
+        page.clock.fast_forward(UNDO_MS + 100)
+
+    acts("Labelled", "Discard")
+    note.write_text(note.read_text(encoding="utf-8").replace("41 photos", "42 photos"), encoding="utf-8")
+    waits_out()
+    toast(page, "“Labelled the photos” still waits. This draft changed. Read it again.")
+    page.screenshot(path=shots / "refused-elsewhere.png")
+
+    page.route("**/api/drafts", lambda route: route.fulfill(**ANSWER_503))
+    acts("Labelled", "Approve")
+    waits_out()
+    toast(page, "“Labelled the photos” still waits. Not saved: Another program is writing to the vault. Try again.")
+    page.unroute("**/api/drafts")
+    asked = asked_changes(page, "/api/drafts", "failed", "failed")
+    acts("Labelled", "Approve")
+    waits_out()
+    toast(page, f"“Labelled the photos”: {UNKNOWN}")
+    assert len(asked) == 2 and page.get_by_text("Not saved").count() == 0
+
+    go(page, "#/")
+    draft(s, "Labelled").get_by_text(UNKNOWN).wait_for()
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    page.get_by_label("What happened").fill("My words")
+    page.get_by_role("button", name="Save and approve").click()
+    go(page, "#/memories")
+    pending.resolve_pending(s.vault, load_interface(s.vault, load_manifest(s.vault)), ["d2"], today=ui_world.NOW.date())
+    waits_out()
+    gone = toast(page, "Already handled elsewhere: “Labelled the photos”.")
+    gone.get_by_role("button", name="Copy your text").click()
+    assert page.evaluate("navigator.clipboard.readText()") == "My words → 42 photos"
+    go(page, "#/")
+    assert page.get_by_label("What happened").input_value() == "My words"
+    expected_trouble(s, "503", "ERR_FAILED")
+
+
+def check_a_lost_access_says_what_wasnt_saved(site: Callable[..., Site]) -> None:
+    """Only where something waited, and without a word of the vault."""
+    s = site(normal)
+    refused = {"status": 403, "json": {"error": "This account no longer has access.", "reason": "access"}}
+    for does, says in ((lambda page: add_line(page, "Ask about the seeds"), f"This account no longer has access. {WASNT}"),
+                       (lambda page: page.get_by_role("button", name="Discard").first.click(), f"This account no longer has access. {WASNT}"),
+                       (lambda page: None, "This account no longer has access.")):
+        page = s.open(s.new_link())
+        does(page)
+        page.route("**/api/ping", lambda route: route.fulfill(**refused))
+        come_back(page)
+        page.get_by_text("This account no longer has access.").wait_for()
+        assert squeeze(page.locator("body").inner_text()) == says
+        assert "seeds" not in page.evaluate("JSON.stringify([{...sessionStorage}, {...localStorage}])")
+    expected_trouble(s, "403")

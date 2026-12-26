@@ -888,12 +888,13 @@ def loses(page: Page, what: str, *ways: str) -> None:
 
 
 def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Callable[..., Site]) -> None:
+    """The page asks once more by itself, so one lost answer isn't noticed."""
     s = two(site)
     laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK)
     its_switch(laptop).click()
     laptop.locator("#app").get_by_text("On, at https://").wait_for()
     s.machines.sync()
-    loses(laptop, "code", "answered")
+    loses(laptop, "code", "answered", "asked")
     asks = its_part(laptop, "Pair another machine")
     asks.get_by_role("button", name="Show a code").click()
     asks.get_by_text("No answer came. Try again.").wait_for()
@@ -901,7 +902,7 @@ def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Call
     code = show_a_code(laptop)
     assert asks.get_by_text("No answer came.").count() == 0
     go(desk, MACHINES_TAB)
-    loses(desk, "pair", "asked", "answered")
+    loses(desk, "pair", "asked", "asked", "answered")
     field = code_field(desk, LAPTOP)
     field.fill(code)
     field.press("Enter")
@@ -910,7 +911,7 @@ def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Call
     field.press("Enter")
     desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
     machine_link(desk, LAPTOP).wait_for()
-    loses(laptop, "remove", "asked", "answered")
+    loses(laptop, "remove", "asked", "asked", "answered", "asked")
     part = its_part(laptop, "Paired machines")
     for said in (f"{DESK} wasn't removed. Try again.", f"{DESK} is removed."):
         part.get_by_role("button", name="Remove").click()
