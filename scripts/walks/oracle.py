@@ -1704,6 +1704,7 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
         rows = [tab_.run("() => document.querySelectorAll('#story .story > li').length") for tab_ in (tab, fresh)]
         press = [k for k, one in new.items() if FOLDS.match(k) and (
             k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
+            else re.sub(r"^(same )?delete ", r"\1sure ", k) in own if "delete " in k
             else k not in own or k == "more story" and rows[1] < rows[0] or k.startswith("earlier ") and own[k]["says"] != one["says"])]
         press = [k for k in press if not re.match(r"links as ", k) or k not in own]
         if not press or not fresh.run("k => __walk.click(k)", press[0]):
