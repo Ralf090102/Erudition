@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "project/app/Decisions, which couldn't be read a moment ago", ""],
+  "walker": "page",
+  "expected": "the open tab shows what a new one shows",
+  "seen": "“The decisions couldn't be read: Erudition has stopped.” stays, though the server is there again and the bar is gone",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 5000, "then": 0},
+    {"do": "press", "tab": 0, "k": "decisions 01-Projects/Bakery/Bakery.md", "how": "click"}
+  ]
+}

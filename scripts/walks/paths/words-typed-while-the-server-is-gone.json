@@ -1,0 +1,19 @@
+{
+  "name": "words typed while the server is gone are in their form again when it is back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "tab": 0, "how": "Space"},
+    {"do": "press", "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 9600},
+    {"do": "press", "k": "save reword 1", "tab": 0, "how": "Enter"},
+    {"do": "server", "what": "is killed"},
+    {"do": "press", "tab": 0, "k": "new reword 1", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "go", "at": "#/search/oven", "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

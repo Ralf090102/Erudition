@@ -103,6 +103,10 @@ class Claim:
     """Whether its tab went away meanwhile."""
     left: str = ""
     """What kept the page from sending it as its tab went, as its name says it."""
+    told: str = ""
+    """All that its tab showed and said before it began."""
+    amid: str = ""
+    """What stood in the way when it began, as its name says it."""
     since: Look | None = None
     """Its tab as it was when it began."""
     is_past: bool = False
@@ -129,6 +133,7 @@ SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 BESIDE = "the note beside the view"
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
+UNREAD_DAILY = "Couldn't read a Daily note"
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
@@ -237,6 +242,8 @@ class Judge:
     unheard: dict[tuple[int, str], str] = field(default_factory=dict)
     """Why the page took for failed what was done, by the tab and what it was
     about: tried again, it fails for the same reason."""
+    refusals: dict[int, set[str]] = field(default_factory=dict)
+    """What each tab said that it didn't do: it may be drawn again long after."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
     """What each form was saved with last."""
     words: dict[str, str] = field(default_factory=dict)
@@ -439,7 +446,9 @@ class Judge:
         self.past = [one for one in self.past if one.tab != tab or one.about != about][-6:]
         for one in self.past:
             one.others += one.verb != "switch"
-        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, row, toast, self.stage.elapsed, since=self.last.get(tab), others=len(meanwhile)))
+        since = self.last.get(tab)
+        told = "\n".join([since.text if since else "", *self.refusals.get(tab, ())])
+        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, row, toast, self.stage.elapsed, since=since, others=len(meanwhile), told=told))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -463,6 +472,7 @@ class Judge:
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
             self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}")
+            self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
 
     def _claim_line(self, tab: int, token: str) -> None:
         def count() -> int:
@@ -748,6 +758,8 @@ class Judge:
                 self.planned[tab] = them, not any(text == "What changes is shown" for _, _, text in look.said)
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
+        for number, look in looks.items():
+            self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
         self.last = dict(looks)
         whole = "\n".join(notes(now).values())
         for word, who in list(self.words.items()):
@@ -804,7 +816,7 @@ class Judge:
             others = {one.row for one in them if one is not claim and one.tab == claim.tab and one.row not in ("", "said")}
             elsewhere = {text for _, where, text in look.said if where in others and claim.row in ("", "said")}
             """What a row of the settings says of itself, which the page then says to all."""
-            if claim.row == "" and any(where.startswith("set-") and "Not saved" in text for _, where, text in look.said):
+            if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in look.said):
                 elsewhere |= {text for _, where, text in look.said if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
             new = claim.heard + [text for _, where, text in look.said if claim.row in ("", where) and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
@@ -815,7 +827,7 @@ class Judge:
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
             failed = [text for text in said if claim.failed.search(text)]
             ends = [bool(claim.done.search(text)) for text in new if claim.done.search(text) or claim.failed.search(text)]
-            if claim.since and (look.open or ends and ends[-1]) and all(text in claim.since.text for text in failed):
+            if (look.open or ends and ends[-1]) and all(text in claim.told for text in failed):
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
@@ -844,6 +856,8 @@ class Judge:
                     when = ", before its answer came" if claim.since and look.lost > claim.since.lost else ", while its answer was on its way" if is_early else self.unheard.get((claim.tab, claim.about), "")
                     self.unheard[claim.tab, claim.about] = when
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", when)
+            elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
+                claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
@@ -858,7 +872,7 @@ class Judge:
         is_refused = claim.since and look.refused > claim.since.refused or self.stopped.get(claim.tab, -1) >= claim.began
         if claim.since and is_refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
             return ", refused after the person went on"
-        return ""
+        return claim.amid
 
     def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = IS_SO, when: str = "") -> None:
         if seen is not None and not (claim.was_so and expected in (IS_SO, AS_IT_WAS)):
@@ -894,8 +908,8 @@ class Judge:
                 if any(one.token in text for text in texts.values()):
                     self.words[one.token] = "the page"
                 continue
-            if one.token in look.text or not is_quiet:
-                continue
+            if one.token in look.text or not is_quiet or one.where != "any" and "has stopped" in look.out:
+                continue  # a view is drawn again, with its form, once the server is back
             if one.is_sent and (is_waiting or look.busy or look.open):
                 continue
             if one.where != "any" and one.at != look.at and not one.is_left:
@@ -1019,6 +1033,8 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, later = "", ", after its day was over"
     if name == "objectives" and any("Couldn't be read: There is nothing here to show" in _text(line) for lines in own.values() for line in lines):
         where, later = "", ", after its project was deleted"
+    if where and not later and any(whose == "the open tab" and "couldn't be read: " in text for _, whose, text in found):
+        later = ", which couldn't be read a moment ago"
     if where and not later:
         later = alone(found, own, new)
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]

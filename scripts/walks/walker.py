@@ -46,6 +46,9 @@ SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of"
 HOLDS = ("a file is held", "the vault is being written")
 THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
            {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
+ENOUGH, LONG_RUN = 20, 2500
+"""How often each way is to be walked in an hour by all walkers together, and
+after how many steps of one it catches up on what was walked less."""
 HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
@@ -79,13 +82,17 @@ class Chooser:
         """What a person's text or a change hangs on is done three times as often, and a text is saved five times as often."""
         self.owners = {one.k for one in self.controls if one.more.get("who") == "owner"}
         """What only the owner has is done twice as often, as no other account does it as well."""
+        self.is_long = False
 
     def _least(self, lot: random.Random, them: list[tuple[str, str]], among: int) -> tuple[str, str]:
         """One of the `among` that were tried least."""
         lot.shuffle(them)
+        self.is_long = self.done.total() > LONG_RUN
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
+        if self.is_long and self.done[one] < (ENOUGH if one[0] in self.owners else ENOUGH / 2) / self.share[1] + 1:
+            return self.done[one] + self.missed[one] / 4 - ENOUGH
         times = (5 if one[0].startswith("save ") else 3 if one[0] in self.often else 1) * (2 if one[0] in self.owners else 1)
         return (self.done[one] + self.missed[one] / 4) / times + (0 if self._is_own(one) else 2)
 

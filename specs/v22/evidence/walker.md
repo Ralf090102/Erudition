@@ -39,9 +39,9 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 |---|---|---|---|
 | `R2-1` | 4 | "Approved.", "Discarded." or "Added to inbox." with its Undo, and within that time the account loses its access: nothing was done, and the page that says so before never says otherwise. | no |
 | `R2-2` | 5 | The server did it and its answer got lost: the page says "Not saved". Tried again it says "This changed meanwhile." So for each kind of change: approve, discard, reword, add, tick, move, delete, restore, and an account's settings. | no |
-| `R2-3` | 6 | "Discarded." for several drafts, the person goes to another view, and the server refuses one of them because its words changed, or can't be reached: nobody is told. | no |
+| `R2-3` | 6 | "Discarded." for several drafts, the person goes to another view, and the server refuses one of them because its words changed, or can't be reached: nobody is told. The same when the draft itself is gone by then, as its Daily was deleted or another program handled it: the refusal is only written beside the draft. | no |
 | `R2-4` | 5 | "Discarded.", the net is away for a few seconds so that the bar says "Erudition has stopped", and the person reloads: the discard is lost and the browser doesn't ask. | no |
-| `R2-5` | 6 | The page says "This changed meanwhile." about its own save, as long as the slow answer to it is on its way. | no |
+| `R2-5` | 6 | The page says "This changed meanwhile." about its own save, as long as the slow answer to it is on its way; also when Save is pressed twice. | no |
 | `R2-6` | 5 | A draft is changed to begin with `[[Project]]` and approved, and the person reloads: the server refuses it, the page that would say so is gone, and with it the text. | no |
 
 ### What an account may not see (R3)
@@ -50,7 +50,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 |---|---|---|---|
 | `R3-1` | 4 | An account loses a folder while the person types in a form: what it showed of that folder stays until the person stops typing. | no |
 | `R3-2` | 3 | The same with the objectives, a note or a search open: these stay until the tab is shown again. | no |
-| `R3-3` | 5 | The approved access can't be read any more, and the person goes to what waits on them: the view shows what it kept of all folders and doesn't say that it is old. | no |
+| `R3-3` | 5 | The approved access can't be read any more, and the person goes to what waits on them: the view shows what it kept of all folders and doesn't say that it is old. The memories stay as well. | no |
 | `R3-4` | 5 | A note is open beside the view, and the account loses its folder: the note stays until the person closes it. | no |
 
 ### An open tab that is old (R4)
@@ -71,6 +71,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-16` | 4 | Home stays open over a night in which nothing of it changed: it goes on showing the day before, and that day's lines as "Yesterday". | no |
 | `R4-17` | 5 | A thread begins a new session with as many routine commands as the last one had: the open list keeps the old ones. | no |
 | `R4-18` | 5 | A project's note is deleted while the objectives are open in a hidden tab: shown again, the view says "Couldn't be read" of the project and still counts its objectives and the project itself. | no |
+| `R4-19` | 4 | A project's decisions are opened while the server can't be reached: "The decisions couldn't be read: Erudition has stopped." stays when the server is long back, and nothing offers to read them again. | no |
 
 ### Errors
 

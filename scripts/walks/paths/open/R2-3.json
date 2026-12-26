@@ -1,6 +1,6 @@
 {
   "name": ["R2", "discard, refused after the person went on", ""],
-  "also": [["R2", "approve, refused after the person went on", ""]],
+  "also": [["R2", "approve, refused after the person went on", ""], ["R2", "approve, as its draft was gone already", ""], ["R2", "discard, as its draft was gone already", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
