@@ -6,7 +6,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, noteLink, stateText, muted, bad, tag, failed} from "./dom.js";
 import {plain, plural, dayName} from "./format.js";
 import {event} from "./story.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 
 const hasTime = line => line.at.includes("T");
 /* One Log line. The project stands over the first of its lines, its commits under the last. */
@@ -54,7 +54,7 @@ const lineCount = home => home.activity.state === "ok" ? home.activity.days.flat
 export const load = () => refresh(true);
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home ? wholeLog(home) : homeFailed() ? failed("The log couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity));
+  el.append(...[home ? [notUpToDate(), wholeLog(home)] : homeFailed() ? failed("The log couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity).filter(Boolean));
 }
 export function band() {
   const home = homeDoc(), lines = home && lineCount(home);

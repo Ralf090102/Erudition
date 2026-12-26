@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
-from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
-from ui_checks.views import NOTHING, THEIRS, caret, typed_in
+from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, settled, without_a_server
+from ui_checks.views import NOTHING, THEIRS, caret, peek_of, typed_in
 
 import erudition
 from erudition.access import load_lock
@@ -1115,7 +1115,11 @@ def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Ca
         while left:
             assert time.monotonic() - since < 6, f"still there after 6 s: {left}"
             for name in [*left]:
-                if left[name] not in tabs[name].evaluate(HELD):
+                try:
+                    is_gone = left[name] not in tabs[name].evaluate(HELD)
+                except PlaywrightError:  # the page is made anew just now
+                    continue
+                if is_gone:
                     took[name] = time.monotonic() - since
                     del left[name]
             typing.wait_for_timeout(20)
@@ -1128,6 +1132,44 @@ def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Ca
     for name in ("note", "other note"):
         tabs[name].get_by_text(NOTHING).wait_for(timeout=1_000)
     gone({"memories": "Deploying the shop"}, approved("claude-acme", "claude-baker"))
+    expected_trouble(s, "404")
+
+
+RIGHTS = "What this account may see has changed. This page reloads once your text is saved."
+
+
+def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> None:
+    """The garden was lent to acme and is taken back. Where a line is typed,
+    the garden goes from around it, the text and the caret stay, and the page
+    is made anew once that is given up; elsewhere it is at once, with the note
+    beside the view."""
+    s = site(shop, page_world)
+    approve_all(s.vault)
+    typing, reading = s.beside("thread-bakery", "acme", at="#/"), s.beside("thread-bakery", "acme", at="#/search/seeds")
+    gardens = typing.locator("#rail").get_by_role("link", name="Garden")
+    gardens.wait_for()
+    typing.locator("#app [data-k^='edit ']").first.click()
+    typing.keyboard.type(" and more")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing), typed_in(typing)
+    reading.locator(".hit a").first.click()
+    peek_of(reading).get_by_text("Order seeds").first.wait_for()
+    for page in (typing, reading):
+        settled(page)
+    left, new = loads(typing), loads(reading)
+    manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
+    approve_all(s.vault)
+    gardens.wait_for(state="hidden", timeout=WITHIN + 500)
+    typing.locator("#gone", has_text=RIGHTS).wait_for(timeout=1_000)
+    assert "Order seeds" not in typing.evaluate(HELD) and (caret(typing), typed_in(typing)) == before
+    soon(reading, lambda: len(new) == 1)
+    settled(reading)
+    assert "Order seeds" not in reading.evaluate(HELD) and peek_of(reading).count() == 0 and reading.locator("#gone").is_hidden()
+    assert not left, "the text went with a reload"
+    typing.get_by_role("button", name="Cancel").first.click()
+    soon(typing, lambda: len(left) == 1)
+    typing.locator("#rail").get_by_role("link", name="Bakery").wait_for()
+    assert gardens.count() == 0 and typing.locator("#gone").is_hidden()
 
 
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"

@@ -70,7 +70,8 @@ const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't an
 let answered = performance.now();
 const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
 const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
-const UPDATED = "Erudition was updated. This page reloads once your text is saved.";
+const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
+  rights: "What this account may see has changed. This page reloads once your text is saved."};
 /* The bar at the top. The same words aren't put there twice: a screen reader
    would say them again at each try. */
 function tell(text) {
@@ -80,7 +81,7 @@ function tell(text) {
 function setGone(why, isCalm = !why) {
   S.gone = !!why;
   $("gone").classList.toggle("calm", isCalm);
-  tell(why || (updated ? UPDATED : ""));
+  tell(why || RELOADS[old] || "");
 }
 const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
 export function sayOnly(text) {
@@ -121,7 +122,7 @@ export function parting() {
 /* `farewell` is what a tab that closes or reloads says instead of its key. It
    is made at a right proof, for this address, and the server takes it for the
    goodbye, a line for the inbox and drafts only. */
-let proving = null, updated = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
+let proving = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
@@ -163,20 +164,37 @@ async function hello() {
   answered = performance.now();
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
-  if (said.version !== VERSION) updated ??= setInterval(renew, SAVED_MS);
-  else updated = clearInterval(updated);
-  if (wasGone || updated) setGone(null);
-  if (updated) renew();
-  else if (wasGone) returned();
+  if (said.version !== VERSION) old = "version";
+  else if (old === "version") old = isOther ? "rights" : null;
+  if (old) renewSoon();
+  else if (wasGone) {
+    setGone(null);
+    returned();
+  }
   return true;
 }
-/* Another version runs, and this page is the old one's: it reloads, once
-   nothing typed goes with it. Until then the new server saves what the old
-   page sends. A reload that has begun leaves this document alive until the
-   next one comes, and asked for again it would begin anew: only one that came
-   to nothing, because somebody stopped it, is asked for a second time. */
-let reloaded = -HELLO_MS;
+/* Why this page is an old one: another version runs, or its account may see
+   something else by now. It reloads, once nothing typed goes with it. Until
+   then the new server saves what the old page sends. A reload that has begun
+   leaves this document alive until the next one comes, and asked for again it
+   would begin anew: only one that came to nothing, because somebody stopped
+   it, is asked for a second time. */
+let old = null, isOther = false, renewing = null, reloaded = -HELLO_MS;
+function renewSoon() {
+  renewing ??= setInterval(renew, SAVED_MS);
+  setGone(null);
+  renew();
+}
+export function rightsChanged() {
+  isOther = true;
+  old ??= "rights";
+  renewSoon();
+}
+/* What is shown may be more than the account may still see. */
+export const isOutdated = () => isOther;
 function renew() {
+  if (!old) renewing = clearInterval(renewing);
+  if (!old) return;
   if (S.out || S.gone || asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
   reloaded = performance.now();
   location.reload();

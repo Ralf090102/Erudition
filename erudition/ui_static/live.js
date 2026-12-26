@@ -8,11 +8,11 @@
 
 import {S, $, draw} from "./state.js";
 import {h} from "./dom.js";
-import {READ_MS, question, tagOf} from "./server.js";
+import {READ_MS, question, rightsChanged, tagOf} from "./server.js";
 
 const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000, UNTOLD_MS = 10_000;
 const loads = new Map();
-let shown = () => [], timer = 0, asking = false, atOnce = false;
+let shown = () => [], timer = 0, asking = false, atOnce = false, rights;
 
 /* `topics()` gives what the page shows now, each `{name, held(),
    load(limit), lost()}`: the document it has, how to load it and wait for it
@@ -99,7 +99,10 @@ async function compare() {
   if (!said || !seen()) return EVERY_MS;
   if (!said.error) {
     for (const load of loads.values()) load.refused = false;
-    askOthers();
+    const isOther = !!rights && !!said.rights && said.rights !== rights;
+    rights = said.rights ?? rights;
+    if (isOther) rightsChanged();
+    askOthers(isOther);
   }
   const waits = shown().filter(topic => had.has(topic.name))
     .map(topic => said.error ? refused(topic) : changed(topic, had.get(topic.name), said.tags[topic.name]));
@@ -144,20 +147,20 @@ next(EVERY_MS);
    here with its `name`. One that the server couldn't give is asked for again
    by `load(limit)`, once a question for news is answered, ever more seldom and
    each time waited for longer; a refusal stands. One that was given is asked
-   for again after `every` ms, if it gets old. Both only while it `isWanted`. */
+   for again after `every` ms, if it gets old. Each is asked for again at once
+   when the account's rights are others. All only while it `isWanted`. */
 const others = new Map();
 export function beside(name, said, load, isWanted, every = null) {
-  const lacks = isLacking(said) ? (others.get(name)?.lacks ?? 0) + 1 : 0;
-  if (!lacks && (said.error || !every)) return void others.delete(name);
-  others.set(name, {lacks, load, isWanted, at: performance.now() + (lacks ? waitAfter(lacks) : every)});
+  const lacks = isLacking(said) ? (others.get(name)?.lacks ?? 0) + 1 : 0, isOld = !said.error && every;
+  others.set(name, {lacks, load, isWanted, at: lacks ? performance.now() + waitAfter(lacks) : isOld ? performance.now() + every : Infinity});
 }
 /* A view that is entered again asks by itself. */
 export function dropUnwanted() {
   for (const [name, one] of others) if (!one.isWanted()) others.delete(name);
 }
-function askOthers() {
+function askOthers(isAll) {
   dropUnwanted();
-  for (const one of [...others.values()].filter(one => performance.now() >= one.at)) {
+  for (const one of [...others.values()].filter(one => isAll || performance.now() >= one.at)) {
     one.at = Infinity;
     one.load(Math.min(READ_MS * 2 ** one.lacks, 6 * READ_MS));
   }

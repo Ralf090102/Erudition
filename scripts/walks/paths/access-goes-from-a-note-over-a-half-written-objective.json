@@ -1,0 +1,13 @@
+{
+  "name": "an objective is half written, a note is read beside it, and the access to that note is taken away: the note goes, the words stay",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "sessions read a note that nobody named", "n": 4298},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md"},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "typedx1x"},
+    {"do": "press", "tab": 0, "k": "undeclared 01-Projects/Bakery/Bakery.md 01-Projects/Menu/Menu.md", "how": "click"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 10125}
+  ]
+}

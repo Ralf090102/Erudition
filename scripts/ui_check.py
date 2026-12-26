@@ -888,7 +888,7 @@ def poll(page: Page) -> None:
             tags = got.json()["tags"]
             told.update(topic.partition(":")[0] for topic, tag in tags.items() if tag)
             times.append(1)
-            route.fulfill(response=got, json={"tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
+            route.fulfill(response=got, json={**got.json(), "tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
         except PlaywrightError as error:
             if "disposed" not in str(error) and not page.is_closed():
                 raise
