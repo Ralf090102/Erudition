@@ -244,7 +244,8 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
     def moved(words: str, section: str) -> Callable[[Files, Files], str | None]:
         return lambda was, now: None if section in section_of(now.get(rel, ""), words) else f"“{words}” stands in {section_of(now.get(rel, ''), words)}"
 
-    yield "add-objective", lambda text: ask(counts(text, 1, 0), do="add", text=text, section=None if path == world.MENU else "Now")
+    section = None if path == world.MENU else "Now"
+    yield "add-objective", lambda text: ask(lambda was, now: counts(text, 1, 0)(was, now) or moved(text, section or "")(was, now), do="add", text=text, section=section)
     twice = {one["line"] for one in items if sum(other["line"] == one["line"] for other in items) > 1}
     for one in items:
         line, words = one["line"], one["text"]
@@ -274,7 +275,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
                          ledger.memory(0, places.get(id, ""), body["text"]))
 
         def delete(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
-            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: None if is_there(now, id) is None else "the memory's file is still there",
+            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.is_listed(places.get(id, ""), now) else None,
                          ledger.memory_gone(0, "delete", places.get(id, ""), whole))
 
         yield f"change-memory {title}", change
@@ -402,7 +403,6 @@ class Try:
     taken: set[str] = field(default_factory=set)
     """What the account lost: "part" of its access, or all of it ("whole")."""
     bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
-    kept: Files = field(default_factory=dict)
     words: dict[str, Any] | None = None
     """T3 Code's words as the tabs were told of them last."""
     ledger: ledger.Ledger = field(default_factory=ledger.Ledger)
@@ -454,9 +454,7 @@ class Try:
         return bool(news)
 
     def disk(self) -> Files:
-        found = disk(self.stage)
-        self.kept = {rel: self.kept.get(rel, "") if text == "\0held" else text for rel, text in found.items()}
-        return dict(self.kept)
+        return disk(self.stage)
 
     # --- steps ------------------------------------------------------------------------------
 

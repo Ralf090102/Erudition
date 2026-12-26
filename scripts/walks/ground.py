@@ -185,8 +185,20 @@ class Ground:
         with open(self.root / "clock", "r+b") as clock:
             clock.write(struct.pack("ddd", self.elapsed, self.elapsed + self.jumped, float(len(holds.OWN))))
 
+    def text_of(self, path: str) -> str:
+        """What stands in it, read once for each time that it is written. Of a
+        transcript only whether it was written matters: no page may."""
+        now = os.stat(path)
+        same = now.st_ino, now.st_mtime_ns, now.st_size, now.st_ctime_ns
+        if self.texts.get(path, ((),))[0] != same:
+            is_transcript = path.endswith(".jsonl") and Path(path).is_relative_to(self.vault.parent / "home")
+            self.texts[path] = same, f"{now.st_mtime_ns} {now.st_size}" if is_transcript else Path(path).read_text(encoding="utf-8")
+        return self.texts[path][1]
+
     def hold(self, path: Path, is_held: bool) -> None:
         """Another program takes this file for itself, or lets it go."""
+        if is_held:
+            self.text_of(str(path))  # as nobody can read it from here on
         (holds.OWN.add if is_held else holds.OWN.discard)(str(path))
         self.held_until[path.relative_to(self.vault.parent).as_posix()] = float("inf") if is_held else self.elapsed
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")

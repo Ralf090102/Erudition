@@ -236,6 +236,30 @@ def test_a_saved_path_says_who_plays_it_and_what_it_is(path: Path) -> None:
         assert isinstance(held["name"], str) and held["name"]
 
 
+# --- what changes on the disk -------------------------------------------------------------------------
+
+A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md")
+
+
+@pytest.mark.parametrize(("since", "is_harm"), [
+    ({A: "other words"}, False),
+    ({}, True),
+    ({C: "other words"}, True),
+    ({A: None}, True),
+], ids=["one of its memories changed", "nothing changed", "another memory changed", "one of them went, and can come back"])
+def test_what_is_kept_goes_only_once_a_memory_of_it_changed(since: dict[str, str | None], is_harm: bool) -> None:
+    from erudition import memories, memoryuse
+    from walks.ledger import Ledger
+
+    files = {A: "Bake.", B: "Bake!", C: "Water."}
+    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): memories.digest(files[rel].encode()) for rel in (A, B)}
+    id = memoryuse.group_id(versions)
+    mark = {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": memories.digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions)).encode()), "at": "2026-03-10T08:00:00+00:00"})}
+    now = {rel: text for rel, text in {**files, **since}.items() if text is not None}
+    book = Ledger({**now, **mark})
+    assert bool(book.harms(now, {})) is is_harm
+
+
 # --- the server's walker ----------------------------------------------------------------------------
 
 

@@ -218,7 +218,7 @@ class Try:
                 return None
         look = self.looks[number]
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
-        if WAITS_FOR_TEXT in look.out and ("access back" in look.keys() or any(value for key, value, _ in look.fields if key != "#q") or any(one.tab == number for one in self.judge.owed())):
+        if WAITS_FOR_TEXT in look.out and ("access back" in look.keys() or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
             self.told[number] = look.at
             return None
         if look.out and not (WAITS_FOR_TEXT in look.out and look.open):  # it waits for that answer too

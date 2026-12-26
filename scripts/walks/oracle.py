@@ -33,6 +33,7 @@ from walks import around, holds, ledger, world
 from walks.child import REFUSED
 from walks.finding import Finding
 from walks.ground import BROWSERS_OWN
+from walks.ledger import memory_places
 from walks.mapping import Map, pattern
 
 if TYPE_CHECKING:
@@ -40,7 +41,8 @@ if TYPE_CHECKING:
     from walks.stage import Look, Stage, Tab
 
 RULES = ("R1", "R2", "R3", "R4", "errors")
-LASTS = {"a file is held": lambda n: around.holds_for(n) + 1, "the vault is being written": lambda n: around.holds_for(n) + 1, "another machine pushes": lambda n: float("inf")}
+LASTS = {"a file is held": lambda n: around.holds_for(n) + 1, "a note is written and held": lambda n: around.holds_for(n) + 1, "the vault is being written": lambda n: around.holds_for(n) + 1,
+         "another machine pushes": lambda n: float("inf")}
 """Seconds that something goes on around the page after it began."""
 WORDS = re.compile(r"[a-z]+x\d+(?:n\d+)?x")
 """What the walk writes itself: a word that stands nowhere else."""
@@ -204,7 +206,7 @@ could be is held against neither."""
 
 def disk(stage: Ground) -> dict[str, str]:
     """Every text that the page may write, by its place. One that is held is
-    left out."""
+    as it was when that began: nobody can change it now."""
     here, found = stage.vault.parent, {}
     for top, folders, names in (each for place in ("my-vault", "home", "bin/t3-sent") for each in os.walk(here / place)):
         folders[:] = [name for name in folders if name not in (".git", ".obsidian")]
@@ -213,7 +215,7 @@ def disk(stage: Ground) -> dict[str, str]:
             if kind in READ or top.endswith("/t3-sent") and kind != "part":
                 rel = path[len(str(here)) + 1:]
                 try:
-                    found[rel] = HELD if path in holds.OWN else _text_of(stage, path, kind == "jsonl" and rel.startswith("home/"))
+                    found[rel] = stage.text_of(path)
                 except (FileNotFoundError, UnicodeDecodeError):
                     continue
     return found
@@ -223,36 +225,8 @@ READ = {"md", "json", "jsonl", "toml", "lock"}
 """The files of the vault and of the homes that hold a text."""
 
 
-def _text_of(stage: Ground, path: str, is_transcript: bool) -> str:
-    """What stands in it, read once for each time that it is written. Of a
-    transcript only whether it was written matters: no page may."""
-    now = os.stat(path)
-    same = now.st_ino, now.st_mtime_ns, now.st_size, now.st_ctime_ns
-    if stage.texts.get(path, ((),))[0] != same:
-        text = f"{now.st_mtime_ns} {now.st_size}" if is_transcript else Path(path).read_text(encoding="utf-8")
-        stage.texts[path] = same, text
-    return stage.texts[path][1]
-
-
-HELD = "\0held"
-
-
 def notes(found: dict[str, str]) -> dict[str, str]:
     return {rel: text for rel, text in found.items() if not rel.startswith("my-vault/.erudition/")}
-
-
-def memory_places(found: dict[str, str]) -> dict[str, str]:
-    """Each memory file by the id that the page knows it by."""
-    ids = {}
-    for rel in found:
-        if match := re.fullmatch(r"home/\.claude(-(\w+))?/projects/([^/]+)/memory/(.+\.md)", rel):
-            place, name = f"{match[2] or 'personal'}/{match[3]}", match[4]
-        elif match := re.fullmatch(r"my-vault/Memory/(.+\.md)", rel):
-            place, name = "vault", match[1]
-        else:
-            continue
-        ids[hashlib.sha256(f"{place}\0{name}".encode()).hexdigest()[:32]] = rel
-    return ids
 
 
 def in_the_trash(found: dict[str, str]) -> dict[str, tuple[str, str]]:
@@ -390,6 +364,8 @@ class Judge:
     midnight: float = float("-inf")
     """When a new day began last."""
     day: str = ""
+    left: dict[int, dict[str, set[str]]] = field(default_factory=dict)
+    """What stood in the fields of each view that a tab showed, as it was there last."""
     grew: dict[str, float] = field(default_factory=dict)
     """When the session of each thread went on last."""
     renewed: dict[str, float] = field(default_factory=dict)
@@ -421,24 +397,19 @@ class Judge:
     ticks: set[int] = field(default_factory=set)
     """Tabs where a person ticked what no file says yet."""
     before: dict[str, str] = field(default_factory=dict)
-    kept: dict[str, str] = field(default_factory=dict)
 
     def disk(self) -> dict[str, str]:
-        """Every text the page may write. One that another program holds is as
-        it was read last: nobody can change it now."""
+        """Every text the page may write."""
         found = disk(self.stage)
-        for rel, text in found.items():
-            if text == HELD:
-                self.unread_at = self.stage.elapsed
-                found[rel] = self.kept.get(rel, "")
-                for one in self.typed:
-                    one.is_unread |= one.note == rel
-        self.kept = found
+        for path in holds.OWN:
+            self.unread_at = self.stage.elapsed
+            for one in self.typed:
+                one.is_unread |= one.note == Path(path).relative_to(self.stage.vault.parent).as_posix()
         for rel, text in found.items():
             if rel.startswith("my-vault/Daily/"):
                 for line in re.findall(r"(?m)^- .+ \^\S+$", text):
                     self.drafts.setdefault(line.rpartition("^")[2], set()).add(draft_says(line))
-        return dict(found)
+        return found
 
     def begins(self) -> None:
         """The world stands, and nobody did anything yet."""
@@ -525,6 +496,7 @@ class Judge:
         goes with it once the browser asked, also what a save left in its
         field or still waits for its answer, and is gone already where the tab
         was shut out."""
+        self.left.pop(tab, None)
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
         stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
         for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open)]:
@@ -535,7 +507,7 @@ class Judge:
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
         for one in [one for one in self.typed if one.tab == tab]:
             one.is_left, one.left = True, gone
-        for claim in [claim for claim in self.claims if claim.tab == tab]:
+        for claim in [claim for claim in self.claims if claim.tab == tab and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
             claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
@@ -810,7 +782,7 @@ class Judge:
         self._may_go(tab, was or "")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
-            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else None,
+            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.is_listed(rel, self.disk()) else None,
                         lambda: None if self.disk().get(rel) == was else "its file is gone", rights=ledger.memory_gone(tab, verb, rel, was or ""))
         else:
             whole = self.value(tab, f"text memory {id}")
@@ -905,6 +877,8 @@ class Judge:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
         self._chosen_anew(key, account)
+        if value == str(json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key, ledger.UNSET.get(key))):
+            return  # it says so already
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}",
                     rights=ledger.setting(tab, account, key, self.before.get(f"my-vault/{world.SETTINGS}", "")))
 
@@ -1034,11 +1008,11 @@ class Judge:
     def look(self, looks: dict[int, Look], is_quiet: bool) -> None:
         """Hold R1, R2, R3 and the errors against what each tab shows now.
         `is_quiet`: time went on since, and nothing is on its way."""
-        now = self.disk()
+        now, was_held = self.disk(), max(self.stage.held_until.values(), default=float("-inf")) >= self.harmed_at - 3
         self._harms(now)
         for tab, look in looks.items():
             for text in dict.fromkeys(look.trouble):
-                why = ", while a file is held" if self.stage.elapsed - self.unread_at <= 3 else ""
+                why = ", while a file is held" if was_held else ""
                 self._say("errors", re.sub(r"\d+", "#", text)[:120] + why, "the page works without an error", text)
                 self.broken.add(tab)
             self._secrets(tab, look, is_quiet)
@@ -1062,6 +1036,8 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
         self.last = dict(looks)
+        for number, look in looks.items():
+            self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
         today = around.now(self.stage).astimezone().date().isoformat()
         if self.day and today != self.day:
             self.midnight = self.stage.elapsed
@@ -1149,6 +1125,8 @@ class Judge:
                     elif claim.is_held and not claim.others:
                         self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
                 continue
+            if look.at == BROWSERS_OWN:
+                continue  # nothing of the page is there to say how it ended, until it is loaded again
             for at, _, text in look.said:
                 claim.when.setdefault(text, at)
             if claim.goes:
@@ -1370,6 +1348,13 @@ class Judge:
         when the tab goes back."""
         return [one for one in self.typed if not one.is_exact and not one.is_sent]
 
+    def is_unsaved(self, tab: int, look: Look) -> bool:
+        """Whether a text waits where this tab was before: it stood in a field
+        there, and no good answer came for it since. The server may have it
+        all the same, which the page can't know when the answer was lost."""
+        left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
+        return any(not any(one["end"] == "done" and json.dumps(value, ensure_ascii=False)[1:-1] in one["body"] for one in look.sent) for value in left)
+
     def place(self, look: Look) -> str:
         if look.at == BROWSERS_OWN or look.out or not look.controls and look.text and "Loading" not in look.text:
             return "out"
@@ -1453,6 +1438,8 @@ ONCE = {"app/How it got here": "/api/load-tree", "app/Inputs": "/api/inputs", "a
 """The parts of a view that have a question of their own, which nobody asks again when the rest changes."""
 LATE = {"rail/Erudition": 6.0}
 """What may take longer in every view: day or night chosen in another tab, for which each tab asks every five seconds."""
+LOOKS_AT_THE_DAY = 11.0
+"""Every ten seconds a tab looks whether "today" is "yesterday" by now."""
 
 
 @dataclass
@@ -1633,7 +1620,7 @@ def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[
             break
         parts = {one[0] for one in found}
         tab.run("() => __walk.calm()")
-        judge.stage.settle(max([QUIET, *(late.get(region([one], own, new), 0) for one in found)]))
+        judge.stage.settle(max([QUIET, LOOKS_AT_THE_DAY - around.since_midnight(judge.stage), *(late.get(region([one], own, new), 0) for one in found)]))
     return [one for one in found if one[0] in parts] or found, own, new
 
 
@@ -1646,7 +1633,7 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     list that is cut. What a person unfolded can be folded again, also once it
     is short."""
     number = judge.stage.tabs.index(tab)
-    ticked, edited = sorted(bare(words) for words in judge.ticked_in.get(number, ())), tab.run("() => __walk.openForms()")
+    ticked, edited = sorted({*map(bare, judge.ticked_in.get(number, ())), *tab.run("() => __walk.inHand()")}), tab.run("() => __walk.openForms()")
     own, new = (one.run("([mine, edited]) => __walk.shows(mine, edited)", [ticked, edited]) for one in (tab, fresh))
     if judge.ticked.get(number) == look.at:
         for part, lines in new.items():

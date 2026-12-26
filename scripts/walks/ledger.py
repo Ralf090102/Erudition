@@ -13,13 +13,16 @@ there, and text without blank lines, which a write may set anew."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from itertools import combinations
 from typing import Any
 
 Files = dict[str, str]
+INDEX = "MEMORY.md"
 BOOKS = re.compile(r"my-vault/\.erudition/(?!ui-settings\.json$|memory-trash/|memory-keep/|verdicts\.jsonl$)")
 """What the server keeps for itself, and nobody reads as theirs: it isn't held here."""
 KINDS = (
@@ -88,6 +91,43 @@ def is_heading(line: str) -> bool:
     return bool(re.match(r"#{2,3} ", line))
 
 
+def memory_places(found: dict[str, str]) -> dict[str, str]:
+    """Each memory file by the id that the page knows it by."""
+    ids = {}
+    for rel in found:
+        if match := re.fullmatch(r"home/\.claude(-(\w+))?/projects/([^/]+)/memory/(.+\.md)", rel):
+            place, name = f"{match[2] or 'personal'}/{match[3]}", match[4]
+        elif match := re.fullmatch(r"my-vault/Memory/(.+\.md)", rel):
+            place, name = "vault", match[1]
+        else:
+            continue
+        if name == INDEX:
+            continue
+        ids[hashlib.sha256(f"{place}\0{name}".encode()).hexdigest()[:32]] = rel
+    return ids
+
+
+def is_listed(rel: str, now: Files) -> bool:
+    """Whether the list beside this memory still names it."""
+    folder, _, name = rel.rpartition("/")
+    return f"]({name})" in now.get(f"{folder}/{INDEX}", "")
+
+
+def is_over(mark: str, now: Files) -> bool:
+    """What is kept counts for the words that its memories had: once one of
+    them has others, the server takes the mark out. It stays for one that
+    went, which can come back."""
+    kept, says = json.loads(mark), {id: _sha(now[rel]) for id, rel in memory_places(now).items()}
+    for ids in (ids for size in (2, 3, 4) for ids in combinations(sorted(says), size) if _sha("".join(ids))[:16] == kept["id"]):
+        says[kept["id"]] = _sha(" ".join(f"{id} {says[id]}" for id in ids))
+        break
+    return says.get(kept["id"], kept["text"]) != kept["text"]
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 @dataclass
 class Ledger:
     files: Files = field(default_factory=dict)
@@ -107,13 +147,15 @@ class Ledger:
 
     def harms(self, now: Files, pushed: Files) -> list[Harm]:
         """What changed since the last look without anybody's right to it."""
-        found = [harm for rel in sorted({*self.files, *now}) if self.files.get(rel) != now.get(rel) and not BOOKS.match(rel) and (harm := self._harm(rel, now.get(rel), pushed))]
+        found = [harm for rel in sorted({*self.files, *now}) if self.files.get(rel) != now.get(rel) and not BOOKS.match(rel) and (harm := self._harm(rel, now, pushed))]
         self.files = dict(now)
         return found
 
-    def _harm(self, rel: str, now: str | None, pushed: Files) -> Harm | None:
-        was = self.files.get(rel)
+    def _harm(self, rel: str, files: Files, pushed: Files) -> Harm | None:
+        was, now = self.files.get(rel), files.get(rel)
         if was is None and now is not None and pushed.get(rel) == now:
+            return None
+        if was is not None and now is None and rel.startswith("my-vault/.erudition/memory-keep/") and is_over(was, files):
             return None
         rights = [one for one in self.rights if one.files.fullmatch(rel)]
         after = lines(rel, now or "")

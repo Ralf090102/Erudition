@@ -298,6 +298,7 @@ Up to three tabs are open, of the owner and of a work account.
 | the approved access is broken | the approved access can't be read any more | home, settings access, thread | access |
 | a change of access waits | a change of access waits for a yes, or no longer | settings access, home, waiting | access |
 | a file is held | another program holds a file for five seconds | home, project, note, objectives, settings home, settings appearance, thread | note, draft, memory, setting |
+| a note is written and held | another program writes a note and holds on to its file for five seconds | home, log, project, note, objectives, thread | note |
 | the vault is being written | another session holds the Daily's lock for five seconds | home, waiting, project, thread |  |
 | an answer comes after newer ones | what was read reaches the page three seconds late |  |  |
 | a question reaches the server after newer ones | what is to be read is asked two and a half seconds late |  |  |

@@ -1,0 +1,11 @@
+{
+  "name": "a number is typed as it already was: nothing changes, so nothing is asked and nothing said",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings/home"},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "12"},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "9"},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "9"}
+  ]
+}

@@ -16,12 +16,13 @@ import datetime as dt
 import json
 import os
 import re
+import time
 import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from walks import holds, world
+from walks import holds, ledger, world
 
 if TYPE_CHECKING:
     from walks.ground import Ground as Stage
@@ -32,6 +33,10 @@ Did = tuple[str, ...]
 
 def now(stage: Stage) -> dt.datetime:
     return world.ui_world.NOW + dt.timedelta(seconds=stage.elapsed + stage.jumped)
+
+
+def since_midnight(stage: Stage) -> float:
+    return 24 * 3600 - to_midnight(stage)
 
 
 def to_midnight(stage: Stage) -> float:
@@ -619,7 +624,7 @@ def _memories(stage: Stage) -> list[Path]:
         aimed = stage.vault.parent / stage.about
         return [aimed] if aimed.exists() else []
     home = stage.vault.parent / "home"
-    return sorted([*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")])
+    return sorted(path for path in [*home.glob(".claude*/projects/*/memory/*.md"), *(stage.vault / "Memory").glob("*.md")] if path.name != ledger.INDEX)
 
 
 def memory_written(stage: Stage, n: int) -> Did | None:
@@ -736,10 +741,27 @@ def note_held(stage: Stage, n: int) -> Did | None:
     path = _file(stage) or (transcript(stage, stage.about) if stage.about in world.THREADS else None) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
     if not path.exists() or str(path) in holds.OWN:
         return None
+    _hold(stage, path, n)
+    return ()
+
+
+def written_and_held(stage: Stage, n: int) -> Did | None:
+    """Another program writes a note and holds on to it: the news is told while
+    nobody can read it, and nothing is told when it lets go."""
+    write_it, rel = ((objective_added, _note(stage, n, PROJECTS)), (log_line_added, _today(stage)), (text_changed, _note(stage, n, (world.OVEN, world.BEDS))))[n % 3]
+    path, began = stage.vault / rel, time.time() - 0.01
+    wrote = write_it(stage, n) if str(path) not in holds.OWN else None
+    if wrote is None:
+        return None
+    date(stage, began)
+    _hold(stage, path, n)
+    return wrote
+
+
+def _hold(stage: Stage, path: Path, n: int) -> None:
     stage.hold(path, True)
     stage.patience = 60
     stage.later.append((stage.elapsed + holds_for(n), lambda: stage.hold(path, False)))
-    return ()
 
 
 def vault_locked(stage: Stage, n: int) -> Did | None:
@@ -811,5 +833,6 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "the approved access is broken": access_broken,
     "a change of access waits": access_asked,
     "a file is held": note_held,
+    "a note is written and held": written_and_held,
     "the vault is being written": vault_locked,
 }

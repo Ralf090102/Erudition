@@ -225,6 +225,12 @@ MEMORIES = {
     "my-vault/Memory/style.md": f"---\nname: Writing style\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences about the oven.\n",
     "my-vault/Memory/names.md": "---\nname: Names\ndescription: Who is who.\n---\n\nThe baker is Jo.\n",
 }
+INDEXES = {
+    "home/.claude/projects/-code-garden/memory/MEMORY.md": "- [Tools](tools.md): where they are\n- [The hose](hose.md): it leaks\n- [The hose again](twin.md): it leaks\n- [The gate](https://example.com/gate.md): elsewhere\n",
+    "home/.claude-acme/projects/-code-shop/memory/MEMORY.md": "# What to know\n\n- [Deploy](deploy.md): how\n- [Labels](labels.md): which printer\n- [Trays](trays.md): which printer\n",
+    "my-vault/Memory/MEMORY.md": "- [Style](style.md): short sentences\n- [Names](names.md): who is who\n- [Style](style.md): said twice\n",
+}
+"""The list that stands beside the memories of each folder."""
 MANIFEST = f"""\
 erudition_version = "0.13.0"
 
@@ -416,7 +422,7 @@ def build(root: Path) -> None:
     for config in (".claude", ".claude-acme"):
         for folder in (home / config / "projects").glob("*/memory"):
             shutil.rmtree(folder)
-    for rel, text in MEMORIES.items():
+    for rel, text in {**MEMORIES, **INDEXES}.items():
         ui_world.write(here, rel, text)
     ui_world.doctor_result(vault, [
         ui_world.check("skills", "fail", f"not linked: {HIDDEN}recipes", "erudition bootstrap"),

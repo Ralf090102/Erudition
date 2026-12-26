@@ -73,6 +73,7 @@
     {"do": "outside", "what": "the approved access is broken", "aims": ["access"], "does": "the approved access can't be read any more", "on": ["home", "settings access", "thread"]},
     {"do": "outside", "what": "a change of access waits", "aims": ["access"], "does": "a change of access waits for a yes, or no longer", "on": ["settings access", "home", "waiting"]},
     {"do": "outside", "what": "a file is held", "aims": ["note", "draft", "memory", "setting"], "does": "another program holds a file for five seconds", "on": ["home", "project", "note", "objectives", "settings home", "settings appearance", "thread"]},
+    {"do": "outside", "what": "a note is written and held", "aims": ["note"], "does": "another program writes a note and holds on to its file for five seconds", "on": ["home", "log", "project", "note", "objectives", "thread"]},
     {"do": "outside", "what": "the vault is being written", "does": "another session holds the Daily's lock for five seconds", "on": ["home", "waiting", "project", "thread"]},
     {"do": "net", "how": "slow", "ms": 3000, "name": "an answer comes after newer ones", "does": "what was read reaches the page three seconds late", "of": "read"},
     {"do": "net", "how": "held", "ms": 2500, "name": "a question reaches the server after newer ones", "does": "what is to be read is asked two and a half seconds late", "of": "read"},

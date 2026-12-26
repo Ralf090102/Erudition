@@ -358,7 +358,9 @@
   const FIRST = ".first-wait";
   const openForms = () => [...[...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, "")),
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : []];
-  /* `mine`: the objectives that a person ticked in the tab. They stay there, and a new tab leaves them out.
+  /* An objective whose words are being changed stays where it is, also once another program ticked it. */
+  const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));
+  /* `mine`: the objectives that a person ticked in the tab, or has in hand. They stay there, and a new tab leaves them out once they are done.
      `edited`: the forms that are open in the tab, by their edits' names. */
   function shows(mine = [], edited = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
@@ -372,6 +374,9 @@
         if (kind === "add" && key === name) aside.add(el);
         if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
       }
+    }
+    for (const card of new Set([...aside].map(el => el.closest("section.card")).filter(Boolean))) {  // what is gone may leave a card that no new tab has
+      if ([...card.children].every(el => el.matches("h2") || aside.has(el))) aside.add(card);
     }
     for (const id of ["gone", "rail", "bar", "app"]) {
       const root = document.getElementById(id), lines = [];
@@ -481,7 +486,7 @@
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },
     untold: () => untold,
-    forms, openForms,
+    forms, openForms, inHand,
     /* Lets go of the field that a person writes in or of what they selected, and says which it was. */
     rest() {
       const at = document.activeElement, key = at?.matches?.(`${FIELD}, select`) ? nameOf(at) : null;

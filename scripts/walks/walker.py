@@ -45,7 +45,7 @@ CHANGES = ("write", "hold", "undo")
 OFTEN = (*CHANGES, "field")
 SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of", "failed": "isn't done", "server": "isn't done", "outside": "is refused", "refused": "is refused", "slow": "is late", "held": "is late"}
 """What becomes of a change by each trouble: a change meets one of each sort before it meets the next of any."""
-HOLDS = ("a file is held", "the vault is being written")
+HOLDS = ("a file is held", "a note is written and held", "the vault is being written")
 THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
            {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
 ENOUGH, LONG_RUN = 20, 2500
@@ -54,6 +54,9 @@ after how many steps of one it catches up on what was walked less."""
 HELD = 6
 """Steps after which a person is taken to have put down what they had in hand."""
 WALKS_AT_A_TIME = 16
+A_NIGHT = 0.04
+"""How likely a day ends at each step of a walk that saw none end: what the
+views say of a day is wrong for a moment only."""
 
 NEXT = ({"do": "wait"}, {"do": "wait"}, {"do": "go"}, {"do": "reload"}, {"do": "close"}, {"do": "hide"})
 """What a person does just after a change."""
@@ -606,6 +609,8 @@ class Walk:
         lot = random.Random(f"{self.lot}/{n}/{self.number}/{self.taken}")
         if self.due:
             return self.due.popleft()
+        if self.taken > 2 and lot.random() < A_NIGHT and not any(step["do"] == "night" for step in self.one.steps):
+            return {"do": "night"}
         if not self.tabs() and self.stage.pid and not self.plan:
             self.plan.extend(self.begin(lot))
         if self.taken > 2 and self.tabs() and self.tab in self.tabs() and lot.random() < LEAVES and self.leave(lot):

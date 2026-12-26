@@ -164,6 +164,8 @@ SAYS_DONE = [
     Tooth("R1 thread/compact; R2 compact", "T3 Code is sent nothing", COMPACT, server=DONE),
     Tooth("R2 apply", "an access that is approved isn't", APPLY, server=DONE),
     Tooth("R2 sign out", "a login that is over opens the page", [OPEN, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
+    Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
+          "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
     Tooth("R2 sync", "what is synced was never sent", [OPEN, outside("a Log line is added"), press("sync"), wait(4)], server="a sync sends nothing"),
     Tooth("R2 undo tick", "a tick that is undone stands", [*TICK, press("toast 1")], server=f"{DONE}: untick"),
     Tooth("R2 undo switch", "a switch that is undone stands", [*SWITCH, press("toast 1")], answers("/api/context-setting/undo", """{state: "undone"}""")),
@@ -229,6 +231,9 @@ STALE = [
     Tooth("R4 home, after its day was over", "a page doesn't hear of midnight", [OPEN, wait(3), {"do": "night"}], NO_NEWS),
     Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
           answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
+    Tooth("R4 log/the bar", "a page doesn't reload once its text is saved", [*REWORD[:-1], {"do": "server", "what": "comes back in a new version"}, press("save reword 1"), go("#/log")],
+          answers("/api/objectives", "body.request ? (window.saves = true, null) : null") + """;
+(() => { const json = Response.prototype.json; Response.prototype.json = function () { return window.saves && !(window.saves = false) ? new Promise(() => {}) : json.call(this); }; })()"""),
     Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
           """(() => { const real = window.fetch.bind(window); window.fetch = (url, options = {}) => real(url, {...options, signal: undefined}); })()"""),
     Tooth("R4 project/roadmap again, after an answer that failed", "a page never tries again what failed",

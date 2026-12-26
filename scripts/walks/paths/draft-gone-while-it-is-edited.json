@@ -1,0 +1,9 @@
+{
+  "name": "a draft is edited beside its thread, and its project is gone: the text stays in a card that a new tab hasn't got",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "edit d5", "how": "click"},
+    {"do": "outside", "what": "a note is renamed", "n": 59729, "about": "01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"}
+  ]
+}
