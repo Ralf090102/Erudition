@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "note/app, only when it changed", ""],
+  "name": ["R4", "note, which isn't read again once the person changed it there", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
@@ -10,5 +10,5 @@
     {"do": "press", "tab": 0, "k": "save reword 1"}
   ],
   "expected": "the open tab shows what a new one shows",
-  "seen": "after the person's own change the open tab goes on saying “changed yesterday 09:00”, a new tab says “changed today 09:00”"
+  "seen": "after the person's own change the open tab goes on saying “changed yesterday 09:00”, and has the old words in the text below the objectives"
 }

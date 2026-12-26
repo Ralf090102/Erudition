@@ -1,0 +1,29 @@
+{
+  "name": "A day ends after a new tab was put beside the open ones many times: their clocks still go with the walk's",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery", "then": 0.6},
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "outside", "what": "T3 Code is well", "n": 89126},
+    {"do": "type", "tab": 1, "k": "#capture-text", "text": "Buy typedx1n3x flour", "send": true, "then": 0},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "reload", "tab": 1, "then": 9.0},
+    {"do": "server", "what": "starts"},
+    {"do": "close", "tab": 1, "then": 0},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 2, "at": "#/"},
+    {"do": "net", "tab": 2, "on": "write", "how": "failed", "then": 0},
+    {"do": "close", "tab": 2, "then": 9.0},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 3, "at": "#/settings/access"},
+    {"do": "press", "k": "access look", "tab": 3, "how": "click"},
+    {"do": "press", "tab": 3, "k": "access apply", "how": "click"},
+    {"do": "press", "tab": 3, "k": "access sync", "how": "click"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 30295, "about": "access apply"},
+    {"do": "net", "tab": 3, "on": "read", "how": "failed", "then": 0},
+    {"do": "night", "late": true, "then": 1.2},
+    {"do": "type", "tab": 3, "k": "#capture-text", "text": "Buy typedx1n42x flour", "send": true, "then": 0},
+    {"do": "go", "tab": 3, "at": "#/settings/about", "then": 0},
+    {"do": "net", "tab": 3, "on": "write", "how": "refused", "status": 500, "then": 0}
+  ]
+}

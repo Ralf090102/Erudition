@@ -1,0 +1,13 @@
+{
+  "name": "Two memories are the same, one is kept, and what became of that and of Bring back is told of the right one of the two",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold to tidy", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 34165, "about": "home/.claude-acme/projects/-code-shop/memory/labels.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "same keep 565d6942a5ee536b755f5b260b81f250", "how": "Enter"},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "then": 0},
+    {"do": "press", "tab": 0, "k": "bring back", "how": "click"}
+  ]
+}

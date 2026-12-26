@@ -64,6 +64,8 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-10` | 3 | Day or night is chosen in the rail, and the save fails: the page says nothing. The same when it is chosen while the page takes the server for gone, and the server is back a moment later. The same choice in Settings says "Not saved". | no |
 | `R2-11` | 5 | **Settings are lost.** Another program holds the file of the page's settings for a moment (a virus scanner on Windows does), and a setting is saved: "Saved" is true, and the settings of every other account are gone. `read_json` takes a file that it can't open for an empty one, and the save writes that back. | no |
 | `R2-12` | 7 | A memory is being edited while another program holds its file: the list leaves the memory out, so Save says "This is gone. Your text is still here to copy.", and the memory is there. | no |
+| `R2-13` | 5 | A draft is approved beside its thread, and its words changed a moment before: "Saving…" goes, and the refusal stands beside the draft, which is now behind "Show all". Nobody sees either. | no |
+| `R2-14` | 6 | The owner deletes a memory of an account whose access was just taken away: "Not deleted: There is no such memory.", and it is there. | no |
 
 ### What an account may not see (R3)
 
@@ -89,7 +91,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-12` | 4 | A thread of an account that lost its access: the server gives its document no tag, so the open tab is never told that it changed (`R4-25` in `server/open/` is the server's side of it). | no |
 | `R4-13` | 4 | Two drafts wait, one of them is selected, and the other goes, as its Daily was deleted: the selected one is still there and its tick box is gone, as one draft alone has none, while the bar goes on saying "1 selected". | no |
 | `R4-14` | 3 | "Changed by this thread" stands only in a tab that showed that thread before. | no |
-| `R4-15` | 6 | A note says "changed yesterday" after the person changed it in this very view. | no |
+| `R4-15` | 6 | A note says "changed yesterday" after the person changed it in this very view, and has the old words of the objective in the text below. | no |
 | `R4-16` | 4 | Home stays open over a night in which nothing of it changed: it goes on showing the day before, and that day's lines as "Yesterday". | no |
 | `R4-17` | 5 | A thread begins a new session with as many routine commands as the last one had: the open list keeps the old ones. | no |
 | `R4-18` | 5 | A project's note is deleted while the objectives are open in a hidden tab: shown again, the view says "Couldn't be read" of the project and still counts its objectives and the project itself. | no |
@@ -102,6 +104,8 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-26` | 3 | A project is opened while another program holds its note: the view heals by itself, and its Objectives stay without "Add an objective" until it is loaded anew. | no |
 | `R4-27` | 4 | Health stays open over a night in which nothing of it changed: "checked 20 hours ago" stays, and a new tab says 44. | no |
 | `R4-28` | 6 | What waits for approval is taken back and comes again within the second in which a person presses "See what changes": "Nothing: access is this way already" stays, and nothing says that something waits. | no |
+| `R4-29` | 4 | "How it got here" is opened while another program holds the project's note: the list has that note without "declared: always", and nobody asks again (`askTree` in `thread.js`). | no |
+| `R4-30` | 7 | A draft is being edited, a new version comes, and the draft is handled elsewhere: "This page reloads once your text is saved." stays for good, as nothing takes that text any more. It can only be copied or dropped, which the bar doesn't say. | no |
 
 ### Errors
 
@@ -154,7 +158,7 @@ One stays unfound after 30 minutes: an older answer to a view that is drawn over
 
 ## What it can't see
 
-What isn't on this list and is broken should be found. Each of these is an exemption in `oracle.py` or `play.py`, or a thing that the walked world doesn't have.
+The walker finds what breaks one of its claims, on a way that it takes: a word of the page that isn't so on the disk, a line of a file that nobody had a right to change, a mark that an account may not see, a tab that shows something else than a new one. It has no claim for anything else, and an hour takes only a part of the ways. So a run without a find says that these claims held on the steps it took, and nothing about the page beyond them. A fresh reader planted five faults that it walked past until 2026-12-27, and there will be more. These are the blind spots that are known. Each is an exemption in `oracle.py`, `ledger.py` or `play.py`, or a thing that the walked world doesn't have.
 
 **Not judged at all**
 
@@ -166,6 +170,20 @@ What isn't on this list and is broken should be found. Each of these is an exemp
 - What another tab or another program changed on the same thing at the same time: then only "done" is judged, not a refusal ("nothing of it was done").
 - A tab that is hidden: it is looked at when it is shown again, or at the walk's end.
 - A word that an account may no longer see and that flickers up between two looks. One that it may never see is caught in every frame.
+- What an account may not see and has no mark. Every hidden title, name and text of the built world has one, and a test holds them to it. Without a mark are: the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
+- What an account may no longer see, as long as the approved access can't be read and the view says "Not up to date".
+- A second press of the same thing that is refused in the same words: that nothing new is said is no finding.
+- "Sync now" and "Try again" that do nothing and say nothing. Every other button that writes has a claim. After a sync only "Synced" is judged, and only when nothing else was done since it was pressed.
+- A tab that didn't come to rest, or that was told as such: it isn't judged there again until the person does something in it.
+
+**Not held on the disk**
+
+- Blank lines, spaces at the end of a line, and which line ending a file has.
+- The hour that is noted with a line for the inbox, a decided draft, a deleted memory, an approval or what was marked as seen. The day of a tick is held.
+- What the server keeps for itself under `.erudition`: logins, addresses, counts, the results of the doctor and of a sync, everything about a session that can be made again. Held are the settings, the trash, what was kept, what was decided, what was seen and whose a thread is.
+- Files that are no `.md`, `.json`, `.jsonl`, `.toml` or `.lock`, and what a commit says.
+- Of a transcript only that it changed.
+- Of the rules in an account's settings that an approval writes: that the vault and the owner's transcripts are closed, the account's own repo just when it may not read its zone, and that no other rule goes. Whether the list of the other places is whole isn't judged.
 
 **Not compared with a new tab (R4)**
 
@@ -196,6 +214,7 @@ What isn't on this list and is broken should be found. Each of these is an exemp
 
 - "…, until its tab is shown again" (`R4-1` to `R4-4`, `R4-8`, `R3-2`) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
 - "…, as it is never answered" (`R4-21`) and "…again, after an answer that failed" (`R4-22`) are named by question and by button.
+- "…, after a script failed", "…, as the last question for it failed", "…, after its project was deleted" and "…, which isn't read again once the person changed it there" stand for the whole view as well.
 - One failure of a step ends its walk's judging of that step: what else broke in the same look is found by another walk.
 
 ## Left for 09
