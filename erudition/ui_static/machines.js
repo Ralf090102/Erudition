@@ -265,7 +265,7 @@ function codeForm(machine, at) {
   return h("li", {}, h("form", {onsubmit: event => { event.preventDefault(); pair(name, edit); }}, h("label", {for: id}, h("b", {}, name)), input,
     h("button", {"data-k": `pair code ${name}`}, isBusy ? "Pairing\u2026" : "Pair")), told ? h("p", {id: `${id}-why`, class: "bad small"}, told) : null);
 }
-const isSynced = () => !!homeDoc()?.sync && homeDoc().sync.state !== "off";
+const isSynced = () => homeDoc()?.sync?.state !== "off";
 /* The address of another machine's page comes with a sync. */
 const askToSync = () => isSynced() ? read("/api/sync", {}) : null;
 let lacked = 0;

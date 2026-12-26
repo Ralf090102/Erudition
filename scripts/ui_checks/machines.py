@@ -892,3 +892,39 @@ def check_a_click_while_another_is_answered(site: Callable[..., Site]) -> None:
     assert page.url.startswith("http://127.0.0.1"), page.url
     held[1].fulfill(json={"link": None, "reason": "stopped", "detail": None})
     of_row(page, LONG).get_by_text(f"Erudition isn't running on {LONG}.").wait_for()
+
+
+def check_look_again_asks_for_a_sync_and_says_what_came(site: Callable[..., Site]) -> None:
+    """Rule 6: the other machine's address comes with a sync. The tab asks for
+    one when it opens; the end of a sync is played in the Home document."""
+    s = two(site)
+    s.tell(LAPTOP, "switch", on=True)
+    page = s.open(DESK)
+    asked: list[Request] = []
+    page.on("request", lambda request: asked.append(request) if request.url.endswith("/api/sync") else None)
+    state = ["synced"]
+    answers(page, "/api/home", lambda home: home.update(sync={"state": state[0], "at": None, "lines": [], "files": []}))
+    poll(page)
+    go(page, MACHINES_TAB)
+    again = its_part(page, "Enter a code").get_by_role("button", name="Look again")
+    soon(page, lambda: len(asked) == 1)
+    again.wait_for()
+    state[0] = "syncing"
+    again.click()
+    busy = its_part(page, "Enter a code").get_by_role("button", name="Looking…")
+    busy.wait_for()
+    soon(page, lambda: len(asked) == 2)
+    busy.click()
+    page.wait_for_timeout(300)
+    assert len(asked) == 2 and focused(page) == "look for pages"
+    state[0] = "synced"
+    poll(page)
+    its_part(page, "Enter a code").get_by_text("Nothing new.").wait_for()
+    state[0] = "syncing"
+    again.click()
+    busy.wait_for()
+    s.machines.sync()
+    state[0] = "synced"
+    poll(page)
+    code_field(page, LAPTOP).wait_for()
+    assert its_part(page, "Enter a code").get_by_text("Nothing new.").count() == 0

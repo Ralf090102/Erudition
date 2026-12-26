@@ -38,9 +38,10 @@ export function draftsCard(found, project, known) {
 export const editsWithout = (drafts, known) => [...edits.values()].filter(edit => edit.kind === "draft" && !drafts.some(item => item.id === edit.id))
   .map(edit => h("div", {class: "item"}, editForm(edit, {back: "title", told: known ? GONE : null}, fields(edit))));
 
-/* `label` is the item's kind as waiting.js names it. What a check or a
+/* `label` is the item's kind as waiting.js names it, `last` what stands under
+   the rest. What a check or a
    source says is Erudition's own text, which may speak of "this machine". */
-export function needItem(item, home, label = null) {
+export function needItem(item, home, label = null, last = null) {
   const key = [item.kind, item.title, item.account].join(" ");
   const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked", says = bad ? here : text => text;
   const more = [
@@ -53,7 +54,7 @@ export function needItem(item, home, label = null) {
     item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : says(item.detail)) : null,
     more ? muted(more) : null,
     item.command ? h("p", {class: "command"}, h("code", {}, item.command), " ",
-      S.elsewhere || !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`, item.host) : null) : null);
+      S.elsewhere || !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`, item.host) : null) : null, last);
 }
 export function draftItem(item, several, label = null) {
   const box = several && h("input", {type: "checkbox", "data-k": `tick ${item.id}`, "aria-label": `Select the draft: ${plain(item.what).slice(0, 60)}`,

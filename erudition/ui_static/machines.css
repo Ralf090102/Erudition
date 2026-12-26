@@ -19,6 +19,7 @@
 }
 
 .machines li { flex-wrap: wrap; }
+.machines .name { flex: 1 1 0; }
 #rail .machines .name:has(button) { overflow: visible; white-space: normal; }
 .machines button { display: inline; padding: 4px 0; border: 0; border-radius: var(--rounded-key); background: none; font: inherit; text-align: left; white-space: normal;
   overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 3px; }
