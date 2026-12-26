@@ -1091,6 +1091,18 @@ def test_what_another_program_saves_meanwhile_is_kept(setup, capsys, monkeypatch
     assert json.loads(left)["theme"] == "dark" if which == "settings" else left == theirs
 
 
+def test_a_file_that_is_deleted_meanwhile_isnt_written_anew(tmp_path, monkeypatch):
+    """Whoever deleted it wanted it gone, and what it held is in the text."""
+    path, flushed = tmp_path / "settings.json", os.fsync
+    path.write_bytes(b"{}")
+    monkeypatch.setattr(os, "fsync", lambda file: (flushed(file), path.unlink()))
+
+    with pytest.raises(bootstrap.Overtaken):
+        bootstrap.replace_text(path, '{"ours": 1}', b"{}")
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def saves_after_every_read(monkeypatch, path):
     """Another program saves `path` each time bootstrap has read it: one more
     key of settings, one more line of a text. What it saved."""

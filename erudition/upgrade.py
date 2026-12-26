@@ -1370,8 +1370,8 @@ class _Beside:
 
     def before(self, begun: State) -> str | None:
         """The version to go back to once this run is done: the one it found,
-        where that has a folder of its own."""
-        return begun.was if begun.was is not None and begun.was != begun.to and self.versions.is_whole(begun.was) else None
+        else the one before that, where it has a folder of its own."""
+        return next((one for one in (begun.was, begun.previous) if one is not None and one != begun.to and self.versions.is_whole(one)), None)
 
     def put_launcher(self) -> str | None:
         return self.versions.put_launcher(self.place, self.paths.folder if self.paths else None)

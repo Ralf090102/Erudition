@@ -2066,10 +2066,11 @@ def test_a_damaged_version_in_use_is_left_for_a_newer_one_or_the_one_before(mach
 
     assert (code, machine.says()) == (0, f"erudition {NEW}"), out
     assert out[0] == f"⚠️ upgrade: {OLD} is damaged: erudition/cli.py isn't as it was packed"
-    assert machine.told()["previous"] is None, "nobody is offered the way back to it"
-    shutil.rmtree(machine.home)
-    before.rename(machine.home)
-    assert machine.upgrade(capsys, "--back")[0] == 0 and machine.says() == "erudition 0.10.5"
+    assert machine.told()["previous"] == "0.10.5", "nobody is offered the way back to the damaged one"
+    for asked in (["--back"], ["--to", "0.10.5", "--older"]):
+        shutil.rmtree(machine.home)
+        shutil.copytree(before, machine.home, symlinks=True)
+        assert machine.upgrade(capsys, *asked)[0] == 0 and machine.says() == "erudition 0.10.5"
 
 
 # --- which version, and what is said ---------------------------------------
