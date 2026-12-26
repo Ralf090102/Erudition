@@ -7,6 +7,7 @@
     ["R4", "server: tree, after its transcript was deleted", ""],
     ["R4", "server: load-tree, after its transcript was deleted", ""],
     ["R4", "server: split, after its transcript was deleted", ""],
+    ["R4", "server: unnamed, after its transcript was deleted", ""],
     ["R4", "server: routine, after its transcript was deleted", ""]
   ],
   "walker": "server",

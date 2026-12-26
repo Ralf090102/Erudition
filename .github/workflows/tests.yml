@@ -303,12 +303,16 @@ jobs:
       - run: pytest -m wheels --timeout=900 --durations=10
 
   walks:
-    # The page in a real browser on a built vault: every saved path of the walker holds (scripts/walks/paths),
-    # and pages broken on purpose are each found by the rule they break. The random walk that finds new paths
+    # The page in a real browser on a built vault: every saved path of the walker holds (`saved`, scripts/walks/paths),
+    # and pages and servers broken on purpose are each found by the rule they break (`teeth`). The random walk that finds new paths
     # is run by hand (v22 D17); the server's own paths are ordinary tests (tests/test_walks.py).
     # Playwright isn't in the dev group: only this job, the UI check and the walker need it.
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [teeth, saved]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -322,10 +326,7 @@ jobs:
         env:
           UV_HTTP_RETRIES: "7"
       - run: python -m playwright install --with-deps --only-shell chromium
-      - name: The rules find what they are for
-        run: python scripts/walks/run.py --teeth --walkers 3
-      - name: The saved paths
-        run: python scripts/walks/run.py --saved --walkers 3
+      - run: python scripts/walks/run.py --${{ matrix.part }} --walkers 3
 
   lint:
     runs-on: ubuntu-latest
