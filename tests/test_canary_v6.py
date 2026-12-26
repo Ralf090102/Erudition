@@ -724,6 +724,7 @@ def _whole_lines(text: str) -> str:
 def told_by_t3(server: ui.Server) -> None:
     """The server heard what T3 Code says of every thread and of every list."""
     server.t3.asked()
+    server.t3.lists.wanted()
     server.t3.refresh()
     end = time.monotonic() + 60
     while server.t3.asking or server.t3.lists.next_at < time.monotonic():

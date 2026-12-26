@@ -477,6 +477,9 @@ class Threads:
         """The transcripts that each viewer's list was last made of."""
         self._shown_on_home: dict[str, frozenset[str]] = {}
         """The threads that were on it."""
+        self._grouped_there: dict[str, frozenset[str]] = {}
+        """The viewer's threads in the groups that were shown there, those on
+        Home and the quiet ones."""
         self._told: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
@@ -589,9 +592,12 @@ class Threads:
         this is. `bounds` are the viewer's own threads (`bound_to`) and `known`
         is T3 Code's word on them, which the caller names on `sources` with the
         viewer's settings."""
+        viewer, listed = view.account if view else access.PERSONAL, {row["thread"] for row in rows}
+        there = {one.group for one in known if one.thread in listed}
+        self._grouped_there[viewer] = frozenset(one.thread for one in known if one.group in there)
         if not known:
             return []
-        opened = open_groups(self.vault, view.account if view else access.PERSONAL)
+        opened = open_groups(self.vault, viewer)
         return threadgroups.shown(rows, known, lambda thread: self._beside(bounds[thread], view, problems, sources), opened, project)
 
     def _beside(self, bound: Bound, view: AccountView | None, problems: list[dict[str, str]], sources: Sources) -> dict[str, Any] | None:
@@ -669,16 +675,17 @@ class Threads:
         since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
         return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, None, since)]
 
-    def on_home_or_written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
-        """Every bound thread on this machine, of any account, that is on Home
-        for one of `viewers` or whose transcript was written in the last
-        `seconds`, the one written last first, and whether it is on Home."""
+    def near_home_or_written_in(self, seconds: float, viewers: Collection[str]) -> list[tuple[Bound, bool]]:
+        """Every bound thread on this machine, of any account, that is near the
+        Home of one of `viewers`, so on it or in a group that is shown there,
+        or whose transcript was written in the last `seconds`, the one written
+        last first, and whether it is near."""
         oldest = time.time() - seconds
         stamped = [(bound, stamp(bound.transcript)) for bound in self._bound(None)]
-        on_home = frozenset[str]().union(*(self._shown_on_home.get(viewer, frozenset()) for viewer in viewers))
-        found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped
-                 if written and (bound.thread in on_home or written.mtime / 1e9 >= oldest)]
-        return [(bound, is_on_home) for bound, is_on_home, _ in sorted(found, key=lambda one: one[2], reverse=True)]
+        near = frozenset[str]().union(*(there.get(viewer, frozenset()) for viewer in viewers for there in (self._shown_on_home, self._grouped_there)))
+        found = [(bound, bound.thread in near, written.mtime) for bound, written in stamped
+                 if written and (bound.thread in near or written.mtime / 1e9 >= oldest)]
+        return [(bound, is_near) for bound, is_near, _ in sorted(found, key=lambda one: one[2], reverse=True)]
 
     def bound_to(self, view: AccountView | None, sources: Sources) -> dict[str, Bound]:
         """The viewer's threads by their ids."""

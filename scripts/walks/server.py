@@ -310,8 +310,8 @@ PROGRESS_AFTER = (12.0, 305.0)
 """When the server has looked at subagents at work again, and at some that stand still."""
 HEARS = 1.5
 """Seconds that a new server gets to hear T3 Code's groups."""
-GROUPS_AFTER = (16.0, 61.0)
-"""When the server has heard T3 Code's lists again, and those that it was given none of."""
+GROUPS_AFTER = (61.0, 601.0)
+"""When the server has heard T3 Code's lists of what is near Home again, and every other, also one that it wasn't given."""
 VOLATILE = {"generated_at"}
 """When a document was built: a new server builds it now."""
 

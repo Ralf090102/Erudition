@@ -24,7 +24,6 @@ from typing import Any, NamedTuple
 NAME_CHARS = 1000
 GROUP_ID = re.compile(r"[!-~]{1,128}")
 """What an id of a group can be; T3 Code's are UUIDs."""
-_LONG_AGO = float("-inf")
 _NEVER = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 
 Row = dict[str, Any]
@@ -75,17 +74,27 @@ class _Kept:
 
 
 class Groups:
-    """T3 Code's words on its threads' groups, kept for the `stands` seconds
-    that they stand once it says nothing more. Every moment is one of
+    """T3 Code's words on its threads' groups. They stand while nobody asks for
+    newer ones, and for `stands` seconds from the first ask that it leaves
+    without an answer; so does the list of a project. Every moment is one of
     `time.monotonic`, and `at` is when an answer was asked for."""
 
     def __init__(self, stands: float):
         self.stands = stands
         self._words: dict[str, _Kept] = {}
-        self._lists: dict[str, tuple[float, frozenset[str]]] = {}
+        self._lists: dict[str, frozenset[str]] = {}
         self._projects: dict[str, str] = {}
-        self._heard_at = _LONG_AGO
+        self._silent_since: float | None = None
+        self._not_given_since: dict[str, float] = {}
         self._lock = threading.Lock()
+
+    def asked(self, at: float, project: str | None = None) -> None:
+        """T3 Code is asked for a word, or for the list of `project`."""
+        with self._lock:
+            if self._silent_since is None:
+                self._silent_since = at
+            if project is not None:
+                self._not_given_since.setdefault(project, at)
 
     def hear(self, thread: str, word: Word, at: float) -> None:
         with self._lock:
@@ -96,16 +105,20 @@ class Groups:
         """Every thread that the list of `project` holds."""
         with self._lock:
             self._is_heard(at)
-            self._lists[project] = at, frozenset(words)
+            self._lists[project] = frozenset(words)
+            self._not_given_since.pop(project, None)
             for thread, word in words.items():
                 self._keep(thread, word, at)
 
     def _is_heard(self, at: float) -> None:
         """After a silence in which every word fell, none of them comes back."""
-        if at - self._heard_at > self.stands:
+        if self._is_over(self._silent_since, at):
             self._words.clear()
             self._lists.clear()
-        self._heard_at = max(self._heard_at, at)
+        self._silent_since = None
+
+    def _is_over(self, since: float | None, now: float) -> bool:
+        return since is not None and now - since > self.stands
 
     def _keep(self, thread: str, word: Word, at: float) -> None:
         kept = self._words.get(thread)
@@ -122,15 +135,15 @@ class Groups:
         """Those of `threads` that are in a group, in their order."""
         found = []
         with self._lock:
-            if now - self._heard_at > self.stands:
+            if self._is_over(self._silent_since, now):
                 return ()
             for thread in threads:
                 kept = self._words.get(thread)
                 if kept is None or kept.word.group is None:
                     continue
-                at, listed = self._lists.get(kept.word.project or "", (_LONG_AGO, frozenset[str]()))
-                is_told = now - at <= self.stands
-                found.append(Known(thread, kept.word.group, kept.word.name, is_told and thread in listed and kept.word.is_open, is_told))
+                project = kept.word.project or ""
+                listed = None if self._is_over(self._not_given_since.get(project), now) else self._lists.get(project)
+                found.append(Known(thread, kept.word.group, kept.word.name, listed is not None and thread in listed and kept.word.is_open, listed is not None))
         return tuple(found)
 
 

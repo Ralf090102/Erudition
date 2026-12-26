@@ -1431,15 +1431,22 @@ def check_an_open_group_is_remembered_and_its_others_are_folded_again(site: Call
 
 
 def check_the_panels_thread_stands_in_its_open_group_as_a_line(site: Callable[..., Site]) -> None:
-    """The fullest thread is in a group, and waits on an answer. Folded, the
-    group is another card, and the thread's line below stays in both."""
+    """The fullest thread is in a group. Folded, the group is another card,
+    which stays folded while the panel's title has the focus, by the keyboard
+    and after a way back: that title is no card of the group's."""
     s = site(baking, page_world)
     t3_groups(s.vault, thread_shop=BREAD, thread_dough=BREAD, thread_crust=BREAD)
     s = _started_again(s)
     page = s.page
     folds(page).wait_for(timeout=8_000)
     soon(page, lambda: "3 THREADS" in group(page).inner_text().upper())
-    assert page.locator("#working .feature h3").inner_text() == "Order form and prices"
+    title = page.locator("#working .feature h3 a")
+    assert title.inner_text() == "Order form and prices"
+    title.press("Enter")
+    page.wait_for_url("**/#/thread/thread-shop")
+    page.go_back()
+    settled(page)
+    assert (focused(page), is_unfolded(page)) == ("card thread-shop", False), (focused(page), is_unfolded(page))
     folds(page).click()
     line = group(page).locator(".shown-above")
     line.wait_for()
@@ -1456,6 +1463,45 @@ def _started_again(s: Site) -> Site:
     s.page = s.open(s.link)
     s.trouble.clear()
     return s
+
+
+def check_a_groups_card_says_what_its_threads_do_under_its_whole_name(site: Callable[..., Site]) -> None:
+    """The most urgent state and how many are in each, a project's letter only
+    beside another one, and a name that has no room on the screen whole in the
+    text and in its tip."""
+    long = ("Bread week and all " * 11)[:200].strip()
+    rows = [row(name, title, share, state, ridge=None, turns=None, frees=None) for name, title, share, state in (
+        ("thread-b", "Import the old tickets", 0.36, "working"), ("thread-c", "Weekly digest", 0.22, "working"), ("thread-d", "Shelf labels", 0.12, "idle"),
+        ("thread-e", "Oven times", 0.1, "waiting"), ("thread-f", "Flour prices", 0.08, "working"))]
+    given = grouped([*threads()[:1], *rows], {"works": (long, ["thread-b", "thread-c", "thread-d"]), "waits": ("Ovens", ["thread-e", "thread-f"])})
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    texts = [squeeze(text).upper() for text in inner_texts(page.locator("#app .group"))]
+    assert len(texts) == 2 and texts[0].startswith("3 THREADS · 2 WORKING BREAD WEEK AND ALL") and texts[0].endswith(" WORKING"), texts
+    assert texts[1].startswith("2 THREADS · 1 WORKING · 1 WAITING ON YOU OVENS OVEN TIMES") and texts[1].endswith(" WAITING ON YOU"), texts
+    name = page.locator("#app .group-name").first
+    assert name.text_content() == name.get_attribute("title") == long
+    assert name.locator("bdi").evaluate("el => el.scrollWidth > el.clientWidth") and name.bounding_box()["height"] < 30  # type: ignore[index]
+
+
+def check_a_group_folded_in_another_tab_stays_open_round_the_focus(site: Callable[..., Site]) -> None:
+    """Also when that is on the button of who else is open, or on one of their
+    links, which is no card of the group's."""
+    given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, {"g": 2}, ["g"])
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    others = page.locator("[data-k='others g']")
+    others.click()
+    for held in ("others g", "card g-more-1", "card thread-c"):
+        page.locator(f"[data-k='{held}']").focus()
+        given["grouped"][0]["is_open"] = False
+        poll(page)
+        page.wait_for_timeout(400)
+        assert is_unfolded(page) and focused(page) == held, held
+        page.locator("[data-k=title]").focus()
+        soon(page, lambda: not is_unfolded(page))
+        given["grouped"][0]["is_open"] = True
+        poll(page)
+        soon(page, lambda: is_unfolded(page))
+        settled(page)
 
 
 def check_a_thread_that_waits_in_a_folded_group_keeps_its_line(site: Callable[..., Site]) -> None:
@@ -1480,9 +1526,10 @@ def check_text_and_focus_stay_when_a_group_forms_round_their_thread(site: Callab
     """The text about compacting is typed in the panel while its thread joins
     a group, and the focus is on a card while a group forms round it: that
     group is open for as long as the focus stays in it, and nothing is
-    remembered."""
+    remembered. The threads work, so T3 Code is asked about each of them all
+    the time."""
     s = site(baking, page_world)
-    page = s.page
+    (s.vault.parent / "bin/t3-status").write_text("running", encoding="utf-8")
     t3_groups(s.vault, thread_shop=None, thread_dough=None, thread_crust=None, thread_beds=None)
     s = _started_again(s)
     page = s.page
@@ -1527,8 +1574,17 @@ def check_a_group_whose_last_thread_leaves_while_it_is_open_goes(site: Callable[
 
 
 def check_a_lone_thread_of_a_group_is_its_card_with_the_groups_name(site: Callable[..., Site]) -> None:
-    """In the panel too. A long name is cut there, and whole in its tip and
-    for a screen reader."""
+    """In the panel too, whole at each width when it is as long as names are.
+    A long one is cut there, and whole in its tip and for a screen reader."""
+    given = grouped(threads(), {"a": ("Bread week", ["thread-a"])})
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    cut = []
+    for width in (400, 560, 700, 820, 900, 1024, 1280, 1600, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        if page.locator("#working .feature .in-group").evaluate("el => el.scrollWidth > el.clientWidth"):
+            cut.append(width)
+    assert cut == [], cut
     long = "Bread week and everything that belongs to it " * 4
     given = grouped(threads(), {"a": (long.strip(), ["thread-a"]), "b": ("", ["thread-b"])})
     s = stubbed(site, given["threads"], grouped=given["grouped"])
