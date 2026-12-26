@@ -1,0 +1,14 @@
+{
+  "name": ["R4", "thread/app/How it got here", "a thread changes a note"],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "how", "how": "click"},
+    {"do": "outside", "what": "a thread compacts", "n": 72849, "about": "thread-bakery", "then": 1.2},
+    {"do": "outside", "what": "a thread asks", "n": 60569, "about": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery"},
+    {"do": "outside", "what": "a thread changes a note", "about": "thread-bakery", "n": 540}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “How it got here 3 items”; a new tab shows “How it got here 4 items”; a new tab shows “How it got here ×2”; a new tab shows “How it got here MultiEdit · 01-Projects/Bakery”"
+}

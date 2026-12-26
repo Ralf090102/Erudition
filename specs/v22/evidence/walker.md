@@ -84,6 +84,15 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 |---|---|---|---|
 | `errors-1` | 2 | A Daily note is held by another program as Home is read: a script fails (`unlinked` or `asDay` in `format.js`), and part of Home isn't drawn. | yes |
 
+## Left for 09
+
+- **No hour without a new find yet.** The sixth found one (`R2-7`). After it, 14 minutes with three walkers (`--seed after-the-sync`, 3,367 steps on the page) met the known faults 100 times and one flaw of the oracle, which is cured (`paths/compaction-beside-an-old-refusal.json`). No whole hour was walked with the code as it is now: after the sixth came the wait for the vault's sync, the pressing of "Sync now" for changed access files, and the rule that "Syncing…" ends.
+- **`R4-20`, not judged** (6 steps, `--seed lambda --page --walks 8 --walkers 1`; it failed each time it was played): "How it got here" is open, the thread compacts and asks, and then changes a note. The list stays at 3 items, a new tab shows 4. The page asks for the list again when the thread's tokens, compactions, state or subagents change (`askTree` in `thread.js`), and none did. Whether a real transcript can grow by an edit and keep its number of tokens has to be looked up: if it can't, the built vault has to raise it.
+- **39 of the 238 ways stayed under 20 for one of the two accounts** in the sixth hour, none under 16.
+- **One walk of the first hour broke off** by a flaw of the walker that wasn't found. None broke off since the cure in the fourth hour, which had another cause.
+- **Two faults that were planted by hand aren't found**: a view that is old and heals at its next question, a second later, and a race inside the server within one look.
+- **What no rule judges**: a note that is open beside the view may get old; a view is not compared with a new one while a form is open in it or a text is selected; "Saved" of the colours, "Keep" of two memories that say the same and "seen" of a thread are not looked up on the disk; "copy" is only tried by the owner; a message that names only the number of several drafts isn't held to each of them.
+
 ## Bombadil beside it
 
 Bombadil 0.9.0, tried once on the same built vault, in a sandbox without a network and in a folder that is gone again: 12 runs of 60 s, 12,855 actions (about 1,070 a minute in one browser), with four properties of our own written for it (typed text stays, no other host, no error, no marker of another account).
