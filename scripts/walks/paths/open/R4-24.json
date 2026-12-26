@@ -2,7 +2,10 @@
   "name": ["R4", "project/inputs again, after its server was gone", ""],
   "also": [
     ["R4", "thread/again, after its server was gone", ""],
-    ["R4", "thread/routine again, after its server was gone", ""]
+    ["R4", "thread/routine again, after its server was gone", ""],
+    ["R4", "settings appearance/again, after its server was gone", ""],
+    ["R4", "settings home/again, after its server was gone", ""],
+    ["R4", "settings context/again, after its server was gone", ""]
   ],
   "walker": "page",
   "steps": [

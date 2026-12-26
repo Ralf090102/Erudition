@@ -1,5 +1,6 @@
 {
   "name": ["R4", "settings access, until its tab is shown again", ""],
+  "also": [["R4", "settings about, until its tab is shown again", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-shop"},

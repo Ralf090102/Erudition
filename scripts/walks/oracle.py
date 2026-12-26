@@ -596,7 +596,7 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "",
                rights: Iterable[ledger.Right] = (), goes: str = "", asks: str = "") -> None:
-        self.claims = [one for one in self.claims if (one.tab, one.verb.removeprefix("undo "), one.about) != (tab, verb.removeprefix("undo "), about)]
+        self.claims = [one for one in self.claims if (one.tab, one.about) != (tab, about) or one.verb.removeprefix("undo ") != verb.removeprefix("undo ") and not one.verb.startswith("undo ")]
         failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
         meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
         for one in meanwhile:
