@@ -922,7 +922,7 @@ def _written(folders: Iterable[Path], sources: changes.Sources, shelves: _Shelve
 
     for name, provider in sessions.PROVIDERS.items():
         for folder in folders:
-            listed = sources.value(("transcripts", name, folder), partial(shelves.look, name, folder))
+            listed = sources.value(("transcripts as found", name, folder), partial(shelves.look, name, folder))
             if oldest := next(filter(None, (transcript(provider, *dated, folder) for dated in reversed(listed))), None):
                 begins.append(oldest.stamp.mtime / 1e9)
             for one in (transcript(provider, *dated, folder) for dated in listed):

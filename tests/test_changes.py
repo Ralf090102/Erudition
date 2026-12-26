@@ -344,6 +344,28 @@ def test_a_question_without_a_change_reads_and_builds_nothing(vault, tab, clock,
     assert (documents.vault.files_read, documents.built) == counted
 
 
+@pytest.mark.parametrize("is_turned", [False, True], ids=["in their order", "the other way round"])
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_documents_of_one_look_are_what_each_is_alone(vault, tab, clock, monkeypatch, account, is_turned):
+    """Questions of the same moment share a look and what was named on it, so
+    a name stands for one thing in every builder."""
+    page_world.declare_inputs(vault)
+    alone, together = tab(account), tab(account)
+    asked: dict[str, Callable[[Tab], tuple]] = {topic: lambda page, topic=topic: page.load(topic) for topic in alone.topics()}
+    asked["inputs"] = lambda page: page.get("/api/inputs", {"path": BAKERY})
+    each = [(name, asked[name]) for name in ([*asked][::-1] if is_turned else asked)]
+
+    def told(page: Tab) -> dict[str, tuple[int, dict]]:
+        found = {name: load(page) for name, load in each}
+        return {name: (status, {**document, "generated_at": None}) for name, (status, _, document) in found.items()}
+
+    told(alone)
+    said, look = told(alone), together.server.documents.look()
+    assert said["inputs"][1]["inputs"]["state"] == "ready"
+    monkeypatch.setattr(together.server.documents, "look", lambda max_age=0: look)
+    assert told(together) == said
+
+
 # --- what a document is built from --------------------------------------------------------------
 
 _SEEN: list[tuple[str, str]] = []
