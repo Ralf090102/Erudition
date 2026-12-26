@@ -389,7 +389,7 @@ class Walk:
         """One kind of control is as likely as another, however often it stands
         there, and one that was pressed least is likelier."""
         place = self.place(tab)
-        kinds: dict[str, list[str]] = {}
+        kinds: dict[Control, list[str]] = {}
         for key in dict.fromkeys(keys):
             if control := self.one.map.find(key, place):
                 kinds.setdefault(control, []).append(key)

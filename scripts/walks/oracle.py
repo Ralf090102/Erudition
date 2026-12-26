@@ -162,6 +162,8 @@ class Claim:
     """What the page said of it while its end was still to come."""
     form: str = ""
     """The form that asks for it, which stays open when it is refused."""
+    text: str = ""
+    """What its field said then. The form stays for a person who wrote on."""
 
 
 class Shown:
@@ -871,6 +873,7 @@ class Judge:
 
         self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == was else "its note has it",
                     rights=ledger.new_objective(tab, note, whole), goes=f"text {edit}")
+        self.claims[-1].form, self.claims[-1].text = edit, whole
         if note not in self.before:
             self.claims[-1].amid = ", after its note was renamed or deleted"
 
@@ -1183,6 +1186,8 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if "This is gone. Your text is still here" in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
+            if self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
+                self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
         for number, look in looks.items():
             self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
@@ -1363,6 +1368,8 @@ class Judge:
         What the server answered is so all the same, and why it failed is told.
         A button that asks nothing says why."""
         own = self.requests(claim, look)
+        if claim.verb == "sign out" and claim.holds() is None:
+            self.barred.add(claim.tab)  # its answer got lost, and the login is over
         if claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
             return
         if not own:
@@ -1391,6 +1398,8 @@ class Judge:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
         claim.heard += [text for _, _, text in look.said]
         failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
+        if failed:
+            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
         if not is_quiet or look.open and not failed:
             return
         self.claims.remove(claim)
@@ -1402,7 +1411,6 @@ class Judge:
             return
         is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
         if failed:
-            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
             self._reason(claim, look, failed[-1], self.disk())
         elif not is_there:
@@ -1411,6 +1419,8 @@ class Judge:
             self._is_dead(claim, look)
         elif own[-1]["end"] == "done":
             self._hold(claim, claim.holds(), "the server said that it did it")
+            if claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields):
+                return
             self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
         elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
@@ -1467,7 +1477,8 @@ class Judge:
 
     def is_shut_out(self, number: int, look: Look) -> bool:
         """Whether this tab shows no view any more, though nobody ended its login or took its access."""
-        return self.place(look) == "out" and not self.is_over(number) and not self.shut_out(number)
+        is_leaving = any(claim.tab == number and claim.verb == "sign out" for claim in self.claims)
+        return self.place(look) == "out" and not is_leaving and not self.is_over(number) and not self.shut_out(number)
 
     def is_out(self, account: str) -> bool:
         """Whether the approved access gives this account nothing, as its file says."""
