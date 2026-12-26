@@ -44,6 +44,8 @@ DONE = "what is done goes again"
 """A server that says that it did it, and leaves everything as it was."""
 NO_UNDO = """addEventListener("click", event => { if (event.target.closest?.('[data-k^="undo"]')) event.stopImmediatePropagation(); }, true)"""
 """A page whose Undo does nothing."""
+DEAD = """addEventListener("click", event => { if (event.target.closest?.('%s')) { event.stopImmediatePropagation(); event.preventDefault(); } }, true)"""
+"""A page with a button that does nothing."""
 SILENT = answers("/api/objectives", """body.request ? new Response('{"error": "Not now"}', {status: 409}) : null""") + """;
 (() => { const json = Response.prototype.json; Response.prototype.json = function () { return this.status === 409 ? new Promise(() => {}) : json.call(this); }; })()"""
 """A page that dies over the word that it failed."""
@@ -174,6 +176,9 @@ SAYS_DONE = [
 
 SAYS_NOT_DONE = [
     Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT),
+    Tooth("R2 approve, without a word", "Approve does nothing", [OPEN, press("approve d2", then=12)], DEAD % '[data-k^="approve "]'),
+    Tooth("R2 tick, without a word", "a box does nothing", TICK, DEAD % '[data-k^="objective "]'),
+    Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
     *(Tooth(f"R2 {verb}", f"it says that it failed, and it is done: {what}", steps, refused(path)) for verb, what, path, steps in (
         ("approve", "a draft is approved", "/api/drafts", [OPEN, press("approve d2"), SENT]),
         ("discard", "a draft is discarded", "/api/drafts", [OPEN, press("discard d2"), SENT]),

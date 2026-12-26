@@ -150,10 +150,10 @@ class Claim:
     when: dict[str, int] = field(default_factory=dict)
     """When its tab said each thing first since it began, by the page's clock."""
     others: int = 0
-    heard: list[str] = field(default_factory=list)
-    """What the page said of it while its end was still to come."""
     """How often another program wrote since, or another tab did something to
     the same: then only what the page says is done is held against the disk."""
+    heard: list[str] = field(default_factory=list)
+    """What the page said of it while its end was still to come."""
 
 
 class Shown:
@@ -1191,7 +1191,7 @@ class Judge:
                 if claim.verb == "sign out":
                     self.barred.add(claim.tab)
                 self.past.append(claim)
-            elif self.stage.elapsed - claim.began > (QUIET if not claim.toast and is_quiet and not look.open else 60):
+            elif self.stage.elapsed - claim.began > (QUIET if not (claim.toast and claim.is_held) and is_quiet and not look.open else 60):
                 self.claims.remove(claim)
                 self._unsaid(replace(claim, heard=new), look)
             else:
@@ -1199,9 +1199,13 @@ class Judge:
 
     def _unsaid(self, claim: Claim, look: Look) -> None:
         """The page has no words of its own for how this ends, or says none.
-        What the server answered is so all the same, and why it failed is told."""
+        What the server answered is so all the same, and why it failed is told.
+        A button that asks nothing says why."""
         own = self.requests(claim, look)
-        if not own or claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
+        if claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
+            return
+        if not own:
+            self._is_dead(claim, look)
             return
         if own[-1]["end"] == "done" and not claim.others:
             self._hold(claim, claim.holds(), "the server said that it did it")
@@ -1209,6 +1213,11 @@ class Judge:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
         if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard:
             self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+
+    def _is_dead(self, claim: Claim, look: Look) -> None:
+        """The button was there, what it does isn't so, and the page neither asked its server nor said a word."""
+        if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
+            self._say("R2", f"{claim.verb}, without a word", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
@@ -1228,6 +1237,8 @@ class Judge:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
         elif not is_there:
             self._hold(claim, claim.holds(), "its form went as if it were done")
+        elif not self.requests(claim, look):
+            self._is_dead(claim, look)
 
     def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
         """What the page sent for this claim: the changes of its kind that name

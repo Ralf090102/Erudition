@@ -203,9 +203,10 @@ UNSET = {"accent": "", "appearance": "system", "breakdown_open": "largest", "idl
 
 
 def setting(tab: int, account: str, name: str, was: str) -> list[Right]:
-    """One setting of this account, and all others as they are unset where the account had none."""
+    """One setting of this account, and each that it hadn't, as it is unset."""
     who = account or "personal"
-    free = {f"/{who}/{one}: {json.dumps(value)}" for one, value in UNSET.items()} if who not in json.loads(was or "{}") else set()
+    had = json.loads(was or "{}").get(who, {})
+    free = {f"/{who}/{one}: {json.dumps(value)}" for one, value in UNSET.items() if one not in had}
     return [Right(tab, "set", _files(r"my-vault/\.erudition/ui-settings\.json"), lambda line: line.startswith(f"/{who}/{name}: ") or line in free)]
 
 
