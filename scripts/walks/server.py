@@ -30,7 +30,7 @@ import traceback
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
 
@@ -136,7 +136,7 @@ NOT_ASKED = {
 }
 """Routes of the server that no read or write asks, each with its reason."""
 WRITES = ("approve", "discard", "edit", "capture", "add-objective", "tick", "untick", "reword", "move", "change-memory", "delete-memory",
-          "restore-memory", "keep-memory", "set", "turn", "undo-setting", "compact", "seen", "sync", "refresh")
+          "restore-memory", "keep-memory", "set", "turn", "undo-setting", "compact", "seen", "sync", "refresh", "fold-group")
 """The first words of what `writes` gives."""
 FIRST = {"change-memory": ("read memories",), "delete-memory": ("read memories",), "restore-memory": ("read memories", "write delete-memory", "read memories"),
          "keep-memory": ("read memory-tidy",), "undo-setting": ("write turn",)}
@@ -173,6 +173,7 @@ def writes(tab: Tab, n: int, today: str) -> Iterator[tuple[str, Callable[[str], 
     if listed and listed.is_made:
         yield from _memory_writes(listed.document)
     yield from _setting_writes(tab)
+    yield from _group_writes(tab)
     yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
@@ -291,10 +292,26 @@ def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             yield f"undo-setting {one.get('key', '')}", lambda text, id=one["id"]: Write("/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer, lambda was, now: None)
 
 
+def _group_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    """Opens each group that is folded, and folds one that is open. A group can
+    go as its button is pressed, so there is always one."""
+    shown = {one["id"]: one["is_open"] for one in tab.document("active").get("grouped", [])}
+    for id, is_open in (shown or {world.BREAD: False}).items():
+        def holds(was: Files, now: Files, id: str = id, to: bool = not is_open) -> str | None:
+            kept = json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(tab.account or "personal", {}).get("open_groups", [])
+            return None if (id in kept) == to else f"the open groups are {kept}"
+
+        yield f"fold-group {id}", lambda text, id=id, to=not is_open, holds=holds: Write("/api/fold-group", {"group": id, "open": to}, lambda answer: answer.get("ok") is True, holds)
+
+
 # --- one try ------------------------------------------------------------------------------------
 
 PROGRESS_AFTER = (12.0, 305.0)
 """When the server has looked at subagents at work again, and at some that stand still."""
+HEARS = 1.5
+"""Seconds that a new server gets to hear T3 Code's groups."""
+GROUPS_AFTER = (16.0, 61.0)
+"""When the server has heard T3 Code's lists again, and those that it was given none of."""
 VOLATILE = {"generated_at"}
 """When a document was built: a new server builds it now."""
 
@@ -416,10 +433,11 @@ class Try:
         if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
             self.stage.settle(0)
             self._compare(news)
-            for later in PROGRESS_AFTER:
-                if any(one.place.startswith("server: thread/subagents") for one in self.found):
-                    self.found.clear()
-                    self._compare(self._goes_on(later))
+            for places, afters in ((("thread/subagents",), PROGRESS_AFTER), (("active/grouped", "project/grouped"), GROUPS_AFTER)):
+                for later in afters:
+                    if any(one.place.removeprefix("server: ").startswith(places) for one in self.found):
+                        self.found.clear()
+                        self._compare(self._goes_on(later))
         return True
 
     def _goes_on(self, seconds: float) -> bool:
@@ -446,12 +464,16 @@ class Try:
         heard = self._heard() if lives else None
         if heard is None:
             return None
+        groups = world.Groups.read(self.stage.vault.parent / "bin")
+        for thread, said in heard["words"].items():  # a quiet thread's word can be older than the list, and a new server would hear both now
+            said.update(groups.said(thread))
         new = self.stage.fork({"version": self.stage.version, "heard": heard, "logins": [[tab.account or "personal", tab.thread] for tab in lives]})
+        until = time.monotonic() + HEARS
         try:
             for tab, key in zip(lives, new["keys"], strict=True):
                 for topic, held in tab.held.items():
                     kind, _, about = topic.partition(":")
-                    self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)), is_told=bool(held.tag))
+                    self._same(kind, about, *self._with_groups(held, until, lambda key=key, kind=kind, about=about: self.stage.ask(new["origin"], key, *TOPIC[kind](about))), is_told=bool(held.tag))
                 for what in list(tab.read):
                     kind, _, about = what.partition(" ")
                     self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
@@ -477,6 +499,20 @@ class Try:
             if words(now) == self.words:
                 return now
         return None
+
+    def _with_groups(self, own: Answer, until: float, ask: Callable[[], Answer]) -> tuple[Answer, Answer]:
+        """What the running server said and what a new one says, which hears T3
+        Code's groups while it answers, `until` then. While T3 Code gives no answer, only the
+        running one can know them, and neither is held to them."""
+        while True:
+            new = ask()
+            if not own.is_made or not new.is_made or "grouped" not in own.document:
+                return own, new
+            if not world.tells_groups(self.stage.vault.parent / "bin"):
+                return replace(own, document={**own.document, "grouped": []}), replace(new, document={**new.document, "grouped": []})
+            if own.document["grouped"] == new.document["grouped"] or time.monotonic() > until:
+                return own, new
+            time.sleep(0.01)
 
     @staticmethod
     def _ready(ask: Callable[[str, str, Body | None], Answer], key: str, kind: str, about: str) -> Answer:
@@ -813,5 +849,5 @@ def simpler(step: Step) -> Iterator[Step]:
         yield {key: value for key, value in step.items() if key != "about"}
     if step["do"] == "outside" and step["n"] > 5:
         yield from ({**step, "n": n} for n in range(3))
-    if step["do"] == "write" and step["what"].split(" ")[0] in ("approve", "discard", "tick", "untick", "move", "set", "turn", "seen", "sync", "refresh") and "text" in step:
+    if step["do"] == "write" and step["what"].split(" ")[0] in ("approve", "discard", "tick", "untick", "move", "set", "turn", "seen", "sync", "refresh", "fold-group") and "text" in step:
         yield {key: value for key, value in step.items() if key not in ("text", "n")}

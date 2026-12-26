@@ -348,6 +348,36 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .figures { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .figures .numeral { font-size: var(--typography-numeral-card-font-size); }
 .state { display: flex; align-items: center; }
+/* The name of the group that a card's thread stands for alone. */
+.where > span + .in-group { flex: 1 1 6em; }
+.in-group { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A group of threads, from groups.js. Folded it is a card among the others,
+   all of which opens it; open it is as wide as the view, with its threads'
+   cards in it. */
+.group { align-content: start; }
+.group .where { flex-wrap: wrap; gap: 4px; }
+.group .cards .where { flex-wrap: nowrap; gap: 0; }
+.group > .where .tile, .group-head .tile { margin: 0; }
+.group .where > .tile + span { margin-left: 4px; }
+.group-name { display: flex; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; border: 0; background: none; padding: 0; font: inherit; text-align: left; border-radius: var(--rounded-key); }
+.group-name:is(:hover, :active) { background: none; }
+.group-name:hover bdi { text-decoration: underline; text-underline-offset: 3px; }
+.group-name bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.group-name::after { content: ""; position: absolute; inset: 0; border-radius: var(--rounded-card); }
+.group .chevron { flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid var(--text-muted); border-right: 0; }
+.group-name[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.group .fullest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group.open { grid-column: 1 / -1; gap: var(--spacing-md); }
+.group-head { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.group.open .cards { margin-top: 0; }
+.group .cards .thread-card { background: var(--canvas); }
+.group h4 { margin: 0; }
+.shown-above { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.shown-above .title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.others { display: grid; gap: 6px; justify-items: start; }
+.others ul { display: grid; gap: 6px; width: 100%; }
+.others li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
 
 @media (forced-colors: active) {
   .part, .swatch, .preview span, .dot, .bar > i, .mini b, .tile, .brand .mark { forced-color-adjust: none; }

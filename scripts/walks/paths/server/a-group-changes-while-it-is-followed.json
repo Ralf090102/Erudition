@@ -1,0 +1,20 @@
+{
+  "name": "A group forms, is opened and folded, loses a thread, gets another name and is settled, while T3 Code goes silent on the way",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "then": 20},
+    {"do": "write", "tab": 0, "what": "fold-group g-bread"},
+    {"do": "write", "tab": 1, "what": "fold-group g-bread"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 7, "then": 20},
+    {"do": "write", "tab": 0, "what": "fold-group g-bread"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 63, "then": 20},
+    {"do": "outside", "what": "T3 Code is silent", "n": 0},
+    {"do": "outside", "what": "a thread goes on", "n": 3},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 1},
+    {"do": "outside", "what": "T3 Code is well", "n": 0, "then": 61},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 19, "then": 20},
+    {"do": "server", "what": "starts again"}
+  ]
+}

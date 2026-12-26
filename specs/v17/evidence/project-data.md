@@ -274,7 +274,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
   ],
   "total": 4,
   "more": 0
- }
+ },
+ "grouped": []
 }
 ```
 

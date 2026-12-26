@@ -62,6 +62,7 @@
 .cards .thread-card { position: relative; }
 .cards .thread-card .card-title a::after { content: ""; position: absolute; inset: 0; border-radius: var(--rounded-card); }
 .cards .thread-card:hover { border-color: var(--text-muted); }
+.cards .group.open:hover { border-color: var(--border); }
 
 /* The one filled button of a view. */
 .button.filled { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }

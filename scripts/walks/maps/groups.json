@@ -1,0 +1,10 @@
+{
+  "controls": [
+    {"k": "group *", "does": "opens a group of T3 Code's threads, or folds it", "kind": "write", "on": ["home", "project"], "after": "two of the person's threads are in one group", "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"], "before": [{"do": "outside", "what": "a thread begins", "fit": [6, 1]}, {"do": "outside", "what": "a thread joins, leaves or renames a group", "fit": [5, 0]}]},
+    {"k": "others *", "does": "lists the group's open threads that aren't on Home, or folds them again", "kind": "show", "on": ["home", "project"], "after": "a thread of an open group is quiet for long", "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"], "before": [{"do": "outside", "what": "a thread begins", "fit": [6, 1]}, {"do": "outside", "what": "a thread joins, leaves or renames a group", "fit": [5, 0], "then": 20}], "open": "group *"}
+  ],
+  "named": [
+    {"in": "groups.js", "by": "key", "k": ["others *"]},
+    {"in": "groups.js", "by": "cardKey(one)", "k": ["card *"]}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "a group is opened and folded at once, and opened in another tab a while later",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "then": 20},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 1, "k": "group g-bread", "how": "Enter", "then": 0},
+    {"do": "press", "tab": 1, "k": "group g-bread", "how": "Space"},
+    {"do": "press", "tab": 0, "k": "group g-bread", "how": "click"},
+    {"do": "press", "tab": 1, "k": "others g-bread", "how": "click"}
+  ]
+}

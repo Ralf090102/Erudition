@@ -26,7 +26,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import accesspage, changes, dailynote, door, home, lint, syncing, threadpage, ui
+from erudition import accesspage, changes, dailynote, door, home, lint, syncing, threadgroups, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
 from test_page_data import ASKED, Page, append, plant_threads
@@ -1592,7 +1592,7 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
               ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
               ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
               (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
-              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}),
+              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True}), ("/api/fold-group", {"group": "bread", "open": True}),
               ("/api/unnamed", {**thread, "at": "2026-03-10T07:05:00.000Z"})]
     assert {path for path, _ in asked} >= {*ui._ROUTES, *accesspage.ROUTES}
     return asked
@@ -1671,3 +1671,47 @@ def test_one_of_them_that_nobody_could_open_is_read_at_the_next_question(vault, 
     held.paths = {}
     page.tags("home")
     assert row() == (True, True)
+
+
+# --- the groups of T3 Code (v22/07) -----------------------------------------------------------------
+
+
+@pytest.fixture
+def grouped(vault, tab, clock) -> Tab:
+    """The personal page, told by T3 Code that both of its threads and one
+    that a session wrote in yesterday are a group."""
+    quiet = page_world.Transcript("66666666-2222-4333-8444-555555555555", vault.parent / "code/Shop-Site")
+    quiet.prompt("Order the flour")
+    quiet.lines = [line.replace("2026-03-10", "2026-03-09") for line in quiet.lines]
+    threadpage.bind(vault, "thread-quiet", str(quiet.save(personal_config_dir())))
+    page = tab()
+    page.server.t3.groups.hear_list("p-page", dict.fromkeys(("thread-garden", "thread-bakery", "thread-quiet"), BREAD), time.monotonic())
+    return page
+
+
+BREAD = threadgroups.Word("p-page", "bread", "Bread week", True)
+
+
+@pytest.mark.parametrize("kind", ["active", "project"])
+def test_every_file_a_group_is_made_of_makes_its_document_old(vault, grouped, kind):
+    """The transcript of the thread that isn't on Home, and which groups the
+    account has open."""
+    topic = {"active": "active", "project": "project:01-Projects/Bakery/Bakery.md"}[kind]
+    assert unnamed(grouped, topic, vault) == []
+    [row] = grouped.load(topic)[2]["grouped"]
+    assert [one["title"] for one in row["more"]] == ["Order the flour"]
+
+
+def test_what_t3_code_says_of_a_group_moves_the_two_documents_that_show_it(vault, grouped):
+    page, groups = grouped, grouped.server.t3.groups
+    before = settled(page)
+    groups.hear_list("p-page", dict.fromkeys(("thread-garden", "thread-bakery", "thread-quiet"), BREAD), time.monotonic())
+    assert moved(page, before) == set(), "the same word heard again"
+    groups.hear("thread-quiet", BREAD._replace(group=None, name=""), time.monotonic())
+    assert moved(page, before) == {"active", "project"}, "the Garden's page says how many are elsewhere"
+    before = settled(page)
+    threadpage.fold_group(vault, "acme", "bread", True)
+    assert page.load("active")[2]["grouped"][0]["is_open"] is False
+    threadpage.fold_group(vault, "personal", "bread", True)
+    assert {"active", "project"} <= moved(page, before) and page.load("active")[2]["grouped"][0]["is_open"] is True
+

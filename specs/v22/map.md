@@ -61,6 +61,13 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `whole log` | leads to the whole Log | lead | home |  |
 | `refresh` | loads Home again | ask | home |  |
 
+## Controls: groups
+
+| Control | What it does | Kind | Where | What it needs |
+|---|---|---|---|---|
+| `group *` | opens a group of T3 Code's threads, or folds it | write | home, project | two of the person's threads are in one group; a thread begins; a thread joins, leaves or renames a group |
+| `others *` | lists the group's open threads that aren't on Home, or folds them again | show | home, project | a thread of an open group is quiet for long; open `group *`; a thread begins; a thread joins, leaves or renames a group |
+
 ## Controls: memories
 
 | Control | What it does | Kind | Where | What it needs |
@@ -271,6 +278,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a thread ends | T3 Code no longer lists the thread as it did | thread, home, project | thread |
 | a thread begins a new session | a new session of the same account starts in the thread, as after /clear | thread, home, project | thread |
 | a thread begins | a session starts in a thread that Home didn't know | home, thread, project |  |
+| a thread joins, leaves or renames a group | a thread joins a group of T3 Code's, leaves it, gives it another name or is settled, or all threads are put into one | home, project | thread |
 | a subagent begins | a session starts a subagent in the background | thread, project | thread |
 | a subagent goes on | a subagent reads more, and its session stands still | thread, project | thread |
 | a subagent ends | a subagent's end is told to its session | thread, project | thread |
