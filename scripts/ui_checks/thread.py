@@ -531,20 +531,31 @@ def check_a_daily_that_cant_be_read_is_told_beside_a_thread(site: Callable[..., 
         close_tab(page)
 
 
+def stays_unknown(page: Page) -> None:
+    """No server tells of such a thread, and that isn't the news that it is gone."""
+    for _ in range(3):
+        with page.expect_response("**/api/changes"):
+            page.clock.fast_forward(1_000)
+        settled(page)
+    assert page.get_by_text("Erudition doesn't know what runs in this thread.").count() == 1
+    assert page.get_by_text("couldn't be loaded").count() == 0
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator("#needs").count() == 1, "the drafts are known all the same"
+    stays_unknown(page)
+    assert page.locator("#needs").count() == 1
     threadpage.bind(s.vault, "thread-new", str(s.vault.parent / "home/.claude/projects/-code/44444444-2222-4333-8444-555555555555.jsonl"))
     new = s.beside("thread-new")
     new.get_by_text("This thread has just started.").wait_for()
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    go(page, "#/log")
-    go(page, "#/thread")
-    page.get_by_text("The story couldn't be read. disk full").wait_for()
+    page.clock.fast_forward(10_000)
+    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=4_000)
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -1147,6 +1158,7 @@ def check_a_thread_the_account_may_not_see_shows_nothing_of_it(site: Callable[..
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator(".thread-panel, #fills, #story").count() == 0
     assert "Plan the beds" not in (page.locator("#app").text_content() or "")
+    stays_unknown(page)
 
 
 def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> None:

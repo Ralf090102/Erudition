@@ -1,0 +1,9 @@
+{
+  "name": "a program rewords an objective while the list of all is open: the list follows",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "an objective is reworded", "n": 59523}
+  ]
+}

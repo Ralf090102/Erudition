@@ -7,14 +7,14 @@ The faults are those of [walker.md](../../evidence/walker.md). They are put side
 | Set | Cause | Faults | Cure | Files |
 |---|---|---|---|---|
 | **A, what the page says before it is done** | "Approved." and "Added to inbox" stand for six seconds before anything is sent, and nothing holds the page back or tells the person if it then doesn't happen | `R1-1`, `R2-1`, `R2-3`, `R2-4`, `R2-6`, `R2-8` | See "Set A" | `state.js`, `drafts.js`, `capture.js`, `toasts.js`, `server.js` (`leave`), `app.js` |
-| **B, a change without an answer** | A change is a question that is asked once. When its answer is lost, neither the page nor the person can tell whether it was done, and asked again it meets its own work | `R2-2`, `R2-5`, `R1-3`, `R4-7`, `R4-9`, `R2-10` | See "Set B" | `server.js` (`call`), `ui.py` (`_answer`), `dom.js` (`editForm`), `note.js`, `objectives.js`, `memories.js`, `settings.js`, `rail.js`, `context.js` |
+| **B, a change without an answer** | A change is a question that is asked once. When its answer is lost, neither the page nor the person can tell whether it was done, and asked again it meets its own work | `R2-2`, `R2-5`, `R1-3`, `R4-7`, `R4-9`, `R2-10`, `R4-29` | See "Set B" | `server.js` (`call`), `ui.py` (`_answer`), `dom.js` (`editForm`), `note.js`, `objectives.js`, `memories.js`, `settings.js`, `rail.js`, `context.js` |
 | **C, a file that is held is taken for one that isn't there** | What reads the vault for the page leaves out what it can't read, and says so in a place that the caller doesn't look at | `R2-7`, `R2-12`, `R4-26`, `R4-18`, `errors-1` | The reader says "can't be read now" in the answer itself, and the page keeps what it had with that sentence. A draft whose project's note can't be read is refused with a reason and stays in the list | `pending.py`, `memories.py`, `memoryuse.py`, `project.py`, `home.py`, `objectives.py`, `format.js` |
 | **D, a question that fails once or never ends** | Only `live.js` asks again, and only for the documents a view follows; every other load waits for ever or gives up for good | `R4-21`, `R4-22`, `R4-23`, `R4-24`, `R4-19`, `R4-5` | `read` gives up after 20 s with "no answer". What a view shows beside its documents is told to `live.beside`, so that `live.js` asks again for whatever failed, after 1.5 s and then ever more seldom, up to once a minute | `server.js`, `live.js`, `project.js`, `thread.js`, `peek.js`, `search.js`, `access.js`, `machines.js`, `story.js` |
 | **E, what was shown stays although the right to it is gone** | A view waits while a person types, and a panel beside the view isn't asked for again | `R3-1`, `R3-3`, `R3-4`, `R3-5` (`R3-2` goes with D1) | When an account's access has changed, the page doesn't wait: what stands outside the open form is drawn anew at once, and the open note and list are asked for again. **It only takes away sooner what the server already refuses.** The user hears of it before it is merged | `live.js`, `app.js`, `peek.js`, `loadtree.js`, `waiting.js` |
 | **F, a day goes by** | A view is drawn when its document changes, and an age changes without one | `R4-16`, `R4-27`, `R4-15` | Home's document names its day, and a view that shows ages is drawn anew once they read otherwise. `R4-15` goes with D1 | `home.py`, `app.js`, `home.js`, `log.js`, `health.js` |
 | **G, a text whose note goes** | The edit belongs to a place in a document, and when the place is gone no view shows it | `R1-2` | As drafts do it (`editsWithout`): the view that would have held it shows the text with "This is gone. Your text is still here to copy." | `objectives.js`, `project.js`, `note.js` |
 
-`R4-1` to `R4-4`, `R4-8` and `R3-2` are D1's; `R2-11`, `errors-2` and the sets C, D and F are cured (`walks.md`).
+`R4-1` to `R4-3`, `R4-8` and `R3-2` were D1's; those, `R2-11`, `errors-2`, `R1-2` and the sets C, D and F are cured (`walks.md`). `R4-4` still fails.
 
 ### Set A
 
@@ -43,7 +43,8 @@ An id is no right: the server looks at the login first, as for every question, a
 | Fault | Why it isn't above the bar |
 |---|---|
 | `R2-9` | A tab that is closed within the five seconds in which nobody can know yet that the server died |
-| `R4-6`, `R4-25`, `R4-12` | A transcript deleted by hand while the page is open; a new server knows. Nothing is shown that the account may not see |
+| `R4-6`, `R4-25` | A transcript deleted by hand while the page is open; a new server knows. Nothing is shown that the account may not see |
+| `R4-12` | The page of a thread in which no session has begun follows what waits within ten seconds, not within one |
 | `R4-10`, `R4-11`, `R4-14`, `R4-17` | One word or number of "How it got here" is old until the thread is opened again |
 | `R4-13` | "1 selected" beside a draft whose neighbour went: the buttons do what they say |
 | `R4-28` | Two changes of access within one second |

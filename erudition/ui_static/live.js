@@ -10,7 +10,7 @@ import {S, $, draw} from "./state.js";
 import {h} from "./dom.js";
 import {READ_MS, question, tagOf} from "./server.js";
 
-const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000;
+const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000, UNTOLD_MS = 10_000;
 const loads = new Map();
 let shown = () => [], timer = 0, asking = false, atOnce = false;
 
@@ -107,13 +107,16 @@ async function compare() {
 }
 /* What the answer means for one topic, and in how long it may be loaded. An
    answer is about the document that was named: one loaded or asked for since
-   is newer. */
+   is newer. One that came without a tag (of a thread in which no session has
+   begun) isn't gone when the server knows none either: it is loaded again now
+   and then, since nobody tells what changes in it. */
 function changed(topic, had, now) {
   const load = loadOf(topic.name);
   if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
     load.tried = undefined;
     if (!topic.held()) return EVERY_MS;
+    if (!had && topic.held() !== STALE) return performance.now() - load.at < UNTOLD_MS ? EVERY_MS : again(topic, load, () => {});
     counted(load, load.asked + 1);
     topic.lost();
     return EVERY_MS;

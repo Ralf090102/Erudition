@@ -212,6 +212,15 @@ def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, bo
     assert post(visit(account), path, body)[0] != 500
 
 
+def test_a_project_note_that_ends_in_capitals_opens_without_boxes_to_tick(visit, vault):
+    server = visit("")
+    note = vault / "01-Projects/Bakery/PLAN.MD"
+    note.write_text((vault / BAKERY).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    status, said = post(server, "/api/note", {"path": "01-Projects/Bakery/PLAN.MD"})
+    assert (status, said["path"], said["objectives"]) == (200, "01-Projects/Bakery/PLAN.MD", None)
+    assert post(server, "/api/note", {"path": BAKERY})[1]["objectives"]["sections"]
+
+
 def test_a_split_runs_under_the_login_of_the_threads_account(visit, vault, tmp_path):
     """The stand-in for `claude` writes down the config folder it was given."""
     told = tmp_path / "told"

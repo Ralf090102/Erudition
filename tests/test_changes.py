@@ -1319,6 +1319,14 @@ def test_a_note_and_objectives_an_account_may_no_longer_read_are_gone_at_its_nex
     assert page.tags(*topics) == mine
 
 
+def test_the_list_of_all_objectives_offers_a_change_only_where_the_account_may_write(vault, tab, clock):
+    page = tab()
+    approved(vault)
+    offered = {whose: {one["name"]: one["writable"] for one in who.load("objectives")[2]["projects"]}
+               for whose, who in (("personal", page), ("acme", page.beside("acme")))}
+    assert offered == {"personal": {"Bakery": True, "Garden": True}, "acme": {"Bakery": True, "Garden": False}}
+
+
 def test_memories_of_a_folder_an_account_no_longer_has_are_gone_at_its_next_question(vault, tab, clock):
     recipe(".claude-acme/projects/-code-new")
     recipe(".claude-acme/projects/-code-shop-site")

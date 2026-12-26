@@ -1784,12 +1784,12 @@ class Server(_Listener):
 
     def _note(self, sources: changes.Sources, view: AccountView | None, path: str) -> dict[str, Any]:
         """The note, where it lies, and the objectives to tick of a project's
-        or an area's, None for any other."""
+        or an area's, None for any other. No project or area ends in `.MD`."""
         vault = self.config.vault_path
         rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
         sources.file(vault / WORKDIR / _SEARCH_INDEX)
         note = reader.note(vault, rel, view, sources.scan)
-        has_objectives = any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
+        has_objectives = note["path"].endswith(".md") and any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
         return {**note, "open": home.note_link(vault, note["path"])["open"],
                 "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
 
