@@ -41,6 +41,8 @@ LONG = 9.0
 """Seconds in which a change is sent after its Undo, asked for again and answered."""
 CHANGES = ("write", "hold", "undo")
 OFTEN = (*CHANGES, "field")
+SORTS = {"lost": "is done and not heard of", "never": "is done and not heard of", "failed": "isn't done", "server": "isn't done", "outside": "is refused", "slow": "is late", "held": "is late"}
+"""What becomes of a change by each trouble: a change meets one of each sort before it meets the next of any."""
 HOLDS = ("a file is held", "the vault is being written")
 THREATS = ({"do": "server", "what": "is killed"}, {"do": "server", "what": "starts again"}, {"do": "server", "what": "comes back in a new version"}, {"do": "night"},
            {"do": "go"}, {"do": "reload"}, {"do": "hide"}, {"do": "key", "key": "Escape"})
@@ -74,7 +76,7 @@ class Chooser:
         what threatens it, and each view what happens around it."""
         self.controls = [one for one in whole.controls if not one.more.get("generic")]
         self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
-        """What a person's text or a change hangs on is done three times as often."""
+        """What a person's text or a change hangs on is done three times as often, and a text is saved five times as often."""
         self.owners = {one.k for one in self.controls if one.more.get("who") == "owner"}
         """What only the owner has is done twice as often, as no other account does it as well."""
 
@@ -84,7 +86,7 @@ class Chooser:
         return lot.choice(sorted(them, key=self._weight)[:among])
 
     def _weight(self, one: tuple[str, str]) -> float:
-        times = (3 if one[0] in self.often else 1) * (2 if one[0] in self.owners else 1)
+        times = (5 if one[0].startswith("save ") else 3 if one[0] in self.often else 1) * (2 if one[0] in self.owners else 1)
         return (self.done[one] + self.missed[one] / 4) / times + (0 if self._is_own(one) else 2)
 
     def _is_own(self, one: tuple[str, str]) -> bool:
@@ -118,7 +120,15 @@ class Chooser:
             return self.met_least(lot, f"{change}, as it was", aimed)
         them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
         is_new = any(not self.met[change, title(one)] for one in them)
-        return self.met_least(lot, change, them) if lot.random() < (0.75 if is_new else 0.15) else None
+        if lot.random() >= (0.75 if is_new else 0.15):
+            return None
+        sorts: dict[str, list[dict[str, Any]]] = {}
+        for one in them:
+            sorts.setdefault(SORTS[one.get("how", one["do"])], []).append(one)
+        names = lot.sample(list(sorts), len(sorts))
+        least = min(names, key=lambda name: self.met[change, name] + (0 if self._is_own((change, name)) else 1))
+        self.met[change, least] += 1
+        return self.met_least(lot, change, sorts[least])
 
     def writes_on(self, lot: random.Random, change: str) -> bool:
         """Whether who saves a text goes on writing before it is answered."""
