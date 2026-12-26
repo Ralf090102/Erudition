@@ -487,6 +487,7 @@
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },
     untold: () => untold,
+    now: () => now,
     forms, openForms, inHand,
     /* Lets go of the field that a person writes in or of what they selected, and says which it was. */
     rest() {
