@@ -843,6 +843,7 @@ def sweep_page(world: World, account: str) -> None:
         for query in ("7f3a", "personal", "why", "see"):
             for project in (None, "Personal", "Tundra", "Acme"):
                 ask(f"search {query} {project}, {state}", "/api/search", {"query": query, "project": project, "archive": True})
+        ask(f"objectives of all, {state}", "/api/objectives", {})
         ask(f"memories, {state}", "/api/memories", {})
         for id, version in strange:
             ask(f"memory change, {state}", "/api/memories/change", {"id": id, "version": version, "text": "---\nname: x\n---\n\nx\n"})
@@ -1116,6 +1117,7 @@ THREAD_SHOWS = {
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a",
                                          "{OWN}-group-7f3a", "{OWN}-quiet-7f3a", '"elsewhere": 1'],
+    "objectives of all": ["{OWN}-objective-7f3a"],
     "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],

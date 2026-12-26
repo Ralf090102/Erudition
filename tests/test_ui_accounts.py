@@ -991,6 +991,32 @@ def test_the_state_says_that_the_switch_is_still_turning(open_door, monkeypatch)
         assert (said["turning"], said["on"]) == (None, False)
 
 
+def test_home_says_to_the_owner_alone_that_the_machine_pages_changed(open_door, monkeypatch):
+    """By a word that is another one, and tells nothing else: the page of
+    another machine has it too. A tab that shows them asks again then."""
+    owner, acme, host = open_door.tab_here(), open_door.tab("acme"), open_door.server.host
+
+    def mark(tab: Client = owner) -> str | None:
+        return json.loads(tab.ask("GET", "/api/home?poll=1")[1]).get("machines_mark")
+
+    def turn_off() -> None:
+        assert owner.told("/api/machines/switch", {"on": False})["on"] is False
+
+    [one] = owner.told("/api/machines/state")["paired"]
+    code = owner.told("/api/machines/code", {})["code"]
+    marks = [mark()]
+    assert mark() == marks[0] == mark(open_door.tab()) and mark(acme) is None
+    for change in (lambda: owner.told("/api/machines/code", {}), lambda: setattr(host, "trouble", "Something stands against it."),
+                   lambda: owner.told("/api/machines/remove", {"id": one["id"]}), turn_off):
+        ui_world.let_the_clock_tick()
+        change()
+        marks.append(mark())
+    assert len(set(marks)) == len(marks) - 1, "a code in place of an open one says the same"
+    assert all(len(one) == 16 for one in marks) and code not in marks
+    monkeypatch.setattr(door, "RELEASED", False)
+    assert mark() is None
+
+
 def test_a_login_of_the_door_ends_with_its_accounts_place(open_door, vault):
     acme, personal = open_door.tab("acme"), open_door.tab()
     approved_without_acme(vault)

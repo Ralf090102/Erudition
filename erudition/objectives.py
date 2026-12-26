@@ -234,6 +234,15 @@ def read(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | No
     return _listed(*page, _may_write(clean, view))
 
 
+def around(item: dict) -> dict[str, str]:
+    """What the item's line holds `before` and `after` its text, so that the
+    text is sent once: the line, which a change names, is the three in a row.
+    Where a stamp stands in the middle of the text it is the `line` whole."""
+    line, text = item["line"], item["text"]
+    before, found, after = line.partition(text) if text else (line, "", "")
+    return {"before": before, "after": after} if found == text else {"line": line}
+
+
 def change(
     config: EruditionConfig, rel: str, request: dict, view: AccountView | None = None, today: dt.date | None = None
 ) -> dict:

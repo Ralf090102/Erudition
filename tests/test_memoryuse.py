@@ -1022,6 +1022,33 @@ def test_a_session_that_goes_on_meanwhile_doesnt_keep_the_answer_from_being_read
     assert unopened(world, tidying) == {"two"}
 
 
+def test_many_sessions_are_looked_at_again_after_a_moment_and_at_once_for_a_person(world, tidying, monkeypatch):
+    """A page asks every second: with 600 sessions, of which each of three
+    stands for 200, it sees after three seconds that one went on."""
+    monkeypatch.setattr(memoryuse, "A_SECOND", 1)
+    at = 0.0
+    tidying.shelves.clock = lambda: at
+    one, two = aged(world, "one", "two")
+    Session(world).ends(days=61)
+    session = Session(world)
+    transcript, named = session.ends(), ids(world, None)
+
+    def followed() -> set[str]:
+        document = tidying._ask(None).content
+        assert document["state"] == "ready"
+        return {named[id] for id in document["unopened"]}
+
+    assert unopened(world, tidying) == followed() == {"one", "two"}
+    grow(transcript, session, one)
+    at = 2.9
+    assert followed() == {"one", "two"}
+    at = 3.0
+    assert followed() == {"two"}
+    grow(transcript, session, two)
+    assert followed() == {"two"}
+    assert unopened(world, tidying) == set()
+
+
 def test_no_session_is_read_when_nothing_is_left_to_find_out(world, tidying, provider):
     """No memory is old; or the newest session opened each that is."""
     remember(folder(world), "young", "About it.", days=3)

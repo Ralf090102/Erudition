@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 import own_temp
-from erudition import access, access_plan, accesspage, logline, syncing, ui
+from erudition import access, access_plan, accesspage, changes, logline, syncing, ui
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_access_plan import needs_modes, shut
@@ -333,6 +333,32 @@ def test_the_table_says_which_zones_hold_a_project(desk, world):
     assert with_projects() == {zone["zone"] for zone in desk.table("tab", {})["zones"]} > {"shared/garden", "professional/acme"}
 
 
+@pytest.mark.parametrize("change", [
+    lambda world: wider(world),
+    lambda world: world.swap('"Shared/Beta"', '"Shared/Beta", "Shared/Gamma"'),
+    lambda world: world.write("System/note-interface.toml", '[folders]\nprojects = "Shared/"\n'),
+    lambda world: world.write("01-Projects/Garden/Garden.md", "---\ntype: resource\n---\n\n# Done\n"),
+    lambda world: world.write("System/machines.toml", "[not toml"),
+    lambda world: world.write("System/note-interface.toml", "[folders\n"),
+    lambda world: world.lock.unlink(),
+], ids=["a right", "a folder of a zone", "another folder of projects", "a project that is one no more", "a broken manifest", "a broken interface", "no lock"])
+def test_the_mark_is_another_whenever_the_table_is(desk, world, change):
+    """Home gives it, and an open table is read again when it is another."""
+    documents = changes.Documents(world.vault)
+
+    def both() -> tuple[str, dict]:
+        return accesspage.mark(world.vault, DEFAULT_MANIFEST_PATH, changes.Sources(documents.look())), desk.table("tab", {})
+
+    mark, table = both()
+    text = (world.vault / DEFAULT_MANIFEST_PATH).read_text(encoding="utf-8")
+    world.write("Shared/Alpha/Prices.md", "# Prices\n")
+    world.write(DEFAULT_MANIFEST_PATH, text)
+    assert both() == (mark, table)
+    change(world)
+    now = both()
+    assert now[0] != mark and now[1] != table
+
+
 def test_a_vault_of_one_account_waits_for_nothing(desk, world):
     world.write("System/machines.toml", "")
     world.lock.unlink()
@@ -625,12 +651,14 @@ def test_the_owners_page_takes_over_a_work_sessions_server(start_as, owned):
     server = start_as("acme").login()
     personal, beside = tab(server, owned, "personal"), tab(server, owned, "acme", "t-1")
     assert rights(personal) == (200, 403, "personal") and personal.home()["access_here"] is False
+    assert not {"access_mark", "machines_mark"} & (personal.home().keys() | server.home().keys())
     before = state(owned)["pid"]
     taking = start_as("").ready()
     assert server.ends() == 0 and taking.port == server.port
     assert state(owned)["account"] == "personal" and state(owned)["pid"] != before
     assert rights(personal) == (200, 200, "personal") and personal.home()["access_here"] is True
-    assert rights(server) == rights(beside) == (200, 403, "acme") and "access_here" not in server.home()
+    assert rights(server) == rights(beside) == (200, 403, "acme") and not {"access_here", "access_mark"} & server.home().keys()
+    assert len(personal.home()["access_mark"]) == 16
 
 
 def test_a_work_session_replaces_no_server_of_the_same_version(start_as, owned):

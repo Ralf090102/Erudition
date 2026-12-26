@@ -59,6 +59,28 @@ def document(config: EruditionConfig, rel: str, view: AccountView | None, now: d
     return _Project(config, rel, view, now, live, sources or Sources()).document(page)
 
 
+def all_objectives(config: EruditionConfig, view: AccountView | None, now: dt.datetime, sources: Sources) -> dict[str, Any]:
+    """The objectives of each project the rail lists, in its order: what
+    `objectives.read` gives, each item's text once, or an `error` for a note
+    that can't be read."""
+    page, scan = _waiting_page(config, now, view, sources), sources.scan
+
+    def one(rel: str) -> dict[str, Any]:
+        def read() -> dict[str, Any]:
+            listed = objectives.read(config.vault_path, rel, view, scan)
+            return {**listed, "sections": [{"name": section["name"], "items": [
+                {"text": item["text"], **objectives.around(item), "done": item["done"], "depth": item["depth"]} for item in section["items"]]}
+                for section in listed["sections"]]}
+
+        try:
+            return sources.parts.once(("objectives", rel), scan.raw(rel) if scan else None, read)
+        except (OSError, objectives.NoNote) as exc:
+            sources.part_failed(exc)
+            return {"error": page.reason(exc)}
+
+    return {"projects": [{"name": entry.name, "path": entry.rel, **one(entry.rel)} for entry in page._rail_entries()]}
+
+
 def decisions(config: EruditionConfig, rel: str, view: AccountView | None, sources: Sources | None = None) -> dict[str, Any]:
     """All decisions of the project note at `rel`, of which `document` gives
     the newest. Raises as that does."""
@@ -243,7 +265,7 @@ class _Project:
         if not _has_section(self.note, objectives.OBJECTIVES):
             return None
         listed = objectives.read(self.vault, self.rel, self.view, self.scan)
-        items = [{"text": item["text"], **_around(item["line"], item["text"]), "done": item["done"], "done_on": _done_on(item["line"]),
+        items = [{"text": item["text"], **objectives.around(item), "done": item["done"], "done_on": _done_on(item["line"]),
                   "section": section["name"], "depth": item["depth"],
                   "in_thread": not item["done"] and self.in_thread(item["text"])}
                  for section in listed["sections"] for item in section["items"]]
@@ -473,11 +495,6 @@ def _log_item(entry: logline.LogEntry) -> dict[str, Any]:
 
 def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
-
-
-def _around(line: str, text: str) -> dict[str, str]:
-    before, found, after = line.partition(text) if text else (line, "", "")
-    return {"before": before, "after": after} if found == text else {"line": line}
 
 
 def _stamp_of(items: list[dict[str, Any]]) -> str:
