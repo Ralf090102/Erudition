@@ -7,6 +7,7 @@ from __future__ import annotations
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
+from ui_checks.views import NOTHING, THEIRS, typed_in
 
 import erudition
 from erudition.access import load_lock
@@ -331,6 +332,29 @@ def check_a_second_tab_takes_a_changed_accent_within_10_s(site: Callable[..., Si
     saved = time.monotonic()
     until(lambda: other.evaluate(ACCENT_NOW) == blue, within=10)
     print(f"  the other tab took it after {time.monotonic() - saved:.1f} s")
+
+
+def check_the_themes_follow_the_vault(site: Callable[..., Site]) -> None:
+    """A theme's file comes and goes while Appearance is open. A colour that
+    is half typed stays as it is, with the caret in it."""
+    s = site(shop, page_world)
+    page = appearance_tab(s)
+    dusky_there = page.get_by_label("Theme", exact=True).locator("option", has_text="Dusky")
+    assert dusky_there.count() == 0
+    ui_world.write(s.vault, f"{themes.FOLDER}/Dusky.json", DUSKY)
+    dusky_there.wait_for(state="attached", timeout=WITHIN)
+    field = page.get_by_label("Accent as a hex colour")
+    field.fill("#84")
+    page.keyboard.press("ArrowLeft")
+    now = "[document.activeElement.getAttribute('aria-label'), document.activeElement.value, document.activeElement.selectionStart]"
+    before, element = page.evaluate(now), field.element_handle()
+    assert before == ["Accent as a hex colour", "#84", 2]
+    (s.vault / themes.FOLDER / "Dusky.json").unlink()
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.evaluate(now) == before and element.evaluate("el => el === document.activeElement")
+    page.keyboard.press("Tab")
+    dusky_there.wait_for(state="detached", timeout=WITHIN)
+    assert field.input_value() == "#84"
 
 
 def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> None:
@@ -1062,6 +1086,47 @@ def check_access_is_taken_away_from_the_page(site: Callable[..., Site], shots: P
     expected_trouble(s, "404", "403")
 
 
+def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Callable[..., Site]) -> None:
+    """Four tabs of acme's, open side by side: in one a person has chosen
+    words of the note, in another they type. The owner takes the project away
+    in another program, and then the account's own folder."""
+    s = site(shop, page_world)
+    at = {"note": f"#/note/{BAKERY}", "other note": f"#/note/{OVEN}", "objectives": "#/objectives", "memories": "#/memories"}
+    tabs = {name: s.beside("thread-bakery", "acme", at=hash) for name, hash in at.items()}
+    words = {"note": "Holiday menu page", "other note": "220 degrees", "objectives": "Holiday menu page"}
+    for name, word in words.items():
+        tabs[name].get_by_text(word).first.wait_for()
+    memory(tabs["memories"], "Deploying the shop").wait_for()
+    tabs["note"].locator(".note .text p").first.select_text()
+    typing = tabs["objectives"]
+    typing.locator(".project-objectives", has_text="Bakery").get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.wait_for_timeout(WITHIN)
+
+    def approved(old: str, new: str) -> float:
+        manifest_of(s.vault).write_text(re.sub(old, new, manifest_of(s.vault).read_text(encoding="utf-8"), count=1, flags=re.MULTILINE), encoding="utf-8")
+        approve_all(s.vault)
+        return time.monotonic()
+
+    def gone(what: dict[str, str], since: float) -> None:
+        left, took = dict(what), {}
+        while left:
+            assert time.monotonic() - since < 6, f"still there after 6 s: {left}"
+            for name in [*left]:
+                if left[name] not in tabs[name].evaluate(HELD):
+                    took[name] = time.monotonic() - since
+                    del left[name]
+            typing.wait_for_timeout(20)
+        print("  gone after " + ", ".join(f"{seconds:.1f} s ({name})" for name, seconds in took.items()))
+        assert max(took.values()) < WITHIN / 1000 + 0.5, took
+
+    gone(words, approved("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]'))
+    assert typed_in(typing) == ["Half a thought"] and typing.get_by_text(THEIRS).count() == 1
+    for name in ("note", "other note"):
+        tabs[name].get_by_text(NOTHING).wait_for(timeout=1_000)
+    gone({"memories": "Deploying the shop"}, approved("claude-acme", "claude-baker"))
+
+
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"
 
 
@@ -1089,6 +1154,27 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     poll(page)
     told(page, "Access changed since you looked. Look again.")
     assert access_part(page, "What changes").count() == 0 and box(page, "shared/tools", "read").is_checked()
+
+
+def check_the_table_follows_the_vault(site: Callable[..., Site]) -> None:
+    """Without a plan and without a press: a grant that another program writes
+    into the manifest waits here, and is gone when it is taken out; a zone
+    whose project is one no longer loses its box for Log. A box that was
+    ticked meanwhile stays ticked."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    text = manifest_of(s.vault).read_text(encoding="utf-8")
+    for now, is_there in ((text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'), "visible"), (text, "detached")):
+        ui_world.write(s.vault, "System/machines.toml", now)
+        access_part(page, "Waiting for your approval").wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
+    tools, log = s.vault / "01-Projects/Tools/Tools.md", box(page, "shared/tools", "log")
+    text = tools.read_text(encoding="utf-8")
+    for now, is_there in ((text.replace("type: project", "type: note"), "detached"), (text, "visible")):
+        tools.write_text(now, encoding="utf-8", newline="\n")
+        log.wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
 
 
 def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:

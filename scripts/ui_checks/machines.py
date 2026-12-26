@@ -824,6 +824,25 @@ def check_remove_asks_and_ends_the_other_tab_within_two_seconds(site: Callable[.
     s.expects_no_answers()
 
 
+def check_the_machines_tab_follows_another_tab(site: Callable[..., Site]) -> None:
+    """Two tabs of the owner's: what one removes or switches, the other shows
+    without being asked."""
+    s = two(site)
+    s.pair()
+    page, other = s.open(LAPTOP, at=MACHINES_TAB), s.open(LAPTOP, at=MACHINES_TAB)
+    listed = its_part(other, "Paired machines").locator("li b")
+    listed.wait_for()
+    its_part(page, "Paired machines").get_by_role("button", name="Remove").click()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Enter")
+    page.locator("#app").get_by_text(f"{DESK} is removed.").wait_for()
+    listed.wait_for(state="detached", timeout=WITHIN)
+    assert its_switch(other).is_checked()
+    its_switch(page).click()
+    soon(other, lambda: not its_switch(other).is_checked())
+    s.expects_no_answers()
+
+
 def check_a_machine_that_cant_be_removed_now_stays_and_says_why(site: Callable[..., Site]) -> None:
     """Another program holds the file with the switch, as one that nobody may
     read stands for: the machine stays listed, and Remove works once it is free."""
