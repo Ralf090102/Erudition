@@ -4,10 +4,16 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 ## README
 
+**From the security review of 01 and 06**
+
+- "Who can open it" says that no other computer reaches the page. That stays true only while the switch in Settings, Machines is off: say what changes when it is on.
+- "What still gets through" gets a line on another machine's page. Its words wait for the user's decision on the pairing.
+
 **01, at "Who can open it"** (with 06, and only once the user has said yes to the door)
 
 - With "Open this machine's page from your other machines" on, your own machines reach the page through Tailscale, and nobody else does. Each is paired once with a code. A pairing ends after 30 days without use, or when you remove it. Changing access and installing a version stay at the machine itself.
 - A work account may read what Tailscale does, and may not change it.
+- **06, there too:** Settings, Machines opens this machine's page to your other machines through Tailscale; each is paired once, with a code.
 
 **02, in place of the paragraph "When git-guard itself can't load"**
 
@@ -44,6 +50,12 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - An account's `git-guard` and `thread-filter` are written by `bootstrap.scope_hook`, one form for sh and one for PowerShell, and recognised by `_written`. Whoever changes a form keeps the old one there, else `bootstrap` adds a second hook. Every refusal of the guard contains `BLOCKED`: the net takes a 2 without it for a failure. `tests/test_hook_net.py` (marker `wheels`) damages real installs.
 
+**06**
+
+- `machines.js` asks `/api/machines/state` itself, when its tab is loaded, after an action, and every other second while a code is open or a lost answer of the switch is awaited; it is the one timer beside `live.js`.
+- A sentence that names a machine goes through `here()`, and joins `IN_SCRIPTS` or `IN_MODULES` in `tests/test_ui_static.py` with its reason. What is done at the host only is text on a page seen from elsewhere (`S.elsewhere`), never a button.
+- Checks with two machines use `Two` in `scripts/ui_checks/machines.py`.
+
 **08 part A**
 
 - A write that checks before it replaces goes through `dailynote.replace_while`.
@@ -64,3 +76,9 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 **08 part E**
 
 - `upgrade.MEND` is the one repair that heals every install; the launchers, `bootstrap.UNCHECKED` and `hooks.py` hold it as a text, and a test compares them. uv's cache can be damaged with an install, so whatever is made to repair one goes past it (`--no-cache`).
+
+## DESIGN.md
+
+**06**
+
+- A page seen from another machine has a strip on top: the host's name, and the link back.

@@ -43,6 +43,30 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - The search for client names misses one written without its space, with `%20` or `&amp;`, with a curly apostrophe or with bold inside.
 - **`bootstrap`, as in 0.24.1:** two runs in the same second share a backup's name, so the older state can be lost from it; a killed run leaves its temp file beside the settings, and a file that is read-only leaves one at every run; a read-only manifest is told with Windows' own words and the advice to run again.
 
+## Groups of threads
+
+- One of "3 more open" that is opened by the keyboard doesn't get the focus back on Back: that list is folded again by then.
+- In a folded group "Waiting on you" stands under the fullest thread's title, also when another one of the group waits.
+
+## Another machine's page
+
+From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.
+
+- **A pairing can be ended by a stranger's "no".** A program that stands in the place of the other machine's stopped page and answers "not paired" makes this machine forget the pairing; it has to be paired again. Keeping it isn't enough: Settings offers "Enter a code" only for a machine that isn't paired, and after a real removal there the other machine can't prove itself any more.
+- **A program on the same machine can use up a pairing code**, by guessing or by asking for its proofs. The person makes a new code.
+- With a stolen copy of the host's file and a changed address in the synced vault, a program can catch the visitor's secret. It opens nothing without the owner's own Tailscale login.
+- After the switch is turned off, a tab that is open on the other machine keeps showing what it had, under the banner that says the page doesn't answer. Its login is dead.
+- The answer that refuses a stranger of the same tailnet names Erudition in its `Server` header.
+- **Codes:** where two tabs at the host each show a code within five seconds, the first keeps showing its own, which is "wrong" at the other machine (the server could give each code an id). A second tab that types the code in once more is told "used already", though the machine is paired. A code half typed for a machine that then leaves the list has no field any more, but a reload still asks about unsaved text.
+- **A half-typed inbox line is lost** by Back, then the browser's Forward, then the strip's link; also when the visitor's own login ended meanwhile, and with the scroll position when the way there takes over ten seconds (the last one read in the code, not seen).
+- Why a switch couldn't be turned is gone if one leaves the Machines tab before the answer.
+- Once the login on the other machine has ended there is a sentence but no link back; the browser's Back needs one press for each view that was opened there.
+- **"Look again"** can say "Nothing new." too early: by an answer of `/api/home` from before the press, or by the old document when that answer is an error. And the sentence stays when a page arrives later.
+- **"This machine isn't paired any more"** can outlive a new pairing where the visitor couldn't write its file and the pairing was made in another tab; in that case Settings also shows no field for a code until the machine's name is pressed again.
+- After signing out at home first, the other machine's page still says that the login at home stays.
+- No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory, or when a held sync without files is told as one with files.
+- "Paired machines" tells days in UTC: before 08:00 in Manila the last use reads as yesterday's (read in the code, not seen).
+
 ## Tests and tools
 
 - Each hook pays for what it imports, most of all on Windows. Measure before the next module joins.
