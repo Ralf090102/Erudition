@@ -56,6 +56,10 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **A half-typed inbox line is lost** by Back, then the browser's Forward, then the strip's link; also when the visitor's own login ended meanwhile, and with the scroll position when the way there takes over ten seconds (the last one read in the code, not seen).
 - Why a switch couldn't be turned is gone if one leaves the Machines tab before the answer.
 - Once the login on the other machine has ended there is a sentence but no link back; the browser's Back needs one press for each view that was opened there.
+- **"Look again"** can say "Nothing new." too early: by an answer of `/api/home` from before the press, or by the old document when that answer is an error. And the sentence stays when a page arrives later.
+- **"This machine isn't paired any more"** can outlive a new pairing where the visitor couldn't write its file and the pairing was made in another tab; in that case Settings also shows no field for a code until the machine's name is pressed again.
+- After signing out at home first, the other machine's page still says that the login at home stays.
+- No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory, or when a held sync without files is told as one with files.
 - "Paired machines" tells days in UTC: before 08:00 in Manila the last use reads as yesterday's (read in the code, not seen).
 
 ## Tests and tools

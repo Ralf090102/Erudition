@@ -45,4 +45,5 @@ Rule 5 of the ticket (the count from 2027-01-01) is the coordinator's.
   - `/api/machines/state` doesn't say that the switch is still turning, so after a reload a turn that failed is told only after 45 s: a key `turning`.
   - `context.js:245` and `project.js` 337 and 370 say "this machine" without `here()`.
   - `scripts/walks/mapping.py` takes `<aside id=…>` for an `<a>`.
+  - A page of another version can ask for its reload twice: `renew()` in `server.js` is called by its interval and at the end of `hello()`, and a reload that has begun doesn't end the document at once. Nobody sees it, but the check "another version waits while a draft is being saved" fails with it about once in ten or twenty runs. 0.24.1 has the same lines. One reload, and the check as it is.
   - The walks reach the switch and Remove with one server, a stand-in for Tailscale and a paired machine that never answers (`child.py`, `world.py`, `oracle.py`; 06's builder tried it, its patch is with the coordinator). It joins once 03 is in.
