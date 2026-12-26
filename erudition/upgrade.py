@@ -915,8 +915,9 @@ def left_to_do(version: str, vault: Path | None) -> list[str]:
 
 def _runs_from(paths: ToolPaths, host: Host) -> list[str] | None:
     """Each process but this one that runs from uv's install, as a person can
-    find it; None when that can't be told. On Windows uv's Python starts the
-    real one, and nobody is told where a process stands."""
+    find it; None when that can't be told. On Windows nobody is told where a
+    process stands, and uv's program in the bin folder doesn't count: the
+    launcher has its place, and stays there as long as what it started."""
     from erudition import versions
 
     if host.platform == "win32":
@@ -924,9 +925,8 @@ def _runs_from(paths: ToolPaths, host: Host) -> list[str] | None:
             procs = host.processes()
         except OSError:
             return None
-        parents = {proc.pid: proc.ppid for proc in procs}
-        pids = other_erudition_pids(procs, paths, host.pid)
-        return [f"process {pid}" for pid in sorted(pids) if parents[pid] not in pids]
+        mine, folder = parent_chain(procs, host.pid), _norm(paths.folder) + os.sep
+        return [f"process {proc.pid}" for proc in sorted(procs, key=lambda one: one.pid) if proc.pid not in mine and _norm(proc.image).startswith(folder)]
     if (listed := versions._commands()) is None:
         return None
 
@@ -1572,9 +1572,7 @@ class _Beside:
             for line in left or [f"nothing to do for any account: {installed} needs no erudition bootstrap"]:
                 print(f"↷ upgrade: {line}")
         if there == "bridge" and current:
-            running = _runs_from(self.paths, self.host) if self.paths else None
-            which = f" ({_and(running)})" if running else ""
-            print(f"↷ upgrade: a session from before the move{which} keeps uv's {self.place} open. It runs {current} for every new start; "
+            print(f"↷ upgrade: a session from before the move keeps uv's {self.place} open. It runs {current} for every new start; "
                   "the first upgrade after that session has ended puts the launcher in its place")
         if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
             print(f"↷ upgrade: {_what_uv_holds(self.paths, self.host)}")
@@ -1589,13 +1587,9 @@ def _what_uv_holds(paths: ToolPaths, host: Host) -> str:
         return f"uv still holds its old install; once every session that is open now has ended, delete it: {delete}"
     if not running:
         return f"to do: delete uv's old install, which nothing runs from any more: {delete}"
-    ended = "those sessions have" if running[1:] else "that session has"
-    return f"uv's old install is still in use, by {_and(running)}; once {ended} ended, delete it: {delete}"
-
-
-def _and(names: list[str]) -> str:
-    *others, last = names
-    return f"{', '.join(others)} and {last}" if others else last
+    *others, last = running
+    by, ended = (f"{', '.join(others)} and {last}", "those sessions have") if others else (last, "that session has")
+    return f"uv's old install is still in use, by {by}; once {ended} ended, delete it: {delete}"
 
 
 def _deletes(folder: Path, host: Host) -> str:

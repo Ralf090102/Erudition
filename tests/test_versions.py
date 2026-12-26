@@ -195,7 +195,7 @@ class Machine:
     def upgrade(self, capsys, *args: str, **overrides) -> tuple[int, list[str]]:
         capsys.readouterr()
         code = upgrade.run([*args, "--vault", str(self.world["vault"])], self.host(**overrides))
-        return code, lines_of(capsys.readouterr().out)
+        return code, capsys.readouterr().out.splitlines()
 
     def says(self) -> str:
         """What `erudition --version` on the PATH says."""
@@ -229,13 +229,6 @@ class Machine:
 
     def calls(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
-
-
-def lines_of(out: str) -> list[str]:
-    """What an upgrade printed. A session that a test starts holds uv's program
-    on Windows alone, so there the line on it names a process each time, which
-    `test_the_session_that_holds_uvs_program_is_named` looks at here."""
-    return re.sub(r"(from before the move) \(process [^)]*\)", r"\1", out).splitlines() if WINDOWS else out.splitlines()
 
 
 OWN_PROCESSES = """
@@ -1098,7 +1091,7 @@ def ran(machine: Machine, step: str | None, *args: str, uv: str | None = None, s
         done = subprocess.run([sys.executable, "-c", UPGRADES, json.dumps(said)], capture_output=True, text=True, encoding="utf-8", timeout=120,
                               env=os.environ | {"PYTHONIOENCODING": "utf-8"})
     assert not done.stderr, done
-    lines = lines_of(done.stdout)
+    lines = done.stdout.splitlines()
     return (done.returncode, [line for line in lines if not line.startswith("step ")],
             [line.removeprefix("step ") for line in lines if line.startswith("step ")])
 
@@ -3685,38 +3678,30 @@ def test_the_session_that_needs_uvs_old_install_is_named(unmoved, capsys):
     assert unmoved.upgrade(capsys)[1][-1] == unmoved.holds()
 
 
-@posix_only
-@pytest.mark.timeout(300)
-def test_the_session_that_holds_uvs_program_is_named(unmoved):
-    """That it holds the program is as on Windows, and how it is found is this system's."""
-    line = bridge_line(unmoved, NEW)
-    with started(unmoved) as one:
-        named = line.replace("before the move", f"before the move (process {one.pid} in {os.path.realpath(unmoved.world['tmp'])})")
-        assert ran(unmoved, None, session="reads it")[1][-1] == named != line
-        one.stdin.close()
-        one.wait(30)
-    assert ran(unmoved, None, session="reads it")[1][-1] == line
-
-
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("running, said", [
-    ([], "to do: delete uv's old install, which nothing runs from any more: {}"),
-    (["python.exe"], "uv's old install is still in use, by process 501; once that session has ended, delete it: {}"),
-    (["python.exe", "python.exe"], "uv's old install is still in use, by process 501 and process 503; once those sessions have ended, delete it: {}"),
+    (0, "to do: delete uv's old install, which nothing runs from any more: {}"),
+    (1, "uv's old install is still in use, by process 502; once that session has ended, delete it: {}"),
+    (2, "uv's old install is still in use, by process 502 and process 512; once those sessions have ended, delete it: {}"),
     (None, "uv still holds its old install; once every session that is open now has ended, delete it: {}")],
     ids=["nothing", "one session", "two", "nobody knows"])
 def test_on_windows_the_process_is_named_that_needs_uvs_old_install(unmoved, capsys, running, said):
-    """The processes are made up. There uv's Python starts the real one, whose
-    image is any Python's, and Windows tells nobody where a process stands."""
+    """The processes are made up. There uv's program starts the install's
+    Python, that the real one, whose image is any Python's, and Windows tells
+    nobody where a process stands. A session from after the move runs from a
+    program at the same place, the launcher, for as long as it lasts."""
     assert unmoved.upgrade(capsys)[0] == 0
-    scripts, own = unmoved.tool / "Scripts", os.getpid()
-    others = [upgrade.Proc(4, 0, ""), upgrade.Proc(own, 700, str(scripts / "python.exe")), upgrade.Proc(700, 4, str(scripts / "python.exe"))]
+    python, program, base, own = str(unmoved.tool / "Scripts" / "python.exe"), str(unmoved.bin / "erudition.exe"), r"C:\Python312\python.exe", os.getpid()
+
+    def a_session(first: int, runs: str) -> list[upgrade.Proc]:
+        return [upgrade.Proc(first, 4, program), upgrade.Proc(first + 1, first, runs), upgrade.Proc(first + 2, first + 1, base)]
 
     def listed() -> list[upgrade.Proc]:
         if running is None:
             raise OSError(1, "Snapshot failed")
-        return [*others, *(one for number, image in enumerate(running) for one in (
-            upgrade.Proc(501 + 2 * number, 4, str(scripts / image)), upgrade.Proc(502 + 2 * number, 501 + 2 * number, r"C:\Python312\python.exe")))]
+        this_one = [upgrade.Proc(700, 4, program), upgrade.Proc(701, 700, python), upgrade.Proc(own, 701, base)]
+        return [upgrade.Proc(4, 0, ""), *this_one, *a_session(601, str(unmoved.versions.folder(NEW) / "Scripts" / "python.exe")),
+                *(one for number in range(running) for one in a_session(501 + 10 * number, python))]
 
     assert unmoved.upgrade(capsys, platform="win32", processes=listed)[1][-1] == f"↷ upgrade: {said.format(unmoved.deletes(windows=True))}"
 
@@ -4182,7 +4167,7 @@ def upgraded(machine: Machine, version: str, *asked: str, by: list[str] | None =
     assert done.returncode == 0, done.stdout + done.stderr
     assert machine.versions.current() == version
     nothing_is_there_that_nobody_compared(machine, done.stdout.splitlines())
-    return lines_of(done.stdout)
+    return done.stdout.splitlines()
 
 
 async def a_session(machine: Machine, during: Callable[[ClientSession], Awaitable[None]]) -> None:
@@ -4286,8 +4271,8 @@ class TestReleases:
         for before, version in itertools.pairwise(RELEASES):
             out = upgraded(released, version)
             assert out[1] == f"✅ upgrade: {version} installed; a session that is open keeps {before} until it ends"
-            asks = [f"↷ upgrade: to do: erudition bootstrap{scope}, since {version}'s doctor asks for it (" for scope in ("", " --scope acme")]
-            assert [line[:len(ask)] for line, ask in zip(out[2:], asks)] == asks[:len(out[2:])] and len(out[2:]) == (2 if version == SECOND else 1), out
+            whose = ("", " --scope acme") if version == SECOND else ("",)
+            assert found(out[2:]) == [f"↷ upgrade: to do: erudition bootstrap{scope}, since {version}'s doctor asks for it" for scope in whose], out
             everything_works(released, version)
             accounts_are_set_up(released)
         assert out[2].endswith("(mcp)") and released.names() == list(RELEASES)
