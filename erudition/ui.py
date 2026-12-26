@@ -1694,10 +1694,11 @@ class Server(_Listener):
         """The groups of the viewer's threads (`Threads.grouped`) by what T3
         Code said last, of which only what it said of those threads is looked
         at. Without its groups Home still has its threads."""
-        threads = tuple(bound.thread for bound in self.threads._bound(view, sources))
+        bounds = self.threads.bound_to(view, sources)
+        threads = tuple(bounds)
         known = sources.value(("t3 groups", threads), lambda: self.t3.groups.known(threads, time.monotonic()))
         try:
-            return self.threads.grouped(rows, known, view, problems, sources, project)
+            return self.threads.grouped(rows, bounds, known, view, problems, sources, project)
         except Exception as exc:  # noqa: BLE001
             problems.append({"part": "groups", "message": self.threads._reason(exc, view)})
             sources.part_failed(exc)

@@ -582,15 +582,15 @@ class Threads:
         return [{**row, "ridge": _ridge(row["ridge"], self._shown(*seen[row["thread"]], view, sources)) if n == 0 else None}
                 for n, row in enumerate(rows)]
 
-    def grouped(self, rows: list[dict[str, Any]], known: tuple[threadgroups.Known, ...], view: AccountView | None, problems: list[dict[str, str]],
-                sources: Sources, project: str | None = None) -> list[dict[str, Any]]:
+    def grouped(self, rows: list[dict[str, Any]], bounds: dict[str, Bound], known: tuple[threadgroups.Known, ...], view: AccountView | None,
+                problems: list[dict[str, str]], sources: Sources, project: str | None = None) -> list[dict[str, Any]]:
         """The rows of the viewer's groups (`threadgroups.shown`) beside those
         of `active`, all for Home, or those of the `project` whose note's path
-        this is. `known` is T3 Code's word on the viewer's own threads, which
-        the caller names on `sources` with the viewer's settings."""
+        this is. `bounds` are the viewer's own threads (`bound_to`) and `known`
+        is T3 Code's word on them, which the caller names on `sources` with the
+        viewer's settings."""
         if not known:
             return []
-        bounds = {bound.thread: bound for bound in self._bound(view, sources)}
         opened = open_groups(self.vault, view.account if view else access.PERSONAL)
         return threadgroups.shown(rows, known, lambda thread: self._beside(bounds[thread], view, problems, sources), opened, project)
 
@@ -678,6 +678,10 @@ class Threads:
         on_home = frozenset[str]().union(*(self._shown_on_home.get(viewer, frozenset()) for viewer in viewers))
         found = [(bound, bound.thread in on_home, written.mtime) for bound, written in stamped if written and written.mtime / 1e9 >= oldest]
         return [(bound, is_on_home) for bound, is_on_home, _ in sorted(found, key=lambda one: one[2], reverse=True)]
+
+    def bound_to(self, view: AccountView | None, sources: Sources) -> dict[str, Bound]:
+        """The viewer's threads by their ids."""
+        return {bound.thread: bound for bound in self._bound(view, sources)}
 
     def _bound(self, view: AccountView | None, sources: Sources | None = None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound.
