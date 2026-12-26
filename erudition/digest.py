@@ -70,6 +70,13 @@ class Report:
     fallback: dict[str, int] = field(default_factory=dict)
     would_write: list[str] = field(default_factory=list)
     since: str = ""
+    is_cut_short: bool = False
+
+    def failed(self, what: str, exc: Exception) -> None:
+        """An error to tell. A file that couldn't be opened may be opened by
+        the next run, which then has to begin where this one did."""
+        self.errors.append(what)
+        self.is_cut_short |= isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError)
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -278,7 +285,7 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
         try:
             gitsource.store_counted(ctx.vault, found.counted, today)
         except OSError as exc:
-            report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+            report.failed(f"git: counted commits not stored ({exc.__class__.__name__})", exc)
 
 
 def backfill_candidates(ctx: Context, since: dt.datetime) -> list[Path]:
@@ -307,12 +314,14 @@ def run_digest(
 ) -> Report:
     """Digest one session, or every quiet transcript since the last run, plus
     git. The state is saved by merging into the live file: a resolve_pending
-    that ran meanwhile wins for its ids."""
+    that ran meanwhile wins for its ids. A run that couldn't open a file
+    leaves the next one its own beginning, though none older than the commits
+    that are known as counted."""
     report = Report()
     try:
         data = state.load_to_write(ctx.vault)
     except Held:
-        report.errors.append(f"nothing was digested: {state.state_path(ctx.vault).name}, which knows the decided drafts, is in use by another program")
+        report.errors.append(f"nothing was digested: {state.state_path(ctx.vault).name}, which knows the decided drafts, can't be read; another program may be using it")
         return report
     if session_id or transcript:
         path = transcript or next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
@@ -330,14 +339,18 @@ def run_digest(
             try:
                 digest_git(ctx, since, report)
             except Exception as exc:  # noqa: BLE001 - one bad repo must not lose the sessions
-                report.errors.append(f"git: {exc}")
+                report.failed(f"git: {exc}", exc)
     if not ctx.dry_run:
-        with state.editing(ctx.vault) as live:
-            for key, entry in data["sessions"].items():
-                if live["sessions"].get(key, {}).get("status") not in ("discarded", "approved"):
-                    live["sessions"][key] = entry
-            if backfill:
-                live[ctx.last_run_key] = _iso(ctx.now)
+        try:
+            with state.editing(ctx.vault) as live:
+                for key, entry in data["sessions"].items():
+                    if live["sessions"].get(key, {}).get("status") not in ("discarded", "approved"):
+                        live["sessions"][key] = entry
+                if backfill:
+                    oldest = ctx.now - dt.timedelta(days=gitsource.RETENTION_DAYS)
+                    live[ctx.last_run_key] = _iso(max(since, oldest) if report.is_cut_short else ctx.now)
+        except OSError as exc:
+            report.errors.append(f"what this run did wasn't kept, so the next one looks at it again: {exc}")
     return report
 
 
@@ -346,7 +359,7 @@ def _guarded(ctx: Context, path: Path, report: Report, data: dict) -> None:
     try:
         digest_session(ctx, path, report, data)
     except Exception as exc:  # noqa: BLE001
-        report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+        report.failed(f"{path.name}: {exc.__class__.__name__}: {exc}", exc)
 
 
 @contextmanager

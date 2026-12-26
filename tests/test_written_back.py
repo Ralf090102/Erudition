@@ -44,7 +44,7 @@ def held(monkeypatch) -> Holds:
         return reads(path)
 
     monkeypatch.setattr(Path, "read_bytes", read)
-    monkeypatch.setattr(dailynote._retrying, "__defaults__", (0.02,))
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.02)
     return names
 
 
@@ -65,7 +65,7 @@ def _map(vault: Path) -> None:
 
 
 def _digest(vault: Path) -> None:
-    state.mark(vault, "new", "approved")
+    state.mark(vault, {"new": "approved"})
 
 
 def _mark(vault: Path) -> None:
@@ -207,7 +207,59 @@ def test_a_draft_that_was_discarded_never_comes_back(digested, held, reads):  # 
     said = digest.run_digest(digested.ctx(), session_id=WIDGET_SID)
     held.clear()
     assert day.read_text(encoding="utf-8") == decided and state.load(digested.vault)["sessions"]["111111112222"]["status"] == "discarded"
-    assert [("in use" in one, "nothing was digested" in one) for one in said.errors] == [(True, True)] * (reads > 1)
+    assert [("may be using it" in one, "nothing was digested" in one) for one in said.errors] == [(True, True)] * (reads > 1)
+
+
+@pytest.mark.parametrize("what", ["Daily", "counted"])
+def test_what_a_digest_couldnt_open_the_next_one_looks_for(digested, held, what):  # noqa: F811
+    """The next one begins where this one did: the session and the commits
+    are of the day before yesterday, the last that this one looks at."""
+    first = dt.datetime(2026, 12, 7, 1, tzinfo=dt.timezone.utc)
+    day = digested.vault / {"Daily": "Daily/2026-12/2026-12-05.md", "counted": f"{WORKDIR}/git-counted/2026-12-01.json"}[what]
+    day.parent.mkdir(parents=True, exist_ok=True)
+    day.write_text({"Daily": "# Today\n\n## Log\n", "counted": "{}"}[what], encoding="utf-8")
+    held.add(day.name)
+    assert any("PermissionError" in one or "may be using it" in one for one in digest.run_digest(digested.ctx(now=first), backfill=True).errors)
+    held.clear()
+    later = dt.datetime(2026, 12, 10, 12, tzinfo=dt.timezone.utc)
+    assert digest.run_digest(digested.ctx(now=later), backfill=True).errors == []
+    text = (digested.vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
+    assert "^111111112222" in text and "2 commits" in text
+    assert state.load(digested.vault)["last_run"] == later.isoformat()
+
+
+def test_what_can_never_be_opened_holds_the_digest_back_no_longer_than_commits_are_known(digested, monkeypatch):  # noqa: F811
+    """A draft that was discarded is known for longer, so none comes back."""
+    def cant_be_opened(*_, **__):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(digest, "digest_session", cant_be_opened)
+    now, last = digested.ctx().now, []
+    for days in (0, 30, 100):
+        digest.run_digest(digested.ctx(now=now + dt.timedelta(days=days)), backfill=True)
+        last.append((now + dt.timedelta(days=days) - dt.datetime.fromisoformat(state.load(digested.vault)["last_run"])).days)
+    assert last == [digested.ctx().spec.backfill_days, digested.ctx().spec.backfill_days + 30, gitsource.RETENTION_DAYS]
+
+
+def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(state, "save", lambda *_: (_ for _ in ()).throw(PermissionError(13, "It is being used by another process")))
+    said = digest.run_digest(digested.ctx(), backfill=True)
+    assert said.pending == ["111111112222"] and "wasn't kept" in said.errors[-1]
+
+
+@pytest.mark.parametrize("reads", [1, float("inf")])
+def test_a_daily_that_cant_be_searched_for_secrets_isnt_committed(digested, held, reads):  # noqa: F811
+    day = digested.vault / "Daily/2026-12/2026-12-07.md"
+    day.parent.mkdir(parents=True, exist_ok=True)
+    git_utils.run_git(digested.vault, "init", "-q")
+    day.write_text("## Log\n- [[Bakery]] Hushed cake (auto:git) ^git-1\n", encoding="utf-8")
+    held.add(day.name, reads)
+    if reads > 1:
+        with pytest.raises(git_utils.ScanFailed):
+            git_utils.unsafe_daily_lines(digested.vault, digested.interface, ("hushed cake",))
+    else:
+        [found] = git_utils.unsafe_daily_lines(digested.vault, digested.interface, ("hushed cake",))
+        assert day.name in found
 
 
 def test_a_merge_that_was_cut_off_is_known_while_its_record_is_held(behind, cut_off, held):  # noqa: F811
@@ -230,9 +282,11 @@ def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch
     page = Page()
     page.close()
     held.add("digest-state.json")
+    asked, mark = [], state.mark
+    monkeypatch.setattr(state, "mark", lambda *given: asked.append(given) or mark(*given))
     said = pending.resolve_pending(vault, Vault.of(page.server.config).interface, discard=["d1", "d2"], today=TODAY)
-    assert said.discarded == ["d1", "d2"] and not said.failed
-    assert all(f"{id}, which may be drafted again (Held)" in said.unrecorded for id in ("d1", "d2"))
+    assert said.discarded == ["d1", "d2"] and not said.failed and len(asked) == 1, "every other writer waits as long"
+    assert said.unrecorded == "The digest can't be told of d1, d2 now, so they may be drafted again"
     assert not any(f"^{id}" in note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md") for id in ("d1", "d2"))
 
 
@@ -243,7 +297,7 @@ def test_a_memory_that_was_deleted_goes_from_the_mirror_though_its_record_was_he
     (source / "old.md").unlink()
     held.add(memory_sync.RECORD)
     said = memory_sync.mirror(source, target, "Memory")
-    assert not said.ok and "in use" in said.notice and (target / "old.md").exists()
+    assert not said.ok and "may be using it" in said.notice and (target / "old.md").exists()
     held.add(memory_sync.RECORD, reads=1)
     assert memory_sync.mirror(source, target, "Memory").ok and not (target / "old.md").exists()
 
@@ -266,8 +320,9 @@ def test_the_newest_limit_of_a_context_stays_while_its_file_is_held(tmp_path, he
     newest, older = (sessions.Record("s", model="opus", auto_compaction=sessions.AutoCompaction(f"2026-0{month}-10T09:00:00Z", "opus", tokens)) for month, tokens in ((3, 190_000), (1, 90_000)))
     assert sessions.compacts_at(sessions.PROVIDERS["claude"], newest, "acme", tmp_path) == 190_000
     [kept] = tmp_path.rglob("limit*")
-    for reads in (1, 2, float("inf")):
+    for reads in (1, 2, 1000):
         held.add(kept.name, reads)
         sessions.compacts_at(sessions.PROVIDERS["claude"], older, "acme", tmp_path)
+        assert held[kept.name] == max(reads - 2, 0), "a list of threads would wait for each"
         held.clear()
         assert sessions.compacts_at(sessions.PROVIDERS["claude"], older, "acme", tmp_path) == 190_000

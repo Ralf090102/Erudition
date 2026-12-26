@@ -17,3 +17,12 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | The size at which an account's contexts compact | An older one replaced it | It stays |
 
 And the cure itself had one fault: every `PermissionError` was called "Another program is writing to the vault", a folder without rights too, for which trying again never helps. Only `dailynote.Held` is told so now. Drafts that were decided while the digest's state was held are answered as decided, with a warning that they may be drafted again; before, the first one was gone and the page said that nothing was done.
+
+**What the second reader found (critic 2, 2026-12-27).** A digest that couldn't open a file said so, and still told the next one to begin after it:
+
+| Place | What one failed open led to | Now |
+|---|---|---|
+| The commits counted for a day (by the cure itself) or a Daily (older than v22), during a digest | The session or the commits of that time never came to a Daily | The next digest begins where this one did, for at most the 45 days that counted commits are kept |
+| A new Daily, as a sync searches it for secrets (older than v22) | It was committed without a search | Nothing is committed, and the sync says which note it can't read |
+
+Three smaller ones went with them. A digest whose state is held at its end says so in place of a traceback. Drafts of several days wait once for the digest's state, since every other writer waits meanwhile, and only the untold ones are named. A limit that is only looked at waits for nothing.

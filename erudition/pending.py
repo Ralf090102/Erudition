@@ -45,6 +45,7 @@ class ResolveReport:
     unknown: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    untold: list[str] = field(default_factory=list)
     unrecorded: str = ""
     changed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
@@ -66,12 +67,14 @@ class ResolveReport:
 
 def _tell_the_digest(vault: Path, report: ResolveReport, decided: dict[str, str]) -> None:
     """The notes are written by now, so this failing is no failure of the
-    decision."""
-    try:
-        for id, status in decided.items():
-            state.mark(vault, id, status)
-    except OSError as exc:
-        report.is_unrecorded(f"The digest isn't told of {', '.join(decided)}, which may be drafted again ({exc.__class__.__name__})")
+    decision. Once it failed it isn't tried for the next Daily: every other
+    writer of the vault waits meanwhile."""
+    if not report.untold:
+        try:
+            return state.mark(vault, decided)
+        except OSError:
+            pass
+    report.untold += decided
 
 
 def _copies(lines: list[str], id: str) -> list[int]:
@@ -363,6 +366,8 @@ def resolve_pending(
                 verdicts.append(vault, records)
             except OSError as exc:
                 report.is_unrecorded(f"Verdict not recorded for {', '.join(r.id for r in records)} ({exc.__class__.__name__})")
+    if report.untold:
+        report.is_unrecorded(f"The digest can't be told of {', '.join(report.untold)} now, so they may be drafted again")
     return report
 
 

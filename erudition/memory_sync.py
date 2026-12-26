@@ -90,7 +90,7 @@ def mirror(memory_dir: Path, target: Path, memory_folder: str, vault: Path | Non
         busy = f"memory sync skipped: another session is syncing {target}"
         return MirrorReport(False, busy, notice=busy)
     except Held:
-        in_use = f"memory sync skipped: {target / RECORD} is in use by another program"
+        in_use = f"memory sync skipped: {target / RECORD} can't be read; another program may be using it"
         return MirrorReport(False, in_use, notice=in_use)
 
 

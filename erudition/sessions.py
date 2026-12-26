@@ -1013,7 +1013,7 @@ def _later_limit(target: Path, seen: dict[str, Any]) -> dict[str, Any]:
     """Keep `seen`, unless `target` knows a later one: it may have been in use
     as it was looked at."""
     try:
-        kept = json_to_change(target)
+        kept = json_to_change(target, within=0)
     except FileHeld:
         return seen
     if _text(kept.get("at")) >= seen["at"]:

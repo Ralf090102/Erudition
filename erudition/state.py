@@ -57,11 +57,13 @@ def editing(vault: Path) -> Iterator[dict]:
         save(vault, data)
 
 
-def mark(vault: Path, short_id: str, status: str) -> None:
+def mark(vault: Path, decided: dict[str, str]) -> None:
+    """Keep the status of each draft in `decided`, by its id."""
     with editing(vault) as data:
-        entry = data["sessions"].setdefault(short_id, {})
-        entry["status"] = status
-        entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
+        for short_id, status in decided.items():
+            entry = data["sessions"].setdefault(short_id, {})
+            entry["status"] = status
+            entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def _parse(value) -> dt.datetime | None:

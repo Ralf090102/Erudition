@@ -287,7 +287,9 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     commit that trip a redaction rule: one "<file>: line(s) match <rules>"
     per file, never the matched text. Hand-written lines are left alone.
     In a repo with no commit yet every line of a Daily is new. Raises
-    ScanFailed when git can't be run or `git status` or a `git diff` fails."""
+    ScanFailed when git can't be run, `git status` or a `git diff` fails, or a
+    new Daily can't be read."""
+    from erudition import dailynote
     from erudition.redact import scan
 
     def output_lines(*args: str) -> list[str]:
@@ -309,9 +311,11 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
                 added = [l[1:] for l in diff if l.startswith("+") and not l.startswith("+++")]
             else:
                 try:
-                    added = (vault_path / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-                except OSError:
+                    added = dailynote.bytes_in(vault_path / rel).decode("utf-8", errors="replace").splitlines()
+                except FileNotFoundError:
                     continue
+                except OSError as exc:
+                    raise ScanFailed(f"{rel} can't be read ({exc.__class__.__name__})") from exc
             rules = dict.fromkeys(rule for line in added if "(auto:" in line for rule in scan(line, deny_terms))
             if rules:
                 problems.append(f"{rel}: line(s) match {', '.join(rules)}")
