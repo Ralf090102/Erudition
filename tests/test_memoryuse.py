@@ -1559,6 +1559,45 @@ def test_a_keep_whose_file_another_program_holds_is_busy(world, tidying, untidy,
     assert change()["kept"] == int(keep)
 
 
+@pytest.mark.parametrize("what", ["keep", "bring back"])
+def test_what_is_done_is_said_though_the_list_cant_be_told_then(world, tidying, monkeypatch, no_wait, what):
+    """Another program takes a file of a kept group right after the change was
+    written: whether that group is still the same can't be told, and the
+    change was made all the same. Before it is made, "busy" is the truth."""
+    aged(world, "old")
+    three = [remember(folder(world), name, text_of(0, 30), days=5) for name in ("one", "two", "three")]
+    group, [one] = group_id(answer(tidying)["same"][0]), answer(tidying)["unopened"]
+    tidying.keep(None, group, True)
+    if what == "bring back":
+        tidying.keep(None, one, True)
+    held, real = list[Path](), Path.open
+
+    def refuses(self, *args, **kwargs):
+        if self in held:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    def is_taken(work: Callable[..., None]) -> Callable[..., None]:
+        def and_then(*args: object) -> None:
+            work(*args)
+            os.utime(three[1], (time.time() - 86400,) * 2)
+            held[:] = [three[1]]
+        return and_then
+
+    monkeypatch.setattr(Path, "open", refuses)
+    if what == "keep":
+        monkeypatch.setattr(tidying, "_write", is_taken(tidying._write))
+        assert tidying.keep(None, one, True) == {"state": "done"}
+        assert kept_files(world) == {group, one}
+    else:
+        monkeypatch.setattr(memoryuse, "_remove", is_taken(memoryuse._remove))
+        assert tidying.keep(None, one, False) == {"state": "done"}
+        assert kept_files(world) == {group}
+    assert busy(lambda: tidying.document(None)) and busy(lambda: tidying.keep(None, one, True))
+    held.clear()
+    assert answer(tidying)["kept"] == (2 if what == "keep" else 1)
+
+
 def test_two_tabs_and_two_servers_at_once_leave_whole_files(world, tidying, untidy):
     """Each keeps and brings back what the other does; at last all is kept."""
     named, other = [untidy["unopened"][0], group_id(untidy["same"][0])], Tidying(ui_world.config())

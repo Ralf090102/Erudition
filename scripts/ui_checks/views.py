@@ -1430,6 +1430,35 @@ def check_what_is_kept_leaves_the_list_and_comes_back(site: Callable[..., Site])
     assert "kept" not in page.locator("#tidy").inner_text() and page.locator("#tidy .candidate").count() == 8
 
 
+def check_what_was_kept_goes_though_the_list_cant_be_told(site: Callable[..., Site]) -> None:
+    """The server did it and says so alone, since another program holds a
+    file of the list. Until that is over the page asks for it in vain."""
+    s, page = tidying(site)
+    busy = {"error": "Another program is writing to the vault. Try again."}
+    page.route("**/api/memory-tidy", lambda route: route.fulfill(status=503, json=busy))
+
+    def alone(route: Route) -> None:
+        assert route.fetch().ok
+        route.fulfill(json={"state": "done"})
+
+    page.route("**/api/memory-keep", alone)
+    candidate(page, "Seed list").get_by_role("button", name="Keep").focus()
+    page.keyboard.press("Enter")
+    page.locator("#tidy summary", has_text="To tidy, 4").wait_for()
+    soon(page, lambda: focused(page).startswith("unopened keep "))
+    page.get_by_role("button", name="Keep both").click()
+    page.locator("#tidy summary", has_text="To tidy, 3").wait_for()
+    page.locator("#tidy").get_by_text("2 kept").wait_for()
+    assert candidate(page, "Seed list").count() == 0 and candidate(page, "Frost").count() == 0 and page.get_by_text("Not kept").count() == 0
+    page.locator("#tidy").get_by_role("button", name="Bring back").click()
+    page.locator("#tidy").get_by_text("2 kept").wait_for(state="detached")
+    assert page.get_by_text("Not brought back").count() == 0
+    page.unroute_all(behavior="ignoreErrors")
+    come_back(page)
+    page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
 def check_a_keep_that_fails_says_why_where_it_was_pressed(site: Callable[..., Site]) -> None:
     s, page = tidying(site)
     page.route("**/api/memory-keep", lambda route: route.fulfill(status=503, json={"error": "Another program is writing to the vault. Try again."}))

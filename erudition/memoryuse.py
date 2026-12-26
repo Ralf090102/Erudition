@@ -983,8 +983,8 @@ class Tidying:
 
     def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
         """Keep the memory or group out of the viewer's list for `KEEP` or
-        until its text changes, or no longer. Raises `memories.NoMemory` for
-        one the viewer hasn't got."""
+        until its text changes, or no longer; the answer is `_done`'s. Raises
+        `memories.NoMemory` for one the viewer hasn't got."""
         with self._alone(view):
             text = self._ask(view).beside["texts"].get(id)
             if text is None:
@@ -996,14 +996,22 @@ class Tidying:
                 self._write(path, text)
             elif mine := self._mine(view).get(id):
                 _remove(mine)
-        return self.document(view)
+        return self._done(view)
 
     def bring_back(self, view: AccountView | None) -> dict[str, Any]:
         """Keep nothing out of the viewer's list any longer."""
         with self._alone(view):
             for path in self._mine(view).values():
                 _remove(path)
-        return self.document(view)
+        return self._done(view)
+
+    def _done(self, view: AccountView | None) -> dict[str, Any]:
+        """The list after a change that was made; the `state` "done" alone when
+        the list can't be told now. A failure would deny the change."""
+        try:
+            return self.document(view)
+        except (OSError, changes.NotBuilt):
+            return {"state": "done"}
 
     def stop(self) -> None:
         """Read no further transcript: the server is ending."""

@@ -121,6 +121,10 @@ async function groupId(ids) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode([...ids].sort().join("")));
   return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
+/* What the answer to a Keep or a Bring back says there is to tidy now. The
+   server can have done it and not know the list: then it is the one that is
+   shown, without what was kept, until the server tells it. */
+const tidied = (said, {same, unopened, kept}) => said.state === "done" ? {...T.given, same, unopened, kept} : said;
 /* The focus goes to the button of the same kind that comes next. */
 async function keep(ids, key) {
   const buttons = [...document.querySelectorAll(`[data-k^="${SAME}keep "], [data-k^="${UNOPENED}keep "]`)].map(button => button.dataset.k), at = buttons.indexOf(key);
@@ -130,8 +134,9 @@ async function keep(ids, key) {
     answer(key, failure("Not kept", said.error));
   } else {
     M.told = null;
-    T.given.unopened = T.given.unopened.filter(id => ids.length > 1 || id !== ids[0]);
-    await askTidy(said);
+    const isOne = ids.length === 1, {same, unopened, kept} = T.given;
+    T.given.unopened = unopened.filter(id => !isOne || id !== ids[0]);
+    await askTidy(tidied(said, {same: same.filter(group => isOne || group !== ids), unopened: T.given.unopened, kept: kept + 1}));
     passFocus(buttons[at + 1] ?? buttons[at - 1] ?? "fold to tidy", key);
   }
   drawAnswer();
@@ -140,7 +145,7 @@ async function keepNone() {
   const said = await call("/api/memory-keep", {all: true, keep: false});
   M.told = null;
   if (said.error) answer("bring back", failure("Not brought back", said.error));
-  else await askTidy(said);
+  else await askTidy(tidied(said, {...T.given, kept: 0}));
   draw();
 }
 

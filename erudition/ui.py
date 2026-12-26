@@ -2019,7 +2019,7 @@ class Server(_Listener):
     def upgrade(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Installs the version `to` that a button named, in a process that
         stops this server and starts the new one, and answers with this
-        machine's row as it is then."""
+        machine's row as it is then, None when that can't be told."""
         to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
         pin = Vault.of(self.config).pin.version
         try:
@@ -2030,7 +2030,10 @@ class Server(_Listener):
             refusals.record(vault, account=view.account if view else access.PERSONAL, action="upgrade", path="", zone=None,
                             rule=f"back to {to}", surface="ui")
             raise Refused(403, "Only the personal account goes back to an older version.") from None
-        return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        try:
+            return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        except (OSError, ValueError):
+            return {"update": None}
 
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the

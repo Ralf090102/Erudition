@@ -20,7 +20,7 @@ import pytest
 import erudition
 import page_world
 import ui_world
-from erudition import logline, refusals, syncing, themes, threadpage, ui
+from erudition import logline, refusals, syncing, themes, threadpage, ui, updates
 from erudition.access import LOCK_PATH, AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -689,6 +689,18 @@ def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monk
     with logline.file_lock(vault / ".erudition/memory-keep-personal.lock"):
         status, answer = post(server, "/api/memory-keep", asked)
     assert status == 503 and "Try again" in answer["error"]
+
+
+def test_an_upgrade_that_began_is_said_though_its_row_cant_be_told(vault, monkeypatch):
+    """The page asks for the row again with the Home document."""
+    begun = []
+    monkeypatch.setattr(updates, "begin", lambda *args: begun.append(args[2]))
+    monkeypatch.setattr(updates, "row", lambda *args: (_ for _ in ()).throw(PermissionError(13, "in use", "state.json")))
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",), started_as="personal")
+    try:
+        assert server.upgrade({"to": "9.9.9"}, None) == {"update": None} and begun == ["9.9.9"]
+    finally:
+        server.server_close()
 
 
 # --- what a summary doesn't name (v21/13) --------------------------------------------------
