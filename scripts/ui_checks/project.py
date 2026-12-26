@@ -1511,7 +1511,10 @@ def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
 
 def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
     """Night and day axe finds nothing serious, nothing scrolls sideways,
-    and nothing in the section is red but the mark every section's name has."""
+    and nothing in the section is red but the mark every section's name has.
+    It looks once the page is at rest, and the page's next question, which it
+    has while the inputs are read, gets no answer: a section that is drawn
+    anew while its picture is taken fails the picture."""
     for scheme, name in (("dark", "night"), ("light", "day")):
         s = site(shop, page_world, color_scheme=scheme)
         page = s.page
@@ -1522,6 +1525,9 @@ def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots:
             with page.expect_response("**/api/inputs"):
                 go(page, PROJECT)
             inputs_of(page).wait_for()
+            page.unroute("**/api/inputs")
+            page.route("**/api/inputs", lambda route: None)
+            settled(page)
             for width in WIDTHS:
                 page.set_viewport_size({"width": width, "height": 900})
                 page.wait_for_timeout(80)
