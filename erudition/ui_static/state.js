@@ -28,7 +28,8 @@ export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- open edits: every text being typed, by what it changes. `from` is what
    it started with, `now` what stands in the fields, `sent` what was saved
-   last. An edit goes only when it is saved or given up. --- */
+   last, and `isOpen` whether nobody knows yet what came of that. An edit goes
+   only when it is saved or given up. --- */
 
 export const edits = new Map();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -38,13 +39,38 @@ export function open(key, from, more) {
   S.focus = `${Object.keys(from)[0]} ${key}`;
   draw();
 }
-export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false});
+/* Until its answer is there an edit isn't sent again (dom.js). */
+export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false, isSending: true, isOpen: true});
+export const answered = (edit, {isLost}) => Object.assign(edit, {isSending: false, isOpen: !!isLost});
 /* What was typed since it was sent stays open, on top of what was saved. */
 export function saved(edit) {
   if (same(edit.now, edit.sent)) edits.delete(edit.key);
   else edit.from = edit.sent;
 }
-addEventListener("beforeunload", event => { if ([...edits.values()].some(isChanged)) event.preventDefault(); });
+
+/* --- what would go with the page. A module says of what it holds: `typed`,
+   whether a person's words stand nowhere else, `waits`, whether a draft or a
+   line for the inbox isn't known to be saved, and `asks`, whether any change
+   is on its way. --- */
+
+const holders = [{typed: () => [...edits.values()].some(isChanged)}];
+export const holds = holder => { holders.push(holder); };
+export const isWaiting = () => holders.some(({waits}) => waits?.());
+/* What waits goes out as the page closes (app.js), as long as its server is there. */
+export const wouldLose = () => !S.out && holders.some(({typed, waits, asks}) => typed?.() || (S.gone || !navigator.onLine) && (waits?.() || asks?.()));
+addEventListener("beforeunload", event => { if (wouldLose()) event.preventDefault(); });
+
+/* Answers are taken in the order in which they were asked for: one asked for
+   before what is shown was says how things stood then. */
+export function inOrder() {
+  let asked = 0, shown = 0;
+  return {
+    ask: () => ++asked,
+    isNews: turn => turn > shown && !!(shown = turn),
+    /* A document was read that is newer than whatever was asked for so far. */
+    isRead: () => { shown = asked; },
+  };
+}
 
 /* After an answer the focus goes to `to`, unless the person has left `own`,
    the things whose keys end with it, for somewhere else. */
