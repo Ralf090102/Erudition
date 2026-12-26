@@ -41,7 +41,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, door, filesight, memory_sync, tailscale
+from erudition import capture, changes, commands, door, filesight, memory_sync, memoryuse, tailscale
 from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -1192,10 +1192,10 @@ def _personal_view(module, name: str, at: int | str, personal: str | None = None
 
 
 PAGE_FILTERS = {
-    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memories, "Memories", 2)),
+    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memoryuse, "Listed", 2)),
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
-    "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
+    "the vault's memories": (memoryuse, "Listed", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
     "item names": (threadpage, "Shown", 1), "a file outside the vault": (filesight, "of", 2),
     "the context settings": (threadpage.Threads, "context_settings", 2),

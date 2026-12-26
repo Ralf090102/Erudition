@@ -1783,8 +1783,7 @@ class Server(_Listener):
         or an area's, None for any other. One that is there and can't be read
         now is another failure than one that isn't there."""
         vault = self.config.vault_path
-        rel, file = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
-        sources.reads(file)
+        rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
         sources.file(vault / WORKDIR / _SEARCH_INDEX)
         try:
             note = reader.note(vault, rel, view, sources.scan)

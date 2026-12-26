@@ -5,7 +5,7 @@ import {S, address, routeOf, drawSoon} from "./state.js";
 import {h, title, muted, bad, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
 import {ask, read, tagOf} from "./server.js";
-import {loading, STALE} from "./live.js";
+import {loading, dropNow, STALE} from "./live.js";
 import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
 
@@ -35,6 +35,7 @@ const topicOf = path => `note:${path}`;
 const follows = () => !S.route.arg ? [] : [{name: topicOf(S.route.arg), held: () => shown() && shown().mark !== mark() ? STALE : shown(), load, lost: () => {
   N.notes.delete(S.route.arg);
   N.error = GONE;
+  dropNow();
 }}];
 function enter(from, fresh) {
   N.error = null;

@@ -26,7 +26,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import accesspage, changes, dailynote, door, home, lint, memories, syncing, themes, threadgroups, threadpage, ui
+from erudition import accesspage, changes, dailynote, door, home, lint, memories, memoryuse, syncing, themes, threadgroups, threadpage, ui
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
 from test_page_data import ASKED, Page, append, plant_threads
@@ -223,11 +223,11 @@ def result(vault: Path, account: str) -> None:
     ui_world.doctor_result(vault, [ui_world.check("skills", "ok", "linked")], hours_ago=0, account=account)
 
 
-def deleted(vault: Path) -> None:
-    """The memory of acme's, which the personal account sees as well."""
+def deleted(vault: Path, title: str = "Deploying the shop") -> None:
+    """A memory: this one is acme's, which the personal account sees as well."""
     found = memories.Memories(ui_world.config(), threadpage.config_dirs(vault))
-    [shop] = [one for one in found.listing() if one["title"] == "Deploying the shop"]
-    found.delete(shop["id"], shop["version"])
+    [gone] = [one for one in found.listing() if one["title"] == title]
+    found.delete(gone["id"], gone["version"])
 
 
 def marked(vault: Path) -> None:
@@ -659,9 +659,30 @@ def test_a_deleted_memory_leaves_the_trash_when_its_days_are_over(vault, tab, cl
     assert page.tags("memories") != early and page.load("memories")[2]["trash"] == []
 
 
-def test_a_session_that_opens_a_memory_nobody_opened_takes_it_off_what_there_is_to_tidy(vault, tab, clock):
-    """The tab only follows: no person asks again."""
+def test_what_lies_beside_the_notes_moves_the_view_that_shows_it(vault, tab, clock):
+    """A theme changed in its place, and a deleted memory that another
+    program takes out of the trash: no note and no folder of notes changes."""
+    page, theme = tab(), ui_world.write(vault, f"{themes.FOLDER}/Oven.json", '{"accent": "#b34700"}')
+    deleted(vault)
+    [gone] = page.server._memories(None).trash_dir.glob("*.md*")
+    before = settled(page)
+    theme.write_text('{"accent": "#b34701"}', encoding="utf-8")
+    clock.passes(seconds=3)
+    assert moved(page, before) == {"look"}
+    before = settled(page)
+    gone.unlink()
+    clock.passes(seconds=3)
+    assert moved(page, before) == {"memories"} and page.load("memories")[2]["trash"] == []
+
+
+@pytest.mark.parametrize("by", ["a question", "a person's load"])
+def test_a_session_that_opens_a_memory_nobody_opened_takes_it_off_what_there_is_to_tidy(vault, tab, clock, monkeypatch, by):
+    """A tab only follows. With so many sessions that no question looks at
+    them again for now, a person who loads Memories has it done."""
     page, folder = tab(), Path.home() / ".claude/projects/-code-garden"
+    if by == "a person's load":
+        monkeypatch.setattr(memoryuse, "A_SECOND", 1)
+        page.server.tidying.shelves.clock = lambda: 0.0
     recipe(".claude/projects/-code-garden")
     old = (ui_world.NOW - dt.timedelta(days=70)).timestamp()
     os.utime(folder / "memory/recipe.md", (old, old))
@@ -685,7 +706,9 @@ def test_a_session_that_opens_a_memory_nobody_opened_takes_it_off_what_there_is_
     log.tool("Read", {"file_path": str(folder / "memory/recipe.md")}, "Stir.", 10)
     log.save(Path.home() / ".claude")
     clock.passes(seconds=3)
-    assert page.tags("memory-tidy") != before
+    assert (page.tags("memory-tidy") != before) == (by == "a question")
+    if by == "a person's load":
+        page.load("memory-tidy")
     assert listed["Recipe"] not in followed()["unopened"]
 
 
@@ -1068,6 +1091,9 @@ def lived_in(vault) -> Path:
         home.SeenStore(vault, account).visit({"an-old-line": "2026-03-01"}, dt.datetime.now().astimezone())
         off_in_a_terminal(folder)
     threadpage.Threads(ui_world.config()).change_setting("thread-garden", "server", "my__tracker", "off", None)
+    ui_world.write(vault, f"{themes.FOLDER}/Oven.json", '{"accent": "#b34700"}')
+    recipe(".claude-acme/projects/-code-shop")
+    deleted(vault, "Recipe")
     synced(vault)
     for path in vault.parent.rglob("*"):
         if path.is_file() and ".git" not in path.parts and time.time() - path.stat().st_mtime < 60:

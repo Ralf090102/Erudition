@@ -7,7 +7,7 @@ from __future__ import annotations
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
-from ui_checks.views import NOTHING, THEIRS, typed_in
+from ui_checks.views import NOTHING, THEIRS, caret, typed_in
 
 import erudition
 from erudition.access import load_lock
@@ -1101,6 +1101,8 @@ def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Ca
     typing = tabs["objectives"]
     typing.locator(".project-objectives", has_text="Bakery").get_by_role("button", name="Add an objective").first.click()
     typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing)
     typing.wait_for_timeout(WITHIN)
 
     def approved(old: str, new: str) -> float:
@@ -1122,6 +1124,7 @@ def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Ca
 
     gone(words, approved("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]'))
     assert typed_in(typing) == ["Half a thought"] and typing.get_by_text(THEIRS).count() == 1
+    assert caret(typing) == before, "they can't go on where they were"
     for name in ("note", "other note"):
         tabs[name].get_by_text(NOTHING).wait_for(timeout=1_000)
     gone({"memories": "Deploying the shop"}, approved("claude-acme", "claude-baker"))

@@ -106,7 +106,6 @@ function changed(topic, had, now) {
     if (!topic.held()) return EVERY_MS;
     counted(load, load.asked + 1);
     topic.lost();
-    dropNow();
     return EVERY_MS;
   }
   if (now === load.tried || now === had && !load.failed) return EVERY_MS;
