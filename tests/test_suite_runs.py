@@ -47,14 +47,6 @@ def test_changes_what_deletes_and_stands_in_its_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "rmtree", None)
     monkeypatch.setattr(os, "scandir", None)
 
-SEEN = set()
-
-@pytest.mark.parametrize("time", ["first", "second"])
-def test_gets_a_path_that_no_other_had(tmp_path, short_path, time):
-    mine = {tmp_path, short_path, Path.home()}
-    assert not mine & SEEN
-    SEEN.update(mine)
-
 def test_fails(tmp_path):
     fills(tmp_path), fills(Path.home())
     assert "RED" not in os.environ
@@ -78,11 +70,38 @@ def test_a_run_keeps_only_the_folders_of_what_failed(tmp_path, red, workers):
 
     done = runs("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(temp), **({"RED": "1"} if red else {})})
 
-    assert ("1 failed, 4 passed, 1 skipped" if red else "5 passed, 1 skipped") in done.stdout, done.stdout
+    assert ("1 failed, 2 passed, 1 skipped" if red else "3 passed, 1 skipped") in done.stdout, done.stdout
     left = [file for file in temp.rglob("ab12") if not any(part.is_symlink() for part in file.parents)]
     assert sorted(file.parents[2].name.rstrip("0123456789") for file in left) == (["home", "shared", "test_fails"] if red else [])
     assert red or not list(temp.glob("*/pytest-[0-9]*")), "the run's own folder"
     assert not [folder for folder in temp.rglob("*/popen-*/*" if workers == "2" else "*/pytest-[0-9]*/*") if folder.is_dir() and not os.listdir(folder)]
+
+
+EMPTIED_AT_ONCE = '''\
+import conftest, pytest
+from pathlib import Path
+
+conftest.STILL_AT_WORK = 0
+SEEN = []
+
+@pytest.mark.parametrize("time", ["first", "second", "third"])
+def test_gets_a_path_of_its_own(tmp_path, short_path, time):
+    mine = [tmp_path, short_path, Path.home()]
+    assert not set(mine) & set(SEEN)
+    assert not [file for folder in SEEN for file in folder.iterdir()]
+    for folder in mine:
+        (folder / "note.md").write_text(time)
+    SEEN.extend(mine)
+'''
+
+
+def test_no_test_gets_a_path_that_another_had(tmp_path):
+    """Erudition knows what it has read by its path: at the same path a test
+    was told what an earlier one had written."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(EMPTIED_AT_ONCE, encoding="utf-8")
+    done = runs("-n", "0", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path)})
+    assert "3 passed" in done.stdout, done.stdout
 
 
 STILL_AT_WORK = '''\
