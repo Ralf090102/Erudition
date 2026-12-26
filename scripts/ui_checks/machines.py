@@ -199,10 +199,12 @@ def of_signing_out(page: Page) -> str:
     return squeeze(page.locator("#set-sign_out").inner_text()).removeprefix("Sign out ").removesuffix(" Sign out of this page")
 
 
-def long_log(vault: Path) -> None:
-    """Both accounts' Log is several screens long."""
-    lines = "".join(f"- [[Bakery]] Line {i} of the day → done (manual) ^m{i}\n" for i in range(60))
-    ui_world.daily(vault, "2026-03-10", lines)
+GARDEN_NOTE = "01-Projects/Garden/Garden.md"
+
+
+def much_done(vault: Path) -> None:
+    """The garden's page is several screens long once all that is done is shown."""
+    ui_world.write(vault, GARDEN_NOTE, ui_world.project("building", "", "".join(f"- [x] Bed {i} dug ✅ 2026-03-01\n" for i in range(60))))
 
 
 def many_memories(vault: Path) -> None:
@@ -262,11 +264,11 @@ VIEWS_OF_FIVE = ("#/memories", f"#/project/{BAKERY}", "#/health", "#/log", "#/se
 def check_the_strips_link_leads_back_to_the_view_too(site: Callable[..., Site]) -> None:
     """Eval 1: after five views there, and 30 s, with the visitor's server in a
     terminal, whose only tab is the one that left. By Back from the first view
-    as well."""
-    s = two(site, long_log)
+    as well. The view has a list that was shown whole."""
+    s = two(site, much_done)
     s.pair()
-    page = s.open(DESK, at="#/log")
-    page.get_by_text("Line 0 of the day").wait_for()
+    page = s.open(DESK, at=f"#/project/{GARDEN_NOTE}")
+    page.get_by_role("button", name="Show all (60)").click()
     page.evaluate("scrollTo(0, 500)")
     page.get_by_label("Add to inbox", exact=True).fill("Half a line")
     for way in ("the strip's link", "Back"):
@@ -282,10 +284,10 @@ def check_the_strips_link_leads_back_to_the_view_too(site: Callable[..., Site]) 
             page.go_back()
         else:
             strip(page).get_by_role("link", name=f"Back to {DESK}").click()
-        page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/#/log$"))
+        page.wait_for_url(re.compile(rf"^http://127\.0\.0\.1:\d+/#/project/{re.escape(GARDEN_NOTE)}$"))
         page.wait_for_selector("#app[aria-busy=false]")
         soon(page, lambda: page.evaluate("scrollY") == 500)
-        assert page.get_by_label("Add to inbox", exact=True).input_value() == "Half a line", way
+        assert page.get_by_label("Add to inbox", exact=True).input_value() == "Half a line" and page.locator(".goal-list li").count() == 60, way
     page.reload()
     page.wait_for_selector("#app[aria-busy=false]")
     assert s.processes[DESK].poll() is None
@@ -446,7 +448,7 @@ def check_not_paired_any_more_is_said_until_it_is_paired_again(site: Callable[..
 # --- what differs there -----------------------------------------------------------
 
 
-EVERY_VIEW = ("#/", "#/waiting", "#/memories", "#/memories/tidy", "#/health", "#/log", f"#/project/{BAKERY}", "#/project/01-Projects/Garden/Garden.md", f"#/note/{BAKERY}",
+EVERY_VIEW = ("#/", "#/waiting", "#/memories", "#/memories/tidy", "#/health", "#/log", f"#/project/{BAKERY}", f"#/project/{GARDEN_NOTE}", f"#/note/{BAKERY}",
               "#/search/beds", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about")))
 OF_ANOTHER_MACHINE = re.compile(r"this machine|your own terminal|erudition ui\b", re.IGNORECASE)
 WRONG_MACHINE_AT_THE_DOOR = {"Open in Obsidian on this machine"}
