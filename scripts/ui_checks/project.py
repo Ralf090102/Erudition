@@ -1554,6 +1554,7 @@ def check_the_inputs_are_asked_once_a_visit_and_once_a_minute(site: Callable[...
         page.wait_for_timeout(100)
     assert asked.count("inputs") == 1, asked
     page.unroute("**/api/inputs")
+    tells(page, told())
     page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("inputs") == 2)
     go(page, "#/memories")

@@ -53,8 +53,9 @@ class NotAProject(Exception):
 def document(config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime,
              live: home.Live | Callable[[], home.Live], page: int = 0, sources: Sources | None = None) -> dict[str, Any]:
     """The project note at `rel` as one document. Raises reader.NoNote for a
-    note that isn't there or that the viewer may not read, NotAProject for
-    one that isn't a project. `live` may be how to get it: it is then got
+    note that isn't there or that the viewer may not read, `dailynote.Held`
+    for one that can't be read now, NotAProject for one that isn't a project.
+    `live` may be how to get it: it is then got
     for a project only."""
     return _Project(config, rel, view, now, live, sources or Sources()).document(page)
 
@@ -99,8 +100,8 @@ class _Project:
         self.rel, _ = self.files.locate(rel, (".md",))
         try:
             text = self.files.text(self.rel)
-        except OSError:
-            raise reader.NoNote from None
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
         self.note = lint.parse_note(self.rel, text, len(text))
         self.interface = (self.scan.setup.declared if self.scan else Vault.of(config)).interface
         _refuse_other_types(self.rel, self.note, self.interface)
@@ -198,8 +199,11 @@ class _Project:
             if reason:
                 yield home._item("blocked", f"{self.name} is blocked", reason, note=page.note(self.rel), project=self.name)
 
+        def is_own(item: dict[str, Any]) -> bool:
+            return folded(item["project"]) == own if item.get("project") else item["kind"] == "error"
+
         def drafts() -> Iterator[dict[str, Any]]:
-            return (item for item in page._drafts() if item["kind"] == "error" or folded(item.get("project") or "") == own)
+            return filter(is_own, page._drafts())
 
         page.need_sources = lambda: [("blocked projects", blocked), ("drafts", drafts)]  # type: ignore[method-assign]
         return page.waiting(home.Live(rows=self.threads(), questions=self.live.questions))

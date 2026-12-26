@@ -658,6 +658,12 @@ class _AccountHome(_Home):
         found, unread = super().waiting_drafts()
         return pending.scope_lines(found, self.view, self.interface.folders.projects), pending.unread_count(unread)
 
+    def _drafts(self) -> Iterator[dict[str, Any]]:
+        """A project whose note can't be read now counts as none."""
+        for name in self.view.unread_projects(self.interface.folders.projects):
+            yield _item("error", f"Couldn't read the note of {name}", "Its drafts aren't listed until it can be read.", project=name)
+        yield from super()._drafts()
+
     def unread_message(self, dailies: list[str]) -> str:
         return "Some Daily notes couldn't be read; their lines aren't listed."
 

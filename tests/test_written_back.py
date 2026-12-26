@@ -6,13 +6,14 @@ import datetime as dt
 import json
 import os
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 import page_world
 import ui_world
-from erudition import capture, dailynote, digest, git_utils, gitsource, home, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui
+from erudition import capture, dailynote, digest, git_utils, gitsource, home, logline, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
 from test_digest import WIDGET_SID, git, transcript
@@ -24,33 +25,6 @@ from test_sync_cut_off import _all_came_in, behind, cut_off, machines, session, 
 NOW = dt.datetime(2026, 3, 10, 9, tzinfo=dt.timezone.utc)
 TODAY = NOW.date()
 OLD = "2026-03-09"
-
-
-class Holds(dict[str, float]):
-    """The names of the files that another program holds, and how many more
-    times each can't be read."""
-
-    def add(self, name: str, reads: float = float("inf")) -> None:
-        self[name] = reads
-
-
-@pytest.fixture
-def held(monkeypatch) -> Holds:
-    """Whoever waits for a file has waited its whole time after three tries."""
-    names = Holds()
-
-    def reader(reads: Callable) -> Callable:
-        def read(path: Path, *given, **more):
-            if names.get(path.name, 0) > 0:
-                names[path.name] -= 1
-                raise PermissionError(13, "It is being used by another process", str(path))
-            return reads(path, *given, **more)
-        return read
-
-    monkeypatch.setattr(Path, "read_bytes", reader(Path.read_bytes))
-    monkeypatch.setattr(Path, "read_text", reader(Path.read_text))
-    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.02)
-    return names
 
 
 def _groups(vault: Path) -> None:
@@ -264,6 +238,7 @@ def test_half_a_character_costs_no_other_line_of_its_day(digests, monkeypatch, c
         monkeypatch.setattr(summarise, "_parse_reply", lambda _: (said.what, ""))
     else:
         monkeypatch.setattr(digest, "summarise", lambda *_, **__: said)
+        monkeypatch.setattr(logline, "_one_line", str)
     errors = digests.run(5).errors
     drew, commits = "Drew a \N{REPLACEMENT CHARACTER}" in digests.said_of(5), "^git-20261205" in digests.said_of(5)
     assert (drew, commits, len(errors)) == (cleaned, True, not cleaned)
@@ -284,10 +259,18 @@ def test_a_daily_that_cant_be_read_costs_only_its_own_lines_and_only_until_it_ca
     assert len(digests.asked) == 1
 
 
-def test_a_daily_that_isnt_text_gets_its_lines_once_it_is_mended(digests):
-    good = digests.daily.read_bytes()
+def test_a_daily_that_isnt_text_gets_its_lines_once_it_is_mended(digests, monkeypatch):
+    good, tried, daily = digests.daily.read_bytes(), [], digest.Owed.daily
     digests.daily.write_bytes(good + b"\xff\n")
-    assert len(digests.run(7, 1).errors) == 2
+
+    @contextmanager
+    def looked_at(owed, day):
+        with daily(owed, day):
+            tried.append(day)
+            yield
+
+    monkeypatch.setattr(digest.Owed, "daily", looked_at)
+    assert len(digests.run(7, 1).errors) == 2 and tried.count("2026-12-05") == 1, "each try waits, and other writers with it"
     digests.daily.write_bytes(good)
     assert digests.run(20).errors == [] and "2 commits" in digests.said_of(5) and "^111111112222" in digests.said_of(5)
 
@@ -478,7 +461,7 @@ def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch
     assert not any(f"^{id}" in note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md") for id in ("d1", "d2"))
 
 
-@pytest.mark.parametrize("reads", [1, float("inf")], ids=["for a moment", "for longer"])
+@pytest.mark.parametrize("reads", [1, 4, float("inf")], ids=["for one look", "until it is waited for", "for longer"])
 @pytest.mark.parametrize("verb", ["approve", "discard"])
 def test_an_accounts_draft_isnt_gone_while_its_projects_note_is_held(tmp_path, monkeypatch, held, verb, reads):
     """The page left it out until it was loaded anew, and said that somebody
@@ -491,11 +474,62 @@ def test_an_accounts_draft_isnt_gone_while_its_projects_note_is_held(tmp_path, m
     body = {"approve": [], "discard": [], "edits": {}, "expected": {draft["id"]: draft["line"]}, verb: [draft["id"]]}
     said = page.ask("/api/drafts", body)[1]
     done = {"approve": "approved", "discard": "discarded"}[verb]
-    assert (said["gone"], said[done], [one["id"] for one in said["failed"]]) == (([], [draft["id"]], []) if reads == 1 else ([], [], [draft["id"]]))
+    assert (said["gone"], said[done], [one["id"] for one in said["failed"]]) == (([], [draft["id"]], []) if reads < 5 else ([], [], [draft["id"]]))
     held.clear()
     assert page.ask("/api/drafts", {**body, verb: ["nobodys"], "expected": {"nobodys": "x"}})[1]["gone"] == ["nobodys"]
     page.close()
-    assert (f"^{draft['id']}" in "".join(note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md"))) == (verb == "approve" or reads > 1)
+    assert (f"^{draft['id']}" in "".join(note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md"))) == (verb == "approve" or reads > 4)
+
+
+def test_a_draft_acted_on_while_its_note_is_held_is_no_refusal(tmp_path, monkeypatch, held):
+    """This server never showed it: its first look came while the note was held."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    ui_world.daily(vault, dt.date.today().isoformat(), "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    held.add("Bakery.md")
+    page = Page("acme")
+    said = page.ask("/api/drafts", {"approve": ["b1"], "discard": [], "edits": {}, "expected": {"b1": "x"}})[1]
+    assert not said["gone"] and "can't be read" in said["failed"][0]["reason"] and not refusals.read(vault)
+    held.clear()
+    page.ask("/api/drafts", {"approve": ["nobodys"], "discard": [], "edits": {}, "expected": {"nobodys": "x"}})
+    page.close()
+    assert [one["path"] for one in refusals.read(vault)] == ["id nobodys"]
+
+
+def test_an_account_is_told_that_a_projects_drafts_arent_listed(tmp_path, monkeypatch, held):
+    vault = page_world.build(tmp_path, monkeypatch)
+    ui_world.daily(vault, dt.date.today().isoformat(), "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    (vault / "01-Projects/Bakery/Shop").mkdir()
+    (vault / "01-Projects/Bakery/Shop/Shop.md").write_text("---\ntype: project\n---\n\n## Why\n\nSell bread.\n", encoding="utf-8")
+    page = Page("acme")
+
+    def told(route: str = "/api/home", **body) -> list[tuple[str, str]]:
+        found = page.ask(route, body or None)[1]
+        items = found["drafts"] if route == "/api/thread" else (found.get("waiting") or found["needs_you"])["items"]
+        return [(item["kind"], item.get("id") or item["title"]) for item in items if item["kind"] in ("draft", "error")]
+
+    held.add("Bakery.md")
+    held.add("Garden.md")
+    note = ("error", "Couldn't read the note of Bakery")
+    assert told() == [note] and told("/api/thread", thread="thread-bakery") == [note]
+    assert told("/api/project", path="01-Projects/Bakery/Shop/Shop.md") == [], "it is another project's"
+    held.clear()
+    assert ("draft", "b1") in told() and ("draft", "b1") in told("/api/thread", thread="thread-bakery") and note not in told()
+    page.close()
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held, account):
+    page_world.build(tmp_path, monkeypatch)
+    page, path = Page(account), "01-Projects/Bakery/Bakery.md"
+    routes = [f"/api/{one}" for one in ("project", "note", "objectives", "decisions", "roadmap", "inputs")]
+    held.add("Bakery.md")
+    answers = {route: page.ask(route, {"path": path}) for route in routes}
+    assert {route: status for route, (status, _) in answers.items()} == dict.fromkeys(routes, 503), answers
+    assert {said["error"] for _, said in answers.values()} == {ui._VAULT_BUSY}
+    held.clear()
+    assert [page.ask(route, {"path": path})[0] for route in routes] == [200] * len(routes)
+    assert [page.ask(route, {"path": "01-Projects/None/None.md"})[0] for route in routes] == [404] * len(routes)
+    page.close()
 
 
 def test_the_list_of_memories_says_that_it_leaves_one_out(tmp_path, monkeypatch, held):

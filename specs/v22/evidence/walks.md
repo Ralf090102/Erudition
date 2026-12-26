@@ -8,6 +8,10 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R2-7`, `errors-1` | A draft whose project's note can't be read counts as nobody's, and one whose Daily can't be read is no draft at all but a line that says so, which the thread's page drew as a draft and broke on | The server waits for the projects' notes before it calls an account's draft handled, and answers "a note can't be read or written now" while it can't tell. The page draws that line as what it is, and calls no typed text gone beside it |
 | `R2-12` | The list of memories leaves out what it can't read, and told nobody; one read at a bad moment stayed so until something else changed | The list says "Not every memory is listed: one can't be read now.", a typed text stays with "It may still be there, but it can't be read now. Your text is kept.", and the list is built again at the next look |
 | `R4-26` | The Objectives beside a project were asked for once | 08's part D1: they are followed as every other document |
+| `R4-21` | A question that the server never answers was waited for without an end, so the view stood at "Reading…" for good | What is only looked at is given up after 20 s, and asked for again. What a person did is waited for as before |
+| `R4-22`, `R4-23`, `R4-24` | A note, Home beside a thread and a project whose one load failed said so until something else changed | A load that failed by the server's fault, or got no answer, is tried again after 1.5 s and then ever more seldom, up to once a minute. A failure that names its own tag isn't: its tag changes once it is over |
+| `R4-19` | What a view shows beside its document (all decisions, a roadmap, the inputs, earlier activity, how a context came to be, a search) was asked for once | Each such answer is told to `live.beside`, which asks again in the same way while the view shows it. A refusal stands |
+| `R4-5` | The inputs and the roadmap of a project that stays open were those of the moment it was opened | They are asked for again once a minute, and nothing is drawn when the answer is the same |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 
@@ -38,4 +42,13 @@ Three smaller ones went with them. A digest whose state is held at its end says 
 
 **What the fourth reader found (critic 4, 2026-12-27).** A Daily that can be read and not replaced, as when a program on Windows has it open, let the summariser be paid at each run all the same. What it said is kept with what is owed now, until it stands in the Daily or the session goes on. And while one repo of a project failed for good, lines of its other repo that a person had deleted or reworded came back: a line from before the usual two days is written only if it was itself owed, or if a commit was found for it that wasn't counted before.
 
-**What the fifth reader found (critic 5, 2026-12-27).** Half of a character, as a reply that was cut can end in, can't be written as UTF-8. That failure counted as the Daily's, so one such summary kept its whole day out for 45 days, which no version did before. Only what fails to be read or replaced counts as the Daily's now, and every Log line is cleaned of such halves, a line that an agent logs too. The reader broke the code in 21 places, and 19 were seen; the other two are about speed.
+**What the fifth reader found (critic 5, 2026-12-27).** Half of a character, as a reply that was cut can end in, can't be written as UTF-8. That failure counted as the Daily's, so one such summary kept its whole day out for 45 days, which no version did before. Only what fails to be read or replaced counts as the Daily's now, and every draft is cleaned of such halves. The reader broke the code in 21 places, and 19 were seen; the other two are about speed.
+
+**What the sixth reader found (critic 6, 2026-12-27).** Two places on the reading side still called something gone that was only held, both older than v22:
+
+| Place | What one failed read led to | Now |
+|---|---|---|
+| An account's drafts, on Home, beside a thread and for its agents | The drafts of a project whose note is held weren't listed, and nothing said so | "Couldn't read the note of …" stands in their place |
+| A project's page, its roadmap, inputs and decisions, and a tick | "There is no such note", for the owner too, and the page let go of what it had | "Try again", and the page keeps what it had |
+
+Which project's note can't be read is only told for a project that the account may log to, whose name it has anyway; a held note of another's is waited for by nobody and changes no answer. An id that can't be judged for that reason isn't written into the list of refusals. A line that an agent logs is cleaned of half characters now too: until then such a call ended with the encoder's error, which this page had said wrongly.

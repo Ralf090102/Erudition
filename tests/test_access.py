@@ -11,7 +11,7 @@ import pytest
 from conftest import approve
 from test_scope import READABLE_WRITABLE_CASES
 
-from erudition import access, lint, manifest, reader
+from erudition import access, lint, manifest, reader, vaultscan
 from erudition.access import (
     AccessTable,
     AccountView,
@@ -810,6 +810,16 @@ def test_canonical_dedupes_lists(tmp_path):
         'deny = ["01-Projects/Tundra/Secret"]', 'deny = ["01-Projects/Tundra/Secret", "01-Projects/Tundra/Secret/"]'
     ))
     assert canonical(load_manifest(a).access) == canonical(load_manifest(b).access)
+
+
+@pytest.mark.parametrize("is_scanned", [True, False])
+def test_projects_that_cant_be_read_are_told_for_what_the_account_may_log_to(table, tmp_path, held, is_scanned):
+    for rel in ("Tundra/Tundra.md", "Tundra/Amber/Amber.md", "Tundra/Brand/Brand.md", "Erudition/Erudition.md", "Tundra/Amber/Deep/Deep.md"):
+        project_note(tmp_path, f"01-Projects/{rel}")
+    for name in ("Tundra.md", "Amber.md", "Erudition.md", "Deep.md"):
+        held.add(name)
+    view = access.AccountView("tundra", table, tmp_path, vaultscan.Kept(tmp_path).scan() if is_scanned else None)
+    assert (list(view.unread_projects()), view.projects()) == (["Tundra", "Amber"], ["Brand"])
 
 
 def test_account_view_folders_and_projects(table, tmp_path):

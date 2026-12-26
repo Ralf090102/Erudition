@@ -124,4 +124,6 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - Whoever writes something by what a file of `.erudition/` holds (that file with a change, a note, a commit) reads it with `dailynote.json_to_change`, which waits for a file that another program holds and raises `Held`; `read_json` takes such a file for empty, and is for what is only shown.
 - A fault that `scripts/walks/` finds gets a path in `paths/open/` and an entry in `known.json`; its name says rule, view and a cause that `oracle.py` checks, never `*` for a view. Whoever cures it moves its path up to `paths/`: `run.py --saved` is red while an open path holds.
+- What a view shows without following it (a roadmap, a tree, a search) is loaded with `read` and its answer told to `live.beside(name, said, load, isWanted, every)`: what the server couldn't give is asked for again, ever more seldom, while the view shows it. `read` gives up after `READ_MS`; `call`, for what a person did, waits.
+- A reader that found a note and then can't read it raises `reader.unreadable(exc)`, never `NoNote`: the page says "try again" and keeps what it had. `AccountView.projects` leaves out a project whose note can't be read; whoever tells an account that something isn't there asks `unread_projects` first.
 

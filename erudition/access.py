@@ -249,28 +249,29 @@ def project_note(
 
 def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -> list[str]:
     """`scan`: the vault's notes when the caller has them read."""
+    if scan is None:
+        return [rel for rel in _named_as_their_folder(vault, projects_notes) if _is_project(vault / rel)]
+    return list(scan.derived.once(("project notes", projects_notes), None, lambda: [
+        rel for rel in _named_as_their_folder(vault, projects_notes, scan) if _is_project_in(scan, rel)]))
+
+
+def _named_as_their_folder(vault: Path, projects_notes: str, scan: Scan | None = None) -> Iterator[str]:
+    """The notes that a project's can be, by where they are and their name."""
     if scan is not None:
-        return list(scan.derived.once(("project notes", projects_notes), None, lambda: _project_notes_in(scan, projects_notes)))
+        for first in _folders_in(scan, Path(projects_notes.strip("/"))):
+            for folder in [first, *_folders_in(scan, first)]:
+                rel = (folder / f"{folder.name}.md").as_posix()
+                if scan.has(rel):
+                    yield rel
+        return
     root = vault / projects_notes.strip("/")
     if not root.is_dir():
-        return []
-    found: list[str] = []
+        return
     for first in sorted(p for p in root.iterdir() if p.is_dir()):
         for folder in [first, *sorted(p for p in first.iterdir() if p.is_dir())]:
             note = folder / f"{folder.name}.md"
-            if note.is_file() and _is_project(note):
-                found.append(note.relative_to(vault).as_posix())
-    return found
-
-
-def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
-    found = []
-    for first in _folders_in(scan, Path(projects_notes.strip("/"))):
-        for folder in [first, *_folders_in(scan, first)]:
-            rel = (folder / f"{folder.name}.md").as_posix()
-            if scan.has(rel) and _is_project_in(scan, rel):
-                found.append(rel)
-    return found
+            if note.is_file():
+                yield note.relative_to(vault).as_posix()
 
 
 def _folders_in(scan: Scan, folder: Path) -> list[Path]:
@@ -1186,6 +1187,18 @@ class AccountView:
             and all(zone_of(self.table, rel) == zone_of(self.table, note) for rel in by_stem.get(stem, []))
             and self.may(note, "log")
         ]
+
+    def unread_projects(self, projects_root: str = DEFAULT_PROJECTS_NOTES) -> Iterator[str]:
+        """The names `projects` leaves out although the account may log
+        there: what their notes hold can't be read now. In the view's `scan`,
+        or from disk, where each that is held is waited for."""
+        for rel in _named_as_their_folder(self.vault_path, projects_root, self.scan):
+            if not self.may(rel, "log"):
+                continue
+            try:
+                self.scan.raw(rel) if self.scan else dailynote.bytes_in(self.vault_path / rel)
+            except OSError:
+                yield Path(rel).stem
 
     def project_named(self, name: str, projects_root: str = DEFAULT_PROJECTS_NOTES) -> str | None:
         """The loggable project `name` refers to, as its note's own name, or

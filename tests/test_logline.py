@@ -124,6 +124,13 @@ def test_title_placeholder_is_the_file_name(vault, interface):
     assert logline._from_template(vault, interface, date(2026, 12, 5), "Fri 5") == "# Fri 5\n\n## Log\n"
 
 
+def test_a_line_has_no_half_of_a_character(vault, interface):
+    """JSON can carry one, and UTF-8 can't: the call failed with an error of
+    the encoder's."""
+    assert _log(vault, interface, what="Drew a \ud83d", outcome="a \ud83d\ude00 \udc00").status == "written"
+    assert "Drew a \N{REPLACEMENT CHARACTER} → a \N{GRINNING FACE} \N{REPLACEMENT CHARACTER} (manual)" in _daily(vault)
+
+
 def test_line_lands_at_the_end_of_the_log_before_the_next_section(vault, interface):
     _log(vault, interface, what="first")
     _log(vault, interface, what="second")

@@ -1784,15 +1784,11 @@ class Server(_Listener):
 
     def _note(self, sources: changes.Sources, view: AccountView | None, path: str) -> dict[str, Any]:
         """The note, where it lies, and the objectives to tick of a project's
-        or an area's, None for any other. One that is there and can't be read
-        now is another failure than one that isn't there."""
+        or an area's, None for any other."""
         vault = self.config.vault_path
         rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
         sources.file(vault / WORKDIR / _SEARCH_INDEX)
-        try:
-            note = reader.note(vault, rel, view, sources.scan)
-        except reader.NoNote:
-            raise TimeoutError("another program holds the note") from None
+        note = reader.note(vault, rel, view, sources.scan)
         has_objectives = any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
         return {**note, "open": home.note_link(vault, note["path"])["open"],
                 "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
@@ -1985,11 +1981,13 @@ class Server(_Listener):
     def _has_objectives(self, rel: str, view: AccountView | None) -> bool:
         if view is not None and not view.may(rel, "read"):
             return False
+        note = self.config.vault_path / rel
         try:
-            text = (self.config.vault_path / rel).read_text(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
+            return note.is_file() and lint.parse_frontmatter(reader._read(note))[0].get("type") in _NOTE_TYPES
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
+        except ValueError:
             return False
-        return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         return self.ask("memories", view, follows=follows)
@@ -2181,22 +2179,15 @@ class Server(_Listener):
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
 
-        def asked() -> pending.ScopedReview:
-            return pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits, home.DRAFT_DAYS, today)
-
-        share = asked()
-        can_be_read = not share.refused or pending.projects_can_be_read(vault, interface.folders.projects)
-        if share.refused and can_be_read:
-            share = asked()
+        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits, home.DRAFT_DAYS, today)
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
-            if (view.account, id) in self.offered:
+            if share.is_project_held or (view.account, id) in self.offered:
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")
-        unread = gone and (not can_be_read or pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1])
-        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if unread else pending.ResolveReport(unknown=gone)
+        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if share.is_unsure else pending.ResolveReport(unknown=gone)
         if not (share.approve or share.discard):
             return _draft_answer(missing, [])
         try:
@@ -2415,7 +2406,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 404)
         except changes.NotBuilt as exc:
             tag = failed_tag(exc, self.login.account if self.login else "")
-            busy = isinstance(exc.why, TimeoutError)
+            busy = isinstance(exc.why, TimeoutError | Held)
             self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return

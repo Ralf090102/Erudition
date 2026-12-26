@@ -12,6 +12,7 @@ again is replaced, which is how a resumed session updates its draft.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
 from collections.abc import Sequence
@@ -199,6 +200,14 @@ class ScopedReview:
     discard: list[str]
     edits: dict[str, str]
     refused: list[RefusedReview]
+    is_daily_unread: bool = False
+    is_project_held: bool = False
+
+    @property
+    def is_unsure(self) -> bool:
+        """Whether what was refused may be there, in a note that can't be
+        read now."""
+        return self.is_daily_unread or self.is_project_held
 
 
 def scope_review(
@@ -206,9 +215,22 @@ def scope_review(
     edits: dict[str, str], days: int = 60, today: dt.date | None = None,
 ) -> ScopedReview:
     """The account's share of a `resolve_pending` request. An id it can't
-    log to and an id that doesn't exist are refused alike."""
+    log to and an id that doesn't exist are refused alike, after a wait for
+    the notes that are held: a project whose note is counts as none."""
+    share = _scope_review(vault, interface, view, approve, discard, edits, days, today)
+    if not share.refused:
+        return share
+    if any(view.unread_projects(interface.folders.projects)):
+        return dataclasses.replace(share, is_project_held=True)
+    return _scope_review(vault, interface, view, approve, discard, edits, days, today)
+
+
+def _scope_review(
+    vault: Path, interface: Interface, view: AccountView, approve: Sequence[str], discard: Sequence[str],
+    edits: dict[str, str], days: int, today: dt.date | None,
+) -> ScopedReview:
     root = interface.folders.projects
-    items, _ = list_pending(vault, interface, days, today)
+    items, errors = list_pending(vault, interface, days, today)
     allowed = [item.id for item in scope_lines(items, view, root)]
     projects = {p.casefold() for p in view.projects(root)}
     refused: list[RefusedReview] = []
@@ -232,20 +254,7 @@ def scope_review(
                 refused.append(RefusedReview(id, target))
                 continue
         kept_edits[id] = text
-    return ScopedReview(kept_approve, kept_discard, kept_edits, refused)
-
-
-def projects_can_be_read(vault: Path, projects_root: str) -> bool:
-    """Whether every project's note can be read, those that another program
-    holds after a wait. One that can't counts as no project, so its drafts
-    count as none that the account may log to."""
-    root = Path(vault) / projects_root
-    try:
-        for folder in (folder for level in ("*", "*/*") for folder in root.glob(level) if folder.is_dir()):
-            dailynote.bytes_in(folder / f"{folder.name}.md")
-    except OSError:
-        return False
-    return True
+    return ScopedReview(kept_approve, kept_discard, kept_edits, refused, bool(refused and errors))
 
 
 def unread_count(errors: list[str]) -> list[str]:
