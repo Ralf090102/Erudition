@@ -30,6 +30,8 @@ import struct
 import sys
 import threading
 import time
+import traceback
+from contextlib import suppress
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -293,6 +295,20 @@ def counts_the_last_words(ui) -> None:
     ui.Handler.do_POST = counted_post
 
 
+def writes_down_what_breaks(ui) -> None:
+    """Why the server answered 500, on one line of `server.log` that begins as
+    the page's own word for it does (`Ground.why`)."""
+    unexpected = ui.Handler._unexpected
+
+    def written(self, exc):
+        at = " < ".join(f"{Path(one.filename).name}:{one.lineno}" for one in reversed(traceback.extract_tb(exc.__traceback__)[-6:]))
+        why = f"500 for {self.path.partition('?')[0]}: {exc.__class__.__name__}: {exc} at {at}"
+        print(" ".join(why.split()), file=sys.stderr, flush=True)
+        return unexpected(self, exc)
+
+    ui.Handler._unexpected = written
+
+
 def limits_of_a_walk(**more):
     """The server's limits in a walk: no page is ever gone for good, and what
     is kept for longer than the two seconds of R4 is kept for less."""
@@ -364,9 +380,16 @@ def _root() -> Path:
 
 
 def _written() -> dict[Path, bytes]:
-    """What a page's changes write, as it stands now."""
-    them = [path for place in ("my-vault", "home", "bin/t3-sent") for path in (_root() / place).rglob("*") if path.suffix in (".md", ".json", ".jsonl", ".toml", ".lock", "") and path.is_file()]
-    return {path: path.read_bytes() for path in them if ".git" not in path.parts and path.name not in ("ui.json", "ui-logins.json", "log.lock")}
+    """What a page's changes write, as it stands now. Of the locks only the
+    approved access is written: the others are of something under way, such as
+    a sync, and one that is over may not be put back."""
+    found = {}
+    for path in (path for place in ("my-vault", "home", "bin/t3-sent") for path in (_root() / place).rglob("*")):
+        is_written = path.suffix in (".md", ".json", ".jsonl", ".toml", "") and path.name not in ("ui.json", "ui-logins.json") or path.name == "access.lock"
+        if is_written and ".git" not in path.parts and path.is_file():
+            with suppress(FileNotFoundError):  # it went at this moment
+                found[path] = path.read_bytes()
+    return found
 
 
 def _puts_back(ui, which: str) -> None:
@@ -376,13 +399,15 @@ def _puts_back(ui, which: str) -> None:
     post = ui.Handler._post
 
     def forgets(self, path) -> None:
+        if path not in CHANGES:
+            return post(self, path)
         was, say, read = _written(), self._json, self._document
         asked = []
 
         def tell(document, *rest, **more) -> None:
             if not which or path.endswith(which) or any(body.get("request", {}).get("do") == which for body in asked):
                 for one in _written().keys() - was.keys():
-                    one.unlink()
+                    one.unlink(missing_ok=True)
                 for one, held in was.items():
                     if not one.exists() or one.read_bytes() != held:
                         one.parent.mkdir(parents=True, exist_ok=True)
@@ -393,15 +418,14 @@ def _puts_back(ui, which: str) -> None:
             asked.append(read())
             return asked[-1]
 
-        if path in CHANGES:
-            self._json, self._document = tell, reads
+        self._json, self._document = tell, reads
         post(self, path)
 
     ui.Handler._post = forgets
 
 
 CHANGES = ("/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
-           "/api/settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
+           "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
 
 
 def _sends_nothing(ui) -> None:
@@ -565,6 +589,7 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     waits_for_others(ui)
     notes_refusals(ui, Path.home().parent / REFUSED)
     counts_the_last_words(ui)
+    writes_down_what_breaks(ui)
     code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
     os._exit(code)
 
@@ -596,8 +621,6 @@ def main() -> None:
             try:
                 serve(json.loads(line), first_port, answers)
             except BaseException:  # noqa: BLE001
-                import traceback
-
                 traceback.print_exc()
                 os.write(answers, b'{"failed": true}\n')
             finally:

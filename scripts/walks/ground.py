@@ -147,6 +147,11 @@ class Ground:
         self.lines.flush()
         return json.loads(self.lines.readline())
 
+    def why(self, failed: str) -> str:
+        """`failed`, as "500 for /api/look", with what the server wrote down of it last."""
+        lines = (self.root / "server.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        return next((line for line in reversed(lines) if line.startswith(f"{failed}: ")), failed)
+
     def order(self, path: str, body: dict[str, Any]) -> dict[str, Any] | None:
         """What a hook or a second `erudition ui` tells the server."""
         state = json.loads((self.vault / ".erudition/ui.json").read_text(encoding="utf-8"))

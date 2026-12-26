@@ -105,6 +105,8 @@ SKILL = [SHOP, wait(4), press("open fills/memory/Skills"), press("setting skill 
 COMPACT = [SHOP, write("compact text thread-shop", "Keep typedx1x flour"), press("compact thread-shop")]
 LOOK = [OPEN, go("#/settings/appearance")]
 APPLY = [OPEN, go("#/settings/access"), press("access look"), press("access apply")]
+FOLD = [WORK, outside("a thread begins"), outside("a thread joins, leaves or renames a group", n=0, then=65), go("#/"), press("group g-bread")]
+"""Once T3 Code was asked for its groups, which the server does each minute."""
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ SAYS_DONE = [
     Tooth("R2 set", "night isn't kept", [OPEN, press("rail dark")], server=DONE),
     Tooth("R1 thread/compact; R2 compact", "T3 Code is sent nothing", COMPACT, server=DONE),
     Tooth("R2 apply", "an access that is approved isn't", APPLY, server=DONE),
+    Tooth("R2 fold", "a group that is opened isn't remembered", FOLD, server=DONE),
     Tooth("R2 sign out", "a login that is over opens the page", [OPEN, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
     Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
           "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
@@ -205,6 +208,7 @@ SAYS_NOT_DONE = [
         ("set", "a setting", "/api/settings", [OPEN, go("#/settings/context"), press("breakdown_open all")]),
         ("compact", "a compaction", "/api/compact", COMPACT),
         ("apply", "an access is approved", "/api/access/apply", APPLY),
+        ("fold", "a group is opened", "/api/fold-group", FOLD),
     )),
 ]
 

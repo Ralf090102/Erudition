@@ -80,7 +80,7 @@ class Tab(Page):
         super().__init__(account, **{"look_every": 0, "lively": 0, "t3_every": 3600, "split_after": 3600, **limits})
         self.account = account
         self.words: dict[str, threadpage.T3Said] = {}
-        self.server.t3.ask = self.words.get
+        self.server.t3.ask, self.server.t3.lists.ask = self.words.get, lambda project: None
         self.server.started_as = "personal"
 
     def beside(self, account: str) -> Tab:

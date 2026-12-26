@@ -30,7 +30,8 @@ class Process(NamedTuple):
 
 
 def every() -> list[Process]:
-    said = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,rss=,stat=,lstart=,command="], capture_output=True, text=True, errors="replace",
+    # platform: Linux' `ps` cuts each line at the width that COLUMNS names, unless `-ww` says not to (procps 4.0.4).
+    said = subprocess.run(["ps", "-axwwo", "pid=,ppid=,pgid=,rss=,stat=,lstart=,command="], capture_output=True, text=True, errors="replace",
                           stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}, check=False).stdout
     found = []
     for line in said.splitlines():

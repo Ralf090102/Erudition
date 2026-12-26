@@ -50,6 +50,9 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - An account that times it can tell that the owner is looking at a page: a quiet thread of the account, whose project has nothing else of the account's on Home, shows its group after 60 s if the owner looks at a page and has a thread of the same project on Home, and after 600 s else. No name and no number is told.
 - In the panel a group's name of 30 characters loses its last few at most widths from 700 to 1920 px. The tip has it whole.
 - No test sees when a page's goodbye counts as asking for the lists, or when the lists near Home no longer go first.
+- After more than ten minutes without T3 Code a group can stay one thread short for up to 18 minutes, not ten: when the first list it didn't give was that of a project which has only that quiet thread in the group. Cure: once T3 Code gives something again, the failure that began the silence is taken back.
+- A T3 Code that is gone for good, or too old to know of groups, is asked for as many lists as a good one, up to 136 an hour at about a second of processor time each. Cure: ask less often once a silence has lasted ten minutes, until the first answer.
+- Groups can be gone for a moment when a tab comes back after more than ten minutes, if the last list asked for before it was hidden is one that is never given. Cure: count a silence only while lists are asked for.
 
 ## Another machine's page
 
