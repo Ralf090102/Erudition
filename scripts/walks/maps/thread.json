@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "thread", "is": "#/thread(/.*)?", "at": "#/thread/{thread}", "what": "a thread: how full it is, what fills it, its story, its project", "follows": true, "late": {"app/How it got here": 12}}
+    {"name": "thread", "is": "#/thread(/.*)?", "at": "#/thread/{thread}", "what": "a thread: how full it is, what fills it, its story, its project", "follows": true, "late": {"app/How it got here": 16}}
   ],
   "controls": [
     {"k": "mark *", "does": "shows what a point of the ridge stands for", "kind": "show", "on": ["home", "thread"]},

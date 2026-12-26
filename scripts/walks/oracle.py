@@ -126,6 +126,7 @@ NOT_DONE = {  # "No answer came, so it isn't known" claims neither
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
+BESIDE = "the note beside the view"
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 IS_SO = "it is so on the disk"
@@ -296,6 +297,9 @@ class Judge:
         self.before = self.disk()
         if step["do"] != "wait":
             self.syncs.clear()
+        if (step["do"], step.get("what")) == ("server", "is killed"):  # what a tab sent as it went goes with the server that hadn't done it yet
+            self.claims = [claim for claim in self.claims if not claim.is_left]
+            self.typed = [one for one in self.typed if not one.is_left]
         if step["do"] == "outside":
             for claim in self.claims:
                 claim.was_so = claim.was_so or claim.holds() is None
@@ -326,6 +330,8 @@ class Judge:
         now = self.disk()
         for one in self.typed:
             one.is_orphan |= bool(one.note) and one.note not in now
+        was = "\n".join(notes(self.before).values())
+        self.typed = [one for one in self.typed if not one.is_sent or one.token not in was]  # it was saved, whatever became of it now
         after = "\n".join(notes(now).values())
         self.words = {word: who for word, who in self.words.items() if word in after}
         self.words |= {word: what for word in words}
@@ -673,6 +679,7 @@ class Judge:
                 self.words.pop(claim.about, None)
         for claim in [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)][-1:]:
             self.past.remove(claim)
+            self.typed = [one for one in self.typed if not one.is_sent or one.tab != tab or one.token != claim.about]
             self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None)
             self.claims[-1].is_past, self.claims[-1].others = True, claim.others
             if claim.again:
@@ -756,7 +763,11 @@ class Judge:
                     waits = ""
                     if how == "shown" and not _is_hidden(mark):
                         waits = ", until the person stops typing" if look.writes else ", until its tab is shown again" if self._goes_once_shown(tab, look, mark) else ""
-                    self._say("R3", f"{self.place(look)}/{where}{waits}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
+                    waits = waits or (", while its access can't be read" if how == "shown" and self.is_unread else "")
+                    view = self.place(look)
+                    if where == BESIDE and not _is_hidden(mark):
+                        view, waits = "any", ", until it is closed"
+                    self._say("R3", f"{view}/{where}{waits}", f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def _goes_once_shown(self, number: int, look: Look, mark: str) -> bool:
         """Whether a view that doesn't stay current leaves the mark out when a
@@ -878,7 +889,7 @@ class Judge:
                 continue
             if one.is_sent and (is_waiting or look.busy or look.open):
                 continue
-            if one.where != "any" and one.at != look.at:
+            if one.where != "any" and one.at != look.at and not one.is_left:
                 one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
             self.typed.remove(one)

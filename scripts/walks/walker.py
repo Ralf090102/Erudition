@@ -180,7 +180,7 @@ class Walk:
         return look is not None and number not in self.one.judge.ended and bool(look.controls)
 
     def account(self, number: int) -> str:
-        tab = self.stage.tabs[number]
+        tab = self.stage.tabs[number] if number < len(self.stage.tabs) else None  # it couldn't be opened
         return tab.account if tab else ""
 
     def place(self, number: int) -> str:

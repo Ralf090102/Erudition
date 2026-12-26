@@ -321,6 +321,11 @@
       look("an open form", `${form.outerHTML}\n${typed(form.querySelectorAll("input, textarea"))}`);
       whole = whole.replace(form.outerHTML, "");
     }
+    const beside = document.querySelector("#peek:not([hidden])");
+    if (beside) {
+      look("the note beside the view", beside.outerHTML);
+      whole = whole.replace(beside.outerHTML, "");
+    }
     look("the document", whole);
     if (location.protocol !== "http:") return found;
     look("a field", typed([...document.querySelectorAll("input, textarea")].filter(el => !el.closest("form.edit"))));

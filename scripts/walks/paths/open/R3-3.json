@@ -1,5 +1,5 @@
 {
-  "name": ["R3", "waiting/the document", "go"],
+  "name": ["R3", "waiting/the document, while its access can't be read", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

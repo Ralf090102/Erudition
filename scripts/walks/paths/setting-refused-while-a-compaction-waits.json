@@ -1,0 +1,11 @@
+{
+  "name": "a setting is refused while the answer to a compaction never comes: the words are about the setting",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "compact thread-bakery", "how": "click", "then": 0},
+    {"do": "go", "at": "#/settings/home", "tab": 0},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "500"}
+  ]
+}
