@@ -43,6 +43,7 @@
     "open/R4-23.json",
     "open/R4-24.json",
     "open/R4-26.json",
+    "open/R4-27.json",
     "open/errors-1.json",
     "server/open/R4-6.json",
     "server/open/R4-25.json",
@@ -57,6 +58,7 @@
     "refusal-of-another-project-drawn-again.json": ["open/R4-2.json"],
     "reword-undone-after-all-was-removed.json": ["open/R4-1.json"],
     "setting-refused-while-a-compaction-waits.json": ["open/R4-21.json"],
+    "theme-whose-file-goes.json": ["open/R2-11.json"],
     "version-while-a-save-was-lost.json": ["open/R2-2.json"]
   }
 }

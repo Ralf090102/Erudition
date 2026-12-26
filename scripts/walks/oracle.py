@@ -158,16 +158,19 @@ class Claim:
 
 
 class Shown:
-    """A value that the page shows only once it is chosen: it equals what stands there then."""
+    """A value that the page shows only once it is chosen: what stands there right after that."""
 
     def __init__(self, now: Callable[[], str]):
-        self.now = now
+        self.now, self.value = now, ""
+
+    def settle(self) -> None:
+        self.value = self.now()
 
     def __eq__(self, other: object) -> bool:
-        return self.now() == other
+        return self.value == other
 
     def __repr__(self) -> str:
-        return repr(self.now())
+        return repr(self.value)
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
@@ -337,6 +340,8 @@ class Judge:
     """When what the account may see changed last."""
     is_approved: bool = False
     """Whether an access was approved in the page: then its file says what the account lost."""
+    chosen: Shown | None = None
+    """The theme that was chosen last."""
     ended: set[int] = field(default_factory=set)
     """Tabs whose login was ended by something that happened."""
     broken: set[int] = field(default_factory=set)
@@ -852,7 +857,7 @@ class Judge:
         if name == "accent":  # each swatch holds its colour, and the theme's own is none
             wanted = "" if value == "own" else self.value(tab, key)
         elif key == "theme":  # an arrow goes on to the next one, which the list then shows
-            wanted = Shown(lambda: self.value(tab, key))
+            wanted = self.chosen = Shown(lambda: self.value(tab, key))
         elif name == "open_in_threads":
             wanted = control["on"] is not True
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
@@ -980,6 +985,8 @@ class Judge:
         be old after another program's or another tab's, and after the net
         failed it, but never after its own person's."""
         mine = step.get("tab", len(self.stage.tabs) - 1 if step["do"] == "open" else None)
+        if step.get("k") == "theme" and self.chosen:
+            self.chosen.settle()
         if step["do"] == "net":
             self.shaken.add(step["tab"])
         elif step["do"] == "reload":
@@ -1458,6 +1465,9 @@ def region(found: list[tuple[str, str, str]], own: Shows, new: Shows) -> str:
     return part
 
 
+AGE = re.compile(r"(under an|\d+) (hour|day)s? ago")
+
+
 def asked_at(look: Look, path: str) -> float:
     """When what the view shows of this was asked for last, by the walk's time."""
     return max((at / 1000 for name, at in look.known.items() if name.split(" ")[0] == path), default=float("-inf"))
@@ -1517,6 +1527,12 @@ class Compared:
     def day_is_over(self) -> str:
         days = {whose for part, whose, text in self.found if part == "bar" and DAY.fullmatch(text)}
         return "after its day was over" if days == {"the open tab", "a new tab"} and self.judge.midnight > self.was_asked("/api/home") else ""
+
+    def ages_went_on(self) -> str:
+        """The view says how long ago something was, and is drawn anew only when it changed."""
+        said = {whose: {AGE.sub("ago", text) for _, side, text in self.found if side == whose} for whose in ("the open tab", "a new tab")}
+        is_so = said["the open tab"] == said["a new tab"] and self.judge.midnight > self.was_asked("/api/home") > float("-inf")
+        return "as its ages went on" if is_so else ""
 
     def project_is_gone(self) -> str:
         gone = {line[3] for lines in self.own.values() for line in lines if "Couldn't be read: There is nothing here to show" in _text(line)}
@@ -1625,7 +1641,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, why = "", "after a script failed"
     if not why and (why := one.has_failed()) and beside:
         name = "any"  # the rail and the title stand beside every view, as the inbox field does
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed()
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.ages_went_on()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))
