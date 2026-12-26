@@ -1135,7 +1135,7 @@ def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Ca
     expected_trouble(s, "404")
 
 
-RIGHTS = "What this account may see has changed. This page reloads once your text is saved."
+RIGHTS = "This account's access may have changed. This page reloads once your text is saved."
 
 
 def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> None:

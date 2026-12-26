@@ -71,7 +71,7 @@ let answered = performance.now();
 const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
 const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
 const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
-  rights: "What this account may see has changed. This page reloads once your text is saved."};
+  rights: "This account's access may have changed. This page reloads once your text is saved."};
 /* The bar at the top. The same words aren't put there twice: a screen reader
    would say them again at each try. */
 function tell(text) {
@@ -174,7 +174,8 @@ async function hello() {
   return true;
 }
 /* Why this page is an old one: another version runs, or its account may see
-   something else by now. It reloads, once nothing typed goes with it. Until
+   something else by now (a server that began anew can't tell, and says so
+   too). It reloads, once nothing typed goes with it. Until
    then the new server saves what the old page sends. A reload that has begun
    leaves this document alive until the next one comes, and asked for again it
    would begin anew: only one that came to nothing, because somebody stopped
