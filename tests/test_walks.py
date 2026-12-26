@@ -248,7 +248,7 @@ def test_every_question_a_server_answers_is_asked_or_left_out_with_a_reason() ->
     objectives = {"objectives": {"writable": True, "items": [{"line": "- [ ] x", "text": "x", "done": False, "section": "Now"}]}}
     memory = {"id": "a", "version": "b", "text": "c", "title": "d", "writable": True}
     tab.held = {"home": server.Answer(200, listed), f"project:{world.BAKERY}": server.Answer(200, objectives),
-                f"settings:{world.SHOP}": server.Answer(200, {"settings": {"servers": {"weather": "on"}, "changed": [{"id": "c1", "key": "weather"}]}})}
+                f"settings:{world.SHOP}": server.Answer(200, {"settings": {"servers": {"weather": "on"}, "changed": [{"id": "c1", "item": "weather", "before": "on"}]}})}
     tab.read = {"memories": server.Answer(200, {"memories": [memory], "trash": [{"undo": "u", "title": "t"}]}), "memory-tidy": server.Answer(200, {"same": [["a", "b"]], "kept": 0})}
     found = dict(server.writes(tab, 1, "2026-03-10"))
     assert {what.partition(" ")[0] for what in found} | {"untick"} == set(server.WRITES)
