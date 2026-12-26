@@ -116,11 +116,11 @@ class Chooser:
         kinds = around.kinds(about)
         aimed = [one for one in self.map.around if any(kind in kinds for kind in one.get("aims", ()))]
         so_far = sum(self.met[f"{change}, as it was", title(one)] for one in aimed)
-        if aimed and lot.random() < (0.4 if so_far < 3 else 0.15):
+        if aimed and lot.random() < (0.35 if so_far < 3 else 0.15):
             return self.met_least(lot, f"{change}, as it was", aimed)
         them = [one for one in self.map.around if one["do"] == "net" and one["of"] in ("write", "all") or one.get("what") in HOLDS or one["do"] == "server" and one["what"] == "is killed"]
         is_new = any(not self.met[change, title(one)] for one in them)
-        if lot.random() >= (0.75 if is_new else 0.15):
+        if lot.random() >= (0.9 if is_new else 0.15):
             return None
         sorts: dict[str, list[dict[str, Any]]] = {}
         for one in them:
@@ -128,7 +128,9 @@ class Chooser:
         names = lot.sample(list(sorts), len(sorts))
         least = min(names, key=lambda name: self.met[change, name] + (0 if self._is_own((change, name)) else 1))
         self.met[change, least] += 1
-        return self.met_least(lot, change, sorts[least])
+        one = min(sorts[least], key=lambda one: self.met[change, title(one)])  # the map names the plainest of each sort first
+        self.met[change, title(one)] += 1
+        return one
 
     def writes_on(self, lot: random.Random, change: str) -> bool:
         """Whether who saves a text goes on writing before it is answered."""
