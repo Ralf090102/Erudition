@@ -1,0 +1,44 @@
+{
+  "places": [
+    {"name": "thread", "is": "#/thread(/.*)?", "at": "#/thread/{thread}", "what": "a thread: how full it is, what fills it, its story, its project", "follows": true, "late": {"app/How it got here": 16}}
+  ],
+  "controls": [
+    {"k": "mark *", "does": "shows what a point of the ridge stands for", "kind": "show", "on": ["home", "thread"]},
+    {"k": "compact text *", "does": "holds what a compaction should keep", "kind": "field", "on": ["home", "thread"], "fills": "words"},
+    {"k": "compact *", "does": "asks T3 Code to compact the thread", "kind": "write", "on": ["home", "thread"]},
+    {"k": "open fills/*", "does": "opens and closes a group, or a part of it, of what fills the context", "kind": "show", "on": ["thread"]},
+    {"k": "more fills/*", "of": "more *", "does": "shows the whole of a long group", "kind": "show", "on": ["thread"], "after": "a thread used more than eight tools", "first": [{"do": "outside", "what": "threads use many tools"}], "open": "open fills/tools"},
+    {"k": "switch server *", "does": "turns a server off or on in the account's settings", "kind": "write", "on": ["thread"], "open": "open fills/servers", "after": "an account's settings change", "before": [{"do": "outside", "what": "an account's settings change", "fit": [1, 0], "then": 0}]},
+    {"k": "setting * * *", "does": "sets a skill to on, name only or off", "kind": "write", "on": ["thread"], "first": [{"do": "press", "k": "open fills/memory", "unless": "open fills/memory/*"}, {"do": "press", "k": "open fills/memory/Skills", "unless": "setting * * *"}]},
+    {"k": "turn off unused *", "does": "turns off every server the thread never used", "kind": "write", "on": ["thread"], "at": ["#/thread/thread-garden", "#/thread/thread-bakery"], "after": "an unused server is on", "before": [{"do": "outside", "what": "an account's settings change", "fit": [2, 0], "then": 0}, {"do": "outside", "what": "an account's settings change", "fit": [2, 1]}], "open": "open fills/servers"},
+    {"k": "back on * *", "does": "turns back on what was turned off here", "kind": "write", "on": ["thread"], "at": ["#/thread/thread-garden", "#/thread/thread-shop", "#/thread/thread-bakery"], "after": "something was turned off", "first": [{"do": "press", "k": "open fills/servers"}, {"do": "press", "k": ["switch server my-notes", "turn off unused *"]}]},
+    {"k": "how", "does": "swaps what fills the context for how it got here", "kind": "show", "on": ["thread"]},
+    {"k": "how *", "does": "opens and closes a turn, or a subagent's window, or leads to a note", "kind": "show", "on": ["thread"], "open": "how"},
+    {"k": "commands", "does": "shows and hides the thread's commands", "kind": "show", "on": ["thread"]},
+    {"k": "routine", "does": "shows and hides the routine commands", "kind": "show", "on": ["thread"], "open": "commands"},
+    {"k": "routine again", "does": "asks for the routine commands again", "kind": "ask", "on": ["thread"], "after": "an answer that failed", "first": [{"do": "press", "k": "commands"}, {"do": "net", "how": "failed", "on": "/api/routine", "times": 1, "then": 0}], "open": "routine"},
+    {"k": "more story", "does": "shows more of the story", "kind": "show", "on": ["thread"], "after": "more than thirty things happened", "first": [{"do": "outside", "what": "a thread works for long", "about": "shown"}]},
+    {"k": "all story", "does": "shows the whole story", "kind": "show", "on": ["thread"], "after": "more than thirty things happened", "first": [{"do": "outside", "what": "a thread works for long", "about": "shown"}]},
+    {"k": "fold read *", "does": "opens what was read in a row", "kind": "show", "on": ["thread"], "at": "#/thread/thread-bakery"},
+    {"k": "fold unnamed *", "does": "asks what a compaction's summary doesn't name", "kind": "ask", "on": ["thread"], "first": [{"do": "outside", "what": "a thread compacts", "fit": [4, 1], "about": "shown"}]},
+    {"k": "unnamed again *", "does": "asks for it again", "kind": "ask", "on": ["thread"], "after": "an answer that failed", "first": [{"do": "outside", "what": "a thread compacts", "fit": [4, 1], "about": "shown"}, {"do": "net", "how": "failed", "on": "/api/unnamed", "times": 1, "then": 0}, {"do": "press", "k": "fold unnamed *"}]},
+    {"k": "story * * *", "does": "opens a note of the story beside it", "kind": "show", "on": ["thread"]},
+    {"k": "change * *", "does": "shows the whole of a change", "kind": "show", "on": ["thread"], "after": "a session changed a note in two places", "first": [{"do": "outside", "what": "a thread changes a note", "about": "shown"}]},
+    {"k": "project *", "does": "leads to the thread's project", "kind": "lead", "on": ["thread"], "at": "#/thread/thread-bakery"}
+  ],
+  "left_out": [
+    {"k": "share", "why": "a figure that only holds the focus; pressing it does nothing"}
+  ],
+  "alone": [
+    {"k": "compact *", "why": "what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told"}
+  ],
+  "named": [
+    {"in": "context.js", "by": "key", "k": ["open fills/*"]},
+    {"in": "context.js", "by": "unusedKey([])", "k": ["turn off unused *"]},
+    {"in": "context.js", "by": "unusedKey(keys)", "k": ["turn off unused *"]},
+    {"in": "loadtree.js", "by": "key", "k": ["how *"]},
+    {"in": "loadtree.js", "by": "it", "k": ["how *"]},
+    {"in": "ridge.js", "by": "keys[i]", "k": ["mark *"]},
+    {"in": "story.js", "by": "key", "k": ["change * *"]}
+  ]
+}

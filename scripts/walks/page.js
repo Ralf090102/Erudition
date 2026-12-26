@@ -1,0 +1,403 @@
+/* What a walk has inside each page, before the page's own scripts run: a clock
+   that moves only when the walk says so, a net that can be slow, lose an
+   answer or never give one, and eyes that note every message, every error and
+   every answer. It uses nothing of the page's code. */
+(() => {
+  if (window.top !== window || window.__walk) return;
+  const KEPT = "walk's clock";
+  const real = {
+    Date, setTimeout: setTimeout.bind(window), fetch: fetch.bind(window), frame: requestAnimationFrame.bind(window),
+    get: key => { try { return Storage.prototype.getItem.call(sessionStorage, key); } catch { return null; } },
+    set: (key, value) => { try { Storage.prototype.setItem.call(sessionStorage, key, value); } catch { /* about:blank has none */ } },
+  };
+  const squeeze = text => String(text ?? "").replace(/\s+/g, " ").trim();
+
+  /* --- the clock --- */
+  let wall = 0, now = 0, ids = 0, seed = 1, asked = 0;
+  const timers = new Map();
+  let hides = "";
+  /* `goal`: until when time was to go on as the page reloaded; the new one goes on from there.
+     `leaves`: since when it reloads. Until then the old page's time stands still. */
+  let goal = null, leaves = 0;
+  const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides, goal]));
+  const before = JSON.parse(real.get(KEPT) ?? "null");
+  if (before) [wall, now, seed, hides, goal] = before;
+  const born = now;
+  class Moved extends real.Date {
+    constructor(...given) { if (given.length) super(...given); else super(wall); }
+    static now() { return wall; }
+  }
+  window.Date = Moved;
+  performance.now = () => now - born + 1;
+  const later = (run, ms, given, every) => {
+    /* In whole milliseconds: a part of one would be lost beside `now`, and what waits for it would ask for ever. */
+    const id = ++ids, wait = Math.max(Math.ceil(Number(ms) || 0), every ? 1 : 0);
+    timers.set(id, {at: now + wait, run: typeof run === "function" ? () => run(...given) : () => {}, every: every ? wait : null, id});
+    return id;
+  };
+  window.setTimeout = (run, ms, ...given) => later(run, ms, given, false);
+  window.setInterval = (run, ms, ...given) => later(run, ms, given, true);
+  window.clearTimeout = window.clearInterval = id => { timers.delete(id); };
+  window.requestAnimationFrame = run => later(() => run(performance.now()), 16, [], false);
+  window.cancelAnimationFrame = id => { timers.delete(id); };
+  AbortSignal.timeout = ms => {
+    const over = new AbortController();
+    later(() => over.abort(new DOMException("signal timed out", "TimeoutError")), ms, [], false);
+    return over.signal;
+  };
+  /* What the page draws by lot is the same on each try. */
+  const lot = () => { seed = (seed * 48271) % 2147483647; return seed; };
+  Math.random = () => lot() / 2147483647;
+  const fill = bytes => { for (let i = 0; i < bytes.length; i++) bytes[i] = lot() >> 8; return bytes; };
+  crypto.getRandomValues = into => { fill(new Uint8Array(into.buffer, into.byteOffset, into.byteLength)); return into; };
+  crypto.randomUUID = () => {
+    const hex = [...fill(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20)}`;
+  };
+
+  /* What else is answered in the browser's own time counts as asked, too. */
+  const counted = run => async function (...given) { asked++; try { return await run.apply(this, given); } finally { asked--; } };
+  for (const name of ["digest", "importKey", "sign"]) SubtleCrypto.prototype[name] = counted(SubtleCrypto.prototype[name]);
+  if (window.Clipboard) Clipboard.prototype.writeText = counted(Clipboard.prototype.writeText);
+
+  const turns = new MessageChannel(), waiting = [];
+  turns.port1.onmessage = () => waiting.shift()?.();
+  const turn = () => new Promise(done => { waiting.push(done); turns.port2.postMessage(0); });
+
+  /* --- the net --- */
+  /* `told`: the server answered since what this tab may not show changed. */
+  /* `lost`: how many changes the page asked for and never heard of, though the server may have made them.
+     `refused`: how many it was told aren't made, or not all of them. */
+  let open = 0, lost = 0, refused = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
+  const answers = [], trouble = [], leaks = [];
+  const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
+  const wait = ms => new Promise(done => later(done, ms, [], false));
+  /* What a person does; of all other questions some only say that the tab is there. */
+  const WRITES = /^\/api\/(access\/apply|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
+  const OWN = /^\/api\/(bye|changes|count|hello|login|ping)$/;
+  function kindOf(path, body) {
+    if (WRITES.test(path) || path === "/api/objectives" && String(body).includes('"request"')) return "write";
+    return OWN.test(path.split("?")[0]) ? path.startsWith("/api/changes") ? "news" : "own" : "read";
+  }
+  /* The first fault that fits this question; it is used up by it, unless it
+     holds until a time. */
+  function faultFor(path, body) {
+    const is = one => one.on === "all" || one.on === kindOf(path, body) || one.on.startsWith("/") && path.startsWith(one.on);
+    faults = faults.filter(one => one.until === undefined || one.until > now);
+    const found = faults.find(is);
+    if (found && found.until === undefined) faults.splice(faults.indexOf(found), 1);
+    return found;
+  }
+  const cuts = new Set();
+  const never = signal => new Promise((_, fail) => {
+    const end = () => fail(signal.reason);
+    cuts.add(() => fail(new TypeError("Failed to fetch")));
+    if (signal?.aborted) end(); else signal?.addEventListener("abort", end);
+  });
+  /* One question after the other, so that the server hears them in the order
+     they were asked in on each try. One it holds back keeps the others for a
+     second. Which overlap is a fault of the net's to say. */
+  let line = Promise.resolve();
+  async function carried(url, options) {
+    asked++;
+    const first = line;
+    let isDone;
+    line = new Promise(done => { isDone = done; });
+    try {
+      if (!options?.keepalive) await Promise.race([first, new Promise(done => real.setTimeout(done, 1000))]);
+      const {signal, ...rest} = options ?? {}, answer = await real.fetch(url, rest), body = await answer.arrayBuffer();
+      return {answer, body};
+    } finally { asked--; isDone(); }
+  }
+  window.fetch = async (url, options = {}) => {
+    const path = pathOf(typeof url === "string" || url instanceof URL ? url : url.url), signal = options.signal;
+    /* What is sent as the page goes is the browser's to deliver, and nobody is left to be told of it. */
+    const fault = options.keepalive ? undefined : faultFor(path, options.body);
+    open++;
+    try {
+      return await answered(url, options, path, signal, fault);
+    } catch (error) {
+      if (kindOf(path, options.body) === "write") fault?.how === "failed" ? refused++ : lost++;
+      throw error;
+    } finally { open--; }
+  };
+  async function answered(url, options, path, signal, fault) {
+    const hidden = secrets;
+    if (signal?.aborted) throw signal.reason;
+    if (fault?.how === "failed") throw new TypeError("Failed to fetch");
+    if (fault?.how === "held") await Promise.race([wait(fault.ms), never(signal)]);
+    const {answer, body} = await carried(url, options);
+    if (fault?.how === "slow") await Promise.race([wait(fault.ms), never(signal)]);
+    if (fault?.how === "lost") throw new TypeError("Failed to fetch");
+    if (fault?.how === "never") await never(signal);
+    if (signal?.aborted) throw signal.reason;
+    const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
+    note(path, answer.status, text, hidden);
+    if (kindOf(path, options.body) === "write" && /"error": ?"|"(changed|failed)": ?\[[^\]]/.test(text)) refused++;
+    const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
+    Object.defineProperty(given, "url", {value: answer.url});
+    return given;
+  }
+  /* What the server says it can't tell the page the changes of. */
+  let untold = [];
+  const forms = () => document.querySelectorAll("form.edit").length;
+  /* The walk's own words that any answer told this tab of. */
+  const knows = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
+  function note(path, status, text, hidden) {
+    if (path.startsWith("/api/changes") && status === 200) untold = Object.entries(JSON.parse(text).tags ?? {}).filter(([, tag]) => tag === "").map(([topic]) => topic);
+    if (status === 500) trouble.push(`${status} for ${path}`);
+    for (const word of text.match(WORDS) ?? []) knows.add(word);
+    if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
+    if (hidden === secrets) told = true;
+    if (hidden) for (const found of new Set(text.match(hidden) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
+  }
+
+  /* --- what the page says --- */
+  const said = [];
+  const SAYS = "[role=status], [role=alert], .toast, .said, .bad, .failed";
+  const heard = new WeakMap();
+  function hear(el) {
+    const place = el?.closest?.(SAYS);
+    if (!place) return;
+    const text = squeeze(place.textContent);
+    if (heard.get(place) === text) return;
+    heard.set(place, text);
+    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || (place.closest("form.edit") ? "a form" : "") || place.id || place.className || place.getAttribute("role"), text]);
+  }
+  /* The draft in whose item it stands. */
+  const draftOf = place => place.closest(".item")?.querySelector("[data-k^='approve '], [data-k^='what draft ']")?.dataset.k.replace(/^.* /, "draft ");
+  new MutationObserver(changes => {
+    for (const change of changes) {
+      hear(change.target.nodeType === 1 ? change.target : change.target.parentElement);
+      for (const added of change.addedNodes) {
+        if (added.nodeType !== 1) continue;
+        hear(added);
+        added.querySelectorAll(SAYS).forEach(hear);
+      }
+    }
+  }).observe(document, {subtree: true, childList: true, characterData: true});
+  /* The page's own function that it happened in. */
+  const whereOf = error => { const at = /at (?:async )?([\w.]+) \(.*?\/([\w-]+\.js)/.exec(error?.stack ?? ""); return at ? `, in ${at[1]} of ${at[2]}` : ""; };
+  addEventListener("error", event => trouble.push(`an error: ${event.error?.message ?? event.message}${whereOf(event.error)}`));
+  addEventListener("unhandledrejection", event => trouble.push(`an error: ${event.reason?.message ?? event.reason}${whereOf(event.reason)}`));
+  addEventListener("securitypolicyviolation", event => trouble.push(`refused by the page's policy: ${event.blockedURI}`));
+
+  /* --- time goes on --- */
+  let held = false;
+  /* Until every question has its answer and what waits for it has run. One
+     that the server holds back is given `patience` real milliseconds. */
+  async function quiet(patience) {
+    const since = real.Date.now();
+    for (let still = 0; still < 3;) {
+      await turn();
+      if (leaves) {
+        while (real.Date.now() - leaves < 3000) await new Promise(done => real.setTimeout(done, 5));
+        leaves = 0;
+      }
+      if (asked === 0) { still++; continue; }
+      still = 0;
+      if (real.Date.now() - since > patience) { held = true; return; }
+      await new Promise(done => real.setTimeout(done, 1));
+    }
+    held = false;
+  }
+  /* Until the browser drew once: only then does it tell the page of sizes. */
+  const drawnOnce = () => new Promise(done => { real.frame(() => done()); real.setTimeout(done, 100); });
+  async function advance(ms, patience = 8000, draws = true) {
+    /* A page that has just reloaded runs its scripts first. */
+    for (const since = real.Date.now(); document.readyState !== "complete" && real.Date.now() - since < patience;) await new Promise(done => real.setTimeout(done, 1));
+    const end = goal ??= Math.round(now + ms);
+    await quiet(patience);
+    await until(end, patience);
+    if (draws) {
+      await drawnOnce();
+      await quiet(patience);
+      await until(end, patience);
+    }
+    wall += end - now;
+    now = end;
+    goal = null;
+    keep();
+    return held;
+  }
+  async function until(end, patience) {
+    for (;;) {
+      let next = null;
+      for (const timer of timers.values()) if (timer.at <= end && (!next || timer.at < next.at || timer.at === next.at && timer.id < next.id)) next = timer;
+      if (!next) break;
+      if (next.at > now) { wall += next.at - now; now = next.at; }
+      if (next.every === null) timers.delete(next.id); else next.at = now + next.every;
+      try { next.run(); } catch (error) { trouble.push(`an error: ${error.message}${whereOf(error)}`); }
+      await quiet(patience);
+    }
+  }
+
+  /* --- eyes --- */
+  const isDrawn = el => el.checkVisibility({visibilityProperty: true}) && el.getClientRects().length > 0;
+  /* What stands behind a dialog is drawn, and can't be pressed. */
+  const isSeen = el => isDrawn(el) && !el.closest("[inert]");
+  const FIELD = "input:not([type=checkbox], [type=radio], [type=button]), textarea";
+  const nameOf = el => el.dataset.k ?? (el.id ? `#${el.id}` : null);
+  const labelOf = el => squeeze(el.getAttribute("aria-label") || el.innerText || el.title || el.value).slice(0, 80);
+  const stateOf = el => el.getAttribute("aria-pressed") ?? el.getAttribute("aria-checked") ?? el.getAttribute("aria-expanded")
+    ?? (el.matches("summary") ? String(el.parentElement.open) : null);
+  /* What can be open or closed, or is shown in one of several ways. */
+  const folds = () => [...document.querySelectorAll("#app [data-k], #bar [data-k]")].filter(el => isDrawn(el) && !el.matches("a, input:not([data-k^='tick '])"))
+    .map(el => ({k: nameOf(el), on: el.matches("input") ? String(el.checked) : stateOf(el), says: el.matches("summary, input") ? "" : labelOf(el)}));
+  function controls() {
+    const found = [];
+    for (const el of document.querySelectorAll("[data-k], #q, #capture-text, #skip, #to-home")) {
+      if (!isSeen(el)) continue;
+      const box = el.matches("input[type=checkbox], input[type=radio]");
+      found.push({k: nameOf(el), tag: el.tagName.toLowerCase(), says: labelOf(el), off: !!(el.disabled || el.getAttribute("aria-disabled") === "true"),
+        on: box ? el.checked : stateOf(el), field: el.matches(FIELD), href: el.getAttribute("href"), toast: squeeze(el.closest(".toast")?.textContent)});
+    }
+    return found;
+  }
+  const fields = () => [...document.querySelectorAll(FIELD)].map(el => [nameOf(el), el.value, isSeen(el)]);
+  const find = (k, nth = 0) => [...document.querySelectorAll(k.startsWith("#") ? k : "[data-k]")].filter(el => nameOf(el) === k && isSeen(el))[nth] ?? null;
+
+  /* Where a person can press the control; null when nothing of it can be hit. */
+  function place(k, nth) {
+    const el = find(k, nth);
+    if (!el) return null;
+    el.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"});
+    for (const box of el.getClientRects()) {
+      for (const [x, y] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.05, .5]]) {
+        const at = [box.left + box.width * x, box.top + box.height * y], hit = document.elementFromPoint(...at);
+        if (hit && (el === hit || el.contains(hit) || hit.contains(el) && hit.tagName === "LABEL" || hit.closest("label")?.control === el)) return at;
+      }
+    }
+    const drawn = el.labels?.[0]?.getClientRects()[0];
+    return drawn ? [drawn.left + drawn.width / 2, drawn.top + drawn.height / 2] : null;
+  }
+
+  /* What each part of the page shows, a line for each piece of text with the
+     state of its control. Left out: messages that pass, and open edits with
+     what stands around them. */
+  const PASSING = "#toasts, #said, #skip, .unseen, .tip, span.said, .new, .graph-hint, .graph-tip, kbd, form.edit, form.compact > p, p[role=status], .objective.done, [role=status]:empty, .on-thread .objective.done, .on-objectives .objective.done";
+  const sectionOf = (el, root) => {
+    for (let at = el.parentElement; at && at !== root.parentElement; at = at.parentElement) {
+      if (!at.matches("section, nav, article, header, details, fieldset")) continue;
+      const head = at.getAttribute("aria-label") ?? at.querySelector(":scope > h2, :scope > .section-head h2, :scope > .row h2, :scope > .head h2, :scope > h3")?.textContent;
+      if (head) return squeeze(head).replace(/\d+/g, "#").slice(0, 40);
+    }
+    return "";
+  };
+  /* What was ticked in this tab stays there, and a new tab leaves it out. */
+  const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && !el.querySelector(".objective:not(.done)");
+  function shows() {
+    const parts = {};
+    for (const id of ["gone", "rail", "bar", "app"]) {
+      const root = document.getElementById(id), lines = [];
+      if (root?.checkVisibility({visibilityProperty: true})) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, el =>
+          el.matches(PASSING) || isAllTicked(el) || !el.checkVisibility({visibilityProperty: true}) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+        for (let el = walker.nextNode(); el; el = walker.nextNode()) {
+          const ticked = el.matches("summary") ? el.parentElement.querySelectorAll(".objective.done").length : 0;
+          const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
+            .replace(/, (\d+)$/, (whole, count) => ticked ? `, ${count - ticked}` : whole), state = [];
+          if (el.matches("input[type=checkbox], input[type=radio]")) state.push(el.checked ? "on" : "off");
+          if (el.matches("select")) state.push(`chosen ${el.value}`);
+          if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
+          if (el.matches("img")) state.push(`picture ${el.alt}`);
+          for (const name of ["aria-pressed", "aria-checked", "aria-current"]) if (el.hasAttribute(name)) state.push(`${name.slice(5)} ${el.getAttribute(name)}`);
+          if (el.disabled || el.getAttribute("aria-disabled") === "true") state.push("disabled");
+          if (own || state.length) lines.push([el.dataset.k ?? "", own, state.join(", "), sectionOf(el, root)]);
+        }
+      }
+      parts[id] = lines;
+    }
+    parts.title = [["", document.title, "", ""]];
+    return parts;
+  }
+
+  /* All that the page holds, as another person at this browser could read it. */
+  function holds(pattern) {
+    const found = [], look = (where, text) => { for (const one of new Set(String(text).match(pattern) ?? [])) found.push([where, one]); };
+    const typed = els => [...els].map(el => el.value).join("\n");
+    let whole = document.documentElement.outerHTML;
+    for (const form of document.querySelectorAll("form.edit")) {
+      look("an open form", `${form.outerHTML}\n${typed(form.querySelectorAll("input, textarea"))}`);
+      whole = whole.replace(form.outerHTML, "");
+    }
+    const beside = document.querySelector("#peek:not([hidden])");
+    if (beside) {
+      look("the note beside the view", beside.outerHTML);
+      whole = whole.replace(beside.outerHTML, "");
+    }
+    look("the document", whole);
+    if (location.protocol !== "http:") return found;
+    look("a field", typed([...document.querySelectorAll("input, textarea")].filter(el => !el.closest("form.edit"))));
+    look("the tab's title or address", `${document.title} ${decodeURIComponent(location.href.replace(/%(?![0-9a-f]{2})/gi, "%25"))}`);
+    look("the history entry", JSON.stringify(history.state));
+    for (const [name, store] of [["the tab's storage", sessionStorage], ["the browser's storage", localStorage]]) {
+      look(name, JSON.stringify(Object.fromEntries(Object.entries({...store}).filter(([key]) => key !== KEPT))));
+    }
+    look("a cookie", document.cookie);
+    return found;
+  }
+
+  /* A page waits with what is new while a person types, has selected a text,
+     or left something in a field that it doesn't take. */
+  function isWriting() {
+    const at = document.activeElement, chosen = getSelection();
+    return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed || !!document.querySelector("[aria-invalid=true]");
+  }
+
+  function look() {
+    const gone = document.getElementById("gone"), app = document.getElementById("app");
+    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), open, lost, refused, told, writes: isWriting(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
+      toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
+      said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0),
+      held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
+    return taken;
+  }
+
+  /* Whether the page drew its view and waits for no answer. */
+  const isThere = () => open === 0 && document.getElementById("app")?.getAttribute("aria-busy") === "false" && !!document.querySelector("#rail [data-k]");
+
+  /* What leads out of the page stays unopened; the page still hears the press. */
+  addEventListener("click", event => {
+    const link = event.target.closest?.("a[href]");
+    if (link && new URL(link.href, location.href).origin !== location.origin) event.preventDefault();
+  });
+
+  let hidden = false;
+  Object.defineProperty(document, "hidden", {get: () => hidden, configurable: true});
+  Object.defineProperty(document, "visibilityState", {get: () => hidden ? "hidden" : "visible", configurable: true});
+
+  /* No listener for "pagehide": Chromium has ended the page's questions by then, and tells the page
+     so after the first listener, which has to be the page's own. */
+  addEventListener("beforeunload", () => { leaves = real.Date.now(); keep(); });
+  Object.defineProperty(window, "__walk", {value: {
+    realTimeout: real.setTimeout,
+    begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },
+    jump(ms) { wall += ms; keep(); },
+    clock(at, elapsed) { wall = at; now = elapsed; keep(); },
+    advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
+    net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
+    /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
+    calm() { faults = []; document.activeElement?.blur(); },
+    untold: () => untold,
+    forms,
+    knows: () => [...knows],
+    /* The server is gone, and with it what it hadn't answered. */
+    cut() { cuts.forEach(end => end()); cuts.clear(); },
+    hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },
+    secrets(source) { if (source !== hides) told = false; hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
+    held: () => secrets ? holds(secrets) : [],
+    folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },
+    focus(k, nth) { const el = find(k, nth); el?.focus(); return !!el && document.activeElement === el; },
+    select(k, nth) {
+      const el = find(k, nth), text = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+      if (text) getSelection().setBaseAndExtent(text, 0, text, Math.min(4, text.length));
+      return !!text;
+    },
+    /* Also of a field that a menu lies over. */
+    value: k => (find(k) ?? document.querySelector(`[data-k="${k}"]`))?.value ?? null,
+    fill(k, text) { const el = find(k); if (el.value !== text) { el.value = text; el.dispatchEvent(new Event("input", {bubbles: true})); } },
+    unselect() { getSelection().removeAllRanges(); },
+  }});
+})();

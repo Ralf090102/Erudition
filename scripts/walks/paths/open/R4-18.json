@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "objectives, after its project was deleted", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "a note is deleted", "n": 63939, "about": "01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "then": 0},
+    {"do": "hide", "tab": 0},
+    {"do": "show", "tab": 0}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “15”; the open tab shows “3”; the open tab shows “B Bakery B”; a new tab shows “7”; a new tab shows “2”"
+}

@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "note, until its tab is shown again", ""],
+  "also": [["R4", "note/app/Linked from", "type #capture-text"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "outside", "what": "a project's state changes", "n": 1, "about": "01-Projects/Bakery/Bakery.md"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab goes on showing the state from before"
+}

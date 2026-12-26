@@ -1,0 +1,14 @@
+{
+  "name": ["R4", "settings appearance/app/Appearance", "press rail dark"],
+  "also": [["R4", "settings appearance/app/Appearance", "press rail *"], ["R4", "settings appearance/app/Appearance", "press motion *"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click"},
+    {"do": "press", "tab": 0, "k": "rail settings", "how": "click"},
+    {"do": "press", "tab": 0, "k": "appearance system", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “Appearance off”; the open tab shows “Appearance on”; the open tab shows “Appearance Night”; a new tab shows “Appearance on”; a new tab shows “Appearance off”; a new tab shows “Appearance Night · in use”: a choice in the rail takes the answer that Settings waits for, so Settings says “Saving” from there on"
+}

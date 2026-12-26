@@ -1,0 +1,13 @@
+{
+  "name": "three drafts are discarded at once, and another tab follows",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "press", "tab": 0, "k": "tick d9"},
+    {"do": "press", "tab": 0, "k": "tick d3"},
+    {"do": "press", "tab": 0, "k": "tick d4"},
+    {"do": "press", "tab": 0, "k": "bulk discard d9 d3 d4", "how": "Enter"},
+    {"do": "wait", "then": 7}
+  ]
+}

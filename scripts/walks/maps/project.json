@@ -1,0 +1,47 @@
+{
+  "places": [
+    {"name": "project", "is": "#/project/.*", "at": "#/project/{project}", "what": "a project: why, state, objectives, decisions, roadmap, inputs, activity, links", "follows": true, "once": ["app/Inputs", "app/Roadmap"]},
+    {"name": "objectives", "is": "#/objectives.*", "at": "#/objectives", "what": "the open objectives of every project", "follows": false}
+  ],
+  "controls": [
+    {"k": "objective *", "does": "ticks an objective, or unticks it", "kind": "write", "on": ["project", "objectives", "thread", "note"]},
+    {"k": "menu *", "does": "opens what can be done to an objective", "kind": "show", "on": ["objectives", "thread", "note"]},
+    {"k": "do reword *", "does": "opens an objective's words to change them", "kind": "edit", "on": ["objectives", "thread", "note"], "open": "menu *"},
+    {"k": "do move *", "does": "moves an objective to Later, or back to Now", "kind": "write", "on": ["objectives", "thread", "note"], "open": "menu *"},
+    {"k": "text *", "does": "holds an objective's or a memory's words", "kind": "field", "on": ["objectives"], "fills": "words", "generic": true},
+    {"k": "text reword *", "of": "text *", "does": "holds an objective's new words", "kind": "field", "on": ["objectives", "thread", "note"], "fills": "words", "first": [{"do": "press", "k": "menu *"}, {"do": "press", "k": "do reword *"}]},
+    {"k": "save reword *", "of": "save *", "does": "saves an objective's new words", "kind": "write", "on": ["objectives", "thread", "note"], "first": [{"do": "press", "k": "menu *"}, {"do": "press", "k": "do reword *"}, {"do": "type", "k": "text reword *"}]},
+    {"k": "cancel reword *", "of": "cancel *", "does": "leaves an objective as it was", "kind": "drop", "on": ["objectives", "thread", "note"], "at": ["#/objectives", "#/note/01-Projects/Bakery/Bakery.md", "#/thread/thread-bakery"], "first": [{"do": "press", "k": ["menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "menu 01-Projects/Bakery/Bakery.md - [ ] A bigger sign", "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"]}, {"do": "press", "k": "do reword *"}]},
+    {"k": "new *", "does": "adds the words typed for an objective that is gone as a new one", "kind": "write", "on": ["objectives", "thread", "note"], "at": ["#/objectives", "#/note/01-Projects/Bakery/Bakery.md", "#/thread/thread-bakery"], "after": "another program changed the objective being changed", "first": [{"do": "press", "k": ["menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "menu 01-Projects/Bakery/Bakery.md - [ ] A bigger sign", "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"]}, {"do": "press", "k": "do reword *"}, {"do": "type", "k": "text reword *"}, {"do": "outside", "what": "a note's objectives are all removed", "fit": [3, 0]}, {"do": "press", "k": "save reword *"}]},
+    {"k": "add *", "does": "opens a new objective", "kind": "edit", "on": ["project", "objectives", "thread", "note"]},
+    {"k": "text add *", "of": "text *", "does": "holds a new objective", "kind": "field", "on": ["project", "objectives", "thread", "note"], "fills": "words", "first": [{"do": "press", "k": "add *"}]},
+    {"k": "save add *", "of": "save *", "does": "adds the objective", "kind": "write", "on": ["project", "objectives", "thread", "note"], "first": [{"do": "press", "k": "add *"}, {"do": "type", "k": "text add *"}]},
+    {"k": "cancel add *", "of": "cancel *", "does": "leaves without adding", "kind": "drop", "on": ["project", "objectives", "thread", "note"], "first": [{"do": "press", "k": "add *"}]},
+    {"k": "fold later *", "does": "opens what is for later", "kind": "show", "on": ["objectives", "thread"], "at": ["#/objectives", "#/thread/thread-bakery"]},
+    {"k": "all objectives *", "does": "shows every objective", "kind": "show", "on": ["objectives", "thread"], "after": "more than eight open objectives", "before": [{"do": "outside", "what": "many objectives are added", "fit": [3, 0]}]},
+    {"k": "objectives project *", "does": "leads to the project", "kind": "lead", "on": ["objectives"]},
+    {"k": "all done *", "does": "shows everything that is done", "kind": "show", "on": ["project"], "after": "more than three objectives are done", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "a note's objectives are all ticked", "fit": [3, 0]}]},
+    {"k": "decisions *", "does": "opens and closes the earlier decisions", "kind": "ask", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "fold roadmap *", "does": "opens and closes a version of the roadmap", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "links as * *", "does": "shows the links as a list, or as a graph", "kind": "show", "on": ["project"]},
+    {"k": "node *", "does": "chooses a note in the graph, which a second press opens", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "press", "k": "links as graph *", "unless": "node *"}]},
+    {"k": "link *", "does": "opens a linked note beside the project", "kind": "show", "on": ["project"], "open": "links as list *"},
+    {"k": "open note *", "does": "leads to the project's note", "kind": "lead", "on": ["project"]},
+    {"k": "rest * *", "does": "leads to the rest of a section in the note", "kind": "lead", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "input * *", "of": "* *", "does": "opens a declared input", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "undeclared *", "of": "* *", "does": "opens a note that sessions read and nobody declared", "kind": "show", "on": ["project"], "after": "many sessions read an undeclared note", "before": [{"do": "outside", "what": "sessions read a note that nobody named", "fit": [2, 0]}], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "earlier *", "does": "loads earlier activity", "kind": "ask", "on": ["project"], "after": "more than twenty things happened", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "many Log lines are added", "fit": [3, 0]}]},
+    {"k": "roadmap again *", "does": "asks for the roadmap again", "kind": "ask", "on": ["project"], "after": "an answer that failed", "before": [{"do": "net", "how": "failed", "on": "/api/roadmap", "times": 2, "then": 0}]},
+    {"k": "inputs again *", "does": "asks for the inputs again", "kind": "ask", "on": ["project"], "after": "an answer that failed", "before": [{"do": "net", "how": "failed", "on": "/api/inputs", "times": 2, "then": 0}]}
+  ],
+  "left_out": [
+    {"k": "more amendment * *", "why": "`more *` on an amendment of the roadmap: the same control over a longer text"},
+    {"k": "* *", "why": "what `field` and `named` make of their names: each stands on the map under the name its caller gives"}
+  ],
+  "named": [
+    {"in": "objectives.js", "by": "key", "k": ["add *"]},
+    {"in": "project.js", "by": "key", "k": ["roadmap again *", "inputs again *"]},
+    {"in": "project.js", "by": "decisionsKey(path)", "k": ["decisions *"]},
+    {"in": "project.js", "by": "fold key", "k": ["fold roadmap *"]}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "places": [
+    {"name": "note", "is": "#/note/.*", "at": "#/note/{note}", "what": "a note, with its objectives to tick", "follows": false},
+    {"name": "search", "is": "#/search.*", "at": "#/search/oven", "what": "what a search found", "follows": false},
+    {"name": "log", "is": "#/log.*", "at": "#/log", "what": "every Log line of 14 days", "follows": true}
+  ],
+  "controls": [
+    {"k": "note * *", "does": "leads to a note, at a heading", "kind": "lead", "on": ["note"]},
+    {"k": "fold properties *", "does": "opens a note's properties", "kind": "show", "on": ["note"]},
+    {"k": "contents *", "does": "jumps to a heading of a long note", "kind": "show", "on": ["note"], "at": "#/note/01-Projects/Bakery/Oven.md"},
+    {"k": "hit * * * *", "does": "opens what was found", "kind": "show", "on": ["search"]},
+    {"k": "only project", "does": "narrows a search to a project", "kind": "field", "on": ["search"], "fills": "project"},
+    {"k": "archive", "does": "searches the archive too", "kind": "show", "on": ["search"]}
+  ],
+  "left_out": [],
+  "named": [
+    {"in": "note.js", "by": "fold propertiesKey", "k": ["fold properties *"]}
+  ]
+}

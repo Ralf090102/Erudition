@@ -1,0 +1,16 @@
+{
+  "name": "an objective is ticked after one of another project was refused, whose refusal is drawn once more",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "many objectives are added", "n": 86564},
+    {"do": "outside", "what": "an objective is ticked", "n": 26799},
+    {"do": "outside", "what": "an objective is reworded", "n": 44085},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 56918, "about": "01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "then": 0},
+    {"do": "press", "tab": 0, "k": "do move 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices** rewordedx44085x", "how": "Space"},
+    {"do": "press", "tab": 0, "k": "all objectives 01-Projects/Menu/Menu.md null", "how": "click"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Menu/Menu.md - [ ] Print the menu", "how": "click"}
+  ]
+}

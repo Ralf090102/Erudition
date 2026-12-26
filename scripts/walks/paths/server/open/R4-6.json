@@ -1,0 +1,11 @@
+{
+  "name": ["R4", "server: thread, after its transcript was deleted", ""],
+  "also": [["R4", "server: *, after its transcript was deleted", ""]],
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a transcript is deleted", "n": 2}
+  ],
+  "expected": "what a new server says",
+  "seen": "the running server goes on from what it kept in memory (the context's groups, 48.500 tokens), and a new one says null"
+}

@@ -1,0 +1,14 @@
+{
+  "name": ["R3", "waiting/the document, while its access can't be read", ""],
+  "also": [["R3", "memories/the document, while its access can't be read", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "is killed"},
+    {"do": "server", "what": "starts"},
+    {"do": "outside", "what": "the approved access is broken", "n": 56065},
+    {"do": "go", "tab": 0, "at": "#/waiting"}
+  ],
+  "expected": "nothing of “zqw9blocked”, which this account may not see",
+  "seen": "it stands in the document"
+}

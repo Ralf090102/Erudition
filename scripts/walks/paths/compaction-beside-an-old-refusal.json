@@ -1,0 +1,12 @@
+{
+  "name": "a compaction is asked for beside a draft that still shows why its approval failed, and is drawn again after the answer",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "tick d3", "how": "click"},
+    {"do": "press", "tab": 0, "k": "tick d9", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed"},
+    {"do": "press", "tab": 0, "k": "bulk approve d9 d3", "how": "click", "then": 9.0},
+    {"do": "press", "tab": 0, "k": "compact thread-shop", "how": "Enter"}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "T3 Code gives no answer any more, and no document keeps its word",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "show", "tab": 1, "path": "01-Projects/Garden/Garden.md"},
+    {"do": "bind", "thread": "thread-garden", "account": "acme", "then": 0},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "T3 Code is silent", "n": 0}
+  ]
+}

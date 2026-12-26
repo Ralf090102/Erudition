@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "home, after its day was over", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "night"},
+    {"do": "press", "tab": 0, "k": "rail home", "how": "click"},
+    {"do": "night"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “Wednesday 11 March”; the open tab shows “Today Yesterday”; the open tab shows “Today Sold tray 5”; a new tab shows “Thursday 12 March”"
+}

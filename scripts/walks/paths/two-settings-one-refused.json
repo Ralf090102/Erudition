@@ -1,0 +1,12 @@
+{
+  "name": "one setting is saved slowly while the next one is refused",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "press", "tab": 0, "k": "rail light", "how": "click", "then": 0},
+    {"do": "go", "at": "#/settings/home", "tab": 0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
+    {"do": "press", "tab": 0, "k": "open_in_threads", "how": "click"}
+  ]
+}

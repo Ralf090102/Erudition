@@ -1,0 +1,10 @@
+{
+  "name": "a note is lent no more while the work account reads it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects%2FMenu%2FMenu.md"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1},
+    {"do": "wait", "then": 4}
+  ]
+}

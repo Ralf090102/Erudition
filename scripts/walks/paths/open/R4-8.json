@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "settings access, until its tab is shown again", ""],
+  "also": [["R4", "settings *, until its tab is shown again", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "the approved access is broken", "n": 1},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "outside", "what": "a change of access waits", "n": 2}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab doesn't list what waits for approval"
+}

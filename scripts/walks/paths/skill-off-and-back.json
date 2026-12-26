@@ -1,0 +1,15 @@
+{
+  "name": "a skill is set to name only, that is undone, it is turned off and back on, and the net is away once",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "wait", "then": 4},
+    {"do": "press", "tab": 0, "k": "open fills/memory/Skills", "how": "click"},
+    {"do": "press", "tab": 0, "k": "setting skill tidy name-only", "how": "click"},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click"},
+    {"do": "press", "tab": 0, "k": "setting skill tidy off", "how": "click"},
+    {"do": "press", "tab": 0, "k": "back on skill tidy", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "then": 0},
+    {"do": "press", "tab": 0, "k": "setting skill tidy off", "how": "click"}
+  ]
+}

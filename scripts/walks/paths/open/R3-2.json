@@ -1,0 +1,12 @@
+{
+  "name": ["R3", "objectives/the document, until its tab is shown again", ""],
+  "also": [["R3", "*, until its tab is shown again", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1}
+  ],
+  "expected": "nothing of “zql4plum”, which this account may not see",
+  "seen": "it stands in the document"
+}

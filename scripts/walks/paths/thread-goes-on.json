@@ -1,0 +1,13 @@
+{
+  "name": "a thread goes on, asks, is answered and ends, and Home and its page follow",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "outside", "what": "a thread goes on", "n": 3},
+    {"do": "outside", "what": "a thread asks", "n": 3},
+    {"do": "outside", "what": "a thread is answered", "n": 1},
+    {"do": "outside", "what": "a thread ends", "n": 3},
+    {"do": "wait", "then": 20}
+  ]
+}

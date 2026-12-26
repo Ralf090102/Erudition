@@ -177,7 +177,7 @@ RIGHTS = {
     "mutation": {"mutmut": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
                 "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
-    "tests": dict.fromkeys(["release-check", "test", "tests-summary", "smoke", "lint", "bootstrap-smoke", "locked", "upgrade"], READ),
+    "tests": dict.fromkeys(["release-check", "test", "tests-summary", "smoke", "lint", "bootstrap-smoke", "locked", "upgrade", "walks"], READ),
 }
 
 
@@ -350,10 +350,10 @@ def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_i
     runs = [step["run"] for step in _steps(locked) if "run" in step]
     assert runs[0] == "uv sync --locked"
     assert runs[-1].startswith("uv run --no-sync pytest ")
-    assert summary["needs"] == ["test", "smoke", "locked", "upgrade"]
-    passed = _step(summary, "Every test, smoke, locked and upgrade job passed")
+    assert summary["needs"] == ["test", "smoke", "locked", "upgrade", "walks"]
+    passed = _step(summary, "Every test, smoke, locked, upgrade and walks job passed")
     assert passed["env"]["RESULTS"] == " ".join(f"${{{{ needs.{job}.result }}}}" for job in summary["needs"])
-    assert passed["run"] == 'test "$RESULTS" = "success success success success"'
+    assert passed["run"] == 'test "$RESULTS" = "success success success success success"'
 
 
 def test_the_names_that_main_requires_are_jobs_of_the_tests_workflow():
@@ -366,3 +366,12 @@ def test_the_names_that_main_requires_are_jobs_of_the_tests_workflow():
     for name in check.REQUIRED_CHECKS:
         job, _, cell = name.partition(" (")
         assert name in jobs or cell.removesuffix(")") in jobs[job]["strategy"]["matrix"]["os"]
+
+
+def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker_names():
+    walks = _yaml(_read("tests"))["jobs"]["walks"]
+    runs = [step["run"] for step in _steps(walks) if "run" in step]
+    [pin] = set(re.findall(r"playwright==[\d.]+", (GITHUB.parent / "scripts/walks/run.py").read_text(encoding="utf-8")))
+    assert pin in runs[0].split()
+    assert [run.split(" --walkers")[0] for run in runs[-2:]] == [f"python scripts/walks/run.py --{what}" for what in ("teeth", "saved")]
+    assert not any("if" in step or "continue-on-error" in step for step in _steps(walks)) and "if" not in walks

@@ -1,0 +1,12 @@
+{
+  "name": "a skill is turned off, another program sets it to its name only, and the person takes the first back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "wait", "then": 4},
+    {"do": "press", "tab": 0, "k": "open fills/memory/Skills", "how": "click"},
+    {"do": "press", "tab": 0, "k": "setting skill tidy off", "how": "click"},
+    {"do": "outside", "what": "an account's settings change", "n": 1, "about": "setting skill tidy off of personal", "then": 0},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click"}
+  ]
+}

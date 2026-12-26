@@ -1,0 +1,14 @@
+{
+  "name": "a deleted memory is brought back from the list of what was deleted",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
+    {"do": "press", "k": "delete 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
+    {"do": "press", "k": "sure 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
+    {"do": "wait", "then": 12},
+    {"do": "press", "tab": 0, "k": "fold trash", "how": "click"},
+    {"do": "press", "tab": 0, "k": "undo dfeccf4b701b5ca10c128e497394f6f1", "how": "click"}
+  ]
+}

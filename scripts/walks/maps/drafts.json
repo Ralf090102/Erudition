@@ -1,0 +1,48 @@
+{
+  "places": [
+    {"name": "home", "is": "#?/?|#app", "at": "#/", "what": "Home: working threads, what waits on you, today", "follows": true},
+    {"name": "waiting", "is": "#/waiting.*", "at": "#/waiting", "what": "everything that waits on you", "follows": true}
+  ],
+  "controls": [
+    {"k": "tick *", "does": "selects a draft", "kind": "show", "on": ["home", "waiting", "thread"]},
+    {"k": "approve *", "does": "approves a draft after its time to undo", "kind": "hold", "on": ["home", "waiting", "thread"]},
+    {"k": "discard *", "does": "discards a draft after its time to undo", "kind": "hold", "on": ["home", "waiting", "thread"]},
+    {"k": "bulk approve *", "does": "approves the selected drafts", "kind": "hold", "on": ["home", "waiting", "thread"], "after": "a draft was selected", "first": [{"do": "press", "k": "tick d*"}, {"do": "press", "k": "tick d*"}]},
+    {"k": "bulk discard *", "does": "discards the selected drafts", "kind": "hold", "on": ["home", "waiting", "thread"], "after": "a draft was selected", "first": [{"do": "press", "k": "tick d*"}, {"do": "press", "k": "tick d*"}]},
+    {"k": "undo *", "does": "takes back an approval or a discard, or brings a deleted memory back", "kind": "undo", "on": ["home", "waiting", "thread", "memories"], "first": [{"do": "press", "k": ["approve *", "discard *", "sure *"], "then": 0}]},
+    {"k": "edit *", "does": "opens a draft to change its words", "kind": "edit", "on": ["home", "waiting", "thread"]},
+    {"k": "what draft *", "of": "what *", "does": "holds what happened", "kind": "field", "on": ["home", "waiting", "thread"], "fills": "words", "first": [{"do": "press", "k": "edit d*"}]},
+    {"k": "outcome draft *", "of": "outcome *", "does": "holds the outcome", "kind": "field", "on": ["home", "waiting", "thread"], "fills": "words", "first": [{"do": "press", "k": "edit d*"}]},
+    {"k": "what *", "does": "holds what happened", "kind": "field", "on": ["home"], "fills": "words", "generic": true},
+    {"k": "outcome *", "does": "holds the outcome", "kind": "field", "on": ["home"], "fills": "words", "generic": true},
+    {"k": "save draft *", "of": "save *", "does": "approves a draft with the words that were typed", "kind": "hold", "on": ["home", "waiting", "thread"], "first": [{"do": "press", "k": "edit d*"}, {"do": "type", "k": "what draft *"}]},
+    {"k": "cancel draft *", "of": "cancel *", "does": "closes a draft's form", "kind": "drop", "on": ["home", "waiting", "thread"], "first": [{"do": "press", "k": "edit d*"}]},
+    {"k": "drop *", "does": "drops what was typed, once asked", "kind": "drop", "on": ["home", "project", "memories"], "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"], "after": "Escape in a form with changed words", "first": [{"do": "press", "k": ["edit d*", "add *", "text memory *"]}, {"do": "type", "k": ["what draft *", "text *"]}, {"do": "key", "key": "Escape"}]},
+    {"k": "keep *", "does": "goes on writing, once asked", "kind": "show", "on": ["home", "project", "memories"], "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"], "after": "Escape in a form with changed words", "first": [{"do": "press", "k": ["edit d*", "add *", "text memory *"]}, {"do": "type", "k": ["what draft *", "text *"]}, {"do": "key", "key": "Escape"}]},
+    {"k": "save *", "does": "saves a form", "kind": "write", "on": ["home"], "generic": true},
+    {"k": "cancel *", "does": "closes a form", "kind": "drop", "on": ["home"], "generic": true},
+    {"k": "more *", "does": "shows the whole of a text that is cut, and cuts it again", "kind": "show", "on": ["home", "waiting", "thread", "project"], "after": "a text is longer than its place", "from": ["home"], "first": [{"do": "outside", "what": "a project is blocked", "fit": [12, 3]}]},
+    {"k": "more draft *", "does": "shows the whole of a draft's text", "kind": "show", "on": ["home", "waiting"], "after": "a draft with a long text", "first": [{"do": "outside", "what": "a draft is added", "fit": [6, 0]}]},
+    {"k": "all drafts", "does": "shows every draft beside a thread", "kind": "show", "on": ["thread"]},
+    {"k": "all *", "does": "shows the whole of a list that is cut", "kind": "show", "on": ["thread", "project", "objectives"], "generic": true},
+    {"k": "all waiting", "does": "leads to everything that waits", "kind": "lead", "on": ["home"]},
+    {"k": "waiting *", "does": "leads to what waits on one project", "kind": "lead", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "every project", "does": "leads from one project's waiting things to all", "kind": "lead", "on": ["waiting"], "at": "#/project/01-Projects/Bakery/Bakery.md", "from": ["project"], "first": [{"do": "press", "k": "waiting *"}]},
+    {"k": "asked *", "does": "leads to the thread that asks", "kind": "lead", "on": ["home", "waiting"], "after": "T3 Code says that a thread asks", "first": [{"do": "outside", "what": "a thread asks", "fit": [3, 2]}]},
+    {"k": "access waits", "does": "leads to the access that waits for a yes", "kind": "lead", "on": ["home", "waiting"], "who": "owner"},
+    {"k": "note *", "does": "leads to a note", "kind": "lead", "on": ["home", "waiting", "log", "note"]},
+    {"k": "card *", "does": "leads to a thread", "kind": "lead", "on": ["home", "project"], "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"]},
+    {"k": "open *", "does": "leads to the fullest thread, or opens a group of what fills a context", "kind": "lead", "on": ["home"]},
+    {"k": "today project * *", "does": "leads to the project of a Log line", "kind": "lead", "on": ["home"]},
+    {"k": "whole log", "does": "leads to the whole Log", "kind": "lead", "on": ["home"]},
+    {"k": "refresh", "does": "loads Home again", "kind": "ask", "on": ["home"]}
+  ],
+  "left_out": [
+    {"k": "open in t3", "why": "leads out of the page, to T3 Code"},
+    {"k": "open in t3 *", "why": "leads out of the page, to T3 Code"}
+  ],
+  "named": [
+    {"in": "drafts.js", "by": "name *", "k": ["what *", "outcome *"]},
+    {"in": "drafts.js", "by": "more key", "k": ["more *"]}
+  ]
+}

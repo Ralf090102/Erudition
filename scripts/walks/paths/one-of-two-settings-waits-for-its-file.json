@@ -1,0 +1,12 @@
+{
+  "name": "a colour isn't saved, and day or night, which was chosen before, is",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings"},
+    {"do": "outside", "what": "a file is held", "n": 79926, "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "Enter"},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "then": 0},
+    {"do": "press", "tab": 0, "k": "accent Blue", "how": "click"}
+  ]
+}

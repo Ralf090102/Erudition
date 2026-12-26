@@ -1,0 +1,12 @@
+{
+  "name": ["R1", "any/#capture-text", "reload"],
+  "also": [["R1", "any/#capture-text", "close"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x"},
+    {"do": "reload", "tab": 0}
+  ],
+  "expected": "the browser asks before “typedx1x” goes with the page",
+  "seen": "the tab closed without asking"
+}

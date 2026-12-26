@@ -1,0 +1,817 @@
+"""The server's walker: the same world and the same disturbances, without a
+browser.
+
+A tab here is what the page asks and keeps: it logs in, follows its documents by
+their tags as `live.js` does, reads what a view reads, and writes what a button
+sends. After each step, once two seconds were quiet, every document that a tab
+holds and everything it read is compared with what a new server says, which
+starts from the disk alone (rule R4). What a write says is done is looked up on
+the disk, and what it says isn't done has to have left the disk alone (R2). No
+answer holds what its account may not see (R3), and none is a 500.
+
+  {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  {"do": "show", "tab": 0, "path": "01-Projects/Bakery/Bakery.md"}
+  {"do": "read", "tab": 0, "what": "note 01-Projects/Bakery/Oven.md"}
+  {"do": "write", "tab": 0, "what": "approve d5", "text": "…"}
+  {"do": "again", "tab": 0}
+  {"do": "outside", "what": "a note is renamed", "n": 7}"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import random
+import re
+import signal
+import time
+import traceback
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote
+
+from walks import around, world
+from walks.finding import Finding, Name, Step, is_it, shorten
+from walks.ground import Ground
+from walks.mapping import Map
+from walks.oracle import disk, draft_stands, hidden, memory_places, notes, objective_counts, section_of
+
+Body = dict[str, Any]
+Files = dict[str, str]
+THEN = 3.0
+QUIET = 2.0
+MOST_TABS = 3
+MOST_READ = 5
+"""How many of the documents it read last a tab still has open."""
+STEPS = 16
+LATER = ("a thread goes on", "a thread asks", "a thread is answered", "a thread ends", "a thread compacts", "T3 Code is gone", "T3 Code is silent", "T3 Code answers nonsense")
+"""After these some time goes by more often: for a while a thread counts as working, and T3 Code's word holds."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    document: Any
+    tag: str = ""
+
+    @property
+    def is_made(self) -> bool:
+        return self.status == 200 and isinstance(self.document, dict)
+
+
+GONE = Answer(0, None)
+"""No server was there."""
+
+
+@dataclass
+class Write:
+    """What a button sends, and how the disk shows that it was done."""
+
+    path: str
+    body: Body
+    is_done: Callable[[Any], bool]
+    holds: Callable[[Files, Files], str | None]
+    """None when the disk after it shows it, given the disk before and after."""
+
+
+@dataclass
+class Tab:
+    account: str
+    thread: str
+    key: str
+    page: str
+    project: str
+    viewed: str = ""
+    """Another thread that the owner looks at; any page of the owner's may."""
+    held: dict[str, Answer] = field(default_factory=dict)
+    """The followed documents by their topics."""
+    read: dict[str, Answer] = field(default_factory=dict)
+    last: Write | None = None
+    is_out: bool = False
+    """Whether its login ended by something that happened: it never comes back."""
+
+    @property
+    def shown(self) -> str:
+        return self.viewed or self.thread
+
+    def topics(self) -> list[str]:
+        return ["home", "active", f"thread:{self.shown}", f"settings:{self.shown}", f"project:{self.project}"]
+
+    def document(self, topic: str) -> dict[str, Any]:
+        found = self.held.get(topic)
+        return found.document if found and found.is_made else {}
+
+
+# --- what is asked ----------------------------------------------------------------------------
+
+NOTES = (world.BAKERY, world.GARDEN, world.MENU)
+TOPIC = {"home": lambda about: ("/api/home?poll=1", None), "active": lambda about: ("/api/active", {}), "thread": lambda about: ("/api/thread", {"thread": about}),
+         "project": lambda about: ("/api/project", {"path": about}), "settings": lambda about: (f"/api/context-settings?thread={quote(about)}", None)}
+READS: dict[str, Callable[[str], tuple[str, Body | None]]] = {
+    "note": lambda about: ("/api/note", {"path": about}),
+    "objectives": lambda about: ("/api/objectives", {"path": about}),
+    "decisions": lambda about: ("/api/decisions", {"path": about}),
+    "roadmap": lambda about: ("/api/roadmap", {"path": about}),
+    "inputs": lambda about: ("/api/inputs", {"path": about}),
+    "activity": lambda about: ("/api/project", {"path": about, "page": 1}),
+    "search": lambda about: ("/api/search", {"query": about, "project": None, "archive": len(about) % 2 == 0}),
+    "memories": lambda about: ("/api/memories", {}),
+    "memory-tidy": lambda about: ("/api/memory-tidy", {}),
+    "load-tree": lambda about: ("/api/load-tree", {"thread": about}),
+    "routine": lambda about: ("/api/routine", {"thread": about}),
+    "split": lambda about: ("/api/split", {"thread": about}),
+    "unnamed": lambda about: ("/api/unnamed", {"thread": about.split(" ")[0], "at": about.split(" ")[1]}),
+    "look": lambda about: ("/api/look", {}),
+    "image": lambda about: (f"/api/image?path={quote(about)}", None),
+    "access": lambda about: ("/api/access", {}),
+}
+"""What a view reads when it is entered, by the first word of a step's `what`."""
+NOT_ASKED = {
+    "/api/upgrade": "it installs a version from PyPI", "/api/count": "it only counts, and nothing of a walk shows it to another account",
+    "/api/thread": "a tab follows it", "/api/active": "a tab follows it",
+}
+"""Routes of the server that no read or write asks, each with its reason."""
+WRITES = ("approve", "discard", "edit", "capture", "add-objective", "tick", "untick", "reword", "move", "change-memory", "delete-memory",
+          "restore-memory", "keep-memory", "set", "turn", "undo-setting", "compact", "seen", "sync", "refresh")
+"""The first words of what `writes` gives."""
+FIRST = {"change-memory": ("read memories",), "delete-memory": ("read memories",), "restore-memory": ("read memories", "write delete-memory", "read memories"),
+         "keep-memory": ("read memory-tidy",), "undo-setting": ("write turn",)}
+"""What a tab does before it has a button for these."""
+
+
+def reads(tab: Tab) -> dict[str, list[str]]:
+    """What the tab can read now, by its kind."""
+    marks = tab.document(f"thread:{tab.shown}").get("story") or {}
+    cuts = [one["at"] for one in marks.get("events", []) if one.get("kind") == "compacted" and one.get("unnamed")]
+    found = {
+        "note": [world.OVEN, world.BEDS, world.SECRET, world.BAKERY, world.GARDEN, world.MENU, world.DAILY, "01-Projects/Nowhere.md"],
+        "objectives": [*NOTES], "decisions": [*NOTES], "roadmap": [*NOTES], "inputs": [*NOTES], "activity": [*NOTES],
+        "search": ["oven", "Bakery", "bed", world.HIDDEN, "zzz"], "memories": [""], "memory-tidy": [""], "look": [""], "image": ["01-Projects/Bakery/oven.png"],
+        "load-tree": [tab.shown, *world.THREADS], "routine": [tab.shown, *world.THREADS], "split": [tab.shown], "unnamed": [f"{tab.shown} {at}" for at in cuts],
+        "access": [""],
+    }
+    return {kind: [f"{kind} {about}".rstrip() for about in them] for kind, them in found.items()}
+
+
+def _is_done(answer: Any) -> bool:
+    return answer.get("state") == "done"
+
+
+def writes(tab: Tab, n: int, today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    """What the tab has a button for now, with what it sends. The text is what
+    a person would type: each of a step's own."""
+    yield from _draft_writes(tab)
+    yield "capture", lambda text: Write("/api/capture", {"id": f"walk-{n}", "text": text}, _is_done, lambda was, now: _once(now, "my-vault/00-Inbox/", text))
+    project = tab.document(f"project:{tab.project}").get("objectives") or {}
+    if project.get("writable"):
+        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, project.get("items", []), today)
+    listed = tab.read.get("memories")
+    if listed and listed.is_made:
+        yield from _memory_writes(listed.document)
+    yield from _setting_writes(tab)
+    yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
+    yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
+    yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
+    yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,
+                                        lambda was, now: _once(now, "bin/t3-sent/", text))
+    tidy = tab.read.get("memory-tidy")
+    if tidy and tidy.is_made:
+        for ids in tidy.document["same"]:
+            id = hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
+            yield f"keep-memory {id}", lambda text, id=id: Write("/api/memory-keep", {"id": id, "keep": True}, lambda answer: "same" in answer, lambda was, now: _is_kept(now, id))
+        if tidy.document["kept"]:
+            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None)
+
+
+def _is_kept(now: Files, id: str) -> str | None:
+    return None if any(re.fullmatch(rf"my-vault/.erudition/memory-keep/[^/]+/{id}.json", rel) for rel in now) else "no file keeps it"
+
+
+def _once(now: Files, folder: str, text: str) -> str | None:
+    count = sum(body.count(text) for rel, body in now.items() if rel.startswith(folder))
+    return None if count == 1 else f"“{text}” stands {count} times in {folder}"
+
+
+def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    waiting = (tab.document("home").get("needs_you") or {}).get("items", []) + (tab.document(f"thread:{tab.shown}").get("drafts") or [])
+    for one in {one["id"]: one for one in waiting if one.get("kind") == "draft"}.values():
+        id, line = one["id"], one["line"]
+
+        def stands(now: Files, want: tuple[int, int], id: str = id) -> str | None:
+            found = draft_stands(now, id)
+            return None if found == want else f"the draft {id} stands {found[0]} times in the Log and {found[1]} times among what waits"
+
+        def approve(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
+            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)))
+
+        def discard(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
+            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)))
+
+        def edit(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
+            return Write("/api/drafts", {"edits": {id: text}, "expected": {id: line}}, lambda answer: id in answer["approved"],
+                         lambda was, now: stands(now, (1, 0)) or _once(now, "my-vault/Daily/", text))
+
+        yield f"approve {id}", approve
+        yield f"discard {id}", discard
+        yield f"edit {id}", edit
+
+
+def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    def ask(holds: Callable[[Files, Files], str | None], **request: Any) -> Write:
+        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds)
+
+    def counts(words: str, open_: int, done: int) -> Callable[[Files, Files], str | None]:
+        def holds(was: Files, now: Files) -> str | None:
+            before, after = objective_counts(was.get(rel, ""), words), objective_counts(now.get(rel, ""), words)
+            return None if after == (before[0] + open_, before[1] + done) else f"“{words}” was open and done {before} times, and is {after} times"
+        return holds
+
+    def moved(words: str, section: str) -> Callable[[Files, Files], str | None]:
+        return lambda was, now: None if section in section_of(now.get(rel, ""), words) else f"“{words}” stands in {section_of(now.get(rel, ''), words)}"
+
+    yield "add-objective", lambda text: ask(counts(text, 1, 0), do="add", text=text, section=None if path == world.MENU else "Now")
+    twice = {one["line"] for one in items if sum(other["line"] == one["line"] for other in items) > 1}
+    for one in items:
+        line, words = one["line"], one["text"]
+        if line in twice:
+            continue
+        if one["done"]:
+            yield f"untick {words}", lambda text, line=line, words=words: ask(counts(words, 1, -1), do="untick", line=line)
+        else:
+            yield f"tick {words}", lambda text, line=line, words=words: ask(counts(words, -1, 1), do="tick", line=line)
+        yield f"reword {words}", lambda text, line=line, is_done=one["done"]: ask(counts(text, int(not is_done), int(is_done)), do="reword", line=line, text=text)
+        to = "Later" if one["section"] != "Later" else "Now"
+        yield f"move {words}", lambda text, line=line, words=words, to=to: ask(moved(words, to), do="move", line=line, section=to)
+
+
+def _memory_writes(listed: dict[str, Any]) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    def is_there(now: Files, id: str) -> str | None:
+        return now.get(memory_places(now).get(id, ""))
+
+    for one in listed["memories"]:
+        if not one["writable"]:
+            continue
+        id, version, whole, title = one["id"], one["version"], one["text"], one["title"]
+
+        def change(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
+            body = {"id": id, "version": version, "text": f"{whole.rstrip()}\n{text}\n"}
+            return Write("/api/memories/change", body, _is_done, lambda was, now: None if text in (is_there(now, id) or "") else f"“{text}” isn't in the memory's file")
+
+        def delete(text: str, id: str = id, version: str = version) -> Write:
+            return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: None if is_there(now, id) is None else "the memory's file is still there")
+
+        yield f"change-memory {title}", change
+        yield f"delete-memory {title}", delete
+    for one in listed["trash"]:
+        yield f"restore-memory {one['title']}", lambda text, undo=one["undo"]: Write(
+            "/api/memories/undo", {"undo": undo}, _is_done, lambda was, now: None if len(memory_places(now)) >= len(memory_places(was)) else "a memory less is there than before")
+
+
+def _setting_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    who = tab.account or "personal"
+    for name, values in (("today_lines", (5, 20)), ("idle_hours", (0, 2, 12)), ("appearance", ("dark", "light")), ("near_limit", (60, 90)), ("breakdown_open", ("all", "none"))):
+        for value in values:
+            yield f"set {name} {value}", lambda text, name=name, value=value: Write(
+                "/api/settings", {name: value}, lambda answer: "settings" in answer,
+                lambda was, now: None if json.loads(now.get(f"my-vault/{world.SETTINGS}", "{}")).get(who, {}).get(name) == value else f"{name} isn't {value} in the file")
+    settings = (tab.document(f"settings:{tab.shown}").get("settings") or {})
+    place = f"home/{'.claude-acme' if tab.account else '.claude'}/settings.json"
+    for key, state in ({"my-notes": "on", "weather": "on", **(settings.get("servers") or {})} if settings else {}).items():  # it names those that are off, or were
+        other = "on" if "off" in json.dumps(state) else "off"
+        yield f"turn {other} {key}", lambda text, key=key, to=other: Write(
+            "/api/context-setting", {"thread": tab.shown, "kind": "server", "key": key, "state": to}, lambda answer: "change" in answer,
+            lambda was, now: None if (f"mcp__{key}" in json.dumps(json.loads(now.get(place, "{}")).get("permissions", {}).get("deny", []))) == (to == "off")
+            else f"{key} isn't {to} in {place}")
+    for one in settings.get("changed") or []:
+        if isinstance(one, dict) and isinstance(one.get("id"), str):
+            yield f"undo-setting {one.get('key', '')}", lambda text, id=one["id"]: Write("/api/context-setting/undo", {"thread": tab.shown, "change": id}, lambda answer: "ok" in answer, lambda was, now: None)
+
+
+# --- one try ------------------------------------------------------------------------------------
+
+PROGRESS_AFTER = (12.0, 305.0)
+"""When the server has looked at subagents at work again, and at some that stand still."""
+VOLATILE = {"generated_at"}
+"""When a document was built: a new server builds it now."""
+
+
+def differs(own: Any, new: Any, at: tuple[str, ...] = ()) -> tuple[str, str] | None:
+    """Where the first difference is, without the numbers of a list, and what
+    it is."""
+    if isinstance(own, dict) and isinstance(new, dict):
+        for name in sorted({*own, *new} - VOLATILE):
+            if name not in own or name not in new:
+                return "/".join((*at, name)[:3]), f"only {'a new' if name in new else 'the running'} server names it"
+            if found := differs(own[name], new[name], (*at, name)):
+                return found
+        return None
+    if isinstance(own, list) and isinstance(new, list):
+        for one, other in zip(own, new, strict=False):
+            if found := differs(one, other, at):
+                return found
+        if len(own) != len(new):
+            return "/".join(at[:3]), f"the running server says {len(own)} and a new one {len(new)}: {json.dumps((own + new)[min(len(own), len(new))], ensure_ascii=False)[:160]}"
+        return None
+    if own != new:
+        return "/".join(at[:3]), f"the running server says {json.dumps(own, ensure_ascii=False)[:160]} and a new one {json.dumps(new, ensure_ascii=False)[:160]}"
+    return None
+
+
+class Asks(Ground):
+    """The ground, and the tabs that ask its server."""
+
+    def anew(self) -> None:
+        super().anew()
+        self.tabs: list[Tab] = []
+
+    def ask(self, origin: str, key: str, path: str, body: Body | None = None, follows: bool = False) -> Answer:
+        connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=30)
+        headers = {"X-Erudition-Key": key, "Origin": origin, "Content-Type": "application/json", **({"X-Erudition-Follows": "1"} if follows else {})}
+        try:
+            connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+            answer = connection.getresponse()
+            said, is_json = answer.read(), "json" in (answer.getheader("Content-Type") or "")
+        except OSError:
+            return GONE
+        finally:
+            connection.close()
+        return Answer(answer.status, json.loads(said) if is_json else len(said), answer.getheader("X-Erudition-Tag") or "")
+
+
+@dataclass
+class Try:
+    """A world that steps are taken in, and what broke in it."""
+
+    stage: Asks
+    found: list[Finding] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
+    taken: set[str] = field(default_factory=set)
+    """What the account lost: "part" of its access, or all of it ("whole")."""
+    bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
+    kept: Files = field(default_factory=dict)
+    words: dict[str, Any] | None = None
+    """T3 Code's words as the tabs were told of them last."""
+
+    def __post_init__(self) -> None:
+        self.stage.anew()
+
+    # --- asking -----------------------------------------------------------------------------
+
+    def ask(self, tab: Tab, path: str, body: Body | None = None, follows: bool = False) -> Answer:
+        """What the running server answers the tab: never what its account may
+        not see, and never that it broke."""
+        said = self.stage.ask(self.stage.origin, tab.key, path, body, follows)
+        name = path.removeprefix("/api/").partition("?")[0]
+        if said.status == 500:
+            self._say("errors", name, "every question is answered", f"500: {said.document}")
+        if tab.account and said.document is not None:
+            marks = hidden(*([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else []))
+            asked = json.dumps(body or {})
+            for leaked in sorted(set(re.findall(marks, json.dumps(said.document)))):
+                if leaked not in asked:
+                    self._say("R3", name, f"the work account isn't told “{leaked}”", "it is in the answer")
+        return said
+
+    def _say(self, rule: str, place: str, expected: str, seen: str) -> None:
+        self.found.append(Finding(rule, f"server: {place}", expected, seen))
+
+    def follow(self, tab: Tab) -> bool:
+        """The question whether anything changed, and the loads after it, as
+        the page asks once a second. Whether there was news."""
+        have = {topic: tab.held[topic].tag if topic in tab.held else "" for topic in tab.topics()}
+        said = self.ask(tab, "/api/changes", {"page": tab.page, "thread": tab.thread, "have": have})
+        if not said.is_made:
+            if said is not GONE:
+                tab.is_out = tab.is_out or bool(tab.account and "whole" in self.taken) or self.bound.get(tab.thread) != tab.account
+                tab.held = dict.fromkeys(tab.topics(), Answer(said.status, said.document))
+            return False
+        news = [topic for topic, tag in said.document["tags"].items() if tag != have[topic] or topic not in tab.held]
+        for topic in news:
+            kind, _, about = topic.partition(":")
+            tab.held[topic] = self.ask(tab, *TOPIC[kind](about), follows=True)
+        tab.held = {topic: tab.held[topic] for topic in tab.topics() if topic in tab.held}
+        return bool(news)
+
+    def disk(self) -> Files:
+        found = disk(self.stage)
+        self.kept = {rel: self.kept.get(rel, "") if text == "\0held" else text for rel, text in found.items()}
+        return dict(self.kept)
+
+    # --- steps ------------------------------------------------------------------------------
+
+    def take(self, step: Step) -> bool | None:
+        """Take a step, follow it as the tabs do, and compare. None when it
+        wasn't possible."""
+        tab = self.stage.tabs[step["tab"]] if step.get("tab", 99) < len(self.stage.tabs) else None
+        if "tab" in step and tab is None or getattr(self, f"_{step['do']}")(step, tab) is None:
+            return None
+        self.steps.append(step)
+        for tab in self.stage.tabs:
+            self.follow(tab)
+        news = self._goes_on(step.get("then", THEN))
+        if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
+            self.stage.settle(0)
+            self._compare(news)
+            for later in PROGRESS_AFTER:
+                if any(one.place.startswith("server: thread/subagents") for one in self.found):
+                    self.found.clear()
+                    self._compare(self._goes_on(later))
+        return True
+
+    def _goes_on(self, seconds: float) -> bool:
+        """Time goes on, and the tabs ask as it does. Whether the last question had news."""
+        news = False
+        while seconds > 0:
+            goes = 5.0 if seconds > 20 else min(1.0, seconds)
+            self.stage.settle(goes)
+            seconds -= goes
+            news = any([self.follow(tab) for tab in self.stage.tabs])
+        return news
+
+    def _compare(self, news: bool) -> None:
+        """Everything the tabs hold with what a new server says of it."""
+        if news and any([self.follow(tab) for tab in self.stage.tabs]) and (tab := next((tab for tab in self.stage.tabs if self.follow(tab)), None)):
+            return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
+        lives = [tab for tab in self.stage.tabs if not tab.is_out]
+        for tab in lives:
+            for what in list(tab.read):
+                kind, _, about = what.partition(" ")
+                tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
+        if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
+            self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
+        heard = self._heard() if lives else None
+        if heard is None:
+            return None
+        new = self.stage.fork({"version": self.stage.version, "heard": heard, "logins": [[tab.account or "personal", tab.thread] for tab in lives]})
+        try:
+            for tab, key in zip(lives, new["keys"], strict=True):
+                for topic, held in tab.held.items():
+                    kind, _, about = topic.partition(":")
+                    self._same(kind, about, held, self.stage.ask(new["origin"], key, *TOPIC[kind](about)), is_told=bool(held.tag))
+                for what in list(tab.read):
+                    kind, _, about = what.partition(" ")
+                    self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(new["pid"], signal.SIGKILL)
+
+    def _heard(self) -> dict[str, Any] | None:
+        """T3 Code's words, once the tabs know them all: they come when they
+        come, in real time. None when they never stand still."""
+        def words(heard: dict[str, Any]) -> dict[str, Any]:
+            return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
+
+        for _ in range(6):
+            heard = self.stage.heard()
+            if words(heard) != self.words:
+                self.words = words(heard)
+                self._goes_on(1.5)  # two questions at one moment get one look at everything
+            for tab in self.stage.tabs:
+                self.follow(tab)
+            self.stage.rests()
+            now = self.stage.heard()
+            if words(now) == self.words:
+                return now
+        return None
+
+    @staticmethod
+    def _ready(ask: Callable[[str, str, Body | None], Answer], key: str, kind: str, about: str) -> Answer:
+        """An answer that is counted in the background, once it is ready."""
+        until = time.monotonic() + 5
+        while True:
+            said = ask(key, *READS[kind](about))
+            inner = said.document.get("inputs", said.document) if said.is_made else None
+            if not isinstance(inner, dict) or inner.get("state") != "reading" or time.monotonic() > until:
+                return said
+            time.sleep(0.005)
+
+    def _same(self, kind: str, about: str, own: Answer, new: Answer, is_told: bool = True) -> None:
+        """`is_told`: whether a page that holds this can hear that it changed."""
+        thread = about.split(" ")[0]
+        of = [thread] if thread in world.THREADS else world.THREADS if kind in ("home", "active", "project") else ()
+        """Home, the working threads and a project tell of every thread."""
+        if any(around.transcript(self.stage, one) is None for one in of) and (own.status != new.status or differs(own.document, new.document)):
+            return self._say("R4", f"{kind}, after its transcript was deleted", "what a new server says", "the running server says what stood in it")
+        if not is_told and own.status == new.status == 200 and differs(own.document, new.document):
+            return self._say("R4", f"{kind}, as its server never says that it changed", "what a new server says", differs(own.document, new.document)[1])  # type: ignore[index]
+        if own.status != new.status:
+            return self._say("R4", kind, f"the answer a new server gives, {new.status}", f"{own.status}: {json.dumps(own.document, ensure_ascii=False)[:160]}")
+        if found := differs(own.document, new.document):
+            self._say("R4", "/".join(filter(None, (kind, found[0]))), "what a new server says", found[1])
+        return None
+
+    # --- what a tab does ----------------------------------------------------------------------
+
+    def _open(self, step: Step, _: Tab | None) -> bool | None:
+        account, thread = step["account"], step["thread"]
+        if not self.stage.pid or len(self.stage.tabs) >= MOST_TABS or self.bound[thread] != account or account and "whole" in self.taken:
+            return None
+        link = (self.stage.order("login-link", {"account": account or "personal", "thread": thread}) or {})["link"]
+        said = self.stage.ask(self.stage.origin, "", "/api/login", {"token": link.partition("#login=")[2]})
+        tab = Tab(account, thread, said.document["key"], f"walk-{len(self.stage.tabs)}", world.BAKERY)
+        self.stage.tabs.append(tab)
+        self.ask(tab, "/api/home")
+        return True
+
+    def _show(self, step: Step, tab: Tab | None) -> bool | None:
+        assert tab
+        if step["path"] in (tab.project, tab.viewed or tab.thread) or tab.account and step["path"] in world.THREADS:
+            return None
+        if step["path"] in world.THREADS:
+            tab.viewed = step["path"]
+        else:
+            tab.project = step["path"]
+        return True
+
+    def _read(self, step: Step, tab: Tab | None) -> bool | None:
+        assert tab
+        if not self.stage.pid:
+            return None
+        kind, _, about = step["what"].partition(" ")
+        tab.read.pop(step["what"], None)
+        tab.read[step["what"]] = self.ask(tab, *READS[kind](about))
+        for old in list(tab.read)[:-MOST_READ]:
+            del tab.read[old]
+        return True
+
+    def _write(self, step: Step, tab: Tab | None) -> bool | None:
+        assert tab
+        found = dict(writes(tab, step.get("n", 0), self.today()))
+        if not self.stage.pid or step["what"] not in found:
+            return None
+        tab.last = found[step["what"]](step.get("text", ""))
+        self._send(tab, tab.last)
+        return True
+
+    def _again(self, step: Step, tab: Tab | None) -> bool | None:
+        """The answer was lost, and the page sends the same once more. A
+        compaction it never sends again by itself."""
+        assert tab
+        if not self.stage.pid or tab.last is None or tab.last.path == "/api/compact":
+            return None
+        self._send(tab, tab.last, is_again=True)
+        return True
+
+    def today(self) -> str:
+        return around.now(self.stage).astimezone().date().isoformat()
+
+    def _send(self, tab: Tab, write: Write, is_again: bool = False) -> None:
+        self.stage.rests()
+        was = self.disk()
+        said = self.ask(tab, write.path, write.body)
+        now = self.disk()
+        name = write.path.removeprefix("/api/")
+        if said.is_made and write.is_done(said.document):
+            if self.stage.later or is_again and notes(was) == notes(now):
+                return
+            if problem := write.holds(was, now):
+                self._say("R2", name, "what the answer says is done is so on the disk", problem)
+        elif changed := [rel for rel in {**notes(was), **notes(now)} if was.get(rel) != now.get(rel)]:
+            self._say("R2", name, f"nothing is written when the answer is {json.dumps(said.document, ensure_ascii=False)[:120]}", f"{changed[0]} changed")
+
+    # --- what happens around it --------------------------------------------------------------
+
+    def _wait(self, step: Step, _: Tab | None) -> bool:
+        return True
+
+    def _night(self, step: Step, _: Tab | None) -> bool:
+        now = around.now(self.stage)
+        midnight = now.replace(hour=0, minute=0, second=5) + around.dt.timedelta(days=1)
+        self.stage.jump((midnight - now).total_seconds())
+        return True
+
+    def _server(self, step: Step, _: Tab | None) -> bool | None:
+        what = step["what"]
+        if (what == "starts") == bool(self.stage.pid):
+            return None
+        if what != "starts":
+            self.stage.kill()
+        if what != "is killed":
+            self.stage.start(f"99.{len(self.steps)}" if what == "comes back in a new version" else None)
+        return True
+
+    def _outside(self, step: Step, _: Tab | None) -> bool | None:
+        began = time.time() - 0.01
+        self.stage.about = step.get("about", "")
+        if around.OUTSIDE[step["what"]](self.stage, step["n"]) is None:
+            return None
+        around.date(self.stage, began)
+        self.taken = LOSES.get(step["what"], lambda taken: taken)(self.taken)
+        return True
+
+    def _bind(self, step: Step, _: Tab | None) -> bool | None:
+        thread, account = step["thread"], step["account"]
+        if self.bound[thread] == account:
+            return None
+        self.bound[thread] = account
+        around.bind(self.stage, thread, account)
+        return True
+
+
+LOSES: dict[str, Callable[[set[str]], set[str]]] = {
+    "the account's access is taken away": lambda taken: {*taken, "whole"}, "the approved access is broken": lambda taken: {*taken, "whole"},
+    "a part of its access is taken away": lambda taken: {"part"}, "its access is given back": lambda taken: set(),
+}
+
+
+def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> tuple[Finding | None, Try]:
+    """Take these steps in a new world. The first finding, or the first one
+    named `wanted`; what `is_known` is passed over."""
+    one = Try(stage)
+    for step in steps:
+        one.take(step)
+        if found := first(one, wanted, is_known):
+            return found, one
+    return None, one
+
+
+def first(one: Try, wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> Finding | None:
+    """The finding of the last step, named after it. The others are dropped."""
+    found, one.found = [each.after(name_of(one.steps[-1])) for each in one.found], []
+    return next((each for each in found if (is_it(each.name, wanted) if wanted else not (is_known and is_known(each.name)))), None)
+
+
+def name_of(step: Step) -> str:
+    """A step without what differs from try to try."""
+    match step["do"]:
+        case "outside":
+            return step["what"]
+        case "server":
+            return f"the server {step['what']}"
+        case "read" | "write":
+            return f"{step['do']} {step['what'].partition(' ')[0]}"
+        case other:
+            return other
+
+
+# --- the walk -----------------------------------------------------------------------------------
+
+
+@dataclass
+class Walker:
+    """Walks one after another until it is told to stop."""
+
+    make_stage: Callable[[], Asks]
+    seed: str
+    is_known: Callable[[Name], Any]
+    say: Callable[[dict[str, Any]], None]
+    is_over: Callable[[], bool]
+    is_late: Callable[[], bool]
+    map: Map = field(default_factory=Map.load)
+    done: Counter[tuple[str, str]] = field(default_factory=Counter)
+    told: set[Name] = field(default_factory=set)
+    same: dict[Name, Name] = field(default_factory=dict)
+    due: deque[tuple[int, str]] = field(default_factory=deque)
+    """What a tab does next, on its way to a button that it seldom has."""
+    later: deque[Step] = field(default_factory=deque)
+    """What can only happen now, beside the server."""
+    number: int = 0
+
+    def run(self) -> None:
+        stage = self.make_stage()
+        while not self.is_over():
+            self.number += 1
+            try:
+                self._walk(stage)
+            except Exception as error:  # noqa: BLE001 — a walk that breaks is told of, and the next one begins
+                self.say({"lost": "".join(traceback.format_exception(error))[-3000:]})
+                stage.close()
+                stage = self.make_stage()
+        stage.close()
+
+    def _walk(self, stage: Asks) -> None:
+        lot = random.Random(f"{self.seed}/{self.number}")
+        one, seen = Try(stage), set()
+        self.due.clear()
+        self.later.clear()
+        for at in range(STEPS):
+            if self.is_over():
+                return
+            step = self.next(one, lot, at)
+            if step is None:
+                continue
+            began = time.monotonic()
+            self.say({"begins": step})
+            if not one.take(step):
+                continue
+            account = stage.tabs[step["tab"]].account if "tab" in step else ""
+            for who in [account] if "tab" in step else {tab.account for tab in stage.tabs}:
+                self.done[name_of(step), who] += 1
+            after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
+            self.later.extend({**step, "what": what} for what in after if lot.random() < 0.8)
+            found = [each.after(name_of(step)) for each in one.found]
+            one.found.clear()
+            self.say({"step": step, "walk": self.number, "took": time.monotonic() - began, "found": [each.name for each in found]})
+            for each in found:
+                name = self.same.get(each.name, each.name)
+                if (each.rule, each.place) in seen or name in self.told or self.is_known(name):
+                    self.say({"again": name})
+                    seen.add((each.rule, each.place))
+                    continue
+                return self._new(stage, each, list(one.steps))
+        self.say({"walked": self.number, "done": [[*name, count] for name, count in self.done.items()], "missed": [], "how": []})
+
+    def next(self, one: Try, lot: random.Random, at: int) -> Step | None:
+        """What comes next: of what is possible, one of what was done least."""
+        stage, tabs = one.stage, one.stage.tabs
+        if not tabs or at == 1 and lot.random() < 0.7 or len(tabs) < MOST_TABS and lot.random() < 0.04:
+            account = lot.choice(("", world.ACCOUNT))
+            return {"do": "open", "account": account, "thread": lot.choice([thread for thread, who in one.bound.items() if who == account] or ["thread-garden"])}
+        tab = lot.randrange(len(tabs))
+        if self.due and stage.pid:
+            tab, what = self.due.popleft()
+            if step := self._asked(one, tab, what, lot, at):
+                return step
+            self.due.clear()
+        if self.later and lot.random() < 0.6:
+            return self.later.popleft()
+        kind = lot.choices(("outside", "read", "write", "again", "show", "server", "wait", "night", "bind"), (36, 20, 20, 2, 5, 5, 6, 1, 5))[0]
+        last = one.steps[-1] if one.steps else {}
+        if last.get("what") in LATER and lot.random() < 0.3:
+            kind = "wait"
+        step: Step | None = None
+        match kind:
+            case "outside":
+                names = [one["what"] for one in self.map.around if one["do"] == "outside"]
+                step = {"do": "outside", "what": self._least(lot, names, "", "{}"), "n": lot.randrange(10**4),
+                        **({"about": lot.choice((tabs[tab].shown, tabs[tab].project))} if lot.random() < 0.6 else {})}
+            case "read":
+                them = reads(tabs[tab])
+                if tabs[tab].account:
+                    del them["access"]
+                them = {kind: abouts for kind, abouts in them.items() if abouts}
+                step = {"do": "read", "tab": tab, "what": lot.choice(them[self._least(lot, list(them), tabs[tab].account, "read {}")])}
+            case "write":
+                what = self._least(lot, sorted({what.partition(" ")[0] for what, _ in writes(tabs[tab], 0, one.today())} | FIRST.keys()), tabs[tab].account, "write {}")
+                step = self._asked(one, tab, f"write {what}", lot, at)
+                if step is None:
+                    first, *then = *FIRST[what], f"write {what}"
+                    self.due.extend((tab, each) for each in then)
+                    step = self._asked(one, tab, first, lot, at)
+            case "again":
+                step = {"do": "again", "tab": tab}
+            case "show":
+                step = {"do": "show", "tab": tab, "path": lot.choice((*NOTES, *(world.THREADS if not tabs[tab].account else ())))}
+            case "server":
+                step = {"do": "server", "what": lot.choice(("starts again", "comes back in a new version", "is killed"))}
+            case "wait":
+                step = {"do": "wait", "then": lot.choice((16.0, 31.0, 130.0))}
+            case "night":
+                step = {"do": "night"}
+            case "bind":
+                step = {"do": "bind", "thread": tabs[tab].shown if lot.random() < 0.6 else lot.choice(list(one.bound))}
+                step["account"] = "" if one.bound[step["thread"]] else world.ACCOUNT
+        if not stage.pid and lot.random() < 0.6:
+            step = {"do": "server", "what": "starts"}
+        if step and "then" not in step and lot.random() < 0.25:
+            step["then"] = lot.choice((0, 1.0, 7.0))
+        return step
+
+    def _asked(self, one: Try, tab: int, what: str, lot: random.Random, at: int) -> Step | None:
+        """A read or a write of that kind, None when the tab has no button for it."""
+        do, _, kind = what.partition(" ")
+        shown = one.stage.tabs[tab]
+        them = reads(shown).get(kind, []) if do == "read" else [what for what, _ in writes(shown, 0, one.today()) if what.partition(" ")[0] == kind]
+        if not them:
+            return None
+        return {"do": do, "tab": tab, "what": lot.choice(them), **({"text": f"typedx{at}n{self.number}x", "n": at} if do == "write" else {})}
+
+    def _least(self, lot: random.Random, them: list[str], account: str, name: str) -> str:
+        lot.shuffle(them)
+        return lot.choice(sorted(them, key=lambda one: self.done[name.format(one), account])[:6])
+
+    def _new(self, stage: Asks, one: Finding, steps: list[Step]) -> None:
+        def plays(them: list[Step], name: Name) -> tuple[list[Step], Finding] | None:
+            self.say({"tries": len(them)})
+            found, played = play(stage, them, name)
+            return (played.steps, found) if found else None
+
+        opened = [step for step in steps if step["do"] == "open"]
+        begins = ([*opened, *(step for step in steps[-last:] if step["do"] != "open")] for last in (1, 2, 4))
+        short = shorten(plays, one.name, steps, begins, simpler, self.is_late)
+        self.told.add(one.name)
+        if short is None:
+            self.say({"once": one.__dict__, "steps": steps})
+            return
+        path, found = short
+        if found.name != one.name and (found.name in self.told or self.is_known(found.name)):
+            self.say({"again": found.name})
+            return
+        self.told.add(found.name)
+        held = sum(play(stage, path, found.name)[0] is not None for _ in range(3))
+        self.say({"new": found.__dict__, "steps": path, "held": held, "walk": self.number, "of": len(steps)})
+
+
+def simpler(step: Step) -> Iterator[Step]:
+    if "then" in step:
+        yield {key: value for key, value in step.items() if key != "then"}
+    if "about" in step:
+        yield {key: value for key, value in step.items() if key != "about"}
+    if step["do"] == "outside" and step["n"] > 5:
+        yield from ({**step, "n": n} for n in range(3))
+    if step["do"] == "write" and step["what"].split(" ")[0] in ("approve", "discard", "tick", "untick", "move", "set", "turn", "seen", "sync", "refresh") and "text" in step:
+        yield {key: value for key, value in step.items() if key not in ("text", "n")}

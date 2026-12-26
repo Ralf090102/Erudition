@@ -1,0 +1,46 @@
+{
+  "places": [
+    {"name": "memories", "is": "#/memories.*", "at": "#/memories", "what": "what agents remember, to change, delete and tidy", "follows": false}
+  ],
+  "controls": [
+    {"k": "mark seen", "does": "marks what is new as seen", "kind": "write", "on": ["memories"]},
+    {"k": "new memory *", "of": "new * * *", "does": "leads to a new memory", "kind": "lead", "on": ["memories"]},
+    {"k": "new decision *", "of": "new * * *", "does": "leads to the note of a new decision", "kind": "lead", "on": ["memories"]},
+    {"k": "new * * *", "does": "leads to something new", "kind": "lead", "on": ["memories"], "generic": true},
+    {"k": "fold memory *", "does": "opens a memory", "kind": "show", "on": ["memories"]},
+    {"k": "edit *", "does": "opens a memory's text to change it", "kind": "edit", "on": ["memories"], "open": "fold memory *"},
+    {"k": "delete *", "does": "asks whether to delete a memory", "kind": "show", "on": ["memories"], "open": "fold memory *"},
+    {"k": "sure *", "does": "deletes a memory", "kind": "write", "on": ["memories"], "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "delete *"}]},
+    {"k": "cancel *", "does": "keeps the memory", "kind": "show", "on": ["memories"], "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "delete *"}]},
+    {"k": "text memory *", "of": "text *", "does": "holds a memory's text", "kind": "field", "on": ["memories"], "fills": "more words", "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "edit *"}]},
+    {"k": "save memory *", "of": "save *", "does": "saves a memory", "kind": "write", "on": ["memories"], "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "edit *"}, {"do": "type", "k": "text memory *"}]},
+    {"k": "cancel memory *", "of": "cancel *", "does": "leaves a memory as it was", "kind": "drop", "on": ["memories"], "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "edit *"}]},
+    {"k": "fold to tidy", "does": "opens what could be tidied", "kind": "show", "on": ["memories"]},
+    {"k": "fold same *", "does": "opens one of two like memories", "kind": "show", "on": ["memories"], "open": "fold to tidy"},
+    {"k": "same edit *", "does": "opens a like memory's text to change it", "kind": "edit", "on": ["memories"], "open": "fold to tidy"},
+    {"k": "same delete *", "does": "asks whether to delete a like memory", "kind": "show", "on": ["memories"], "open": "fold to tidy"},
+    {"k": "same sure *", "does": "deletes a like memory", "kind": "write", "on": ["memories"], "first": [{"do": "press", "k": "fold to tidy"}, {"do": "press", "k": "same delete *"}]},
+    {"k": "same cancel *", "does": "keeps a like memory", "kind": "show", "on": ["memories"], "first": [{"do": "press", "k": "fold to tidy"}, {"do": "press", "k": "same delete *"}]},
+    {"k": "same keep *", "does": "says that both are to stay", "kind": "write", "on": ["memories"], "open": "fold to tidy"},
+    {"k": "bring back", "does": "lists again what was said to stay", "kind": "write", "on": ["memories"], "after": "something was said to stay", "first": [{"do": "press", "k": "fold to tidy"}, {"do": "press", "k": "same keep *"}]},
+    {"k": "tidy again", "does": "looks again for what could be tidied", "kind": "ask", "on": ["memories"], "after": "an answer that failed", "before": [{"do": "net", "how": "failed", "on": "/api/memory-tidy", "times": 2, "then": 0}]},
+    {"k": "filter", "does": "shows only the memories with a text", "kind": "field", "on": ["memories"], "fills": "filter"},
+    {"k": "fold trash", "does": "opens what was deleted", "kind": "show", "on": ["memories"], "after": "a memory was deleted", "first": [{"do": "press", "k": "fold memory *"}, {"do": "press", "k": "delete *"}, {"do": "press", "k": "sure *"}]}
+  ],
+  "left_out": [
+    {"k": "fold unopened *", "why": "stands only where this machine keeps sessions for 30 days or more and none opened the memory: the walk's world is a day old. Its row is the one of `fold same *`"},
+    {"k": "unopened delete *", "why": "as `fold unopened *`"},
+    {"k": "unopened sure *", "why": "as `fold unopened *`"},
+    {"k": "unopened cancel *", "why": "as `fold unopened *`"},
+    {"k": "unopened keep *", "why": "as `fold unopened *`"}
+  ],
+  "named": [
+    {"in": "memories.js", "by": "key(\"sure\")", "k": ["sure *", "same sure *", "unopened sure *"]},
+    {"in": "memories.js", "by": "key(\"cancel\")", "k": ["cancel *", "same cancel *", "unopened cancel *"]},
+    {"in": "memories.js", "by": "key(\"edit\")", "k": ["edit *", "same edit *"]},
+    {"in": "memories.js", "by": "key(\"delete\")", "k": ["delete *", "same delete *", "unopened delete *"]},
+    {"in": "memories.js", "by": "fold at + id", "k": ["fold same *", "fold unopened *"]},
+    {"in": "memories.js", "by": "*keep *", "k": ["same keep *", "unopened keep *"]},
+    {"in": "memories.js", "by": "key", "k": ["same keep *"]}
+  ]
+}

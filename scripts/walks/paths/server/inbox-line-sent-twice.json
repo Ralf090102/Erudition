@@ -1,0 +1,9 @@
+{
+  "name": "a line whose answer was lost is sent once more, and stands in the inbox once",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "write", "tab": 0, "what": "capture", "text": "typedx1x", "n": 1},
+    {"do": "again", "tab": 0}
+  ]
+}

@@ -1,0 +1,387 @@
+"""The page's server as a walk runs it.
+
+This process imports the server once and then forks for each start, so that a
+try costs a few milliseconds and not half a second. It reads one order a line
+on stdin (`{"version": …}`, or one for a server to compare with) and answers with one line that says
+where the server listens. A forked server
+
+- has a clock that the walk moves: `datetime.now()` is `ui_world.NOW` plus the
+  time in the shared file, `time.monotonic()` jumps with it, and runs on only
+  in a step that takes long (`Deadlines`).
+  `time.time()` stays the machine's, since the server compares it with the
+  times of files;
+- answers on a second port whether anything still works beside it, so that a
+  walk knows when all is quiet;
+- is the leader of a process group of its own, and ends when this process ends.
+
+  child.py <run folder> <first port>
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import mmap
+import os
+import signal
+import socket
+import struct
+import sys
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+REFUSED = "refused"
+"""The file beside the vault with the drafts that the server didn't settle."""
+CLOCK = struct.Struct("dd")
+"""Seconds since the start: for deadlines, and for the date."""
+
+
+class Clock:
+    """The time that the walk's file holds."""
+
+    def __init__(self, path: Path):
+        with open(path, "r+b") as file:
+            self.shared = mmap.mmap(file.fileno(), CLOCK.size)
+        self.asked = 0
+
+    def deadlines(self) -> float:
+        return CLOCK.unpack(self.shared[:CLOCK.size])[0]
+
+    def date(self) -> float:
+        return CLOCK.unpack(self.shared[:CLOCK.size])[1]
+
+
+class Deadlines:
+    """What `time.monotonic()` says: the walk's time. The machine's own is
+    left out for the first half second after each move of the walk's clock, or
+    a busy machine would decide how old a thing is. Then it counts, for a lock
+    that is waited for until some time is over."""
+
+    FREE, TINY = 0.5, 1e-5
+    """The time still goes on by `TINY` a second, so that what is later is later."""
+
+    def __init__(self, clock: Clock):
+        self.clock, self.real, self.lock = clock, time.monotonic, threading.Lock()
+        self.before, self.moved_at, self.moved_to = self.real(), self.real(), clock.deadlines()
+
+    def __call__(self) -> float:
+        with self.lock:
+            now, to = self.real(), self.clock.deadlines()
+            if to != self.moved_to:
+                self.before += self._run(now)
+                self.moved_at, self.moved_to = now, to
+            return self.before + to + self._run(now)
+
+    def _run(self, now: float) -> float:
+        ran = now - self.moved_at
+        return ran * self.TINY + max(ran - self.FREE, 0)
+
+
+def move_the_clock(clock: Clock, start: dt.datetime) -> None:
+    """Each look at the date is a millionth of a second after the last one, as
+    is each file that is written: two things that happen in one step still have
+    an order, and no two versions of a file the same time."""
+    real, real_day = dt.datetime, dt.date
+
+    class Meta(type(real)):  # type: ignore[misc]
+        def __instancecheck__(cls, one):
+            return isinstance(one, real)
+
+    class DayMeta(type(real_day)):  # type: ignore[misc]
+        def __instancecheck__(cls, one):
+            return isinstance(one, real_day)
+
+    class Moved(real, metaclass=Meta):
+        @classmethod
+        def now(cls, tz=None):
+            clock.asked += 1
+            now = start + dt.timedelta(seconds=clock.date(), microseconds=clock.asked)
+            return now.astimezone(tz) if tz else now.astimezone().replace(tzinfo=None)
+
+    class MovedDay(real_day, metaclass=DayMeta):
+        @classmethod
+        def today(cls):
+            return (start + dt.timedelta(seconds=clock.date())).astimezone().date()
+
+    replace = os.replace
+
+    def written_now(source, target, **more):
+        clock.asked += 1
+        at = start.timestamp() + clock.date() + clock.asked / 10**6
+        os.utime(source, (at, at))
+        replace(source, target, **more)
+
+    os.replace = written_now
+    dt.datetime, dt.date = Moved, MovedDay  # type: ignore[misc]
+    time.monotonic = Deadlines(clock)  # type: ignore[assignment]
+
+
+def is_split_under_way(server) -> bool:
+    return server.walk_splits["asked"] != server.walk_splits["done"] or not server.warmer.queue.empty()
+
+
+def busy(server) -> list[str]:
+    """What still works beside the server, by name."""
+    working = []
+    if server.syncer.worker is not None:
+        working.append("sync")
+    if server.t3.asking:
+        working.append("t3")
+    if server.doctor.running:
+        working.append("doctor")
+    if is_split_under_way(server):
+        working.append("split")
+    for name, one in (("inputs", server.inputs), ("memories", server.tidying)):
+        if any(vars(held).get("queue") for held in (one, *(value for value in vars(one).values() if hasattr(value, "__dict__")))):
+            working.append(name)
+    if SETTLES:
+        working.append("drafts")
+    return working
+
+
+SETTLES: list[object] = []
+"""The drafts that are being settled: a page that went waits for no answer."""
+
+
+def heard(server) -> dict:
+    """What a server knows that stands in no file: T3 Code's words that hold,
+    and what was wrong with the last doctor."""
+    words = {thread: vars(said) for thread in list(server.t3.kept) if (said := server.t3.said(thread))}
+    return {"words": words, "problem": server.doctor.problem}
+
+
+def tell(listener: socket.socket, server) -> None:
+    """Answers each line on the control port: `?` with what is at work, `heard`
+    with what it knows."""
+    while True:
+        connection, _ = listener.accept()
+        with connection, connection.makefile("rw", encoding="utf-8", newline="\n") as lines:
+            for line in lines:
+                lines.write(json.dumps(heard(server) if line.strip() == "heard" else busy(server)) + "\n")
+                lines.flush()
+
+
+def beside(order: dict, answers: int) -> None:
+    """In the forked process: a new server that knows nothing but the disk and
+    what it is told. It writes no file of the page's own, asks T3 Code nothing,
+    and starts no sync, no doctor and no split. Only to be compared with."""
+    from erudition import threadpage, ui
+    from erudition.config import from_machine
+
+    ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
+    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
+    server.session.file = None
+    server.syncer.ask = server.warmer.want = lambda *_, **__: None
+    server.doctor.start_if_old = server.doctor.look = lambda: None
+    server.doctor.start_if_failed = lambda _: None
+    server.doctor.problem = order["heard"]["problem"]
+    words = {thread: threadpage.T3Said(**{**said, "questions": tuple(said["questions"]), "at": time.monotonic()}) for thread, said in order["heard"]["words"].items()}
+    server.t3.kept, server.t3.ask = dict(words), words.get
+    counted(server)
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=tell, args=(listener, server), daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    keys = [server.session.log_in(server.session.new_token(account, thread))[0] for account, thread in order["logins"]]
+    said = {"pid": os.getpid(), "origin": server.origin, "control": listener.getsockname()[1], "keys": keys}
+    os.write(answers, (json.dumps(said) + "\n").encode())
+    threading.Event().wait()
+
+
+def counted(server) -> None:
+    """Counts the splits that are asked for in the background, and those made."""
+    server.walk_splits = {"asked": 0, "done": 0}
+    split = server.warmer.split
+
+    def one(thread, view):
+        server.walk_splits["asked"] += 1
+        try:
+            return split(thread, view)
+        finally:
+            server.walk_splits["done"] += 1
+
+    server.warmer.split = one
+
+
+def waits_for_others(ui) -> None:
+    """A document that is asked for while T3 Code is being asked, while a
+    thread is split or while the vault is synced, waits a moment for that, once
+    for each word of T3 Code and each sync: else a busy machine decides which
+    of the two comes first. A slow T3 Code is a disturbance of its own. A sync
+    that a person asked for is seen first: it waits for the document that says
+    so."""
+    ask, waited = ui.Server.ask, set()
+    ask_sync, sync, synced, seen = ui.Syncer.ask, ui.syncing.sync, ui.Server._synced, threading.Event()
+    seen.set()
+
+    def open_ones(server) -> list[object]:
+        sync_now = server.syncer.worker if seen.is_set() else None
+        return [one for one in (*list(server.t3.asking.values()), sync_now) if one is not None and one not in waited]
+
+    def after(self, *given, **more):
+        until = time.perf_counter() + (2 if self.syncer.worker is not None else 0.5)
+        while time.perf_counter() < until and (is_split_under_way(self) or open_ones(self)):
+            time.sleep(0.002)
+        waited.update(open_ones(self))
+        return ask(self, *given, **more)
+
+    def asked(self, push_access=None, at_once=False):
+        if at_once:
+            seen.clear()
+        return ask_sync(self, push_access, at_once)
+
+    def once_seen(*given, **more):
+        seen.wait(0.5)
+        seen.set()
+        return sync(*given, **more)
+
+    def tells(self, *given):
+        try:
+            return synced(self, *given)
+        finally:
+            seen.set()
+
+    ui.Server.ask, ui.Server._synced = after, tells
+    ui.Syncer.ask, ui.syncing.sync = asked, once_seen
+
+
+def notes_refusals(ui, place: Path) -> None:
+    """Each draft that the server didn't settle goes into a file: a page that
+    is going sends its last approvals and hears of no answer."""
+    drafts = ui._ROUTES["/api/drafts"]
+
+    def noted(self, body, view):
+        ids, settled = [*body.get("approve", ()), *body.get("discard", ())], []
+        SETTLES.append(ids)
+        try:
+            answer = drafts(self, body, view)
+            settled = [*answer["approved"], *answer["discarded"]]
+            return answer
+        finally:
+            with place.open("a", encoding="utf-8") as lines:
+                lines.writelines(f"{id}\n" for id in ids if id not in settled)
+            SETTLES.pop()
+
+    ui._ROUTES["/api/drafts"] = noted
+
+
+def limits_of_a_walk(**more):
+    """The server's limits in a walk: no page is ever gone for good, and what
+    is kept for longer than the two seconds of R4 is kept for less."""
+    from erudition import ui
+
+    return ui.Limits(**{"sync_join": 0.02, "tick": 0.2, "idle": 10**7, "no_page": 10**7, "bye": 10**7, "unused": 10**7, "page_silent": 3600,
+                        "t3_hold": 0.8, "split_after": 1, "login": 3600, "thread_login": 3600, "memories_kept": 1.5, **more})
+
+
+def _stays_old(ui) -> None:
+    """The first document of each topic is given for good."""
+    ask, kept = ui.Server.ask, {}
+    ui.Server.ask = lambda self, topic, view, *rest, **more: kept.setdefault((topic, view and view.account), ask(self, topic, view, *rest, **more))
+
+
+def _says_done(ui) -> None:
+    ui.Server.capture = lambda self, body, view: {"state": "done", "warnings": []}
+    ui._ROUTES["/api/capture"] = ui.Server.capture
+
+
+def _says_not_done(ui) -> None:
+    capture = ui.Server.capture
+
+    def refuses(self, body, view):
+        capture(self, body, view)
+        return {"state": "busy", "warnings": []}
+
+    ui._ROUTES["/api/capture"] = refuses
+
+
+def _shows_all(ui) -> None:
+    """Whoever asks for a note is the owner."""
+    note = ui.Server.note
+    ui._ROUTES["/api/note"] = lambda self, body, view: note(self, body, None)
+
+
+def _breaks(ui) -> None:
+    def fails(self, body, view):
+        raise KeyError("decisions")
+
+    ui._ROUTES["/api/decisions"] = fails
+
+
+BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
+          "an account reads all": _shows_all, "a question breaks": _breaks}
+"""Servers with a fault put in on purpose, to test the walker's own rules with."""
+
+
+def serve(order: dict, first_port: int, answers: int) -> None:
+    """In the forked process: the server, until it is told to stop or killed."""
+    import erudition
+    from erudition import ui
+
+    os.setpgid(0, 0)
+    erudition.__version__ = order.get("version") or erudition.__version__
+    if "heard" in order:
+        return beside(order, answers)
+    ui.PORTS = range(first_port, first_port + 25)
+    listener = socket.create_server(("127.0.0.1", 0))
+    if order.get("broken"):
+        BROKEN[order["broken"]](ui)
+    made = ui.Server.__init__
+
+    def init(self, *args, **more):
+        made(self, *args, **more)
+        counted(self)
+        threading.Thread(target=tell, args=(listener, self), daemon=True).start()
+
+    def say(link: str, no_open: bool, opened: str) -> None:
+        said = {"link": link, "pid": os.getpid(), "control": listener.getsockname()[1]}
+        os.write(answers, (json.dumps(said) + "\n").encode())
+
+    ui.Server.__init__, ui._show = init, say
+    waits_for_others(ui)
+    notes_refusals(ui, Path.home().parent / REFUSED)
+    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
+    os._exit(code)
+
+
+def main() -> None:
+    folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
+    sys.path[:0] = [str(REPO), str(REPO / "tests")]
+    import ui_world
+
+    assert Path.home().is_relative_to(folder), "this home is a real one"
+    time.tzset()
+    move_the_clock(Clock(folder / "clock"), ui_world.NOW)
+    from erudition import pins, threadpage, ui  # noqa: F401
+
+    threadpage.SEND_TIMEOUT = 1.0
+    pins.ask = lambda *_, **__: None
+    answers = os.dup(1)
+    log = os.open(folder / "server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log, 1)
+    os.dup2(log, 2)
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    for line in sys.stdin:
+        if os.fork() == 0:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
+            try:
+                serve(json.loads(line), first_port, answers)
+            except BaseException:  # noqa: BLE001
+                import traceback
+
+                traceback.print_exc()
+                os.write(answers, b'{"failed": true}\n')
+            finally:
+                os._exit(1)
+
+
+def end_with(parent: int) -> None:
+    while os.getppid() == parent:
+        time.sleep(0.5)
+    os.killpg(0, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    main()

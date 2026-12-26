@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "note/app, only who changed it", "go"],
+  "also": [["R4", "note/app, only who changed it", "*"]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a thread changes a note", "n": 0, "about": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Oven.md"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab shows “Projects / Bakery · changed today 09:00 by this thread”; a new tab shows “Projects / Bakery · changed today 09:00”, as only a tab that showed the thread before knows it"
+}

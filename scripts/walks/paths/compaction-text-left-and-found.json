@@ -1,0 +1,11 @@
+{
+  "name": "a text for a compaction stands there when its writer comes back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "type", "tab": 0, "k": "compact text thread-shop", "text": "Keep typedx1x flour"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "go", "tab": 0, "at": "#/thread"},
+    {"do": "go", "tab": 0, "at": "#/objectives"}
+  ]
+}

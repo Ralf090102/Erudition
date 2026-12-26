@@ -1,0 +1,14 @@
+{
+  "name": ["R2", "approve, refused as the tab went", ""],
+  "also": [["R2", "discard, refused as the tab went", ""], ["R1", "*, refused as the tab went", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "edit d4"},
+    {"do": "type", "tab": 0, "k": "what draft d4", "text": "[[Bakery]] typedx1x"},
+    {"do": "press", "tab": 0, "k": "save draft d4"},
+    {"do": "reload", "tab": 0}
+  ],
+  "expected": "it said “Approved.” before the tab went, so it is so on the disk",
+  "seen": "the draft waits as before and what was typed is nowhere: the server refuses an approval whose text begins with the project's link, and the page that is told so is gone"
+}

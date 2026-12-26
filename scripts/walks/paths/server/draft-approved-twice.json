@@ -1,0 +1,10 @@
+{
+  "name": "a draft is approved with other words, twice",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "write", "tab": 0, "what": "edit d3", "text": "typedx1x"},
+    {"do": "again", "tab": 0},
+    {"do": "wait", "then": 4}
+  ]
+}

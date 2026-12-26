@@ -1,0 +1,15 @@
+{
+  "name": "one discard waits for a held file and another for its Undo as the page reloads",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "discard d3", "how": "click", "then": 5},
+    {"do": "outside", "what": "a file is held", "n": 1, "about": "d3", "then": 0},
+    {"do": "wait", "then": 1.5},
+    {"do": "outside", "what": "the vault is being written", "n": 1, "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d1", "how": "click", "then": 0},
+    {"do": "reload", "tab": 0, "then": 0},
+    {"do": "wait", "then": 3},
+    {"do": "wait", "then": 15}
+  ]
+}
