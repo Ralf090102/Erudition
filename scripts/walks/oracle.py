@@ -1173,14 +1173,16 @@ class Judge:
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
                 if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
-                    self.mistaken.setdefault(claim.tab, set()).add(claim.about)
-                    self._say("R2", f"{claim.verb}, while its draft still waits", f"the page says “{failed[-1]}”, so the draft waits no more", "it waits as before")
+                    self._is_mistaken(claim, f"the page says “{failed[-1]}”")
                 elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
                 if not of_some:
                     self._reason(claim, look, failed[-1], now)
             elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
                 claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
+            elif claim.toast and is_quiet and not look.open and draft_stands(now, claim.about)[1] and any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look)):
+                self.claims.remove(claim)
+                self._is_mistaken(claim, "the server says that it is gone, and the page doesn't say that it failed")
             elif claim.is_held and is_quiet and not look.open or not claim.toast and any(claim.done.search(text) for text in said + ([look.text] if claim.verb == "sign out" else [])):
                 self.claims.remove(claim)
                 self._hold(claim, claim.holds(), "the page says that it is done", when=self._when(claim, look))
@@ -1192,6 +1194,11 @@ class Judge:
                 self._unsaid(replace(claim, heard=new), look)
             else:
                 claim.heard = new
+
+    def _is_mistaken(self, claim: Claim, says: str) -> None:
+        """A draft that waits was taken for handled."""
+        self.mistaken.setdefault(claim.tab, set()).add(claim.about)
+        self._say("R2", f"{claim.verb}, while its draft still waits", f"{says}, so the draft waits no more", "it waits as before")
 
     def _unsaid(self, claim: Claim, look: Look) -> None:
         """The page has no words of its own for how this ends, or says none.
@@ -1244,10 +1251,11 @@ class Judge:
         if not asked:
             return
         body, seen = json.loads(asked[0]["body"]), ""
-        text = now.get(memory_places(now).get(body.get("id", ""), ""))
+        text = now.get(rel := memory_places(now).get(body.get("id", ""), ""))
         line, note = body.get("request", {}).get("line"), now.get(f"my-vault/{body.get('path')}", "")
         if text is not None and re.search(r"no such memory|This is gone", said):
-            seen = "as its list leaves out what another program holds" if asked[0].get("state") == "busy" else "though it is there"
+            is_left_out = self.stage.held_until.get(rel, float("-inf")) >= asked_at(look, "/api/memories")
+            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there"
         elif re.search(r"changed meanwhile|it changed", said) and (text is not None and hashlib.sha256(text.encode()).hexdigest() == body.get("version") or line and note.split("\n").count(line) == 1):
             seen = "though it is as it was"
         if seen:
