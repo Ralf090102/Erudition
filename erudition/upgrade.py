@@ -1029,7 +1029,8 @@ class Tool:
 class _Beside:
     """An upgrade where each version has a folder of its own, or gets one now.
     `paths`: where uv keeps its programs, None without a uv. `tool` is what
-    runs until the first move, and is there still for a while after it."""
+    runs until the first move, and is there still for a while after it.
+    `suspect`: the version in use while it isn't trusted (`look_for_damage`)."""
 
     args: argparse.Namespace
     host: Host
@@ -1038,11 +1039,13 @@ class _Beside:
     pin: Pin
     paths: ToolPaths | None
     tool: Tool | None = None
+    suspect: str = ""
 
     def run(self, target: str) -> int:
         """The new version is installed and checked beside the one in use,
         then `current` names it, and on the first move the launcher takes the
-        place of uv's program last.
+        place of uv's program last. The page's server runs from the version in
+        use, so it is moved to uv's install before that version is made anew.
 
         The lock is let go of while PyPI is asked, and what is there is looked
         at again once it is held: another run can have changed all of it."""
@@ -1082,8 +1085,8 @@ class _Beside:
                 return self.end()
             first = self.runs_from_uv()
             before, old = self.said_in_use(), self.tool.folder if first and self.tool else versions.folder(was)
-            begun = State("installing", was, target, held=known.held if known else None,
-                          previous=known.previous if known and known.previous != was else None)
+            left = self.suspect if self.suspect not in ("", target) else known.previous if known else None
+            begun = State("installing", was, target, held=known.held if known else None, previous=left if left != was else None)
             if missing is not None:
                 return self.failed(begun, missing, before)
             if was != seen:
@@ -1094,8 +1097,11 @@ class _Beside:
             print(f"↷ upgrade: installing {target} {'in a folder of its own, ' if first else ''}beside {before}"
                   f"{', downgrading' if older(target, was) else ''}", flush=True)
             try:
+                if first and target in versions.damaged:
+                    _page_server_anew(versions, self.host, self.vault, command(old))
                 versions.take(wheel, uv, command(old), self.vault, _scoped_accounts(self.vault))
-                versions.damaged.pop(target, None)
+                for good in (target, self.suspect):
+                    versions.damaged.pop(good, None)
                 self.switch(begun)
             except Failed as why:
                 return self.failed(begun, why, before)
@@ -1177,11 +1183,16 @@ class _Beside:
         run ends a hold as well."""
         if target == self.versions.current():
             _say_level(target, self.pin)
-        elif not _is_above(self.args, target, self.in_use(), "pypi"):
+        elif not self.is_above(target):
             return False
         if (state := self.versions.state_before()) is not None and state.held is not None:
             self.versions.tell(replace(state, held=None))
         return True
+
+    def is_above(self, target: str) -> bool:
+        """`_is_above`, but for the version that `current` names: uv's install
+        has only taken its place, so it is nothing older that is asked for."""
+        return target != self.versions.named() and _is_above(self.args, target, self.in_use(), "pypi")
 
     def say_what_would_happen(self, target: str) -> int:
         """`--check`: changes nothing."""
@@ -1196,7 +1207,7 @@ class _Beside:
             if there:
                 _say_level(target, self.pin)
             return 0
-        if _is_above(self.args, target, was, "pypi"):
+        if self.is_above(target):
             return 0
         judged(target)
         _uv(self.host)
@@ -1257,12 +1268,24 @@ class _Beside:
     def look_for_damage(self) -> None:
         """Before anything goes by what is in use: a damaged version counts
         as one that can't run, so a uv tool install that was made to mend it
-        is what is in use, and stays so until there is a whole one again."""
-        if not self.args.back:
-            self.versions.look_for_damage()
-            self.say_problems()
-            for version, why in self.versions.damaged.items():
-                print(f"⚠️ upgrade: {version} is damaged: {why}")
+        is what is in use, and stays so until there is a whole one again.
+
+        Not all damage is seen. So the version that `current` names counts as
+        damaged too while uv's program has the launcher's place, as the first
+        command of `MEND` leaves it, until this run has put a good one in use.
+        An upgrade that was killed and a `uv tool upgrade` leave it so as well:
+        a folder made for nothing."""
+        versions = self.versions
+        if self.args.back:
+            return
+        versions.look_for_damage()
+        self.say_problems()
+        for version, why in versions.damaged.items():
+            print(f"⚠️ upgrade: {version} is damaged: {why}")
+        used = versions.named()
+        if used and used not in versions.damaged and self.tool and self.on_the_path() == "another" and _source(self.tool.folder) == "pypi":
+            self.suspect, versions.damaged[used] = used, "a repair has begun"
+            print(f"↷ upgrade: {self.place} isn't Erudition's launcher, as after a repair, so {used} is made anew before it is used again")
 
     def refuse_to_mend_itself(self, target: str) -> None:
         """Nothing can take away the folder that it runs from."""
@@ -1501,15 +1524,15 @@ def _tool_in(folder: Path) -> Tool | None:
     return Tool(folder, named[0]) if len(named) == 1 and is_version(named[0]) else None
 
 
-def _moves_to(args: argparse.Namespace, target: str, tool: Tool) -> str | None:
-    """The version that the first move installs: the one asked for, or the
-    installed one where the vault pins one below it. None when that is from
-    before versions had folders of their own."""
+def _moves_to(args: argparse.Namespace, target: str, installed: str) -> str | None:
+    """The version that a move away from uv's install installs: the one asked
+    for, or the `installed` one where the vault pins one below it. None when
+    that is from before versions had folders of their own."""
     from erudition.pins import older
     from erudition.versions import FIRST
 
-    if args.to is None and older(target, tool.version):
-        target = tool.version
+    if args.to is None and older(target, installed):
+        target = installed
     return None if older(target, FIRST) else target
 
 
@@ -1576,7 +1599,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     if tool is not None and (through_uvx or source == "pypi"):
         if args.back:
             return beside.back()
-        if (moves_to := _moves_to(args, target, tool)) is not None:
+        if (moves_to := _moves_to(args, target, beside.versions.named() or tool.version)) is not None:
             return beside.run(moves_to)
         if through_uvx:
             raise Refusal(f"{target} is from before versions had folders of their own; name a newer one: "

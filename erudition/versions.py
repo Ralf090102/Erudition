@@ -306,10 +306,14 @@ class Versions:
 
     def current(self) -> str | None:
         """The version in use, None when there is no `current` or it names
-        none that can run: the launcher then runs the newest. One that can't be
-        read may name any: Refusal, where the launcher can't wait as long."""
-        version = named(self._holds("current"))
+        none that can run: the launcher then runs the newest."""
+        version = self.named()
         return version if version is not None and self.is_whole(version) else None
+
+    def named(self) -> str | None:
+        """What `current` names, whether that can run or not. One that can't be
+        read may name any: Refusal, where the launcher can't wait as long."""
+        return named(self._holds("current"))
 
     def switch(self, version: str) -> None:
         """Have `current` name `version`. A `state.json` that can't be read
@@ -512,6 +516,8 @@ class Versions:
         if is_link(folder):
             raise Failed("files", no_folder(folder))
         try:
+            if version in self.damaged:
+                raise Failed("install", self.damaged[version])
             if why := damage(folder, self.problems.append) or self._unlike(version, data):
                 raise Failed("files", why)
             tried(folder)
