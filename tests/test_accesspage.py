@@ -307,10 +307,30 @@ def test_the_table_says_what_the_manifest_allows_and_what_is_in_force(desk, worl
     own = {"professional/acme": ["read", "write", "log"]}
     assert said["accounts"][0] == {"account": "acme", "allow": {**own, "shared/alpha": ["read"]}, "in_force": own}
     assert [account["account"] for account in said["accounts"]] == ["acme", "zed"]
-    assert said["zones"][0] == {"zone": "professional/acme", "holds": ["01-Projects/Acme", "github.com/acme-corp"]}
-    assert said["zones"][2:] == [{"zone": "shared/alpha", "holds": ["Shared/Alpha"]}, {"zone": "shared/beta", "holds": ["Shared/Beta"]},
-                                 {"zone": "shared/garden", "holds": ["01-Projects/Garden", "Garden"]}]
+    assert {zone["zone"]: zone["holds"] for zone in said["zones"] if zone["zone"] != "professional/zed"} == {
+        "professional/acme": ["01-Projects/Acme", "github.com/acme-corp"], "shared/alpha": ["Shared/Alpha"], "shared/beta": ["Shared/Beta"],
+        "shared/garden": ["01-Projects/Garden", "Garden"]}
     assert said["waiting"] == ["acme gets access to shared/alpha: read"]
+
+
+def test_the_table_says_which_zones_hold_a_project(desk, world):
+    """A right to log does something there alone. Where that can't be told,
+    none is said to have no project."""
+    def with_projects() -> set[str]:
+        return {zone["zone"] for zone in desk.table("tab", {})["zones"] if zone["has_project"]}
+
+    note = "---\ntype: {}\n---\n\n# A note\n"
+    assert with_projects() == {"professional/acme", "professional/zed", "shared/garden"}
+    for rel in ("01-Projects/Acme/Acme.md", "01-Projects/Zed/Zed.md", "01-Projects/Garden/Garden.md"):
+        world.write(rel, note.format("resource"))
+    world.write("Shared/Alpha/Alpha.md", note.format("project"))
+    assert with_projects() == set(), "a project's note lies in a folder of its own name, below the projects folder"
+    world.write("01-Projects/Garden/Garden.md", note.format("project"))
+    assert with_projects() == {"shared/garden"}
+    world.write("01-Projects/Acme/Client/Client.md", note.format("project"))
+    assert with_projects() == {"shared/garden", "professional/acme"}
+    world.write("System/note-interface.toml", "[folders\n")
+    assert with_projects() == {zone["zone"] for zone in desk.table("tab", {})["zones"]} > {"shared/garden", "professional/acme"}
 
 
 def test_a_vault_of_one_account_waits_for_nothing(desk, world):

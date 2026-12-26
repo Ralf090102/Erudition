@@ -81,12 +81,13 @@ class Desk:
         except _BROKEN as exc:
             return {"state": "error", "message": access.shown(str(exc.__cause__ or exc))}
         table, lock = plan.table, plan.lock if isinstance(plan.lock, AccessTable) else AccessTable()
+        with_projects = _with_projects(self.vault, table)
         return {
             "state": "ok",
             "accounts": [{"account": spec.id, "allow": _grants(spec), "in_force": _grants(lock.accounts.get(spec.id))}
                          for spec in sorted(table.accounts.values(), key=lambda spec: spec.id) if spec.id != PERSONAL],
-            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos, *zone.remotes)]}
-                      for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
+            "zones": [{"zone": zone.id, "holds": [access.shown(name) for name in (*zone.notes, *zone.repos, *zone.remotes)],
+                       "has_project": zone.id in with_projects} for zone in sorted(table.zones.values(), key=lambda zone: zone.id)],
             "waiting": [in_words(line) for line in _waiting(plan)],
         }
 
@@ -158,6 +159,17 @@ def _wanted(body: Mapping[str, Any]) -> dict[tuple[str, str], list[str]]:
             raise Refusal(400, NOT_LISTED)
         wanted[account, zone] = [action for action in ACTIONS if action in allow]
     return wanted
+
+
+def _with_projects(vault: Path, table: AccessTable) -> set[str]:
+    """The zones that hold a project's note: a right to log does something
+    there alone. Each zone, when that can't be told."""
+    try:
+        interface = Vault(vault).interface
+        notes = access._project_notes(vault, interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES)
+    except (OSError, *_BROKEN):
+        return set(table.zones)
+    return {access.zone_of(table, note) for note in notes}
 
 
 def _grants(account: access.AccountSpec | None) -> dict[str, list[str]]:
