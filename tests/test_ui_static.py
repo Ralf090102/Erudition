@@ -3,6 +3,7 @@ browser. scripts/ui_check.py checks the page itself."""
 
 from __future__ import annotations
 
+import ast
 import http.client
 import json
 import re
@@ -169,3 +170,125 @@ def test_no_script_exports_what_nothing_uses():
     (`log.js` kept Home's old story for two releases)."""
     dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
     assert set(dead) <= LEFT_OVER, dead
+
+
+# --- v22/06: a page seen from another machine ---------------------------------
+
+OF_A_MACHINE = re.compile(r"\bthis machine\b|\byour own terminal\b|\berudition ui\b(?! --link)", re.IGNORECASE)
+NAMED = "goes through `here`, which names the host on a page seen from another machine"
+OWN = "stands on a machine's own page only"
+SAT_AT = "means the machine that the person sits at"
+WITH_07 = "`project.js` belongs to v22/07; the coordinator names the host there at the merge"
+IN_SCRIPTS = {
+    ("access.js", "It opens nothing on this machine that is closed now."): OWN,
+    ("access.js", " in your own terminal."): OWN,
+    ("access.js", "erudition ui"): OWN,
+    ("access.js", " in your own terminal, and this page takes over."): OWN,
+    ("access.js", " in your own terminal adds one."): OWN,
+    ("dom.js", "${label} on this machine"): SAT_AT,
+    ("health.js", "This machine is fine"): NAMED,
+    ("health.js", "this machine"): OWN,
+    ("health.js", "Notes haven't been checked on this machine."): NAMED,
+    ("health.js", "this machine is fine"): NAMED,
+    ("memories.js", "Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days"): NAMED,
+    ("memories.js", "This machine keeps sessions for ${plural(given.days, "): NAMED,
+    ("project.js", "The repo isn't on this machine."): WITH_07,
+    ("rail.js", "erudition ui"): OWN,
+    ("rail.js", "Tailscale isn't running on this machine."): OWN,
+    ("rail.js", "erudition ui\\"): OWN,
+    ("rail.js", "This machine isn't paired with ${machine} any more. "): OWN,
+    ("server.js", "erudition ui"): OWN,
+    ("settings.js", "Home lists this machine's threads only: how full another machine's threads are can't be read. The Machines tab lists every machine."): NAMED,
+    ("settings.js", "This machine"): OWN,
+    ("settings.js", "${LOOKS} Off for one account is off for all on this machine."): NAMED,
+    ("settings.js", "erudition ui"): OWN,
+    ("settings.js", "Kept for this account, on this machine."): NAMED,
+}
+
+
+def test_each_sentence_of_the_scripts_about_a_machine_means_the_right_one():
+    """v22/06, eval 4: a new one is looked at first, and then joins the list
+    with its reason."""
+    found = set()
+    for name in SCRIPTS:
+        text = re.sub(r"/\*.*?\*/|^\s*//.*?$", "", (FOLDER / name).read_text(encoding="utf-8"), flags=re.DOTALL | re.MULTILINE)
+        text = "\n".join(line for line in text.splitlines() if "export const here = " not in line)
+        found |= {(name, said) for said in re.findall(r'[^"`\n]+', text) if OF_A_MACHINE.search(said)}
+    assert found == set(IN_SCRIPTS)
+
+
+SHOWN = "reaches the page through `here`, `reason` or `stateText` of the page, which name the host there"
+NOT_THERE = "is in an answer that a page seen from another machine never gets"
+TOLD = "goes to a terminal, a log or an agent, and to no page"
+BY_THE_PAGE = "the page says it in its own words (`again` in `server.js`)"
+IN_MODULES = {
+    ("access_cli.py", "No zone claims these repos of this machine, so {} can read, change and push them, a .env file in one too: {}. A zone that claims one "
+                      "(`erudition zone add … --repos <folder>`) closes it to every account without a grant on it."): NOT_THERE,
+    ("access_cli.py", "The erudition.toml in this folder names another vault ({}) than this machine's ({}); say which one you mean with --vault."): TOLD,
+    ("access_cli.py", "Can't tell which repos of this machine no zone claims: {}"): NOT_THERE,
+    ("access_cli.py", "This machine's own vault can't be told ({}); say which one you mean with --vault."): TOLD,
+    ("contextsettings.py", "this account has no config folder on this machine"): SHOWN,
+    ("doctor.py", "{} lets no hook run but those of whoever manages this machine (`allowManagedHooksOnly`), {}: ask them to allow Erudition's"): SHOWN,
+    ("doctor.py", "erudition doctor: couldn't publish this machine's health ({})"): TOLD,
+    ("doctor.py", "{} installed; {} is held back on this machine{}"): SHOWN,
+    ("door.py", "The file that holds the switch and the paired machines can't be read, so this machine's page is closed to other machines. "
+                "Turn it on again and pair them anew."): NOT_THERE,
+    ("door.py", "None of the ports {} to {} is free on this machine, so its page stays closed to other machines."): NOT_THERE,
+    ("door.py", "This machine's page is closed to other machines. Tailscale didn't take back its entry for it ({why}): the entry is still there, "
+                "leads nowhere now, and is removed at the next start."): NOT_THERE,
+    ("door.py", "This machine's page is closed to other machines, but that can't be saved ({why}). It is tried again every minute."): NOT_THERE,
+    ("door.py", "Tailscale's entry for this machine's page leads somewhere else, or somewhere else too, so the page is opened to no other machine. "
+                "`tailscale serve status` shows it."): NOT_THERE,
+    ("door.py", "This machine's page isn't open to your other machines. Turn that on first."): NOT_THERE,
+    ("door.py", "Another program holds the file with the switch, so this machine's page is closed to other machines. Try again."): NOT_THERE,
+    ("door.py", "The address in that machine's file isn't one of a page in this machine's tailnet."): NOT_THERE,
+    ("door.py", "The pairing can't be kept on this machine ({why})."): NOT_THERE,
+    ("door.py", "The file with this machine's pairings can't be read ({why}). Try again."): NOT_THERE,
+    ("health.py", "The machine manifest doesn't list this machine ({}), so no other machine would learn its address."): NOT_THERE,
+    ("home.py", "this machine's version"): SHOWN,
+    ("home.py", "this machine"): SHOWN,
+    ("home.py", "{} failed on this machine"): SHOWN,
+    ("inputsread.py", "erudition ui: a session couldn't be read for a project's inputs ({}); it isn't counted."): TOLD,
+    ("lint.py", "{} can lint this machine's vault only"): TOLD,
+    ("lint.py", "client terms: none on this machine{}"): TOLD,
+    ("memoryuse.py", "erudition ui: a session couldn't be read for the memories it opened ({}); it isn't counted."): TOLD,
+    ("tailscale.py", "Tailscale isn't installed on this machine."): NOT_THERE,
+    ("tailscale.py", "Tailscale isn't running on this machine. Start it and log in, then try again."): NOT_THERE,
+    ("tailscale.py", "This machine belongs to no person in Tailscale (it has a tag), so nobody can be let in as its owner."): NOT_THERE,
+    ("tailscale.py", "Tailscale lets only an administrator do this on this machine."): NOT_THERE,
+    ("ui.py", "This tab isn't logged in. Run `erudition ui` again."): BY_THE_PAGE,
+    ("ui.py", "Another machine's page isn't opened from a thread's tab. Open Erudition with `erudition ui` first."): NOT_THERE,
+    ("ui.py", "erudition ui"): TOLD,
+    ("ui.py", "erudition ui: port {} is taken by another program; the page is at {} from now on."): TOLD,
+    ("ui.py", "erudition ui: the logins kept in {} can't be read ({}); every tab logs in again."): TOLD,
+    ("ui.py", "erudition ui: the logins can't be kept ({}); a restart ends them."): TOLD,
+    ("ui.py", "⚠️ erudition ui stopped. {}"): TOLD,
+    ("ui.py", "erudition ui: asking what fills a thread failed ({}); asking again later."): TOLD,
+    ("ui.py", "erudition ui: asking T3 Code about threads failed ({}); asking again each round."): TOLD,
+    ("updates.py", "{} is held back on this machine."): SHOWN,
+    ("upgrade.py", "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"): TOLD,
+    ("upgrade.py", "↷ upgrade: {} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back"): TOLD,
+    ("versions.py", "{} can't be read, and it names {}, which stays so; erudition ui starts one"): TOLD,
+}
+NO_PART_OF_THE_PAGE = re.compile(r"bootstrap|cli|gate|guard|hook_\w+|hooks")
+
+
+def _sentences(tree: ast.Module) -> set[str]:
+    """Every text of a module but its docstrings, with `{}` for what is put in."""
+    texts, inside = [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr):
+            inside.add(id(node.value))
+        elif isinstance(node, ast.JoinedStr):
+            inside |= {id(part) for part in node.values}
+            texts.append((node, "".join(str(part.value) if isinstance(part, ast.Constant) else "{}" for part in node.values)))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            texts.append((node, node.value))
+    return {text for node, text in texts if id(node) not in inside}
+
+
+def test_each_sentence_of_the_server_about_a_machine_means_the_right_one():
+    """v22/06, eval 4, for each module whose text can reach the page."""
+    found = {(path.name, said) for path in Path(ui.__file__).parent.glob("*.py") if not NO_PART_OF_THE_PAGE.fullmatch(path.stem)
+             for said in _sentences(ast.parse(path.read_text(encoding="utf-8"))) if OF_A_MACHINE.search(said)}
+    assert found == set(IN_MODULES)

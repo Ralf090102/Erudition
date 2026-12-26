@@ -10,7 +10,7 @@
    control saves on change and says "Saved" by its row; a refused save puts
    the control back and says why. */
 
-import {S, address, draw, drawSoon, say} from "./state.js";
+import {S, address, draw, drawSoon, here, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
 import {call, bye, dropKey, keep, startOver} from "./server.js";
@@ -190,7 +190,7 @@ function homeTab() {
   return [
     row("idle_hours", "Idle threads", "How long a thread stays on Home after its last turn. 0 shows only working and waiting threads.",
       number("idle_hours", 0, 24, "hours")),
-    row("machines", "Threads on other machines", "Home lists this machine's threads only: how full another machine's threads are can't be read. The Machines tab lists every machine.",
+    row("machines", "Threads on other machines", here("Home lists this machine's threads only: how full another machine's threads are can't be read. The Machines tab lists every machine."),
       h("span", {class: "mono muted"}, "Not shown")),
     row("today_lines", "Lines in Today", "How many Log lines the Today column shows before Show all.", number("today_lines", 5, 50, "lines")),
     row("open_in_threads", "Open the page beside every new thread", "When a thread starts, its agent opens this page beside it.", toggle("open_in_threads")),
@@ -232,7 +232,7 @@ function machinesTab(doc) {
   return list.map((machine, at) => {
     const seen = machine.last_seen ? `last reported ${moment(machine.last_seen)}` : "no report yet";
     const state = [STATES[machine.state] ?? capital(machine.state), Number.isInteger(machine.threads) ? plural(machine.threads, "thread") : null];
-    return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `This machine · ${seen}` : capital(seen),
+    return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `${S.elsewhere ? "This page's machine" : "This machine"} · ${seen}` : capital(seen),
       h("span", {class: "state"}, h("span", {class: machine.state === "ok" ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
         h("span", {class: "small"}, state.filter(Boolean).join(" · "))));
   });
@@ -243,13 +243,13 @@ function aboutTab(doc) {
   const about = doc.about ?? {version: doc.erudition, vault_pin: null}, toFix = doc.rail?.counts?.health_to_fix;
   return [
     row("version", "Version", `Erudition ${about.version}.${about.vault_pin ? ` This vault pins ${about.vault_pin}.` : ""}`),
-    row("new_versions", "Look for new versions", `${LOOKS} Off for one account is off for all on this machine.`,
+    row("new_versions", "Look for new versions", here(`${LOOKS} Off for one account is off for all on this machine.`),
       V.loaded && S.look ? choices("new_versions", [["daily", "Daily"], ["off", "Off"]]) : null, V.error ? h("small", {class: "bad"}, `Settings couldn't be loaded: ${reason(V.error)}.`) : null),
     row("health", "Health", Number.isInteger(toFix) ? h("a", {href: address("health"), "data-k": "about health"}, toFix ? `${toFix} to fix` : "Nothing to fix")
       : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
     row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,
       h("small", {class: "licences"}, FONTS.map(([name, file]) => h("a", {href: `/fonts/${file}-OFL.txt`, "data-k": `licence ${file}`}, `${name} licence`)))),
-    row("sign_out", "Sign out", "Ends this tab's login. To open the page again, run erudition ui, or ask the agent in the thread.",
+    row("sign_out", "Sign out", `Ends this tab's login. To open the page again, ${toReopen("erudition ui")}`,
       btn("Sign out of this page", signOut, "sign out")),
   ];
 }
@@ -258,7 +258,8 @@ function aboutTab(doc) {
    the answer that comes after all. Then it says goodbye and ends the
    key on the server, and forgets it: with no key the page asks nothing, and
    its next load shows the signed-out words once (server.js reads `parting`). */
-const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+const toReopen = command => S.elsewhere ? `go back to ${S.elsewhere.visitor} and open ${S.elsewhere.host} again.` : `run ${command}, or ask the agent in the thread.`;
+const SIGNED_OUT = () => `You signed out of this page. To open it again, ${toReopen("`erudition ui`")}`;
 const LEFT = "You left this page, but Erudition didn't answer: its login ends by itself within 7 days.";
 let signingOut = false;
 async function signOut() {
@@ -295,7 +296,7 @@ async function sendAndLeave() {
     return draw();
   }
   dropKey();
-  keep("parting", ended ? SIGNED_OUT : LEFT);
+  keep("parting", ended ? SIGNED_OUT() : LEFT);
   S.key = null;
   startOver();
 }
@@ -317,7 +318,7 @@ export function enter(route) {
 }
 const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
 function body(tab) {
-  if (KEPT.has(tab)) return [h("p", {class: "kept muted"}, "Kept for this account, on this machine."), keptBody(tab)];
+  if (KEPT.has(tab)) return [h("p", {class: "kept muted"}, here("Kept for this account, on this machine.")), keptBody(tab)];
   const doc = homeDoc();
   if (!doc) return homeFailed() ? failed("This tab couldn't be loaded.", `${reason(homeFailed())}.`, load) : muted("Loading");
   return BODIES[tab](doc);

@@ -4,7 +4,7 @@
    its undo time is over, or when the page is left. The server moves only a
    draft whose line is still the one shown here. */
 
-import {S, UNDO_MS, draw, drawSoon, reload, edits, open, isChanged} from "./state.js";
+import {S, UNDO_MS, draw, drawSoon, reload, edits, here, open, isChanged} from "./state.js";
 import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, GONE} from "./dom.js";
 import {plain, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
@@ -38,21 +38,22 @@ export function draftsCard(found, project, known) {
 export const editsWithout = (drafts, known) => [...edits.values()].filter(edit => edit.kind === "draft" && !drafts.some(item => item.id === edit.id))
   .map(edit => h("div", {class: "item"}, editForm(edit, {back: "title", told: known ? GONE : null}, fields(edit))));
 
-/* `label` is the item's kind as waiting.js names it. */
+/* `label` is the item's kind as waiting.js names it. What a check or a
+   source says is Erudition's own text, which may speak of "this machine". */
 export function needItem(item, home, label = null) {
   const key = [item.kind, item.title, item.account].join(" ");
-  const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked";
+  const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked", says = bad ? here : text => text;
   const more = [
     item.kind === "check" ? `Checked ${moment(item.checked_at)}.` : null,
     item.kind === "machine" && item.checked_at ? `Last report ${moment(item.checked_at)}.` : null,
-    item.fix && !item.command ? `Fix: ${item.fix}` : null,
+    item.fix && !item.command ? `Fix: ${says(item.fix)}` : null,
   ].filter(Boolean).join(" ");
   return h("div", {class: bad ? "item failed" : "item"}, label,
-    h("p", {class: "title"}, item.note ? noteLink(item.note, item.title) : item.title, tag(item.account)),
-    item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : item.detail) : null,
+    h("p", {class: "title"}, item.note ? noteLink(item.note, item.title) : says(item.title), tag(item.account)),
+    item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : says(item.detail)) : null,
     more ? muted(more) : null,
     item.command ? h("p", {class: "command"}, h("code", {}, item.command), " ",
-      !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`) : null) : null);
+      S.elsewhere || !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`, item.host) : null) : null);
 }
 export function draftItem(item, several, label = null) {
   const box = several && h("input", {type: "checkbox", "data-k": `tick ${item.id}`, "aria-label": `Select the draft: ${plain(item.what).slice(0, 60)}`,

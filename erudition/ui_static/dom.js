@@ -1,7 +1,7 @@
 /* Elements. Text only ever goes in as text: nothing on this page parses
    HTML. `data-k` names what can hold the focus, so a redraw gives it back. */
 
-import {S, address, draw, edits, isChanged} from "./state.js";
+import {S, address, draw, edits, here, isChanged} from "./state.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHAPES = new Set(["svg", "line", "polyline"]);
@@ -30,8 +30,13 @@ export function noteLink(note, ...kids) {
   return path ? h("a", {href: address("note", path), "data-k": `note ${path}`}, ...kids) : kids;
 }
 export const count = what => dispatchEvent(new CustomEvent("counted", {detail: what}));
-export const inObsidian = (open, label, cls) => h("a", {class: cls, href: `obsidian://open?path=${encodeURIComponent(open)}`,
-  "data-k": "obsidian", onclick: () => count("obsidian")}, label);
+/* Obsidian opens on the machine one sits at: its own copy of a note of
+   another machine is named by the vault's folder and the path in it. */
+export const inObsidian = ({open, path}, label, cls) => h("a", {class: cls,
+  href: S.elsewhere ? `obsidian://open?vault=${encodeURIComponent(S.elsewhere.vault)}&file=${encodeURIComponent(path)}` : `obsidian://open?path=${encodeURIComponent(open)}`,
+  "data-k": "obsidian", onclick: () => count("obsidian")}, S.elsewhere ? `${label} on this machine` : label);
+/* In the place of a control that works at the machine itself only. */
+export const doItThere = () => h("p", {class: "small muted"}, `Do this at ${S.elsewhere.host}.`);
 
 /* Text cut after some lines. `fit` shows the button only where text is cut. */
 export function cut(key, cls, ...kids) {
@@ -90,7 +95,11 @@ export function editForm(edit, {save, word = "Save", back, told = edit.told}, ..
       : [save ? h("button", {class: "main", "data-k": `save ${key}`}, word) : null, btn(save ? "Cancel" : "Close", drop, `cancel ${key}`)]));
 }
 
-export function copyButton(command, key) {
+/* The command is for `host`, or for the machine whose page this is. For
+   another one than the person sits at there is no button: what is copied is
+   pasted here. */
+export function copyButton(command, key, host = S.elsewhere?.host) {
+  if (S.elsewhere && host !== S.elsewhere.visitor) return null;
   return btn("Copy command", async event => {
     const button = event.currentTarget;
     try {
@@ -105,15 +114,15 @@ export function copyButton(command, key) {
 /* A part of the page that is off or couldn't be built. */
 export function stateText(panel, key) {
   return [h("p", {class: panel.state === "error" ? "bad" : "muted"}, panel.state === "error" ? "This part couldn't be read." : "Off."),
-    muted(panel.message), panel.fix ? h("p", {}, h("code", {}, panel.fix), " ", copyButton(panel.fix, `fix ${key}`)) : null];
+    muted(here(panel.message)), panel.fix ? h("p", {}, h("code", {}, panel.fix), " ", copyButton(panel.fix, `fix ${key}`)) : null];
 }
 /* A whole view that couldn't be loaded. */
-export const failed = (what, why, again) => [h("p", {class: "bad", role: "alert"}, what), muted(why), h("p", {}, btn("Try again", again, "again"))];
+export const failed = (what, why, again) => [h("p", {class: "bad", role: "alert"}, what), muted(here(why)), h("p", {}, btn("Try again", again, "again"))];
 
 const REASONS = {"changed elsewhere": "Changed elsewhere, try again", "changed since": "Changed since, try again"};
 /* A refusal from the server as one sentence without its full stop. */
 export function reason(said) {
   const text = said.replace(/\.$/, "");
   return REASONS[text] ?? (/required by this account's setup|written by bootstrap/.test(text) ? "Erudition needs this"
-    : text.charAt(0).toUpperCase() + text.slice(1));
+    : here(text.charAt(0).toUpperCase() + text.slice(1)));
 }

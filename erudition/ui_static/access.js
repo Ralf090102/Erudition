@@ -8,10 +8,11 @@
    The table is `/api/access`, which only the owner's page gets, on a server
    the owner started. What is ticked and not applied is an open edit, so the
    page doesn't reload over it. A plan is good for the ticks it was asked for:
-   another tick, or news of the table, ends it. */
+   another tick, or news of the table, ends it. On another machine's page
+   nothing is ticked: what is in force there is Home's word on it. */
 
 import {S, draw, drawSoon, edits, passFocus, say} from "./state.js";
-import {h, btn, muted, bad, limited, failed, reason} from "./dom.js";
+import {h, btn, muted, bad, limited, failed, reason, stateText, doItThere} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
 import {loading} from "./live.js";
@@ -28,7 +29,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /* --- the table, and what is ticked in it --- */
 
-const isHere = () => homeDoc()?.access_here === true;
+const isHere = () => homeDoc()?.access_here === true && !S.elsewhere;
 export async function load() {
   if (!isHere()) return;
   A.seen = JSON.stringify(homeDoc().access);
@@ -233,8 +234,22 @@ function donePart() {
 }
 
 const TAKE_OVER = ["Access can't be changed here: this page was started by a work session. Run ", h("code", {}, "erudition ui"), " in your own terminal, and this page takes over."];
+function seenFromElsewhere() {
+  const panel = homeDoc()?.access;
+  if (panel?.state !== "ok") return stateText(panel ?? {state: "error", message: null}, "access");
+  const others = panel.in_force.filter(account => !account.everything), told = homeDoc().waiting?.items?.find(item => item.kind === "access")?.detail;
+  const waiting = panel.pending_lines.length && told ? told.split("\n") : panel.pending_lines;
+  return [
+    part("Other accounts", "access of", muted(`Access is changed at ${S.elsewhere.host} only.`), others.length ? others.map(({account, zones}, at) => h("section", {class: "access-of", "aria-labelledby": `access-of-${at}`},
+      h("h4", {id: `access-of-${at}`}, account), zones.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Zone"), ACTIONS.map(([, word]) => h("th", {scope: "col"}, word)))),
+        h("tbody", {}, zones.map(({zone, allow}) => h("tr", {}, h("th", {scope: "row"}, zone), ACTIONS.map(([action]) => h("td", {}, allow.includes(action) ? "Yes" : "No")))))) : muted("Nothing.")))
+      : h("p", {}, "There's no other account yet, so nobody else reads anything here.")),
+    waiting.length ? part("Waiting for your approval", "access waiting", lines("access waiting", waiting), doItThere()) : null,
+  ];
+}
 /* What Settings shows below the owner's own row. */
 export function accessPart() {
+  if (S.elsewhere) return seenFromElsewhere();
   if (!isHere()) return h("p", {}, TAKE_OVER.map(one => typeof one === "string" ? one : one.cloneNode(true)));
   if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad(NOT_KNOWN) : null];
   if (!A.doc) return muted("Loading");

@@ -47,7 +47,7 @@ async function load(path, params, head, body) {
   if (body.contains(document.activeElement)) $("peek").focus();
   if (note.error) return body.replaceChildren(named(title(stem(path))), ...[refusal(note, () => load(path, params, head, body))].flat());
   const {heading, text, properties, inProperties, lost, isFound, cut} = drawn(note, params);
-  head.append(inObsidian(note.open, "Open in Obsidian", "button"));
+  head.append(inObsidian(note, "Open in Obsidian", "button"));
   body.replaceChildren(...[named(heading), lost, inProperties ? properties : null, text, cut].filter(Boolean));
   if (isFound) toLine();
 }

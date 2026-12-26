@@ -11,7 +11,7 @@
    says. */
 
 import {S, address, drawSoon} from "./state.js";
-import {h, muted, bad, stateText, failed} from "./dom.js";
+import {h, muted, bad, stateText, failed, doItThere} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
 import {updatePart} from "./health.js";
@@ -66,8 +66,7 @@ function items(list, home, filled, start = 1) {
       return h("li", {}, one);
     }
     if (item.kind === "update") return h("li", {}, h("div", {class: "item"}, kindLabel("update", number), updatePart(home.update, "waiting")));
-    if (item.kind === "access") return h("li", {}, needItem(item, home, kindLabel("access", number)),
-      h("a", {class: "button", href: address("settings", "access"), "data-k": "access waits"}, "Look at it"));
+    if (item.kind === "access") return h("li", {}, needItem(item, home, kindLabel("access", number)), S.elsewhere ? doItThere() : h("a", {class: "button", href: address("settings", "access"), "data-k": "access waits"}, "Look at it"));
     return h("li", {}, item.kind === "draft" ? draftItem(item, drafts.length > 1, kindLabel("draft", number))
       : needItem(item, home, kindLabel(item.kind, number)));
   });
