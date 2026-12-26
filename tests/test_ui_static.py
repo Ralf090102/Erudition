@@ -269,6 +269,7 @@ IN_MODULES = {
     ("ui.py", "⚠️ erudition ui stopped. {}"): TOLD,
     ("ui.py", "erudition ui: asking what fills a thread failed ({}); asking again later."): TOLD,
     ("ui.py", "erudition ui: asking T3 Code about threads failed ({}); asking again each round."): TOLD,
+    ("ui.py", "erudition ui: asking T3 Code for its lists failed ({}); asking again each round."): TOLD,
     ("updates.py", "{} is held back on this machine."): SHOWN,
     ("upgrade.py", "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"): TOLD,
     ("upgrade.py", "↷ upgrade: {} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back"): TOLD,
@@ -298,7 +299,7 @@ def test_each_sentence_of_the_server_about_a_machine_means_the_right_one():
     assert found == set(IN_MODULES)
 
 
-ITS_OWN = {"access.js listed", "dom.js ask", "dom.js keep", "machines.js row", "objectives.js close", "objectives.js isEdited"}
+ITS_OWN = {"access.js listed", "dom.js ask", "dom.js keep", "home.js enter", "machines.js row", "objectives.js close", "objectives.js isEdited"}
 """A parameter or a local name, called as another script calls a function of its own."""
 
 
