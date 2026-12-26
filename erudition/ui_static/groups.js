@@ -98,7 +98,7 @@ export function threadCards(rows, grouped, at, above = null) {
 }
 function groupCard(group, rows, at, above) {
   const own = isOpen(group, at), others = othersKey(group.id), focus = focused();
-  const inOthers = (group.more ?? []).some(one => cardKey(one) === focus), isHeld = inOthers || focus === others || rows.some(row => cardKey(row) === focus);
+  const inOthers = (group.more ?? []).some(one => cardKey(one) === focus), isHeld = inOthers || focus === others || rows.some(row => row.thread !== above && cardKey(row) === focus);
   const open = own || isHeld, name = nameOf(group), [dot, words] = STATES[group.state] ?? ["quiet", idle(group.since)];
   if (isHeld && !own) holding.add(focus);
   const counts = [plural(group.total, "thread"), group.working ? `${group.working} working` : null, group.waiting ? `${group.waiting} waiting on you` : null];

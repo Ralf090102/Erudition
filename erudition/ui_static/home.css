@@ -34,6 +34,7 @@
 .feature .numeral.big { font-size: var(--typography-numeral-panel-font-size); line-height: var(--typography-numeral-panel-line-height); }
 .feature .numeral.accent, .feature .accent { color: var(--panel-accent); }
 .feature .where { display: flex; align-items: center; }
+.feature .lead .where { flex-wrap: wrap; }
 .feature .tile { background: var(--panel-text); color: var(--panel); margin-right: 8px; }
 .feature .ridge { min-width: 0; }
 .feature .filled-by { display: grid; gap: 10px; }

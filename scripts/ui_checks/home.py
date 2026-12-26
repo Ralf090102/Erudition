@@ -1431,15 +1431,22 @@ def check_an_open_group_is_remembered_and_its_others_are_folded_again(site: Call
 
 
 def check_the_panels_thread_stands_in_its_open_group_as_a_line(site: Callable[..., Site]) -> None:
-    """The fullest thread is in a group, and waits on an answer. Folded, the
-    group is another card, and the thread's line below stays in both."""
+    """The fullest thread is in a group. Folded, the group is another card,
+    which stays folded while the panel's title has the focus, by the keyboard
+    and after a way back: that title is no card of the group's."""
     s = site(baking, page_world)
     t3_groups(s.vault, thread_shop=BREAD, thread_dough=BREAD, thread_crust=BREAD)
     s = _started_again(s)
     page = s.page
     folds(page).wait_for(timeout=8_000)
     soon(page, lambda: "3 THREADS" in group(page).inner_text().upper())
-    assert page.locator("#working .feature h3").inner_text() == "Order form and prices"
+    title = page.locator("#working .feature h3 a")
+    assert title.inner_text() == "Order form and prices"
+    title.press("Enter")
+    page.wait_for_url("**/#/thread/thread-shop")
+    page.go_back()
+    settled(page)
+    assert (focused(page), is_unfolded(page)) == ("card thread-shop", False), (focused(page), is_unfolded(page))
     folds(page).click()
     line = group(page).locator(".shown-above")
     line.wait_for()
@@ -1527,8 +1534,17 @@ def check_a_group_whose_last_thread_leaves_while_it_is_open_goes(site: Callable[
 
 
 def check_a_lone_thread_of_a_group_is_its_card_with_the_groups_name(site: Callable[..., Site]) -> None:
-    """In the panel too. A long name is cut there, and whole in its tip and
-    for a screen reader."""
+    """In the panel too, whole at each width when it is as long as names are.
+    A long one is cut there, and whole in its tip and for a screen reader."""
+    given = grouped(threads(), {"a": ("Bread week", ["thread-a"])})
+    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
+    cut = []
+    for width in (400, 560, 700, 820, 900, 1024, 1280, 1600, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        if page.locator("#working .feature .in-group").evaluate("el => el.scrollWidth > el.clientWidth"):
+            cut.append(width)
+    assert cut == [], cut
     long = "Bread week and everything that belongs to it " * 4
     given = grouped(threads(), {"a": (long.strip(), ["thread-a"]), "b": ("", ["thread-b"])})
     s = stubbed(site, given["threads"], grouped=given["grouped"])
