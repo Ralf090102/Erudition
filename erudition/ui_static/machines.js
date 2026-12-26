@@ -277,7 +277,7 @@ function codeForm(machine, at) {
     "aria-invalid": told ? "true" : null, "aria-describedby": told ? `${id}-why` : null});
   input.addEventListener("input", () => isChanged(edit) ? edits.set(edit.key, edit) : edits.delete(edit.key));
   return h("li", {}, h("form", {onsubmit: event => { event.preventDefault(); pair(name, edit); }}, h("label", {for: id}, h("b", {}, name)), input,
-    h("button", {"data-k": `pair code ${name}`}, isBusy ? "Pairing\u2026" : "Pair")), told ? h("p", {id: `${id}-why`, class: "bad small"}, told) : null);
+    h("button", {"data-k": `pair code ${name}`}, isBusy ? "Pairing\u2026" : "Pair")), told ? h("p", {id: `${id}-why`, class: "bad small"}, told) : lacksPage(machine) ? noPage() : null);
 }
 const isSynced = () => homeDoc()?.sync?.state !== "off";
 /* The address of another machine's page comes with a sync. */
@@ -300,12 +300,13 @@ function isLookedAt() {
   drawSoon();
 }
 addEventListener("home-changed", isLookedAt);
-const NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet.";
+const NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet.", noPage = () => h("p", {class: "small muted"}, NO_PAGE);
+/* A form stays as long as something is typed in it. */
 function enterPart() {
-  const list = others().map((machine, at) => ({machine, at})).filter(({machine}) => !machine.has_page || !machine.paired);
+  const isTyped = ({name}) => edits.has(`code ${name}`), list = others().map((machine, at) => ({machine, at})).filter(({machine}) => !machine.has_page || !machine.paired || isTyped(machine));
   if (!list.length && !M.paired) return null;
   return part("Enter a code", "enter", M.paired ? h("p", {}, pairedWith(M.paired).split("`").map((text, at) => at % 2 ? h("code", {}, text) : text)) : null,
-    h("ul", {class: "bare enter"}, list.map(({machine, at}) => machine.has_page ? codeForm(machine, at) : h("li", {}, h("b", {}, machine.name), h("p", {class: "small muted"}, NO_PAGE)))),
+    h("ul", {class: "bare enter"}, list.map(({machine, at}) => machine.has_page || isTyped(machine) ? codeForm(machine, at) : h("li", {}, h("b", {}, machine.name), noPage()))),
     list.some(({machine}) => lacksPage(machine)) && isSynced() ? h("div", {class: "acts"}, btn(M.looking ? "Looking\u2026" : "Look again", lookAgain, "look for pages"),
       M.nothingNew ? h("span", {class: "small muted"}, "Nothing new.") : null) : null);
 }

@@ -737,6 +737,27 @@ def check_a_tab_that_is_shown_again_shows_how_it_stands(site: Callable[..., Site
     s.expects_no_answers()
 
 
+def check_a_code_that_is_typed_stays_when_that_machine_closes_its_page(site: Callable[..., Site]) -> None:
+    s = two(site)
+    s.tell(LAPTOP, "switch", on=True)
+    s.machines.sync()
+    page = s.open(DESK, at=MACHINES_TAB)
+    field = code_field(page, LAPTOP)
+    field.fill("CVBH")
+    ui_world.with_page(s.vaults[DESK], LAPTOP, None)
+    go(page, "#/")
+    poll(page)
+    go(page, MACHINES_TAB)
+    row = its_part(page, "Enter a code").locator("li", has_text=LAPTOP)
+    row.get_by_text(NO_PAGE).wait_for()
+    assert field.input_value() == "CVBH"
+    field.fill("")
+    field.blur()
+    poll(page)
+    field.wait_for(state="hidden")
+    row.get_by_text(NO_PAGE).wait_for()
+
+
 def check_a_code_ends_while_one_looks(site: Callable[..., Site]) -> None:
     """Eval 5: it runs out, it is typed wrong five times, a newer one of
     another tab takes its place, a reload forgets it. Time is played in the
