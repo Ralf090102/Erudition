@@ -613,10 +613,10 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
 def check_another_version_waits_for_no_list_that_is_only_looked_at(site: Callable[..., Site]) -> None:
     """Its server can take long over them, and the next page asks again."""
     s = site(shop, page_world)
-    page, held = s.beside(SHOP, at="#/memories"), []
+    page, held = s.beside(SHOP), []
     page.route("**/api/memories", held.append)
     page.route("**/api/memory-tidy", held.append)
-    come_back(page)
+    page.evaluate("location.hash = '#/memories'")
     until(lambda: page.wait_for_timeout(50) or len(held) == 2, 5)
     reloads = loads(page)
     with another_version(s, page):

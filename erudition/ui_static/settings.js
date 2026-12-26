@@ -14,7 +14,8 @@
 import {S, address, draw, drawSoon, here, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
-import {call, bye, dropKey, keep, startOver} from "./server.js";
+import {read, bye, dropKey, keep, startOver} from "./server.js";
+import {loading, STALE} from "./live.js";
 import * as look from "./look.js";
 import * as captures from "./capture.js";
 import * as access from "./access.js";
@@ -28,24 +29,37 @@ const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Conte
 const KEPT = new Set(["appearance", "home", "context"]);
 const tabOf = route => TABS.find(([slug]) => slug === route.arg) ?? TABS[0];
 const isOnAccess = () => S.route.name === "settings" && tabOf(S.route)[0] === "access";
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const HEX = /^#(?:[0-9a-f]{3}){1,2}$/i;
-/* `loaded` once this view's own ask for the settings was answered: a tab
-   that changes settings never shows a value it didn't get. `pending` holds
-   each change on its way, with its turn; `said` what each row says. */
-const V = {asked: 0, loaded: false, error: null, tabbed: null, turn: 0, pending: {}, said: {}, hex: null};
+/* `doc` is the look and the settings as the server said them last, `at` the
+   settings it left here: a tab that changes settings never shows a value it
+   didn't get. `pending` holds each
+   change on its way, with its turn; `said` what each row says. */
+const V = {doc: null, at: null, error: null, tabbed: null, turn: 0, pending: {}, said: {}, hex: null};
 
 /* --- asking and saving --- */
 
-export async function load() {
+export function load() {
   refresh();
   if (isOnAccess()) access.load();
   machines.load();
-  const turn = ++V.asked, answer = await call("/api/look", {});
-  if (turn !== V.asked) return;
+  return bring();
+}
+/* Every view follows it, and Home's document, which says when the access or the
+   machine pages are others (access.js, machines.js): a change in another tab
+   shows here too. */
+export const followed = {name: "look", held: () => V.doc && V.at !== S.settings ? STALE : V.doc, load: bring, lost() {}};
+/* An answer is dropped when the look changed here while it was on its way, or
+   a change here waits. */
+async function bring(limit = undefined) {
+  const before = S.settings, answer = await loading("look", read("/api/look", {}, limit));
+  if (!answer || Object.keys(V.pending).length || S.settings !== before || V.doc && answer.error && !answer.status) return;
+  const isFirst = !V.doc, isNews = V.error !== (answer.error ?? null) || !answer.error && !(same(answer.look, S.look) && same(answer.settings, S.settings));
   V.error = answer.error ?? null;
-  V.loaded = !answer.error;
-  if (!answer.error) look.apply(answer);
-  drawSoon();
+  if (isNews) look.apply(answer);
+  if (!answer.error) [V.doc, V.at] = [answer, S.settings];
+  if (isNews) drawRail();
+  if (isNews || isFirst && S.route.name === "settings") drawSoon();
 }
 const shown = key => key in V.pending ? V.pending[key].value : S.settings[key];
 /* `look.change` sends the changes of a moment as one request and answers
@@ -247,7 +261,7 @@ function aboutTab(doc) {
   return [
     row("version", "Version", `Erudition ${about.version}.${about.vault_pin ? ` This vault pins ${about.vault_pin}.` : ""}`),
     row("new_versions", "Look for new versions", here(`${LOOKS} Off for one account is off for all on this machine.`),
-      V.loaded && S.look ? choices("new_versions", [["daily", "Daily"], ["off", "Off"]]) : null, V.error ? h("small", {class: "bad"}, `Settings couldn't be loaded: ${reason(V.error)}.`) : null),
+      V.doc && S.look ? choices("new_versions", [["daily", "Daily"], ["off", "Off"]]) : null, V.error ? h("small", {class: "bad"}, `Settings couldn't be loaded: ${reason(V.error)}.`) : null),
     row("health", "Health", Number.isInteger(toFix) ? h("a", {href: address("health"), "data-k": "about health"}, toFix ? `${toFix} to fix` : "Nothing to fix")
       : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
     row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,
@@ -337,8 +351,8 @@ function body(tab) {
   return BODIES[tab](doc);
 }
 function keptBody(tab) {
-  if (V.error && !V.loaded) return failed("Settings couldn't be loaded.", `${reason(V.error)}.`, () => { V.error = null; draw(); load(); });
-  if (!V.loaded || !S.look) return muted("Loading");
+  if (V.error && !V.doc) return failed("Settings couldn't be loaded.", `${reason(V.error)}.`, () => { V.error = null; draw(); load(); });
+  if (!V.doc || !S.look) return muted("Loading");
   return BODIES[tab]();
 }
 export function view(el, route) {
@@ -348,7 +362,7 @@ export function view(el, route) {
   h("section", {class: `settings-tab tab-${tab}`, "aria-labelledby": "settings-tab"}, h("h2", {id: "settings-tab", class: "unseen"}, name),
     [body(tab)].flat(Infinity).filter(Boolean)));
 }
-export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error
+export const ready = route => KEPT.has(tabOf(route)[0]) ? !!(V.doc || V.error)
   : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady()) && (tabOf(route)[0] !== "machines" || machines.isReady());
 export const title = () => "Settings";
 export function band() {
@@ -360,24 +374,3 @@ addEventListener("home-changed", () => {
   if (isOnAccess()) access.news();
   if (S.route.name === "settings") drawSoon();
 });
-
-/* --- the look changed in another tab --- */
-
-/* The server pushes nothing, so every tab of the account, in any view,
-   reads the look again while it is shown. An answer is dropped when the
-   look changed here while it was on its way, or a change here waits. */
-/* A tab takes a change within this and the answer's time; 09's ticket allows
-   10 s. Measured at 10_000 a second tab took 9.7 to 9.8 s, too close to hold
-   under load, so it stays at 5_000 (4.7 s). */
-const LOOK_MS = 5_000;
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-async function lookAgain() {
-  if (document.hidden || !S.key || S.out || !S.entry || !S.look || Object.keys(V.pending).length) return;
-  const before = S.settings, answer = await call("/api/look", {});
-  if (answer.error || S.settings !== before || Object.keys(V.pending).length) return;
-  if (same(answer.look, S.look) && same(answer.settings, S.settings)) return;
-  look.apply(answer);
-  drawRail();
-  drawSoon();
-}
-setInterval(lookAgain, LOOK_MS);

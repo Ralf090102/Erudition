@@ -1022,6 +1022,33 @@ def test_a_session_that_goes_on_meanwhile_doesnt_keep_the_answer_from_being_read
     assert unopened(world, tidying) == {"two"}
 
 
+def test_many_sessions_are_looked_at_again_after_a_moment_and_at_once_for_a_person(world, tidying, monkeypatch):
+    """A page asks every second: with 600 sessions, of which each of three
+    stands for 200, it sees after three seconds that one went on."""
+    monkeypatch.setattr(memoryuse, "A_SECOND", 1)
+    at = 0.0
+    tidying.shelves.clock = lambda: at
+    one, two = aged(world, "one", "two")
+    Session(world).ends(days=61)
+    session = Session(world)
+    transcript, named = session.ends(), ids(world, None)
+
+    def followed() -> set[str]:
+        document = tidying._ask(None).content
+        assert document["state"] == "ready"
+        return {named[id] for id in document["unopened"]}
+
+    assert unopened(world, tidying) == followed() == {"one", "two"}
+    grow(transcript, session, one)
+    at = 2.9
+    assert followed() == {"one", "two"}
+    at = 3.0
+    assert followed() == {"two"}
+    grow(transcript, session, two)
+    assert followed() == {"two"}
+    assert unopened(world, tidying) == set()
+
+
 def test_no_session_is_read_when_nothing_is_left_to_find_out(world, tidying, provider):
     """No memory is old; or the newest session opened each that is."""
     remember(folder(world), "young", "About it.", days=3)
@@ -1082,6 +1109,33 @@ def test_a_transcript_that_cant_be_read_is_left_out_and_said_once(world, tidying
     assert told.count("(KeyError)") == 1 and "secret" not in told and path.name not in told
     monkeypatch.setattr(sessions.ClaudeReader, "read", real)
     assert unopened(world, tidying) == {"three"}
+
+
+def test_a_page_that_only_follows_tries_a_broken_transcript_once_a_minute(world, tidying, monkeypatch, clock):
+    """It asks every second. A person who loads Memories has it tried at once."""
+    one, _ = aged(world, "one", "two")
+    path, tried, real = Session(world).reads(one).ends(days=1), list[Path](), sessions.ClaudeReader.read
+
+    def fails(self) -> sessions.Record:
+        if self.path == path:
+            tried.append(path)
+            raise KeyError("a line nobody knows")
+        return real(self)
+
+    def follow() -> None:
+        for _ in range(5):
+            assert tidying._ask(None).content["state"] == "ready"
+
+    monkeypatch.setattr(sessions.ClaudeReader, "read", fails)
+    assert unopened(world, tidying) == {"one", "two"}
+    follow()
+    before, built = len(tried), tidying.documents.built
+    follow()
+    assert (len(tried), tidying.documents.built) == (before, built)
+    clock.passes(seconds=memoryuse.ROUND + 1)
+    follow()
+    assert len(tried) == before + 1
+    assert unopened(world, tidying) == {"one", "two"} and len(tried) == before + 2
 
 
 @pytest.mark.parametrize("raised", [SystemExit(3), KeyboardInterrupt(), MemoryError(), GeneratorExit()])
@@ -1557,6 +1611,45 @@ def test_a_keep_whose_file_another_program_holds_is_busy(world, tidying, untidy,
     assert kept_files(world) == {memory}
     held[0] = 2
     assert change()["kept"] == int(keep)
+
+
+@pytest.mark.parametrize("what", ["keep", "bring back"])
+def test_what_is_done_is_said_though_the_list_cant_be_told_then(world, tidying, monkeypatch, no_wait, what):
+    """Another program takes a file of a kept group right after the change was
+    written: whether that group is still the same can't be told, and the
+    change was made all the same. Before it is made, "busy" is the truth."""
+    aged(world, "old")
+    three = [remember(folder(world), name, text_of(0, 30), days=5) for name in ("one", "two", "three")]
+    group, [one] = group_id(answer(tidying)["same"][0]), answer(tidying)["unopened"]
+    tidying.keep(None, group, True)
+    if what == "bring back":
+        tidying.keep(None, one, True)
+    held, real = list[Path](), Path.open
+
+    def refuses(self, *args, **kwargs):
+        if self in held:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    def is_taken(work: Callable[..., None]) -> Callable[..., None]:
+        def and_then(*args: object) -> None:
+            work(*args)
+            os.utime(three[1], (time.time() - 86400,) * 2)
+            held[:] = [three[1]]
+        return and_then
+
+    monkeypatch.setattr(Path, "open", refuses)
+    if what == "keep":
+        monkeypatch.setattr(tidying, "_write", is_taken(tidying._write))
+        assert tidying.keep(None, one, True) == {"state": "done"}
+        assert kept_files(world) == {group, one}
+    else:
+        monkeypatch.setattr(memoryuse, "_remove", is_taken(memoryuse._remove))
+        assert tidying.keep(None, one, False) == {"state": "done"}
+        assert kept_files(world) == {group}
+    assert busy(lambda: tidying.document(None)) and busy(lambda: tidying.keep(None, one, True))
+    held.clear()
+    assert answer(tidying)["kept"] == (2 if what == "keep" else 1)
 
 
 def test_two_tabs_and_two_servers_at_once_leave_whole_files(world, tidying, untidy):

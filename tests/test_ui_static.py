@@ -178,7 +178,6 @@ OF_A_MACHINE = re.compile(r"\bthis machine\b|\byour own terminal\b|\berudition u
 NAMED = "goes through `here`, which names the host on a page seen from another machine"
 OWN = "stands on a machine's own page only"
 SAT_AT = "means the machine that the person sits at"
-WITH_07 = "`project.js` belongs to v22/07; the coordinator names the host there at the merge"
 IN_SCRIPTS = {
     ("access.js", "It opens nothing on this machine that is closed now."): OWN,
     ("access.js", " in your own terminal."): OWN,
@@ -195,7 +194,7 @@ IN_SCRIPTS = {
     ("machines.js", "Its page isn't open to other machines, or that hasn't reached this machine yet."): OWN,
     ("memories.js", "Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days"): NAMED,
     ("memories.js", "This machine keeps sessions for ${plural(given.days, "): NAMED,
-    ("project.js", "The repo isn't on this machine."): WITH_07,
+    ("project.js", "The repo isn't on this machine."): NAMED,
     ("rail.js", "erudition ui"): OWN,
     ("rail.js", "Tailscale isn't running on this machine."): OWN,
     ("rail.js", "erudition ui\\"): OWN,
@@ -224,14 +223,13 @@ SHOWN = "reaches the page through `here`, `reason` or `stateText` of the page, w
 NOT_THERE = "is in an answer that a page seen from another machine never gets"
 TOLD = "goes to a terminal, a log or an agent, and to no page"
 BY_THE_PAGE = "the page says it in its own words (`again` in `server.js`)"
-IN_CONTEXT = "a failed change goes through `reason`; `context.js`, which 06 may not touch, still shows `refused` as it comes: the coordinator names the host there"
 IN_MODULES = {
     ("access_cli.py", "No zone claims these repos of this machine, so {} can read, change and push them, a .env file in one too: {}. A zone that claims one "
                       "(`erudition zone add … --repos <folder>`) closes it to every account without a grant on it."): NOT_THERE,
     ("access_cli.py", "The erudition.toml in this folder names another vault ({}) than this machine's ({}); say which one you mean with --vault."): TOLD,
     ("access_cli.py", "Can't tell which repos of this machine no zone claims: {}"): NOT_THERE,
     ("access_cli.py", "This machine's own vault can't be told ({}); say which one you mean with --vault."): TOLD,
-    ("contextsettings.py", "this account has no config folder on this machine"): IN_CONTEXT,
+    ("contextsettings.py", "this account has no config folder on this machine"): SHOWN,
     ("doctor.py", "{} lets no hook run but those of whoever manages this machine (`allowManagedHooksOnly`), {}: ask them to allow Erudition's"): SHOWN,
     ("doctor.py", "erudition doctor: couldn't publish this machine's health ({})"): TOLD,
     ("doctor.py", "{} installed; {} is held back on this machine{}"): SHOWN,

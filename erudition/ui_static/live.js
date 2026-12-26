@@ -5,7 +5,7 @@
    the one place that asks whether anything changed: a view says what it
    follows, and a document it loads by itself goes through `loading` too. */
 
-import {S} from "./state.js";
+import {S, $, draw} from "./state.js";
 import {h} from "./dom.js";
 import {question, tagOf} from "./server.js";
 
@@ -17,6 +17,10 @@ let shown = () => [], timer = 0, asking = false, atOnce = false;
    load(limit), lost()}`: the document it has, how to load it and wait for it
    no longer than `limit` ms, and what to do when there is none any more. */
 export const follow = topics => { shown = topics; };
+/* What `held` gives for a document that something was done to here since it
+   was loaded: it is loaded again whatever the server's tag is, which can be the
+   old one's when another tab took it back. */
+export const STALE = {};
 
 const loadOf = name => {
   if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, tried: undefined, refused: false, limit: LIMIT_MS});
@@ -99,7 +103,7 @@ function changed(topic, had, now) {
   if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
     load.tried = undefined;
-    if (!had) return EVERY_MS;
+    if (!topic.held()) return EVERY_MS;
     counted(load, load.asked + 1);
     topic.lost();
     return EVERY_MS;
@@ -120,6 +124,14 @@ function again(topic, load, note) {
   return EVERY_MS;
 }
 next(EVERY_MS);
+/* Drawn without what is gone, or no longer this account's to see. That waits
+   for no typing, whose text is an open edit, and for no selection: in the page
+   it would keep the words standing. */
+export function dropNow() {
+  const chosen = getSelection();
+  if (!chosen.isCollapsed && $("app").contains(chosen.anchorNode)) chosen.removeAllRanges();
+  draw();
+}
 
 /* --- drawing again ---
    A new drawing takes the old one's place, except for what a person or a

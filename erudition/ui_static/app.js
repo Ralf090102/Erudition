@@ -176,11 +176,11 @@ addEventListener("home-changed", () => {
   else rail.drawRail();
 });
 
-/* What the page shows: Home's document, which the rail reads too, and what
-   the view follows. */
+/* What the page shows: Home's document, which the rail reads too, the look,
+   and what the view follows. */
 live.follow(() => {
-  const own = VIEWS[S.route.name].follows?.() ?? [];
-  return own.some(topic => topic.name === rail.followed.name) ? own : [rail.followed, ...own];
+  const own = VIEWS[S.route.name].follows?.() ?? [], everywhere = [rail.followed, settings.followed];
+  return [...everywhere.filter(topic => !own.some(({name}) => name === topic.name)), ...own];
 });
 /* A view that follows nothing is read again when its tab is shown again, when
    its server is back and when a day ends. */

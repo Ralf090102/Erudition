@@ -16,7 +16,7 @@ import pytest
 import ui_world
 from page_world import git
 from test_ui_server import start  # noqa: F401  (fixture)
-from erudition import access, home, project
+from erudition import access, home, objectives, project
 from erudition.access import load_lock
 
 NOW = ui_world.NOW
@@ -134,7 +134,7 @@ def test_eighty_decisions_give_the_newest_three_and_their_number(vault):
     """The others are asked for on their own; the activity has them all."""
     eighty_decisions(vault)
     found = doc(vault)
-    assert {key for key in found["decisions"]} == {"items", "total"} and found["decisions"]["total"] == 80
+    assert {key for key in found["decisions"]} == {"items", "total", "stamp"} and found["decisions"]["total"] == 80
     assert [item["date"] for item in found["decisions"]["items"]] == ["2026-01-28", "2026-01-28", "2026-01-27"]
     assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 6_000
     assert found["activity"]["total"] == 80
@@ -148,6 +148,22 @@ def test_decisions_spilled_to_a_note_beside_it_are_read_as_its_own(vault):
     note(vault, "01-Projects/Shop/Shop-Decisions.md", "---\ntags:\n- shop\n---\n# Shop decisions\n\nPart of [[Shop]].\n\n"
          "- 2026-03-01: One form. Why: simpler.\n- 2026-03-04: Two ovens. Beat: one oven.\n")
     assert [item["decision"] for item in decided(vault)] == ["Two ovens.", "One form."]
+
+
+def test_an_old_decision_that_is_reworded_changes_the_document(vault):
+    """It isn't among those the document brings, nor on the activity's first
+    page: an open page, which has them all, learns from it that they changed."""
+    eighty_decisions(vault)
+    before = doc(vault)
+    assert doc(vault) == before
+    text = (vault / SHOP).read_text(encoding="utf-8")
+    note(vault, SHOP, text.replace("Decision 0. Why: a reason", "Decision 0. Why: another reason"))
+    after = doc(vault)
+    assert after["decisions"]["items"] == before["decisions"]["items"] and after["decisions"]["stamp"] != before["decisions"]["stamp"]
+    assert after["activity"] == before["activity"]
+    note(vault, SHOP, text.replace("Decision 0. Why", "Decision nought. Why"))
+    later = doc(vault)
+    assert later["activity"]["items"] == before["activity"]["items"] and later["activity"]["stamp"] != before["activity"]["stamp"]
 
 
 def row(title: str, rel: str | None = SHOP, state: str = "working", thread: str = "t-1") -> dict:
@@ -182,6 +198,26 @@ def test_objectives_open_first_then_done_newest_first(vault):
         ("Queue failed payments", "Now", "2026-03-09"), ("Record why a payment failed", "Now", "2026-03-02"),
         ("An old one", "Later", None)]
     assert (goals["done"], goals["total"], goals["writable"]) == (3, 6, True)
+
+
+ODD_LINES = ["- [ ] Retry a failed card payment twice", "- [x] Queue failed payments \u2705 2026-03-09", "* [X] A star \u2705 2026-03-01 ^star  ",
+             "- [ ] Water daily \u27052026-01-01 \U0001f4c5 2027-01-01 ^water", "- [ ] ", "  - [ ] Bake \U0001f370 for ten", "\t- [ ] - [ ] twice"]
+
+
+def test_an_objective_is_told_once_and_a_tick_can_still_name_its_line(vault):
+    """`before` and `after` are what its line holds around its text. Only a
+    line with a stamp in the middle of its text is given whole beside it."""
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Objectives\n### Now\n" + "\n".join(ODD_LINES) + "\n### Later\n")
+    goals = doc(vault)["objectives"]
+    lines = {item["text"]: item.get("line") or item["before"] + item["text"] + item["after"] for item in goals["items"]}
+    assert sorted(lines.values()) == sorted(ODD_LINES)
+    assert [text for item in goals["items"] if "line" in item for text in [item["text"]]] == ["Water daily \U0001f4c5 2027-01-01"]
+    told = json.dumps(goals, ensure_ascii=False)
+    assert all(told.count(text) == 1 for text in ("Retry a failed card payment twice", "Queue failed payments", "A star", "Bake"))
+    assert goals["sections"] == ["Now", "Later"]
+    for text in ("Retry a failed card payment twice", "Water daily \U0001f4c5 2027-01-01", "Bake \U0001f370 for ten"):
+        said = objectives.change(ui_world.config(), SHOP, {"do": "tick", "line": lines[text]}, today=NOW.date())
+        assert said["state"] == "done", (text, said)
 
 
 @pytest.mark.parametrize("title, matched", [
@@ -464,7 +500,8 @@ def test_all_decisions_are_given_under_the_projects_own_access(start, vault, tmp
 
     status, given = ask("/api/decisions", {"path": BAKERY})
     assert (status, list(given), len(given["items"])) == (200, ["items"], 80)
-    assert ask("/api/project", {"path": BAKERY})[1]["decisions"] == {"items": given["items"][:3], "total": 80}
+    newest = ask("/api/project", {"path": BAKERY})[1]["decisions"]
+    assert (newest["items"], newest["total"]) == (given["items"][:3], 80)
     for path in ("01-Projects/Diary/Diary.md", "01-Projects/Nope/Nope.md", "01-Projects/Bakery/Oven.md"):
         assert ask("/api/decisions", {"path": path}) == ask("/api/project", {"path": path})
     assert ask("/api/decisions", {"path": "01-Projects/Diary/Diary.md"})[0] == 404
