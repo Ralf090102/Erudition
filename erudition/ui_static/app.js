@@ -4,7 +4,7 @@
 import {S, $, address, edits, isChanged, routeOf, onDraw} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
@@ -203,12 +203,12 @@ function settle() {
   if (!restore) return;
   S.restore = null;
   S.hold = restore.top;
-  const name = S.route.params.get("at"), heading = !restore.top && name && headingAt(name);
+  const isNew = !restore.top && !restore.asLeft, name = S.route.params.get("at"), heading = isNew && name && headingAt(name);
   if (heading) heading.scrollIntoView();
   else scrollTo(0, restore.top);
   if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
-  if (opened && !restore.top) $(`memory-${opened}`)?.scrollIntoView();
+  if (opened && isNew) $(`memory-${opened}`)?.scrollIntoView();
 }
 /* An image that arrives moves what is below it; stay until the reader moves. */
 addEventListener("grown", () => { if (S.hold) scrollTo(0, S.hold); });
@@ -252,6 +252,7 @@ function enter() {
   app.classList.add("entering");
 }
 function header() {
+  rail.drawStrip();
   rail.arrived();
   if (S.route.name !== "search") $("q").value = "";
 }
@@ -292,7 +293,32 @@ async function begin() {
   if (!S.key) return sayOnly(loggedOut());
   ping();
   await look.load();
+  pickUp();
   arrive();
+}
+
+/* --- to another machine's page and back --- */
+
+/* What the tab leaves for another machine's page: that page is another
+   document, so this one is made anew on the way back. */
+function setAside() {
+  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
+}
+/* By the browser's Back to the entry it was left at, or by the other page's
+   link to this one, which names no view. What its address asked for was done
+   before. */
+function pickUp() {
+  const trip = JSON.parse(kept("trip")), known = history.state?.id;
+  keep("trip", null);
+  if (!trip || (known ? known !== trip.id : location.hash)) return;
+  if (!known) history.replaceState({id: trip.id, from: null, top: trip.top}, "", trip.at || "#/");
+  for (const key of trip.open) S.open.add(key);
+  for (const key of trip.all) S.all.add(key);
+  S.filter = trip.filter;
+  left.set(trip.id, {top: trip.top, asLeft: true});
+  if (!trip.line || $("capture-text").value) return;
+  $("capture-text").value = trip.line;
+  $("capture-text").dispatchEvent(new Event("input"));
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
@@ -316,9 +342,15 @@ onReturn(() => {
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));
-addEventListener("pageshow", event => { if (event.persisted) shownAgain(); });
+addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  keep("trip", null);
+  rail.stay();
+  shownAgain();
+});
 addEventListener("pagehide", () => {
   if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
+  if (S.entry && rail.isGoing()) setAside();
   sendWaiting();
   sendLeaving();
   bye();

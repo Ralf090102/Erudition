@@ -18,31 +18,48 @@ export function keep(name, value) {
     value ? sessionStorage.setItem(name, value) : sessionStorage.removeItem(name);
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
-/* Out of the storage with the key, and with the look that look.js keeps for its login. */
+/* Out of the storage with the key, and with what is kept for its login: the
+   look, whose page it is, and what app.js keeps for the way back. */
 export function dropKey() {
-  keep("key", null);
-  keep("look", null);
+  for (const name of ["key", "look", "elsewhere", "trip"]) keep(name, null);
 }
 export function recall() {
   S.key ??= kept("key");
   S.thread ??= kept("thread");
+  S.elsewhere ??= JSON.parse(kept("elsewhere"));
+}
+/* Whose page it is and from where it is seen, as the server says it with a
+   login and with the look (state.js). */
+export function seenFrom(elsewhere) {
+  S.elsewhere = elsewhere ?? null;
+  keep("elsewhere", S.elsewhere && JSON.stringify(S.elsewhere));
 }
 /* False when the server is gone; a link that is used up leaves the tab as it was. */
 export async function logIn(token) {
   const answer = await ask("/api/login", {token});
   if (!answer?.ok) return !!answer;
   dropKey();
-  ({key: S.key, thread: S.thread} = await answer.json());
+  const said = await answer.json();
+  ({key: S.key, thread: S.thread} = said);
+  seenFrom(said.elsewhere);
   keep("key", S.key);
   keep("thread", S.thread);
   count("open");
   return true;
 }
 
-const again = () => S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
-export const loggedOut = () => S.thread ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
+/* A page of this machine has this address, and another machine's has a name:
+   by that a tab without a login tells, which knows neither machine's. */
+const isAway = () => location.hostname !== "127.0.0.1";
+const again = () => S.elsewhere ? `Go back to ${S.elsewhere.visitor} and open ${S.elsewhere.host} again.`
+  : isAway() ? "Open this page from Erudition on your other machine."
+  : S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
+export const loggedOut = () => S.thread || isAway() ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
 const OTHER = () => `Another program uses Erudition's address. ${again()}`;
-const STOPPED = () => !S.key ? `Erudition has stopped. ${again()}`
+/* Whether another machine's server stopped or its page was closed to this one
+   can't be told: only the first comes back by itself. */
+const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't answer. ${S.loadedAt ? `This page is from ${time(S.loadedAt)}. ` : ""}${again()}`
+  : !S.key ? `Erudition has stopped. ${again()}`
   : `Erudition has stopped. This page ${S.loadedAt ? `is from ${time(S.loadedAt)} and ` : ""}comes back by itself.`;
 const UPDATED = "Erudition was updated. This page reloads once your text is saved.";
 /* The bar at the top. The same words aren't put there twice: a screen reader
@@ -69,8 +86,8 @@ export function startOver() {
   S.out = true;
   S.entry = null;
   edits.clear();
-  for (const id of ["app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
-  $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
+  for (const id of ["away", "app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
+  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
   $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();
@@ -103,6 +120,9 @@ const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).pa
 /* What is asked at the same time shares one proof: true, false when the page
    already says why there is none, null when nobody answered. */
 const isOurs = () => proving ??= hello().finally(() => { proving = null; });
+/* For another machine's stopped server its Tailscale answers, and no program
+   of ours: that is nobody. */
+const isNobody = answer => isAway() && !answer.ok && !answer.headers.get("Content-Type")?.startsWith("application/json");
 /* The proof is made for the address it is asked at, so a program that passes
    the question on to our server elsewhere has the wrong one. A tab that got a
    wrong one keeps its key in memory alone: a reload would hand what the
@@ -117,6 +137,7 @@ async function hello() {
   } catch {
     return null;
   }
+  if (isNobody(answer)) return null;
   const said = answer.ok ? await answer.json().catch(() => null) : null;
   const secret = await crypto.subtle.importKey("raw", hash, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
   const says = async word => hex(await crypto.subtle.sign("HMAC", secret, text.encode(`${word} ${location.origin}`)));
@@ -185,12 +206,13 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
   } catch {
     return unanswered(path === CHANGES || !!signal?.aborted);
   }
+  if (isNobody(answer)) return unanswered(path === CHANGES);
   missed = 0;
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
     if (reason === "access" || reason === "login") {
       dropKey();
-      return leave(reason === "access" ? "This account no longer has access." : ENDED()), null;
+      return leave(reason === "access" ? `This account no longer has access${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}.` : ENDED()), null;
     }
   }
   if (S.out && !login) return null;

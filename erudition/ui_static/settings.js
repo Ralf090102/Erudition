@@ -3,22 +3,24 @@
    address (`#/settings/<tab>`), so a tab can be linked and Back works.
    Appearance, Home and Context window change settings; Account and access
    shows a work account its own access and lets the owner change every
-   other's (access.js); Machines only shows what the server gives, and so does
-   About but for the look for new versions.
+   other's (access.js); Machines shows what the server gives and, under it, who
+   may open this page from another machine (machines.js); About only shows,
+   but for the look for new versions.
 
    A row is a name, one line about it and its control on the right. A
    control saves on change and says "Saved" by its row; a refused save puts
    the control back and says why. */
 
-import {S, address, draw, drawSoon, say} from "./state.js";
+import {S, address, draw, drawSoon, here, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
 import {call, bye, dropKey, keep, startOver} from "./server.js";
 import * as look from "./look.js";
 import * as captures from "./capture.js";
 import * as access from "./access.js";
+import * as machines from "./machines.js";
 import * as drafts from "./drafts.js";
-import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
+import {homeDoc, homeFailed, refresh, drawRail, opensHere} from "./rail.js";
 import {bar} from "./ridge.js";
 
 const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Context window"],
@@ -37,6 +39,7 @@ const V = {asked: 0, loaded: false, error: null, tabbed: null, turn: 0, pending:
 export async function load() {
   refresh();
   if (isOnAccess()) access.load();
+  machines.load();
   const turn = ++V.asked, answer = await call("/api/look", {});
   if (turn !== V.asked) return;
   V.error = answer.error ?? null;
@@ -190,7 +193,7 @@ function homeTab() {
   return [
     row("idle_hours", "Idle threads", "How long a thread stays on Home after its last turn. 0 shows only working and waiting threads.",
       number("idle_hours", 0, 24, "hours")),
-    row("machines", "Threads on other machines", "Home lists this machine's threads only: how full another machine's threads are can't be read. The Machines tab lists every machine.",
+    row("machines", "Threads on other machines", here("Home lists this machine's threads only: how full another machine's threads are can't be read. The Machines tab lists every machine."),
       h("span", {class: "mono muted"}, "Not shown")),
     row("today_lines", "Lines in Today", "How many Log lines the Today column shows before Show all.", number("today_lines", 5, 50, "lines")),
     row("open_in_threads", "Open the page beside every new thread", "When a thread starts, its agent opens this page beside it.", toggle("open_in_threads")),
@@ -229,13 +232,13 @@ function machinesTab(doc) {
   if (!list.length) return muted("No machine has reported yet.");
   /* A row's key becomes element ids: by place in the list, never by the
      name a machine chose, which may hold anything and repeat. */
-  return list.map((machine, at) => {
+  return [list.map((machine, at) => {
     const seen = machine.last_seen ? `last reported ${moment(machine.last_seen)}` : "no report yet";
     const state = [STATES[machine.state] ?? capital(machine.state), Number.isInteger(machine.threads) ? plural(machine.threads, "thread") : null];
-    return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `This machine · ${seen}` : capital(seen),
+    return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `${S.elsewhere ? "This page's machine" : "This machine"} · ${seen}` : capital(seen),
       h("span", {class: "state"}, h("span", {class: machine.state === "ok" ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
         h("span", {class: "small"}, state.filter(Boolean).join(" · "))));
-  });
+  }), machines.machinesPart(row, viewer(doc) === "personal")];
 }
 const FONTS = [["Anton", "anton"], ["Montserrat", "montserrat"], ["DM Mono", "dm-mono"]];
 const LOOKS = "Asks PyPI, where Erudition is published, for the newest version once a day while this page is open. It sends nothing about you or your notes.";
@@ -243,22 +246,32 @@ function aboutTab(doc) {
   const about = doc.about ?? {version: doc.erudition, vault_pin: null}, toFix = doc.rail?.counts?.health_to_fix;
   return [
     row("version", "Version", `Erudition ${about.version}.${about.vault_pin ? ` This vault pins ${about.vault_pin}.` : ""}`),
-    row("new_versions", "Look for new versions", `${LOOKS} Off for one account is off for all on this machine.`,
+    row("new_versions", "Look for new versions", here(`${LOOKS} Off for one account is off for all on this machine.`),
       V.loaded && S.look ? choices("new_versions", [["daily", "Daily"], ["off", "Off"]]) : null, V.error ? h("small", {class: "bad"}, `Settings couldn't be loaded: ${reason(V.error)}.`) : null),
     row("health", "Health", Number.isInteger(toFix) ? h("a", {href: address("health"), "data-k": "about health"}, toFix ? `${toFix} to fix` : "Nothing to fix")
       : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
     row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,
       h("small", {class: "licences"}, FONTS.map(([name, file]) => h("a", {href: `/fonts/${file}-OFL.txt`, "data-k": `licence ${file}`}, `${name} licence`)))),
-    row("sign_out", "Sign out", "Ends this tab's login. To open the page again, run erudition ui, or ask the agent in the thread.",
+    row("sign_out", "Sign out", `${whatEnds(doc)} To open the page again, ${toReopen("erudition ui")}`,
       btn("Sign out of this page", signOut, "sign out")),
   ];
+}
+/* A tab has a login of its own on each machine whose page it opened, and
+   signing out ends the one of the page it stands on. */
+const STAYS = "stays: sign out there too, or close the tab.", eitherOf = new Intl.ListFormat("en-GB", {type: "disjunction"});
+function whatEnds(doc) {
+  if (S.elsewhere) return `Ends this tab's login on ${S.elsewhere.host}. Its login on ${S.elsewhere.visitor} ${STAYS}`;
+  const others = opensHere();
+  if (!others.length) return "Ends this tab's login.";
+  return `Ends this tab's login on ${doc.rail.machines.find(machine => machine.this_machine).name}. If this tab also opened the page of ${eitherOf.format(others)}, its login there ${STAYS}`;
 }
 /* Waits for the drafts that are held and the lines on their way to the
    inbox, and stays when one didn't arrive. What it says of a draft follows
    the answer that comes after all. Then it says goodbye and ends the
    key on the server, and forgets it: with no key the page asks nothing, and
    its next load shows the signed-out words once (server.js reads `parting`). */
-const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+const toReopen = command => S.elsewhere ? `go back to ${S.elsewhere.visitor} and open ${S.elsewhere.host} again.` : `run ${command}, or ask the agent in the thread.`;
+const SIGNED_OUT = () => `You signed out of this page. To open it again, ${toReopen("`erudition ui`")}`;
 const LEFT = "You left this page, but Erudition didn't answer: its login ends by itself within 7 days.";
 let signingOut = false;
 async function signOut() {
@@ -295,7 +308,7 @@ async function sendAndLeave() {
     return draw();
   }
   dropKey();
-  keep("parting", ended ? SIGNED_OUT : LEFT);
+  keep("parting", ended ? SIGNED_OUT() : LEFT);
   S.key = null;
   startOver();
 }
@@ -313,11 +326,12 @@ export function enter(route) {
   if (V.tabbed && S.restore) S.restore.focus = `tab ${V.tabbed}`;
   V.tabbed = null;
   access.arrive();
+  machines.arrive();
   load(route);
 }
 const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
 function body(tab) {
-  if (KEPT.has(tab)) return [h("p", {class: "kept muted"}, "Kept for this account, on this machine."), keptBody(tab)];
+  if (KEPT.has(tab)) return [h("p", {class: "kept muted"}, here("Kept for this account, on this machine.")), keptBody(tab)];
   const doc = homeDoc();
   if (!doc) return homeFailed() ? failed("This tab couldn't be loaded.", `${reason(homeFailed())}.`, load) : muted("Loading");
   return BODIES[tab](doc);
@@ -335,7 +349,7 @@ export function view(el, route) {
     [body(tab)].flat(Infinity).filter(Boolean)));
 }
 export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error
-  : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady());
+  : !!(homeDoc() || homeFailed()) && (tabOf(route)[0] !== "access" || access.isReady()) && (tabOf(route)[0] !== "machines" || machines.isReady());
 export const title = () => "Settings";
 export function band() {
   const doc = homeDoc(), counts = doc ? [doc.rail?.account?.vault ? {label: "Vault", value: doc.rail.account.vault} : null,

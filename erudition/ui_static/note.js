@@ -52,8 +52,8 @@ const PLAIN = new Set("h1 h2 h3 h4 h5 h6 p ul blockquote thead tbody tr strong e
 const ALIGNED = new Set(["left", "center", "right"]);
 const WEB = /^(https?:\/\/|mailto:)/i;
 
-const node = (tree, open) => typeof tree === "string" ? tree : element(tree, open);
-const all = (kids, open) => glued(kids.map(kid => node(kid, open)));
+const node = (tree, note) => typeof tree === "string" ? tree : element(tree, note);
+const all = (kids, note) => glued(kids.map(kid => node(kid, note)));
 /* Code and the stop after it stay on one line: a comma never starts one (F10). */
 const STOP = /^[,.;:!?)\]]+/;
 function glued(nodes) {
@@ -75,24 +75,24 @@ const isTask = kids => isTag(kids[0], "check") || (isTag(kids[0], "p") && isTag(
 const startOf = attrs => Number.isInteger(attrs.start) ? attrs.start : null;
 const words = tree => typeof tree === "string" ? tree : tree[2].map(words).join("");
 
-function element([tag, attrs, kids], open) {
-  if (PLAIN.has(tag)) return h(tag, {}, all(kids, open));
+function element([tag, attrs, kids], note) {
+  if (PLAIN.has(tag)) return h(tag, {}, all(kids, note));
   switch (tag) {
-    case "ol": return h("ol", {start: startOf(attrs)}, all(kids, open));
-    case "li": return h("li", {class: isTask(kids) ? "task" : null}, all(kids, open));
-    case "td": case "th": return h(tag, {class: ALIGNED.has(attrs.align) ? attrs.align : null}, all(kids, open));
-    case "table": return h("div", {class: "wide", tabindex: 0, role: "region", "aria-label": "Table"}, h("table", {}, all(kids, open)));
-    case "pre": return h("pre", {tabindex: 0}, h("code", {}, all(kids, open)));
-    case "a": return WEB.test(attrs.href) ? h("a", {href: attrs.href, target: "_blank", rel: "noopener noreferrer"}, all(kids, open)) : all(kids, open);
-    case "note": return h("a", {href: address("note", attrs.path, {at: attrs.at}), "data-k": `note ${attrs.path} ${attrs.at ?? ""}`}, all(kids, open));
+    case "ol": return h("ol", {start: startOf(attrs)}, all(kids, note));
+    case "li": return h("li", {class: isTask(kids) ? "task" : null}, all(kids, note));
+    case "td": case "th": return h(tag, {class: ALIGNED.has(attrs.align) ? attrs.align : null}, all(kids, note));
+    case "table": return h("div", {class: "wide", tabindex: 0, role: "region", "aria-label": "Table"}, h("table", {}, all(kids, note)));
+    case "pre": return h("pre", {tabindex: 0}, h("code", {}, all(kids, note)));
+    case "a": return WEB.test(attrs.href) ? h("a", {href: attrs.href, target: "_blank", rel: "noopener noreferrer"}, all(kids, note)) : all(kids, note);
+    case "note": return h("a", {href: address("note", attrs.path, {at: attrs.at}), "data-k": `note ${attrs.path} ${attrs.at ?? ""}`}, all(kids, note));
     case "check": {
       const box = h("input", {type: "checkbox", disabled: true, "aria-label": attrs.done ? "Done" : "Open"});
       box.checked = attrs.done === true;
       return box;
     }
     case "image": return picture(attrs);
-    case "gap": return h("div", {class: "gap"}, muted(`Only Obsidian can draw this (${attrs.what}). `, inObsidian(open, "Open in Obsidian")), h("pre", {tabindex: 0}, h("code", {}, all(kids, open))));
-    default: return all(kids, open);
+    case "gap": return h("div", {class: "gap"}, muted(`Only Obsidian can draw this (${attrs.what}). `, inObsidian(note, "Open in Obsidian")), h("pre", {tabindex: 0}, h("code", {}, all(kids, note))));
+    default: return all(kids, note);
   }
 }
 /* An image needs the tab's key, so it is fetched, not linked, and takes the
@@ -126,16 +126,16 @@ const opens = url => new Promise(done => {
 /* The note's own first heading is its title, so the name isn't said twice. */
 function headed(note) {
   const own = note.blocks[0]?.[0] === "h1";
-  return [title(own ? all(note.blocks[0][2], note.open) : note.title), own ? note.blocks.slice(1) : note.blocks];
+  return [title(own ? all(note.blocks[0][2], note) : note.title), own ? note.blocks.slice(1) : note.blocks];
 }
 /* In a project's note the list under "Objectives" is the one to tick. Text
    that stands there besides the list stays. */
 function withObjectives(note, blocks) {
-  if (!note.objectives) return all(blocks, note.open);
+  if (!note.objectives) return all(blocks, note);
   const live = [h("h2", {}, "Objectives"), block(note.path)], [start, end] = objectivesAt(blocks);
-  if (start < 0) return [live, all(blocks, note.open)];
+  if (start < 0) return [live, all(blocks, note)];
   const rest = blocks.slice(start + 1, end).filter(tree => tree[0] !== "h3" && !onlyTasks(tree));
-  return [all(blocks.slice(0, start), note.open), live, all(rest, note.open), all(blocks.slice(end), note.open)];
+  return [all(blocks.slice(0, start), note), live, all(rest, note), all(blocks.slice(end), note)];
 }
 function objectivesAt(blocks) {
   const start = blocks.findIndex(tree => tree[0] === "h2" && words(tree).trim() === "Objectives");
@@ -146,14 +146,14 @@ function objectivesAt(blocks) {
    what is done struck through as in the list to tick. */
 function toRead(note, blocks) {
   const [start, end] = WITH_OBJECTIVES.includes(typeOf(note)) ? objectivesAt(blocks) : [-1, -1];
-  return glued(blocks.map((tree, at) => start >= 0 && at > start && at < end ? unboxed(tree, note.open) : node(tree, note.open)));
+  return glued(blocks.map((tree, at) => start >= 0 && at > start && at < end ? unboxed(tree, note) : node(tree, note)));
 }
 const isList = tree => ["ul", "ol"].includes(tree[0]);
-const unboxed = (tree, open) => isList(tree) ? h(tree[0], {start: startOf(tree[1])}, tree[2].map(item => unboxedItem(item[2], open))) : node(tree, open);
-function unboxedItem(kids, open) {
+const unboxed = (tree, note) => isList(tree) ? h(tree[0], {start: startOf(tree[1])}, tree[2].map(item => unboxedItem(item[2], note))) : node(tree, note);
+function unboxedItem(kids, note) {
   const flat = isTag(kids[0], "p") ? [...kids[0][2], ...kids.slice(1)] : kids, box = isTag(flat[0], "check") ? flat[0] : null;
   const own = flat.filter(kid => kid !== box && !isList(kid)), done = box?.[1].done === true;
-  return h("li", {class: done ? "done" : null}, h("div", {}, done ? h("span", {class: "unseen"}, "Done: ") : null, all(own, open)), flat.filter(isList).map(list => unboxed(list, open)));
+  return h("li", {class: done ? "done" : null}, h("div", {}, done ? h("span", {class: "unseen"}, "Done: ") : null, all(own, note)), flat.filter(isList).map(list => unboxed(list, note)));
 }
 const onlyTasks = ([tag, , kids]) => ["ul", "ol"].includes(tag) && kids.every(item => isTask(item[2]) && item[2].every(kid => !["ul", "ol"].includes(kid[0]) || onlyTasks(kid)));
 
@@ -167,7 +167,7 @@ function view() {
   if (!note) return [title(stem(S.route.arg)), N.error ? [refusal(N.error, load), unsaved(S.route.arg)] : muted("Loading")];
   const {heading, blocks, text, properties, lost, isFound, cut} = drawn(note, S.route.params, withObjectives);
   if (isFound) land();
-  const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
+  const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note, "Open in Obsidian", "button")),
     muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties, text, cut,
     note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
   return h("div", {class: "reading"}, article, contents(note.path, blocks));

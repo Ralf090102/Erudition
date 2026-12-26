@@ -512,7 +512,8 @@ class _Home:
     def rail(self, live: Live, waiting: dict[str, Any]) -> dict[str, Any]:
         """The side rail: counts, the viewer's projects with their threads
         and objectives, its machines, whose page it is, and what couldn't
-        be found for its threads."""
+        be found for its threads. `opens_pages` stands there once a machine's
+        page can be opened from another machine."""
         pages, paired = self._other_pages()
         return {
             "counts": {"memories": len(live.memories), "log_today": self._log_today(), "health_to_fix": self._to_fix(),
@@ -524,6 +525,7 @@ class _Home:
                           "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None),
                           **({} if machine.this_machine else {"has_page": machine.host in pages, "paired": machine.host in paired})}
                          for machine in self.machines],
+            **({"opens_pages": True} if door.RELEASED else {}),
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
             "capture": self.sources.value("inbox", functools.partial(
                 capture.has_inbox, self.vault, self.view and dataclasses.replace(self.view, scan=None))),

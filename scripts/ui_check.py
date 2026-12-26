@@ -918,6 +918,13 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
         sites.append(Site(browser, vault, **context))
         return sites[-1]
 
+    def beside(made: Callable[[Browser, Path], Site]) -> Site:
+        """Another kind of `Site`, in a folder of its own."""
+        folders.append(Path(tempfile.mkdtemp(prefix="ui-check-")))
+        sites.append(made(browser, folders[-1]))
+        return sites[-1]
+
+    site.beside, site.made = beside, sites  # type: ignore[attr-defined]
     try:
         yield site
         trouble = [text for s in sites for text in s.trouble]
@@ -929,7 +936,7 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-VIEWS = ("shell", "home", "thread", "project", "settings", "views")
+VIEWS = ("shell", "home", "thread", "project", "settings", "views", "machines")
 
 
 def all_checks() -> list[tuple[str, Callable[..., None]]]:
@@ -945,14 +952,15 @@ def all_checks() -> list[tuple[str, Callable[..., None]]]:
 
 
 @contextmanager
-def pictured(browser: Browser, path: Path) -> Iterator[None]:
-    """Every page as it is when a check fails."""
+def pictured(site: Callable[..., Site], path: Path) -> Iterator[None]:
+    """Every page as it is when a check fails, and what they logged."""
     try:
         yield
     except Exception:
-        for n, page in enumerate(page for context in browser.contexts for page in context.pages):
+        for n, page in enumerate(page for one in site.made for page in one.context.pages):  # type: ignore[attr-defined]
             with suppress(PlaywrightError):
                 page.screenshot(path=f"{path}-{n}.png", full_page=True)
+        print("the pages logged:", *[text for one in site.made for text in one.trouble], sep="\n  ")  # type: ignore[attr-defined]
         raise
 
 
@@ -971,7 +979,7 @@ def main() -> int:
         for name, check in checks:
             started = time.monotonic()
             try:
-                with world(browser) as site, pictured(browser, args.shots / f"failed-{name}"):
+                with world(browser) as site, pictured(site, args.shots / f"failed-{name}"):
                     check(*[site, args.shots][: 1 + ("shots" in check.__annotations__)])
                 print(f"ok   {name.replace('_', ' ')} ({time.monotonic() - started:.0f} s)", flush=True)
             except Exception:  # noqa: BLE001

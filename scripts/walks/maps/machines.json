@@ -1,0 +1,23 @@
+{
+  "left_out": [
+    {"k": "rail machine *", "why": "a walk has one machine, and before `door.RELEASED` is on no name in the sidebar leads anywhere; scripts/ui_checks/machines.py goes to the other machine and back"},
+    {"k": "rail pair again", "why": "as `rail machine *`: it stands in what is said when the other machine forgot the pairing"},
+    {"k": "back to visitor", "why": "as `rail machine *`: it stands on another machine's page only"},
+    {"k": "machine pages", "why": "the switch stands only once `door.RELEASED` is on; scripts/ui_checks/machines.py turns it on and off, also with a reload and a lost answer in between"},
+    {"k": "machine pages again", "why": "as `machine pages`"},
+    {"k": "code show", "why": "as `machine pages`"},
+    {"k": "remove *", "why": "as `machine pages`, and only once another machine is paired"},
+    {"k": "remove yes *", "why": "as `remove *`"},
+    {"k": "remove no *", "why": "as `remove *`"},
+    {"k": "typed *", "why": "as `machine pages`: the field for a code that another machine shows"},
+    {"k": "pair code *", "why": "as `typed *`"},
+    {"k": "look for pages", "why": "as `machine pages`"},
+    {"k": "code", "why": "a heading that only holds the focus"},
+    {"k": "paired", "why": "a heading that only holds the focus"},
+    {"k": "enter", "why": "a heading that only holds the focus"},
+    {"k": "#away", "why": "the strip above another machine's page, which is no control: `drawn` takes its `aside` for an `a`"}
+  ],
+  "named": [
+    {"in": "machines.js", "by": "key", "k": ["code", "paired", "enter"]}
+  ]
+}

@@ -2,14 +2,14 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call, read} from "./server.js";
 import {notify} from "./toasts.js";
 import {homeDoc, refresh} from "./rail.js";
 
-const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
+const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
 /* What there is to tidy (v21/15): `given` is what the server said last,
    `whose` the threads it was last drawn for. */
 const T = {asked: 0, given: null, error: null, whose: null};
@@ -48,9 +48,9 @@ async function loadTidy() {
 }
 function enter() {
   const id = S.route.params.get("open");
-  if (id) {
+  if (id && !S.restore?.asLeft) {
     S.open.add(`memory ${id}`);
-    M.filter = "";
+    S.filter = "";
   }
   load();
 }
@@ -248,8 +248,8 @@ function actions(memory, at = "", more = null) {
 const SAME = "same ", UNOPENED = "unopened ";
 /* The groups and the unopened ones that the list holds. */
 function toTidy() {
-  const held = new Map((M.list ?? []).map(memory => [memory.id, memory])), here = ids => ids.map(id => held.get(id)).filter(Boolean);
-  return {same: (T.given?.same ?? []).map(ids => ({ids, memories: here(ids)})).filter(({memories}) => memories.length > 1), unopened: here(T.given?.unopened ?? [])};
+  const held = new Map((M.list ?? []).map(memory => [memory.id, memory])), known = ids => ids.map(id => held.get(id)).filter(Boolean);
+  return {same: (T.given?.same ?? []).map(ids => ({ids, memories: known(ids)})).filter(({memories}) => memories.length > 1), unopened: known(T.given?.unopened ?? [])};
 }
 /* When a memory is from: the day it says it was made, else its file's. */
 function dated(memory) {
@@ -282,8 +282,8 @@ function tidySection({same, unopened}) {
   const part = (label, ...kids) => h("div", {class: "part"}, muted(label), ...kids);
   const inside = [
     same.length ? part("Nearly the same text, or the same name", same.map(group)) : null,
-    unopened.length || isShort || given.untold ? part(`Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`,
-      isShort ? h("p", {}, `This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`)
+    unopened.length || isShort || given.untold ? part(here(`Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`),
+      isShort ? h("p", {}, here(`This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`))
         : given.untold ? h("p", {}, `A command that can't be read, in a thread of ${shortDay(dayOf(new Date(given.untold)))}, may have opened any of them.`)
         : [muted("A search through a whole folder, or a script, may have read one unseen."), ...unopened.map(notOpened)]) : null,
     given.kept ? h("div", {class: "acts"}, muted(`${given.kept} kept`), btn("Bring back", keepNone, "bring back", "text"), told("bring back")) : null].filter(Boolean);
@@ -309,14 +309,14 @@ function view() {
 }
 function drawn() {
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
-  const tidy = toTidy(), words = M.filter.trim().toLowerCase();
+  const tidy = toTidy(), words = S.filter.trim().toLowerCase();
   handOver(tidy.same);
   const shown = M.list.filter(memory => [memory.title, memory.description, memory.text].some(text => text.toLowerCase().includes(words)) || editOf(memory));
   const gone = [...edits.values()].filter(edit => edit.kind === "memory" && !M.list.some(memory => memory.id === edit.id));
   const named = new Map(shown.map(memory => [groupOf(memory), groupName(memory)]));
   const groups = [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)));
-  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { M.filter = event.target.value; draw(); }});
-  box.value = M.filter;
+  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { S.filter = event.target.value; draw(); }});
+  box.value = S.filter;
   return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null,
     M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), newSince(), M.list.length ? [tidySection(tidy), box] : null,
     gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
