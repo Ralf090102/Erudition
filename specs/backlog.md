@@ -79,6 +79,8 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - The page checks run one after another; five parts at once took a quarter of the time (3.9 minutes for 317).
 - **On Windows** a test run that crosses midnight can still fail: test files read the day when they are loaded. Elsewhere `tests/conftest.py` sets a time zone that is far from midnight, one of two (UTC and UTC+8). It can't be just any: two tests in `test_gitsource.py` fail from UTC+9 on, three in `test_digest.py` and one in `test_ui_accounts.py` at UTC-8, since they hold a fixed time in UTC against a day.
 - **Repairs, rare:** a version that an older Erudition installed is called damaged once if a dependency ever ships with a wrong record; two upgrades at once on a damaged version install it twice; an upgrade started from the page while uv's program is in front puts the launcher back without making the version anew.
+- **Files that another program holds** (v22/09, all rare and older than v22): the log of an upgrade loses its earlier lines, a sync forgets that its other step hung lately, a session can be given its hints twice, "no looks for new versions" is passed over once, and the page shows the settings' defaults while their file is held.
+- A settings file that its own owner may not read is refused at each change; 0.24.1 replaced it, with all that it held.
 - `uv tool upgrade --reinstall` fails after an install of Erudition's own, and uv names the setting. Belongs in the README's Recovery section.
 
 ## Not now, by the user

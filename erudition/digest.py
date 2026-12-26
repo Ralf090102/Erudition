@@ -40,7 +40,7 @@ from erudition.manifest import AutomationSpec, ManifestError, machine_name, path
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
-from erudition.dailynote import ensure_workdir
+from erudition.dailynote import Held, ensure_workdir
 from erudition.vault import Vault
 
 if TYPE_CHECKING:
@@ -309,7 +309,11 @@ def run_digest(
     git. The state is saved by merging into the live file: a resolve_pending
     that ran meanwhile wins for its ids."""
     report = Report()
-    data = state.load(ctx.vault)
+    try:
+        data = state.load_to_write(ctx.vault)
+    except Held:
+        report.errors.append(f"nothing was digested: {state.state_path(ctx.vault).name}, which knows the decided drafts, is in use by another program")
+        return report
     if session_id or transcript:
         path = transcript or next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
         if path is None or not path.is_file():

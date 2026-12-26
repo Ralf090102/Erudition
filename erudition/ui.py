@@ -62,7 +62,7 @@ from erudition import logline, memories, memoryuse, objectives, pending, program
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
+from erudition.dailynote import WORKDIR, Held, ensure_workdir, json_to_change, read_json, write_atomic
 from erudition.door import ID_DIGITS, hash_of, proof, same, write_private
 from erudition.git_utils import commit_write
 from erudition.manifest import ManifestError, host_key
@@ -848,7 +848,10 @@ class Address:
 
     def __init__(self, vault: Path):
         self.vault, self.path = vault, vault / WORKDIR / ADDRESS
-        port = read_json(self.path).get("port")
+        try:
+            port, self.is_known = json_to_change(self.path).get("port"), True
+        except Held:
+            port, self.is_known = None, False
         self.kept = port if type(port) is int and port in PORTS else None
 
     def ports(self, leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
@@ -857,8 +860,9 @@ class Address:
         yield 0
 
     def keep(self, port: int) -> None:
-        """Keep the port the server got, unless none of the range was free."""
-        if port not in PORTS or port == self.kept:
+        """Keep the port the server got, unless none of the range was free or
+        another one may be kept, in a file that couldn't be read."""
+        if port not in PORTS or port == self.kept or not self.is_known:
             return
         write_atomic(self.vault, self.path, json.dumps({"port": port}) + "\n")
         if self.kept:
@@ -2333,7 +2337,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
-        except PermissionError:
+        except Held:
             self._json({"error": _VAULT_BUSY}, 503)
         except Exception as exc:  # noqa: BLE001
             self._json({"error": self._unexpected(exc)}, 500)

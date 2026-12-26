@@ -99,3 +99,8 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 **07**
 
 - Group card: a thread card with a chevron before its name; open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
+
+## From 09 and 03, for CLAUDE.md
+
+- Whoever writes something by what a file of `.erudition/` holds (that file with a change, a note, a commit) reads it with `dailynote.json_to_change`, which waits for a file that another program holds and raises `Held`; `read_json` takes such a file for empty, and is for what is only shown.
+- A fault that `scripts/walks/` finds gets a path in `paths/open/` and an entry in `known.json`; its name says rule, view and a cause that `oracle.py` checks, never `*` for a view. Whoever cures it moves its path up to `paths/`: `run.py --saved` is red while an open path holds.

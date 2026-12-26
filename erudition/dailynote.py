@@ -192,13 +192,19 @@ def read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+class Held(PermissionError):
+    """Another program holds the file, so what is in it isn't known."""
+
+
 def json_to_change(path: Path) -> dict:
-    """The JSON object in `path` for a writer that puts it back with a change:
-    empty when there is no file or it holds anything else. It waits for a file
-    that another program holds, and raises that PermissionError in the end,
-    since what is in the file would be lost."""
+    """The JSON object in `path` for a caller that writes something by it, as
+    that file with a change: empty when there is no file or it holds anything
+    else. It waits for a file that another program holds, and raises `Held` in
+    the end, since what it takes for empty would be lost."""
     try:
         data = json.loads(text_in(bytes_in(path)))
+    except PermissionError as exc:
+        raise Held(exc.errno, "it is in use by another program", str(path)) from exc
     except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}

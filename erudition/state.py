@@ -31,6 +31,12 @@ def _with_sessions(data: dict) -> dict:
     return data
 
 
+def load_to_write(vault: Path) -> dict:
+    """The state for a caller that writes a note by it: without it every draft
+    that was decided would come back. Raises `dailynote.Held`."""
+    return _with_sessions(dailynote.json_to_change(state_path(vault)))
+
+
 def save(vault: Path, data: dict) -> None:
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=60)
     sessions = {}
@@ -46,7 +52,7 @@ def save(vault: Path, data: dict) -> None:
 def editing(vault: Path) -> Iterator[dict]:
     """Load, let the caller change, save: all under the state lock."""
     with file_lock(Path(vault) / ".erudition" / "state.lock"):
-        data = _with_sessions(dailynote.json_to_change(state_path(vault)))
+        data = load_to_write(vault)
         yield data
         save(vault, data)
 

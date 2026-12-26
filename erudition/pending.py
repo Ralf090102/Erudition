@@ -49,6 +49,9 @@ class ResolveReport:
     changed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
 
+    def is_unrecorded(self, note: str) -> None:
+        self.unrecorded = f"{self.unrecorded}; {note}" if self.unrecorded else note
+
     def message(self) -> str:
         parts = [
             (self.unreadable, f"⚠️ Could not read, nothing changed there: {', '.join(self.unreadable)}"),
@@ -59,6 +62,16 @@ class ResolveReport:
             (self.unrecorded, f"⚠️ {self.unrecorded}"),
         ]
         return "\n".join(text for wanted, text in parts if wanted) or "Nothing to do."
+
+
+def _tell_the_digest(vault: Path, report: ResolveReport, decided: dict[str, str]) -> None:
+    """The notes are written by now, so this failing is no failure of the
+    decision."""
+    try:
+        for id, status in decided.items():
+            state.mark(vault, id, status)
+    except OSError as exc:
+        report.is_unrecorded(f"The digest isn't told of {', '.join(decided)}, which may be drafted again ({exc.__class__.__name__})")
 
 
 def _copies(lines: list[str], id: str) -> list[int]:
@@ -343,15 +356,13 @@ def resolve_pending(
             report.paths.append(rel)
             for id, _, final in resolved:
                 (report.discarded if final is None else report.approved).append(id)
-                state.mark(vault, id, "discarded" if final is None else "approved")
+            _tell_the_digest(vault, report, {id: "discarded" if final is None else "approved" for id, _, final in resolved})
             when = dt.datetime.now().astimezone().isoformat(timespec="seconds")
             records = [_verdict(by_id[id], draft, final, when) for id, draft, final in resolved]
             try:
                 verdicts.append(vault, records)
             except OSError as exc:
-                ids = ", ".join(r.id for r in records)
-                note = f"Verdict not recorded for {ids} ({exc.__class__.__name__})"
-                report.unrecorded = f"{report.unrecorded}; {note}" if report.unrecorded else note
+                report.is_unrecorded(f"Verdict not recorded for {', '.join(r.id for r in records)} ({exc.__class__.__name__})")
     return report
 
 

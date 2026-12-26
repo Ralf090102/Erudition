@@ -41,7 +41,8 @@ from urllib.parse import unquote
 from erudition import access, commands, inputs, programs, shellfiles, summarise
 from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
-from erudition.dailynote import _retrying, read_json
+from erudition.dailynote import Held as FileHeld
+from erudition.dailynote import _retrying, json_to_change, read_json
 from erudition.manifest import folded, same_path_key
 from erudition.state import _parse as _timestamp
 from erudition.transcript import (
@@ -1001,12 +1002,24 @@ def compacts_at(provider: Provider, record: Record, account: str, cache_dir: Pat
     target = _cache_file(cache_dir, "limit", provider, f"{account}\n{record.model}")
     kept, seen = read_json(target), record.auto_compaction
     if seen and seen.model == record.model and seen.at > _text(kept.get("at")):
-        kept = {"limit": seen.tokens, "at": seen.at}
-        _keep_json(target, kept)
+        kept = _later_limit(target, {"limit": seen.tokens, "at": seen.at})
     if learned := _count(kept.get("limit")):
         return learned
     window = _kept_window(provider, record.model, cache_dir)
     return max(_count(window.get("window")) - _count(window.get("reserved")), 0) or None if "reserved" in window else None
+
+
+def _later_limit(target: Path, seen: dict[str, Any]) -> dict[str, Any]:
+    """Keep `seen`, unless `target` knows a later one: it may have been in use
+    as it was looked at."""
+    try:
+        kept = json_to_change(target)
+    except FileHeld:
+        return seen
+    if _text(kept.get("at")) >= seen["at"]:
+        return kept
+    _keep_json(target, seen)
+    return seen
 
 
 def share_of(tokens: int, limit: int | None) -> float | None:

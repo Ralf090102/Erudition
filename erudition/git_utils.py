@@ -597,6 +597,9 @@ def _undone(vault_path: Path) -> str:
         return f"; {exc}"
 
 
+_CUT_OFF = "a merge was cut off half-way and nothing is committed until it can be undone"
+
+
 def undo_cut_off_merge(vault_path: Path) -> list[str]:
     """Undo what a merge of ours left in the work tree when it was ended
     half-way: notes missing, cut off or already replaced, in no commit and
@@ -608,7 +611,10 @@ def undo_cut_off_merge(vault_path: Path) -> list[str]:
 
     if not cut_off_path(vault_path).exists():
         return []
-    noted = dailynote.read_json(cut_off_path(vault_path))
+    try:
+        noted = dailynote.json_to_change(cut_off_path(vault_path))
+    except dailynote.Held as exc:
+        raise OSError(f"{_CUT_OFF}: {exc.strerror}") from exc
     ids = [str(noted.get(name)) for name in ("head", "upstream", "result")]
     head, upstream, result = ids
     left: list[str] = []
@@ -621,7 +627,7 @@ def undo_cut_off_merge(vault_path: Path) -> list[str]:
                 left = _restore_half_merged(vault_path, head, result)
         except (OSError, subprocess.SubprocessError) as exc:
             why = _not_run(exc, "git timed out" + _left_lock(vault_path))
-            raise OSError(f"a merge was cut off half-way and nothing is committed until it can be undone: {why}") from exc
+            raise OSError(f"{_CUT_OFF}: {why}") from exc
     _forget_merge(vault_path)
     return [f"⚠️ A merge was cut off; {', '.join(left)} may hold what somebody typed and stays as it is"] if left else []
 

@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from erudition import logline
-from erudition.dailynote import WORKDIR, read_json, replace_while, write_bytes_atomic
+from erudition.dailynote import WORKDIR, Held, json_to_change, replace_while, write_bytes_atomic
 from erudition.git_utils import committed_lines, knows_content
 
 RECORD = ".erudition-mirror.json"
@@ -89,6 +89,9 @@ def mirror(memory_dir: Path, target: Path, memory_folder: str, vault: Path | Non
     except TimeoutError:
         busy = f"memory sync skipped: another session is syncing {target}"
         return MirrorReport(False, busy, notice=busy)
+    except Held:
+        in_use = f"memory sync skipped: {target / RECORD} is in use by another program"
+        return MirrorReport(False, in_use, notice=in_use)
 
 
 class _Mirror:
@@ -96,7 +99,7 @@ class _Mirror:
 
     def __init__(self, vault: Path, source: Path, target: Path, memory_folder: str):
         self.vault, self.source, self.target, self.memory_folder = vault, source, target, memory_folder
-        record = read_json(target / RECORD)
+        record = json_to_change(target / RECORD)
         files = record.get("files")
         usable = record.get("schema") == 1 and isinstance(files, dict)
         self.recorded: dict[str, str] = {
