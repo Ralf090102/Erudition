@@ -2199,7 +2199,7 @@ class Server(_Listener):
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
-            if share.is_project_held or (view.account, id) in self.offered:
+            if share.is_unsure or (view.account, id) in self.offered:
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")

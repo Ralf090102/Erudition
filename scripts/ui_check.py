@@ -780,7 +780,7 @@ def sent(s: Site) -> list[dict]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
 
-KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
+KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "day", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
         "version", "line", "key", "group", "session", "host", "status", "type", "since"}
 """Fields the page works with. Every other text is one a note, a name or a
 program could fill. The times among them (`since` with `at`, `modified` and

@@ -146,6 +146,13 @@ def acme(vault) -> access.AccountView:
     return access.AccountView("acme", lock, vault)
 
 
+def test_the_day_is_the_one_where_the_page_runs(vault):
+    """Half past midnight there is still yesterday in UTC."""
+    now = NOW.replace(hour=0, minute=30)
+    assert now.astimezone(dt.timezone.utc).date() < now.date()
+    assert home.build(ui_world.config(), now, home.SeenStore(vault, None))["day"] == now.date().isoformat()
+
+
 def test_the_document_of_a_work_account(vault):
     ui_world.with_acme(vault)
     doc = home.build(ui_world.config(), NOW, home.SeenStore(vault, "acme"), acme(vault))

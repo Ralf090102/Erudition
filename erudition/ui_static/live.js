@@ -61,7 +61,7 @@ export async function loading(name, answer) {
   }
 }
 /* There is no answer, or the server couldn't make one: another time it may. */
-const isLacking = said => !!said.error && !(said.status < 500);
+export const isLacking = said => !!said.error && !(said.status < 500);
 const waitAfter = lacks => Math.min(LOAD_MS * 2 ** (lacks - 1), SELDOM_MS);
 function counted(load, turn) {
   load.newest = turn;
