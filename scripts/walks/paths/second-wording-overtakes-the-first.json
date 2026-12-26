@@ -1,0 +1,18 @@
+{
+  "name": "an objective is saved with other words while its first save is on its way, and those overtake it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a file is held", "n": 77503, "about": "d5", "then": 0},
+    {"do": "reload", "tab": 0},
+    {"do": "go", "tab": 1, "at": "#/thread/thread-shop"},
+    {"do": "press", "tab": 1, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "how": "Enter"},
+    {"do": "press", "tab": 1, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "how": "click"},
+    {"do": "type", "tab": 1, "k": "text reword 1", "text": "Buy typedx15n14x flour"},
+    {"do": "net", "tab": 1, "on": "write", "how": "held", "ms": 4000},
+    {"do": "press", "tab": 1, "k": "save reword 1", "how": "click", "then": 0},
+    {"do": "type", "tab": 1, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "press", "tab": 1, "k": "save reword 1", "how": "click"}
+  ]
+}

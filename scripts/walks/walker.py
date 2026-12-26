@@ -120,6 +120,14 @@ class Chooser:
         is_new = any(not self.met[change, title(one)] for one in them)
         return self.met_least(lot, change, them) if lot.random() < (0.75 if is_new else 0.15) else None
 
+    def writes_on(self, lot: random.Random, change: str) -> bool:
+        """Whether who saves a text goes on writing before it is answered."""
+        so_far = self.met[change, "written on"]
+        if lot.random() >= (0.5 if so_far < 2 else 0.1):
+            return False
+        self.met[change, "written on"] += 1
+        return True
+
     def met_least(self, lot: random.Random, what: str, them: list[dict[str, Any]]) -> dict[str, Any]:
         lot.shuffle(them)
         one = min(them, key=lambda one: self.met[what, title(one)] + (0 if self._is_own((what, title(one))) else 1))
@@ -434,9 +442,6 @@ class Walk:
             step["then"] = LONG
         else:
             self._goes_on(lot, step, f"{step['k'].partition(' ')[0]} with {title(one)}")
-            if len(self.due) == 1 and one["do"] == "net" and one["how"] in ("slow", "held", "never") and lot.random() < 0.8 and (typed := self._unsent()):
-                step["then"] = 0  # who saved goes on writing before it is answered
-                self.due.append({"do": "type", "tab": typed.tab, "k": typed.key, "text": f"typedx{self.number}n{self.taken}x and more"})
         if one["do"] == "net":
             if control and "asks" in control.more and one["how"] in ("failed", "lost", "never") and lot.random() < 0.75:
                 one = {**one, "times": control.more["asks"]}  # else the second asking hides the first one's end
@@ -459,6 +464,13 @@ class Walk:
         """A text that stands in a field of the tab in hand."""
         look = self.one.looks.get(self.tab)
         return next((one for one in reversed(self.one.judge.owed()) if look and one.tab == self.tab and any(one.token in value for _, value, _ in look.fields)), None)
+
+    def _written(self, step: Step) -> str:
+        """The field whose text this step saves, "" when it saves none."""
+        if step["do"] == "type":
+            return step["k"] if step.get("send") else ""
+        look, edit = self.one.looks.get(step["tab"]), step["k"].partition(" ")[2]
+        return next((one.key for one in reversed(self.one.judge.typed) if look and one.tab == step["tab"] and one.edit == edit and any(key == one.key for key, _, _ in look.fields)), "")
 
     def _undo(self, lot: random.Random) -> Step | None:
         """A person takes back what they have just changed, often after another
@@ -563,7 +575,10 @@ class Walk:
             then = lot.choice((0, 0, 0.6, 1.2, None, None, None, None, None, 7.0))
             if then is not None:
                 step["then"] = then
-        if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
+        if (change := self._change(step, self.place(step.get("tab", self.tab)))) and (key := self._written(step)) and self.chooser.writes_on(lot, change):
+            self.due.extend([{**step, "then": 0}, {"do": "type", "tab": step["tab"], "k": key, "text": f"typedx{self.number}n{self.taken}x and more"}])
+            return self._net(step["tab"], lot.choice([one for one in self.one.map.around if one["do"] == "net" and one["of"] == "write" and one["how"] in ("slow", "held")]))
+        if change and (trouble := self.chooser.trouble(lot, change, self._subject(step))):
             return self._in_its_way(lot, step, trouble)
         if change and lot.random() < 0.15:
             self._goes_on(lot, step, change)

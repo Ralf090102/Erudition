@@ -237,6 +237,8 @@ class Judge:
     unheard: dict[tuple[int, str], str] = field(default_factory=dict)
     """Why the page took for failed what was done, by the tab and what it was
     about: tried again, it fails for the same reason."""
+    reworded: dict[tuple[int, str], str] = field(default_factory=dict)
+    """What each form was saved with last."""
     words: dict[str, str] = field(default_factory=dict)
     """What other programs wrote and must stay, with who did."""
     is_unread: bool = False
@@ -517,6 +519,8 @@ class Judge:
         def count() -> int:
             return sum(text.count(one.token) for rel, text in notes(self.disk()).items() if rel.startswith("my-vault/01-Projects/"))
 
+        self.claims = [claim for claim in self.claims if claim.is_left or claim.verb != "reword" or claim.about != self.reworded.get((tab, edit))]
+        self.reworded[tab, edit] = one.token  # who saves the same form again means the last one
         self._claim(tab, "reword", one.token, r"Reworded\.", lambda: None if count() == 1 else f"the notes hold it {count()} times",
                     lambda: None if count() == 0 else f"the notes hold it {count()} times")
 
@@ -810,7 +814,8 @@ class Judge:
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
             failed = [text for text in said if claim.failed.search(text)]
-            if claim.since and any(claim.done.search(text) for text in new) and all(text in claim.since.text for text in failed):
+            ends = [bool(claim.done.search(text)) for text in new if claim.done.search(text) or claim.failed.search(text)]
+            if claim.since and ends and ends[-1] and all(text in claim.since.text for text in failed):
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in look.said)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
@@ -988,27 +993,16 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     stage, place = judge.stage, judge.map.place_of(look.at)
     if place is None or not _can_be_compared(judge, look):
         return None
-    for last in (False, True):
-        with stage.reference(tab, look.at) as fresh:
-            _comes_up(stage, fresh)
-            _open_alike(stage, tab, fresh)
-            own, new = _both_show(judge, tab, fresh, look)
-            found = differences(own, new, judge.map)
-        if not found:
-            judge.is_current(stage.tabs.index(tab), look.at)
-            return None
-        if not last:
-            tab.run("() => __walk.calm()")
-            stage.settle(max([QUIET, *({**LATE, **place.get("late", {})}.get(region([one], own, new), 0) for one in found)]))
+    late = {**LATE, **place.get("late", {})}
+    found, own, new = _twice(judge, tab, look, late)
+    if not found:
+        judge.is_current(stage.tabs.index(tab), look.at)
+        return None
     name, where, later = place["name"], region(found[:1], own, new), ""
     if not place["follows"] and judge.shown.get(stage.tabs.index(tab)) != look.at:
         tab.run("() => __walk.hide(false)")
         stage.settle(QUIET)
-        with stage.reference(tab, look.at) as fresh:
-            _comes_up(stage, fresh)
-            _open_alike(stage, tab, fresh)
-            own, new = _both_show(judge, tab, fresh, look)
-            again = differences(own, new, judge.map)
+        again, own, new = _twice(judge, tab, look, late)
         if not again or tab.run("() => __walk.forms()"):  # a form that only this tab has came up again with what it missed
             where, later = "", ", until its tab is shown again"
         else:
@@ -1030,6 +1024,24 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     told = [one for whose in ("the open tab", "a new tab") for one in [one for one in found if one[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + later, "the open tab shows what a new one shows", "; ".join(lines))
+
+
+def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[list[tuple[str, str, str]], dict[str, list[list[str]]], dict[str, list[list[str]]]]:
+    """What differs in a part of the view that differed two seconds before as
+    well: a thread turns idle in both tabs, but not at the same moment."""
+    parts: set[str] = set()
+    for _ in range(4):
+        with judge.stage.reference(tab, look.at) as fresh:
+            _comes_up(judge.stage, fresh)
+            _open_alike(judge.stage, tab, fresh)
+            own, new = _both_show(judge, tab, fresh, look)
+            found = differences(own, new, judge.map)
+        if not found or any(one[0] in parts for one in found):
+            break
+        parts = {one[0] for one in found}
+        tab.run("() => __walk.calm()")
+        judge.stage.settle(max([QUIET, *(late.get(region([one], own, new), 0) for one in found)]))
+    return [one for one in found if one[0] in parts] or found, own, new
 
 
 def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[dict[str, list[list[str]]], ...]:
