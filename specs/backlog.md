@@ -47,6 +47,9 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 - One of "3 more open" that is opened by the keyboard doesn't get the focus back on Back: that list is folded again by then.
 - In a folded group "Waiting on you" stands under the fullest thread's title, also when another one of the group waits.
+- An account that times it can tell that the owner is looking at a page: a quiet thread of the account, whose project has nothing else of the account's on Home, shows its group after 60 s if the owner looks at a page and has a thread of the same project on Home, and after 600 s else. No name and no number is told.
+- In the panel a group's name of 30 characters loses its last few at most widths from 700 to 1920 px. The tip has it whole.
+- No test sees when a page's goodbye counts as asking for the lists, or when the lists near Home no longer go first.
 
 ## Another machine's page
 
