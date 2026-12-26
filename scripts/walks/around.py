@@ -731,7 +731,7 @@ HOLDS = 5.0
 
 def note_held(stage: Stage, n: int) -> Did | None:
     """Another program holds a file for five seconds: nobody can open it."""
-    path = _file(stage) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
+    path = _file(stage) or (transcript(stage, stage.about) if stage.about in world.THREADS else None) or stage.vault / (world.BAKERY, world.DAILY, world.GARDEN, world.SETTINGS)[n % 4]
     if not path.exists() or str(path) in holds.OWN:
         return None
     stage.hold(path, True)

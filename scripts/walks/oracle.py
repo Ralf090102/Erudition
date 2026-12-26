@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 from walks import around, holds, ledger, world
 from walks.child import REFUSED
@@ -1509,10 +1510,14 @@ class Compared:
 
     def has_failed(self) -> str:
         """What stands beside every view is Home's document, and so is what
-        waits. The last answer to the question for it was none, and nothing
-        here says so."""
-        name = "/api/home"
-        is_so = (self.region().split("/")[0] in ("title", "rail") or self.judge.place(self.look) == "waiting") and self.look.missed.get(name, -1) > self.look.known.get(name, -1)
+        waits; whether a project's objectives can be changed is a question of
+        its own. The last answer to that was none, and nothing here says so."""
+        place, name = self.judge.place(self.look), ""
+        if self.region().split("/")[0] in ("title", "rail") or place == "waiting":
+            name = "/api/home"
+        elif place == "project" and self.region() == "app/Objectives":
+            name = f"/api/objectives {unquote(self.look.at.partition('?')[0]).removeprefix('#/project/')}"
+        is_so = self.look.missed.get(name, -1) > self.look.known.get(name, -1)
         return "as the last question for it failed" if is_so else ""
 
     def differs_in_one_thing(self) -> str:
