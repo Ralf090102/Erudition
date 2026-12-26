@@ -1,6 +1,6 @@
 {
   "name": ["R4", "any/title, as the last question for it failed", ""],
-  "also": [["R4", "any/rail/Erudition, as the last question for it failed", ""]],
+  "also": [["R4", "any/rail/Erudition, as the last question for it failed", ""], ["R4", "thread, as the last question for it failed", ""], ["R4", "project, as the last question for it failed", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

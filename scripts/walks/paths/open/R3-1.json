@@ -3,6 +3,7 @@
   "also": [
     ["R3", "note, until the person stops typing", ""],
     ["R3", "log, until the person stops typing", ""],
+    ["R3", "thread, until the person stops typing", ""],
     ["R3", "project, until the person stops typing", ""],
     ["R3", "objectives, until the person stops typing", ""]
   ],

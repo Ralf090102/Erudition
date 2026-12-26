@@ -1,5 +1,6 @@
 {
   "name": ["R1", "objectives/text, after its note was renamed or deleted", ""],
+  "also": [["R2", "add an objective, after its note was renamed or deleted", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

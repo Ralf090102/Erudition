@@ -775,6 +775,8 @@ class Judge:
 
         self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == was else "its note has it",
                     rights=ledger.objective(tab, "add an objective", note, whole), goes=f"text {edit}")
+        if note not in self.before:
+            self.claims[-1].amid = ", after its note was renamed or deleted"
 
     def _claim_kept(self, tab: int, key: str) -> None:
         """What says that two memories are both to stay leaves the list, and so
@@ -1241,7 +1243,7 @@ class Judge:
         if failed:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
         elif not is_there:
-            self._hold(claim, claim.holds(), "its form went as if it were done")
+            self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
         elif not self.requests(claim, look):
             self._is_dead(claim, look)
 
@@ -1508,6 +1510,13 @@ class Compared:
         is_so = any(at > self.look.known.get(name, -1) for name, at in self.look.missed.items()) or any(0 <= at / 1000 - self.judge.unread_at <= 1 for at in self.look.known.values())
         return "which couldn't be read a moment ago" if says and (is_so or self.judge.was_gone(self.number)) else ""
 
+    def is_told_old(self) -> str:
+        """The view's own document: its last answer was none, and the page says so and doesn't ask again."""
+        about = unquote(self.look.at.partition("?")[0]).partition("/")[2].partition("/")[2]
+        name = {"thread": f"/api/thread {about or self.tab.thread}", "project": f"/api/project {about}"}.get(self.judge.place(self.look), "")
+        is_so = "Not up to date: " in self.look.text and self.look.missed.get(name, -1) > self.look.known.get(name, -1)
+        return "as the last question for it failed" if is_so else ""
+
     def has_failed(self) -> str:
         """What stands beside every view is Home's document, and so is what
         waits; whether a project's objectives can be changed is a question of
@@ -1582,7 +1591,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             one.found = others
             where = one.region()
     if not why:
-        for cause in (one.untold, one.project_is_gone, one.draft_is_taken_for_handled):
+        for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled):
             if why := cause():
                 where = ""
                 break
