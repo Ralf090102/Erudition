@@ -228,6 +228,10 @@ def _left(before: Lines, after: Lines, rights: list[Right]) -> tuple[Lines, Line
     goes, comes = Counter(before) - Counter(after), Counter(after) - Counter(before)
     may_go = {line for line in before if any(one.goes(line, after) for one in rights)}
     may_come = {line for line in after if any(one.comes(line, before) for one in rights)}
+    for one, other in [(one, other) for one in goes for other in comes if any(right.turns(one, other) for right in rights)]:
+        if goes[one] > 0 < comes[other] and (one in may_go) != (other in may_come):  # it became the other one, where it stands: neither went or came alone
+            goes[one] -= 1
+            comes[other] -= 1
     stay: list[Lines] = []
     for whole, moved, may in ((before, goes, may_go), (after, comes, may_come)):
         stay.append([])

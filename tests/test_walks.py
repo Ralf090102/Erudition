@@ -342,6 +342,10 @@ def moves(to: str) -> Callable:
     return lambda files: ledger.move(0, R, "Bake", to, files)
 
 
+def adds_and_ticks(files: dict[str, str]) -> list[ledger.Right]:
+    return [*ledger.new_objective(0, R, "Bake"), *ticks(files)]
+
+
 def adds(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.new_objective(0, R, "Mop")
 
@@ -432,6 +436,8 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     ("what is new is seen", looks_at_what_is_new, {SEEN: '{"at": "a"}'}, {SEEN: '{"at": "b"}'}, False),
     ("what is new is seen by another", looks_at_what_is_new, {SEEN.replace("-acme", ""): '{"at": "a"}'}, {SEEN.replace("-acme", ""): '{"at": "b"}'}, True),
     ("a thread goes to another account", looks_at_what_is_new, {THREAD: '{"account": "acme"}'}, {THREAD: '{"account": "personal"}'}, True),
+    ("one just added and ticked is open again", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
+    ("one just added and ticked is gone", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, ""))}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
 ], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
 def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:

@@ -725,6 +725,9 @@ class Judge:
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
         if control["off"]:
             return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
+        if key.startswith(("objective ", "do move ", "do reword ")):  # what was just added stands there, and is something else from now on
+            words = plain(self._objective(key[key.index(" ", 3) + 1:])[1])
+            self.claims = [one for one in self.claims if (one.tab, one.verb, one.text) != (tab, "add an objective", words) or one.holds() is not None]
         word, _, rest = key.partition(" ")
         if key.startswith("do reword "):
             self.opening[tab] = self._objective(key.removeprefix("do reword "))
