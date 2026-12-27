@@ -131,8 +131,22 @@ The 117 recorded commands of `tests/test_guard_reads.py`, each through the real 
 
 > ❌ upgrade: 0.24.1 isn't in use again: its doctor fails what the version before didn't (doctor --scope acme: hooks: settings.json lacks the --scope acme hooks; reach: the settings don't run the thread filter, so acme can read every account's threads); 0.90.5 is still in use
 
+## A guard that never answers (2026-12-27, on the user's yes)
+
+No command can catch that its own shell is killed, or that Claude Code ends it for taking too long. So the guard's three hooks also carry `"onFailure": "block"`, in both forms. The real Claude Code on the Mac, five seconds for each hook:
+
+| The hook | 2.1.356 | 2.1.294, which doesn't know the word |
+|---|---|---|
+| the net's command alone, the guard hangs | **ran** | **ran** |
+| the net's command alone, its shell is killed | **ran** | **ran** |
+| as `bootstrap` writes it now, the guard hangs | refused: "timed out; blocking because onFailure is "block"" | **ran** |
+| as `bootstrap` writes it now, its shell is killed | refused: "failed; blocking because onFailure is "block"" | **ran** |
+| the other eight ends of the table above | as before | as before |
+
+An older Claude Code passes over the word and keeps the rest of the settings. A hook without the word counts as an older form: `doctor` warns, `bootstrap --scope` adds it in place. The hook's own time stays Claude Code's 600 seconds.
+
 ## What the net doesn't catch
 
-- **A hook that Claude Code ends**, by its timeout or by a kill of the shell: the command ran. `"onFailure": "block"` beside the command refused it in both cases, and for a missing program too, without another process. It needs Claude Code 2.1.295 or newer and isn't in the plan.
+- **The filter's hook, when Claude Code ends it** by its timeout or its shell is killed: the whole answer is shown. `"onFailure": "block"` doesn't help there: after a tool has run it does what an end with 2 does, and the model read the answer in all four tries (ended with 0, with 2, timed out with and without the word).
 - **A program that ends with 0 and has judged nothing.** An `erudition.exe` of zero bytes does that in Git Bash, which takes it for an empty script. From outside it looks like a yes; only a guard that says its yes in its own way, as the launcher asks of a version, would close it.
 - **Git Bash removed after `bootstrap`:** every command is refused until `bootstrap` runs again, which `doctor` and the session start ask for. The filter's hook then fails, and what Claude Code does with the answer wasn't tried.
