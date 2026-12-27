@@ -37,5 +37,5 @@
     }
   ],
   "expected": "what couldn't be loaded is there soon after the server is well",
-  "seen": "62 seconds later it still says “This note couldn't be loaded” and offers “again”, where a new tab says that there is no such note: a note that is gone has no tag, and the page asks again by itself only for what has one or is held (`changed` in `live.js`, as with R4-33)"
+  "seen": "62 seconds later it still says “This note couldn't be loaded” and offers “again”, where a new tab says “There is nothing here to show”: a note that is gone has no tag, and the page asks again by itself only for what has one or is held (`changed` in `live.js`, as with R4-33)"
 }

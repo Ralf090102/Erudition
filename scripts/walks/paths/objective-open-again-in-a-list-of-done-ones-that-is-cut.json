@@ -1,0 +1,12 @@
+{
+  "name": "All objectives of a project are done, and one is opened again there: it keeps its place in the list of those done, which is cut, so that a new tab shows one more of them",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "a note's objectives are all ticked", "n": 49655, "about": "01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "band Home", "how": "click"},
+    {"do": "press", "tab": 0, "k": "today project 01-Projects/Bakery/Bakery.md t2", "how": "click"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md Ask for **prices**", "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

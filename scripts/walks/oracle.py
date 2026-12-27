@@ -2204,8 +2204,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
             own["app"] = new["app"] = []
     if judge.ticked.get(number) == look.at:
         for part, lines in new.items():
-            cut = {line[3] for line in lines if line[0].startswith("all objectives ")}
-            for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
+            cut = {line[3] for line in lines if line[0].startswith(("all objectives ", "all done "))}
+            for line in (line for them in (own[part], lines) for line in them if line[0].startswith(("all objectives ", "all done "))):
                 line[1] = SMALL.sub("#", line[1])
             new[part] = [line for line in lines if line[3] not in cut or line in own[part]]
     if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
