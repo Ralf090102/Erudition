@@ -805,7 +805,8 @@ def _begins_a_server(start, vault: Path) -> None:
 def test_a_state_file_without_a_port_names_no_server(start, vault, port, does):
     """Written by hand or by another program, for a process that runs."""
     says = {"pid": os.getpid(), "port": port, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
-    ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    path = ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    assert ui._written_state(path) is None
     does(start, vault)
 
 
