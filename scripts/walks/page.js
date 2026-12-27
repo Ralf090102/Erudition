@@ -92,7 +92,10 @@
     return found;
   }
   /* What the next change would meet on its way. */
-  const barrier = () => faults.find(one => (one.until === undefined || one.until > now) && (one.on === "all" || one.on === "write"))?.how ?? "";
+  const barrier = () => {
+    const them = faults.filter(one => (one.until === undefined || one.until > now) && (one.on === "all" || one.on === "write")).map(one => one.how);
+    return ["failed", "refused"].find(how => them.includes(how)) ?? them[0] ?? "";
+  };
   const cuts = new Set();
   const never = signal => new Promise((_, fail) => {
     const end = () => fail(signal.reason);
