@@ -208,6 +208,7 @@ LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /a
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 UNREAD_DAILY = "Couldn't read a Daily note"
+WAITS_FOR_TEXT = "reloads once your text is saved"
 IS_GONE = "This is gone. Your text is still here"
 FORMS = ("draft ", "memory ", "reword ", "add ")
 IS_SO = "it is so on the disk"
@@ -607,7 +608,7 @@ class Judge:
         is gone already where the tab was shut out."""
         self.left.pop(tab, None)
         self.no_more.pop(tab, None)
-        is_out = look is not None and self.place(look) == "out" or tab in self.ended
+        is_out = look is not None and self.shows_nothing(look) or tab in self.ended
         there = "\n".join(value for _, value, _ in look.fields) if look else ""
         refused = "\n".join(change["body"] for change in look.sent if change["end"] not in ("", "done")) if look else ""
 
@@ -1221,7 +1222,7 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
-            if look.at != BROWSERS_OWN and self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
+            if self.shows_nothing(look) and self.shut_out(number):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
         for number, look in looks.items():
@@ -1416,7 +1417,7 @@ class Judge:
         own = self.requests(claim, look)
         if claim.verb == "sign out" and claim.holds() is None:
             self.barred.add(claim.tab)  # its answer got lost, and the login is over
-        if claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
+        if claim.verb.startswith("undo") or self.is_away(look):
             return
         if not own:
             self._is_dead(claim, look)
@@ -1456,7 +1457,7 @@ class Judge:
         if not is_quiet or look.open and not failed:
             return
         self.claims.remove(claim)
-        if claim.since is None or self.place(look) == "out" or look.out or claim.others:
+        if claim.since is None or self.is_away(look) or claim.others:
             return
         if look.at != claim.since.at:  # its form went with the view
             if any(one["end"] == "done" for one in self.requests(claim, look)):
@@ -1543,7 +1544,7 @@ class Judge:
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
-        is_out = self.place(look) == "out" and "has stopped" not in look.out
+        is_out = self.shows_nothing(look)
         if is_out and claim.is_held and (why := self.shut_out(claim.tab)):
             return why
         own = self.requests(claim, look)
@@ -1579,6 +1580,8 @@ class Judge:
             if look is None:
                 self.typed.remove(one)
                 continue
+            if look.at == BROWSERS_OWN:
+                continue  # as with a claim: what became of it shows once the page is there again
             if one.is_exact:
                 if look.at == one.at and all(value != one.text for key, value, _ in look.fields if key == one.key):
                     self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the field holds “{one.text}”, as it was typed", "it holds something else")
@@ -1610,7 +1613,7 @@ class Judge:
                 one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
             self.typed.remove(one)
-            if self.place(look) == "out" and "has stopped" not in look.out or one.tab in self.ended:
+            if self.shows_nothing(look) or one.tab in self.ended:
                 continue
             gone = ", after its note was renamed or deleted" if one.is_orphan else ", as its note couldn't be read" if one.is_unread else ", while its save was on its way" if one.is_later else one.left or self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
@@ -1631,8 +1634,19 @@ class Judge:
         left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
         return any(not any(one["end"] == "done" and json.dumps(value, ensure_ascii=False)[1:-1] in one["body"] for one in look.sent) for value in left)
 
+    def shows_nothing(self, look: Look) -> bool:
+        """Whether the page has no view any more, as its login or its access is
+        over. A bar above a view isn't that, and neither is the browser's own
+        page: there the login can stand."""
+        return look.at != BROWSERS_OWN and not look.controls and bool(look.text) and "Loading" not in look.text
+
+    def is_away(self, look: Look) -> bool:
+        """Whether the page can't do or say anything now. One that waits with
+        its next version for a text goes on as before."""
+        return self.place(look) == "out" and WAITS_FOR_TEXT not in look.out
+
     def place(self, look: Look) -> str:
-        if look.at == BROWSERS_OWN or look.out or not look.controls and look.text and "Loading" not in look.text:
+        if look.at == BROWSERS_OWN or look.out or self.shows_nothing(look):
             return "out"
         return self.view(look)
 

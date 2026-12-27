@@ -25,7 +25,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map
-from walks.oracle import QUIET, UNDONE, Judge, differs, read_access
+from walks.oracle import QUIET, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -42,7 +42,6 @@ and at the latest after a minute (`SELDOM_MS` in `live.js`)."""
 CATCHES_UP = 5
 """Seconds that a page has once its server is there again: it asks for one
 thing after the other, and the server first for what it stopped asking T3 Code."""
-WAITS_FOR_TEXT = "reloads once your text is saved"
 SAYS_WHY = ("Not up to date: ", "The list of accounts can't be read")
 """What a view says while the approved access can't be read: that it is old, or
 why it, or a part of it, isn't there."""
