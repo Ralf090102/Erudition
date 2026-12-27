@@ -33,6 +33,7 @@
     "line-and-draft-as-the-net-goes-behind-a-slow-answer.json": ["open/R2-8.json"],
     "several-drafts-discarded-while-one-is-held.json": ["open/R2-15.json"],
     "several-drafts-while-a-note-is-held-then-a-project.json": ["open/R2-15.json"],
-    "thread-not-known-after-a-setting-was-refused.json": ["open/R4-12.json"]
+    "thread-not-known-after-a-setting-was-refused.json": ["open/R4-12.json"],
+    "thread-opened-without-a-server-while-the-access-cannot-be-read.json": ["open/R4-33.json"]
   }
 }

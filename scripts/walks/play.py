@@ -188,7 +188,7 @@ class Try:
         if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
             why = self.judge.untold(tab, look) or "after an answer that failed"
         elif self.judge.was_gone(number):
-            why = "after its server was gone"
+            why = self.judge.untold(tab, look) or "after its server was gone"
         else:
             return ""
         drawn = {*self.looks[number].keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
