@@ -24,8 +24,8 @@ from typing import Any
 from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
-from walks.mapping import Map
-from walks.oracle import QUIET, UNDONE, Judge, differs, read_access
+from walks.mapping import Map, title
+from walks.oracle import QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -36,11 +36,19 @@ NEWS = "/api/changes"
 MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
 four questions in a row fail."""
+ASKS_SELDOM = 62
+"""Seconds: what couldn't be loaded is asked for again after 1.5, 3, 6 and more,
+and at the latest after a minute (`SELDOM_MS` in `live.js`)."""
+GIVES_UP = 125
+"""Seconds: the page waits twice as long for an answer each time that it asks
+again for what a view shows beside its documents, and never longer than two
+minutes (`askOthers` in `live.js`)."""
 CATCHES_UP = 5
 """Seconds that a page has once its server is there again: it asks for one
 thing after the other, and the server first for what it stopped asking T3 Code."""
-WAITS_FOR_TEXT = "reloads once your text is saved"
-IS_OLD = "Not up to date: "
+SAYS_WHY = ("Not up to date: ", "The list of accounts can't be read")
+"""What a view says while the approved access can't be read: that it is old, or
+why it, or a part of it, isn't there."""
 UNSEEN = ("show", "close", "net")
 """What can happen to a tab that nobody looks at."""
 AWAY = ("reload", "close", "hide", "show")
@@ -156,7 +164,7 @@ class Try:
             return self._comes_to_rest(tab, number)
         for _ in range(MOST_WAIT):
             look = self.looks[number]
-            if self.judge.place(look) == "out" or not self.judge.is_over(number) and IS_OLD in look.text:
+            if self.judge.place(look) == "out" or not self.judge.is_over(number) and any(text in look.text for text in SAYS_WHY):
                 return None
             self._goes_on(1)
             if self.judge.found:
@@ -165,7 +173,7 @@ class Try:
         if self.judge.is_over(number):
             return Finding("R4", f"{place}, after its login ended", "the page says that it is over", "it still shows its view")
         why = "" if self.judge.is_readable(world.APPROVED) else ", while its access can't be read"
-        return Finding("R4", f"{place}/the bar{why}", f"the page says “{IS_OLD}” while the approved access can't be read", "it says nothing")
+        return Finding("R4", f"{place}/the bar{why}", f"the page says “{SAYS_WHY[0]}” while the approved access can't be read", "it says nothing")
 
     def _goes_on(self, seconds: float) -> None:
         self.stage.pass_time(seconds)
@@ -182,9 +190,9 @@ class Try:
         if look.writes:
             return ""
         if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
-            why = "after an answer that failed"
+            why = self.judge.untold(tab, look) or "after an answer that failed"
         elif self.judge.was_gone(number):
-            why = "after its server was gone"
+            why = self.judge.untold(tab, look) or "after its server was gone"
         else:
             return ""
         drawn = {*self.looks[number].keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
@@ -194,6 +202,11 @@ class Try:
     def _syncs(look: Look) -> bool:
         """Whether it says so. While a person writes, the page waits with how it ended."""
         return SYNCING in look.text and not look.writes
+
+    @staticmethod
+    def _gives_up(look: Look) -> bool:
+        """Whether the page itself said how long it waits for each answer that is still to come."""
+        return bool(look.waits) and all(ends is not None for *_, ends in look.waits)
 
     @staticmethod
     def _asks_in_vain(look: Look) -> bool:
@@ -213,36 +226,45 @@ class Try:
         last, was = self.steps[-1], self.at[-1].get(number, "")
         if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
             return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
-        waited, had_to_wait = 0, False
-        while waited < MOST_WAIT:
+        waited, restless, patient, had_to_wait = 0, 0, 0, False
+        while restless < MOST_WAIT and waited < ASKS_SELDOM:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return Finding("R4", "an address without a place on the map", "every address that the page leads to is on the map", look.at)
-            if not look.open and not look.out and not self._syncs(look) and not self._again(tab, number) and not self._asks_in_vain(look):
+            rests = not look.open and not look.out and not self._syncs(look) and not self._asks_in_vain(look)
+            if rests and not self._again(tab, number):
                 if had_to_wait:
                     self._goes_on(CATCHES_UP)
+                if self.judge.is_shut_out(number, self.looks[number]):
+                    return Finding("R4", "any, shut out with a login that stands", "a page shows its views as long as its login and its access stand", self.looks[number].text[:160])
                 return None
             had_to_wait = True
-            waited += tab.run("() => __walk.isWell()")
+            is_well = tab.run("() => __walk.isWell()")
+            if patient < GIVES_UP and self._gives_up(look):
+                patient += is_well
+            else:
+                waited, restless = waited + is_well, restless + (is_well and not rests)
             self._goes_on(1)
             if self.judge.found:
                 return None
         look = self.looks[number]
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
-        if WAITS_FOR_TEXT in look.out and ("access back" in look.keys() or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
+        if WAITS_FOR_TEXT in look.out and self.judge.no_more.get(number):
+            return Finding("R4", "any, as what was being changed is gone", "the page is there again once the person is done with the text", f"it still says “{look.out[:120]}”, and nothing takes that text any more")
+        if WAITS_FOR_TEXT in look.out and (UNAPPLIED.intersection(look.keys()) or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
             self.told[number] = look.at
             return None
         if look.out and not (WAITS_FOR_TEXT in look.out and look.open):  # it waits for that answer too
             return Finding("R4", f"{place}/the bar", "the page is there again soon after its server is", f"it still says “{look.out[:120]}”")
         if look.open:
-            path, is_silent = look.waits[0]
+            path, is_silent, _ = look.waits[0]
             return Finding("R4", f"the page{path}" + (", as it is never answered" if is_silent else ", as its server never answers" if path in look.mute else ""), "the page gives up on a question that stays without an answer", f"{MOST_WAIT} seconds later it still waits for {path}")
         if self._asks_in_vain(look):
             return Finding("R4", f"the page{NEWS}" + (", as its server never answers" if NEWS in look.mute else ""), "the page says that its server has stopped", f"for {MOST_WAIT} seconds none of these questions had a good answer, and it doesn't say so")
         if self._syncs(look):
             return Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later")
         if again := self._again(tab, number):
-            return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{MOST_WAIT} seconds later it still offers “{again.partition(', ')[0]}”")
+            return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{ASKS_SELDOM} seconds later it still offers “{again.partition(', ')[0]}”")
         return None
 
     def finish(self) -> Iterator[str]:
@@ -331,14 +353,15 @@ class Try:
         is_setting = fills in ("hours", "lines", "percent", "colour")
         if fills in ("words", "more words") and "typedx" in text:
             token = next((word for word in text.split() if word.startswith("typedx")), text)
-            self.judge.type(number, key, look.at, "any" if key == "#capture-text" else self.judge.place(look), token, is_exact=False, text=text)
+            self.judge.type(number, key, look.at, "any" if key == "#capture-text" else self.judge.view(look), token, is_exact=False, text=text)
         elif not is_setting and text:
-            self.judge.type(number, key, look.at, self.judge.place(look), text, is_exact=fills in ("filter", "search", "project"))
+            self.judge.type(number, key, look.at, self.judge.view(look), text, is_exact=fills in ("filter", "search", "project"))
         if step.get("send"):
             self.judge.step({**step, "do": "type"}, self.looks)
             tab.page.keyboard.press("Enter")
         if is_setting:
-            self.judge.set_typed(number, "accent" if fills == "colour" else key, text)
+            if any(name == key and value != text for name, value, _ in look.fields):  # the same again is no change for the browser
+                self.judge.set_typed(number, "accent" if fills == "colour" else key, text)
             tab.page.keyboard.press("Tab")
         return True
 
@@ -375,10 +398,13 @@ class Try:
         return True
 
     def _close(self, step: Step, tab: Tab | None) -> bool | None:
+        """It listens before it closes: once in thousands the tab is gone
+        before a question whether it is closed knows of it, and what listens
+        by then waits for good."""
         assert tab
         tab.asked.clear()
-        tab.page.close(run_before_unload=True)
-        tab.page.wait_for_event("close") if not tab.page.is_closed() else None
+        with tab.page.expect_event("close"):
+            tab.page.close(run_before_unload=True)
         self.judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
 
@@ -442,7 +468,7 @@ class Try:
         if step["what"] in ("the account's access is taken away", "the approved access is broken"):
             self.judge.taken.add("whole")
             if step["what"] == "the account's access is taken away":
-                self.judge.barred |= {number for number, tab in enumerate(self.stage.tabs) if tab is not None and tab.account}
+                self.judge.doubtful |= {number for number, tab in enumerate(self.stage.tabs) if tab is not None and tab.account}
             self.judge.is_unread = step["what"] == "the approved access is broken"
         elif step["what"] == "a part of its access is taken away":
             self.judge.taken, self.judge.is_unread = {"part"}, False
@@ -542,6 +568,8 @@ def name_of(step: Step, whole: Map) -> str:
             return net_name(whole, step)
         case "key":
             return f"key {step['key']}"
+        case "night":
+            return title(step)
         case other:
             return other
 

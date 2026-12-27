@@ -1,0 +1,16 @@
+{
+  "name": "An objective is added, and the next one is refused a second later: the refusal isn't held against the first",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx1x flour", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 1.2},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx2x flour", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.3},
+    {"do": "wait", "then": 9}
+  ]
+}

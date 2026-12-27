@@ -1,0 +1,15 @@
+{
+  "name": ["R2", "delete, though it is there, as its account isn't in the approved access", ""],
+  "also": [["R2", "save, though it is there, as its account isn't in the approved access", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "click"},
+    {"do": "press", "k": "delete 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "Enter"},
+    {"do": "outside", "what": "the account's access is taken away", "n": 78238, "then": 0},
+    {"do": "press", "tab": 0, "k": "sure 565d6942a5ee536b755f5b260b81f250", "how": "click"}
+  ],
+  "expected": "what the page says of it is so: “Not deleted: There is no such memory.”",
+  "seen": "the memory is there: its account lost its access after the list was read, and nothing says so"
+}

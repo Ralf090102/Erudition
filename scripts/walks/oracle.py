@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -32,7 +33,7 @@ from urllib.parse import unquote
 from walks import around, holds, ledger, world
 from walks.child import REFUSED
 from walks.finding import Finding
-from walks.ground import BROWSERS_OWN
+from walks.ground import BROWSERS_OWN, Lost
 from walks.ledger import memory_places, plain
 from walks.mapping import Map, pattern
 
@@ -48,6 +49,8 @@ WORDS = re.compile(r"[a-z]+x\d+(?:n\d+)?x")
 """What the walk writes itself: a word that stands nowhere else."""
 UNDONE = 9.0
 """Seconds in which the time to undo a change is over, and the change is sent and answered."""
+ONE_WISH = 59_000
+"""In ms: so long the page takes the same press again for the same wish, where nobody answered the first."""
 QUIET = 2.5
 """Seconds after which an open tab is as a new one: a question each second,
 and the two seconds that the rule gives."""
@@ -84,6 +87,8 @@ class Typed:
     is_exact: bool = False
     """Whether the field is to hold just this. It holds only while the person
     does nothing else in that tab."""
+    born: float = 0
+    """When the page was loaded that it was typed in."""
 
     @property
     def edit(self) -> str:
@@ -159,6 +164,43 @@ class Claim:
     the same: then only what the page says is done is held against the disk."""
     heard: list[str] = field(default_factory=list)
     """What the page said of it while its end was still to come."""
+    not_its: set[str] = field(default_factory=set)
+    """What the page said meanwhile of another one of its kind that failed."""
+    form: str = ""
+    """The form that asks for it, which stays open when it is refused."""
+    text: str = ""
+    """What its field said then. The form stays for a person who wrote on."""
+    is_dropped: bool = False
+    """Whether the person dropped its form before the answer came. It was asked for all the same, and may end either way."""
+    has_gone: bool = False
+    """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
+    lines: set[str] = field(default_factory=set)
+    """What a draft said at any time: its message at the foot has some of its words."""
+
+    def is_told_there(self, where: str, text: str) -> bool:
+        """Whether a refusal that stands there can be this one's: a form, a
+        draft's row and message, and a row of the settings tell their own, and
+        beside an objective stands what was done to that one. The rail and what
+        is said to all tell of a setting."""
+        if not self.failed.search(text) and UNSURE not in text:
+            return True
+        if where in ("said", "the rail") and self.verb.removeprefix("undo ") in OF_OBJECTIVES:
+            return False
+        if self.verb == "set" and (named := re.search(r"^Not saved: (\w+) is ", text)) and named[1].lower() in ledger.UNSET:
+            return named[1].lower() == self.about  # what is said to all names the setting it is about
+        if where.startswith("draft "):
+            return self.row == where
+        if OF_A_DRAFT.search(text):
+            some = [without_marks(one).rstrip("…") for one in re.findall(r"“(.+?)”", text)]
+            return "” and " in text and " more" in text or any(one in without_marks(line) for one in some for line in self.lines)
+        if where.startswith("a form: "):
+            return where == f"a form: {self.form or f'memory {self.about}'}" and self.verb.removeprefix("undo ") not in WITHOUT_FORM
+        return not self.form or where != "bad small"
+
+
+def without_marks(line: str) -> str:
+    """A line of a note as the page says it: a link by its name, nothing bold and no code."""
+    return plain(re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", line).replace("**", "").replace("`", ""))
 
 
 class Shown:
@@ -183,30 +225,39 @@ LAST = "in the last seconds may not be saved"
 ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
-    "keep": ("/api/memory-keep", False), "mark": ("/api/seen", False), "tick": ("/api/objectives", True), "move": ("/api/objectives", True), "reword": ("/api/objectives", True), "add an objective": ("/api/objectives", True),
-    "fold": ("/api/fold-group", True),
+    "keep": ("/api/memory-keep", False), "bring back": ("/api/memory-keep", False), "mark": ("/api/seen", False), "tick": ("/api/objectives", True), "move": ("/api/objectives", True), "reword": ("/api/objectives", True), "add an objective": ("/api/objectives", True),
+    "fold": ("/api/fold-group", True), "sign out": ("/api/bye", False),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
 UNSURE = "No answer came, so this may be "
 """What the page says when nobody told it how its change ended. That claims neither."""
 NOT_DONE = {
-    "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
+    "approve": r"Not saved|This draft changed|handled elsewhere|This is gone", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
-    "add an objective": OBJECTIVE, "keep": r"Not kept|Not brought back", "mark": r"Couldn't mark",
+    "add an objective": OBJECTIVE, "keep": r"Not kept", "bring back": r"Not brought back", "mark": r"Couldn't mark",
     "fold": r"in this tab only",
 }
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
 BESIDE = "the note beside the view"
-LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /api/home"),
-          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|(home|thread)/an open form|thread/app/Waiting for you, #|\w+/the answer to /api/(home|thread)")}
-"""Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
+LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|log/app\b.*|search/(app|the answer to /api/search)|[\w ]+/the answer to /api/home"),
+          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|waiting/app/Draft Log lines, #|(home|thread|waiting)/an open form|thread/app/Waiting for you, #|[\w ]+/the answer to /api/(home|thread)")}
+"""Where Home, the Log and Search list lines of the Log, and Home, the page of what waits and the one of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
+OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
+OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
+"""What the page says at the foot of a draft whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
+UNAPPLIED = {"access back"}
+"""What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
+WAITS_FOR_TEXT = "reloads once your text is saved"
+IS_GONE = "This is gone. Your text is still here"
+FORMS = ("draft ", "memory ", "reword ", "add ")
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
+TAKEN_ANEW = ", refused as the page loaded itself anew"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
@@ -214,9 +265,25 @@ could be is held against neither."""
 
 def disk(stage: Ground) -> dict[str, str]:
     """Every text that the page may write, by its place. One that is held is
-    as it was when that began: nobody can change it now."""
+    as it was when that began: nobody can change it now. What the system
+    doesn't list or give to read is tried once more. It is never taken for gone:
+    the walk ends there, and says why."""
+    try:
+        return _disk(stage)
+    except OSError:
+        time.sleep(0.1)
+    try:
+        return _disk(stage)
+    except OSError as error:
+        raise Lost(f"the walker couldn't read the disk: {error}") from error
+
+
+def _disk(stage: Ground) -> dict[str, str]:
+    def fails(error: OSError) -> None:
+        raise error
+
     here, found = stage.vault.parent, {}
-    for top, folders, names in (each for place in ("my-vault", "home", "bin/t3-sent") for each in os.walk(here / place)):
+    for top, folders, names in (each for place in ("my-vault", "home", "bin/t3-sent") for each in os.walk(here / place, onerror=fails)):
         folders[:] = [name for name in folders if name not in (".git", ".obsidian")]
         for name in names:
             path, kind = os.path.join(top, name), name.rpartition(".")[2]
@@ -224,8 +291,13 @@ def disk(stage: Ground) -> dict[str, str]:
                 rel = path[len(str(here)) + 1:]
                 try:
                     found[rel] = stage.text_of(path)
-                except (FileNotFoundError, UnicodeDecodeError):
+                except FileNotFoundError:
                     continue
+                except UnicodeDecodeError:
+                    found[rel] = Path(path).read_bytes().decode("utf-8", "replace")
+    if left_out := next((rel for rel in stage.stood - found.keys() if (here / rel).exists()), None):
+        raise OSError(f"{left_out} is there, and its folder's list doesn't name it")
+    stage.stood = set(found)
     return found
 
 
@@ -235,6 +307,11 @@ READ = {"md", "json", "jsonl", "toml", "lock"}
 
 def notes(found: dict[str, str]) -> dict[str, str]:
     return {rel: text for rel, text in found.items() if not rel.startswith("my-vault/.erudition/")}
+
+
+def _undo_of(id: str, text: str) -> str:
+    """How the trash names a memory that said this when it was deleted."""
+    return hashlib.sha256(f"{id}\0{hashlib.sha256(text.encode()).hexdigest()}".encode()).hexdigest()[:32]
 
 
 def in_the_trash(found: dict[str, str]) -> dict[str, tuple[str, str]]:
@@ -249,31 +326,36 @@ def in_the_trash(found: dict[str, str]) -> dict[str, tuple[str, str]]:
     return them
 
 
-def _parts(text: str) -> tuple[str, str]:
-    """A Daily's Log, and what waits in it."""
-    log, _, waiting = text.partition("## Log (pending)")
-    return log, waiting
+def draft_at(found: dict[str, str], id: str, heading: str) -> list[tuple[str, str]]:
+    """Each Daily where the draft stands under this heading, and its line."""
+    return [(rel, line) for rel, text in found.items() if rel.startswith("my-vault/Daily/") and f" ^{id}" in text
+            for line in ledger.part(ledger.lines(rel, text), heading) if line.endswith(f" ^{id}")]
 
 
 def draft_stands(found: dict[str, str], id: str) -> tuple[int, int]:
     """How often a draft stands in the Log, and among what waits."""
-    logged = waits = 0
-    line = re.compile(rf"(?m) \^{re.escape(id)}$")
-    for rel, text in found.items():
-        if rel.startswith("my-vault/Daily/"):
-            log, waiting = _parts(text)
-            logged += len(line.findall(log))
-            waits += len(line.findall(waiting))
-    return logged, waits
-
-
-def draft_says(line: str) -> str:
-    """A draft without its project, who wrote it and its id."""
-    return plain(re.sub(r"^- \[\[[^\]]*\]\] | \([^()]*\) \^\S+$", "", line))
+    return len(draft_at(found, id, ledger.LOG)), len(draft_at(found, id, ledger.WAITING))
 
 
 def draft_line(found: dict[str, str], id: str) -> str:
     return "\n".join(line for text in notes(found).values() for line in text.split("\n") if line.endswith(f" ^{id}"))
+
+
+def draft_lands(was: dict[str, str], now: dict[str, str], id: str) -> str | None:
+    """None when an approved draft stands in the Log of the day where it
+    waited, after what stood there, as the record of what was decided has it."""
+    before, after = draft_at(was, id, ledger.WAITING), draft_at(now, id, ledger.LOG)
+    if not before or not after:
+        return None
+    (rel, line), text = after[0], now[after[0][0]]
+    if rel != before[0][0]:
+        return f"it waited in {before[0][0]}, and stands in the Log of {rel}"
+    log, stood = ledger.part(ledger.lines(rel, text), ledger.LOG), ledger.part(ledger.lines(rel, was[rel]), ledger.LOG)
+    if after_it := [one for one in log[log.index(line):] if one in stood]:
+        return f"it stands in the Log before “{after_it[0]}”, which was there"
+    record = "my-vault/.erudition/verdicts.jsonl"
+    new = [one for one in now.get(record, "").split("\n") if f'"id": "{id}"' in one and one not in was.get(record, "")]
+    return f"the record of what was decided has it as “{json.loads(new[0])['final']}”" if new and json.loads(new[0])["final"] != line else None
 
 
 def objective_counts(text: str, words: str) -> tuple[int, int]:
@@ -322,6 +404,39 @@ def section_of(text: str, words: str) -> list[str]:
     return found
 
 
+def items(text: str) -> list[tuple[str, str]]:
+    """Each objective of a note, with the heading that it stands under."""
+    heading, found = "", []
+    for line in ledger.part(text.split("\n"), "## Objectives", deeper=True):
+        if line.startswith("### "):
+            heading = line[4:]
+        elif match := ledger.OBJECTIVE.fullmatch(line):
+            found.append((heading, plain(match["words"])))
+    return found
+
+
+def in_its_order(was: str, now: str) -> str | None:
+    """None when what both have stands in one order: what was moved back is where it was."""
+    before, after = items(was), items(now)
+    one, other = [each for each in before if each in after], [each for each in after if each in before]
+    moved = next((each for each, there in zip(one, other, strict=False) if each != there), None)
+    return f"“{moved[1]}” stood in another place" if moved else None
+
+
+def comes_last(was: str, now: str, words: str, heading: str) -> str | None:
+    """None when this objective stands under this heading after all that stood
+    there before, with the lines that belonged to it."""
+    at = (heading, plain(words))
+    after = items(now)
+    if at not in after:
+        return f"it doesn't stand under “{heading}”"
+    since = len(after) - 1 - after[::-1].index(at)
+    if later := [each for each in after[since + 1:] if each in items(was) and each[0] == heading and each != at]:
+        return f"it stands before “{later[0][1]}”, which was there"
+    own, new = ([line.strip() for line in ledger.below(text.split("\n"), words) if line.strip()] for text in (was, now))
+    return None if own == new else f"“{next(iter({*own} ^ {*new}), '')}” stood below it, or didn't"
+
+
 @dataclass
 class Judge:
     stage: Stage
@@ -330,10 +445,23 @@ class Judge:
     claims: list[Claim] = field(default_factory=list)
     past: list[Claim] = field(default_factory=list)
     """What was done as the page said, and could still be undone."""
+    lists: dict[str, list[str]] = field(default_factory=dict)
+    """The list that each memory stood in when it was deleted, by its undo."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
+    pressed: dict[int, set[str]] = field(default_factory=dict)
+    """What was pressed in each tab since it was loaded."""
+    before_asked: dict[tuple[int, str], Any] = field(default_factory=dict)
+    """By tab and what it asked for: what was there before it was asked for,
+    once or again until it had its answer."""
+    stands_refused: dict[tuple[int, str, str], str] = field(default_factory=dict)
+    """What a tab said last when it was refused something, by the verb and what
+    that is about: pressed again and refused in the same words, the page has
+    nothing to add."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
+    no_more: dict[int, set[str]] = field(default_factory=dict)
+    """The views of each tab with a text for something that is gone: it can only be copied or dropped."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
     """What each form was saved with last."""
     saved_as: dict[tuple[int, str], list[str]] = field(default_factory=dict)
@@ -345,7 +473,7 @@ class Judge:
     """What a tab sent as it went while no server was there: the browser can
     still bring it to the next one."""
     drafts: dict[str, set[str]] = field(default_factory=dict)
-    """Each draft by its id, in all the words it ever had."""
+    """Each draft by its id, with every line that waited for it."""
     is_unread: bool = False
     """Whether nobody can tell who may see what: then a view may keep what it
     showed, and has to say that it is old."""
@@ -366,8 +494,11 @@ class Judge:
     found: list[Finding] = field(default_factory=list)
     last: dict[int, Look] = field(default_factory=dict)
     """Each tab as it was seen last."""
-    in_form: dict[int, tuple[str, str]] = field(default_factory=dict)
-    """What the form opened last in each tab is about: a note, and the words of an objective."""
+    in_form: dict[tuple[int, str], tuple[str, str]] = field(default_factory=dict)
+    """What each form for new words is about, by its tab and its field: a note,
+    and the words of an objective."""
+    opening: dict[int, tuple[str, str]] = field(default_factory=dict)
+    """The same for a form that was just asked for, and has no field yet."""
     ticked: dict[int, str] = field(default_factory=dict)
     """Where each tab ticked an objective last."""
     shown: dict[int, str] = field(default_factory=dict)
@@ -393,12 +524,19 @@ class Judge:
     renewed: dict[str, float] = field(default_factory=dict)
     """When a new session began in each thread last."""
     barred: set[int] = field(default_factory=set)
-    """Tabs whose account lost its access at some time: their login is over for good."""
+    """Tabs that were told that their account has no access: their login is over for good."""
+    signs_out: set[int] = field(default_factory=set)
+    """Tabs in which "Sign out" was pressed."""
+    doubtful: set[int] = field(default_factory=set)
+    """Tabs whose account lost its access. One that asked for nothing until it was given back goes on."""
     shaken: set[int] = field(default_factory=set)
     """Tabs with trouble on their way to the server since they were loaded."""
     names_a_project: set[str] = field(default_factory=set)
     """The drafts whose new text begins with a project's name, which the server refuses."""
+    asked: set[str] = field(default_factory=set)
+    """The drafts that somebody approved or discarded and didn't take back."""
     unread_at: float = float("-inf")
+    locked_until: float = float("-inf")
     """When another program held a file last."""
     harmed_at: float = 0
     """When the disk was compared last."""
@@ -432,8 +570,9 @@ class Judge:
                 one.is_unread |= one.note == Path(path).relative_to(self.stage.vault.parent).as_posix()
         for rel, text in found.items():
             if rel.startswith("my-vault/Daily/"):
-                for line in re.findall(r"(?m)^- .+ \^\S+$", text):
-                    self.drafts.setdefault(line.rpartition("^")[2], set()).add(draft_says(line))
+                for line in ledger.part(ledger.lines(rel, text), ledger.WAITING):
+                    if re.match(r"- .+ \^\S+$", line):
+                        self.drafts.setdefault(line.rpartition("^")[2], set()).add(line)
         return found
 
     def begins(self) -> None:
@@ -457,6 +596,8 @@ class Judge:
         self._harms(self.before)
         if step["do"] != "wait":
             self.syncs.clear()
+        if step["do"] == "server":
+            self.before_asked.clear()  # another one doesn't know what the one before did
         if (step["do"], step.get("what")) == ("server", "is killed"):  # what a tab sent as it went goes with the server that hadn't done it yet
             self.claims = [claim for claim in self.claims if not claim.is_left]
             self.typed = [one for one in self.typed if not one.is_left]
@@ -473,18 +614,26 @@ class Judge:
             if control:
                 self._pressed(step["tab"], step["k"], control, look)
         elif step["do"] == "type" and step.get("send"):
-            field = next((one for one in self.typed if one.tab == step["tab"] and one.key == step["k"]), None)
+            field = next((one for one in reversed(self.typed) if one.tab == step["tab"] and one.key == step["k"]), None)
             if field:
                 self._sent(field.tab, field.edit, looks[step["tab"]])
 
+    def of_form(self, tab: int, key: str) -> tuple[str, str]:
+        """The note that a field writes to, and the words of an objective that it had."""
+        return (f"my-vault/{key.removeprefix('text add ')}", "") if key.startswith("text add ") else self.in_form.get((tab, key), ("", ""))
+
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool, text: str = "") -> None:
+        def is_it(other: str) -> bool:
+            """Home and the page of a thread each have a field for the one text of its compaction."""
+            return other.replace("compact text ", "text compact ") == key.replace("compact text ", "text compact ")
+
         there = "\n".join(value for name, value, _ in self.last[tab].fields if name == key) if tab in self.last else ""
-        self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
-        note, of = self.in_form.get(tab, ("", "")) if key.startswith(("text reword ", "text add ")) else ("", "")
+        self.typed = [one for one in self.typed if one.tab != tab or not is_it(one.key) or one.is_sent and one.token not in there]
+        note, of = self.of_form(tab, key)
         names = [one.token for one in self.typed if (one.tab, one.key) == (tab, key) and one.is_sent] + [name for name in (key.removeprefix("compact ").removeprefix("text ").partition(" ")[2] or key.removeprefix("compact text "),) if name]
         waits = [one["body"] for one in self.last[tab].sent if one["end"] == ""] if tab in self.last else []
         is_later = any(name in body for name in names for body in waits)
-        self.typed.append(Typed(token, text or token, tab, key, at, where, note, of, is_orphan=bool(note) and note not in self.disk(), is_exact=is_exact, is_later=is_later))
+        self.typed.append(Typed(token, text or token, tab, key, at, where, note, of, is_orphan=bool(note) and note not in self.disk(), is_exact=is_exact, is_later=is_later, born=self.last[tab].born if tab in self.last else 0))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
@@ -521,32 +670,62 @@ class Judge:
 
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
-        goes with it once the browser asked, also what a save left in its
-        field or still waits for its answer, and is gone already where the tab
-        was shut out."""
+        goes with it once the browser asked, all but what was saved by then,
+        and is gone already where the tab was shut out."""
         self.left.pop(tab, None)
-        is_out = look is not None and self.place(look) == "out" or tab in self.ended
-        stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
-        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open)]:
+        self.no_more.pop(tab, None)
+        is_out = look is not None and self.shows_nothing(look) or tab in self.ended
+        there = "\n".join(value for _, value, _ in look.fields) if look else ""
+        refused = "\n".join(change["body"] for change in look.sent if change["end"] not in ("", "done")) if look else ""
+
+        def is_its_persons(one: Typed) -> bool:
+            if is_asked:
+                return not any(change["end"] == "done" and one.token in change["body"] for change in (look.sent if look else []))
+            return one.token in there and one.token in refused
+
+        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or is_its_persons(one))]:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
         gone = self.shut_out(tab) or (", as its page took the server for gone" if look and "has stopped" in look.out else ", as its server was gone when the tab went" if not self.stage.pid
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
-        for one in [one for one in self.typed if one.tab == tab]:
+        if is_asked and look:
+            stays = [claim for claim in self.claims if claim.tab != tab or claim.verb == "sign out" or any(change["end"] == "done" for change in self.requests(claim, look))]
+            """The browser asked, and the person went all the same: of what had no answer yet nothing is claimed."""
+            self.late += [right for claim in self.claims if claim not in stays and gone for right in claim.rights]
+            self.claims = stays
+        self._goes_with_its_page(tab, gone, look)
+
+    def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
+        for one in [one for one in self.typed if one.tab == tab and not one.is_left]:
             one.is_left, one.left = True, gone
-        for claim in [claim for claim in self.claims if claim.tab == tab and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
+        for claim in [claim for claim in self.claims if claim.tab == tab and not claim.is_left and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
             claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
 
+    def _loads_itself(self, looks: dict[int, Look]) -> None:
+        """A page loads itself anew when its server began anew: a refusal that
+        it just heard of is gone with it."""
+        for number, look in looks.items():
+            was = self.last.get(number)
+            untold = [claim for claim in self.claims if claim.tab == number and claim.verb != "sign out" and not claim.is_left
+                      and not any(at >= claim.at and claim.failed.search(text) and claim.is_told_there(where, text) for at, where, text in look.said)]
+            is_refused = bool(was) and was.barrier in ("refused", "failed") or any(self._refused(claim.about) for claim in untold)
+            if was and was.born and look.born and was.born != look.born and is_refused and self.place(look) != "out" and untold:
+                self._goes_with_its_page(number, TAKEN_ANEW, None)
+
     def _sent(self, tab: int, edit: str, look: Look) -> None:
-        if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
-            return  # T3 Code was asked already, which the page says, and the text stays
+        if edit.startswith("compact ") and not any(one["k"] == edit and not one["off"] for one in look.controls):
+            return  # T3 Code was asked already, or this view offers no compaction and its text can only be copied: the page says either, and the text stays
+        if edit.startswith(FORMS) and f"save {edit}" not in look.keys():
+            return  # it asks whether to drop what was typed, or its thing is gone or can't be read now: without its Save nothing goes by Enter
+        if self._is_being_saved(tab, edit, look):
+            return
         for one in self.typed:
             if one.tab == tab and one.edit == edit:
                 one.is_sent = True
         kind, _, about = edit.partition(" ")
         if edit == "#capture-text":
-            token = next((one.token for one in self.typed if one.tab == tab and one.key == edit), "")
+            token = next((one.token for one in reversed(self.typed) if one.tab == tab and one.key == edit), "")  # an earlier line can still wait for its answer
             if token:
                 self._claim_line(tab, token, self.value(tab, edit))
         elif kind == "draft":
@@ -560,6 +739,15 @@ class Judge:
         elif kind == "add":
             self._claim_objective(tab, edit)
 
+    def _is_being_saved(self, tab: int, edit: str, look: Look) -> bool:
+        """Whether what this form sent has no answer yet: until then its Save
+        does nothing, and what was written since stays in its field."""
+        return any(not change["end"] for claim in self._sent_by(tab, edit) for change in self.requests(claim, look))
+
+    def _sent_by(self, tab: int, edit: str) -> list[Claim]:
+        """What this form asked for, and nobody knows yet how it ended."""
+        return [claim for claim in self.claims if claim.tab == tab and not claim.is_left and (claim.form == edit or claim.verb == "save" and edit == f"memory {claim.about}")]
+
     def value(self, tab: int, key: str) -> str:
         """What stands in a field of the tab now."""
         one = self.stage.tabs[tab]
@@ -567,12 +755,19 @@ class Judge:
 
     def _dropped(self, tab: int, edit: str) -> None:
         self.typed = [one for one in self.typed if one.tab != tab or one.edit != edit]
+        for claim in self._sent_by(tab, edit):
+            claim.is_dropped = True
 
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
+        if control["off"]:
+            return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
+        self.pressed.setdefault(tab, set()).add(key)
+        if key.startswith(("objective ", "do move ", "do reword ")):  # what was just added stands there, and is something else from now on
+            words = plain(self._objective(key[key.index(" ", 3) + 1:])[1])
+            self._was_added(tab, lambda one: one.text == words)
         word, _, rest = key.partition(" ")
-        if key.startswith(("add ", "do reword ")):
-            named = key.removeprefix("add ").removeprefix("do reword ")
-            self.in_form[tab] = self._objective(named) if key.startswith("do ") else (f"my-vault/{named}", "")
+        if key.startswith("do reword "):
+            self.opening[tab] = self._objective(key.removeprefix("do reword "))
         if word in ("cancel", "drop") and rest:
             self._dropped(tab, rest)
         elif key.startswith("new reword "):  # its own line is gone, and it becomes a new one
@@ -589,12 +784,12 @@ class Judge:
         elif word == "undo" and (trashed := f"my-vault/.erudition/memory-trash/{rest}.md") in self.before:
             rel, text = in_the_trash(self.before).get(rest, ("", ""))
             entries = ledger.listed_before(rest, self.before)
-            self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk()),
-                        lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text))
+            self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk(), self.lists.get(rest)),
+                        lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text, self.before, rest))
         elif word == "undo":
-            self._undone(tab, rest, control)
+            self._undone(tab, rest, control, look)
         elif word == "toast":
-            self._undone(tab, "", control)
+            self._undone(tab, "", control, look)
         elif word == "compact" and not key.startswith("compact text"):
             self._sent(tab, key, look) if any(one.edit == key and one.tab == tab for one in self.typed) else self._claim_compaction(tab, rest)
         elif word == "objective":
@@ -608,7 +803,7 @@ class Judge:
         elif key.startswith("same keep ") or key == "bring back":
             self._claim_kept(tab, key)
         elif key == "mark seen":
-            self._claim_mark(tab)
+            self._claim_mark(tab, look)
         elif key == "sign out":
             self._claim_sign_out(tab)
         elif key in ("rail light", "rail dark"):
@@ -632,7 +827,9 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "",
                rights: Iterable[ledger.Right] = (), goes: str = "", asks: str = "") -> None:
-        self.claims = [one for one in self.claims if (one.tab, one.about) != (tab, about) or one.verb.removeprefix("undo ") != verb.removeprefix("undo ") and not one.verb.startswith("undo ")]
+        before = [one for one in self.claims if (one.tab, one.about) == (tab, about) and (one.verb.removeprefix("undo ") == verb.removeprefix("undo ") or one.verb.startswith("undo "))]
+        is_amid = self._waits(before)
+        self.claims = [one for one in self.claims if one not in before]
         failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
         meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
         for one in meanwhile:
@@ -643,8 +840,21 @@ class Judge:
         since = self.last.get(tab)
         told, page = "\n".join([since.text if since else "", *self.refusals.get(tab, ())]), self.stage.tabs[tab]
         at = page.run("() => __walk.now()") or 0 if page else 0
-        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, list(rights), asks, goes, row, toast, self.stage.elapsed, since=since, others=len(meanwhile), told=told, at=at))
+        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, list(rights), asks, goes, row, toast, self.stage.elapsed, since=since, others=len(meanwhile) + is_amid, told=told, at=at))
         self.ledger.rights += self.claims[-1].rights
+        if since and self._was_lost(self.claims[-1], since):
+            self.claims[-1].others += 1
+
+    def _was_lost(self, claim: Claim, look: Look, ends: tuple[str, ...] = ("", "lost")) -> bool:
+        """Whether this very thing was asked for before and nobody answered,
+        and it wasn't done since: then it may have been done by that."""
+        ended = [one["end"] for one in self.requests(claim, look, and_before=True)] if ASKS.get(claim.verb, ("", False))[1] else []
+        return any(end in ends for end in ended[len(ended) - ended[::-1].index("done") if "done" in ended else 0:])
+
+    def _waits(self, claims: list[Claim]) -> bool:
+        """Whether one of these has no answer yet: it can still be done, also
+        when what was pressed after it is refused."""
+        return any(not change["end"] for claim in claims if (look := self.last.get(claim.tab)) for change in self.requests(claim, look))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -652,11 +862,12 @@ class Judge:
                 one.is_sent = verb == "approve"
         if verb == "discard":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit not in {f"draft {id}" for id in ids}]
-        shown = self._told(tab)
+        shown, account, before = self._told(tab), self.stage.tabs[tab].account, self.before  # type: ignore[union-attr]
         for id in ids:
             self._may_go(tab, draft_line(self.before, id))
+            self.asked.add(id)
             was = draft_stands(self.before, id)
-            typed = [self.value(tab, f"{part} draft {id}") for part in ("what", "outcome")] if verb == "approve" else []
+            typed = [self.value(tab, f"{part} draft {id}").replace("→", "->") for part in ("what", "outcome")] if verb == "approve" else []
             if any(part.lstrip().startswith("[[") for part in typed):
                 self.names_a_project.add(id)
 
@@ -666,19 +877,21 @@ class Judge:
                     return f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
                 if verb == "discard":
                     return None
-                says = draft_says(line := draft_line(files, id))
+                line = draft_line(files, id)
                 if unseen := [word for word in WORDS.findall(line) if word not in shown and not word.startswith("typedx")]:
                     return f"what was approved says “{unseen[0]}”, and the page never had that"
-                if any(typed):
-                    return None if says == plain(" → ".join(filter(None, (part.strip() for part in typed)))) else f"what was approved says “{says}”, and what was typed is “{' → '.join(typed)}”"
-                return None if says in self.drafts.get(id, set()) else f"what was approved says “{says}”, and the draft never did"
+                waited = self.drafts.get(id, set())
+                if any(typed) and line not in (wanted := {ledger.approved(one, *typed, account) for one in waited} | {one for one in waited if ledger.approved(one, *typed, "") == one}):
+                    return f"what was approved is “{line}”, and with what was typed it is “{min(wanted, default='')}”"
+                return draft_lands(before, files, id) if any(typed) or line in waited else f"what was approved is “{line}”, and the draft never was"
 
             def undone(id: str = id, was: tuple[int, int] = was) -> str | None:
                 now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
-            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, [id]))
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before, self.asked))
             self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
+            self.claims[-1].lines = self.drafts.setdefault(id, set())
 
     def _claim_line(self, tab: int, token: str, whole: str) -> None:
         folder = world.INBOXES[self.stage.tabs[tab].account]  # type: ignore[union-attr]
@@ -710,38 +923,51 @@ class Judge:
         rel, words = self._objective(rest)
         self.ticked[tab] = self.last[tab].at
         self.ticked_in.setdefault(tab, set()).add(words)
-        was, day = objective_counts(self.before.get(rel, ""), words), around.today(self.stage)
+        was, day, own = objective_counts(self.before.get(rel, ""), words), around.today(self.stage), list[Claim]()
 
         def holds() -> str | None:
             text = self.disk().get(rel, "")
             now, step = objective_counts(text, words), 1 if is_ticked else -1
-            claim = next((one for one in self.claims if one.verb == "tick" and one.about == rest), None)
-            if claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
+            if own and own[0].others and now[not is_ticked] <= was[not is_ticked]:
                 return None
             if now != (was[0] - step, was[1] + step):
                 return f"{was} of these lines were open and done, now {now}"
             return None if not is_ticked or is_done_on(text, words, day, around.today(self.stage)) else "its line isn't done today"
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
-                    lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.objective(tab, "tick", rel, words), asks=words)
+                    lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.tick(tab, rel, words), asks=words)
+        own.append(self.claims[-1])
         if self.place(self.last[tab]) == "project":
             self.claims[-1].again = "Unticked." if is_ticked else "Ticked."
 
     def _claim_move(self, tab: int, rest: str, says: str) -> None:
         rel, words = self._objective(rest)
         target = says.removeprefix("Move to ")
-        was = section_of(self.before.get(rel, ""), words)
+        text, own = self.before.get(rel, ""), list[Claim]()
+        was = section_of(text, words)
 
         def holds() -> str | None:
-            text = self.disk().get(rel, "")
-            now = section_of(text, words)
-            return None if now.count(target) > was.count(target) or target in now and target == "Now" else f"it stands under {now or 'nothing'}"
+            now = section_of(after := self.disk().get(rel, ""), words)
+            is_twice = own and own[0].others  # the first press may have done it before the second
+            if not (now.count(target) > was.count(target) or target in now and (target == "Now" or is_twice)):
+                return f"it stands under {now or 'nothing'}"
+            return comes_last(text, after, words, target)
 
-        self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds,
-                    lambda: None if section_of(self.disk().get(rel, ""), words) == was else "the line moved", rights=ledger.objective(tab, "move", rel, words), asks=words)
+        def undone() -> str | None:
+            now = section_of(after := self.disk().get(rel, ""), words)
+            return "the line moved" if now != was else in_its_order(text, after)
+
+        self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
+        own.append(self.claims[-1])
+
+    def _was_added(self, tab: int, is_it: Callable[[Claim], bool]) -> None:
+        """An objective that this tab added is changed there now: when it stands
+        in its note, that it was added is so."""
+        self.claims = [one for one in self.claims if one.tab != tab or one.verb != "add an objective" or not is_it(one) or one.holds() is not None]
 
     def _claim_reword(self, tab: int, edit: str) -> None:
-        one = next((one for one in self.typed if one.tab == tab and one.edit == edit), None)
+        self._was_added(tab, lambda one: one.form == edit)
+        one = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None)
         if one is None:
             return
         for text in notes(self.before).values():
@@ -763,15 +989,16 @@ class Judge:
         self.reworded[tab, edit] = one.token  # who saves the same form again means the last one
         earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
         self._claim(tab, "reword", one.token, r"Reworded\.", holds,
-                    lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.objective(tab, "reword", one.note, one.of, whole, *earlier))
+                    lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.reword(tab, one.note, one.of, whole, *earlier))
+        self.claims[-1].form = edit
         earlier.append(whole)
 
     def _claim_objective(self, tab: int, edit: str) -> None:
         """A new objective: no word says that it is added, but its form goes."""
-        one, whole = next((one for one in self.typed if one.tab == tab and one.edit == edit), None), plain(self.value(tab, f"text {edit}"))
+        one, whole = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None), plain(self.value(tab, f"text {edit}"))
         if not whole:
             return
-        note, word = (one.note, one.token) if one else (self.in_form.get(tab, ("", ""))[0], whole)
+        note, word = (one.note, one.token) if one else (self.of_form(tab, f"text {edit}")[0], whole)
         if one:
             one.is_sent = True
 
@@ -779,16 +1006,20 @@ class Judge:
             text = self.disk().get(note, "")
             return objective_counts(text, whole)[0], text.count(word)
 
-        was = stands()
+        at_press = stands()
+        was, before = self._before_asked(tab, edit, "/api/objectives", {"do": "add", "text": self.value(tab, f"text {edit}")}, (at_press, self.before.get(note, "")))
 
         def holds() -> str | None:
+            if note not in self.before:  # it can only have been done by an earlier press whose answer was lost, and went with the note
+                return None if any(objective_counts(text, whole)[0] for text in notes(self.disk()).values()) else "no note has it"
             if stands() != (was[0] + 1, was[1] + 1):
                 return f"its note has it {stands()[0]} times as an open objective, after {was[0]}, and its word {stands()[1]} times"
-            under = section_of(self.disk().get(note, ""), word)
-            return None if {"", "Now"} & set(under) else f"it stands under {under}"
+            under = section_of(after := self.disk().get(note, ""), word)
+            return comes_last(before, after, whole, next(iter({"", "Now"} & set(under)))) if {"", "Now"} & set(under) else f"it stands under {under}"
 
-        self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == was else "its note has it",
-                    rights=ledger.objective(tab, "add an objective", note, whole), goes=f"text {edit}")
+        self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == at_press else "its note has it",
+                    rights=ledger.new_objective(tab, note, whole), goes=f"text {edit}")
+        self.claims[-1].form, self.claims[-1].text = edit, whole
         if note not in self.before:
             self.claims[-1].amid = ", after its note was renamed or deleted"
 
@@ -801,25 +1032,39 @@ class Judge:
         def held() -> list[str]:
             return sorted(rel for rel in self.disk() if rel.startswith(place))
 
-        was = held()
-        self._claim(tab, "keep", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
-                    lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account), goes=key)
+        was = {rel: self.before.get(rel) or self.disk()[rel] for rel in held()}
 
-    def _claim_mark(self, tab: int) -> None:
+        def is_as_it_was() -> bool:
+            """What was kept until its text changed may go at any question."""
+            now = self.disk()
+            return {*held()} <= was.keys() and all(rel in now or ledger.is_over(text, now) for rel, text in was.items())
+
+        for claim in self.claims:
+            page = self.stage.tabs[claim.tab]
+            if claim.verb == ("bring back" if is_kept else "keep") and page and (page.account or "personal") == account:
+                claim.others += 1  # this press takes back what that one did
+        own = {f"{place}{one}.json" for one in ledger.marks_of(key.split(" ")[-1], self.before)}
+        self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (own & {*held()} if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did" + (", none of them this one" if is_kept else ""),
+                    lambda: None if is_as_it_was() else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
+
+    def _claim_mark(self, tab: int, look: Look) -> None:
+        if any(claim.verb == "mark" and claim.tab == tab and not change["end"] for claim in self.claims for change in self.requests(claim, look)):
+            return  # "Marking…" stands there, and it does nothing until the first press has its answer
         account = self.stage.tabs[tab].account  # type: ignore[union-attr]
         rel = f"my-vault/.erudition/ui-marked{'-' + account if account else ''}.json"
         was = self.before.get(rel)
         self._claim(tab, "mark", "", r"$^", lambda: "no file says until when it was seen" if self.disk().get(rel) in (None, was) else None,
-                    lambda: None if self.disk().get(rel) == was else "it is marked as seen", goes="mark seen")
+                    lambda: None if self.disk().get(rel) == was else "it is marked as seen", rights=ledger.seen(tab, account), goes="mark seen")
 
     def _claim_memory(self, tab: int, verb: str, id: str) -> None:
         rel = memory_places(self.before).get(id, "")
-        was, entries = self.before.get(rel), ledger.listed(rel, self.before)
+        was, entries, stood = self.before.get(rel), ledger.listed(rel, self.before), ledger.list_of(rel, self.before)
         self._may_go(tab, was or "")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
+            self.lists[_undo_of(id, was or "")] = stood
             self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.listed(rel, self.disk()) else None,
-                        lambda: ledger.not_back(rel, was, entries, self.disk()), rights=ledger.memory_gone(tab, verb, rel, was or ""))
+                        lambda: ledger.not_back(rel, was, entries, self.disk(), stood), rights=ledger.memory_gone(tab, verb, rel, was or "", self.before))
         else:
             whole = self.value(tab, f"text memory {id}")
             self._claim(tab, verb, id, r"Saved\.", lambda: None if ledger.lines(rel, self.disk().get(rel, "")) == ledger.lines(rel, whole) else "its file doesn't hold what stood in the field",
@@ -828,16 +1073,29 @@ class Judge:
     def _sends(self, thread: str) -> int:
         return sum(text.startswith(f"{thread}\n") for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
 
+    def _before_asked(self, tab: int, about: str, path: str, body: dict[str, Any], was: Any) -> Any:
+        """What was there before this was asked for. Where it is the same as the
+        last change of the tab, which nobody answered a moment ago, that is
+        before the first press: the page asks under the same id, and the server
+        does it once."""
+        changes, page = self.last[tab].sent, self.stage.tabs[tab]
+        now = page.run("() => __walk.now()") or 0 if page else 0
+        is_again = bool(changes) and changes[-1]["path"] == path and changes[-1]["end"] == "lost" and now - changes[-1]["ended"] < ONE_WISH
+        asked = json.loads(changes[-1]["body"]) if is_again else {}
+        if not is_again or any((asked.get("request") or asked).get(name) != value for name, value in body.items()):
+            self.before_asked.pop((tab, about), None)
+        return self.before_asked.setdefault((tab, about), was)
+
     def _claim_compaction(self, tab: int, thread: str) -> None:
-        was, whole = self._sends(thread), plain(self.value(tab, f"compact text {thread}"))
+        was, whole = self._sends(thread), self.value(tab, f"compact text {thread}")
+        before = self._before_asked(tab, f"compact {thread}", "/api/compact", {"thread": thread, "instructions": whole.strip()}, was)
 
         def holds() -> str | None:
-            if self._sends(thread) != was + 1:
-                return f"T3 Code was sent {self._sends(thread) - was} messages"
-            last = "\n".join(plain(text) for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
-            return None if whole in last else f"T3 Code wasn't sent all of “{whole}”"
+            if self._sends(thread) != before + 1:
+                return f"T3 Code was sent {self._sends(thread) - before} messages"
+            return None if any(ledger.sent(0, thread, whole)[0].whole(text, {}) for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/")) else f"T3 Code wasn't sent all of “{whole}”"
 
-        self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message", rights=ledger.sent(tab, thread))
+        self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message", rights=ledger.sent(tab, thread, whole))
 
     def _claim_switch(self, tab: int, key: str, control: dict[str, Any]) -> None:
         """A server or a skill is turned off or on in the settings of the
@@ -847,6 +1105,8 @@ class Judge:
             them, to = [("server", name) for name in words[3:]], "off"
             said = rf"^{len(them)} servers? off for this account"
         elif words[0] == "setting":
+            if control["on"] == "true":
+                return  # the page shows it as chosen, and asks for nothing
             them, to = [(words[1], " ".join(words[2:-1]))], words[-1]
         elif words[0] == "back":
             them, to = [(words[2], " ".join(words[3:]))], "on"
@@ -890,7 +1150,7 @@ class Judge:
         elif name == "open_in_threads":
             wanted = control["on"] is not True
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
-        self._chosen_anew(name, account)
+        is_amid = self._chosen_anew(name, account)
 
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
@@ -898,11 +1158,15 @@ class Judge:
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted or held() is None and wanted == ledger.UNSET[name] else f"the settings hold {held()!r}, not {wanted!r}",
                     lambda: None if held() == was or was is None and held() != wanted else f"the settings hold {held()!r}", row=row or f"set-{name}",
                     rights=ledger.setting(tab, account, name, self.before.get(f"my-vault/{world.SETTINGS}", "")))
+        self.claims[-1].others += is_amid
 
-    def _chosen_anew(self, name: str, account: str) -> None:
-        """What was chosen for this setting before, in any tab, holds no longer."""
+    def _chosen_anew(self, name: str, account: str) -> bool:
+        """What was chosen for this setting before, in any tab, holds no longer.
+        Whether one of these waits for its answer."""
         accounts = {number: tab.account or "personal" for number, tab in enumerate(self.stage.tabs) if tab}
-        self.claims = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) != ("set", name, account)]
+        before = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) == ("set", name, account)]
+        self.claims = [one for one in self.claims if one not in before]
+        return self._waits(before)
 
     def set_typed(self, tab: int, key: str, value: str) -> None:
         """A number or a colour was typed and left: from here on it is a setting."""
@@ -912,11 +1176,15 @@ class Judge:
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
-        self._chosen_anew(key, account)
-        if value == str(json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key, ledger.UNSET.get(key))):
+        is_amid = self._chosen_anew(key, account)
+        was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
+        if value == str(ledger.UNSET.get(key) if was is None else was):
             return  # it says so already
-        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}", lambda: None, row=f"set-{key}",
+        self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}",
+                    lambda: None if held() == was or was is None and str(held()) != value else f"the settings hold {held()!r}", row=f"set-{key}",
                     rights=ledger.setting(tab, account, key, self.before.get(f"my-vault/{world.SETTINGS}", "")))
+        self.claims[-1].asks = value
+        self.claims[-1].others += is_amid
 
     def _claim_fold(self, tab: int, group: str, is_open: bool) -> None:
         """A group is open or folded for the account from here on. The page
@@ -942,6 +1210,7 @@ class Judge:
             path = self.stage.vault / ".erudition/ui-logins.json"
             return path.exists() and hash in path.read_text(encoding="utf-8")
 
+        self.signs_out.add(tab)
         self._claim(tab, "sign out", "", r"You signed out of this page", lambda: "its login still opens the page" if lives() else None, lambda: None)
 
     def _access(self, rel: str) -> dict[str, dict[str, list[str]]]:
@@ -953,25 +1222,40 @@ class Judge:
 
     def _is_given(self, mark: str, where: str, place: str) -> bool:
         """Whether the account may still know this, as access is approved now:
-        what lies in a zone that it may read, and of one where it may log the
-        lines of the Log and the drafts, where the page lists them."""
+        what lies in a zone that it may read, of one where it may log the lines
+        of the Log and the drafts, where the page lists them, and its own
+        memories as long as it may do anything."""
         if not self.is_approved or _is_hidden(mark):
             return False
         zones = self._access(world.APPROVED).get(world.ACCOUNT, {})
+        if mark == world.OWN_MEMORY:
+            return any(zones.values())  # its memories lie in the account's own folder, and no zone gives them
         if mark.startswith(world.LENT) and "read" in zones.get("shared/menu", []):
             return True
         return "log" in zones.get(world.LOGGED.get(mark, ""), []) and bool(LISTED[mark].fullmatch(f"{place}/{where}"))
 
     def _claim_access(self, tab: int) -> None:
-        was, planned = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0]
+        if self._waits([one for one in self.claims if one.tab == tab and one.verb == "apply"]):
+            return  # the page is at it, and pressed again it does nothing
+        was, planned, here = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0], str(self.stage.vault.parent.resolve())
 
         def holds() -> str | None:
             wanted, approved = self._access(world.WANTED), self._access(world.APPROVED)
             if wanted != approved:
                 return f"{approved} is approved, not {wanted}"
+            now = self.disk()
+            for account, zones in approved.items():
+                rel = f"home/.claude-{account}/settings.json"
+                stand = {line.partition('"')[2][:-1] for line in ledger.lines(rel, now.get(rel, "")) if line.startswith("/permissions/deny/")}
+                own, may = ledger.rules(here, ledger.OWN_REPO), zones.get(f"professional/{account}", [])
+                closed = own if "read" not in may else set() if "write" in may else {rule for rule in own if rule.startswith("Edit(")}
+                if missing := sorted((ledger.rules(here, *ledger.CLOSED) | closed) - stand):
+                    return f"{rel} doesn't have {missing[0].replace(here, '')}"
+                if (own - closed) & stand:
+                    return f"{rel} closes the repo of an account that may do more in it"
             return f"{approved} is approved, and the page showed what would come of {planned[-1]}" if planned and approved not in planned else None
 
-        self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab))
+        self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab, here))
 
     def _unsynced(self) -> str:
         """What the remote doesn't have, as git tells it."""
@@ -983,16 +1267,18 @@ class Judge:
         here, there = git("rev-parse", "HEAD"), git("ls-remote", "origin", "refs/heads/main").partition("\t")[0]
         return "" if here == there else f"the remote has {there[:8] or 'nothing'}, and the vault {here[:8]}"
 
-    def _undone(self, tab: int, id: str, control: dict[str, Any]) -> None:
+    def _undone(self, tab: int, id: str, control: dict[str, Any], look: Look) -> None:
         """An Undo is pressed: what it takes back is no claim any more, and
         what was typed for it is to come back where a page gives it back."""
         says = control.get("toast") or ""
+        lines = [one for one in self.claims if one.tab == tab and one.verb == "add"]
         for claim in [one for one in self.claims if one.tab == tab]:
             is_it = claim.toast == id if id and claim.verb in ("approve", "discard") else bool(claim.done.search(says))
-            if not is_it:
-                continue
+            if not is_it or claim in lines[:-1]:
+                continue  # a second line for the inbox sends the first, whose Undo goes with that
             self.claims.remove(claim)
             if claim.toast:  # it is taken back before it was sent
+                self.asked.discard(claim.about)
                 self.ledger.end(lambda right, own=claim.rights: right not in own)
             if claim.is_held:
                 self._claim(tab, f"undo {claim.verb}", claim.about, r"$^", lambda: None, claim.undone)
@@ -1003,10 +1289,14 @@ class Judge:
             if claim.verb == "reword":
                 self.typed = [one for one in self.typed if one.token != claim.about]
                 self.words.pop(claim.about, None)
-        for claim in [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)][-1:]:
+        done = [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)]
+        alike = [one["k"] for one in look.controls if one.get("toast") == says]
+        after = len(alike) - alike.index(control["k"]) if control["k"] in alike else 1
+        """Which one of those that say the same, counted from the newest: the last ones done have the messages."""
+        for claim in done[-after:][:1]:
             self.past.remove(claim)
             self.typed = [one for one in self.typed if not one.is_sent or one.tab != tab or one.token != claim.about]
-            self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights)
+            self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights, asks=claim.asks)
             self.claims[-1].is_past, self.claims[-1].others = True, claim.others
             if claim.again:
                 self.past.append(replace(claim, done=re.compile(f"^{claim.again}"), again="Ticked." if claim.again == "Unticked." else "Unticked.", holds=claim.undone, undone=claim.holds))
@@ -1036,8 +1326,11 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
             self.mistaken.pop(step["tab"], None)
+            self.pressed.pop(step["tab"], None)
             self.ticked_in.pop(step["tab"], None)
             self.unkept.pop(step["tab"], None)
+        if step.get("what") == "the vault is being written":
+            self.locked_until = self.stage.elapsed + LASTS[step["what"]](step.get("n", 0))
         self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), lambda n: 0)(step.get("n", 0)))
         if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
@@ -1081,6 +1374,7 @@ class Judge:
             if self.planned.get(tab, ([], False))[1]:
                 them = [*self.planned[tab][0], self._access(world.WANTED)]
                 self.planned[tab] = them, not any(text == "What changes is shown" for _, _, text in look.said)
+        self._loads_itself(looks)
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
         if is_quiet:
@@ -1089,9 +1383,19 @@ class Judge:
             self.ledger.end(lambda right: right.tab in busy or right in self.late)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
+            (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
+            has_left = number in self.signs_out and "You left this page, but Erudition didn't answer" in look.text  # pressed again after that was told
+            if self.shows_nothing(look) and (self.shut_out(number) or number in self.doubtful or has_left):
+                self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
+            elif look.controls and "whole" not in self.taken:
+                self.doubtful.discard(number)
+        for tab, about in list(self.opening.items()):
+            had = {key for key, _, _ in self.last[tab].fields} if tab in self.last else set()
+            for key in [key for key, _, _ in looks[tab].fields if key.startswith("text reword ") and key not in had] if tab in looks else []:
+                self.in_form[tab, key] = self.opening.pop(tab, about)
         self.last = dict(looks)
         for number, look in looks.items():
-            self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
+            self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value} | UNAPPLIED.intersection(look.keys())
         today = around.today(self.stage)
         if self.day and today != self.day:
             self.midnight = self.stage.elapsed
@@ -1108,14 +1412,20 @@ class Judge:
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
         shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else [*look.held, *(one for one in look.flashed if one not in look.held and _is_hidden(one[1]))]  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
+        says: list[str] | None = None
+        at = "out" if look.at == BROWSERS_OWN or self.shows_nothing(look) else self.view(look)
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
-                if self._is_given(mark, where, self.place(look)):
+                if self._is_given(mark, where, at):
                     continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
-                    place = f"{self.place(look)}/{where}"
+                    place = f"{at}/{where}"
+                    if how == "shown" and self.is_unread and not _is_hidden(mark):
+                        says = self._says_at_rest(tab, look) if says is None else says
+                        if any("Not up to date: " in text for text in says):
+                            continue
                     if how == "shown" and not _is_hidden(mark):
-                        place = f"any/{where}, until it is closed" if where == BESIDE else f"{self.place(look)}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(where, look)
+                        place = f"any/{where}, until it is closed" if where == BESIDE else "any/the way back, which names the view before" if self._names_the_one_before(tab, where, mark) else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
                     self._say("R3", place, f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def _until(self, number: int, look: Look, mark: str) -> str:
@@ -1141,11 +1451,20 @@ class Judge:
                 return ", until the person stops typing"
         return ", until its tab is shown again" if not place["follows"] and goes("() => __walk.hide(false)")[1] else ""
 
-    def is_kept(self, where: str, look: Look) -> str:
+    def _names_the_one_before(self, tab: int, where: str, mark: str) -> bool:
+        """Whether this stands in the bar for the view that the person came
+        from, whose title the browser's history entry holds."""
+        one = self.stage.tabs[tab]
+        return where in ("bar", "the history entry") and bool(one and one.run("mark => JSON.stringify(history.state?.back ?? null).includes(mark)", mark))
+
+    def is_kept(self, tab: int, where: str, look: Look, mark: str) -> str:
         """Whether a part of the view, which has a question of its own, wasn't
-        asked for since what its account may see changed."""
-        path = ONCE.get(where)
-        return ", which wasn't asked for again once its access changed" if path and asked_at(look, path) < self.access_at else ""
+        asked for since what its account may see changed, or whether it stands
+        on a card for which a person typed something that isn't sent."""
+        path, one = ONCE.get(where), self.stage.tabs[tab]
+        if path and asked_at(look, path) < self.access_at:
+            return ", which wasn't asked for again once its access changed"
+        return ", which a typed text keeps there" if one and one.run("mark => __walk.isKeptByText(mark)", mark) else ""
 
     def is_readable(self, rel: str) -> bool:
         try:
@@ -1175,9 +1494,11 @@ class Judge:
                     self.claims.remove(claim)
                     self.late += claim.rights if claim.left else []
                     if claim.is_held and not claim.verb.startswith("undo"):
-                        self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
+                        self._hold(claim, claim.holds(), "it said so before the tab went", when=", refused as the tab went" if claim.left and claim.left == claim.amid else claim.left or self._refused(claim.about))
                     elif claim.is_held and not claim.others:
                         self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
+                    elif claim.left == TAKEN_ANEW and not claim.others:
+                        self._hold(claim, claim.holds(), "the server refused it", "the page says so", claim.left)
                 continue
             if look.at == BROWSERS_OWN:
                 continue  # nothing of the page is there to say how it ended, until it is loaded again
@@ -1188,16 +1509,23 @@ class Judge:
                 self._gone(claim, look, is_quiet)
                 continue
             others = {one.row for one in them if one is not claim and one.tab == claim.tab and one.row not in ("", "said")}
-            elsewhere = {text for _, where, text in since if where in others and claim.row in ("", "said")}
-            """What a row of the settings says of itself, which the page then says to all."""
+            elsewhere = [(at, text) for at, where, text in since if where in others and claim.row in ("", "said")]
+            """What a row of the settings says of itself, which the page then says to all. What it said to all before that is about something else."""
             if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in since):
-                elsewhere |= {text for _, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
-            new = claim.heard + [text for _, where, text in since if claim.row in ("", where) and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
+                elsewhere += [(at, text) for at, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")]
+            is_its = {(at, text): all(text != other or at < then for then, other in elsewhere) for at, _, text in since}
+            new = claim.heard + [text for at, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and is_its[at, text] and where != "toasts" and claim.is_told_there(where, text)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
-            said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
-            if any(UNSURE in text or LAST in text and claim.verb in ("approve", "discard", "add") for text in said):
+            is_done = claim.verb == "set" and [one["end"] for one in self.requests(claim, look)][-1:] == ["done"]
+            if (claim.toast or is_done) and self._is_anothers_failure(claim, look):
+                beside_it = {text for _, where, text in since if where == claim.row and where != "said"}
+                claim.not_its |= {text for text in new if claim.failed.search(text) and text not in beside_it}
+                new = [text for text in new if text not in claim.not_its]
+            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its and claim.is_told_there("toast", text)] + [look.out, look.text if self.shows_nothing(look) else ""]
+            if self._is_unsure(claim, look, said):
                 self.claims.remove(claim)
+                self._isnt_kept(claim)
                 continue
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
@@ -1208,6 +1536,8 @@ class Judge:
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in since)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
+            if claim.verb == "add" and stands and sum(bool(claim.done.search(text)) for text in look.toasts) >= sum(one.verb == "add" and one.tab == claim.tab for one in them):
+                is_first = False  # each line has a message of its own, and this one's still stands: the refusal is about one before it
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open or claim.is_held and self.stage.elapsed - claim.began < UNDONE):
                 claim.heard = new
                 continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
@@ -1219,7 +1549,7 @@ class Judge:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)
                 if not failed and (is_said or not claim.others):
-                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS)
+                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS, "" if is_said else self._elsewhere(claim, look) or self._went_last(claim, look))
             elif claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
@@ -1227,11 +1557,13 @@ class Judge:
             elif failed:
                 self.claims.remove(claim)
                 self._isnt_kept(claim)
+                self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
-                if not of_some and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
+                is_named = not of_some or any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look))
+                if is_named and re.search(f"handled elsewhere|{IS_GONE}", failed[-1]) and draft_stands(now, claim.about)[1]:
                     self._is_mistaken(claim, f"the page says “{failed[-1]}”")
-                elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
+                elif IS_GONE not in failed[-1] and not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
                 if not of_some:
                     self._reason(claim, look, failed[-1], now)
@@ -1245,6 +1577,8 @@ class Judge:
                         self._hold(claim, claim.holds(), "a group was opened or folded, and nothing says that it isn't remembered")
             elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
                 claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
+            elif claim.toast and "couldn't be loaded" in look.text and f"what draft {claim.about}" in look.keys() and self.stage.elapsed - claim.began < 60:
+                claim.heard = new  # its text is back in a form, and why stands with the draft once the view is loaded
             elif claim.toast and is_quiet and not look.open and draft_stands(now, claim.about)[1] and any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look)):
                 self.claims.remove(claim)
                 self._is_mistaken(claim, "the server says that it is gone, and the page doesn't say that it failed")
@@ -1260,6 +1594,35 @@ class Judge:
             else:
                 claim.heard = new
 
+    def _is_anothers_failure(self, claim: Claim, look: Look, kind: str = "") -> bool:
+        """Whether a question of this kind failed since that was about something
+        else, also one from long before, and none about this did."""
+        path, names = ASKS.get(claim.verb, ("", False))
+        own = self.requests(claim, look)
+        if any(claim.about in (change.get("gone") or []) for change in own):
+            return False  # it was handled elsewhere, which is told as a failure
+        failed = [change for change in look.sent if names and change["path"].startswith(path) and kind in change["body"] and change["end"] not in ("", "done")]
+        return not any(change in own for change in failed) and any(change["ended"] / 1000 >= claim.began for change in failed)
+
+    def _is_unsure(self, claim: Claim, look: Look, said: list[str]) -> bool:
+        """Whether the page says that nobody told it how this ended, which
+        claims neither. Of a change that was answered it may not say so
+        where no other one went without an answer, and what wasn't asked for
+        yet is another one."""
+        if any(LAST in text for text in said) and claim.verb in ("approve", "discard", "add"):
+            return True
+        own = self.requests(claim, look)
+        if not any(UNSURE in text for text in said):
+            return False
+        if not own:  # it never left this time, and the page still speaks of the time before
+            return self._was_lost(claim, look, ("", "lost", "failed")) and not any(claim.done.search(text) for text in look.toasts)
+        was_answered = any(change["end"] in ("done", "refused") for change in own)
+        if not was_answered:
+            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = next(text for text in said if UNSURE in text)
+        if was_answered and all(change["end"] in ("done", "refused") for change in look.sent):
+            self._say("R2", f"{claim.verb}, said to be unknown though it was answered", "who had an answer is told of it", next(text for text in said if UNSURE in text)[:120])
+        return not was_answered
+
     def _is_mistaken(self, claim: Claim, says: str) -> None:
         """A draft that waits was taken for handled."""
         self.mistaken.setdefault(claim.tab, set()).add(claim.about)
@@ -1270,7 +1633,9 @@ class Judge:
         What the server answered is so all the same, and why it failed is told.
         A button that asks nothing says why."""
         own = self.requests(claim, look)
-        if claim.verb.startswith("undo") or self.place(look) == "out" or look.out:
+        if claim.verb == "sign out" and claim.holds() is None:
+            self.barred.add(claim.tab)  # its answer got lost, and the login is over
+        if claim.verb.startswith("undo") or self.is_away(look):
             return
         if not own:
             self._is_dead(claim, look)
@@ -1279,39 +1644,91 @@ class Judge:
             self._hold(claim, claim.holds(), "the server said that it did it")
         elif own[-1]["end"] == "refused" and not claim.others:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
-        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard:
-            self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+        if (away := self._elsewhere(claim, look)) and claim.verb != "reword":  # the form of a reword stays, and tells it there
+            self._say("R2", f"{claim.verb}{away}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+        if claim.is_dropped:
+            return  # the person wants nothing of it any more, and there is no form that could tell it
+        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look) and not self._is_told_later(claim, look):
+            is_hidden = claim.verb in ("tick", "move") and not any(claim.about in key for key in look.keys())
+            why = " in the rail, as its save failed" if claim.row == "said" else ", refused beside an objective that isn't shown" if is_hidden else ", without a word"
+            self._say("R2", f"{claim.verb}{why}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+
+    def _is_told_later(self, claim: Claim, look: Look) -> bool:
+        return any(claim.failed.search(text) for text in self._says_at_rest(claim.tab, look))
+
+    def _says_at_rest(self, number: int, look: Look) -> list[str]:
+        """What the page says is wrong as soon as the person stops writing about
+        something else: until then nothing of the view is drawn anew."""
+        tab = self.stage.tabs[number]
+        if tab is None or not look.writes:
+            return []
+        was_in = tab.run("() => __walk.rest()")
+        self.stage.settle(QUIET)
+        says = tab.run("() => [...document.querySelectorAll('.bad')].map(one => one.innerText)")
+        if was_in:
+            tab.run("k => __walk.focus(k, 0)", was_in)
+        return says or []
+
+    def _stands_refused(self, claim: Claim, look: Look) -> bool:
+        """Whether the page goes on saying that this very thing was refused, or
+        that nobody knows, where it still is so."""
+        said = self.stands_refused.get((claim.tab, claim.verb, claim.form or claim.about))
+        is_so = said is not None and (UNSURE not in said or all(one["end"] != "refused" for one in self.requests(claim, look)[-1:]))
+        return is_so and plain(said) in plain(look.text)
 
     def _is_dead(self, claim: Claim, look: Look) -> None:
-        """The button was there, what it does isn't so, and the page neither asked its server nor said a word."""
-        if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
-            verb, was_stopped = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb, "has stopped" in claim.since.out
-            why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "without a word"
+        """The button was there, what it does isn't so, and the page neither
+        asked its server nor said a word. One that waits for an answer that
+        never comes is told as that answer."""
+        if any(not one["end"] for one in look.sent):
+            return
+        if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and not self._stands_refused(claim, look) and claim.holds() is not None:
+            verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
+            was_stopped = "has stopped" in claim.since.out or self.stopped.get(claim.tab, -1) * 1000 >= claim.at
+            is_anew = claim.since.born and look.born and claim.since.born != look.born
+            why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "as the page loaded itself anew" if is_anew else "without a word"
             self._say("R2", f"{verb}, {why}", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
-        claim.heard += [text for _, _, text in look.said]
+        claim.heard += [text for _, where, text in look.said if where != "toasts" and claim.is_told_there(where, text)]  # each message is heard by itself
+        if self._is_unsure(claim, look, claim.heard):
+            self.claims.remove(claim)
+            return
+        if self._is_anothers_failure(claim, look, '"do":"add"' if claim.form else ""):  # the next one is written in the same form
+            claim.heard = [text for text in claim.heard if not claim.failed.search(text)]
         failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
+        is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
+        claim.has_gone |= not is_there and not self.is_away(look)
+        if failed:
+            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
         if not is_quiet or look.open and not failed:
             return
         self.claims.remove(claim)
-        if claim.since is None or self.place(look) == "out" or look.out or claim.others:
+        if claim.since is None or self.is_away(look) or claim.others:
             return
         if look.at != claim.since.at:  # its form went with the view
             if any(one["end"] == "done" for one in self.requests(claim, look)):
                 self._hold(claim, claim.holds(), "the server said that it did it")
             return
-        is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
         if failed:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
             self._reason(claim, look, failed[-1], self.disk())
-        elif not is_there:
+        elif not is_there and not claim.is_dropped:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
-        elif not (sent := self.requests(claim, look)):
+        elif not (own := self.requests(claim, look)):
             self._is_dead(claim, look)
-        elif any(one["end"] == "done" for one in sent):  # it went, and came again with what the page asked for since
-            self._hold(claim, claim.holds(), "the server said that it did it", when=claim.amid)
+        elif any(one["end"] == "done" for one in own):  # its button stays, or came again with what the page asked for since
+            self._hold(claim, seen := claim.holds(), "the server said that it did it", when=claim.amid)
+            is_written_on = claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields)
+            has_more = claim.verb == "mark" and self.others_at >= self.shown_at.get(claim.tab, 0)
+            """What came since the list was compared last, which waits for an open form, is new still."""
+            if seen is None and not is_written_on and not claim.has_gone and not has_more:
+                self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
+        elif claim.is_dropped:  # no form is there that could tell it
+            self._hold(claim, claim.undone() if own[-1]["end"] == "refused" else None, "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
+        elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
+            self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _reason(self, claim: Claim, look: Look, said: str, now: dict[str, str]) -> None:
         """That a thing is gone or changed is a claim as well: it isn't so where
@@ -1324,11 +1741,26 @@ class Judge:
         line, note = body.get("request", {}).get("line"), now.get(f"my-vault/{body.get('path')}", "")
         if text is not None and re.search(r"no such memory|This is gone", said):
             is_left_out = self.stage.held_until.get(rel, float("-inf")) >= asked_at(look, "/api/memories")
-            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there"
+            is_of_another = f"/.claude-{world.ACCOUNT}/" in rel and self.is_out(world.ACCOUNT)
+            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there" + (", as its account isn't in the approved access" if is_of_another else "")
         elif re.search(r"changed meanwhile|it changed", said) and (text is not None and hashlib.sha256(text.encode()).hexdigest() == body.get("version") or line and note.split("\n").count(line) == 1):
             seen = "though it is as it was"
         if seen:
             self._say("R2", f"{claim.verb}, {seen}", f"what the page says of it is so: “{said[:80]}”", "the disk has it as the page asked for it to be changed")
+
+    def _elsewhere(self, claim: Claim, look: Look) -> str:
+        """Whether what a press did to an objective was refused in a view
+        without objectives: the page tells it beside the objective alone."""
+        own = self.requests(claim, look)
+        is_told_away = claim.verb.removeprefix("undo ") in ("tick", "move", "reword") and not any(key.startswith("objective ") for key in look.keys())
+        return ", refused in a view that doesn't show it" if is_told_away and own and own[-1]["end"] not in ("", "done") else ""
+
+    def _went_last(self, claim: Claim, look: Look) -> str:
+        """Whether an objective was to go back before a line that its note has twice."""
+        own = self.requests(claim, look) if claim.verb == "undo move" else []
+        asked = json.loads(own[-1]["body"]) if own and own[-1]["end"] == "done" else {}
+        after = asked.get("request", {}).get("before")
+        return ", as the next one is there twice" if after and self.disk().get(f"my-vault/{asked['path']}", "").split("\n").count(after) > 1 else ""
 
     def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
         """What the page sent for this claim: the changes of its kind that name
@@ -1336,7 +1768,10 @@ class Judge:
         path, names = ASKS.get(claim.verb.removeprefix("undo "), ("", False))
         about = json.dumps(claim.asks or claim.about, ensure_ascii=False)[1:-1] if names else ""
         old = [] if and_before or claim.since is None else [(one["began"], one["body"]) for one in claim.since.sent]
-        return [one for one in look.sent if path and one["path"].startswith(path) and about in one["body"] and (one["began"], one["body"]) not in old]
+        own = [one for one in look.sent if path and one["path"].startswith(path) and (one["began"], one["body"]) not in old]
+        if claim.verb == "set" and claim.asks:  # a word can stand in another setting's value
+            return [one for one in own if str(json.loads(one["body"]).get(claim.about, "")) == claim.asks]
+        return [one for one in own if about in one["body"]]
 
     def _cause(self, claim: Claim, look: Look) -> str:
         """Why the page took for failed what was done: its answer was lost, so
@@ -1360,7 +1795,23 @@ class Judge:
 
     def is_over(self, number: int) -> bool:
         """Whether this tab's login is over for good."""
-        return number in self.ended or number in self.barred
+        return number in self.ended or number in self.barred or number in self.doubtful and not self.is_unread
+
+    def is_shut_out(self, number: int, look: Look) -> bool:
+        """Whether this tab shows no view any more, though nobody ended its login or took its access."""
+        is_leaving = any(claim.tab == number and claim.verb == "sign out" for claim in self.claims)
+        return self.place(look) == "out" and not is_leaving and not self.is_over(number) and not self.shut_out(number)
+
+    def untold(self, tab: Tab, look: Look) -> str:
+        """The server gives a topic no tag: it can't say when it changes."""
+        for topic in tab.run("() => __walk.untold()"):
+            kind, _, about = topic.partition(":")
+            if kind == self.place(look) or kind == "home" and self.place(look) in ("home", "waiting"):
+                if kind in ("note", "project") and f"my-vault/{about}" not in self.disk():
+                    return "as its note is gone"
+                whose = [self.bound.get(about, "")] if kind == "thread" else self.bound.values()
+                return "as a thread's account isn't in the approved access" if any(one and self.is_out(one) for one in whose) else "as its server never says that it changed"
+        return ""
 
     def is_out(self, account: str) -> bool:
         """Whether the approved access gives this account nothing, as its file says."""
@@ -1372,13 +1823,19 @@ class Judge:
 
     def _when(self, claim: Claim, look: Look) -> str:
         """What came between the page's word and what it was told of it."""
-        if self.place(look) == "out" and "has stopped" not in look.out and claim.is_held:
-            return self.shut_out(claim.tab)
+        is_out = self.shows_nothing(look)
+        if is_out and claim.is_held and (why := self.shut_out(claim.tab)):
+            return why
         own = self.requests(claim, look)
         is_refused = own[-1]["end"] in ("refused", "failed", "lost") if own else self.stopped.get(claim.tab, -1) >= claim.began
         """A page that knows that its server is gone doesn't even ask."""
-        if claim.since and is_refused and look.at.partition("?")[0] != claim.since.at.partition("?")[0]:
+        before = [one for one in look.sent if one["path"] == ASKS["set"][0] and claim.about in one["body"] and one["end"] == "done" and one["ended"] / 1000 >= claim.began]
+        if claim.verb == "set" and claim.asks and before and not own:
+            return ", as only the one before was saved"
+        if claim.since and is_refused and (is_out or look.at.partition("?")[0] != claim.since.at.partition("?")[0]):
             return ", refused after the person went on"
+        if claim.toast and is_refused and not any(claim.about in key.split() for key in look.keys()):
+            return ", refused beside a draft that isn't shown"
         return claim.amid
 
     def _hold(self, claim: Claim, seen: str | None, said: str, expected: str = IS_SO, when: str = "") -> None:
@@ -1389,13 +1846,13 @@ class Judge:
         """A page that goes sends what waits for its Undo, and hears of no
         answer. The server has a reason to refuse a draft whose words are other
         ones by now, that is gone or held, whose project has no note any more,
-        or whose new text names a project."""
+        or whose new text names a project, and any while another session writes."""
         noted = self.stage.vault.parent / REFUSED
         if not noted.exists() or about not in noted.read_text(encoding="utf-8").split("\n"):
             return ""
         now, line = self.disk(), re.compile(rf"(?m)^- \[\[(.+?)\]\].* \^{about}$")
         is_orphan = any(f"my-vault/01-Projects/{name}/{name}.md" not in now for text in now.values() for name in line.findall(text))
-        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(now, about)[1] == 0 or is_orphan or about in self.names_a_project or self.stage.elapsed - self.unread_at < 15
+        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(now, about)[1] == 0 or is_orphan or about in self.names_a_project or self.stage.elapsed - max(self.unread_at, self.locked_until) < 15
         return ", refused as the tab went" + ("" if has_reason else ", for no reason")
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
@@ -1405,9 +1862,12 @@ class Judge:
             if look is None:
                 self.typed.remove(one)
                 continue
+            if look.at == BROWSERS_OWN:
+                continue  # as with a claim: what became of it shows once the page is there again
             if one.is_exact:
                 if look.at == one.at and all(value != one.text for key, value, _ in look.fields if key == one.key):
-                    self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the field holds “{one.text}”, as it was typed", "it holds something else")
+                    why = ", as the page loaded itself anew" if one.born and look.born != one.born else ""
+                    self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{why}", f"the field holds “{one.text}”, as it was typed", "it holds something else")
                     self.typed.remove(one)
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
@@ -1436,7 +1896,7 @@ class Judge:
                 one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
             self.typed.remove(one)
-            if self.place(look) == "out" and "has stopped" not in look.out or one.tab in self.ended:
+            if self.shows_nothing(look) or one.tab in self.ended:
                 continue
             gone = ", after its note was renamed or deleted" if one.is_orphan else ", as its note couldn't be read" if one.is_unread else ", while its save was on its way" if one.is_later else one.left or self._refused(one.edit.partition(" ")[2]) if one.is_left else ""
             self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{gone}", f"“{one.token}”, which was typed, is in its field, on the disk or shown", "it is nowhere")
@@ -1451,15 +1911,33 @@ class Judge:
         return [one for one in self.typed if not one.is_exact and not one.is_sent]
 
     def is_unsaved(self, tab: int, look: Look) -> bool:
-        """Whether a text waits where this tab was before: it stood in a field
-        there, and no good answer came for it since. The server may have it
+        """Whether a text waits where this tab was before, or ticks that nobody
+        applied: it stood in a field there, and no good answer came for it since. The server may have it
         all the same, which the page can't know when the answer was lost."""
+        saved = "\n".join(change["body"] for change in look.sent if change["end"] == "done")
+        if any(one.tab == tab and one.at != look.at and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
+            return True  # also a draft's text that was refused after the person went on: it stands in its form again
         left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
-        return any(not any(one["end"] == "done" and json.dumps(value, ensure_ascii=False)[1:-1] in one["body"] for one in look.sent) for value in left)
+        return any(json.dumps(value, ensure_ascii=False)[1:-1] not in saved for value in left)
+
+    def shows_nothing(self, look: Look) -> bool:
+        """Whether the page has no view any more, as its login or its access is
+        over. A bar above a view isn't that, and neither is the browser's own
+        page: there the login can stand."""
+        return look.at != BROWSERS_OWN and not look.controls and bool(look.text) and "Loading" not in look.text
+
+    def is_away(self, look: Look) -> bool:
+        """Whether the page can't do or say anything now. One that waits with
+        its next version for a text goes on as before."""
+        return self.place(look) == "out" and WAITS_FOR_TEXT not in look.out
 
     def place(self, look: Look) -> str:
-        if look.at == BROWSERS_OWN or look.out or not look.controls and look.text and "Loading" not in look.text:
+        if look.at == BROWSERS_OWN or look.out or self.shows_nothing(look):
             return "out"
+        return self.view(look)
+
+    def view(self, look: Look) -> str:
+        """The view that the tab is at, whatever its bar says."""
         found = self.map.place_of(look.at)
         return found["name"] if found else "unknown"
 
@@ -1473,21 +1951,25 @@ PASSING = re.compile(rf"^({UNSURE}|Last 7 days: |Synced |Syncing|As of |\d+ of \
 """What says how long ago something was, or what this tab alone was told of its own doing."""
 SMALL = re.compile(r"(?<!\w)\d+k?(?!\w)")
 ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),
-         "only when it changed": re.compile(r" · changed .*$"), "only a number": SMALL}
+         "only a number": SMALL}
 
 SELECTED = re.compile(r"\b(\d+ selected:|Approve|Discard)$")
 DAY = re.compile(r"(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+")
 Shows = dict[str, list[list[str]]]
 
 
-def differences(own: Shows, new: Shows, whole: Map, asked: Callable[[str, str], bool] = lambda path, key: True) -> list[tuple[str, str, str]]:
+def differences(own: Shows, new: Shows, whole: Map, asked: Callable[[dict[str, Any], str], bool] = lambda one, key: True) -> list[tuple[str, str, str]]:
     """What a tab shows and a new one doesn't, and the other way round:
     `(part, whose, line)`. What the map says that only one tab knows is left
     out, once that tab `asked` for it."""
     found = []
-    alone = [(at, pattern(one[name]), one["asked"]) for one in whole.alone for name, at in (("k", 0), ("says", 1), ("section", 3)) if name in one]
+    alone = [([(at, pattern(one[name])) for name, at in (("k", 0), ("says", 1), ("section", 3)) if name in one], one) for one in whole.alone]
+
+    def is_alone(line: tuple[str, ...]) -> bool:
+        return any(all(says.fullmatch(line[at]) for at, says in fits) and asked(one, line[0]) for fits, one in alone)
+
     for part in new:
-        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not any(one.fullmatch(line[at]) and asked(path, line[0]) for at, one, path in alone)]
+        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not is_alone(line)]
                       for side in (own, new))
         if one == other:
             continue
@@ -1582,13 +2064,7 @@ class Compared:
     # --- the whole view, by its cause
 
     def untold(self) -> str:
-        """The server gives a topic no tag: it can't say when it changes."""
-        for topic in self.tab.run("() => __walk.untold()"):
-            kind, _, about = topic.partition(":")
-            if kind == self.judge.place(self.look) or kind == "home" and self.judge.place(self.look) in ("home", "waiting"):
-                whose = [self.judge.bound.get(about, "")] if kind == "thread" else self.judge.bound.values()
-                return "as a thread's account isn't in the approved access" if any(one and self.judge.is_out(one) for one in whose) else "as its server never says that it changed"
-        return ""
+        return self.judge.untold(self.tab, self.look)
 
     def day_is_over(self) -> str:
         days = {whose for part, whose, text in self.found if part == "bar" and DAY.fullmatch(text)}
@@ -1601,6 +2077,13 @@ class Compared:
         is_so = self.region() == "app/What changes" and len(since) > 1 and before[-1:] == since[-1:]
         return "as what waits was gone for a moment" if is_so else ""
 
+    def was_between(self) -> str:
+        """The table of the access was loaded while something else waited than
+        before and since, and Home, whose news it follows, never heard of that."""
+        at_home, at_table, now = ([what for at, what in self.judge.wanted if round(at, 3) < asked][-1:] for asked in (self.was_asked("/api/home"), self.was_asked("/api/access"), float("inf")))
+        is_so = self.judge.place(self.look) == "settings access" and at_home == now != at_table
+        return "as what waits was gone for a moment" if is_so else ""
+
     def ages_went_on(self) -> str:
         """The view says how long ago something was, and is drawn anew only when it changed."""
         said = {whose: {AGE.sub("ago", text) for _, side, text in self.found if side == whose} for whose in ("the open tab", "a new tab")}
@@ -1611,10 +2094,24 @@ class Compared:
         gone = {line[3] for lines in self.own.values() for line in lines if "Couldn't be read: There is nothing here to show" in _text(line)}
         return "after its project was deleted" if any(not (self.judge.stage.vault / f"01-Projects/{name}/{name}.md").exists() for name in gone) else ""
 
+    def was_changed_here(self) -> str:
+        """The person changed a note in its own view, whose text isn't asked for again. Its objectives are others by then."""
+        is_so = self.judge.place(self.look) == "note" and any(one["path"] == "/api/objectives" and one["end"] == "done" and one["ended"] / 1000 >= self.was_asked("/api/note") for one in self.look.sent)
+        controls = {_text(line) for side in (self.own, self.new) for lines in side.values() for line in lines if line[0]}
+        return "which isn't read again once the person changed it there" if is_so and not any(text in controls for _, _, text in self.found) else ""
+
+    def has_drafts(self) -> bool:
+        return any(line[0].startswith("approve ") for line in self.new["app"])
+
     def draft_is_taken_for_handled(self) -> str:
         around = all(part == "bar" or region([(part, whose, text)], self.own, self.new).partition("/")[2].startswith(("Waiting", "Draft Log lines")) for part, whose, text in self.found)
         own, new = ({line[0] for line in side["app"]} for side in (self.own, self.new))
-        is_left_out = any(f"approve {id}" in new - own for id in self.judge.mistaken.get(self.number, ()))
+        mistaken = self.judge.mistaken.get(self.number, set())
+        is_left_out = any(f"approve {id}" in new - own for id in mistaken)
+        if not is_left_out:  # it is behind "Show all", or the view has no drafts: only the numbers tell
+            mine, its = ([int(number) for _, whose, text in self.found if whose == side for number in re.findall(r"\d+", text)] for side in ("the open tab", "a new tab"))
+            wait = sum(draft_stands(self.judge.disk(), id)[1] > 0 for id in mistaken)
+            is_left_out = bool(wait and mine) and [number + wait for number in mine] == its
         return "as its draft was taken for handled" if around and is_left_out else ""
 
     # --- one part of it, by its cause
@@ -1649,13 +2146,14 @@ class Compared:
         if name == "only what is selected":
             is_so = any("1 selected:" in line[1] for line in self.own["app"]) and sum(line[0].startswith("approve ") for line in self.own["app"]) == 1
         elif name == "only what is declared":
-            is_so = is_tree and judge.moved_at > self.was_asked("/api/load-tree")
+            asked, stage = self.was_asked("/api/load-tree"), judge.stage
+            if is_tree and any(since - 1 <= asked <= stage.held_until[rel] + 1 for rel, since in stage.held_from.items()):
+                return "as a note was held when it was asked for"
+            is_so = is_tree and judge.moved_at > asked
         elif name == "only a number":
             is_so = is_tree and judge.grew.get(self.thread, float("-inf")) >= self.was_asked("/api/load-tree") - 3
-        elif name == "only who changed it":  # only a tab that saw its thread since knows what the thread did
+        else:  # who changed it: only a tab that saw its thread since knows what the thread did
             is_so = any(name == f"/api/thread {self.tab.thread}" for name in self.look.known) and judge.grew.get(self.tab.thread or "", float("-inf")) > float("-inf")
-        else:
-            is_so = any(one["path"] == "/api/objectives" and one["end"] == "done" and one["ended"] / 1000 >= self.was_asked("/api/note") for one in self.look.sent)
         return name if name and is_so else ""
 
     def session_is_new(self) -> str:
@@ -1671,6 +2169,18 @@ class Compared:
         kind = "/api/settings" if self.judge.place(self.look).startswith("settings") else "/api/objectives"
         them = [one for one in self.look.sent if one["path"] == kind and one["end"] in ("done", "refused") and one["ended"] / 1000 > self.judge.stage.elapsed - 60]
         return "as two answers crossed" if any(one["began"] < other["began"] < one["ended"] for one in them for other in them) else ""
+
+    def offers_no_look(self) -> str:
+        """What was applied here stands in the place where the page offers to look at what waits."""
+        keys = [{line[0] for line in side["app"]} for side in (self.own, self.new)]
+        is_so = any(line[3] == "Applied" for line in self.own["app"]) and "access look" in keys[1] - keys[0]
+        return "as something was applied there before" if is_so else ""
+
+    def answer_was_lost(self) -> str:
+        """The last change of an objective here was done, and nobody told the page so."""
+        them = [one["end"] for one in self.look.sent if one["path"] == "/api/objectives"]
+        is_so = self.judge.place(self.look) == "objectives" and them[-1:] == ["lost"]
+        return "after the answer to its last change was lost" if is_so else ""
 
 
 def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
@@ -1695,7 +2205,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         stage.settle(QUIET)
         again = Compared(judge, tab, look, *_twice(judge, tab, look, late))
         if not again.found or tab.run("() => __walk.forms()"):  # a form that only this tab has came up again with what it missed
-            where, why = "", "until its tab is shown again"
+            where, why = "", one.was_between() or "until its tab is shown again"
         else:
             one, where = again, again.region()
     elif is_followed:
@@ -1706,15 +2216,15 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
             one.found = others
             where = one.region()
     if not why:
-        for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled):
+        for cause in (one.untold, one.is_told_old, one.project_is_gone, one.draft_is_taken_for_handled, one.was_changed_here):
             if why := cause():
-                where = ""
+                name, where = "any" if "draft" in why and not one.has_drafts() else name, ""
                 break
     if not why and number in judge.broken:
         where, why = "", "after a script failed"
     if not why and (why := one.has_failed()) and beside:
         name = "any"  # the rail and the title stand beside every view, as the inbox field does
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.ages_went_on() or one.plan_was_of_another()
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.offers_no_look() or one.answer_was_lost() or one.ages_went_on() or one.plan_was_of_another()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))
@@ -1723,14 +2233,18 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
 def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[list[tuple[str, str, str]], Shows, Shows]:
     """What differs in a part of the view that differed two seconds before as
     well: a thread turns idle in both tabs, but not at the same moment."""
-    def asked(path: str, key: str) -> bool:
+    number = judge.stage.tabs.index(tab)
+
+    def asked(one: dict[str, Any], key: str) -> bool:
+        path, by = one["asked"], one.get("by", "")
+        if by and by in judge.pressed.get(number, ()):
+            return True  # a page that finds no server doesn't get as far as its question
         about = key.partition(" ")[2] if path == "/api/compact" else ""
         return any(name.startswith(path) and about in name for name in (*look.known, *look.missed)) or any(one["path"].startswith(path) and about in one["body"] for one in look.sent)
 
     parts: set[str] = set()
     for _ in range(4):
         with judge.stage.reference(tab, look.at) as fresh:
-            _comes_up(judge.stage, fresh)
             _open_alike(judge.stage, tab, fresh)
             own, new = _both_show(judge, tab, fresh, look)
             found = differences(own, new, judge.map, asked)
@@ -1746,7 +2260,9 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     """What the open tab shows and what the new one does, without the
     objectives that were ticked in it, which stay there until the person goes
     on, and without what stands around its open forms. A text that a field
-    refused stays there as its person's own. An objective that stays where it
+    refused stays there as its person's own. An objective whose form is open
+    stands past the end of a list that is cut, where the new tab counts it
+    under "Show all". An objective that stays where it
     was ticked is counted by "Show all", and takes the place of another in a
     list that is cut. What a person unfolded can be folded again, also once it
     is short. A group is remembered, but for one that the page said is open or
@@ -1754,17 +2270,24 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     held to nothing."""
     number = judge.stage.tabs.index(tab)
     ticked, edited = sorted({*map(bare, judge.ticked_in.get(number, ())), *tab.run("() => __walk.inHand()")}), tab.run("() => __walk.openForms()")
-    own, new = (one.run("([mine, edited]) => __walk.shows(mine, edited)", [ticked, edited]) for one in (tab, fresh))
+    behind = fresh.run("keys => __walk.cutAway(keys)", tab.run("() => __walk.keysInHand()"))
+    own, new = (one.run("([mine, edited, behind]) => __walk.shows(mine, edited, behind)", [ticked, edited, behind]) for one in (tab, fresh))
     if judge.unkept.get(number) or tab.run("() => !!document.activeElement?.closest('.group .cards, .group .others')"):
         stand = [{one["k"]: one["on"] for one in tab_.run("() => __walk.folds()") if one["k"].startswith("group ")} for tab_ in (tab, fresh)]
         if any(stand[0][k] != stand[1][k] for k in stand[0].keys() & stand[1].keys()):
             own["app"] = new["app"] = []
     if judge.ticked.get(number) == look.at:
         for part, lines in new.items():
-            cut = {line[3] for line in lines if line[0].startswith("all objectives ")}
-            for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
+            cut = {line[3] for line in lines if line[0].startswith(("all objectives ", "all done "))}
+            for line in (line for them in (own[part], lines) for line in them if line[0].startswith(("all objectives ", "all done "))):
                 line[1] = SMALL.sub("#", line[1])
-            new[part] = [line for line in lines if line[3] not in cut or line in own[part]]
+            left, new[part] = list(own[part]), []
+            for line in lines:
+                if line in left:
+                    left.remove(line)
+                elif line[3] in cut:
+                    continue  # one more has room in a new tab's list
+                new[part].append(line)
     if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
         for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
             shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]
@@ -1775,18 +2298,6 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     if refused:
         own, new = ({part: [line for line in lines if line[0] not in refused] for part, lines in shows.items()} for shows in (own, new))
     return own, new
-
-
-def _comes_up(stage: Stage, fresh: Tab) -> None:
-    """Until the new tab drew its view, and measured it. One that never does
-    is compared as it is."""
-    stage.settle(0)
-    for _ in range(10):
-        if fresh.run("() => __walk.isThere()"):
-            break
-        stage.settle(1)
-    stage.pass_time(0.1, only=fresh)
-    stage.settle(0)
 
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:
@@ -1806,10 +2317,14 @@ FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decis
 
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
     """Open and close in the new tab what is open and closed in the other, and
-    narrow the list as it is narrowed there."""
+    narrow the list as it is narrowed there. The menu of an objective whose
+    form is open has nothing to choose, and stays closed."""
     if (narrowed := tab.run("() => __walk.value('filter')")) and fresh.run("() => __walk.value('filter')") is not None:
         fresh.run("text => __walk.fill('filter', text)", narrowed)
         stage.pass_time(0.1, only=fresh)
+    in_hand = {key.replace("objective ", "menu ", 1) for key in tab.run("() => __walk.keysInHand()")}
+    if not tab.run("() => __walk.find('access plan')"):
+        in_hand.add("access look")  # it isn't gone because it was pressed
     for _ in range(8):
         own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
         rows = [tab_.run("() => document.querySelectorAll('#story .story > li').length") for tab_ in (tab, fresh)]
@@ -1817,7 +2332,7 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
             k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
             else re.sub(r"^(same )?delete ", r"\1sure ", k) in own if "delete " in k
             else k not in own or k == "more story" and rows[1] < rows[0] or k.startswith("earlier ") and own[k]["says"] != one["says"])]
-        press = [k for k in press if not re.match(r"links as ", k) or k not in own]
+        press = [k for k in press if (not re.match(r"links as ", k) or k not in own) and k not in in_hand]
         if not press or not fresh.run("k => __walk.click(k)", press[0]):
             return
         stage.pass_time(0.1, only=fresh)

@@ -1,0 +1,17 @@
+{
+  "name": "A draft's refusal that is told in another view, by some of its words, is not the refusal of the objective that is being added there",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx1x flour", "then": 0.3},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "then": 0, "ms": 4000},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "then": 0, "status": 503},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "approve d1", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

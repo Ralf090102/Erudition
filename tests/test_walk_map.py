@@ -74,6 +74,16 @@ def test_the_map_holds_together(whole: Map) -> None:
     assert {kind for one in whole.around for kind in one.get("aims", ())} == around.ABOUT.keys()
 
 
+def test_a_step_is_counted_by_the_name_that_the_map_gives_it(whole: Map) -> None:
+    """The late evening was counted as the night, and stood as never walked in the table of every hour."""
+    names = [mapping.title(one) for one in [*whole.around, *whole.moves]]
+    assert len(set(names)) == len(names)
+    for one in whole.around:
+        if one["do"] in ("outside", "server", "night"):
+            step = {key: one[key] for key in ("do", "what", "late") if key in one}
+            assert mapping.title(step) == mapping.title(one)
+
+
 def test_nothing_that_is_left_out_hides_a_control(whole: Map) -> None:
     """A reason once named `*keep *`, and no walk ever pressed "Keep writing"."""
     for one in whole.controls:

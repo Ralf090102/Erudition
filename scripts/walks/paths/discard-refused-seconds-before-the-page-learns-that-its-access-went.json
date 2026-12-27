@@ -1,0 +1,15 @@
+{
+  "name": "An account loses its access while the net is away, and a draft that it discards is refused: that stood beside the draft for seconds when the page learned of the access and loaded itself anew",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 9000},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "outside", "what": "the account's access is taken away", "n": 42273, "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d1", "how": "click", "then": 0.3},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

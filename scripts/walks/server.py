@@ -40,7 +40,7 @@ from walks import around, holds, ledger, world
 from walks.finding import Finding, Name, Step, is_it, shorten
 from walks.ground import Ground
 from walks.mapping import Map
-from walks.oracle import disk, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts, section_of
+from walks.oracle import comes_last, disk, draft_lands, draft_line, draft_stands, given, hidden, in_the_trash, is_done_on, memory_places, notes, objective_counts
 
 Body = dict[str, Any]
 Files = dict[str, str]
@@ -172,31 +172,31 @@ def _is_done(answer: Any) -> bool:
 def writes(tab: Tab, n: int, today: str, files: Files | None = None) -> Iterator[tuple[str, Callable[[str], Write]]]:
     """What the tab has a button for now, with what it sends. The text is what
     a person would type: each of a step's own."""
-    yield from _draft_writes(tab)
+    yield from _draft_writes(tab, files or {})
     yield "capture", lambda text: Write("/api/capture", {"id": f"walk-{n}", "text": text}, _is_done, lambda was, now: _once(now, f"my-vault/{world.INBOXES[tab.account]}/", text),
                                         ledger.capture(0, world.INBOXES[tab.account], text))
     project = tab.document(f"project:{tab.project}").get("objectives") or {}
     if project.get("writable"):
         items = [{**one, "line": one.get("line") or f"{one['before']}{one['text']}{one['after']}"} for one in project.get("items", [])]
-        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, items, today)
+        yield from _objective_writes(f"my-vault/{tab.project}", tab.project, items, today, files or {})
     listed = tab.read.get("memories")
     if listed and listed.is_made:
-        yield from _memory_writes(listed.document, memory_places(files or {}), in_the_trash(files or {}))
+        yield from _memory_writes(listed.document, files or {})
     yield from _setting_writes(tab, files or {})
     yield from _group_writes(tab)
-    yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None)
+    yield "seen", lambda text: Write("/api/seen", {"at": f"{today}T09:00:00+01:00"}, lambda answer: "marked_at" in answer, lambda was, now: None, ledger.seen(0, tab.account))
     yield "sync", lambda text: Write("/api/sync", {}, lambda answer: "sync" in answer, lambda was, now: None)
     yield "refresh", lambda text: Write("/api/refresh", {}, lambda answer: "rail" in answer, lambda was, now: None)
     yield "compact", lambda text: Write("/api/compact", {"thread": tab.shown, "instructions": text}, lambda answer: "asked" in answer,
-                                        lambda was, now: _once(now, "bin/t3-sent/", text), ledger.sent(0, tab.shown))
+                                        lambda was, now: _once(now, "bin/t3-sent/", text), ledger.sent(0, tab.shown, text))
     tidy = tab.read.get("memory-tidy")
     if tidy and tidy.is_made:
         for ids in tidy.document["same"]:
             id = hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
             yield f"keep-memory {id}", lambda text, id=id: Write("/api/memory-keep", {"id": id, "keep": True}, lambda answer: "same" in answer, lambda was, now: _is_kept(now, id),
-                                                                     ledger.kept(0, tab.account))
+                                                                     ledger.kept(0, tab.account, id, files or {}))
         if tidy.document["kept"]:
-            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None, ledger.kept(0, tab.account))
+            yield "keep-memory none", lambda text: Write("/api/memory-keep", {"all": True, "keep": False}, lambda answer: "same" in answer, lambda was, now: None, ledger.kept(0, tab.account, "", {}))
 
 
 def _is_kept(now: Files, id: str) -> str | None:
@@ -208,7 +208,12 @@ def _once(now: Files, folder: str, text: str) -> str | None:
     return None if count == 1 else f"“{text}” stands {count} times in {folder}"
 
 
-def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _is_line(now: Files, id: str, line: str) -> str | None:
+    seen = draft_line(now, id)
+    return None if seen == line.rstrip() else f"what was approved is “{seen}”, not “{line}”"
+
+
+def _draft_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     waiting = (tab.document("home").get("needs_you") or {}).get("items", []) + (tab.document(f"thread:{tab.shown}").get("drafts") or [])
     for one in {one["id"]: one for one in waiting if one.get("kind") == "draft"}.values():
         id, line = one["id"], one["line"]
@@ -218,24 +223,26 @@ def _draft_writes(tab: Tab) -> Iterator[tuple[str, Callable[[str], Write]]]:
             return None if found == want else f"the draft {id} stands {found[0]} times in the Log and {found[1]} times among what waits"
 
         def approve(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)), ledger.drafts(0, "approve", [id]))
+            return Write("/api/drafts", {"approve": [id], "expected": {id: line}}, lambda answer: id in answer["approved"], lambda was, now: stands(now, (1, 0)) or draft_lands(was, now, id) or _is_line(now, id, line), ledger.drafts(0, "approve", id, files))
 
         def discard(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
-            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)), ledger.drafts(0, "discard", [id]))
+            return Write("/api/drafts", {"discard": [id], "expected": {id: line}}, lambda answer: id in answer["discarded"], lambda was, now: stands(now, (0, 0)), ledger.drafts(0, "discard", id, files))
 
         def edit(text: str, id: str = id, line: str = line, stands: Callable = stands) -> Write:
             return Write("/api/drafts", {"edits": {id: text}, "expected": {id: line}}, lambda answer: id in answer["approved"],
-                         lambda was, now: stands(now, (1, 0)) or _once(now, "my-vault/Daily/", text), ledger.drafts(0, "approve", [id]))
+                         lambda was, now: stands(now, (1, 0)) or draft_lands(was, now, id) or _is_line(now, id, ledger.approved(line, text, "", tab.account)), ledger.drafts(0, "approve", id, files))
 
         yield f"approve {id}", approve
         yield f"discard {id}", discard
         yield f"edit {id}", edit
 
 
-def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: str, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
     def ask(holds: Callable[[Files, Files], str | None], **request: Any) -> Write:
-        own = [ledger.words_of(request[name]) for name in ("line", "text") if name in request]
-        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds, ledger.objective(0, request["do"], rel, *own))
+        words = ledger.words_of(request["line"]) if "line" in request else request["text"]
+        may = {"add": lambda: ledger.new_objective(0, rel, words), "tick": lambda: ledger.tick(0, rel, words), "untick": lambda: ledger.tick(0, rel, words),
+               "reword": lambda: ledger.reword(0, rel, words, request["text"]), "move": lambda: ledger.move(0, rel, words, request["section"], files)}
+        return Write("/api/objectives", {"path": path, "request": request}, _is_done, holds, may[request["do"]]())
 
     def counts(words: str, open_: int, done: int) -> Callable[[Files, Files], str | None]:
         def holds(was: Files, now: Files) -> str | None:
@@ -244,7 +251,7 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         return holds
 
     def moved(words: str, section: str) -> Callable[[Files, Files], str | None]:
-        return lambda was, now: None if section in section_of(now.get(rel, ""), words) else f"“{words}” stands in {section_of(now.get(rel, ''), words)}"
+        return lambda was, now: comes_last(was.get(rel, ""), now.get(rel, ""), words, section)
 
     section = None if path == world.MENU else "Now"
     yield "add-objective", lambda text: ask(lambda was, now: counts(text, 1, 0)(was, now) or moved(text, section or "")(was, now), do="add", text=text, section=section)
@@ -262,7 +269,9 @@ def _objective_writes(rel: str, path: str, items: list[dict[str, Any]], today: s
         yield f"move {words}", lambda text, line=line, words=words, to=to: ask(moved(words, to), do="move", line=line, section=to)
 
 
-def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
+def _memory_writes(listed: dict[str, Any], files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
+    places, trash = memory_places(files), in_the_trash(files)
+
     def is_there(now: Files, id: str) -> str | None:
         return now.get(memory_places(now).get(id, ""))
 
@@ -278,7 +287,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
 
         def delete(text: str, id: str = id, version: str = version, whole: str = whole) -> Write:
             return Write("/api/memories/delete", {"id": id, "version": version}, _is_done, lambda was, now: "the memory's file is still there" if is_there(now, id) is not None else "the list of the memories still names it" if ledger.listed(places.get(id, ""), now) else None,
-                         ledger.memory_gone(0, "delete", places.get(id, ""), whole))
+                         ledger.memory_gone(0, "delete", places.get(id, ""), files.get(places.get(id, ""), whole), files))
 
         yield f"change-memory {title}", change
         yield f"delete-memory {title}", delete
@@ -287,7 +296,7 @@ def _memory_writes(listed: dict[str, Any], places: dict[str, str], trash: Files)
         yield f"restore-memory {one['title']}", lambda text, undo=one["undo"], rel=rel, whole=whole: Write(
             "/api/memories/undo", {"undo": undo}, _is_done,
             lambda was, now: ledger.not_back(rel, whole, ledger.listed_before(undo, was), now),
-            ledger.memory_gone(0, "restore", rel, whole))
+            ledger.memory_gone(0, "restore", rel, whole, files, undo))
 
 
 def _setting_writes(tab: Tab, files: Files) -> Iterator[tuple[str, Callable[[str], Write]]]:
@@ -364,9 +373,11 @@ def differs(own: Any, new: Any, at: tuple[str, ...] = ()) -> tuple[str, str] | N
 
 
 def apart_from(threads: set[str], document: Any) -> Any:
-    """The document without what it says of these threads."""
+    """The document without what it says of these threads. The rail's numbers
+    count them too, and only the first thread of a list has its ridge, which
+    is another one without them."""
     if isinstance(document, dict):
-        return {name: apart_from(threads, one) for name, one in document.items() if name not in threads}
+        return {name: apart_from(threads, one) for name, one in document.items() if name not in {*threads, "ridge"} and not (name == "threads" and isinstance(one, int | str))}
     if isinstance(document, list):
         return [apart_from(threads, one) for one in document if not (isinstance(one, dict) and any(isinstance(value, str) and value in threads for value in one.values()))]
     return document
@@ -376,6 +387,11 @@ def splits_first(read: Iterable[str]) -> list[str]:
     """What a tab read, as it is asked for again: how a thread came to be is
     told in the numbers of its split, once there is one."""
     return sorted(read, key=lambda what: not what.startswith("split "))
+
+
+def words_in(heard: dict[str, Any]) -> dict[str, Any]:
+    """T3 Code's word on each thread, whenever it was heard."""
+    return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
 
 
 class Asks(Ground):
@@ -513,18 +529,25 @@ class Try:
         if news and any([self.follow(tab) for tab in self.stage.tabs]) and (tab := next((tab for tab in self.stage.tabs if self.follow(tab)), None)):
             return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
         lives = [tab for tab in self.stage.tabs if not tab.is_out]
-        for tab in lives:
-            for what in splits_first(tab.read):
-                kind, _, about = what.partition(" ")
-                tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
-        if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
-            self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
-        heard = self._heard() if lives else None
+        heard = None
+        for _ in range(3):
+            was = words_in(self.stage.heard()) if lives else {}
+            for tab in lives:
+                for what in splits_first(tab.read):
+                    kind, _, about = what.partition(" ")
+                    tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
+            if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
+                self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
+            heard = self._heard() if lives else None
+            if heard is None or words_in(heard) == was:
+                break  # a word that ran out since stands in what was read before
         if heard is None:
             return self._say("R4", "T3 Code's words", "they stand still once T3 Code says nothing new", "they were other ones at six looks") if lives else None
         groups = world.Groups.read(self.stage.vault.parent / "bin")
         for thread, said in heard["words"].items():  # a quiet thread's word can be older than the list, and a new server would hear both now
             said.update(groups.said(thread))
+        if world.tells_groups(self.stage.vault.parent / "bin"):  # a new server asks for the list only when a session wrote lately, by the real clock, and the walk's own is months behind
+            heard["groups"] = {thread: groups.said(thread) for thread in groups.of}
         new = self.stage.fork({"version": self.stage.version, "heard": heard, "logins": [[tab.account or "personal", tab.thread] for tab in lives]})
         until = time.monotonic() + HEARS
         try:
@@ -534,7 +557,8 @@ class Try:
                     self._same(kind, about, *self._with_groups(held, until, lambda key=key, kind=kind, about=about: self.stage.ask(new["origin"], key, *TOPIC[kind](about))), is_told=bool(held.tag))
                 for what in splits_first(tab.read):
                     kind, _, about = what.partition(" ")
-                    self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
+                    self._same(kind, about, *self._with_groups(tab.read[what], until, lambda key=key, kind=kind, about=about: self._ready(
+                        lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about)))
         finally:
             with suppress(ProcessLookupError):
                 os.killpg(new["pid"], signal.SIGKILL)
@@ -542,19 +566,16 @@ class Try:
     def _heard(self) -> dict[str, Any] | None:
         """T3 Code's words, once the tabs know them all: they come when they
         come, in real time. None when they never stand still."""
-        def words(heard: dict[str, Any]) -> dict[str, Any]:
-            return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
-
         for _ in range(6):
             heard = self.stage.heard()
-            if words(heard) != self.words:
-                self.words = words(heard)
+            if words_in(heard) != self.words:
+                self.words = words_in(heard)
                 self._goes_on(1.5)  # two questions at one moment get one look at everything
             for tab in self.stage.tabs:
                 self.follow(tab)
             self.stage.rests()
             now = self.stage.heard()
-            if words(now) == self.words:
+            if words_in(now) == self.words:
                 return now
         return None
 
@@ -741,12 +762,13 @@ LOSES: dict[str, Callable[[set[str]], set[str]]] = {
 }
 
 
-def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> tuple[Finding | None, Try]:
-    """Take these steps in a new world. The first finding, or the first one
-    named `wanted`; what `is_known` is passed over."""
+def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None, tell: Callable[[int], None] = lambda _: None) -> tuple[Finding | None, Try]:
+    """Take these steps in a new world, and `tell` how many were taken. The
+    first finding, or the first one named `wanted`; what `is_known` is passed over."""
     one = Try(stage)
-    for step in steps:
+    for number, step in enumerate(steps, 1):
         one.take(step)
+        tell(number)
         if found := first(one, wanted, is_known):
             return found, one
     return None, one
@@ -910,9 +932,11 @@ class Walker:
         return lot.choice(sorted(them, key=lambda one: self.done[name.format(one), account])[:6])
 
     def _new(self, stage: Asks, one: Finding, steps: list[Step]) -> None:
+        def tell(number: int) -> None:
+            self.say({"tries": number})
+
         def plays(them: list[Step], name: Name) -> tuple[list[Step], Finding] | None:
-            self.say({"tries": len(them)})
-            found, played = play(stage, them, name)
+            found, played = play(stage, them, name, tell=tell)
             return (played.steps, found) if found else None
 
         opened = [step for step in steps if step["do"] == "open"]
@@ -927,7 +951,7 @@ class Walker:
             self.say({"again": found.name})
             return
         self.told.add(found.name)
-        held = sum(play(stage, path, found.name)[0] is not None for _ in range(3))
+        held = sum(play(stage, path, found.name, tell=tell)[0] is not None for _ in range(3))
         self.say({"new": found.__dict__, "steps": path, "held": held, "walk": self.number, "of": len(steps)})
 
 

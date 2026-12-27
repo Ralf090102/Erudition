@@ -11,12 +11,12 @@ What a walk goes through (ticket 03, R1): every place of the page, every control
 | home | `#/` | Home: working threads, what waits on you, today | while it is open |
 | waiting | `#/waiting` | everything that waits on you | while it is open |
 | health | `#/health` | each machine's report, and the notes' errors | while it is open |
-| memories | `#/memories` | what agents remember, to change, delete and tidy | when its tab is shown again |
-| note | `#/note/{note}` | a note, with its objectives to tick | when its tab is shown again |
+| memories | `#/memories` | what agents remember, to change, delete and tidy | while it is open |
+| note | `#/note/{note}` | a note, with its objectives to tick | while it is open |
 | search | `#/search/oven` | what a search found | when its tab is shown again |
 | log | `#/log` | every Log line of 14 days | while it is open |
 | project | `#/project/{project}` | a project: why, state, objectives, decisions, roadmap, inputs, activity, links | while it is open |
-| objectives | `#/objectives` | the open objectives of every project | when its tab is shown again |
+| objectives | `#/objectives` | the open objectives of every project | while it is open |
 | settings appearance | `#/settings/appearance` | Settings: day or night, accent, theme, motion | when its tab is shown again |
 | settings home | `#/settings/home` | Settings: what Home shows | when its tab is shown again |
 | settings context | `#/settings/context` | Settings: the context window | when its tab is shown again |
@@ -315,7 +315,7 @@ Up to three tabs are open, of the owner and of a work account.
 | what is done never reaches the server | a request to write fails on its way |  |  |
 | what is done never reaches the server, twice | two requests to write in a row fail on their way |  |  |
 | the server fails at what is done | a request to write is answered with 500, and nothing is done |  |  |
-| what is done meets a conflict | a request to write is answered with 409, and nothing is done |  |  |
+| what is done meets a busy server | a request to write is answered with 503, and nothing is done |  |  |
 | what is done is forbidden | a request to write is answered with 403, and nothing is done |  |  |
 | the server fails at what is done, twice | two requests to write in a row are answered with 500 |  |  |
 | the answer to what was done is lost | the server did it and its answer never arrives |  |  |
@@ -324,8 +324,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a view can't be loaded | a request to read fails on its way |  |  |
 | a view can't be loaded, twice | two requests to read in a row fail on their way |  |  |
 | the server fails at a view | a request to read is answered with 500 |  |  |
-| a view is forbidden | a request to read is answered with 403 |  |  |
-| a view meets a conflict | a request to read is answered with 409 |  |  |
+| a view meets a busy server | a request to read is answered with 503 |  |  |
 | a view is never answered | a request to read gets no answer |  |  |
 | a question whether anything changed fails | one of the questions of each second fails |  |  |
 | the server fails at a question whether anything changed | one of the questions of each second is answered with 500 |  |  |
@@ -344,7 +343,6 @@ Up to three tabs are open, of the owner and of a work account.
 
 | Control | Why |
 |---|---|
-| `#away` | the strip above another machine's page, which is no control: `drawn` takes its `aside` for an `a` |
 | `* *` | what `field` and `named` make of their names: each stands on the map under the name its caller gives |
 | `access done` | a heading that only holds the focus |
 | `access of` | a heading that only holds the focus |
@@ -399,5 +397,6 @@ Rule 4 leaves these out when it compares an open tab with a new one, besides the
 | the section Applied | what came of it is told to the tab that applied it |
 | “No answer came, so it isn't known whether this was done. *” | only this tab had applied it |
 | “No answer came. Try again.” | only this tab had asked |
+| “That didn't work.” | only this tab had asked |
 | “Nothing was approved. *” | only this tab had applied it |
 | `compact *` | what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told |

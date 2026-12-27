@@ -9,6 +9,6 @@
     {"do": "press", "k": "sure 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
     {"do": "wait", "then": 12},
     {"do": "press", "tab": 0, "k": "fold trash", "how": "click"},
-    {"do": "press", "tab": 0, "k": "undo dfeccf4b701b5ca10c128e497394f6f1", "how": "click"}
+    {"do": "press", "tab": 0, "k": "undo 32caa6f936de846b3355a4f14adb4583", "how": "click"}
   ]
 }

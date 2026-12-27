@@ -63,8 +63,9 @@ FOLDER = "erudition-walk-"
 MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
 """For one walker: its memory with its browser's and its server's, and how many
 processes. Above that it is ended and another one begins."""
-LANES, PORTS = range(14000, 24000, 1000), 25
-"""Where a run's ports may begin, and how many of them one server chooses from."""
+LANES, PORTS = range(14000, 23000, 1000), 25
+"""Where a run's ports may begin, and how many of them one server chooses from.
+From 23000 on `scripts/ui_check.py` takes its own."""
 LOOK_EVERY, FOLLOWS_EVERY = 3.0, 1.0
 AT_MOST = 900.0
 """Seconds for the saved paths, or for one."""
@@ -128,10 +129,22 @@ def a_lane() -> Iterator[int]:
     raise SystemExit(f"{len(LANES)} runs are under way on this machine")
 
 
+def place() -> str:
+    """Where a run's folder lies: with the temporary files. macOS deletes of
+    its own ones every night at 03:35 what was neither read nor written for
+    three days, and the files of the built world carry its days. So there it
+    lies beside them, where nothing is deleted."""
+    given = tempfile.gettempdir()
+    if sys.platform != "darwin":
+        return given
+    emptied, kept = os.confstr(65537), os.confstr(65538)  # CS_DARWIN_USER_TEMP_DIR and CS_DARWIN_USER_CACHE_DIR
+    return kept if emptied and kept and os.path.realpath(given) == os.path.realpath(emptied) else given
+
+
 @contextmanager
 def a_run() -> Iterator[tuple[Path, Callable[[int], None]]]:
     """The run's folder, and how to tell the sweeper of a process."""
-    folder = Path(tempfile.mkdtemp(prefix=FOLDER)).resolve()
+    folder = Path(tempfile.mkdtemp(prefix=FOLDER, dir=place())).resolve()
     sweeper = subprocess.Popen([sys.executable, str(HERE / "run.py"), "--sweep", str(folder)], stdin=subprocess.PIPE, text=True, start_new_session=True)
     assert sweeper.stdin
 
@@ -366,7 +379,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
         from walks.server import READS, WRITES
 
         rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
-        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind")]
+        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind") and not one.get("late")]
     from walks.walker import leavings
 
     rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")] + [(name, "leaving", False) for name in leavings(whole)]

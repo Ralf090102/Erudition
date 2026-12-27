@@ -1,0 +1,10 @@
+{
+  "name": "A tab goes with a line for the inbox while another session writes the vault: the line is there once that one is done",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "the vault is being written", "n": 11997, "about": "01-Projects/Bakery/Oven.md"},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x", "send": true, "then": 0},
+    {"do": "close", "tab": 0}
+  ]
+}

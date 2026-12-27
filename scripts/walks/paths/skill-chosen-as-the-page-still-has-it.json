@@ -1,0 +1,11 @@
+{
+  "name": "Another program turns a skill off, and in the same moment the person presses On, which the page still shows as chosen: it asks for nothing, and shows soon after that it is off",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "press", "k": "open fills/memory/Skills", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "an account's settings change", "n": 86391, "about": "setting skill plan-trip on of personal", "then": 0},
+    {"do": "press", "tab": 0, "k": "setting skill plan-trip on", "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

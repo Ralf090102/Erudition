@@ -1,0 +1,46 @@
+{
+  "name": [
+    "R4",
+    "settings access/app/Account and access, as something was applied there before",
+    ""
+  ],
+  "walker": "page",
+  "steps": [
+    {
+      "do": "open",
+      "account": "",
+      "thread": null
+    },
+    {
+      "do": "go",
+      "at": "#/settings/access",
+      "tab": 0
+    },
+    {
+      "do": "press",
+      "k": "access look",
+      "tab": 0,
+      "how": "click"
+    },
+    {
+      "do": "press",
+      "k": "access apply",
+      "tab": 0,
+      "how": "click"
+    },
+    {
+      "do": "outside",
+      "what": "the account's access is taken away",
+      "n": 66344,
+      "about": "access apply"
+    },
+    {
+      "do": "outside",
+      "what": "the approved access is broken",
+      "n": 77415,
+      "about": "access apply"
+    }
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "something waits for approval, there is no other account any more, and “Applied” stands there from before: the page lists what waits and has no “See what changes”, so that it can't be approved until the view is left (`accessPart` in `access.js` asks for `accounts.length` alone once `A.done` is there, and for what waits as well otherwise)"
+}

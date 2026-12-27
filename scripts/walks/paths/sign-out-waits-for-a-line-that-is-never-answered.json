@@ -1,0 +1,12 @@
+{
+  "name": "Sign out waits for a line whose answer never comes: it is told as that answer, and not as a button that does nothing",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1n23x flour", "send": true},
+    {"do": "go", "tab": 0, "at": "#/settings/about", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click", "then": 9.0},
+    {"do": "night"}
+  ]
+}

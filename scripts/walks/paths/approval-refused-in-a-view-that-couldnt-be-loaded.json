@@ -1,0 +1,15 @@
+{
+  "name": "An approval with new words is refused without a net, in the view of a thread that couldn't be loaded: the form is back there, and the reason stands beside the draft once the view is loaded",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "edit d5", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "Baked typedx1x twice", "then": 0.3},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "Baked typedx2x thrice", "then": 4.0, "send": true},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 9000},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click", "then": 0.3},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery", "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

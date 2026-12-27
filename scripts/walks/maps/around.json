@@ -83,7 +83,7 @@
     {"do": "net", "how": "failed", "name": "what is done never reaches the server", "does": "a request to write fails on its way", "of": "write"},
     {"do": "net", "how": "failed", "times": 2, "name": "what is done never reaches the server, twice", "does": "two requests to write in a row fail on their way", "of": "write"},
     {"do": "net", "how": "refused", "status": 500, "name": "the server fails at what is done", "does": "a request to write is answered with 500, and nothing is done", "of": "write"},
-    {"do": "net", "how": "refused", "status": 409, "name": "what is done meets a conflict", "does": "a request to write is answered with 409, and nothing is done", "of": "write"},
+    {"do": "net", "how": "refused", "status": 503, "name": "what is done meets a busy server", "does": "a request to write is answered with 503, and nothing is done", "of": "write"},
     {"do": "net", "how": "refused", "status": 403, "name": "what is done is forbidden", "does": "a request to write is answered with 403, and nothing is done", "of": "write"},
     {"do": "net", "how": "refused", "status": 500, "times": 2, "name": "the server fails at what is done, twice", "does": "two requests to write in a row are answered with 500", "of": "write"},
     {"do": "net", "how": "lost", "name": "the answer to what was done is lost", "does": "the server did it and its answer never arrives", "of": "write"},
@@ -92,8 +92,7 @@
     {"do": "net", "how": "failed", "name": "a view can't be loaded", "does": "a request to read fails on its way", "of": "read"},
     {"do": "net", "how": "failed", "times": 2, "name": "a view can't be loaded, twice", "does": "two requests to read in a row fail on their way", "of": "read"},
     {"do": "net", "how": "refused", "status": 500, "name": "the server fails at a view", "does": "a request to read is answered with 500", "of": "read"},
-    {"do": "net", "how": "refused", "status": 403, "name": "a view is forbidden", "does": "a request to read is answered with 403", "of": "read"},
-    {"do": "net", "how": "refused", "status": 409, "name": "a view meets a conflict", "does": "a request to read is answered with 409", "of": "read"},
+    {"do": "net", "how": "refused", "status": 503, "name": "a view meets a busy server", "does": "a request to read is answered with 503", "of": "read"},
     {"do": "net", "how": "never", "name": "a view is never answered", "does": "a request to read gets no answer", "of": "read"},
     {"do": "net", "how": "failed", "name": "a question whether anything changed fails", "does": "one of the questions of each second fails", "of": "news"},
     {"do": "net", "how": "refused", "status": 500, "name": "the server fails at a question whether anything changed", "does": "one of the questions of each second is answered with 500", "of": "news"},
@@ -105,7 +104,7 @@
     {"do": "server", "what": "comes back in a new version", "does": "the server ends and one of another version starts"},
     {"do": "wait", "name": "two minutes go by", "then": 125, "does": "what counts for some time only gets old", "on": ["thread", "home", "project"]},
     {"do": "night", "does": "it gets midnight, and a new day begins"},
-    {"do": "night", "late": true, "name": "it is late in the evening", "does": "ten seconds are left of the day, and what comes next happens before midnight, in it or after it"},
+    {"do": "night", "late": true, "does": "ten seconds are left of the day, and what comes next happens before midnight, in it or after it"},
     {"do": "bind", "does": "a session of another account starts in a thread", "on": ["thread", "home"]}
   ]
 }

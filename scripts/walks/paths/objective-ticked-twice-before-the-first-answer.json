@@ -1,0 +1,13 @@
+{
+  "name": "The box of an objective does nothing until its tick has an answer, which comes long after",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "never", "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 0},
+    {"do": "wait", "then": 15.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

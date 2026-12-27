@@ -1,0 +1,13 @@
+{
+  "name": "Day is chosen, its answers are lost, and chosen again nobody answers: that nobody knows stands in the rail all the time",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "rail light", "how": "click", "then": 9.0},
+    {"do": "outside", "what": "a note is deleted", "n": 61195, "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "never", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "rail light", "how": "click", "then": 9.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

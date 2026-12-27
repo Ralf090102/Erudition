@@ -1,5 +1,5 @@
 {
-  "name": ["R2", "add an objective, while its answer was on its way", ""],
+  "name": "An objective is added, and another one is ticked while the net is away: the refusal beside the one says nothing of the other",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery", "then": 0},
@@ -10,7 +10,5 @@
     {"do": "press", "tab": 0, "k": "fold later 01-Projects/Bakery/Bakery.md Someday", "how": "click", "then": 0},
     {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
     {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] A second oven", "how": "click"}
-  ],
-  "expected": "the page says “Not saved: Erudition has stopped.”, so nothing of it was done",
-  "seen": "its note has it: the page says these words of the objective that was ticked meanwhile, beside it, and the walker takes them for the new one's"
+  ]
 }

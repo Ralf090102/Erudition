@@ -6,12 +6,17 @@ browser: CI's job `walks` plays them."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,10 +27,11 @@ from test_ui_server import OWN_PORTS
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import around, processes, run, world  # noqa: E402
+from walks import around, ledger, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
-from walks.oracle import Judge, alone, differences  # noqa: E402
+from walks.ground import Ground, Lost  # noqa: E402
+from walks.oracle import Judge, alone, differences, disk, hidden  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -138,15 +144,16 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(folder: Path) -> Non
 OPEN = [(path, name) for path, name in run.known_ones()]
 VIEWS = {place["name"] for place in Map.load().places} | {"any", "the page"}
 CAUSES = {
-    "R1": {"after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
+    "R1": {"as the page loaded itself anew", "after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
     "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
-           "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed"},
-    "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed"},
+           "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed",
+           "refused beside a draft that isn't shown", "refused beside an objective that isn't shown", "as only the one before was saved", "as the next one is there twice", "refused in a view that doesn't show it", "as the page loaded itself anew", "refused as the page loaded itself anew", "as its account isn't in the approved access"},
+    "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed", "which a typed text keeps there", "which names the view before"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
-           "only when it changed", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
-           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
+           "which isn't read again once the person changed it there", "as what was being changed is gone", "as a note was held when it was asked for", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
+           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "after the answer to its last change was lost", "as something was applied there before", "as its note is gone", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
     "errors": {"while a file is held", "while its file is held"},
 }
 """Each cause that a name may give. The rules look up whether it is so before
@@ -242,6 +249,24 @@ def test_a_saved_path_says_who_plays_it_and_what_it_is(path: Path) -> None:
 A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md")
 
 
+def digest(text: str) -> str:
+    from erudition import memories
+
+    return memories.digest(text.encode())
+
+
+SAID = {A: "Bake.", B: "Bake!", C: "Water."}
+
+
+def mark(*rels: str) -> dict[str, str]:
+    """What the server writes to keep this memory out of the list of what to tidy, or these as a group."""
+    from erudition import memories, memoryuse
+
+    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): digest(SAID[rel]) for rel in rels}
+    id, text = next(iter(versions.items())) if len(rels) == 1 else (memoryuse.group_id(versions), digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions))))
+    return {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": text, "at": "2026-03-10T08:00:00+00:00"})}
+
+
 @pytest.mark.parametrize(("since", "is_harm"), [
     ({A: "other words"}, False),
     ({}, True),
@@ -249,16 +274,175 @@ A, B, C = ("my-vault/Memory/a.md", "my-vault/Memory/b.md", "my-vault/Memory/c.md
     ({A: None}, True),
 ], ids=["one of its memories changed", "nothing changed", "another memory changed", "one of them went, and can come back"])
 def test_what_is_kept_goes_only_once_a_memory_of_it_changed(since: dict[str, str | None], is_harm: bool) -> None:
-    from erudition import memories, memoryuse
-    from walks.ledger import Ledger
-
-    files = {A: "Bake.", B: "Bake!", C: "Water."}
-    versions = {memories._memory_id("vault", rel.rpartition("/")[2]): memories.digest(files[rel].encode()) for rel in (A, B)}
-    id = memoryuse.group_id(versions)
-    mark = {f"my-vault/.erudition/memory-keep/personal/{id}.json": json.dumps({"schema": 1, "id": id, "text": memories.digest(" ".join(f"{one} {versions[one]}" for one in sorted(versions)).encode()), "at": "2026-03-10T08:00:00+00:00"})}
-    now = {rel: text for rel, text in {**files, **since}.items() if text is not None}
-    book = Ledger({**now, **mark})
+    now = {rel: text for rel, text in {**SAID, **since}.items() if text is not None}
+    book = ledger.Ledger({**now, **mark(A, B)})
     assert bool(book.harms(now, {})) is is_harm
+
+
+R = "my-vault/01-Projects/Bakery/Bakery.md"
+NOTE = "# Bakery\n## Objectives\n### Now\n- [ ] Bake\n  - with rye\n- [ ] Sweep\n### Later\n- [ ] Rest\n### Someday\n## Links\n- [[Oven]]\n"
+DAY, EARLIER = "my-vault/Daily/2026-03-10.md", "my-vault/Daily/2026-03-05.md"
+WAITS = "- [[Bakery]] Printed labels → 200 (auto:session) ^d4"
+DAILY = f"## Goals\n- one\n## Log\n- [[Bakery]] Swept (manual) ^y2\n## Log (pending)\n{WAITS}\n- [[Garden]] Counted (auto:session) ^d3\n"
+JO, LIST, TRASH = "my-vault/Memory/names.md", "my-vault/Memory/MEMORY.md", "my-vault/.erudition/memory-trash"
+WHO = "---\nname: Names\n---\n\nThe baker is Jo.\n"
+NAMES = "- [Style](style.md): short\n- [Names](names.md): who\n- [Ways](ways.md): how\n"
+KEPT, VERDICTS = "my-vault/.erudition/memory-keep/personal", "my-vault/.erudition/verdicts.jsonl"
+MANIFEST, LOCK = "my-vault/System/machines.toml", "my-vault/System/access.lock"
+GIVES = '# by hand\n[notes]\ninterface = "a"\n[hosts.desk]\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [{ zone = "a", allow = ["read"] }]\n[zones.a]\nnotes = ["A"]\n'
+WIDER = GIVES.replace('"read"]', '"read", "log"]')
+RULES, OWN_RULES = "home/.claude-acme/settings.json", '{"permissions": {"deny": ["mcp__weather", "Bash(rm:*)", "Read(~/.keys/**)"]}}'
+OWNERS_RULES, CLOSED = "home/.claude/settings.json", OWN_RULES.replace('"Bash', '"Read(//w/my-vault/**)", "Edit(//w/my-vault/**)", "Bash')
+SEEN, THREAD = "my-vault/.erudition/ui-marked-acme.json", "my-vault/.erudition/threads/ab12.json"
+IN_FORCE = 'schema = 2\napproved_at = "%s"\n[accounts.acme]\nconfig_dir = "~/.acme"\ngrants = [%s]\ndeny = []\n[zones.a]\nlabel = "a"\nnotes = [%s]\n'
+NARROW, WIDE = '{ zone = "a", allow = ["read"] }', '{ zone = "a", allow = ["read", "log"] }'
+BEFORE_IT = {MANIFEST: GIVES, LOCK: IN_FORCE % ("a", "", '"A"')}
+
+
+def swapped(text: str, *pairs: tuple[str, str]) -> str:
+    for old, new in pairs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def deleted(says: str = WHO, says_when: str = WHO) -> dict[str, str]:
+    """What the trash holds of the memory once it is deleted, as the server names it there."""
+    from erudition import memories
+
+    id, version = memories._memory_id("vault", "names.md"), memories.digest(says_when.encode())
+    record = {"schema": 1, "id": id, "place": "vault", "name": "names.md", "version": version, "deleted": "now", "index": [{"at": 1, "after": "- [Style](style.md): short\n", "line": "- [Names](names.md): who\n"}]}
+    at = f"{TRASH}/{memories._undo_id(id, version)}"
+    return {f"{at}.md": says, f"{at}.json": json.dumps(record)}
+
+
+def verdict(final: str | None, says: str) -> str:
+    return json.dumps({"id": "d4", "project": "Bakery", "draft": WAITS, "final": final, "verdict": says, "date": "2026-03-10", "resolved_at": "now"}, ensure_ascii=False) + "\n"
+
+
+BAKES, RYE = "- [ ] Bake\n", "  - with rye\n"
+TICKED = "- [x] Bake ✅ 2026-03-10\n"
+MOVED = swapped(NOTE, (BAKES + RYE, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + BAKES + RYE))
+LOGGED = swapped(DAILY, (f"{WAITS}\n", ""), ("^y2\n", f"^y2\n{WAITS}\n"))
+BOTH_LOGGED = "## Goals\n- one\n## Log\n- [[Bakery]] Swept (manual) ^y2\n" + WAITS + "\n- [[Garden]] Counted (auto:session) ^d3\n"
+INBOX = "my-vault/00-Inbox/2026-03-10 0900 Buy flour.md"
+CAPTURED = "---\ntype: capture\ncaptured: now\n---\n\nBuy flour\n"
+SHORTER = {LIST: swapped(NAMES, ("- [Names](names.md): who\n", ""))}
+GONE = {JO: WHO, LIST: NAMES}
+
+
+def ticks(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.tick(0, R, "Bake")
+
+
+def rewords(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.reword(0, R, "Bake", "Bake two")
+
+
+def moves(to: str) -> Callable:
+    return lambda files: ledger.move(0, R, "Bake", to, files)
+
+
+def adds_and_ticks(files: dict[str, str]) -> list[ledger.Right]:
+    return [*ledger.new_objective(0, R, "Bake"), *ticks(files)]
+
+
+def adds(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.new_objective(0, R, "Mop")
+
+
+def settles(verb: str) -> Callable:
+    return lambda files: ledger.drafts(0, verb, "d4", files)
+
+
+def settles_both(files: dict[str, str]) -> list[ledger.Right]:
+    """One press for two drafts of a day."""
+    return [right for id in ("d4", "d3") for right in ledger.drafts(0, "approve", id, files, {"d4", "d3"})]
+
+
+def captures(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.capture(0, "00-Inbox", "Buy flour")
+
+
+def deletes(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.memory_gone(0, "delete", JO, WHO, files)
+
+
+def saves(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.memory(0, JO, WHO + "More.\n")
+
+
+def keeps(rel: str) -> Callable:
+    """The button beside this memory was pressed, or the one that brings all back."""
+    return lambda files: ledger.kept(0, "", next((id for id, one in ledger.memory_places(files).items() if one == rel), ""), files)
+
+
+def approves(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.access(0, "/w")
+
+
+def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.seen(0, "acme")
+
+
+@pytest.mark.parametrize(("what", "right", "was", "now", "is_harm"), [
+    ("a tick", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED))}, False),
+    ("a tick takes a heading", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED), ("### Someday\n", ""))}, True),
+    ("a tick puts it elsewhere in its section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n" + TICKED))}, True),
+    ("a tick puts it in another section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + TICKED))}, True),
+    ("a tick takes the lines below", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES + RYE, TICKED))}, True),
+    ("other words", rewords, {R: NOTE}, {R: swapped(NOTE, ("] Bake\n", "] Bake two\n"))}, False),
+    ("other words, and it is ticked", rewords, {R: NOTE}, {R: swapped(NOTE, (BAKES, "- [x] Bake two\n"))}, True),
+    ("other words, elsewhere", rewords, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n- [ ] Bake two\n"))}, True),
+    ("a move", moves("Later"), {R: NOTE}, {R: MOVED}, False),
+    ("a move leaves the lines below", moves("Later"), {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + BAKES))}, False),
+    ("a move takes the heading that it empties", moves("Later"), {R: NOTE}, {R: swapped(MOVED, ("### Someday\n", ""))}, True),
+    ("a move makes a heading again", moves("Later"), {R: NOTE}, {R: MOVED + "### Later\n"}, True),
+    ("a move makes its heading", moves("Soon"), {R: NOTE}, {R: swapped(NOTE, (BAKES + RYE, ""), ("## Links\n", "### Soon\n" + BAKES + RYE + "## Links\n"))}, False),
+    ("a new one", adds, {R: NOTE}, {R: swapped(NOTE, ("- [ ] Sweep\n", "- [ ] Sweep\n- [ ] Mop\n"))}, False),
+    ("a new one takes another's place", adds, {R: NOTE}, {R: swapped(NOTE, ("Sweep", "Mop"))}, True),
+    ("a draft goes to its own Log", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: LOGGED, EARLIER: "## Log\n"}, False),
+    ("a draft goes to another day's", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: swapped(DAILY, (f"{WAITS}\n", "")), EARLIER: f"## Log\n{WAITS}\n"}, True),
+    ("a draft takes the heading of others that wait", settles("approve"), {DAY: DAILY}, {DAY: swapped(LOGGED, ("## Log (pending)\n", ""))}, True),
+    ("two drafts take the heading with them", settles_both, {DAY: DAILY}, {DAY: BOTH_LOGGED}, False),
+    ("a draft goes", settles("discard"), {DAY: DAILY}, {DAY: swapped(DAILY, (f"{WAITS}\n", ""))}, False),
+    ("a draft that is to go is logged", settles("discard"), {DAY: DAILY}, {DAY: LOGGED}, True),
+    ("what a person decided", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(WAITS, "approved")}, False),
+    ("what a person decided is written down wrongly", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(None, "discarded")}, True),
+    ("what a person decided has another draft", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: swapped(verdict(WAITS, "approved"), ('"draft": "- [[', '"draft": "- so [['))}, True),
+    ("a line for the inbox", captures, {}, {INBOX: CAPTURED}, False),
+    ("a line for the inbox, twice", captures, {}, {INBOX: CAPTURED + "Buy flour\n"}, True),
+    ("a line in a note that was there", captures, {INBOX: "Eggs\n"}, {INBOX: "Eggs\nBuy flour\n"}, True),
+    ("a memory goes", deletes, GONE, {**SHORTER, **deleted()}, False),
+    ("a memory goes in part", deletes, GONE, {JO: WHO.partition("\n\n")[0], LIST: NAMES}, True),
+    ("a memory goes, and the trash has it in part", deletes, GONE, {**SHORTER, **deleted("---\nname: Names\n---\n")}, True),
+    ("a memory goes to another's place in the trash", deletes, GONE, {**SHORTER, **deleted(says_when="other words")}, True),
+    ("a memory is saved", saves, {JO: WHO}, {JO: WHO + "More.\n"}, False),
+    ("a memory is saved in part", saves, {JO: WHO}, {JO: "More.\n"}, True),
+    ("a memory is kept", keeps(A), SAID, {**SAID, **mark(A)}, False),
+    ("two are kept", keeps(A), SAID, {**SAID, **mark(A, B)}, False),
+    ("another one is kept", keeps(A), SAID, {**SAID, **mark(B, C)}, True),
+    ("one is kept for other words", keeps(A), SAID, {**SAID, **{rel: text.replace(digest("Bake."), digest("Bake?")) for rel, text in mark(A).items()}}, True),
+    ("nothing is kept any more", keeps(""), {A: "Bake.", **mark(A)}, {A: "Bake."}, False),
+    ("one more is kept", keeps(""), {A: "Bake."}, {A: "Bake.", **mark(A)}, True),
+    ("an access", approves, BEFORE_IT, {MANIFEST: WIDER, LOCK: IN_FORCE % ("b", WIDE, '"A"')}, False),
+    ("an access takes a machine", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("[hosts.desk]\n", ""))}, True),
+    ("an access changes a folder of an account", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("~/.acme", "~/.other"))}, True),
+    ("an access takes what was written by hand", approves, BEFORE_IT, {**BEFORE_IT, MANIFEST: swapped(WIDER, ("# by hand\n", ""))}, True),
+    ("an access closes folders for an account", approves, {RULES: OWN_RULES}, {RULES: CLOSED}, False),
+    ("an access takes a rule of the person's own", approves, {RULES: OWN_RULES}, {RULES: swapped(OWN_RULES, (', "Read(~/.keys/**)"', ""))}, True),
+    ("an access opens a folder again", approves, {RULES: CLOSED}, {RULES: OWN_RULES}, True),
+    ("an access closes a folder that is none of these", approves, {RULES: OWN_RULES}, {RULES: swapped(CLOSED, ("Read(//w/my-vault/", "Read(//w/code/"))}, True),
+    ("an access closes folders for the owner", approves, {OWNERS_RULES: OWN_RULES}, {OWNERS_RULES: CLOSED}, True),
+    ("what is new is seen", looks_at_what_is_new, {SEEN: '{"at": "a"}'}, {SEEN: '{"at": "b"}'}, False),
+    ("what is new is seen by another", looks_at_what_is_new, {SEEN.replace("-acme", ""): '{"at": "a"}'}, {SEEN.replace("-acme", ""): '{"at": "b"}'}, True),
+    ("a thread goes to another account", looks_at_what_is_new, {THREAD: '{"account": "acme"}'}, {THREAD: '{"account": "personal"}'}, True),
+    ("one just added and ticked is open again", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
+    ("one just added and ticked is gone", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, ""))}, True),
+    ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
+], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
+def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:
+    assert bool(ledger.Ledger(dict(was), right(was)).harms(dict(now), {})) is is_harm
 
 
 # --- the server's walker ----------------------------------------------------------------------------
@@ -318,8 +502,11 @@ def played(asks, steps: list[dict]) -> tuple[Finding | None, int]:
 @forks
 @pytest.mark.parametrize("path", sorted(PATHS.glob("*.json")), ids=lambda path: path.stem)
 def test_a_saved_path_of_the_server_holds(asks, path: Path) -> None:
-    held = json.loads(path.read_text(encoding="utf-8"))
-    assert played(asks, held["steps"]) == (None, len(held["steps"]))
+    """Or fails only by what `known.json` says that it passes over."""
+    steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+    over = json.loads(run.KNOWN.read_text(encoding="utf-8"))["passes_over"].get(f"server/{path.name}", [])
+    found, taken = played(asks, steps)
+    assert (taken, [run.which(run.known_ones(), found.name)] if found else []) == (len(steps), over)
 
 
 @forks
@@ -329,6 +516,17 @@ def test_a_path_that_is_known_to_fail_fails_as_it_did(asks, path: Path) -> None:
     held = json.loads(path.read_text(encoding="utf-8"))
     found, _ = played(asks, held["steps"])
     assert found is not None and list(found.name) == held["name"]
+
+
+@forks
+def test_a_play_says_a_word_after_each_step(asks) -> None:
+    """A run ends a walker that says nothing for 45 seconds, and a play of
+    many steps takes longer than that when the machine is busy."""
+    from walks import server
+
+    heard: list[int] = []
+    server.play(asks, [OWNER, step("wait", then=1.0), ACCOUNT], tell=heard.append)
+    assert heard == [1, 2, 3]
 
 
 OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", account="acme", thread="thread-bakery")
@@ -343,7 +541,7 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("a question breaks", "errors", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
     ("a question hangs: /api/decisions", "R4", [OWNER, step("read", tab=0, what="decisions 01-Projects/Garden/Garden.md")]),
     ("a question hangs: /api/changes", "R4", [OWNER]),
-    ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools", text="typedx1x")]),
+    ("a memory loses its rest", "R2", [OWNER, step("read", tab=0, what="memories"), step("write", tab=0, what="change-memory Garden tools zqh7name", text="typedx1x")]),
     ("a draft's neighbour goes", "R2", [OWNER, step("write", tab=0, what="approve d2")]),
     ("a line goes to another's inbox", "R2", [OWNER, step("write", tab=0, what="capture", text="typedx1x")]),
     ("a long line is cut", "R2", [ACCOUNT, step("write", tab=0, what="capture", text="typedx1x" + " and more of it" * 6)]),
@@ -354,7 +552,7 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
     *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
         ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],
-        ["change-memory Garden tools", "memories"], ["delete-memory Garden tools", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
+        ["change-memory Garden tools zqh7name", "memories"], ["delete-memory Garden tools zqh7name", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),
 ])
 def test_a_server_that_breaks_a_rule_is_found_out_by_that_rule(asks, broken: str, rule: str, steps: list[dict]) -> None:
     from walks import server
@@ -381,14 +579,160 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
     assert (first := walked()) == walked() and len(first) == 12
 
 
+@pytest.mark.parametrize(("breaks", "times", "is_lost"), [
+    ("scandir", 0, False), ("scandir", 1, False), ("scandir", 99, True), ("read", 1, False), ("read", 99, True),
+    ("a listing leaves one out", 1, False), ("a listing leaves one out", 99, True)])
+def test_a_folder_or_a_file_that_cant_be_read_is_no_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, breaks: str, times: int, is_lost: bool) -> None:
+    """The system fails the walker once, or for good: nothing is told as gone."""
+    memory = tmp_path / "home/.claude/projects/-code/memory"
+    for folder in (memory, tmp_path / "my-vault", tmp_path / "bin/t3-sent"):
+        folder.mkdir(parents=True)
+    for name in ("MEMORY.md", "tray.md"):
+        (memory / name).write_text(f"{name}\n", encoding="utf-8")
+    ground = Ground.__new__(Ground)
+    ground.vault, ground.texts, ground.stood = tmp_path / "my-vault", {}, set()
+    whole = disk(ground)
+    assert len(whole) == 2
+    left, scandir, text_of = [times], os.scandir, ground.text_of
+
+    def fails(place: str) -> bool:
+        left[0] -= "memory" in str(place)
+        return "memory" in str(place) and left[0] >= 0
+
+    def lists(place: str):
+        if breaks == "scandir" and fails(place):
+            raise OSError(24, "Too many open files", place)
+        if breaks == "a listing leaves one out" and fails(place):
+            return contextlib.nullcontext(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
+        return scandir(place)
+
+    def reads(path: str) -> str:
+        if breaks == "read" and fails(path):
+            raise PermissionError(13, "Permission denied", path)
+        return text_of(path)
+
+    monkeypatch.setattr(os, "scandir", lists)
+    ground.text_of = reads  # type: ignore[method-assign]
+    if is_lost:
+        with pytest.raises(Lost, match="MEMORY|memory"):
+            disk(ground)
+    else:
+        assert disk(ground) == whole
+
+
+# --- what the walks go through ------------------------------------------------------------------------
+
+EVERY_NOTE = re.compile(r"|---|(type|status): \w+|blocked:|# \d{4}-\d\d-\d\d|## (Why|State|Objectives|Decisions|Links|Log|Log \(pending\))|### (Now|Later)")
+"""What every note has: the names of its parts, and the words of its head that a list gives."""
+
+
+def texts_of(held: object) -> Iterator[str]:
+    if isinstance(held, dict):
+        for value in held.values():
+            yield from texts_of(value)
+    elif isinstance(held, list):
+        for value in held:
+            yield from texts_of(value)
+    elif isinstance(held, str):
+        yield held
+
+
+def said_in(transcript: Path) -> Iterator[tuple[str, dict]]:
+    """What a person or a session wrote there: each text, with the call that it belongs to."""
+    for line in transcript.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        yield entry.get("aiTitle", ""), {}
+        content = entry.get("message", {}).get("content", "")
+        if isinstance(content, str) and "<task-notification>" not in content:
+            yield content, {}
+        for block in content if isinstance(content, list) else []:
+            if block["type"] == "tool_use":
+                for text in texts_of(block["input"]):
+                    yield text, block["input"]
+
+
+def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
+    """Every title, name and text in the world at `here` that the work account
+    may not know of, with where it stands. What it may see is read from the
+    access that is approved, and not from what the walker holds for hidden."""
+    vault, home = here / "my-vault", here / "home"
+    access = tomllib.loads((vault / world.APPROVED).read_text(encoding="utf-8"))
+    seen = [note for grant in access["accounts"][world.ACCOUNT]["grants"] for note in access["zones"][grant["zone"]]["notes"]]
+    projects = {Path(place).name for place in seen}
+    known = projects | {name for place in seen for path in (vault / place).rglob("*.md") for name in re.findall(r"\[\[(\w+)", path.read_text(encoding="utf-8"))}
+
+    def is_seen(text: str) -> bool:
+        """The path of a note that it may see, or of a file in the repo of its project."""
+        return re.sub(r"^/.+/(my-vault|code)/", "", text).startswith((*seen, "Shop-Site/"))
+
+    for path in sorted(vault.rglob("*.md")):
+        rel = path.relative_to(vault).as_posix()
+        if is_seen(rel) or rel.startswith(".erudition/"):
+            continue
+        yield rel, rel
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            of = re.match(r"- \[\[(\w+)\]\]", line)
+            if not EVERY_NOTE.fullmatch(line) and line not in (f"- [[{name}]]" for name in known) and not (rel.startswith("Daily/") and of and of[1] in projects):
+                yield rel, line
+    for path in sorted(home.glob(".claude/projects/*/memory/*.md")):
+        rel = path.relative_to(home).as_posix()
+        yield rel, rel
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if not EVERY_NOTE.fullmatch(line):
+                yield rel, line
+    for config in (".claude", f".claude-{world.ACCOUNT}"):
+        for path in sorted(home.glob(f"{config}/projects/**/*.jsonl")):
+            for text, given in said_in(path):
+                about = [one for one in texts_of(given) if "/my-vault/" in one or one.startswith("01-Projects/")]
+                is_own = config != ".claude" and given.get("project") in (None, *projects) and all(map(is_seen, about)) and "/home/.claude/" not in text
+                if text and text not in known and not is_seen(text) and not is_own:
+                    yield path.name, text
+    for path in sorted(vault.glob(".erudition/doctor*.json")):
+        if world.ACCOUNT not in path.name:
+            for one in json.loads(path.read_text(encoding="utf-8"))["checks"]:
+                yield path.name, one["detail"]
+                yield path.name, one["fix"] or ""
+    groups = world.Groups.read(here / "bin")
+    for group in {of for of in groups.of.values() if of}:
+        if group not in (world.BREAD, world.SWEET):  # its threads join these
+            yield "T3 Code's groups", groups.names[group]
+    for path in sorted((vault / "System/erudition-themes").glob("*.json")):
+        yield path.name, json.loads(path.read_text(encoding="utf-8"))["name"]
+
+
+def without_a_mark(here: Path) -> list[tuple[str, str]]:
+    """The folder that is lent has no mark: a tab whose person went there keeps it in its address."""
+    marks = f"{hidden(world.LENT)}|^01-Projects/Menu/Menu.md$"
+    return [(where, text) for where, text in hidden_things(here) if text and not re.search(marks, text)]
+
+
+@forks
+def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
+    here = built[0].root / "w0"
+    assert len(list(hidden_things(here))) > 100
+    assert without_a_mark(here) == []
+
+
+@forks
+@pytest.mark.parametrize("n", range(1, 7))
+def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int) -> None:
+    """Each thing that can happen, one after the other in one world: whatever
+    the account may not see afterwards has a mark, and most of them did happen."""
+    asks.anew()
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written"}
+    did = {what: do(asks, n) for what, do in around.OUTSIDE.items() if what not in kept}
+    assert without_a_mark(asks.vault.parent) == []
+    assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
+
+
 # --- what happens beside the page -----------------------------------------------------------------------
 
 MEMORY = "home/.claude/projects/-code/memory/tray.md"
 HANDS = {
     "what draft d2": ("a draft changes", 3, "my-vault/Daily/2026-03-10.md", "- [[Bakery]] Two and changedx3x (auto:session) ^d2"),
     "menu 01-Projects/Shop/Shop.md - [ ] Order **rye**": ("an objective is reworded", 3, "my-vault/01-Projects/Shop/Shop.md", "- [ ] Order **rye** rewordedx3x"),
-    "#/note/01-Projects/Shop/Shop.md": ("a project's state changes", 3, "my-vault/01-Projects/Shop/Shop.md", "Now statex3x. "),
-    "text memory " + "ab" * 16: ("a memory changes", 3, MEMORY, "And memoryx3x."),
+    "#/note/01-Projects/Shop/Shop.md": ("a project's state changes", 3, "my-vault/01-Projects/Shop/Shop.md", "Now statex3x zqh7state. "),
+    "text memory " + "ab" * 16: ("a memory changes", 3, MEMORY, "And memoryx3x zqh7and."),
 }
 
 
@@ -452,6 +796,18 @@ def test_the_sweeper_ends_what_it_was_told_of_and_what_that_started_and_nothing_
         for one in (told, *strangers):
             one.kill()
             one.wait()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS empties its temporary folder by night")
+def test_the_runs_folder_lies_where_macos_deletes_nothing_by_night(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At 03:35 it deletes what was neither read nor written for three days,
+    and the files of the built world carry days of long ago. That it does so
+    was seen in a run over that minute, and isn't shown here."""
+    emptied = Path(os.confstr(65537) or "").resolve()  # CS_DARWIN_USER_TEMP_DIR
+    monkeypatch.setattr(tempfile, "tempdir", str(emptied))
+    with run.a_run() as (folder, _tell):
+        assert folder.is_dir() and emptied not in folder.parents
+    assert not folder.exists()
 
 
 @forks
