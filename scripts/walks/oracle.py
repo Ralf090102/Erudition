@@ -167,6 +167,11 @@ class Claim:
     text: str = ""
     """What its field said then. The form stays for a person who wrote on."""
 
+    def is_told_there(self, where: str, text: str) -> bool:
+        """Whether a refusal that stands there can be this one's: a form tells
+        its own, and beside an objective stands what was done to that one."""
+        return not self.form or not self.failed.search(text) or where == f"a form: {self.form}" or not where.startswith("a form") and where != "bad small"
+
 
 class Shown:
     """A value that the page shows only once it is chosen: what stands there right after that."""
@@ -185,6 +190,8 @@ class Shown:
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
+LAST = "in the last seconds may not be saved"
+"""What a tab that was shut out says of the drafts and lines it still had to send. That claims neither."""
 ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
@@ -192,7 +199,9 @@ ASKS = {
     "fold": ("/api/fold-group", True), "sign out": ("/api/bye", False),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
-NOT_DONE = {  # "No answer came, so it isn't known" claims neither
+UNSURE = "No answer came, so this may be "
+"""What the page says when nobody told it how its change ended. That claims neither."""
+NOT_DONE = {
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
@@ -625,6 +634,9 @@ class Judge:
             self.typed.remove(one)
         gone = self.shut_out(tab) or (", as its page took the server for gone" if look and "has stopped" in look.out else ", as its server was gone when the tab went" if not self.stage.pid
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
+        if is_asked and look:
+            self.claims = [claim for claim in self.claims if claim.tab != tab or claim.verb == "sign out" or any(change["end"] == "done" for change in self.requests(claim, look))]
+            """The browser asked, and the person went all the same: of what had no answer yet nothing is claimed."""
         self._goes_with_its_page(tab, gone, look)
 
     def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
@@ -1329,13 +1341,17 @@ class Judge:
             """What a row of the settings says of itself, which the page then says to all."""
             if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in since):
                 elsewhere |= {text for _, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
-            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
+            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (not where.startswith("a form") or claim.verb.removeprefix("undo ") not in WITHOUT_FORM) and claim.is_told_there(where, text)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             if claim.toast and self._is_anothers_failure(claim, look):
                 claim.not_its |= {text for text in new if claim.failed.search(text)}
                 new = [text for text in new if text not in claim.not_its]
-            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out]
+            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out, look.text if self.place(look) == "out" else ""]
+            if self._is_unsure(claim, look, said):
+                self.claims.remove(claim)
+                self._isnt_kept(claim)
+                continue
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
@@ -1399,13 +1415,28 @@ class Judge:
             else:
                 claim.heard = new
 
-    def _is_anothers_failure(self, claim: Claim, look: Look) -> bool:
+    def _is_anothers_failure(self, claim: Claim, look: Look, kind: str = "") -> bool:
         """Whether a question of this kind failed since that was about something
         else, also one from long before, and none about this did."""
         path, names = ASKS.get(claim.verb, ("", False))
         own = self.requests(claim, look)
-        failed = [change for change in look.sent if names and change["path"].startswith(path) and change["end"] not in ("", "done")]
+        failed = [change for change in look.sent if names and change["path"].startswith(path) and kind in change["body"] and change["end"] not in ("", "done")]
         return not any(change in own for change in failed) and any(change["ended"] / 1000 >= claim.began for change in failed)
+
+    def _is_unsure(self, claim: Claim, look: Look, said: list[str]) -> bool:
+        """Whether the page says that nobody told it how this ended, which
+        claims neither. Of a change that was answered it may not say so, as
+        long as no other one went without an answer, and what wasn't asked for
+        yet is another one."""
+        if any(LAST in text for text in said) and claim.verb in ("approve", "discard", "add"):
+            return True
+        own = self.requests(claim, look)
+        if not own or not any(UNSURE in text for text in said):
+            return False
+        was_answered = any(change["end"] in ("done", "refused") for change in own)
+        if was_answered and all(change["end"] in ("done", "refused") for change in look.sent if change.get("ended", look.now) >= claim.at):
+            self._say("R2", f"{claim.verb}, said to be unknown though it was answered", "who had an answer is told of it", next(text for text in said if UNSURE in text)[:120])
+        return not was_answered
 
     def _is_mistaken(self, claim: Claim, says: str) -> None:
         """A draft that waits was taken for handled."""
@@ -1450,8 +1481,8 @@ class Judge:
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
-        claim.heard += [text for _, _, text in look.said]
-        if self._is_anothers_failure(claim, look):
+        claim.heard += [text for _, where, text in look.said if claim.is_told_there(where, text)]
+        if self._is_anothers_failure(claim, look, '"do":"add"' if claim.form else ""):  # the next one is written in the same form
             claim.heard = [text for text in claim.heard if not claim.failed.search(text)]
         failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
         if failed:
@@ -1663,7 +1694,7 @@ class Judge:
 
 # --- R4 -----------------------------------------------------------------------------------------
 
-PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
+PASSING = re.compile(rf"^({UNSURE}|Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
 """What says how long ago something was, or what this tab alone was told of its own doing."""
 SMALL = re.compile(r"(?<!\w)\d+k?(?!\w)")
 ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),

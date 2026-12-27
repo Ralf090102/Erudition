@@ -1,0 +1,9 @@
+{
+  "name": "a line stands in the inbox field as the page reloads: the browser asks before it goes",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x"},
+    {"do": "reload", "tab": 0}
+  ]
+}

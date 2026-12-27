@@ -30,16 +30,28 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 def check(ok, call):
     if not ok:
         sys.exit(f"{call} failed: error {ctypes.get_last_error()}")
+kernel32.FreeConsole()
 check(kernel32.AttachConsole(int(sys.argv[1])), "AttachConsole")
 check(kernel32.SetConsoleCtrlHandler(None, True), "SetConsoleCtrlHandler")
 check(kernel32.GenerateConsoleCtrlEvent(0, 0), "GenerateConsoleCtrlEvent")
 """
+"""platform: the helper has a console after all in a virtual environment, where
+the program that is started detached starts the real Python, which Windows gives
+a new one; and who has a console can attach to no other."""
+
+
+IN_A_PERSONS_CONSOLE = """\
+import ctypes
+ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(None, False)
+"""
+"""platform: a program started in the background or in a process group of its own
+has Ctrl-C switched off, and so has all that it starts, in a new console too."""
 
 
 def test_ctrl_c_in_its_console_stops_it_and_leaves_no_state(vault, tmp_path):
     hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
     server = subprocess.Popen(
-        [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05}), json.dumps([sys.executable, "-c", "print('{}')"]),
+        [sys.executable, "-c", IN_A_PERSONS_CONSOLE + CHILD, json.dumps({"tick": 0.05}), json.dumps([sys.executable, "-c", "print('{}')"]),
          json.dumps(["--no-open"])],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=tmp_path,
         env={**os.environ, "UI_PORTS": json.dumps(OWN_PORTS), "PYTHONIOENCODING": "utf-8"}, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)

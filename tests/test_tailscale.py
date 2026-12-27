@@ -13,6 +13,8 @@ import pytest
 import ui_world
 from erudition import tailscale
 
+INSTALLED = tailscale.installed
+"""The real one, which no other test calls (`conftest._no_real_tailscale`)."""
 PORT = 21712
 TARGET = f"http://127.0.0.1:{PORT}"
 
@@ -153,7 +155,7 @@ def test_the_installed_one_is_found_beside_the_path_too(tmp_path, monkeypatch):
     file.write_text("", encoding="utf-8")
     file.chmod(0o755)
     monkeypatch.setattr(tailscale, "PLACES", (str(place),))
-    [found] = tailscale.installed()
+    [found] = INSTALLED()
     assert os.path.normcase(found) == os.path.normcase(file), "Windows gives the suffix as PATHEXT has it"
     monkeypatch.setattr(tailscale, "PLACES", ())
-    assert tailscale.installed() is None
+    assert INSTALLED() is None

@@ -217,6 +217,15 @@ SAYS_NOT_DONE = [
     Tooth("R2 tick, without a word", "a box does nothing once the page waits with its next version", [OPEN, write("#capture-text", LINE), {"do": "server", "what": "comes back in a new version"}, SENT, *TICK[1:]], DEAD % '[data-k^="objective "]'),
     Tooth("R2 sign out, without a word", "Sign out does nothing", [OPEN, go("#/settings/about"), press("sign out")], DEAD % '[data-k="sign out"]'),
     Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
+    Tooth("R2 reword, said to be unknown though it was answered", "what was answered is told as if no answer had come", REWORD,
+          """addEventListener("DOMContentLoaded", () => {
+  const heard = window.fetch;
+  window.fetch = async (url, options = {}) => {
+    const answer = await heard(url, options);
+    if (String(url).includes("/api/objectives") && options.body.includes('"request"')) throw new TypeError("Failed to fetch");
+    return answer;
+  };
+})"""),
     Tooth("R2 bring back", "it says that it failed, and it is done: what was kept is brought back", [*KEEP, press("bring back")],
           answers("/api/memory-keep", """body.all ? (await ask(), new Response('{"error": "Not now"}', {status: 409})) : null""")),
     Tooth("R2 keep, without a word", "Keep both fails, and nobody is told", KEEP,

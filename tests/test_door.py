@@ -211,9 +211,9 @@ def world(tmp_path, released, monkeypatch):
     world.host.finish()
 
 
-def test_it_isnt_released_before_the_user_has_seen_it(tmp_path):
-    """Ticket 10 records that they have, and changes the constant and this."""
-    assert door.RELEASED is False
+def test_a_release_that_shuts_it_leaves_no_way_in(tmp_path, monkeypatch):
+    """Whatever the files of an earlier one say."""
+    monkeypatch.setattr(door, "RELEASED", False)
     world = World(tmp_path)
     with pytest.raises(door.Cannot, match="can't"):
         world.host.turn_on()
@@ -1244,7 +1244,7 @@ def test_a_visitors_file_that_another_program_holds_forgets_no_machine(two, monk
     assert two.opens().link and door.paired_with(two.folder / "desk") == {"garden-pc", "my-laptop"}
 
 
-def test_it_is_paired_with_nobody_before_it_is_released(two, monkeypatch):
+def test_it_is_paired_with_nobody_once_a_release_shuts_it(two, monkeypatch):
     two.pairs()
     monkeypatch.setattr(door, "RELEASED", False)
     assert door.paired_with(two.folder / "desk") == frozenset()

@@ -38,9 +38,9 @@ from erudition.dailynote import WORKDIR, read_text
 from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
-RELEASED = False
-"""Whether the switch can be turned on at all: not before the user has seen the
-door and the page's half of it together (v22, "Needed" 4)."""
+RELEASED = True
+"""Whether the switch can be turned on at all. False shuts every way in,
+whatever the files say: what a release needs that has to close them at once."""
 
 SWITCH = "ui-machines.json"
 PAIRED = "ui-paired.json"
@@ -54,7 +54,7 @@ _NONCE, _SECRET = re.compile(r"[0-9a-f]{32}"), re.compile(r"[A-Za-z0-9_-]{43}")
 _PAGE = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
 
 BROKEN = "The file that holds the switch and the paired machines can't be read, so this machine's page is closed to other machines. Turn it on again and pair them anew."
-NOT_RELEASED = "This version can't open its page to your other machines yet."
+NOT_RELEASED = "This version can't open its page to your other machines."
 NO_CERTIFICATE = ("Your tailnet has no HTTPS names, which the page needs. In Tailscale's admin console, under DNS, turn on MagicDNS and "
                   "HTTPS Certificates, then try again.")
 NONE_FREE = f"None of the ports {tailscale.PORTS[0]} to {tailscale.PORTS[-1]} is free on this machine, so its page stays closed to other machines."

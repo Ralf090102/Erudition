@@ -1,5 +1,5 @@
 {
-  "name": "A line that was refused stands in its field again, and the page is loaded anew without a word: it is gone as any other text there (R1-1)",
+  "name": "A line that was refused stands in its field again, and the page is loaded anew: the browser asks before it goes, as with any other text there",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

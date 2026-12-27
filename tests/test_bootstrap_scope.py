@@ -965,6 +965,36 @@ def test_a_hook_that_differs_only_in_its_shell_is_another_form(setup, capsys, mo
     assert _settings(setup) == (other if is_as_written else new)
 
 
+def test_a_guard_that_never_answers_counts_as_a_no(setup, capsys):
+    """Claude Code runs a command whose hook hangs or is killed, unless the
+    hook's settings say otherwise. A guard that lacks the word is an older
+    one; of the filter's own, which Claude Code can't hide an answer by, the
+    person's word stays."""
+    _run(setup, capsys, "--scope", "tundra")
+    new = _settings(setup)
+    guards = [hook for _, _, hook in _hooks_of(new) if "git-guard" in hook["command"]]
+    assert len(guards) == 3 and all(hook["onFailure"] == "block" for hook in guards)
+    assert not any("onFailure" in hook for _, _, hook in _hooks_of(new) if hook not in guards)
+
+    other = json.loads(json.dumps(new))
+    for _, _, hook in _hooks_of(other):
+        if "thread-filter" in hook["command"]:
+            hook["onFailure"] = "block"
+    _write_settings(setup, other)
+    assert "✅ hooks: carry --scope tundra" in _doctor(setup, capsys, "--scope", "tundra")[1]
+    for word in (None, "continue"):
+        lacking = json.loads(json.dumps(other))
+        for _, _, hook in _hooks_of(lacking):
+            if "git-guard" in hook["command"]:
+                hook.pop("onFailure")
+                hook.update({"onFailure": word} if word else {})
+        _write_settings(setup, lacking)
+        out = _doctor(setup, capsys, "--scope", "tundra")[1]
+        assert "⚠️ hooks: settings.json runs git-guard as Erudition wrote them before 0.25.0" in out and "❌" not in out, out
+        _run(setup, capsys, "--scope", "tundra")
+        assert _settings(setup) == other
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere every hook runs in sh")
 def test_the_net_is_written_for_the_shell_that_windows_has(setup, capsys, monkeypatch, of_0_24_1):
     """Without Git Bash that is PowerShell, which the hook then asks for."""

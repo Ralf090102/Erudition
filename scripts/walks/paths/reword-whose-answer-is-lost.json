@@ -1,0 +1,11 @@
+{
+  "name": "the answer to a reword is lost: the page asks for it once more by itself, and it is done once",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x", "send": true}
+  ]
+}

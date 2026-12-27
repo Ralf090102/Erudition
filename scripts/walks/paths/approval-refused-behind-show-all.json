@@ -1,6 +1,5 @@
 {
-  "name": ["R2", "approve, refused beside a draft that isn't shown", ""],
-  "also": [["R2", "discard, refused beside a draft that isn't shown", ""]],
+  "name": "A draft changes as it is approved beside its thread, where it isn't drawn by then: a message at the foot names it",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-shop"},
@@ -8,7 +7,5 @@
     {"do": "press", "tab": 0, "k": "rail light", "how": "Space"},
     {"do": "outside", "what": "a draft changes", "n": 77625, "about": "d9", "then": 0},
     {"do": "press", "tab": 0, "k": "approve d9", "how": "click", "then": 9.0}
-  ],
-  "expected": "the page says that it is done, so it is so on the disk",
-  "seen": "“Saving…” goes, and the draft, which changed meanwhile, waits with its refusal behind “Show all”, where nobody sees either"
+  ]
 }

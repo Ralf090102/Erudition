@@ -1,19 +1,21 @@
 /* The rail's "Add to inbox". Enter holds the line for its undo time, then it
    is sent; a second line, signing out or the page closing sends it sooner,
    and its undo goes with it. A line keeps its id until it is changed, and the
-   server writes an id once, so asking again is safe. */
+   server writes an id once, whatever became of the server in between. */
 
-import {S, $, UNDO_MS} from "./state.js";
+import {S, $, UNDO_MS, holds} from "./state.js";
 import {call} from "./server.js";
-import {reason} from "./dom.js";
+import {failure, reason} from "./dom.js";
 import {notify, withdraw} from "./toasts.js";
-import {sheet} from "./rail.js";
+import {isGoing, sheet} from "./rail.js";
 import {close as closePeek} from "./peek.js";
 
 const LONGEST = 500, COUNTED_FROM = 400;
 const field = $("capture-text"), left = $("capture-left");
 const sending = new Map();
 let held = null, returned = null, failures = 0, closed = false;
+/* What stands in the field comes back from another machine's page (app.js). */
+holds({typed: () => !!field.value.trim() && !isGoing(), waits: () => !!held || sending.size > 0});
 
 function count() {
   const room = LONGEST - field.value.length;
@@ -59,23 +61,17 @@ function send(line, leaving = false) {
   clearTimeout(line.timer);
   held = null;
   withdraw(line.toast);
-  sending.set(line, answered(line, leaving).then(said => {
+  sending.set(line, ask(line, leaving).then(said => {
     sending.delete(line);
     if (S.out) return;
     if (said.error) {
       failures++;
       putBack(line);
-      notify(`Not added to the inbox: ${reason(said.error)}.`);
+      notify(failure("Not added to the inbox", said, reason(said.error)));
     } else {
       said.warnings.forEach(text => notify(text));
     }
   }));
-}
-/* Without an answer the line may have been written, so it is asked for once
-   more before that counts as a failure. */
-async function answered(line, leaving) {
-  const said = await ask(line, leaving);
-  return said.error && !(said.status >= 400) ? ask(line, leaving) : said;
 }
 const ask = ({id, text}, leaving) => call("/api/capture", {id, text}, leaving);
 

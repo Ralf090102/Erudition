@@ -1,5 +1,5 @@
 {
-  "name": "A draft is changed and approved while the page takes its server for gone, and the page is loaded anew: the text goes with the approval (R2-4)",
+  "name": "A draft is changed and approved while the page takes its server for gone, and the page is loaded anew: the browser asks before the text goes",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

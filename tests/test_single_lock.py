@@ -154,27 +154,49 @@ def test_vault_lock_is_reentrant_across_writers(tmp_path):
 
 def test_a_held_lock_is_refreshed_so_it_never_turns_stale(tmp_path, monkeypatch):
     """A writer that holds the lock past the stale age keeps it: a second
-    writer waits and times out instead of taking it over."""
-    monkeypatch.setattr(logline, "_STALE_LOCK_SECONDS", 0.6)
-    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 1.5)
+    writer waits and times out instead of taking it over. The lock is made old
+    by hand, so a machine that gives the holder's thread no turn for a while
+    only takes longer."""
+    lock, stale = tmp_path / ".erudition" / logline.LOCK_NAME, logline._STALE_LOCK_SECONDS
+    monkeypatch.setattr(logline, "_STALE_LOCK_SECONDS", 0.3)
     held, release = threading.Event(), threading.Event()
 
     def holder():
         with logline.vault_lock(tmp_path):
             held.set()
-            release.wait(5)
+            release.wait(120)
 
     thread = threading.Thread(target=holder, daemon=True)
     thread.start()
-    assert held.wait(5)
+    assert held.wait(30)
     try:
+        for _ in range(3):
+            old, until = time.time() - 2 * stale, time.monotonic() + 30
+            os.utime(lock, (old, old))
+            while lock.stat().st_mtime < old + stale and time.monotonic() < until:
+                time.sleep(0.02)
+            assert lock.stat().st_mtime > old + stale
+        monkeypatch.setattr(logline, "_STALE_LOCK_SECONDS", stale)
+        monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.2)
         with pytest.raises(TimeoutError):
             with logline.vault_lock(tmp_path):
                 pass
     finally:
         release.set()
-        thread.join(5)
-    assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+        thread.join(30)
+    assert not lock.exists()
+
+
+def test_a_held_lock_is_refreshed_twice_before_it_would_turn_stale(tmp_path):
+    waited: list[float] = []
+
+    class Released(threading.Event):
+        def wait(self, timeout=None):
+            waited.append(timeout)
+            return True
+
+    logline._refresh_while_held(tmp_path / logline.LOCK_NAME, Released())
+    assert 0 < 2 * waited[0] < logline._STALE_LOCK_SECONDS
 
 
 def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):

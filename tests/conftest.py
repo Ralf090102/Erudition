@@ -25,7 +25,7 @@ from hypothesis import settings
 
 import own_temp
 import pace
-from erudition import dailynote, lint
+from erudition import dailynote, lint, tailscale
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
@@ -218,6 +218,14 @@ def _no_real_thread(monkeypatch):
     would start the page's server and bind that thread."""
     for name in THREAD_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_tailscale(monkeypatch):
+    """A page's server under test may be told to open its door, and the machine
+    may have the real one. `ui_world.Tailnet` stands in where a test needs it;
+    the servers in processes of their own begin with the same line."""
+    monkeypatch.setattr(tailscale, "installed", lambda: None)
 
 
 GIT_BACKGROUND_OFF = (("maintenance.auto", "false"), ("gc.auto", "0"))

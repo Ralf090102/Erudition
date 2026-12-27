@@ -2,6 +2,7 @@
    HTML. `data-k` names what can hold the focus, so a redraw gives it back. */
 
 import {S, address, draw, edits, here, isChanged} from "./state.js";
+import {unsure} from "./format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHAPES = new Set(["svg", "line", "polyline"]);
@@ -90,7 +91,7 @@ export function editForm(edit, {save, word = "Save", back, told = edit.told}, ..
     if (edit.asking || isChanged(edit)) ask(!edit.asking);
     else drop();
   };
-  return h("form", {class: "edit", onkeydown, onsubmit: event => { event.preventDefault(); save?.(); }}, told ? h("p", {class: "bad small", role: "status"}, told) : null, kids,
+  return h("form", {class: "edit", onkeydown, onsubmit: event => { event.preventDefault(); if (!edit.isSending) save?.(); }}, told ? h("p", {class: "bad small", role: "status"}, told) : null, kids,
     h("div", {class: "acts"}, edit.asking ? ["Drop what you typed?", btn("Drop it", drop, `drop ${key}`), btn("Keep writing", () => ask(false), `keep ${key}`)]
       : [save ? h("button", {class: "main", "data-k": `save ${key}`}, word) : null, btn(save ? "Cancel" : "Close", drop, `cancel ${key}`)]));
 }
@@ -120,6 +121,8 @@ export function stateText(panel, key) {
 export const failed = (what, why, again) => [h("p", {class: "bad", role: "alert"}, what), muted(here(why)), h("p", {}, btn("Try again", again, "again"))];
 
 const REASONS = {"changed elsewhere": "Changed elsewhere, try again", "changed since": "Changed since, try again"};
+/* Why a change wasn't made: `not` is what it then is, such as "Not saved". */
+export const failure = (not, {error, isLost}, why = error) => isLost ? `${unsure(not.replace("Not ", ""))}.` : `${not}: ${why.replace(/\.$/, "")}.`;
 /* A refusal from the server as one sentence without its full stop. */
 export function reason(said) {
   const text = said.replace(/\.$/, "");

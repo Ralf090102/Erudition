@@ -164,6 +164,7 @@
   function endOf(status, text) {
     let said = null;
     try { said = JSON.parse(text); } catch { /* It isn't a document. */ }
+    if (["unanswered", "working"].includes(said?.reason)) return "unsure";
     const saysNo = status !== 200 || !!said?.error || !!said?.refused || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
     return saysNo ? "refused" : said?.unsure ? "unsure" : "done";
   }
@@ -214,8 +215,10 @@
     const text = squeeze(place.textContent);
     if (heard.get(place) === text) return;
     heard.set(place, text);
-    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || (place.closest("form.edit") ? "a form" : "") || place.id || place.className || place.getAttribute("role"), text]);
+    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || formOf(place) || place.id || place.className || place.getAttribute("role"), text]);
   }
+  /* The form that it stands in, by the name of what is edited there: its buttons end with it. */
+  const formOf = place => place.closest("form.edit") ? `a form: ${place.closest("form.edit").querySelector("[data-k^='cancel '], [data-k^='keep ']")?.dataset.k.replace(/^\w+ /, "") ?? ""}` : "";
   /* The draft in whose item it stands. */
   const draftOf = place => place.closest(".item")?.querySelector("[data-k^='approve '], [data-k^='what draft ']")?.dataset.k.replace(/^.* /, "draft ");
   new MutationObserver(changes => {
@@ -376,7 +379,8 @@
      `behind`: the keys of the objectives in hand that the new tab cut away. */
   function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
-    const isTicked = el => el.matches(".objective.done") && ticked.has(squeeze(el.querySelector("label span")?.textContent));
+    const words = el => el.querySelector("label span")?.textContent ?? "";
+    const isTicked = el => el.matches(".objective.done") && [words(el), words(el).replace(/[*`[\]]/g, "")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks (`bare`)
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
       if (name === FIRST) document.querySelectorAll(FIRST).forEach(el => aside.add(el));
