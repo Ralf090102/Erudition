@@ -307,6 +307,17 @@ def test_user_config_pointing_elsewhere_fails(healthy, capsys):
     assert _line(out, "user config").startswith("❌")
 
 
+def test_a_user_config_may_name_the_vault_from_the_home_folder(healthy, capsys, monkeypatch):
+    """As the README's quickstart writes it, and as the server reads it."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(healthy["vault"].parent))
+    (healthy["home"] / ".config" / "erudition" / "erudition.toml").write_text(
+        f'vault_path = "~/{healthy["vault"].name}"\n', encoding="utf-8"
+    )
+
+    assert _line(_doctor(healthy, capsys)[1], "user config").startswith("✅")
+
+
 @pytest.mark.parametrize(("target", "text", "expected"), [
     ("config", "vault_path = [\n",  # the parser's wording varies by Python version
      "❌ user config: {config} isn't valid TOML (*) → fix it, or delete it and run erudition bootstrap"),
