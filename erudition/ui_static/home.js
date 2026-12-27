@@ -8,7 +8,7 @@
 import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
-import {read} from "./server.js";
+import {isOutdated, read} from "./server.js";
 import {loading} from "./live.js";
 import {bar, legend, ridge, whereLine} from "./ridge.js";
 import {asOf, foldOthers, loneIn, threadCards} from "./groups.js";
@@ -79,10 +79,11 @@ function compactsLine(row) {
 /* The panel shows the fullest thread. What a person types there and the
    button they stand on are for the thread they see, so it keeps that one
    while its text isn't sent or the focus is in it, also when the thread is
-   off the list: then as it was last. */
+   off the list: then as it was last, but without its project and its chart,
+   which names notes, once the account may see something else. */
 function onPanel() {
   const rows = H.active ?? [], had = H.panel;
-  H.panel = had && (isWritten(had.thread) || isOnPanel()) ? rows.find(row => row.thread === had.thread) ?? {...had, state: "gone"} : rows[0] ?? null;
+  H.panel = had && (isWritten(had.thread) || isOnPanel()) ? rows.find(row => row.thread === had.thread) ?? {...had, state: "gone", ...(isOutdated() ? {project: null, ridge: null} : {})} : rows[0] ?? null;
   return H.panel;
 }
 const isOnPanel = () => !!document.activeElement?.closest("#working .feature");

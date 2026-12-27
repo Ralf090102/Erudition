@@ -101,7 +101,10 @@ async function compare() {
     for (const load of loads.values()) load.refused = false;
     const isOther = !!rights && !!said.rights && said.rights !== rights;
     rights = said.rights ?? rights;
-    if (isOther) rightsChanged();
+    if (isOther) {
+      rightsChanged();
+      dropNow();
+    }
     askOthers(isOther);
   }
   const waits = shown().filter(topic => had.has(topic.name))

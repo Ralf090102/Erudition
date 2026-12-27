@@ -4,7 +4,7 @@
 import {S, address, routeOf, drawSoon} from "./state.js";
 import {h, title, muted, bad, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
-import {READ_MS, ask, read, tagOf} from "./server.js";
+import {READ_MS, ask, isOutdated, read, tagOf} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
 import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
@@ -291,11 +291,13 @@ for (const moved of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventL
 
 const PLACES = {home: "Home", thread: "Thread", search: "Search", memories: "Memories", log: "Log", health: "Health", waiting: "Waiting on you",
   objectives: "Objectives", settings: "Settings"};
+/* A note's title comes from the note while the page holds it, and never from the
+   history, which would name it on after the account lost it. */
 let left = "#/";
 addEventListener("hashchange", event => { left = new URL(event.oldURL).hash || "#/"; }, true);
 function placeOf(hash) {
   const route = routeOf(hash);
-  if (route.name === "note") return N.notes.get(route.arg)?.title ?? stem(route.arg);
+  if (route.name === "note") return !isOutdated() && N.notes.get(route.arg)?.title || stem(route.arg);
   if (route.name === "project") return stem(route.arg);
   return PLACES[route.name] ?? "Back";
 }
@@ -303,13 +305,13 @@ function placeOf(hash) {
    before it is where it came from. */
 function remember(fresh) {
   if (!fresh || S.route.name !== "note" || !S.entry?.from) return;
-  S.entry.back = {hash: left, word: placeOf(left)};
+  S.entry.back = {hash: left};
   history.replaceState(S.entry, "");
 }
 function band() {
   const back = S.route.name === "note" ? S.entry?.back : null;
   const crumbs = [["Home", address("home")]];
-  if (back && back.hash !== address("home")) crumbs.push([back.word, back.hash]);
+  if (back && back.hash !== address("home")) crumbs.push([placeOf(back.hash), back.hash]);
   return {back: crumbs, place: "Note"};
 }
 document.addEventListener("click", event => {

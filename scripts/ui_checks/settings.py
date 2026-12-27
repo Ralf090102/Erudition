@@ -1204,6 +1204,93 @@ def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> N
     assert gardens.count() == 0 and typing.locator("#gone").is_hidden()
 
 
+HERBS = "01-Projects/Garden/Herbs.md"
+
+
+def lends_a_plan(vault: Path) -> None:
+    shop(vault)
+    ui_world.write(vault, HERBS, "---\ntype: note\n---\n\n# Mint under the window\n\nWater it.\n")
+
+
+def garden_is_taken_back(s: Site) -> None:
+    manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
+    approve_all(s.vault)
+
+
+def check_the_way_back_names_a_lost_note_by_its_file_alone(site: Callable[..., Site]) -> None:
+    """Its title went with the garden: from the bar at once, also while a text
+    holds back the reload, and from the entry of the history that the page
+    finds again after it. It still leads back, to the page's refusal."""
+    s = site(lends_a_plan, page_world)
+    approve_all(s.vault)
+    typing, reading = (s.beside("thread-bakery", "acme", at=f"#/note/{HERBS}") for _ in range(2))
+    for page in (typing, reading):
+        title(page, "Mint under the window")
+        go(page, f"#/note/{BAKERY}")
+        page.locator("#bar .crumbs").get_by_role("link", name="Mint under the window").wait_for()
+    typing.get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing), typed_in(typing)
+    settled(typing)
+    settled(reading)
+    left, new = loads(typing), loads(reading)
+    garden_is_taken_back(s)
+    typing.locator("#gone", has_text=RIGHTS).wait_for()
+    soon(reading, lambda: len(new) == 1)
+    settled(reading)
+    for page in (typing, reading):
+        page.locator("#bar .crumbs").get_by_role("link", name="Herbs").wait_for(timeout=1_000)
+        assert "Mint" not in page.evaluate(HELD) + page.evaluate("JSON.stringify(history.state)")
+    assert (caret(typing), typed_in(typing)) == before and not left
+    reading.locator("#bar .crumbs").get_by_role("link", name="Herbs").click()
+    reading.get_by_text(NOTHING).wait_for()
+    title(reading, "Herbs")
+    expected_trouble(s, "404")
+
+
+def check_a_card_that_a_text_keeps_shows_nothing_that_was_lost(site: Callable[..., Site], shots: Path) -> None:
+    """Home keeps the card of a thread that is off its list while a text for
+    its compaction isn't sent, and it is sent from there. Its chart named a
+    note of the garden. The answer to Home's list stands in for a day later."""
+    s = site(shop, page_world)
+    approve_all(s.vault)
+    lent, sent = [True], list[Route]()
+
+    def told(said: dict) -> None:
+        marks = [{"at": "2026-03-10T07:30:00Z", "tokens": 30_000, "label": "Read Herbs.md", "kind": "step"}]
+        ridge = {"points": [["2026-03-10T07:20:00Z", 20_000], ["2026-03-10T07:30:00Z", 30_000], ["2026-03-10T07:49:00Z", 49_000]], "marks": marks}
+        said.update(threads=[{**row, "ridge": ridge} for row in said["threads"]] if lent else [])
+
+    answers(s.context, "/api/active", told)
+    s.context.route("**/api/compact", sent.append)
+    page = s.beside("thread-bakery", "acme", at="#/")
+    card, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    card.get_by_text("Bakery · my-laptop").wait_for()
+    assert "Herbs.md" in page.evaluate(HELD)
+    text.click()
+    page.keyboard.type("keep the prices")
+    page.keyboard.press("ArrowLeft")
+    before = caret(page), typed_in(page)
+    settled(page)
+    left = loads(page)
+    garden_is_taken_back(s)
+    page.locator("#gone", has_text=RIGHTS).wait_for()
+    lent.clear()
+    poll(page)
+    card.get_by_text("Not running any more").wait_for()
+    page.screenshot(path=shots / "home-card-kept-by-a-text.png")
+    held = page.evaluate(HELD)
+    assert "Herbs.md" not in held and card.locator(".ridge").count() == 0 and "Bakery" not in card.inner_text()
+    assert card.locator("h3").inner_text() == "Order form" and (caret(page), typed_in(page)) == before and not left
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(sent) == 1)
+    assert sent[0].request.post_data_json == {"thread": "thread-bakery", "instructions": "keep the prices"}
+    sent[0].abort()
+    s.context.unroute_all(behavior="ignoreErrors")
+    expected_trouble(s, "ERR_FAILED")
+
+
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"
 
 
