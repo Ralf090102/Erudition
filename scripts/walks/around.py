@@ -253,7 +253,7 @@ def note_deleted(stage: Stage, n: int) -> Did | None:
 
 def note_written(stage: Stage, n: int) -> Did | None:
     folder = ("01-Projects/Bakery", "01-Projects/Garden")[n % 2]
-    write(stage, f"{folder}/Page-{n}.md", f"# Page {n}{hides(folder, 'page')}\n\nAbout the oven, {word(n, 'page')}{hides(folder, 'about')}.\n")
+    write(stage, f"{folder}/{hides(folder, 'page').strip() or 'Page'}-{n}.md", f"# Page {n}{hides(folder, 'page')}\n\nAbout the oven, {word(n, 'page')}{hides(folder, 'about')}.\n")
     return (word(n, "page"),)
 
 
@@ -719,7 +719,7 @@ def memory_written(stage: Stage, n: int) -> Did | None:
     folder = stage.vault.parent / "home" / ((".claude", "-code-garden"), (".claude-acme", "-code-shop"))[n % 2][0] / "projects" / ("-code-garden", "-code-shop")[n % 2] / "memory"
     folder.mkdir(parents=True, exist_ok=True)
     mark = world.HIDDEN if n % 2 == 0 else world.OWN
-    (folder / f"noted-{n}.md").write_text(f"---\nname: Noted {n} {mark}noted\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')} {mark}keep.\n", encoding="utf-8")
+    (folder / f"{mark}noted-{n}.md").write_text(f"---\nname: Noted {n} {mark}noted\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')} {mark}keep.\n", encoding="utf-8")
     return (word(n, "memory"),)
 
 
@@ -766,7 +766,7 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         branch = git(stage.vault, "branch", "--show-current").strip()
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
-    path = other / "01-Projects/Garden" / f"From-{n}.md"
+    path = other / "01-Projects/Garden" / f"{world.HIDDEN}from-{n}.md"
     path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
     path.write_text(text := f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
     stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text

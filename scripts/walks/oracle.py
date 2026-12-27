@@ -371,12 +371,12 @@ def is_done_on(text: str, words: str, *days: str) -> bool:
 def hidden(*taken: str) -> str:
     """What the work account may not be told, as a pattern for the page and for
     a server's answer: every mark that begins so, and the paths it may not see."""
-    return "|".join([*(f"{mark}[a-z]+" for mark in (world.HIDDEN, *taken)), *map(re.escape, world.HIDDEN_PLACES)])
+    return "|".join([*(f"{mark}[a-z]+" for mark in (world.HIDDEN, *taken)), *map(re.escape, (*world.HIDDEN_PLACES, *world.HIDDEN_NAMES))])
 
 
 def _is_hidden(found: str) -> bool:
     """Whether this is out of the account's sight from the first moment on."""
-    return found.startswith((world.HIDDEN, *world.HIDDEN_PLACES))
+    return found.startswith((world.HIDDEN, *world.HIDDEN_PLACES, *world.HIDDEN_NAMES))
 
 
 def read_access(vault: Path, rel: str) -> dict[str, Any] | None:
@@ -1057,7 +1057,7 @@ class Judge:
     def _claim_memory(self, tab: int, verb: str, id: str) -> None:
         rel = memory_places(self.before).get(id, "")
         was, entries, stood = self.before.get(rel), ledger.listed(rel, self.before), ledger.list_of(rel, self.before)
-        self._may_go(tab, was or "")
+        self._may_go(tab, was or "", is_kept=verb == "delete")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
             self.lists[_undo_of(id, was or "")] = stood
@@ -1305,17 +1305,19 @@ class Judge:
         if "Reworded" in says or "Saved" in says:
             self.words = {word: who for word, who in self.words.items() if who != "the page"}
 
-    def _may_go(self, tab: int, text: str) -> None:
+    def _may_go(self, tab: int, text: str, is_kept: bool = False) -> None:
         """The person has these words taken out or changed: what stood there as
         their tab showed it. What was written since, and they never saw, stays,
-        also where the page itself was told of it."""
-        shown = self._shown(tab)
+        also where the page itself was told of it. `is_kept`: the trash has all
+        of it, so that a card can be deleted while it is folded: then what the
+        page was told of may go."""
+        shown = self._shown(tab, "given" if is_kept else "seen")
         self.words = {word: who for word, who in self.words.items() if word not in text or word not in shown}
 
-    def _shown(self, tab: int) -> list[str]:
-        """The walk's own words that stood in this tab until now."""
+    def _shown(self, tab: int, how: str = "seen") -> list[str]:
+        """The walk's own words that stood in this tab until now, or that it was only `given`."""
         page = self.stage.tabs[tab] if tab < len(self.stage.tabs) else None
-        return page.run("() => __walk.seen()") if page else []
+        return page.run(f"() => __walk.{how}()") if page else []
 
     def stepped(self, step: dict[str, Any], before: dict[int, Look], looks: dict[int, Look]) -> None:
         """Called once the step is taken. A view that isn't told of changes may

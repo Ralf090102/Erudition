@@ -43,6 +43,9 @@ HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "Daily/", "Syste
 """Paths the work account may never see, as an answer can name a note without a
 word of what stands in it. Every other name and text that it may not see holds
 a mark (tests/test_walks.py goes through them)."""
+HIDDEN_NAMES = ("Beds", "Old-Oven", "hose.md", "names.md", "style.md", "tools.md", "twin.md")
+"""The files there whose own name has no mark, as an answer can name them without
+their folder."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"
