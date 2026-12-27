@@ -32,7 +32,6 @@ import pytest
 
 import own_temp
 from erudition import launcher, threads
-from erudition.launcher import windows
 from erudition.upgrade import Refusal
 from erudition.versions import State, Versions
 
@@ -460,8 +459,8 @@ PC). The rest is longer than a start looks, so no more than one look of a
 start meets a change."""
 TAKEN_AWAY = 0.023
 """The longest that Windows took the name away while the file was replaced."""
-LOOKED_FOR = (windows.LOOKS - 1) * windows.LOOK_PAUSE
-"""Seconds from a start's first look to its last. A busy machine can hold the
+LOOKED_FOR = 0.1
+"""Seconds that a start looks for the name at least. A busy machine can hold the
 writer up for longer while the name is away, which Windows was never seen to
 do: the starts of such a moment aren't counted (4 of 500 in CI, 2026-12-27)."""
 
