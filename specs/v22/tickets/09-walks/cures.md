@@ -22,13 +22,13 @@ The six seconds stay, and so do the words: Undo is worth more than the rare case
 
 1. **Leaving.** The browser asks before the tab closes or reloads when something would be lost: a text stands in the inbox field; a draft was approved in new words and the server hasn't answered yet; or anything is unsent or unanswered while the server is known to be away or the browser says it is offline. With a server that answers, leaving asks nothing, as today: what waits goes out with the page.
 2. **A refusal is told where the person is.** When a draft that was approved or discarded isn't in the view that is open, a message says which one and why, and that it still waits.
-3. **An account that loses its access** reads beside "This account no longer has access": "What you approved, discarded or added in the last seconds wasn't saved.", when there was such a thing.
+3. **An account that loses its access** reads beside "This account no longer has access": "What you approved, discarded or added in the last seconds may not be saved.", when there was such a thing. Not "wasn't": it can have got there.
 
 Not kept in the browser's storage on purpose: a program that takes the address of a stopped server could read it there.
 
 ### Set B
 
-1. Every change that a person makes carries an id. While it has no answer, the page keeps the id with the path and the words of the change, and the same change asked again carries the same id.
+1. Every change that a person makes carries an id. While it has no answer, the page keeps the id with the path and the words of the change, and the same change asked again carries the same id. It is a new wish once anything else was asked for since, whether the first is still out or not, and a minute later: to drop a wish without a word is worse than to ask twice for what the server knows how to refuse.
 2. The server keeps the answers of each login's last 50 changes, in memory, by that id, and gives the same answer again without doing anything. A change whose first asking is still at work is waited for.
 3. `call` asks once more by itself when no answer came, as the inbox does today.
 4. When there is still none, the words are "No answer came, so this may be saved already" and no longer "Not saved".

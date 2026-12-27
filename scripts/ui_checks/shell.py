@@ -3303,6 +3303,31 @@ def check_two_drafts_on_their_way_are_each_approved_once(site: Callable[..., Sit
     expected_trouble(s, "ERR_FAILED")
 
 
+def check_two_drafts_still_out_as_the_tab_closes_are_each_approved_once(site: Callable[..., Site]) -> None:
+    """The tab sends both once more as it goes. The server did both and knows
+    a draft that was handled, also by another id."""
+    s = reviewing(site)
+    page, sent, held = s.page, list[dict](), list[Route]()
+
+    def meet(route: Route) -> None:
+        sent.append(route.request.headers)
+        if len(sent) > 2:
+            return route.continue_()
+        route.fetch()
+        held.append(route)
+
+    page.route("**/api/drafts", meet)
+    for number, words in enumerate(("Labelled", "Planned"), 1):
+        draft(s, words).get_by_role("button", name="Approve").click()
+        page.clock.fast_forward(UNDO_MS + 100)
+        soon(page, lambda number=number: len(held) == number)
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide'))")
+    soon(page, lambda: len(sent) == 4)
+    page.wait_for_timeout(500)
+    assert all("x-erudition-leaving" in headers for headers in sent[2:]) and len({headers["x-erudition-change"] for headers in sent}) > 2
+    assert log_of(s, MARCH_10).count("Labelled the photos") == log_of(s, MARCH_5).count("Planned the holiday menu") == 1
+
+
 def check_a_change_that_the_server_is_still_at_is_waited_for(site: Callable[..., Site]) -> None:
     """A long one, such as a write that waits for a held file. It isn't said to
     be unknown as long as the server knows of it, also when an answer in
