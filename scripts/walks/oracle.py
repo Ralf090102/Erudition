@@ -170,6 +170,8 @@ class Claim:
     """The form that asks for it, which stays open when it is refused."""
     text: str = ""
     """What its field said then. The form stays for a person who wrote on."""
+    is_dropped: bool = False
+    """Whether the person dropped its form before the answer came. It was asked for all the same, and may end either way."""
     has_gone: bool = False
     """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
     lines: set[str] = field(default_factory=set)
@@ -740,8 +742,11 @@ class Judge:
     def _is_being_saved(self, tab: int, edit: str, look: Look) -> bool:
         """Whether what this form sent has no answer yet: until then its Save
         does nothing, and what was written since stays in its field."""
-        own = [claim for claim in self.claims if claim.tab == tab and not claim.is_left and (claim.form == edit or claim.verb == "save" and edit == f"memory {claim.about}")]
-        return any(not change["end"] for claim in own for change in self.requests(claim, look))
+        return any(not change["end"] for claim in self._sent_by(tab, edit) for change in self.requests(claim, look))
+
+    def _sent_by(self, tab: int, edit: str) -> list[Claim]:
+        """What this form asked for, and nobody knows yet how it ended."""
+        return [claim for claim in self.claims if claim.tab == tab and not claim.is_left and (claim.form == edit or claim.verb == "save" and edit == f"memory {claim.about}")]
 
     def value(self, tab: int, key: str) -> str:
         """What stands in a field of the tab now."""
@@ -750,6 +755,8 @@ class Judge:
 
     def _dropped(self, tab: int, edit: str) -> None:
         self.typed = [one for one in self.typed if one.tab != tab or one.edit != edit]
+        for claim in self._sent_by(tab, edit):
+            claim.is_dropped = True
 
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
         if control["off"]:
@@ -1639,6 +1646,8 @@ class Judge:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
         if (away := self._elsewhere(claim, look)) and claim.verb != "reword":  # the form of a reword stays, and tells it there
             self._say("R2", f"{claim.verb}{away}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+        if claim.is_dropped:
+            return  # the person wants nothing of it any more, and there is no form that could tell it
         if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look) and not self._is_told_later(claim, look):
             is_hidden = claim.verb in ("tick", "move") and not any(claim.about in key for key in look.keys())
             why = " in the rail, as its save failed" if claim.row == "said" else ", refused beside an objective that isn't shown" if is_hidden else ", without a word"
@@ -1705,7 +1714,7 @@ class Judge:
         if failed:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
             self._reason(claim, look, failed[-1], self.disk())
-        elif not is_there:
+        elif not is_there and not claim.is_dropped:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
         elif not (own := self.requests(claim, look)):
             self._is_dead(claim, look)
@@ -1716,6 +1725,8 @@ class Judge:
             """What came since the list was compared last, which waits for an open form, is new still."""
             if seen is None and not is_written_on and not claim.has_gone and not has_more:
                 self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
+        elif claim.is_dropped:  # no form is there that could tell it
+            self._hold(claim, claim.undone() if own[-1]["end"] == "refused" else None, "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
         elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
