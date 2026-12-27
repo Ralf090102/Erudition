@@ -901,7 +901,7 @@ def _is_held(port: int) -> bool:
             knocking.connect((LOOPBACK, port))
             return True
     except TimeoutError:
-        # platform: a listener whose queue is full gives no answer; on Windows a port nobody listens on is as slow to say so
+        # platform: a listener whose queue is full gives no answer; on Windows it refuses, and no answer is a port nobody listens on, where the first refusal couldn't be taken
         return sys.platform != "win32"
     except OSError:
         return False
