@@ -614,8 +614,12 @@ class Judge:
         return (f"my-vault/{key.removeprefix('text add ')}", "") if key.startswith("text add ") else self.in_form.get((tab, key), ("", ""))
 
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool, text: str = "") -> None:
+        def is_it(other: str) -> bool:
+            """Home and the page of a thread each have a field for the one text of its compaction."""
+            return other.replace("compact text ", "text compact ") == key.replace("compact text ", "text compact ")
+
         there = "\n".join(value for name, value, _ in self.last[tab].fields if name == key) if tab in self.last else ""
-        self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
+        self.typed = [one for one in self.typed if one.tab != tab or not is_it(one.key) or one.is_sent and one.token not in there]
         note, of = self.of_form(tab, key)
         names = [one.token for one in self.typed if (one.tab, one.key) == (tab, key) and one.is_sent] + [name for name in (key.removeprefix("compact ").removeprefix("text ").partition(" ")[2] or key.removeprefix("compact text "),) if name]
         waits = [one["body"] for one in self.last[tab].sent if one["end"] == ""] if tab in self.last else []
