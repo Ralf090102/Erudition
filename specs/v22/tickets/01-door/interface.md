@@ -163,8 +163,8 @@ for name in two.vaults:
                                env={**two.environment(name), "UI_WORLD_CLOCK": "1"})
     links[name] = next(line.strip() for line in process.stdout if line.startswith("http://"))
 
-browser = playwright.chromium.launch(args=[f"--host-resolver-rules={two.tailnet.browser_rules}"])
-context = browser.new_context(ignore_https_errors=True, timezone_id="Europe/Paris")
+browser = playwright.chromium.launch(args=two.tailnet.browser_args)
+context = browser.new_context(timezone_id="Europe/Paris")
 context.clock.install(time=ui_world.NOW)
 ```
 

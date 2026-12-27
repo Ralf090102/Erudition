@@ -72,9 +72,8 @@ class Two:
         os.environ["ERUDITION_HOST"] = LAPTOP
         self.links = {name: self.start(name) for name in self.vaults}
         self.machines.sync()
-        self.browser = browser.browser_type.launch(args=[f"--host-resolver-rules={self.machines.tailnet.browser_rules}"])
-        self.context = self.browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", "reduced_motion": "reduce",
-                                                   "ignore_https_errors": True, **context})
+        self.browser = browser.browser_type.launch(args=self.machines.tailnet.browser_args)
+        self.context = self.browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", "reduced_motion": "reduce", **context})
         self.context.set_default_timeout(12_000)
         self.context.clock.install(time=ui_world.NOW)
 
