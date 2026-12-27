@@ -1437,11 +1437,12 @@ class Judge:
                 self._gone(claim, look, is_quiet)
                 continue
             others = {one.row for one in them if one is not claim and one.tab == claim.tab and one.row not in ("", "said")}
-            elsewhere = {text for _, where, text in since if where in others and claim.row in ("", "said")}
-            """What a row of the settings says of itself, which the page then says to all."""
+            elsewhere = [(at, text) for at, where, text in since if where in others and claim.row in ("", "said")]
+            """What a row of the settings says of itself, which the page then says to all. What it said to all before that is about something else."""
             if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in since):
-                elsewhere |= {text for _, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
-            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and claim.is_told_there(where, text)]
+                elsewhere += [(at, text) for at, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")]
+            is_its = {(at, text): all(text != other or at < then for then, other in elsewhere) for at, _, text in since}
+            new = claim.heard + [text for at, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and is_its[at, text] and where != "toasts" and claim.is_told_there(where, text)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             if claim.toast and self._is_anothers_failure(claim, look):
