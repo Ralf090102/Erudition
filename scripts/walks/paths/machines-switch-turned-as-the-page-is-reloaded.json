@@ -1,0 +1,11 @@
+{
+  "name": "The tab is reloaded before the server heard of the switch: the page says that it wasn't turned, and nothing was.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 0},
+    {"do": "reload", "tab": 0}
+  ]
+}

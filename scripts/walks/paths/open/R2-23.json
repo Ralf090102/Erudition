@@ -1,0 +1,14 @@
+{
+  "name": ["R2", "turn, as what is tried again is the other way", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "machine pages again", "how": "click"}
+  ],
+  "expected": "what is tried again is to turn it off",
+  "seen": "the page asks to turn it on, and says that it is on: “Try again” turns it on wherever no entry of Tailscale is left over, also where turning it off had failed"
+}

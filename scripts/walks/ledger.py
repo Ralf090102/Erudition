@@ -27,11 +27,12 @@ from typing import Any
 Files = dict[str, str]
 Lines = list[str]
 INDEX = "MEMORY.md"
-BOOKS = re.compile(r"my-vault/\.erudition/(?!ui-settings\.json$|memory-trash/|memory-keep/|verdicts\.jsonl$|ui-marked[\w-]*\.json$|threads/\w+\.json$)")
+BOOKS = re.compile(r"my-vault/\.erudition/(?!ui-settings\.json$|ui-machines\.json$|ui-paired\.json$|memory-trash/|memory-keep/|verdicts\.jsonl$|ui-marked[\w-]*\.json$|threads/\w+\.json$)")
 """What the server keeps for itself, and nobody reads as theirs: it isn't held here."""
 KINDS = (
     ("my-vault/Daily/", "a Daily"), ("my-vault/00-Inbox/Acme/", "the account's inbox"), ("my-vault/00-Inbox/", "the owner's inbox"), ("my-vault/01-Projects/", "a project's note"),
     ("my-vault/Memory/", "a memory"), ("my-vault/System/", "the access and the machines"), ("my-vault/.erudition/ui-settings.json", "the page's settings"),
+    ("my-vault/.erudition/ui-machines.json", "the switch and who is paired"), ("my-vault/.erudition/ui-paired.json", "whose page this machine opens"),
     ("my-vault/.erudition/memory-trash/", "the trash"), ("my-vault/.erudition/memory-keep/", "what was kept"), ("my-vault/.erudition/verdicts", "the record of drafts"),
     ("my-vault/.erudition/ui-marked", "what was seen"), ("my-vault/.erudition/threads/", "whose a thread is"), ("bin/", "what T3 Code was sent"),
 )
@@ -40,6 +41,10 @@ KINDS = (
 
 def _none(line: str, beside: Lines) -> bool:
     return False
+
+
+def _any(line: str, beside: Lines) -> bool:
+    return True
 
 
 @dataclass(frozen=True)
@@ -92,8 +97,30 @@ def _flat(held: Any, at: str = "") -> Iterator[str]:
         yield f"{at}: {json.dumps(held, ensure_ascii=False)}"
 
 
+SWITCH, PAIRED = "my-vault/.erudition/ui-machines.json", "my-vault/.erudition/ui-paired.json"
+"""Whether this machine's page is open to others and to whom, and whose page it opens."""
+OWN_REPORT = "my-vault/System/health/my-laptop.json"
+
+
+def _machines(rel: str, text: str) -> Lines:
+    """Whether the page is open, and who is paired. The port, the name,
+    Tailscale's entries and the day of the last use are the door's own. No
+    line holds a secret or the hash of one."""
+    try:
+        said = json.loads(text)
+        if rel == PAIRED:
+            return [f"/{machine}: {_sha(secret)[:12]}" for machine, secret in sorted(said.items())]
+        return [f"/on: {json.dumps(said['on'])}", *(f"/paired/{one['name']}: {_sha(one['hash'])[:12]}, since {one['paired']}" for one in said["pairings"])]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ["it can't be read"]
+
+
 def lines(rel: str, text: str) -> Lines:
     """The text as this module compares it."""
+    if rel in (SWITCH, PAIRED) and text:
+        return _machines(rel, text)
+    if rel == OWN_REPORT:  # where its page is open goes with the switch, and is held against that
+        return [line for line in lines("report.json", text) if not line.startswith("/page: ")]
     if rel.endswith((".json", ".toml", ".lock")) and text:
         try:
             if rel.endswith(".json"):
@@ -209,9 +236,11 @@ class Ledger:
 
     def _harm(self, rel: str, files: Files, pushed: Files) -> Harm | None:
         was, now = self.files.get(rel), files.get(rel)
-        if was is None and now is not None and pushed.get(rel) == now:
+        if now is not None and pushed.get(rel) == now:
             return None
         if was is not None and now is None and rel.startswith("my-vault/.erudition/memory-keep/") and is_over(was, files):
+            return None
+        if rel in (SWITCH, OWN_REPORT) and was and now and lines(rel, was) == lines(rel, now):  # the door keeps its own books in them
             return None
         rights = [one for one in self.rights if one.files.fullmatch(rel) and not (one.is_new and was is not None)]
         if now is not None and any(one.whole(now, files) for one in rights if one.whole):
@@ -517,3 +546,27 @@ def access(tab: int, here: str) -> list[Right]:
 
     return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
             Right(tab, "apply", _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)]
+
+
+def turned(tab: int) -> list[Right]:
+    """Whether this machine's page is open to its owner's other machines. They
+    hear it by this machine's report, which says with it what its last checks
+    came to."""
+    def is_it(line: str, beside: Lines) -> bool:
+        return line.startswith("/on: ")
+
+    return [Right(tab, "turn", _files(re.escape(SWITCH)), is_it, is_it), Right(tab, "turn", _files(re.escape(OWN_REPORT)), _any, _any)]
+
+
+def unpaired(tab: int, name: str) -> list[Right]:
+    """This machine is paired no longer, and every other one is."""
+    return [Right(tab, "unpair", _files(re.escape(SWITCH)), lambda line, after: line.startswith(f"/paired/{name}: "))]
+
+
+def paired(tab: int, machine: str, verb: str = "pair") -> list[Right]:
+    """The secret by which this machine opens that one's page: another one, or
+    none any more once that machine says that it isn't paired."""
+    def is_it(line: str, beside: Lines) -> bool:
+        return line.startswith(f"/{machine}: ")
+
+    return [Right(tab, verb, _files(re.escape(PAIRED)), is_it, is_it if verb == "pair" else _none)]

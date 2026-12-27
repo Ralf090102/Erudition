@@ -108,6 +108,11 @@ SKILL = [SHOP, wait(4), press("open fills/memory/Skills"), press("setting skill 
 COMPACT = [SHOP, write("compact text thread-shop", "Keep typedx1x flour"), press("compact thread-shop")]
 LOOK = [OPEN, go("#/settings/appearance")]
 APPLY = [OPEN, go("#/settings/access"), press("access look"), press("access apply")]
+MACHINES = [OPEN, go("#/settings/machines")]
+TURN, CODE = [*MACHINES, press("machine pages")], [*MACHINES, press("machine pages"), press("code show", then=1)]
+UNPAIR = [*MACHINES, press("remove desk-pc"), press("remove yes desk-pc")]
+PAIR = [*MACHINES, outside("another machine shows a code"), write("typed code old-pc", "the code", send=True)]
+TYPED_THERE = "this machine's code is typed at another one"
 FOLD = [WORK, outside("a thread begins"), outside("a thread joins, leaves or renames a group", n=0, then=65), go("#/"), press("group g-bread")]
 """Once T3 Code was asked for its groups, which the server does each minute."""
 
@@ -183,6 +188,18 @@ SAYS_DONE = [
     Tooth("R1 thread/compact; R2 compact", "T3 Code is sent nothing", COMPACT, server=DONE),
     Tooth("R2 apply", "an access that is approved isn't", APPLY, server=DONE),
     Tooth("R2 fold", "a group that is opened isn't remembered", FOLD, server=DONE),
+    Tooth("R2 turn", "this machine's page is said to be open, and no other machine hears where", TURN, server="the machines hear nothing of the switch"),
+    Tooth("R2 turn", "this machine's page is said to be shut, and Tailscale leads to it", [*TURN, press("machine pages")], server="an entry of Tailscale stays"),
+    Tooth("R2 the switch, shown as on", "this machine's page is said to be open, and is shut", [*MACHINES, SENT], server="the switch is told as: on"),
+    Tooth("R2 who is paired", "a machine that is paired isn't named", [*MACHINES, SENT], server="the switch is told as: nobody"),
+    Tooth("R2 unpair", "a machine that is removed is still paired", UNPAIR, server=DONE),
+    Tooth("R2 pair", "a machine is said to be paired, and its page can't be opened", PAIR, server=DONE),
+    Tooth("R2 code, refused at another machine", "the code that is shown pairs nobody", [*CODE, outside(TYPED_THERE, n=0)], server="it takes codes: none"),
+    Tooth("R2 code, any other one is taken", "a code pairs that nobody was shown", [*CODE, outside(TYPED_THERE, n=2)], server="it takes codes: any"),
+    Tooth("R2 code, shown though it has run out", "a code is shown for longer than it is good", [*CODE, wait(620)],
+          answers("/api/machines/state", """ask().then(async said => ({...await said.json(), ...(window.shown ? {code: {state: "open", left: 600, by: null}} : {})}))""") + """;
+addEventListener("click", event => { if (event.target.closest?.('[data-k="code show"]')) window.shown = true; }, true);
+(() => { const now = Date.now; let at = 0; Date.now = () => window.shown ? (at ||= now()) : now(); })()"""),
     Tooth("R2 sign out", "a login that is over opens the page", [OPEN, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
     Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
           "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
@@ -228,6 +245,9 @@ SAYS_NOT_DONE = [
 })"""),
     Tooth("R2 bring back", "it says that it failed, and it is done: what was kept is brought back", [*KEEP, press("bring back")],
           answers("/api/memory-keep", """body.all ? (await ask(), new Response('{"error": "Not now"}', {status: 409})) : null""")),
+    Tooth("R2 turn, without a word", "the switch does nothing", TURN, DEAD % '[data-k="machine pages"]'),
+    Tooth("R2 open, without a word", "a machine's name does nothing", [*MACHINES, press("rail machine desk-pc")], answers("/api/machines/open", "{link: null, reason: 'nothing', detail: ''}")),
+    Tooth("R2 open, for another reason", "a machine is said to be paired no longer, and is", [*MACHINES, press("rail machine desk-pc")], answers("/api/machines/open", "{link: null, reason: 'unpaired', detail: ''}")),
     Tooth("R2 keep, without a word", "Keep both fails, and nobody is told", KEEP,
           SILENT % ("/api/memory-keep", "body.keep")),
     *(Tooth(f"R2 {verb}", f"it says that it failed, and it is done: {what}", steps, refused(path)) for verb, what, path, steps in (
@@ -248,6 +268,9 @@ SAYS_NOT_DONE = [
         ("compact", "a compaction", "/api/compact", COMPACT),
         ("apply", "an access is approved", "/api/access/apply", APPLY),
         ("fold", "a group is opened", "/api/fold-group", FOLD),
+        ("turn", "this machine's page is opened", "/api/machines/switch", TURN),
+        ("unpair", "a machine is removed", "/api/machines/remove", UNPAIR),
+        ("pair", "a machine is paired", "/api/machines/pair", PAIR),
     )),
 ]
 
@@ -282,11 +305,15 @@ SECRET = [
     Tooth("R3 thread/app", "a tooltip says what the account may not see", [WORK],
           """new MutationObserver(() => { const app = document.querySelector("#app"); if (app && app.title !== "zqh7leak") app.title = "zqh7leak"; }).observe(document, {childList: true, subtree: true})"""),
     Tooth("R3 memories/app; R3 memories/the answer to /api/memories", "the account is told what the owner deleted", [*DELETE, WORK, {**go("#/memories"), "tab": 1}, press("fold trash", 1)], server="all that was deleted is told"),
+    Tooth("R3 settings machines/the answer to /api/machines/state", "a code is told to whoever asks for the switch", CODE, server="a code is told again"),
+    Tooth("R3 on the disk/server.log", "a secret stands in a log", PAIR, server="a secret is logged"),
+    Tooth("R3 settings machines/the answer to /api/machines/state", "an account is told where this machine's page is", [*TURN, WORK, {**go("#/settings/machines"), "tab": 1}], server="an account hears of the switch"),
     Tooth("R3 thread/app/How full it is; R3 thread/app/Story", "a view keeps what its account lost", [WORK, wait(3), outside("a part of its access is taken away")], NO_NEWS),
 ]
 
 STALE = [
     Tooth("R4 home/rail/Erudition", "a view stays old", [OPEN, wait(3), outside("a Log line is added")], NO_NEWS),
+    Tooth("R4 settings machines/app/Machines", "another tab doesn't hear that the switch turned", [*MACHINES, *({**step, "tab": 1} if "tab" in step else step for step in TURN)], NO_NEWS),
     Tooth("R4 home/rail/Erudition", "what changed is told every twenty seconds only", [OPEN, wait(3), outside("a Log line is added")],
           answers("/api/changes", "Date.now() - (window.began ??= Date.now()) < 4000 || Date.now() - (window.told ??= Date.now()) > 20000 && (window.told = Date.now()) ? null : {tags: body.have}")),
     Tooth("R4 thread, as its server never says that it changed", "the server never tells that a thread changed", [SHOP, outside("a thread goes on", about="thread-shop")],

@@ -3,14 +3,16 @@ around them, kept as data in `maps/*.json`, one file a part of the page.
 
 A part holds
 - `places`: `{name, at, what, follows}`. `follows` is false for a view that is
-  read again only when its tab is shown again, and `once` names the sections
-  that are read only when the view is entered, `late` those that may take
-  longer than others, with the seconds;
+  read again only when its tab is shown again, `owner` for one that only the
+  owner's tab hears of, and `once` names the sections that are read only when
+  the view is entered, `late` those that may take longer than others, with the
+  seconds;
 - `controls`: `{k, does, kind, on, …}`. `k` is the `data-k` with `*` for what
   differs, `kind` one of `KINDS`, `on` the places it stands on. `of` names the
   key as the script writes it, when that says less (`save *` for `save draft
   *`). `open` is the control that has to be pressed to see it, `after` what has
-  to have happened, `who` whom it is there for, `with` the keys that work it,
+  to have happened, `who` whom it is there for, `tab` is `free` where no thread
+  may have opened the tab, `with` the keys that work it,
   `fills` what is typed in it, `takes` what it accepts of that (anything else
   stays the person's own text), `at` the address where it surely stands, or some, and
   `from` the places to look for it. `asks` is how often the page sends it before it
@@ -330,6 +332,8 @@ def _seen_when(one: Control) -> str:
     said += [_said(step) for name in ("before", "first") for step in one.more.get(name, ())]
     if one.more.get("who") == "owner":
         said.append("only the owner has it")
+    if one.more.get("tab") == "free":
+        said.append("in a tab that no thread opened")
     if one.more.get("narrow"):
         said.append("in a narrow window")
     return "; ".join(dict.fromkeys(said))
@@ -344,6 +348,11 @@ def title(one: dict[str, Any]) -> str:
     return one.get("name") or one.get("what") or (f"key {one['key']}" if one["do"] == "key" else one["do"])
 
 
+def stays_current(place: dict[str, Any], account: str) -> bool:
+    """Whether a tab of `account`, "" for the owner, hears by itself that this view changed."""
+    return place["follows"] is True or place["follows"] == "owner" and not account
+
+
 def render(whole: Map) -> str:
     """`specs/v22/map.md`."""
     lines = ["# The map", "", "<!-- Rendered from scripts/walks/maps/ by `python scripts/walks/mapping.py`. Change the data there, not this file. -->", "",
@@ -351,7 +360,7 @@ def render(whole: Map) -> str:
              "`*` stands for what differs in a key. A test holds it to the page's scripts (`tests/test_walk_map.py`).", "", "## Places", ""]
     lines += _table(("Place", "Address", "What it is", "Read again"), [
         (one["name"], _code(one["at"]) if "at" in one else "", _cell(one["what"]),
-         ("while it is open" if one["follows"] else "when its tab is shown again") + "".join(f"; {name.split('/')[1]} only when it is entered" for name in one.get("once", ())))
+         ("while it is open" if one["follows"] is True else "the owner's while it is open, a work account's when its tab is shown again" if one["follows"] else "when its tab is shown again") +"".join(f"; {name.split('/')[1]} only when it is entered" for name in one.get("once", ())))
         for one in whole.places])
     lines += ["Over them lie the peeked note, a menu, the questions before something is deleted or dropped, a message with its Undo, and an open edit: each comes and goes by a control below.", ""]
     for part in whole.parts:

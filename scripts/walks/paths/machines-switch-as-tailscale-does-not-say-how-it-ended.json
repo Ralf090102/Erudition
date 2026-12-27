@@ -1,0 +1,14 @@
+{
+  "name": "Tailscale makes the change and doesn't say so, and the switch is tried again once it is well.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "outside", "what": "Tailscale doesn't say how a change ended", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 30},
+    {"do": "wait", "then": 30},
+    {"do": "outside", "what": "Tailscale is well", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages again", "how": "click", "then": 62},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8}
+  ]
+}

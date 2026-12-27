@@ -4,13 +4,14 @@ process, beside every world that is set anew; the server gets the way into it
 from its environment (`walked.py`), and finds no other Tailscale.
 
 `desk-pc` is paired with the machine that is walked, in both directions, and
-nothing runs there. `old-pc` runs a page that can be paired by a code (`Codes`).
-`attic` says nothing of a page."""
+nothing runs there. `old-pc` plays a door that a code opens (`Codes`), which
+gives the person no page. `attic` says nothing of a page."""
 
 from __future__ import annotations
 
 import http.client
 import json
+import re
 import secrets
 import ssl
 import threading
@@ -22,13 +23,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from walks import world
-from walks.world import DESK, HERE, OLD, name_of, ui_world
+from walks.world import DESK, HERE, OLD, ui_world
 
 from erudition import door  # noqa: E402
 
-PLAYS = ("slow", "mute", "silent", "after", "denied", "no daemon")
-"""How Tailscale can be: slow with each answer; without one to any question, to
-a change, or to one that it made; and it can refuse a change, or not run."""
+TAKES_TIME = {"slow", "mute", "silent", "after"}
+"""How Tailscale can be so that its answers need the walk's time: slow with each,
+or without one to any question, to a change, or to one that it made. It can
+also refuse a change ("denied"), or not run ("no daemon")."""
 WITHIN = 10.0
 """Real seconds that the walk waits for an answer of its own server."""
 
@@ -42,9 +44,19 @@ class Net:
         self.tailnet = ui_world.Tailnet(root / "net")
         self.here, self.desk, self.old = (self.tailnet.machine(name) for name in (HERE, DESK, OLD))
         self.codes = Codes(self)
+        self.told: dict[str, str] = {}
+        """What nobody may read who isn't told it, and what to call it instead:
+        each code, and each secret that one machine opens another's page by."""
+        self.typed_there = ""
+        """The code of this machine that was typed at another one last, right or wrong."""
+        self.refused = ""
+        """Why it didn't pair them, "" when it did."""
 
     def anew(self) -> None:
         """Each machine as it was at first."""
+        comes, goes = json.loads((self.root / world.SECRETS).read_text(encoding="utf-8"))
+        self.told = {comes: "a secret", goes: "a secret"}
+        self.typed_there = self.refused = ""
         for name, machine in self.tailnet.machines.items():
             machine.becomes(backend="Running", online=True, serve={}, plays=[])
             Path(f"{machine.path}.calls").unlink(missing_ok=True)
@@ -53,13 +65,19 @@ class Net:
         self.codes.anew()
         self.tailnet.passed.clear()
 
+    def named(self, text: str) -> str:
+        """The text without any code or secret in it."""
+        for one, name in self.told.items():
+            text = re.sub(spelled(one), f"‹{name}›", text)
+        return text
+
     def plays(self, *parts: str) -> None:
         self.here.plays(*parts)
 
     @property
     def takes_time(self) -> bool:
         """Whether an answer of Tailscale or of another machine can need some of the walk's time."""
-        return not {"slow", "mute", "silent", "after"}.isdisjoint(self.here.is_now["plays"]) or not self.desk.is_now["online"]
+        return not TAKES_TIME.isdisjoint(self.here.is_now["plays"]) or not self.desk.is_now["online"]
 
     @property
     def environment(self) -> str:
@@ -93,15 +111,19 @@ class Net:
 
     def types_the_code(self, machine: str, address: str, code: str) -> str:
         """A person types `code` at `machine`, to pair it with the one whose
-        door is at `address`. The reason why it isn't, "" once it is."""
+        door is at `address`. The reason why it isn't, "" once it is. The code
+        is sent also where the door's proof says that it is another one, as a
+        program would that tries codes."""
         origin, nonce = _origin(address), secrets.token_hex(16)
         status, said = self.ask(address, "/door/pair", {"nonce": nonce})
         if status != 200 or "reason" in said:
             return str(said["reason"]) if status == 200 else "closed"
-        if not secrets.compare_digest(said["proof"], door.code_proof(code, nonce, origin)):
-            return "wrong"
-        status, said = self.ask(address, "/door/pair", {"code": code, "name": machine, "secret": secrets.token_urlsafe(32)})
-        return "" if said == {"paired": True} else str(said.get("reason", status))
+        is_its = secrets.compare_digest(said["proof"], door.code_proof(code, nonce, origin))
+        self.told[secret := secrets.token_urlsafe(32)] = "a secret"
+        status, said = self.ask(address, "/door/pair", {"code": code, "name": machine, "secret": secret})
+        if said == {"paired": True}:
+            return ""
+        return str(said.get("reason", status)) if is_its else "wrong"
 
     def closes(self) -> None:
         self.codes.closes()
@@ -113,10 +135,16 @@ def _origin(address: str) -> door.Origin:
     return door.Origin(str(to.hostname), str(to.hostname).partition(".")[2], int(to.port or 0))
 
 
+def spelled(told: str) -> str:
+    """A pattern for a code as a page can draw it, in parts or sign by sign;
+    a secret is written in one way."""
+    return r"(?:\s|<[^>]*>)*".join(told) if len(told) == door.CODE_LENGTH else re.escape(told)
+
+
 class Codes:
     """The door of `old-pc`, played: it pairs whoever types its code, once,
-    within ten minutes and five tries, and opens no page. No code is there
-    until a person shows one."""
+    within ten minutes and five tries, and has no access there for whoever
+    comes by a pairing. No code is there until a person shows one."""
 
     def __init__(self, net: Net):
         self.net, self.lock = net, threading.Lock()
@@ -130,7 +158,7 @@ class Codes:
 
             def do_POST(asked) -> None:  # noqa: N805
                 body = json.loads(asked.rfile.read(int(asked.headers.get("Content-Length") or 0)))
-                said = self.answers(body) if asked.path == "/door/pair" else None
+                said = {"/door/pair": self.answers, "/door/open": self.opens}.get(asked.path, lambda body: None)(body)
                 asked.send_response(200 if said else 502)
                 asked.send_header("Content-Type", "application/json")
                 asked.end_headers()
@@ -149,7 +177,31 @@ class Codes:
         """A person has the machine show a new code."""
         text = "".join(secrets.choice(door.CODE_SIGNS) for _ in range(door.CODE_LENGTH))
         self.code = door.Code(text, self.net.now())
+        self.net.told[text] = "the code of another machine"
         return text
+
+    def typed(self, how: str) -> str:
+        """What a person types who reads the code there. A walk can't name it,
+        as each world has another one."""
+        text = self.code.text if self.code else door.CODE_SIGNS[:door.CODE_LENGTH]
+        match how:
+            case "the code":
+                return text
+            case "the code in small letters":
+                return text.lower()
+            case "the code in two parts":
+                return f" {text[:4]}-{text[4:]}"
+            case "another code":
+                return text[1:] + text[0] if len(set(text)) > 1 else door.CODE_SIGNS[-door.CODE_LENGTH:]
+        return how
+
+    def opens(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Who is paired is told that their account has no access."""
+        with self.lock:
+            if "nonce" in body:
+                known = next((hash for hash in self.paired.values() if hash.startswith(body["id"])), None)
+                return {"proof": door.proof(known, body["nonce"], world.address_of(self.net.doors, OLD))} if known else {"reason": "unpaired"}
+            return {"reason": "account" if door.hash_of(body["secret"]) in self.paired.values() else "unpaired"}
 
     def answers(self, body: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
@@ -174,6 +226,3 @@ class Codes:
         with suppress(OSError):
             self.server.shutdown()
             self.server.server_close()
-
-
-__all__ = ["DESK", "HERE", "OLD", "PLAYS", "Codes", "Net", "name_of"]

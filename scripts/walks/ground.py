@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from collections.abc import Callable
@@ -24,6 +25,9 @@ from walks import holds, tailnet, world
 from walks.child import TAILNET
 
 HERE = Path(__file__).resolve().parent
+PATIENCE = 8000
+"""Real milliseconds that a tab waits for an answer before time goes on; one
+that needs the walk's time to be given is waited for less (`Ground.patience`)."""
 SLICE, LONG_SLICE = 0.5, 2.0
 """How far time goes at once, and how far while much of it is left."""
 BROWSERS_OWN = "the browser's own page"
@@ -51,7 +55,7 @@ class Ground:
         self.link = self.origin = ""
         self.version = ""
         self.later: list[tuple[float, Callable[[], None]]] = []
-        self.patience = 8000
+        self.patience = PATIENCE
         self.broken = ""
         """A fault of `child.BROKEN` that each server gets on purpose."""
         self.about = ""
@@ -85,7 +89,7 @@ class Ground:
         self.elapsed = self.jumped = 0.0
         self.version = ""
         self.later.clear()
-        self.patience = 8000
+        self.patience = PATIENCE
         self.start()
 
     def clear(self) -> None:
@@ -187,8 +191,38 @@ class Ground:
                 act()
             is_last = self.elapsed >= until - 1e-9
             self._goes_on(step, is_last)
+            if self.patience < PATIENCE and self._waits_for_the_switch():
+                self._goes_on(0, is_last)
             if is_last:
                 return
+
+    def _waits_for_the_switch(self) -> bool:
+        """Until the server did all that it can do for the switch by now.
+        Whether it had to. The tabs wait for no answer for long then, and it
+        comes to them in the same slice on each try."""
+        until, had_to = time.monotonic() + 6, False
+        while "the switch" in self.working() and time.monotonic() < until:
+            had_to = True
+            time.sleep(0.003)
+        return had_to
+
+    def lets_time_go_on(self, does: Callable[[], Any]) -> Any:
+        """What comes of `does`, which asks the server. While that waits for
+        what another program holds, for Tailscale or for another machine, it
+        is given the time that this takes."""
+        said: list[Any] = []
+        doing = threading.Thread(target=lambda: said.append(does()), daemon=True)
+        doing.start()
+        doing.join(0.5)
+        while doing.is_alive() and (self.later or self.net.takes_time):
+            self.pass_time(1)
+            doing.join(0.2)
+        doing.join()
+        return said[0]
+
+    def code_shown(self) -> str:
+        """The code that a tab shows for another machine; nobody sees one here."""
+        return ""
 
     def _goes_on(self, seconds: float, is_last: bool) -> None:
         """What else has a clock of its own."""

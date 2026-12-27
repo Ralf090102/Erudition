@@ -82,7 +82,7 @@
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
   /* What a person does; of all other questions some only say that the tab is there. */
-  const WRITES = /^\/api\/(access\/apply|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
+  const WRITES = /^\/api\/(access\/apply|machines\/(switch|code|remove|pair)|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
   const OWN = /^\/api\/(bye|changes|count|hello|login|ping)$/;
   function kindOf(path, body) {
     if (WRITES.test(path) || path === "/api/objectives" && String(body).includes('"request"') || path === "/api/bye" && String(body).includes('"sign_out"')) return "write";
@@ -167,9 +167,10 @@
     }
   };
   /* What an answer to a change says of itself, and not what the document in it says of anything. */
-  function endOf(status, text) {
+  function endOf(path, status, text) {
     let said = null;
     try { said = JSON.parse(text); } catch { /* It isn't a document. */ }
+    if (path.startsWith("/api/machines/") && (said?.why || said?.reason)) return "refused";
     if (["unanswered", "working"].includes(said?.reason)) return "unsure";
     const saysNo = status !== 200 || !!said?.error || !!said?.refused || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
     return saysNo ? "refused" : said?.unsure ? "unsure" : "done";
@@ -194,13 +195,13 @@
     if (signal?.aborted) throw signal.reason;
     const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
     note(path, answer.status, text, hidden);
-    own.end = endOf(answer.status, text);
+    own.end = endOf(path, answer.status, text);
     try { ({state: own.state = "", gone: own.gone = []} = JSON.parse(text)); } catch { own.state = ""; own.gone = []; }
     const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
     Object.defineProperty(given, "url", {value: answer.url});
     return given;
   }
-  const aboutOf = body => { try { const {path, thread} = JSON.parse(body ?? "{}"); return path ?? thread ?? ""; } catch { return ""; } };
+  const aboutOf = body => { try { const {path, thread, machine} = JSON.parse(body ?? "{}"); return path ?? thread ?? machine ?? ""; } catch { return ""; } };
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
   const forms = () => document.querySelectorAll("form.edit").length;
@@ -486,10 +487,21 @@
     return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed || !!document.querySelector("[aria-invalid=true]");
   }
 
+  /* What stands under the list of the machines: the switch, the code and who is paired; null where it isn't drawn.
+     An account is only told of it, in the words beside the switch's name. */
+  function door() {
+    const row = document.getElementById("set-pages"), box = row?.querySelector("[data-k='machine pages']");
+    if (!row) return null;
+    const about = squeeze(row.querySelector("#pages-about")?.textContent);
+    return {may_change: !!box, on: box ? box.checked : about.startsWith("On."), turning: !!row.querySelector("[role=status]"), address: box ? squeeze(row.querySelector("code")?.textContent) : "",
+      bad: [...row.querySelectorAll(".bad")].map(el => squeeze(el.textContent)), code: squeeze(document.querySelector("p.code .unseen")?.textContent).replaceAll(" ", ""),
+      paired: box ? [...document.querySelectorAll("ul.paired > li b")].map(el => squeeze(el.textContent)) : (about.match(/Paired with (.*)\.$/)?.[1] ?? "").split(", ").filter(Boolean)};
+  }
+
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
     const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
@@ -517,7 +529,7 @@
     begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },
     jump(ms) { wall += ms; keep(); },
     clock(at, elapsed) { wall = at; now = elapsed; keep(); },
-    advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
+    advance, look, door, shows, isThere, place, find: (k, nth) => !!find(k, nth),
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },

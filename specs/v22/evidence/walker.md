@@ -112,7 +112,9 @@ In the hour `i` alone, which is two walkers, seven of the 272 stayed under 20 fo
 
 Until 2026-12-27 the walker counted "it is late in the evening" as "night", so that the table of ways after each earlier hour says 0 for it. It was walked all the same.
 
-The map has 262 ways now (158 controls, 14 moves, 90 things around the page).
+The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
+
+**The switch between machines** (2026-12-28, ticket 09). The walked world has other machines since: a played Tailscale and a played tailnet, a vault that syncs, a machine that is paired already, one whose page a code opens, and one that never opened its page. The owner's walks turn the switch, show a code, type one, remove a pairing, look for pages again and press a machine's name. The map has 284 ways now (169 controls, 14 moves, 101 things around the page).
 
 ## The faults
 
@@ -147,6 +149,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-14` | 6 | The owner deletes a memory of an account whose access was just taken away: "Not deleted: There is no such memory.", and it is there. | no |
 | `R2-15` | 4 | What is left of `R2-7`: a draft is approved or discarded while another program holds its Daily note. The page says "Already handled elsewhere.", the draft waits as before, and this tab leaves it out. | no |
 | `R2-16` | 5 | A work account approves or discards a draft, and its server begins anew within the time to undo: the page loads itself anew as soon as the answer is there. When that is a refusal nobody sees it, and the draft waits as before. The same with day or night chosen in the rail, whose refusal is on the page for half a second at most. | no |
+| `R2-23` | 6 | **The page stays open to other machines.** Turning the switch off fails (the server answers with an error, or not at all): "The page wasn't turned off. Try again." The button "Try again" then asks to turn it **on**, and the page says "On." (`switchRow` in `machines.js` turns on wherever no entry of Tailscale is left over). The switch itself still turns it off. | – |
 | `R2-17` | 5 | An objective is ticked, moved or reworded, the person goes to another view and presses Undo there, and the server refuses it or can't be reached: the message goes as if it were undone. The refusal is kept for the view that shows the objective, and going back there drops it (`O.told` in `objectives.js`, `P.told` in `project.js`), so nobody is told. | no |
 | `R2-18` | 6 | The same with the tick or the move itself, when it is refused after the person went on. | no |
 | `R2-19` | 4 | In a thread's page an objective is ticked or moved while other ones come before it in its note, and the server refuses it, as when its line is there twice: by then it stands behind "Show all", and the refusal stands beside it there. Nobody is told (`shown` in `objectives.js` counts what is behind "Show all"). | no |
@@ -202,6 +205,8 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-35` | 4 | The same cause as `R4-33`, with a note or a project that was renamed or deleted: its address is opened, the first answer fails, and "This note couldn't be loaded" stays until somebody presses "Try again", where a new tab says at once "There is nothing here to show". | no |
 | `R4-36` | 6 | A change of access is applied, and while "Applied" stands there the last other account goes and something waits for approval again: the page lists what waits without "See what changes", so that nobody can approve it until the view is left (`accessPart` in `access.js`). | no |
 
+| `R4-37` | 5 | Settings, "Every machine", stays open in a tab of a work account, and the owner turns the switch: that tab goes on saying "Off." until it is shown again. The owner's own tabs follow it (`machines_mark` stands in their document of Home alone). | – |
+
 ### Errors
 
 | Path | Steps | What happens | Bombadil |
@@ -254,11 +259,11 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-27` | `health-over-a-quiet-night` |
 | `errors-1` | `daily-held-beside-a-thread` |
 
-32 paths are open: 30 of the page and 2 of the server alone.
+34 paths are open: 32 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 128 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 147 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -344,6 +349,8 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - A tab that was shut out for a reason: when the access is given back, or can be read again, it isn't looked at any more.
 - "Sync now" and "Try again" that do nothing and say nothing. Every other button that writes has a claim. After a sync only "Synced" is judged, and only when nothing else was done since it was pressed.
 - A tab that didn't come to rest, or that was told as such: it isn't judged there again until the person does something in it.
+- The switch while it turns, for a minute and a half: the page says "Turning…", and what is so by then isn't settled. After that "Turning…" is a finding.
+- Why the page of another machine doesn't open, as long as Tailscale here is slow, silent or refuses: more than one reason is true then. Otherwise the page has to say the one that is so.
 
 **Not held on the disk**
 
@@ -352,6 +359,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What the server keeps for itself under `.erudition`: logins, addresses, counts, the results of the doctor and of a sync, everything about a session that can be made again. Held are the settings, the trash, what was kept, what was decided, what was seen and whose a thread is.
 - Files that are no `.md`, `.json`, `.jsonl`, `.toml` or `.lock`, and what a commit says.
 - Of a transcript only that it changed.
+- Of the file with the switch: the port, the machine's name in the tailnet, which entries of Tailscale are the page's own, and the day on which a paired machine last came by. Held are the switch, and who is paired since when. That the address on the page has that port and that name is held on the page.
 - Of the rules in an account's settings that an approval writes: that the vault and the owner's transcripts are closed, the account's own repo just as far as it may not read or write its zone, and that no other rule goes. Whether the list of the other places is whole isn't judged.
 
 **Not compared with a new tab (R4)**
@@ -380,14 +388,16 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - A real Windows, a real T3 Code, a browser other than Chromium, a phone, a screen reader, two machines that sync at the same time.
 - How it looks: overlap, contrast, a control that is there and can't be reached. `scripts/ui_check.py` looks at that.
 - How fast it is. Time is the walker's own, so a view that takes a real second too long is as good as one that doesn't.
-- Installing another version from the page, pairing another machine and going to one: the page only offers them here. The controls for the switch between machines are on the page since the second wave, and no walk presses them yet.
+- Installing another version from the page: it is only offered here.
+- A real Tailscale, a real tailnet and its certificates. `tests/ui_world.py` plays the program and what it answers, and `tailnet.py` the machines behind it. No process of a walk finds the real one: `child.py` holds that, and a test.
+- Another machine's own page. The three machines beside this one are played: one is paired and nothing of Erudition runs there, one shows a code and answers at its door, one never opened its page. Pressing the name of the second leads as far as its door, and the walk stays here.
 - A race inside the server within one look, and a view that is old and heals at its next question a second later.
 - What a status line tells a screen reader about the view before this one.
 - Files of a real size: the built vault has 3 projects and 3 threads.
 
 **Known by a wide name**
 
-- "…, until its tab is shown again" (`R4-4`, a search) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
+- "…, until its tab is shown again" (`R4-4`, a search; `R4-37`, the machines for a work account) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
 - "…, after its transcript was deleted" (the server's `R4-6`) stands for all that the server says of such a thread, and with it for the number of threads in the rail and the ridge of the first one.
 - "…, as its draft was taken for handled" (`R2-15`) stands for all that a view shows of what waits.
 - One failure of a step ends its walk's judging of that step: what else broke in the same look is found by another walk.

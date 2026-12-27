@@ -4,7 +4,7 @@
     {"name": "settings home", "is": "#/settings/home", "at": "#/settings/home", "what": "Settings: what Home shows", "follows": false, "late": {"app/Home": 6}},
     {"name": "settings context", "is": "#/settings/context", "at": "#/settings/context", "what": "Settings: the context window", "follows": false, "late": {"app/Context window": 6}},
     {"name": "settings access", "is": "#/settings/access", "at": "#/settings/access", "what": "Settings: who may do what", "follows": false},
-    {"name": "settings machines", "is": "#/settings/machines", "at": "#/settings/machines", "what": "Settings: every machine", "follows": false},
+    {"name": "settings machines", "is": "#/settings/machines", "at": "#/settings/machines", "what": "Settings: every machine, whether this one's page is open to the others, and who is paired", "follows": "owner"},
     {"name": "settings about", "is": "#/settings/about", "at": "#/settings/about", "what": "Settings: version and sign out", "follows": false}
   ],
   "controls": [

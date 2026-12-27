@@ -25,7 +25,6 @@ import os
 import random
 import re
 import signal
-import threading
 import time
 import traceback
 from collections import Counter, deque
@@ -402,17 +401,8 @@ class Asks(Ground):
         self.tabs: list[Tab] = []
 
     def ask(self, origin: str, key: str, path: str, body: Body | None = None, follows: bool = False) -> Answer:
-        """The server's answer. One that waits for what another program holds,
-        or for Tailscale, gets the time that this takes."""
-        said: list[Answer] = []
-        asking = threading.Thread(target=lambda: said.append(self._ask(origin, key, path, body, follows)), daemon=True)
-        asking.start()
-        asking.join(0.5)
-        while asking.is_alive() and (self.later or self.net.takes_time):
-            self.pass_time(1)
-            asking.join(0.2)
-        asking.join()
-        return said[0]
+        """The server's answer."""
+        return self.lets_time_go_on(lambda: self._ask(origin, key, path, body, follows))
 
     def _ask(self, origin: str, key: str, path: str, body: Body | None, follows: bool) -> Answer:
         connection = http.client.HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=ANSWERS)

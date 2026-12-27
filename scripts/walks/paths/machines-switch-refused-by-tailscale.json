@@ -1,0 +1,19 @@
+{
+  "name": "Tailscale refuses to let the page through, twice, and then does. As the switch is turned off it has stopped, so its entry stays until it is there again.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "outside", "what": "Tailscale refuses a change", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "press", "tab": 0, "k": "machine pages again", "how": "click"},
+    {"do": "outside", "what": "Tailscale is well", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages again", "how": "click", "then": 8},
+    {"do": "outside", "what": "Tailscale stops", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "outside", "what": "Tailscale is well", "n": 0, "then": 0},
+    {"do": "wait", "then": 62}
+  ]
+}

@@ -81,6 +81,11 @@ class Look:
     """When this page was loaded: another number says that it was loaded anew."""
     told: bool = True
     """Whether the server answered it since what it may not show changed."""
+    door: dict[str, Any] | None = None
+    """What stands under the list of the machines, where that is drawn: whether
+    the switch is `on` or still `turning`, at which `address`, what is `bad`
+    about it, the `code` that is shown, who is `paired`, and whether this login
+    `may_change` it."""
     writes: bool = False
     """Whether a person is typing or has selected a text, for which the page waits with what is new."""
 
@@ -267,6 +272,11 @@ class Stage(Ground):
         else:
             page.mouse.click(*at)
         return True
+
+    def code_shown(self) -> str:
+        """The code that a tab shows to be typed at another machine, "" when none does."""
+        shown = (tab.run("() => __walk.door()?.code") for tab in self.open_tabs() if not tab.account and not tab.hidden)
+        return next(filter(None, shown), "")
 
     def type(self, tab: Tab, key: str, text: str) -> bool:
         if not tab.run("([k, nth]) => __walk.focus(k, nth)", [key, 0]):

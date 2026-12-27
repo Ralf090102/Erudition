@@ -71,6 +71,7 @@ PROJECTS = {"": (world.BAKERY, world.GARDEN, world.MENU), world.ACCOUNT: (world.
 NOTES = {"": (world.OVEN, world.BAKERY, world.GARDEN, world.BEDS, world.DAILY), world.ACCOUNT: (world.OVEN, world.BAKERY, world.OVEN, world.MENU)}
 FILLS = {
     "search": ("oven", "Bakery", "cake", "zzz", "a", "baker"), "project": ("Bakery", "Menu", "zzz"), "filter": ("hose", "oven", "zzz", "labels"),
+    "code": ("the code", "the code", "the code in small letters", "the code in two parts", "another code", "bread"),
     "colour": ("#336699", "#00ff88", "#12", "red"), "hours": ("1", "8", "24", "0", "999"), "lines": ("5", "12", "1", "0", "500"), "percent": ("60", "85", "99", "0", "101"),
 }
 
@@ -246,8 +247,9 @@ class Walk:
             steps.append(self._opened(lot, lot.choice(("", world.ACCOUNT))))
         return steps
 
-    def _opened(self, lot: random.Random, account: str) -> Step:
-        them: list[str | None] = [thread for thread, bound in self.one.bound.items() if bound == account]
+    def _opened(self, lot: random.Random, account: str, is_free: bool = False) -> Step:
+        """`is_free`: no thread opens it."""
+        them: list[str | None] = [thread for thread, bound in self.one.bound.items() if bound == account and not is_free]
         if account == "":
             them += [None, None]
         return {"do": "open", "account": account, "thread": lot.choice(them)} if them else {"do": "wait", "then": 1.0}
@@ -258,14 +260,15 @@ class Walk:
         self.target = (control.k, account)
         self.straight = self.chooser.missed[self.target] > self.chooser.done[self.target] or lot.random() < 0.3
         self.plan.clear()
-        mine = [number for number in self.tabs() if self.account(number) == account and self.lives(number)]
+        is_free = control.more.get("tab") == "free"
+        mine = [number for number in self.tabs() if self.account(number) == account and self.lives(number) and not (is_free and self.stage.tabs[number].thread)]  # type: ignore[union-attr]
         if not mine:
             if len(self.tabs()) >= 2:
                 gone = next((number for number in self.tabs() if not self.lives(number)), lot.choice(self.tabs()))
                 self.plan.append({"do": "close", "tab": gone, "then": 0})
             if not self.stage.pid:
                 self.plan.append({"do": "server", "what": "starts"})
-            self.plan.append(self._opened(lot, account))
+            self.plan.append(self._opened(lot, account, is_free))
             tab = len(self.stage.tabs)
         else:
             tab = self.tab if self.tab in mine else lot.choice(mine)
@@ -356,9 +359,11 @@ class Walk:
         control = self.one.map.find(key, self.place(tab))
         fills = control.more.get("fills", "words") if control else "words"
         step = {**(step or {}), "do": "type", "tab": tab, "k": key}
+        if "text" in step:
+            return step
         if fills in FILLS:
             step["text"] = lot.choice(FILLS[fills])
-            if fills == "search" and lot.random() < 0.5:
+            if fills in ("search", "code") and lot.random() < 0.5:
                 step["send"] = True
             return step
         token = f"typedx{self.number}n{self.taken}x"

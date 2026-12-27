@@ -500,7 +500,7 @@ def doors_of(root: Path) -> range:
 
 
 def door_of(doors: range, machine: str) -> int:
-    return doors[(HERE, DESK, OLD).index(machine)]
+    return doors[(HERE, DESK, OLD, ATTIC).index(machine)]
 
 
 def name_of(machine: str) -> str:

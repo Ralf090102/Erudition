@@ -149,7 +149,7 @@ CAUSES = {
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
            "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed",
-           "refused beside a draft that isn't shown", "refused beside an objective that isn't shown", "as only the one before was saved", "as the next one is there twice", "refused in a view that doesn't show it", "as the page loaded itself anew", "refused as the page loaded itself anew", "as its account isn't in the approved access"},
+           "refused beside a draft that isn't shown", "refused beside an objective that isn't shown", "as only the one before was saved", "as the next one is there twice", "refused in a view that doesn't show it", "as the page loaded itself anew", "refused as the page loaded itself anew", "as its account isn't in the approved access", "as what is tried again is the other way"},
     "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed", "which a typed text keeps there", "which names the view before"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
            "which isn't read again once the person changed it there", "as what was being changed is gone", "as a note was held when it was asked for", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
@@ -381,6 +381,36 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.access(0, "/w")
 
 
+SWITCH, PAIRED, REPORT = ledger.SWITCH, ledger.PAIRED, ledger.OWN_REPORT
+
+
+def door(on: bool, *paired: str, used: str = "2026-03-09", port: int = 21700) -> dict[str, str]:
+    """The file with the switch, and with the machines that may open this one's page."""
+    them = [{"hash": f"hash of {name}", "name": name, "paired": "2026-03-01", "used": used} for name in paired]
+    return {SWITCH: json.dumps({"on": on, "port": port, "name": "my-laptop", "entries": [port] if on else [], "pairings": them})}
+
+
+def opens(**secrets: str) -> dict[str, str]:
+    """The file with this machine's own secrets, by the machine whose page each opens."""
+    return {PAIRED: json.dumps(secrets)}
+
+
+def nothing(files: dict[str, str]) -> list[ledger.Right]:
+    return []
+
+
+def turns(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.turned(0)
+
+
+def unpairs(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.unpaired(0, "desk")
+
+
+def pairs(verb: str) -> Callable[[dict[str, str]], list[ledger.Right]]:
+    return lambda files: ledger.paired(0, "desk", verb)
+
+
 def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.seen(0, "acme")
 
@@ -437,6 +467,21 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     ("what is new is seen", looks_at_what_is_new, {SEEN: '{"at": "a"}'}, {SEEN: '{"at": "b"}'}, False),
     ("what is new is seen by another", looks_at_what_is_new, {SEEN.replace("-acme", ""): '{"at": "a"}'}, {SEEN.replace("-acme", ""): '{"at": "b"}'}, True),
     ("a thread goes to another account", looks_at_what_is_new, {THREAD: '{"account": "acme"}'}, {THREAD: '{"account": "personal"}'}, True),
+    ("the switch turns", turns, door(False, "desk", "shed"), door(True, "desk", "shed"), False),
+    ("the switch turns, and a machine isn't paired any more", turns, door(False, "desk", "shed"), door(True, "desk"), True),
+    ("the switch turns, and one more is paired", turns, door(False, "desk"), door(True, "desk", "shed"), True),
+    ("the switch turns, and the others hear what this machine's checks came to", turns, {REPORT: '{"checked": "a"}'}, {REPORT: '{"checked": "b", "page": "https://here"}'}, False),
+    ("the switch turns, and another machine's report says something else", turns, {REPORT.replace("my-laptop", "desk"): '{"checked": "a"}'}, {REPORT.replace("my-laptop", "desk"): '{"checked": "b"}'}, True),
+    ("a machine is removed", unpairs, door(True, "desk", "shed"), door(True, "shed"), False),
+    ("a machine is removed, and another with it", unpairs, door(True, "desk", "shed"), door(True), True),
+    ("a machine is removed, and the switch turns", unpairs, door(True, "desk", "shed"), door(False, "shed"), True),
+    ("a machine comes by, and Tailscale has another port", nothing, door(True, "desk"), door(True, "desk", used="2026-03-10", port=21701), False),
+    ("the switch turns by itself", nothing, door(True, "desk"), door(False, "desk"), True),
+    ("a code is taken", pairs("pair"), opens(shed="a"), opens(shed="a", desk="b"), False),
+    ("a code is taken again", pairs("pair"), opens(shed="a", desk="b"), opens(shed="a", desk="c"), False),
+    ("a code is taken, and another machine's page can't be opened", pairs("pair"), opens(shed="a"), opens(desk="b"), True),
+    ("another machine says that it removed this one", pairs("open"), opens(shed="a", desk="b"), opens(shed="a"), False),
+    ("a machine's page is opened, and its secret is another", pairs("open"), opens(desk="b"), opens(desk="c"), True),
     ("one just added and ticked is open again", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
     ("one just added and ticked is gone", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, ""))}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
@@ -715,12 +760,17 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
 
 @forks
 @pytest.mark.parametrize("n", range(1, 7))
-def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int) -> None:
+@pytest.mark.parametrize("stay", [set(), {"a note is deleted", "a note is renamed"}], ids=["", "notes-stay"])
+def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, stay: set[str]) -> None:
     """Each thing that can happen, one after the other in one world: whatever
-    the account may not see afterwards has a mark, and most of them did happen."""
+    the account may not see afterwards has a mark, and most of them did happen.
+    Once no note goes, so that what is written in each is there at the end."""
     asks.anew()
-    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written"}
-    did = {what: do(asks, n) for what, do in around.OUTSIDE.items() if what not in kept}
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", *stay}
+    did = {}
+    for what, do in around.OUTSIDE.items():
+        if what not in kept:
+            did[what] = do(asks, n)
     assert without_a_mark(asks.vault.parent) == []
     assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
 
@@ -973,6 +1023,20 @@ def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(built, asks, tmp
         assert (said["on"], said["why"], ran.exists()) == (False, "Tailscale isn't installed on this machine.", False)
     finally:
         bare.close()
+
+
+@forks
+def test_no_find_tells_a_code_or_a_secret(asks) -> None:
+    """A find is written into a path, and a path into the repo."""
+    code, secret = asks.net.codes.shows(), next(iter(asks.net.told))
+    said = asks.net.named(f"{code}, {' '.join(code)}, {code[:4]}</span> <span>{code[4:]}, {secret}")
+    assert said == ", ".join(["‹the code of another machine›"] * 3 + ["‹a secret›"])
+
+
+def test_all_that_happens_to_the_switch_and_the_other_machines_is_in_a_saved_path() -> None:
+    steps = [step for path in run.PATHS.glob("*.json") for step in json.loads(path.read_text(encoding="utf-8"))["steps"]]
+    happens = {one["what"] for one in Map.load().around if "machines" in one.get("aims", ()) and one["do"] == "outside"}
+    assert len(happens) > 10 and happens <= {step.get("what") for step in steps}
 
 
 @forks

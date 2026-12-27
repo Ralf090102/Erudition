@@ -446,7 +446,8 @@ def _puts_back(ui, which: str) -> None:
 
 
 CHANGES = ("/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
-           "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
+           "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply",
+           "/api/machines/switch", "/api/machines/remove", "/api/machines/pair")
 
 
 def _sends_nothing(ui) -> None:
@@ -709,7 +710,62 @@ def _sets_another(ui) -> None:
     _after(ui, "/api/settings", does)
 
 
-BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
+def _tells_no_machine(ui) -> None:
+    ui.health.publish_page = lambda *_, **__: False
+
+
+def _leaves_its_entry(ui) -> None:
+    from erudition import tailscale
+
+    tailscale.Tailscale.remove = lambda self, port: None
+
+
+def _says_of_the_switch(ui, what: str) -> None:
+    """What the owner is told of it isn't so."""
+    from erudition import door
+
+    state = door.Host.state
+    lies = {"on": {"on": True, "address": f"https://{door.host_key()}.tail0000.ts.net:1"}, "nobody": {"paired": []}}[what]
+    door.Host.state = lambda self: {**state(self), **lies}
+
+
+def _tells_the_code(ui) -> None:
+    """The code stands in each answer about the switch."""
+    from erudition import door
+
+    state = door.Host.state
+    door.Host.state = lambda self: {**state(self), "text": self._code and self._code.text}
+
+
+def _takes_codes(ui, which: str) -> None:
+    """The code that a page shows pairs nobody, or any other one pairs them too."""
+    from erudition import door
+
+    if which == "none":
+        door.Host.asked_to_pair = lambda self, body, origin: {"reason": "late"}
+    else:
+        door.same = lambda one, other: True
+
+
+def _logs_secrets(ui) -> None:
+    pair = ui._MACHINES["/api/machines/pair"]
+
+    def says(self, body, login):
+        answer = pair(self, body, login)
+        print("paired by", (self.config.vault_path / ".erudition/ui-paired.json").read_text(encoding="utf-8"), flush=True)
+        return answer
+
+    ui._MACHINES["/api/machines/pair"] = says
+
+
+def _tells_an_account_of_the_switch(ui) -> None:
+    state = ui._MACHINES["/api/machines/state"]
+    ui._MACHINES["/api/machines/state"] = lambda self, body, login: {**state(self, body, login), **({k: v for k, v in self.host.state().items() if k != "may_change"} if login.account else {})}
+
+
+BROKEN = {"the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
+          "it takes codes": _takes_codes, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
+          "a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a draft is logged for another project": _logs_for_another_project,
           "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
@@ -735,7 +791,7 @@ def serve(order: dict, first_port: int, answers: int, way=None) -> None:
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
-        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses") else []))
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses", "the switch is told as", "it takes codes") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):

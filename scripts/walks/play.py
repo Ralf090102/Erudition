@@ -128,6 +128,8 @@ class Try:
                 self.looks.pop(number, None)
                 continue
             self.looks[number] = self.stage.look(tab)
+        if self.judge.hears_codes(self.looks):
+            self._guard()
         self.judge.look(self.looks, is_quiet)
 
     def _compare(self, step: Step) -> None:
@@ -181,7 +183,7 @@ class Try:
         self._look(is_quiet=False)
 
     def _again(self, tab: Tab, number: int) -> str:
-        """The control that loads something again which couldn't be loaded, as
+        """The control that asks again for something which couldn't be loaded, as
         the map names it, and why it couldn't. Where every answer was a good
         one, the server itself says that there is nothing, and a new tab tells
         whether that is so. While a person writes, the page waits with what is
@@ -196,7 +198,7 @@ class Try:
         else:
             return ""
         drawn = {*self.looks[number].keys(), *(one["k"] for one in tab.run("() => __walk.folds()"))}
-        return next((f'{control.k.removesuffix(" *")}, {why}' for key in sorted(drawn) if (control := self.map.find(key)) and "again" in control.k.split(" ")), "")
+        return next((f'{control.k.removesuffix(" *")}, {why}' for key in sorted(drawn) if (control := self.map.find(key)) and control.kind == "ask" and "again" in control.k.split(" ")), "")
 
     @staticmethod
     def _syncs(look: Look) -> bool:
@@ -342,6 +344,8 @@ class Try:
         look = self.looks[number]
         if key not in look.keys():
             return None
+        if fills == "code":
+            text = self.stage.net.codes.typed(text)
         if fills == "more words":
             if not tab.run("k => __walk.focus(k, 0)", key):
                 return None
@@ -476,6 +480,8 @@ class Try:
             self.judge.taken.clear()
             self.judge.is_unread = False
         self._guard()
+        if step["what"] == "this machine's code is typed at another one":
+            self.judge.typed_there(self.looks)
         self.judge.others_wrote(step["what"], wrote)
         return True
 
