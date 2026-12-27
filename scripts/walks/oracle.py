@@ -1232,11 +1232,12 @@ class Judge:
             for account, zones in approved.items():
                 rel = f"home/.claude-{account}/settings.json"
                 stand = {line.partition('"')[2][:-1] for line in ledger.lines(rel, now.get(rel, "")) if line.startswith("/permissions/deny/")}
-                own, reads = ledger.rules(here, ledger.OWN_REPO), "read" in zones.get(f"professional/{account}", [])
-                if missing := sorted((ledger.rules(here, *ledger.CLOSED) | (set() if reads else own)) - stand):
+                own, may = ledger.rules(here, ledger.OWN_REPO), zones.get(f"professional/{account}", [])
+                closed = own if "read" not in may else set() if "write" in may else {rule for rule in own if rule.startswith("Edit(")}
+                if missing := sorted((ledger.rules(here, *ledger.CLOSED) | closed) - stand):
                     return f"{rel} doesn't have {missing[0].replace(here, '')}"
-                if reads and own & stand:
-                    return f"{rel} closes the repo of an account that may read it"
+                if (own - closed) & stand:
+                    return f"{rel} closes the repo of an account that may do more in it"
             return f"{approved} is approved, and the page showed what would come of {planned[-1]}" if planned and approved not in planned else None
 
         self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab, here))

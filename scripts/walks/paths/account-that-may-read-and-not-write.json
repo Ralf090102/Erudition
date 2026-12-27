@@ -1,0 +1,11 @@
+{
+  "name": "An account may read its own zone and no longer write there, and the owner approves that: its repo is closed for writing alone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme write", "how": "click"},
+    {"do": "press", "k": "access look", "tab": 0, "how": "click"},
+    {"do": "press", "k": "access apply", "tab": 0, "how": "click"}
+  ]
+}
