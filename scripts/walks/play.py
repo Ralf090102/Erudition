@@ -36,6 +36,9 @@ NEWS = "/api/changes"
 MOST_WAIT = 30
 """Seconds: a page whose server is gone asks for it every five, and a walk lets
 four questions in a row fail."""
+ASKS_SELDOM = 62
+"""Seconds: what couldn't be loaded is asked for again after 1.5, 3, 6 and more,
+and at the latest after a minute (`SELDOM_MS` in `live.js`)."""
 CATCHES_UP = 5
 """Seconds that a page has once its server is there again: it asks for one
 thing after the other, and the server first for what it stopped asking T3 Code."""
@@ -213,19 +216,21 @@ class Try:
         last, was = self.steps[-1], self.at[-1].get(number, "")
         if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
             return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
-        waited, had_to_wait = 0, False
-        while waited < MOST_WAIT:
+        waited, restless, had_to_wait = 0, 0, False
+        while restless < MOST_WAIT and waited < ASKS_SELDOM:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
                 return Finding("R4", "an address without a place on the map", "every address that the page leads to is on the map", look.at)
-            if not look.open and not look.out and not self._syncs(look) and not self._again(tab, number) and not self._asks_in_vain(look):
+            rests = not look.open and not look.out and not self._syncs(look) and not self._asks_in_vain(look)
+            if rests and not self._again(tab, number):
                 if had_to_wait:
                     self._goes_on(CATCHES_UP)
                 if self.judge.is_shut_out(number, self.looks[number]):
                     return Finding("R4", "any, shut out with a login that stands", "a page shows its views as long as its login and its access stand", self.looks[number].text[:160])
                 return None
             had_to_wait = True
-            waited += tab.run("() => __walk.isWell()")
+            is_well = tab.run("() => __walk.isWell()")
+            waited, restless = waited + is_well, restless + (is_well and not rests)
             self._goes_on(1)
             if self.judge.found:
                 return None
@@ -246,7 +251,7 @@ class Try:
         if self._syncs(look):
             return Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later")
         if again := self._again(tab, number):
-            return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{MOST_WAIT} seconds later it still offers “{again.partition(', ')[0]}”")
+            return Finding("R4", f"{place}/{again}", "what couldn't be loaded is there soon after the server is well", f"{ASKS_SELDOM} seconds later it still offers “{again.partition(', ')[0]}”")
         return None
 
     def finish(self) -> Iterator[str]:

@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "settings home/the bar, while its access can't be read", ""],
+  "also": [["R4", "settings about/the bar, while its access can't be read", ""], ["R4", "settings appearance/the bar, while its access can't be read", ""], ["R4", "settings context/the bar, while its access can't be read", ""], ["R4", "settings access/the bar, while its access can't be read", ""], ["R4", "settings machines/the bar, while its access can't be read", ""], ["R4", "search/the bar, while its access can't be read", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "starts again"},
+    {"do": "go", "tab": 0, "at": "#/settings/home"},
+    {"do": "outside", "what": "the approved access is broken", "n": 22495}
+  ],
+  "expected": "the page says “Not up to date: ” while the approved access can't be read",
+  "seen": "the server answers every question with 503, and Settings and a search go on showing what they had, without a word (`notUpToDate` in `rail.js` is asked by three views only)"
+}

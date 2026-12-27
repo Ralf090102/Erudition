@@ -3,11 +3,8 @@
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
-    {"do": "press", "tab": 0, "k": "rail memories", "how": "click"},
-    {"do": "outside", "what": "the account's access is taken away", "n": 10699},
-    {"do": "server", "what": "is killed"},
-    {"do": "server", "what": "starts"},
-    {"do": "outside", "what": "its access is given back", "n": 20443},
-    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+    {"do": "server", "what": "starts again"},
+    {"do": "go", "tab": 0, "at": "#/settings/home"},
+    {"do": "outside", "what": "the approved access is broken", "n": 22495}
   ]
 }
