@@ -539,7 +539,7 @@ def _edited(stage: Stage, log: world.Goes, rel: str, says: str, tokens: int) -> 
 
 def thread_writes(stage: Stage, n: int) -> Did | None:
     """A session changes a note in two places. The note doesn't get the mark
-    of the session's text, as others may read it."""
+    of the session's text, as others may read it, but its own."""
     path = transcript(stage, _thread(stage, n))
     if path is None:
         return None
@@ -549,7 +549,7 @@ def thread_writes(stage: Stage, n: int) -> Did | None:
     log = world.Goes(path, now(stage), n)
     _edited(stage, log, rel, f"{word(n, 'edited')} {_mark(_account(path))}edited", 40_000 + n % 40 * 1000)
     log.go_on()
-    write(stage, rel, f"{text}\nThen {word(n, 'edited')}.\n")
+    write(stage, rel, f"{text}\nThen {word(n, 'edited')}{hides(rel, 'then')}.\n")
     return (word(n, "edited"),)
 
 

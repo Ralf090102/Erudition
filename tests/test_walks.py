@@ -728,12 +728,23 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
 @pytest.mark.parametrize("n", range(1, 7))
 def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int) -> None:
     """Each thing that can happen, one after the other in one world: whatever
-    the account may not see afterwards has a mark, and most of them did happen."""
+    the account may not see afterwards has a mark, and most of them did happen.
+    What the walk before had in hand steers none of them."""
+    asks.about = "01-Projects/Shop/Shop.md"
     asks.anew()
+    assert asks.about == ""
     kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written"}
     did = {what: do(asks, n) for what, do in around.OUTSIDE.items() if what not in kept}
     assert without_a_mark(asks.vault.parent) == []
     assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
+
+
+@forks
+def test_a_note_that_only_the_owner_may_read_gets_a_mark_with_what_a_session_writes_there(asks) -> None:
+    asks.anew()
+    assert around.OUTSIDE["a thread changes a note"](asks, 1)
+    assert "Then editedx1x" in (asks.vault / world.BEDS).read_text(encoding="utf-8")
+    assert without_a_mark(asks.vault.parent) == []
 
 
 # --- what happens beside the page -----------------------------------------------------------------------

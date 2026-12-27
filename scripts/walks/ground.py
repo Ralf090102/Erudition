@@ -78,7 +78,7 @@ class Ground:
         self.held_until.clear()
         self.held_from.clear()
         self.elapsed = self.jumped = 0.0
-        self.version = ""
+        self.version = self.about = ""
         self.later.clear()
         self.patience = 8000
         self.start()
