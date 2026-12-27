@@ -11,12 +11,12 @@ What a walk goes through (ticket 03, R1): every place of the page, every control
 | home | `#/` | Home: working threads, what waits on you, today | while it is open |
 | waiting | `#/waiting` | everything that waits on you | while it is open |
 | health | `#/health` | each machine's report, and the notes' errors | while it is open |
-| memories | `#/memories` | what agents remember, to change, delete and tidy | when its tab is shown again |
-| note | `#/note/{note}` | a note, with its objectives to tick | when its tab is shown again |
+| memories | `#/memories` | what agents remember, to change, delete and tidy | while it is open |
+| note | `#/note/{note}` | a note, with its objectives to tick | while it is open |
 | search | `#/search/oven` | what a search found | when its tab is shown again |
 | log | `#/log` | every Log line of 14 days | while it is open |
 | project | `#/project/{project}` | a project: why, state, objectives, decisions, roadmap, inputs, activity, links | while it is open |
-| objectives | `#/objectives` | the open objectives of every project | when its tab is shown again |
+| objectives | `#/objectives` | the open objectives of every project | while it is open |
 | settings appearance | `#/settings/appearance` | Settings: day or night, accent, theme, motion | when its tab is shown again |
 | settings home | `#/settings/home` | Settings: what Home shows | when its tab is shown again |
 | settings context | `#/settings/context` | Settings: the context window | when its tab is shown again |

@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "note", "is": "#/note/.*", "at": "#/note/{note}", "what": "a note, with its objectives to tick", "follows": false},
+    {"name": "note", "is": "#/note/.*", "at": "#/note/{note}", "what": "a note, with its objectives to tick", "follows": true},
     {"name": "search", "is": "#/search.*", "at": "#/search/oven", "what": "what a search found", "follows": false},
     {"name": "log", "is": "#/log.*", "at": "#/log", "what": "every Log line of 14 days", "follows": true}
   ],
