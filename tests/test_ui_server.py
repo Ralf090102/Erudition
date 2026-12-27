@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import dataclasses
 import datetime as dt
 import functools
+import gc
 import http.client
 import itertools
 import json
@@ -18,10 +20,13 @@ import secrets
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
 import time
+import uuid
+import weakref
 from pathlib import Path
 
 import pytest
@@ -1464,3 +1469,189 @@ def test_a_page_is_told_it_is_elsewhere_by_the_login_and_the_look_alone(open_doo
         assert here.told("/api/look")["elsewhere"] is None
     documents = [client.ask("GET", "/api/home?poll=1")[1] for client in (*there.values(), here)]
     assert all("attic-notes" not in document and page not in document and "elsewhere" not in document for document in documents)
+
+
+# --- a change that is asked again ---------------------------------------------------
+
+
+ONE, TWO = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+def by_id(id: str) -> tuple[str, str]:
+    return "X-Erudition-Change", id
+
+
+class Counted:
+    """Stands in for the route `path`, which changes something: how often it
+    was done, and what it answers each time."""
+
+    def __init__(self, monkeypatch, answer=lambda times: {"done": times}, path="/api/capture"):
+        self.times, self.answer, self.path = 0, answer, path
+        self.at_work, self.goes_on = threading.Semaphore(0), threading.Event()
+        self.goes_on.set()
+        monkeypatch.setitem(ui._ROUTES, self.path, self)
+
+    def __call__(self, server: ui.Server, body: dict, view: object) -> dict:
+        self.times += 1
+        self.at_work.release()
+        assert self.goes_on.wait(20)
+        return self.answer(self.times)
+
+
+@pytest.fixture
+def inbox(open_door, monkeypatch):
+    return Counted(monkeypatch)
+
+
+def is_unanswered(said: tuple[int, str], reason: str = "unanswered") -> bool:
+    """What the page takes for no answer: nobody here knows what came of it,
+    or nobody knows yet (`working`), and then the page asks on."""
+    return said[0] == 503 and json.loads(said[1])["reason"] == reason
+
+
+@pytest.mark.parametrize("where", ["page", "door"])
+def test_a_change_asked_again_is_answered_again_and_done_once(open_door, inbox, where):
+    """By a tab of this machine and by one of another: with its key, and with
+    what it says as it closes."""
+    tab, way = open_door.tab_here() if where == "page" else open_door.tab(), open_door.ways_in[where]
+    hash = door.hash_of(tab.key)
+    farewell = ("X-Erudition-Leaving", f"{hash[:door.ID_DIGITS]} {door.proof(hash, 'leaving', dict(way)['Origin'])}")
+    said = [tab.ask("POST", inbox.path, {"text": "seeds"}, by_id(ONE)) for _ in range(2)]
+    said.append(Client(tab.port, way).ask("POST", inbox.path, {"text": "seeds"}, by_id(ONE), farewell))
+    assert said == [(200, '{"done": 1}')] * 3 and inbox.times == 1
+    assert tab.told(inbox.path, {"text": "seeds"}, by_id(TWO)) == {"done": 2}
+    assert tab.told(inbox.path, {"text": "seeds"}) == {"done": 3}
+
+
+def test_a_change_asked_again_while_it_is_at_work_waits_for_its_answer(open_door, inbox):
+    tab, said = open_door.tab_here(), []
+    inbox.goes_on.clear()
+    askers = [threading.Thread(target=lambda: said.append(tab.told(inbox.path, {}, by_id(ONE)))) for _ in range(3)]
+    for asker in askers:
+        asker.start()
+    assert inbox.at_work.acquire(timeout=20)
+    assert not inbox.at_work.acquire(timeout=0.5) and said == []
+    inbox.goes_on.set()
+    for asker in askers:
+        asker.join(20)
+    assert said == [{"done": 1}] * 3
+
+
+def test_a_change_that_stays_at_work_is_said_to_be_so(open_door, inbox):
+    open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
+    tab = open_door.tab_here()
+    inbox.goes_on.clear()
+    first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
+    first.start()
+    assert inbox.at_work.acquire(timeout=20)
+    assert [is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working") for _ in range(2)] == [True, True]
+    inbox.goes_on.set()
+    first.join(20)
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+
+
+def test_a_change_at_work_is_known_however_many_are_asked_for_meanwhile(open_door, inbox, monkeypatch):
+    open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
+    tab, others = open_door.tab_here(), Counted(monkeypatch, path="/api/seen")
+    inbox.goes_on.clear()
+    first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
+    first.start()
+    assert inbox.at_work.acquire(timeout=20)
+    for at in range(ui.ANSWERS_KEPT + 1):
+        tab.told(others.path, {}, by_id(str(uuid.UUID(int=at))))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working")
+    inbox.goes_on.set()
+    first.join(20)
+    assert inbox.times == 1
+
+
+def test_an_answer_that_nobody_heard_is_given_when_it_is_asked_for_again(open_door, inbox):
+    """The tab hung up while the server was at it, as when its net went away."""
+    tab = open_door.tab_here()
+    inbox.goes_on.clear()
+    hung_up = tab.connect()
+    hung_up.request("POST", inbox.path, b"{}", {**dict(tab.headers), "X-Erudition-Key": tab.key, "Content-Type": "application/json", **dict([by_id(ONE)])})
+    assert inbox.at_work.acquire(timeout=20)
+    hung_up.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+    hung_up.close()
+    inbox.goes_on.set()
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1} and inbox.times == 1
+
+
+def test_an_id_stands_for_one_change_only(open_door, inbox):
+    tab = open_door.tab_here()
+    tab.told(inbox.path, {"text": "seeds"}, by_id(ONE))
+    for path, body in ((inbox.path, {"text": "soil"}), ("/api/drafts", {"text": "seeds"})):
+        assert tab.ask("POST", path, body, by_id(ONE))[0] == 409
+    assert tab.ask("POST", inbox.path, {}, by_id("one"))[0] == 400
+    assert inbox.times == 1
+
+
+def test_an_answer_is_given_again_to_the_login_that_asked_alone(open_door, inbox):
+    own, other = open_door.tab_here(), open_door.tab_here()
+    assert own.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    assert other.told(inbox.path, {}, by_id(ONE)) == {"done": 2}
+    assert own.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    assert Client(own.port, own.headers).ask("POST", inbox.path, {}, by_id(ONE))[0] == 403
+
+
+def test_a_login_that_ended_takes_its_answers_along(open_door, inbox):
+    tab, session = open_door.tab_here(), open_door.server.session
+    hash = door.hash_of(tab.key)
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    kept = weakref.ref(session.change(hash, ONE, "", None)[0])
+    gc.collect()
+    assert kept() is not None
+    tab.told("/api/bye", {"page": "a", "sign_out": True})
+    gc.collect()
+    assert kept() is None
+    assert tab.ask("POST", inbox.path, {}, by_id(ONE))[0] == 403 and inbox.times == 1
+    with pytest.raises(ui.Refused):
+        session.change(hash, ONE, "", None)
+
+
+def test_the_last_fifty_changes_of_a_login_are_kept(open_door, inbox):
+    tab, ids = open_door.tab_here(), [str(uuid.UUID(int=at)) for at in range(51)]
+    for at, id in enumerate(ids[:50]):
+        assert tab.told(inbox.path, {}, by_id(id)) == {"done": at + 1}
+    assert tab.told(inbox.path, {}, by_id(ids[0])) == {"done": 1}
+    tab.told(inbox.path, {}, by_id(ids[50]))
+    assert tab.told(inbox.path, {}, by_id(ids[1])) == {"done": 2}
+    assert tab.told(inbox.path, {}, by_id(ids[0])) == {"done": 52}
+
+
+def test_a_change_whose_answer_was_too_large_to_keep_is_not_done_again(open_door, monkeypatch):
+    inbox, tab = Counted(monkeypatch, lambda times: {"done": times, "text": "x" * (ui.ANSWERS_BYTES // 3)}), open_door.tab_here()
+    ids = [str(uuid.UUID(int=at)) for at in range(4)]
+    for id in ids:
+        tab.told(inbox.path, {}, by_id(id))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ids[0])))
+    assert tab.told(inbox.path, {}, by_id(ids[3]))["done"] == 4 and inbox.times == 4
+
+
+def test_a_change_that_raised_is_answered_the_same_again(open_door, monkeypatch):
+    def fails(times: int) -> dict:
+        raise RuntimeError(f"broke {times}")
+
+    inbox, tab = Counted(monkeypatch, fails), open_door.tab_here()
+    said = [tab.ask("POST", inbox.path, {}, by_id(ONE)) for _ in range(2)]
+    assert said == [(500, '{"error": "RuntimeError: broke 1"}')] * 2 and inbox.times == 1
+
+
+def test_a_change_that_ended_without_an_answer_is_not_done_again(open_door, monkeypatch):
+    """As one that asked another machine, which hung up."""
+    def hangs_up(times: int) -> dict:
+        raise ConnectionResetError
+
+    inbox, tab = Counted(monkeypatch, hangs_up), open_door.tab_here()
+    with pytest.raises((http.client.HTTPException, OSError)):
+        tab.ask("POST", inbox.path, {}, by_id(ONE))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE))) and inbox.times == 1
+
+
+def test_an_answer_from_before_the_accounts_access_changed_is_not_given_again(open_door, inbox, vault):
+    """`ui_world` leaves a change of the manifest that nobody approved yet."""
+    tab = open_door.tab_here("acme")
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    write_lock(vault, load_manifest(vault).access)
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE))) and inbox.times == 1

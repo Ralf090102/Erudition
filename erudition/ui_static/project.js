@@ -8,7 +8,7 @@
    reader. */
 
 import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
-import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
+import {h, btn, muted, bad, cut, fold, limited, failed, failure} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {beside, isLacking, loading} from "./live.js";
@@ -203,7 +203,7 @@ async function tick(path, item, done) {
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
     P.told = {path, text: said.state === "changed" ? CHANGED
-      : `Not saved: ${(said.error ?? said.warnings?.[0] ?? said.state ?? "no answer").replace(/\.$/, "")}.`};
+      : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer")};
   }
   draw();
   await load();

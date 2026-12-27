@@ -282,6 +282,45 @@ def check_undo_changes_back_what_was_changed(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(200)
 
 
+def check_a_correction_saved_twice_is_no_change_by_another(site: Callable[..., Site]) -> None:
+    """What stands there is the person's own text: from the save before, while
+    they typed on, and from one of which nobody knows whether it was done."""
+    s, page = working(site, at="#/memories")
+    tools, form = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md", page.locator("form.edit")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+
+    def types(old: str, new: str) -> None:
+        form.locator("textarea").fill(form.locator("textarea").input_value().replace(old, new))
+
+    held: list[Route] = []
+    page.route("**/api/memories/change", held.append)
+    types("shed", "cellar")
+    form.get_by_role("button", name="Save").click()
+    soon(page, lambda: len(held) == 1)
+    types("cellar", "cellar, behind the door")
+    held[0].continue_()
+    toast(page, "Saved.")
+    page.unroute("**/api/memories/change")
+    ends = iter((True, False))
+
+    def lost(route: Route) -> None:
+        if next(ends, None):
+            route.fetch()
+        route.abort()
+
+    page.route("**/api/memories/change", lost)
+    form.get_by_role("button", name="Save").click()
+    form.get_by_text("No answer came, so this may be saved already.").wait_for()
+    assert "In the cellar, behind the door." in tools.read_text(encoding="utf-8")
+    page.unroute("**/api/memories/change")
+    types("behind", "right behind")
+    form.get_by_role("button", name="Save").click()
+    form.wait_for(state="detached")
+    assert page.get_by_text("This changed meanwhile.").count() == 0 and "In the cellar, right behind the door." in tools.read_text(encoding="utf-8")
+    s.trouble[:] = [one for one in s.trouble if "ERR_FAILED" not in one]
+
+
 def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s, page = working(site, at="#/memories")
     tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
@@ -1727,6 +1766,22 @@ def check_what_was_kept_goes_though_the_list_cant_be_told(site: Callable[..., Si
     come_back(page)
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def check_the_answer_to_an_older_keep_brings_nothing_back(site: Callable[..., Site]) -> None:
+    s, page = tidying(site)
+    page.route("**/api/memory-tidy", lambda route: None)
+    held: list[Route] = []
+    page.route("**/api/memory-keep", lambda route: route.fallback() if held else held.append(route))
+    candidate(page, "Seed list").get_by_role("button", name="Keep").click()
+    soon(page, lambda: len(held) == 1)
+    older = held[0].fetch()
+    candidate(page, "Fence posts").get_by_role("button", name="Keep").click()
+    candidate(page, "Fence posts").wait_for(state="detached")
+    held[0].fulfill(response=older)
+    page.wait_for_timeout(500)
+    assert candidate(page, "Fence posts").count() == candidate(page, "Seed list").count() == 0
+    page.locator("#tidy").get_by_text("2 kept").wait_for()
 
 
 def check_a_keep_that_fails_says_why_where_it_was_pressed(site: Callable[..., Site]) -> None:

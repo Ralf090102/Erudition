@@ -178,6 +178,8 @@ class Shown:
 
 
 OBJECTIVE = r"Not saved|changed meanwhile|is there twice"
+LAST = "in the last seconds may not be saved"
+"""What a tab that was shut out says of the drafts and lines it still had to send. That claims neither."""
 ASKS = {
     "approve": ("/api/drafts", True), "discard": ("/api/drafts", True), "add": ("/api/capture", True), "restore": ("/api/memories/undo", True), "save": ("/api/memories/change", True),
     "delete": ("/api/memories/delete", True), "compact": ("/api/compact", True), "switch": ("/api/context-setting", False), "set": ("/api/settings", True), "apply": ("/api/access/apply", False),
@@ -185,7 +187,9 @@ ASKS = {
     "fold": ("/api/fold-group", True),
 }
 """What the page asks for each thing done, and whether the question names what it is about."""
-NOT_DONE = {  # "No answer came, so it isn't known" claims neither
+UNSURE = "No answer came, so this may be "
+"""What the page says when nobody told it how its change ended. That claims neither."""
+NOT_DONE = {
     "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
@@ -1192,6 +1196,9 @@ class Judge:
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
+            if any(UNSURE in text or LAST in text and claim.verb in ("approve", "discard", "add") for text in said):
+                self.claims.remove(claim)
+                continue
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
@@ -1462,7 +1469,7 @@ class Judge:
 
 # --- R4 -----------------------------------------------------------------------------------------
 
-PASSING = re.compile(r"^(Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
+PASSING = re.compile(rf"^({UNSURE}|Last 7 days: |Synced |Syncing|As of |\d+ of \d+ characters|Not (saved|added|undone|deleted|kept|brought back|marked)\b.*: )")
 """What says how long ago something was, or what this tab alone was told of its own doing."""
 SMALL = re.compile(r"(?<!\w)\d+k?(?!\w)")
 ALONE = {"only what is declared": re.compile(r" · declared: .*$"), "only who changed it": re.compile(r" by this thread$"),

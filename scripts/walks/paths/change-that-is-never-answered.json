@@ -1,0 +1,9 @@
+{
+  "name": "a compaction is asked for and the server never answers: the page gives it up, asks once more and then says so",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "compact thread-shop"}
+  ]
+}

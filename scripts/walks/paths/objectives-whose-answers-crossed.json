@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "thread/app/Bakery, as two answers crossed", ""],
+  "name": "a reword whose line is gone is added as a new objective, and the older answer comes last: the new one stays in the list",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
@@ -9,7 +9,5 @@
     {"do": "outside", "what": "a note's objectives are all removed", "n": 0},
     {"do": "press", "tab": 0, "k": "save reword 1", "then": 1.2},
     {"do": "press", "tab": 0, "k": "new reword 1"}
-  ],
-  "expected": "the open tab shows what a new one shows",
-  "seen": "the objective that was just added is missing: the older answer came last, and its list took the place of the newer one"
+  ]
 }

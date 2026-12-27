@@ -892,12 +892,13 @@ def loses(page: Page, what: str, *ways: str) -> None:
 
 
 def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Callable[..., Site]) -> None:
+    """The page asks once more by itself, so one lost answer isn't noticed."""
     s = two(site)
     laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK)
     its_switch(laptop).click()
     laptop.locator("#app").get_by_text("On, at https://").wait_for()
     s.machines.sync()
-    loses(laptop, "code", "answered")
+    loses(laptop, "code", "answered", "asked")
     asks = its_part(laptop, "Pair another machine")
     asks.get_by_role("button", name="Show a code").click()
     asks.get_by_text("No answer came. Try again.").wait_for()
@@ -905,7 +906,7 @@ def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Call
     code = show_a_code(laptop)
     assert asks.get_by_text("No answer came.").count() == 0
     go(desk, MACHINES_TAB)
-    loses(desk, "pair", "asked", "answered")
+    loses(desk, "pair", "asked", "asked", "answered")
     field = code_field(desk, LAPTOP)
     field.fill(code)
     field.press("Enter")
@@ -914,7 +915,7 @@ def check_what_was_done_is_told_by_the_server_when_its_answer_is_lost(site: Call
     field.press("Enter")
     desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
     machine_link(desk, LAPTOP).wait_for()
-    loses(laptop, "remove", "asked", "answered")
+    loses(laptop, "remove", "asked", "asked", "answered", "asked")
     part = its_part(laptop, "Paired machines")
     for said in (f"{DESK} wasn't removed. Try again.", f"{DESK} is removed."):
         part.get_by_role("button", name="Remove").click()
@@ -1041,6 +1042,34 @@ def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..
     s.machines.tailnet.machine(DESK).plays()
     desk.locator("#set-pages").get_by_role("button", name="Try again").click()
     desk.locator("#app").get_by_text("On, at https://desk-pc.tail0000.ts.net:").wait_for(timeout=40_000)
+
+
+def check_the_last_click_on_the_switch_is_what_it_ends_on(site: Callable[..., Site]) -> None:
+    """Off, on, off and on, off, on, while Tailscale still works on the first
+    click: the third asks for the same as that one, and is a wish of its own."""
+    s = two(site)
+    mine = s.machines.tailnet.machine(LAPTOP)
+    text, changes = mine.script.read_text(encoding="utf-8"), 'if "silent" in plays:\n'
+    assert text.count(changes) == 1
+    mine.script.write_text(text.replace(changes, f'if "slow" in plays:\n    time.sleep(1)\n{changes}'), encoding="utf-8")
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    its_switch(page).click()
+    page.locator("#set-pages").get_by_text("On, at https://").wait_for()
+    mine.plays("slow")
+    on_its_way: list[Request] = []
+    page.on("request", lambda one: on_its_way.append(one) if one.url.endswith("/api/machines/switch") else None)
+    for done in ("requestfinished", "requestfailed"):
+        page.on(done, lambda one: on_its_way.remove(one) if one in on_its_way else None)
+    for apart, ends_on in ((400, False), (400, True), (150, False), (150, True)):
+        for wait in (apart, apart, 50):
+            its_switch(page).click()
+            page.wait_for_timeout(wait)
+        assert len(on_its_way) == 3, "the first click is done already"
+        until(lambda: page.wait_for_timeout(200) or not on_its_way, within=40)
+        case = f"{apart} ms apart, last {'on' if ends_on else 'off'}"
+        assert s.asks(page, "state")["on"] is ends_on is its_switch(page).is_checked(), case
+        assert page.locator("#set-pages .bad").count() == 0, case
+    s.expects_no_answers()
 
 
 def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site], shots: Path) -> None:

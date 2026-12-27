@@ -427,7 +427,7 @@ def check_a_projects_objectives_come_with_the_project(site: Callable[..., Site])
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     go(page, PROJECT)
-    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").check()
+    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").click()
     toast(page, "Ticked.")
     soon(page, lambda: "- [x] Water daily" in note_of(s) and exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").is_checked())
     assert asked.count("objectives") == 1 and "project" in asked, asked
@@ -691,8 +691,10 @@ def mill_links(page: Page) -> dict:
 
 def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..., Site]) -> None:
     """Two loads of one world, and the same world built again, put every
-    node, dot and label on the same pixel."""
+    node, dot and label on the same pixel, once the fonts are there: until
+    then a label has another font's width."""
     def picture(page: Page) -> list:
+        page.evaluate("document.fonts.ready.then(() => null)")
         return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
             "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
 
