@@ -221,7 +221,7 @@ ASKS = {
 UNSURE = "No answer came, so this may be "
 """What the page says when nobody told it how its change ended. That claims neither."""
 NOT_DONE = {
-    "approve": r"Not saved|This draft changed|handled elsewhere", "discard": r"Not saved|This draft changed|handled elsewhere",
+    "approve": r"Not saved|This draft changed|handled elsewhere|This is gone", "discard": r"Not saved|This draft changed|handled elsewhere",
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
     "add an objective": OBJECTIVE, "keep": r"Not kept", "bring back": r"Not brought back", "mark": r"Couldn't mark",
@@ -1467,7 +1467,7 @@ class Judge:
                 of_some = not is_told and claim.toast and any(one is not claim and one.tab == claim.tab and one.toast and one.failed.search(failed[-1]) for one in them)
                 """Several drafts wait for their answers, and the page says that one was handled elsewhere, but not which."""
                 is_named = not of_some or any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look))
-                if is_named and "handled elsewhere" in failed[-1] and draft_stands(now, claim.about)[1]:
+                if is_named and re.search(f"handled elsewhere|{IS_GONE}", failed[-1]) and draft_stands(now, claim.about)[1]:
                     self._is_mistaken(claim, f"the page says “{failed[-1]}”")
                 elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
