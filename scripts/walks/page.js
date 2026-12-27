@@ -384,7 +384,10 @@
   function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
     const words = el => el.querySelector("label span")?.textContent ?? "";
-    const isTicked = el => el.matches(".objective.done") && [words(el), words(el).replace(/[*`[\]]/g, "")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks (`bare`)
+    const isMine = el => [words(el), words(el).replace(/[*`[\]]/g, "")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks (`bare`)
+    const isTicked = el => el.matches(".objective.done") && isMine(el);
+    /* On a project's page one that is open again keeps its place too, and "Next" stands at the first open one in that order: both are held to what they say, not to where. */
+    const again = location.hash.startsWith("#/project/") ? [...document.querySelectorAll(".objective:not(.done)")].filter(isMine) : [];
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
       if (name === FIRST) document.querySelectorAll(FIRST).forEach(el => aside.add(el));
@@ -403,7 +406,7 @@
       if ([...card.children].every(el => el.matches("h2") || aside.has(el))) aside.add(card);
     }
     for (const id of ["gone", "rail", "bar", "app"]) {
-      const root = document.getElementById(id), lines = [];
+      const root = document.getElementById(id), lines = [], last = [];
       if (root?.checkVisibility({visibilityProperty: true})) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, el =>
           el.matches(PASSING) || aside.has(el) || isTicked(el) || isAllTicked(el) || !el.checkVisibility({visibilityProperty: true}) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
@@ -417,10 +420,11 @@
           if (el.matches("img")) state.push(`picture ${el.alt}`);
           for (const name of ["aria-pressed", "aria-checked", "aria-current"]) if (el.hasAttribute(name)) state.push(`${name.slice(5)} ${el.getAttribute(name)}`);
           if (el.disabled || el.getAttribute("aria-disabled") === "true") state.push("disabled");
-          if (own || state.length) lines.push([el.dataset.k ?? "", own, state.join(", "), sectionOf(el, root)]);
+          if (again.length && own === "Next" && el.closest(".objective")) continue;
+          if (own || state.length) (again.includes(el.closest(".objective")) ? last : lines).push([el.dataset.k ?? "", own, state.join(", "), sectionOf(el, root)]);
         }
       }
-      parts[id] = lines;
+      parts[id] = [...lines, ...last.sort((one, other) => one.join() < other.join() ? -1 : 1)];
     }
     parts.title = [["", document.title, "", ""]];
     return parts;
