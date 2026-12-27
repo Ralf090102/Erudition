@@ -2776,9 +2776,11 @@ def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any])
 
 
 def _written_state(path: Path) -> dict[str, Any] | None:
-    """What `ui.json` says of a server of any version, which may have ended."""
+    """What `ui.json` says of a server of any version, which may have ended.
+    A file that another program wrote may name a port that there can't be."""
     state = read_json(path)
-    return state if isinstance(state.get("port"), int) and isinstance(state.get("control"), str) else None
+    port = state.get("port")
+    return state if type(port) is int and 0 < port < 2**16 and isinstance(state.get("control"), str) else None
 
 
 def stop_running(vault: Path, within: float) -> dict[str, Any] | None:

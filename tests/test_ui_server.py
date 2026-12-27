@@ -745,6 +745,36 @@ def test_a_server_that_is_too_busy_to_take_a_connection_is_asked_again(vault):
         server.server_close()
 
 
+def _stops_nobody(start, vault: Path) -> None:
+    assert ui.stop_running(vault, 0.1) is None
+
+
+def _ends_the_others_logins(start, vault: Path) -> None:
+    file = ui.LoginFile(vault / ".erudition/ui-logins.json")
+    file.write({name * 64: ui.KeptLogin(ui.Login(account, "t-1"), time.time() + 60, 21650) for name, account in (("a", "acme"), ("b", "personal"))})
+    ui.tell_bound(vault, "personal", "t-1")
+    assert [kept.login.account for kept in file.read().values()] == ["personal"]
+
+
+def _knows_no_open_thread(start, vault: Path) -> None:
+    assert ui.thread_is_open(vault, "acme", "t-1") is False
+
+
+def _begins_a_server(start, vault: Path) -> None:
+    server = start().login()
+    server.home()
+    assert state(vault)["port"] == server.port
+
+
+@pytest.mark.parametrize("does", [_begins_a_server, _stops_nobody, _ends_the_others_logins, _knows_no_open_thread])
+@pytest.mark.parametrize("port", [70000, -1, 0, True, 10**30])
+def test_a_state_file_without_a_port_names_no_server(start, vault, port, does):
+    """Written by hand or by another program, for a process that runs."""
+    says = {"pid": os.getpid(), "port": port, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
+    ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    does(start, vault)
+
+
 def test_a_server_that_answers_is_the_vaults_whatever_its_number(start, vault):
     """One that runs in WSL has its number there, and is reached from Windows."""
     running = start().login()
