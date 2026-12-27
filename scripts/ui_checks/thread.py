@@ -2505,6 +2505,29 @@ def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Si
     assert count("/api/split") == count("/api/load-tree") == 1, asked
 
 
+def check_how_it_got_here_is_asked_again_once_it_is_known_what_fills_the_thread(site: Callable[..., Site]) -> None:
+    """How large the summary of a compaction is comes from that answer, which
+    can take as long as the agent's program: here longer than the page waits
+    from one look at how it got here to the next."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked, held = requests_of(page), list[Route]()
+    looks = lambda: [path for _, path in asked].count("/api/load-tree")  # noqa: E731
+    page.route("**/api/split", held.append)
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    save(s.vault, log)
+    soon(page, lambda: looks() == 1 and len(held) == 1)
+    page.wait_for_timeout(6_000)
+    assert looks() == 1, "nothing is new meanwhile"
+    held[0].continue_()
+    soon(page, lambda: looks() == 2)
+
+
 
 def writes_on(s: Site, log: page_world.Transcript, tokens: int) -> None:
     """The agent of the thread reads one more note, which leaves it at `tokens`."""
