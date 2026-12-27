@@ -296,6 +296,18 @@ def test_the_page_is_told_before_doctor_ever_ran(synced, monkeypatch, released):
     assert {machine.host: machine.state for machine in read_all(vault)}["thisbox"] == "never"
 
 
+def test_a_page_that_is_closed_again_before_doctor_ever_ran_leaves_no_file_to_misread(synced, monkeypatch, released):
+    """One with neither an account nor an address counts as a report that
+    can't be read, in the versions before this one too."""
+    vault = synced["vault"]
+    for on in (True, False):
+        turned(vault, on)
+        assert tells(vault) and not tells(vault)
+    assert not summary(vault).exists()
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    assert {machine.host: machine.state for machine in read_all(vault)}["thisbox"] == "never"
+
+
 @pytest.mark.parametrize("host, sync, says", [("otherbox", False, "isn't synced"), ("attic", True, "doesn't list this machine")])
 def test_where_no_other_machine_would_read_it_there_is_a_reason(scoped, monkeypatch, released, host, sync, says):  # noqa: F811
     vault = scoped["vault"]

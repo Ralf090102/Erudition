@@ -259,12 +259,16 @@ def _scope_review(
 
 def unread_projects(view: AccountView, projects_root: str) -> Iterator[str]:
     """The notes that can't be read now of those the account may log to, by
-    where they are and their name: `view.projects` leaves such a project out.
-    In the view's `scan`, or from disk, where each that is held is waited for."""
+    where they are and their name: `view.projects` leaves such a project out,
+    and what is in a folder that can't be listed. In the view's `scan`, or from
+    disk, where each that is held is waited for."""
     vault, scan, root = Path(view.vault_path), view.scan, projects_root.strip("/")
 
     def folders(rel: str) -> list[str]:
-        names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        try:
+            names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        except OSError:
+            return []
         return [f"{rel}/{name}" for name in sorted(names)]
 
     if scan is None and not (vault / root).is_dir():

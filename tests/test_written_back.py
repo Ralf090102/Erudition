@@ -556,6 +556,20 @@ def test_the_held_projects_are_those_an_account_may_log_to(tmp_path, monkeypatch
     assert list(pending.unread_projects(view, "No-Such-Folder")) == [] and view.projects() == ["Open"]
 
 
+def test_a_folder_that_goes_away_meanwhile_is_no_held_project(tmp_path, monkeypatch, held):
+    vault = page_world.build(tmp_path, monkeypatch)
+    listed = Path.iterdir
+
+    def iterdir(path: Path):
+        if path.name == "Garden":
+            raise FileNotFoundError(2, "gone")
+        return listed(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    held.add("Bakery.md")
+    assert list(pending.unread_projects(acme_view(vault), "01-Projects")) == ["01-Projects/Bakery/Bakery.md"]
+
+
 @pytest.mark.parametrize("account", ["personal", "acme"])
 def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held, account):
     page_world.build(tmp_path, monkeypatch)
