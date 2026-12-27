@@ -1462,6 +1462,8 @@ class Judge:
                 failed = []  # an answer from before, which is drawn again until this one is there
             is_told = bool(claim.row) and any(where == claim.row and claim.failed.search(text) for _, where, text in since)
             is_first = all(one.began >= claim.began for one in them if one.tab == claim.tab and one.toast)
+            if claim.verb == "add" and stands and sum(bool(claim.done.search(text)) for text in look.toasts) >= sum(one.verb == "add" and one.tab == claim.tab for one in them):
+                is_first = False  # each line has a message of its own, and this one's still stands: the refusal is about one before it
             if claim.toast and stands and not is_told and not (failed and is_first) or claim.verb.startswith("undo") and (not is_quiet or look.open or claim.is_held and self.stage.elapsed - claim.began < UNDONE):
                 claim.heard = new
                 continue  # its time to undo isn't over, or the words are about the one before, or its answer isn't here
