@@ -188,6 +188,9 @@ const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
+/* Until the list is read again a box shows its tick and takes no other: that
+   one would name the line as it was before. */
+
 async function tick(path, item, done) {
   const ticks = P.ticking.get(path) ?? new Map();
   P.ticking.set(path, ticks.set(item.line, done));
@@ -196,12 +199,12 @@ async function tick(path, item, done) {
   draw();
   const said = await call("/api/objectives", {path, request: {do: done ? "tick" : "untick", line: item.line}});
   S.changes++;
-  ticks.delete(item.line);
   if (said.state === "done") {
     ticks.set(said.line, done);
     passFocus(`objective ${item.key}`, item.key);
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
+    ticks.delete(item.line);
     P.told = {path, text: said.state === "changed" ? CHANGED
       : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer")};
   }
@@ -313,8 +316,9 @@ function objectives(doc) {
     P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
 }
 function goal(path, item, writable, isNext) {
-  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable,
-    onchange: event => tick(path, P.goals.find(one => one.key === item.key) ?? item, event.target.checked)});
+  const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => !!P.ticking.get(path)?.has(now().line);
+  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
+    onclick: event => { if (isTicking()) event.preventDefault(); }, onchange: event => tick(path, now(), event.target.checked)});
   box.checked = item.done;
   const state = item.done ? (item.done_on ? when(item.done_on) : "Done") : item.in_thread ? "In a thread now" : isNext ? "Next" : null;
   return h("li", {class: `objective in${Math.min(item.depth, 3)}${item.done ? " done" : ""}`},

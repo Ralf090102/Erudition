@@ -122,7 +122,8 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
     soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT")
     holiday = objective(page, "Holiday menu page")
-    assert holiday.get_by_role("checkbox").is_checked() and squeeze(holiday.inner_text()) == "Holiday menu page TODAY"
+    soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
+    assert holiday.get_by_role("checkbox").is_checked()
     assert "done" in (holiday.get_attribute("class") or "")
     assert view_of(page).locator(".goals .head").text_content().endswith("2 of 3")
     page.get_by_role("button", name="Undo").click()
@@ -177,6 +178,40 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     for route in held:
         with maybe_given_up():
             route.continue_()
+
+
+def check_a_box_holds_still_while_its_tick_is_on_its_way(site: Callable[..., Site]) -> None:
+    """A second click would name the line as it was before the first. The box
+    shows the tick until the list is read again, however slow the line is, and
+    then takes the next click."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    ticks, lists = list[Route](), list[Route]()
+    page.route("**/api/objectives", ticks.append)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    soon(page, lambda: len(ticks) == 1)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and box.get_attribute("aria-disabled") == "true" and len(ticks) == 1
+    ticks[0].continue_()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and len(ticks) == 1
+    page.unroute("**/api/objectives")
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    soon(page, lambda: box.get_attribute("aria-disabled") is None)
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    assert view_of(page).get_by_text("This changed meanwhile").count() == 0
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
