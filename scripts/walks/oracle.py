@@ -1436,8 +1436,8 @@ class Judge:
 
     def _is_unsure(self, claim: Claim, look: Look, said: list[str]) -> bool:
         """Whether the page says that nobody told it how this ended, which
-        claims neither. Of a change that was answered it may not say so, as
-        long as no other one went without an answer, and what wasn't asked for
+        claims neither. Of a change that was answered it may not say so
+        where no other one went without an answer, and what wasn't asked for
         yet is another one."""
         if any(LAST in text for text in said) and claim.verb in ("approve", "discard", "add"):
             return True
@@ -1445,7 +1445,7 @@ class Judge:
         if not own or not any(UNSURE in text for text in said):
             return False
         was_answered = any(change["end"] in ("done", "refused") for change in own)
-        if was_answered and all(change["end"] in ("done", "refused") for change in look.sent if change.get("ended", look.now) >= claim.at):
+        if was_answered and all(change["end"] in ("done", "refused") for change in look.sent):
             self._say("R2", f"{claim.verb}, said to be unknown though it was answered", "who had an answer is told of it", next(text for text in said if UNSURE in text)[:120])
         return not was_answered
 
