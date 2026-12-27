@@ -1215,7 +1215,7 @@ class Judge:
         for claim in done[-after:][:1]:
             self.past.remove(claim)
             self.typed = [one for one in self.typed if not one.is_sent or one.tab != tab or one.token != claim.about]
-            self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights)
+            self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights, asks=claim.asks)
             self.claims[-1].is_past, self.claims[-1].others = True, claim.others
             if claim.again:
                 self.past.append(replace(claim, done=re.compile(f"^{claim.again}"), again="Ticked." if claim.again == "Unticked." else "Unticked.", holds=claim.undone, undone=claim.holds))
@@ -1449,7 +1449,7 @@ class Judge:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)
                 if not failed and (is_said or not claim.others):
-                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS)
+                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS, "" if is_said else self._elsewhere(claim, look))
             elif claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
@@ -1612,6 +1612,13 @@ class Judge:
             seen = "though it is as it was"
         if seen:
             self._say("R2", f"{claim.verb}, {seen}", f"what the page says of it is so: “{said[:80]}”", "the disk has it as the page asked for it to be changed")
+
+    def _elsewhere(self, claim: Claim, look: Look) -> str:
+        """Whether an Undo of an objective was refused in a view without
+        objectives: the page tells it beside the objective alone."""
+        own = self.requests(claim, look)
+        is_told_away = claim.verb.removeprefix("undo ") in ("tick", "move", "reword") and not any(key.startswith("objective ") for key in look.keys())
+        return ", refused in a view that doesn't show it" if is_told_away and own and own[-1]["end"] not in ("", "done") else ""
 
     def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
         """What the page sent for this claim: the changes of its kind that name

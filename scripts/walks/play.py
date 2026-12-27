@@ -348,7 +348,8 @@ class Try:
             self.judge.step({**step, "do": "type"}, self.looks)
             tab.page.keyboard.press("Enter")
         if is_setting:
-            self.judge.set_typed(number, "accent" if fills == "colour" else key, text)
+            if any(name == key and value != text for name, value, _ in look.fields):  # the same again is no change for the browser
+                self.judge.set_typed(number, "accent" if fills == "colour" else key, text)
             tab.page.keyboard.press("Tab")
         return True
 
