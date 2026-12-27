@@ -12,7 +12,7 @@ import {read} from "./server.js";
 import {loading} from "./live.js";
 import {bar, legend, ridge, whereLine} from "./ridge.js";
 import {asOf, foldOthers, loneIn, threadCards} from "./groups.js";
-import {compactControl, isWritten, seen} from "./compact.js";
+import {compactControl, isWritten, seen, unsent} from "./compact.js";
 import {waitingPart, total, asked, openInT3} from "./waiting.js";
 import {syncLine, watch} from "./sync.js";
 import {heard, homeDoc, homeFailed, refresh as poll} from "./rail.js";
@@ -109,7 +109,7 @@ function feature(row, question) {
     question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: t3Link(question.link) ?? row.link}, true))
       : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), openInT3({thread: row.thread, link: row.link}, true)) : null,
     h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
-      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: row.compactions}, row.frees?.tokens ?? null),
+      h("div", {class: "acts"}, row.compact ? compactControl({thread: row.thread, compactions: row.compactions}, row.frees?.tokens ?? null) : unsent(row.thread),
         h("a", {class: "button", href: address("thread", row.thread), "data-k": `open ${row.thread}`}, "Open thread"))));
 }
 function nothingRunning(hours) {
