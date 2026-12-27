@@ -86,6 +86,7 @@ class Ground:
         self.stood.clear()
         self.held_until.clear()
         self.held_from.clear()
+        (self.root / "server.log").write_bytes(b"")  # each server only adds to it
         self.elapsed = self.jumped = 0.0
         self.version = ""
         self.later.clear()

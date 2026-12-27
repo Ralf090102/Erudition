@@ -1026,6 +1026,17 @@ def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(built, asks, tmp
 
 
 @forks
+def test_what_a_server_wrote_down_in_one_try_isnt_read_in_the_next(asks) -> None:
+    """A secret in its log would be told of in every try after that one."""
+    asks.anew()
+    with (asks.root / "server.log").open("a", encoding="utf-8") as log:
+        log.write("500 for /api/look: it broke\n")
+    assert asks.why("500 for /api/look") == "500 for /api/look: it broke"
+    asks.anew()
+    assert asks.why("500 for /api/look") == "500 for /api/look"
+
+
+@forks
 def test_no_find_tells_a_code_or_a_secret(asks) -> None:
     """A find is written into a path, and a path into the repo."""
     code, secret = asks.net.codes.shows(), next(iter(asks.net.told))
