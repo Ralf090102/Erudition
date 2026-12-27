@@ -102,6 +102,9 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - `uv tool upgrade --reinstall` fails after an install of Erudition's own, and uv names the setting. Belongs in the README's Recovery section.
 - A message that a person sent under one of T3 Code's notices, and that has a line "User message:" of its own, is shown and digested from that line on. Cutting at the first such line would cut the notices that quote another agent, which is commoner (v22's sweep).
 
+- **Ticking on a project's page** (v22's twelfth reader): two objectives with the same words, one of them indented: after a tick the other one takes the ticked one's place and looks unticked (0.24.1 ticked the next one there); the answer's line would tell them apart. A second press after 150 ms or more unticks again, as a checkbox does. Undo after leaving the page and coming back leaves the objective among the done ones until the next visit.
+- **A project folder that goes away during a review** (the same reader): `resolve_pending` with an unknown id lists each folder three times, and only the third listing survives a folder that is gone; one that is held at that moment alone makes a draft count as gone, and not as unsure. And `health.publish_page` can remove the summary that a first doctor run wrote in the same milliseconds; the next doctor run writes it again.
+
 ## Not now, by the user
 
 - Update alerts and one-click install for other projects, a desktop app, and a phone (which needs a way in of its own beside v22's paired machines, and a threat model).
