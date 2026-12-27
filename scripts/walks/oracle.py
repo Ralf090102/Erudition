@@ -1301,8 +1301,10 @@ class Judge:
             self._reason(claim, look, failed[-1], self.disk())
         elif not is_there:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
-        elif not self.requests(claim, look):
+        elif not (sent := self.requests(claim, look)):
             self._is_dead(claim, look)
+        elif any(one["end"] == "done" for one in sent):  # it went, and came again with what the page asked for since
+            self._hold(claim, claim.holds(), "the server said that it did it", when=claim.amid)
 
     def _reason(self, claim: Claim, look: Look, said: str, now: dict[str, str]) -> None:
         """That a thing is gone or changed is a claim as well: it isn't so where
