@@ -137,6 +137,30 @@ def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next
     soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT" and "Holiday menu page TODAY" in said(rows)[1:])
 
 
+def check_only_what_was_ticked_here_keeps_its_place(site: Callable[..., Site]) -> None:
+    """The rest follows the note: one that another program ticks goes among
+    the done ones. One that was unticked here stays where it was, and in sight
+    when that is past the done ones the page shows."""
+    def many(vault: Path) -> None:
+        normal(vault)
+        done = "".join(f"- [x] Tray {i} \u2705 2026-03-0{9 - i}\n" for i in range(5))
+        write_objectives(vault, "- [ ] Holiday menu page\n", f"- [ ] Holiday menu page\n- [ ] Rye loaf\n{done}")
+
+    s = site(many, page_world)
+    page = s.page
+    go(page, PROJECT)
+    rows = view_of(page).locator(".goal-list .objective")
+    assert said(rows) == ["Holiday menu page NEXT", "Rye loaf", "Photos of the cakes", "Order form TODAY", "Tray 0 9 MAR", "Tray 1 8 MAR"], said(rows)
+    objective(page, "Tray 1").get_by_role("checkbox").uncheck()
+    toast(page, "Unticked.")
+    soon(page, lambda: said(rows)[-1] == "Tray 1")
+    write_objectives(s.vault, "- [ ] Rye loaf\n", f"- [x] Rye loaf \u2705 {ui_world.NOW.date().isoformat()}\n")
+    poll(page)
+    soon(page, lambda: "Rye loaf TODAY" in said(rows))
+    assert said(rows)[:2] == ["Holiday menu page NEXT", "Photos of the cakes"], said(rows)
+    assert not objective(page, "Tray 1").get_by_role("checkbox").is_checked()
+
+
 def busy(vault: Path) -> None:
     """The Bakery with 25 more Log lines on 8 March, so Activity has pages."""
     normal(vault)
