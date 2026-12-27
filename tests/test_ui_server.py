@@ -20,6 +20,7 @@ import secrets
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -1484,10 +1485,8 @@ class Counted:
     """Stands in for the route `path`, which changes something: how often it
     was done, and what it answers each time."""
 
-    path = "/api/capture"
-
-    def __init__(self, monkeypatch, answer=lambda times: {"done": times}):
-        self.times, self.answer = 0, answer
+    def __init__(self, monkeypatch, answer=lambda times: {"done": times}, path="/api/capture"):
+        self.times, self.answer, self.path = 0, answer, path
         self.at_work, self.goes_on = threading.Semaphore(0), threading.Event()
         self.goes_on.set()
         monkeypatch.setitem(ui._ROUTES, self.path, self)
@@ -1549,6 +1548,34 @@ def test_a_change_that_stays_at_work_is_said_to_be_so(open_door, inbox):
     inbox.goes_on.set()
     first.join(20)
     assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+
+
+def test_a_change_at_work_is_known_however_many_are_asked_for_meanwhile(open_door, inbox, monkeypatch):
+    open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
+    tab, others = open_door.tab_here(), Counted(monkeypatch, path="/api/seen")
+    inbox.goes_on.clear()
+    first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
+    first.start()
+    assert inbox.at_work.acquire(timeout=20)
+    for at in range(ui.ANSWERS_KEPT + 1):
+        tab.told(others.path, {}, by_id(str(uuid.UUID(int=at))))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working")
+    inbox.goes_on.set()
+    first.join(20)
+    assert inbox.times == 1
+
+
+def test_an_answer_that_nobody_heard_is_given_when_it_is_asked_for_again(open_door, inbox):
+    """The tab hung up while the server was at it, as when its net went away."""
+    tab = open_door.tab_here()
+    inbox.goes_on.clear()
+    hung_up = tab.connect()
+    hung_up.request("POST", inbox.path, b"{}", {**dict(tab.headers), "X-Erudition-Key": tab.key, "Content-Type": "application/json", **dict([by_id(ONE)])})
+    assert inbox.at_work.acquire(timeout=20)
+    hung_up.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+    hung_up.close()
+    inbox.goes_on.set()
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1} and inbox.times == 1
 
 
 def test_an_id_stands_for_one_change_only(open_door, inbox):
