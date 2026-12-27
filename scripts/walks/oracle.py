@@ -168,6 +168,8 @@ class Claim:
     """What its field said then. The form stays for a person who wrote on."""
     has_gone: bool = False
     """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
+    lines: set[str] = field(default_factory=set)
+    """What a draft said at any time: its message at the foot has some of its words."""
 
     def is_told_there(self, where: str, text: str) -> bool:
         """Whether a refusal that stands there can be this one's: a form, a
@@ -175,11 +177,19 @@ class Claim:
         beside an objective stands what was done to that one."""
         if not self.failed.search(text) and UNSURE not in text:
             return True
-        if where.startswith("draft ") or OF_A_DRAFT.search(text):
-            return self.row.startswith("draft ")
+        if where.startswith("draft "):
+            return self.row == where
+        if OF_A_DRAFT.search(text):
+            some = [without_marks(one).rstrip("…") for one in re.findall(r"“(.+?)”", text)]
+            return "” and " in text and " more" in text or any(one in without_marks(line) for one in some for line in self.lines)
         if where.startswith("a form: "):
             return where == f"a form: {self.form or f'memory {self.about}'}" and self.verb.removeprefix("undo ") not in WITHOUT_FORM
         return not self.form or where != "bad small"
+
+
+def without_marks(line: str) -> str:
+    """A line of a note as the page says it: a link by its name, nothing bold and no code."""
+    return plain(re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", line).replace("**", "").replace("`", ""))
 
 
 class Shown:
@@ -827,6 +837,7 @@ class Judge:
 
             self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before, self.asked))
             self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
+            self.claims[-1].lines = self.drafts.setdefault(id, set())
 
     def _claim_line(self, tab: int, token: str, whole: str) -> None:
         folder = world.INBOXES[self.stage.tabs[tab].account]  # type: ignore[union-attr]
@@ -1387,7 +1398,8 @@ class Judge:
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             if claim.toast and self._is_anothers_failure(claim, look):
-                claim.not_its |= {text for text in new if claim.failed.search(text)}
+                beside_it = {text for _, where, text in since if where == claim.row}
+                claim.not_its |= {text for text in new if claim.failed.search(text) and text not in beside_it}
                 new = [text for text in new if text not in claim.not_its]
             said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its and claim.is_told_there("toast", text)] + [look.out, look.text if self.shows_nothing(look) else ""]
             if self._is_unsure(claim, look, said):
@@ -1462,6 +1474,8 @@ class Judge:
         else, also one from long before, and none about this did."""
         path, names = ASKS.get(claim.verb, ("", False))
         own = self.requests(claim, look)
+        if any(claim.about in (change.get("gone") or []) for change in own):
+            return False  # it was handled elsewhere, which is told as a failure
         failed = [change for change in look.sent if names and change["path"].startswith(path) and kind in change["body"] and change["end"] not in ("", "done")]
         return not any(change in own for change in failed) and any(change["ended"] / 1000 >= claim.began for change in failed)
 
