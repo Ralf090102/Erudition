@@ -442,9 +442,9 @@ class Judge:
     """The list that each memory stood in when it was deleted, by its undo."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
-    compacted: dict[tuple[int, str], int] = field(default_factory=dict)
-    """By tab and thread: how many messages T3 Code had before a compaction was
-    asked for, once or again until it had its answer."""
+    before_asked: dict[tuple[int, str], Any] = field(default_factory=dict)
+    """By tab and what it asked for: what was there before it was asked for,
+    once or again until it had its answer."""
     stands_refused: dict[tuple[int, str, str], str] = field(default_factory=dict)
     """What a tab said last when it was refused something, by the verb and what
     that is about: pressed again and refused in the same words, the page has
@@ -588,7 +588,7 @@ class Judge:
         if step["do"] != "wait":
             self.syncs.clear()
         if step["do"] == "server":
-            self.compacted.clear()  # another one doesn't know what the one before did
+            self.before_asked.clear()  # another one doesn't know what the one before did
         if (step["do"], step.get("what")) == ("server", "is killed"):  # what a tab sent as it went goes with the server that hadn't done it yet
             self.claims = [claim for claim in self.claims if not claim.is_left]
             self.typed = [one for one in self.typed if not one.is_left]
@@ -983,15 +983,18 @@ class Judge:
             text = self.disk().get(note, "")
             return objective_counts(text, whole)[0], text.count(word)
 
-        was, before = stands(), self.before.get(note, "")
+        at_press = stands()
+        was, before = self._before_asked(tab, edit, "/api/objectives", {"do": "add", "text": self.value(tab, f"text {edit}")}, (at_press, self.before.get(note, "")))
 
         def holds() -> str | None:
+            if note not in self.before:  # it can only have been done by an earlier press whose answer was lost, and went with the note
+                return None if any(objective_counts(text, whole)[0] for text in notes(self.disk()).values()) else "no note has it"
             if stands() != (was[0] + 1, was[1] + 1):
                 return f"its note has it {stands()[0]} times as an open objective, after {was[0]}, and its word {stands()[1]} times"
             under = section_of(after := self.disk().get(note, ""), word)
             return comes_last(before, after, whole, next(iter({"", "Now"} & set(under)))) if {"", "Now"} & set(under) else f"it stands under {under}"
 
-        self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == was else "its note has it",
+        self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == at_press else "its note has it",
                     rights=ledger.new_objective(tab, note, whole), goes=f"text {edit}")
         self.claims[-1].form, self.claims[-1].text = edit, whole
         if note not in self.before:
@@ -1041,19 +1044,22 @@ class Judge:
     def _sends(self, thread: str) -> int:
         return sum(text.startswith(f"{thread}\n") for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
 
-    def _is_asked_again(self, tab: int, path: str, body: dict[str, Any]) -> bool:
-        """Whether it is the same as the last change of the tab, which nobody
-        answered a moment ago: the page asks under the same id, and the server
+    def _before_asked(self, tab: int, about: str, path: str, body: dict[str, Any], was: Any) -> Any:
+        """What was there before this was asked for. Where it is the same as the
+        last change of the tab, which nobody answered a moment ago, that is
+        before the first press: the page asks under the same id, and the server
         does it once."""
         changes, page = self.last[tab].sent, self.stage.tabs[tab]
         now = page.run("() => __walk.now()") or 0 if page else 0
-        return bool(changes) and changes[-1]["path"] == path and json.loads(changes[-1]["body"]) == body and changes[-1]["end"] == "lost" and now - changes[-1]["ended"] < ONE_WISH
+        is_again = bool(changes) and changes[-1]["path"] == path and changes[-1]["end"] == "lost" and now - changes[-1]["ended"] < ONE_WISH
+        asked = json.loads(changes[-1]["body"]) if is_again else {}
+        if not is_again or any((asked.get("request") or asked).get(name) != value for name, value in body.items()):
+            self.before_asked.pop((tab, about), None)
+        return self.before_asked.setdefault((tab, about), was)
 
     def _claim_compaction(self, tab: int, thread: str) -> None:
         was, whole = self._sends(thread), self.value(tab, f"compact text {thread}")
-        is_again = self._is_asked_again(tab, "/api/compact", {"thread": thread, "instructions": whole.strip()})
-        before = self.compacted.get((tab, thread), was) if is_again else was
-        self.compacted[tab, thread] = before
+        before = self._before_asked(tab, f"compact {thread}", "/api/compact", {"thread": thread, "instructions": whole.strip()}, was)
 
         def holds() -> str | None:
             if self._sends(thread) != before + 1:
