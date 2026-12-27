@@ -745,6 +745,40 @@ def test_a_server_that_is_too_busy_to_take_a_connection_is_asked_again(vault):
         server.server_close()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a full queue refuses, as a port nobody listens on does")
+def test_a_start_beside_a_paused_server_with_a_full_queue_gets_its_link(start, vault):
+    """It goes on after five seconds, longer than one question waits: the
+    start has the `probe` and the `port_wait` of a user's."""
+    old = in_background(start, vault)
+    paused(old.pid, True)
+    waiting: list[socket.socket] = []
+    waking = threading.Timer(5, paused, (old.pid, False))
+    try:
+        with contextlib.suppress(OSError):
+            while len(waiting) < 1000:
+                waiting.append(socket.create_connection(("127.0.0.1", old.port), timeout=0.3))
+        waking.start()
+        assert 0 < len(waiting) < 1000 and not ui._is_held(old.port)
+        beside = start().ready()
+    finally:
+        waking.join()
+        for connection in waiting:
+            connection.close()
+    assert beside.port == old.port and beside.ends() == 0
+    assert state(vault)["pid"] == old.pid and kept_port(vault) == {"port": old.port}
+    old.home()
+
+
+def test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_number(start, vault):
+    """Here this test's process has it, and nobody the port."""
+    says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
+    ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    begun = time.monotonic()
+    server = start().login()
+    assert time.monotonic() - begun < ui.Limits().port_wait / 2
+    assert state(vault)["pid"] == server.pid
+
+
 def _stops_nobody(start, vault: Path) -> None:
     assert ui.stop_running(vault, 0.1) is None
 

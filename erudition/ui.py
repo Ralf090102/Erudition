@@ -907,6 +907,21 @@ def _is_held(port: int) -> bool:
         return False
 
 
+def _is_kept(port: int) -> bool:
+    """Whether a program has `port` for itself though it refuses connections.
+    The trial takes the port for a moment, in which a server that is just
+    starting would find it taken."""
+    if sys.platform == "win32":
+        with socket.socket() as trial:
+            # platform: a listener whose queue is full refuses on Windows as a port nobody listens on does; only the bind tells them apart.
+            trial.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                trial.bind((LOOPBACK, port))
+            except OSError:
+                return True
+    return False
+
+
 def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
     """Whether the server that `ui.json` named may still give its port back:
     its process runs, and `port_wait` seconds aren't over."""
@@ -2823,9 +2838,10 @@ def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] 
 
 def _holds_its_port(path: Path, limits: Limits, opened_by: str) -> bool:
     """Whether the server that `ui.json` names, and that may go on, is there,
-    though it doesn't answer: a machine that is busy or was paused."""
+    though it doesn't answer: a machine that is busy or was paused. Only for
+    who holds the start's lock (`_is_kept`)."""
     state = _running(path, limits, opened_by)
-    return state is not None and _is_held(state["port"])
+    return state is not None and (_is_held(state["port"]) or _runs(state) and _is_kept(state["port"]))
 
 
 def _running_link(path: Path, limits: Limits, account: str, thread: str | None = None) -> str | None:
