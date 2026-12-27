@@ -1,0 +1,14 @@
+{
+  "name": "A decision is written while a memory is edited, so that the list doesn't show it yet, and what is new is marked as seen: the button stays for the decision",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "edit 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a decision is written", "n": 96230},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000},
+    {"do": "press", "tab": 0, "k": "mark seen", "how": "click", "then": 9.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

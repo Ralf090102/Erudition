@@ -1670,7 +1670,9 @@ class Judge:
         elif any(one["end"] == "done" for one in own):  # its button stays, or came again with what the page asked for since
             self._hold(claim, seen := claim.holds(), "the server said that it did it", when=claim.amid)
             is_written_on = claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields)
-            if seen is None and not is_written_on and not claim.has_gone:
+            has_more = claim.verb == "mark" and self.others_at >= self.shown_at.get(claim.tab, 0)
+            """What came since the list was compared last, which waits for an open form, is new still."""
+            if seen is None and not is_written_on and not claim.has_gone and not has_more:
                 self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
         elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")

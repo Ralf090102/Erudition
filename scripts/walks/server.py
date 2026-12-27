@@ -534,6 +534,8 @@ class Try:
         groups = world.Groups.read(self.stage.vault.parent / "bin")
         for thread, said in heard["words"].items():  # a quiet thread's word can be older than the list, and a new server would hear both now
             said.update(groups.said(thread))
+        if world.tells_groups(self.stage.vault.parent / "bin"):  # a new server asks for the list only when a session wrote lately, by the real clock, and the walk's own is months behind
+            heard["groups"] = {thread: groups.said(thread) for thread in groups.of}
         new = self.stage.fork({"version": self.stage.version, "heard": heard, "logins": [[tab.account or "personal", tab.thread] for tab in lives]})
         until = time.monotonic() + HEARS
         try:

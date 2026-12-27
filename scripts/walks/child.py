@@ -183,7 +183,7 @@ def beside(order: dict, answers: int) -> None:
     """In the forked process: a new server that knows nothing but the disk and
     what it is told. It writes no file of the page's own, asks T3 Code nothing,
     and starts no sync, no doctor and no split. Only to be compared with."""
-    from erudition import threadpage, ui
+    from erudition import threadgroups, threadpage, ui
     from erudition.config import from_machine
 
     ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
@@ -195,6 +195,9 @@ def beside(order: dict, answers: int) -> None:
     server.doctor.problem = order["heard"]["problem"]
     words = {thread: threadpage.T3Said(**{**said, "questions": tuple(said["questions"]), "at": time.monotonic()}) for thread, said in order["heard"]["words"].items()}
     server.t3.kept, server.t3.ask = dict(words), words.get
+    listed = {thread: threadgroups.Word(said["project"], said["group"], said["group_name"], said["is_open"]) for thread, said in order["heard"].get("groups", {}).items()}
+    for project in {word.project for word in listed.values()}:
+        server.t3.groups.hear_list(project, {thread: word for thread, word in listed.items() if word.project == project}, time.monotonic())
     counted(server)
     listener = socket.create_server(("127.0.0.1", 0))
     threading.Thread(target=tell, args=(listener, server), daemon=True).start()
