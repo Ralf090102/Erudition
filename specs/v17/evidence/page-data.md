@@ -357,6 +357,7 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
    "paired": false
   }
  ],
+ "opens_pages": true,
  "account": {
   "vault": "my-vault",
   "name": "personal",

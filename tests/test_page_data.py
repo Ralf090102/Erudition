@@ -59,11 +59,12 @@ def test_each_new_setting_takes_only_its_values(name, good, bad):
 
 class Page:
     """`erudition ui` in this process, `account` logged in. Its doctor is a
-    stand-in that prints nothing; no sync runs."""
+    stand-in that prints nothing; no sync runs. Two of them say the same of the
+    same, so a server's `own_salt`, which is another in each, is put aside."""
 
     def __init__(self, account: str = "personal", **limits: float):
         self.server = ui.Server(ui_world.config(), ui.Limits(**limits), (sys.executable, "-c", "print('{}')"))
-        self.server.salt = bytes(16)  # two servers of a test say the same of the same
+        self.own_salt, self.server.salt = self.server.salt, bytes(16)
         self.server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.key, _ = self.server.session.log_in(self.server.session.new_token(account))

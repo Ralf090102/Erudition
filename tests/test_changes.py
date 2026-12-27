@@ -1324,7 +1324,8 @@ def test_a_note_and_objectives_an_account_may_no_longer_read_are_gone_at_its_nex
 def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vault, tab, clock):
     """The page takes away what it shows when that word is another one. Of
     another server it is always: made of a guess, it can't be compared."""
-    page = tab()
+    page, other = tab(), tab()
+    page.server.salt, other.server.salt = page.own_salt, other.own_salt
     acmes = page.beside("acme")
     approved(vault)
 
@@ -1334,7 +1335,7 @@ def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vaul
     zone = '[zones."professional/{0}"]\nnotes = ["{1}"]\n\n[zones."professional/acme"]'
     told = [said(acmes)]
     assert re.fullmatch("[0-9a-f]{32}", told[0] or "") and said(acmes) == told[0] and said(page) is None
-    assert said(tab().beside("acme")) != told[0]
+    assert said(other.beside("acme")) != told[0]
     approve(vault, '[zones."professional/acme"]', zone.format("baker", "03-Areas/Garage"))
     approve(vault, "[accounts.acme]", '[accounts.baker]\nconfig_dir = "~/.claude-baker"\ngrants = [{ zone = "professional/baker", allow = ["read"] }]\n\n[accounts.acme]')
     approve(vault, "[hosts.attic]", '[hosts.attic]\naccount_config_dir.acme = "~/.claude-attic"')
