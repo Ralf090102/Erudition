@@ -280,7 +280,21 @@ class Stage(Ground):
     @contextmanager
     def reference(self, tab: Tab, at: str) -> Iterator[Tab]:
         """A new tab with the same rights, at the same address, come to from
-        the same view."""
+        the same view, once it drew that view. The login that it was given
+        before ends when its account has no access for a while, and doesn't
+        come back with it: then it gets another one."""
+        name = (tab.account, tab.thread)
+        was_there = name in self.beside
+        try:
+            fresh = self._brought_to(tab, at)
+            if was_there and not fresh.run("() => !!sessionStorage.getItem('key')"):
+                self.beside.pop(name).page.close()
+                fresh = self._brought_to(tab, at)
+            yield fresh
+        finally:
+            self.fresh = None
+
+    def _brought_to(self, tab: Tab, at: str) -> Tab:
         name = (tab.account, tab.thread)
         fresh, state = self.beside.get(name), tab.run("() => JSON.stringify(history.state)")
         if fresh is None:
@@ -299,7 +313,16 @@ class Stage(Ground):
         }""", [at, state, NOW_MS + (self.elapsed + self.jumped) * 1000, self.elapsed * 1000, opened])
         fresh.page.reload(wait_until="load")
         self.fresh = fresh
-        try:
-            yield fresh
-        finally:
-            self.fresh = None
+        self._comes_up(fresh)
+        return fresh
+
+    def _comes_up(self, fresh: Tab) -> None:
+        """Until the new tab drew its view, and measured it. One that never does
+        is compared as it is."""
+        self.settle(0)
+        for _ in range(10):
+            if fresh.run("() => __walk.isThere()"):
+                break
+            self.settle(1)
+        self.pass_time(0.1, only=fresh)
+        self.settle(0)

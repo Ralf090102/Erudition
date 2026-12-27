@@ -1882,7 +1882,6 @@ def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[
     parts: set[str] = set()
     for _ in range(4):
         with judge.stage.reference(tab, look.at) as fresh:
-            _comes_up(judge.stage, fresh)
             _open_alike(judge.stage, tab, fresh)
             own, new = _both_show(judge, tab, fresh, look)
             found = differences(own, new, judge.map, asked)
@@ -1930,18 +1929,6 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     if refused:
         own, new = ({part: [line for line in lines if line[0] not in refused] for part, lines in shows.items()} for shows in (own, new))
     return own, new
-
-
-def _comes_up(stage: Stage, fresh: Tab) -> None:
-    """Until the new tab drew its view, and measured it. One that never does
-    is compared as it is."""
-    stage.settle(0)
-    for _ in range(10):
-        if fresh.run("() => __walk.isThere()"):
-            break
-        stage.settle(1)
-    stage.pass_time(0.1, only=fresh)
-    stage.settle(0)
 
 
 def _can_be_compared(judge: Judge, look: Look) -> bool:

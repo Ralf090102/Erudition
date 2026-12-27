@@ -1,6 +1,6 @@
 # What the walker found (2026-12-25 to 27)
 
-`scripts/walks/` goes through the page at random and holds it to four rules after each step: typed text is never lost (R1), "done" is never false and harms nothing else (R2), no account sees what it may not (R3), an open tab shows what a new one shows and comes to rest (R4). What it found on 0.24.1 stands here. Nothing of it is cured; each has its path in `scripts/walks/paths/open/`, which plays the fault again. `scripts/walks/known.json` is the one list of what is open, and of the held paths that pass over something open on their way:
+`scripts/walks/` goes through the page at random and holds it to four rules after each step: typed text is never lost (R1), "done" is never false and harms nothing else (R2), no account sees what it may not (R3), an open tab shows what a new one shows and comes to rest (R4). What it found on 0.24.1 stands here. 27 of these faults are cured by now (tickets 08 and 09, below); each of the others has its path in `scripts/walks/paths/open/`, which plays the fault again. `scripts/walks/known.json` is the one list of what is open, and of the held paths that pass over something open on their way:
 
     env -u CLAUDE_CONFIG_DIR uv run --with playwright==1.66.1 python scripts/walks/run.py --path scripts/walks/paths/open/R2-1.json --shots <folder>
 
@@ -36,9 +36,21 @@ No walker had to begin again, and nothing was left after the end. In hours 1, 2 
 
 The map had 260 ways then.
 
-HUNTS
+**The third round** (2026-12-27). A fresh reader had found five faults that the walker walked past, and that half of its new finds were flaws of the oracle. Its claims and rights were made narrower, and five hunts followed on the page as it was before 08 and 09 (`--page --minutes 15 --walkers 2`, each with a seed of its own and other work beside it). Every new find was played three times and judged by hand:
 
-The map has 263 ways now (158 controls, 14 moves, 91 things around the page).
+| Seed | Steps (a minute for each walker) | Walks | Known faults met | New | Of these true |
+|---|---|---|---|---|---|
+| `round-3-one` | 1,945 (65) | 40 | 88 | 5 | 1: `R2-2` with another button, "Bring back" |
+| `round-3-two` | 1,200 (36) | 25 | 64 | 2 | 0: one was `R2-7` under a second name |
+| `round-3-three` | 2,721 (90) | 62 | 149 | 2 | 0 |
+| `round-3-four` | 3,064 (102) | 70 | 172 | 0 | |
+| `round-3-five` | 1,704 (53) | 39 | 80 | 2 | 0: one was `R2-7` under a second name |
+
+So 10 of these 11 were flaws of the oracle, nearly all in what was new in this round. The bar of one in ten was missed in four of the five hunts. Each flaw is cured and held by a path. Since random walking meets such cases rarely, 665 short walks were played as well: a change, something in its way, and at once a second change or another view. They brought two flaws more, cured as well.
+
+THE HOUR
+
+The map has 262 ways now (158 controls, 14 moves, 90 things around the page).
 
 ## The faults
 
@@ -70,6 +82,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-12` | 7 | A memory is being edited while another program holds its file: the list leaves the memory out, so Save says "This is gone. Your text is still here to copy.", and the memory is there. | no |
 | `R2-13` | 5 | A draft is approved beside its thread, and its words changed a moment before: "Saving…" goes, and the refusal stands beside the draft, which is now behind "Show all". Nobody sees either. | no |
 | `R2-14` | 6 | The owner deletes a memory of an account whose access was just taken away: "Not deleted: There is no such memory.", and it is there. | no |
+| `R2-15` | 4 | What is left of `R2-7`: a draft is approved or discarded while another program holds its Daily note. The page says "Already handled elsewhere.", the draft waits as before, and this tab leaves it out. | no |
 
 ### What an account may not see (R3)
 
@@ -108,8 +121,9 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-26` | 3 | A project is opened while another program holds its note: the view heals by itself, and its Objectives stay without "Add an objective" until it is loaded anew. | no |
 | `R4-27` | 4 | Health stays open over a night in which nothing of it changed: "checked 20 hours ago" stays, and a new tab says 44. | no |
 | `R4-28` | 6 | What waits for approval is taken back and comes again within the second in which a person presses "See what changes": "Nothing: access is this way already" stays, and nothing says that something waits. | no |
-| `R4-29` | 4 | "How it got here" is opened while another program holds the project's note: the list has that note without "declared: always", and nobody asks again (`askTree` in `thread.js`). | no |
+| `R4-29` | 3 | What is left of `R4-21`: a change that a person asked for and that is never answered is waited for for ever, in 15 places: its button stays off. | no |
 | `R4-30` | 7 | A draft is being edited, a new version comes, and the draft is handled elsewhere: "This page reloads once your text is saved." stays for good, as nothing takes that text any more. It can only be copied or dropped, which the bar doesn't say. | no |
+| `R4-31` | 4 | "How it got here" is opened while another program holds the project's note: the list has that note without "declared: always", and nobody asks again (`askTree` in `thread.js`). | no |
 
 ### Errors
 
@@ -117,6 +131,42 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 |---|---|---|---|
 | `errors-1` | 3 | A Daily note is held by another program as Home is read: a script fails (`unlinked` or `asDay` in `format.js`), and part of Home isn't drawn. | yes |
 | `errors-2` (the server's) | 4 | A setting is saved while another program holds the file of the settings: the server answers 500 with the error's own text, which names the file, instead of saying that it is busy. | no |
+| `errors-3` | 3 | A note is opened while another program holds it: the server answers 500 with the error's own text (`_read` in `vaultscan.py`), which names the note, instead of saying that it is held. The page asks again and shows the note once it can be read. | no |
+
+### Cured since
+
+By 08 and 09, on the page that ships. Each path moved up and holds now:
+
+| Path | Held by |
+|---|---|
+| `R1-2` | `objective-typed-as-its-note-is-renamed` |
+| `R2-7` | `draft-approved-while-its-projects-note-is-held` (the rest is `R2-15`) |
+| `R2-11`, `errors-2` | `setting-saved-while-its-file-is-held`, on the page and on the server alone |
+| `R2-12` | `memory-saved-while-its-file-is-held` |
+| `R3-1` | `part-of-the-access-goes-while-a-draft-is-edited` |
+| `R3-2` | `objectives-of-a-project-no-longer-lent` |
+| `R3-3` | `access-that-cannot-be-read-after-a-restart` |
+| `R3-4` | `access-goes-while-a-note-is-open-beside-the-view` |
+| `R3-5` | `access-goes-while-how-it-got-here-is-open` |
+| `R4-1` | `state-changes-in-an-open-note` |
+| `R4-2` | `objective-reworded-by-a-program` |
+| `R4-3` | `memory-written-while-the-list-is-open` |
+| `R4-5` | `inputs-counted-as-sessions-read` |
+| `R4-8` | `access-asked-for-while-settings-are-open` |
+| `R4-11` | `what-fills-a-thread-is-heard-beside-how-it-got-here` |
+| `R4-15` | `note-changed-from-its-own-page` |
+| `R4-16` | `home-over-a-quiet-night` |
+| `R4-18` | `project-deleted-while-its-objectives-are-open` |
+| `R4-19` | `decisions-asked-for-without-a-server` |
+| `R4-21` | `question-never-answered` (the rest is `R4-29`) |
+| `R4-22` | `note-refused-once` |
+| `R4-23` | `home-fails-once-beside-a-thread` |
+| `R4-24` | `project-opened-while-the-server-is-gone` |
+| `R4-26` | `objectives-while-the-projects-note-is-held` |
+| `R4-27` | `health-over-a-quiet-night` |
+| `errors-1` | `daily-held-beside-a-thread` |
+
+29 paths are open: 27 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
@@ -180,7 +230,8 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What a tab sent as it went, when the server is killed right after that: whether the server still did it is luck.
 - What the page said that it did, once another program changed the same thing: from then on the disk says nothing about the page.
 - A button that does nothing and says nothing, when what it does is so already or its view went meanwhile. Else that is a finding.
-- A button that does nothing and says nothing while the page says at its top that Erudition has stopped.
+- A button that does nothing and says nothing while the page says at its top that Erudition has stopped, or as long as another question of its tab has no answer.
+- Enter in a form that shows no Save: nothing is expected of it, and its text has to stay.
 - What another tab or another program changed on the same thing at the same time: then only "done" is judged, not a refusal ("nothing of it was done").
 - A tab that is hidden: it is looked at when it is shown again, or at the walk's end.
 - A word that an account may no longer see and that flickers up between two looks. One that it may never see is caught in every frame.
@@ -208,13 +259,14 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What stands below "Not up to date: …": the page says itself that it is old.
 - A note that is open beside the view.
 - A page that says that it "reloads once your text is saved", as long as there is such a text.
-- A view that is late: by 2 seconds everywhere, by 6 in Settings and for day or night, by 16 in "How it got here". Once the net or the server is back, by 5 more.
+- A view that is late: by 2 seconds everywhere, by 6 in Settings and for day or night, by 11 in Health's notes, by 16 in "How it got here", by 62 in a project's Inputs and Roadmap. Once the net or the server is back, by 5 more.
 - What the map lists under `alone`: things that only the tab itself knows, once it asked for them.
 - "Synced a minute ago", "As of", toasts and what a tab says in a status line of its own doing: `PASSING` in `oracle.py` and in `page.js` lists them. A status line that says something wrong is found only where R2 has a claim for it.
 
 **Not told as an error**
 
 - What the browser itself logs about an answer that says no or a server that is gone, and about sizes that changed while they were measured (`EXPECTED` in `stage.py`).
+- What the page does with an answer that this server never gives. The walker answers a question in the server's place only as the server does (busy, broken, gone, or no answer).
 
 **Not in the walked world**
 
@@ -228,9 +280,10 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 **Known by a wide name**
 
-- "…, until its tab is shown again" (`R4-1` to `R4-4`, `R4-8`, `R3-2`) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
-- "…, as it is never answered" (`R4-21`) and "…again, after an answer that failed" (`R4-22`) are named by question and by button.
-- "…, after a script failed", "…, as the last question for it failed", "…, after its project was deleted" and "…, which isn't read again once the person changed it there" stand for the whole view as well.
+- "…, until its tab is shown again" (`R4-4`, a search) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
+- "…, as it is never answered" (`R4-29`) is named by question.
+- "…, as its draft was taken for handled" (`R2-15`) stands for all that a view shows of what waits.
+- "…, before its answer came" (`R2-2`) and "…, while its answer was on its way" (`R2-5`) are named by what was asked for, whatever the page said wrong about it.
 - One failure of a step ends its walk's judging of that step: what else broke in the same look is found by another walk.
 
 ## Left for 09
