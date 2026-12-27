@@ -104,6 +104,18 @@ class Taken:
             listener.close()
 
 
+def taken_from_the_dead(port: int) -> contextlib.AbstractContextManager:
+    """Another program listens on the port of a server that was killed, as
+    soon as there is a way to."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            return Taken(port)
+        time.sleep(0.05)
+    # platform: Windows gives a port that a server had for itself to nobody while an end of a connection to it is left, which can be minutes.
+    return contextlib.nullcontext()
+
+
 def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
     """One of the `blocks` of ports, for this process alone while it runs: it
     listens on the lock port that goes with the block, so a test worker beside
@@ -164,24 +176,12 @@ class Ui:
         return int(self.told.read_text(encoding="utf-8"))
 
     def kill(self) -> None:
-        """Ends the server as a crash does, and with it what started it, and
-        waits until its port is free."""
-        is_there = self.process.poll() is None
-        if is_there:
+        """Ends the server as a crash does, and with it what started it."""
+        if self.process.poll() is None:
             with contextlib.suppress(OSError, ValueError):
                 os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
         self.process.kill()
         self.process.wait(10)
-        until = time.monotonic() + 10
-        # platform: Windows ends a process a moment after it was told to, and only the one that started the server is waited for.
-        while sys.platform == "win32" and is_there and self.port and not self._has_let_go():
-            assert time.monotonic() < until, f"the server that was killed still listens on {self.port}"
-            time.sleep(0.02)
-
-    def _has_let_go(self) -> bool:
-        with contextlib.suppress(OSError), Taken(self.port):
-            return True
-        return False
 
     def ready(self) -> Ui:
         seen = self.said
@@ -682,7 +682,7 @@ def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
     """Nobody is about to give it back: the server that had it is dead."""
     dead = start().login()
     dead.kill()
-    with Taken(dead.port):
+    with taken_from_the_dead(dead.port):
         begun = time.monotonic()
         server = start().login()
         assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
