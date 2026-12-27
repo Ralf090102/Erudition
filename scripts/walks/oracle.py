@@ -1673,7 +1673,7 @@ class Judge:
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
-        claim.heard += [text for _, where, text in look.said if claim.is_told_there(where, text)]
+        claim.heard += [text for _, where, text in look.said if where != "toasts" and claim.is_told_there(where, text)]  # each message is heard by itself
         if self._is_unsure(claim, look, claim.heard):
             self.claims.remove(claim)
             return
