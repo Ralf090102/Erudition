@@ -53,7 +53,8 @@ export async function load() {
 }
 /* Many changes in a row (dragging the colour picker) are sent as one, and
    one save at a time, so the last answer to arrive is the newest. Everyone
-   who asked is `told` what came of it. */
+   who asked is `told` what came of it. A day or night that is saved ends what
+   the rail says of one that wasn't (`S.unkept`), wherever it was chosen. */
 export function change(changes, told) {
   queued = {...queued, ...changes};
   askers.push(told);
@@ -64,6 +65,7 @@ export function change(changes, told) {
     sending = sending.then(async () => {
       const answer = await call("/api/settings", sent);
       if (!answer.error) apply(answer);
+      if (!answer.error && "appearance" in sent) S.unkept = null;
       asked.forEach(tell => tell(answer));
     });
   }, SAVE_WAIT_MS);

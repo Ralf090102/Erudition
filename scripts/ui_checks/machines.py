@@ -1045,6 +1045,34 @@ def check_a_reload_in_the_middle_of_turning_on_tells_the_truth(site: Callable[..
     desk.locator("#app").get_by_text("On, at https://desk-pc.tail0000.ts.net:").wait_for(timeout=40_000)
 
 
+def check_the_last_click_on_the_switch_is_what_it_ends_on(site: Callable[..., Site]) -> None:
+    """Off, on, off and on, off, on, while Tailscale still works on the first
+    click: the third asks for the same as that one, and is a wish of its own."""
+    s = two(site)
+    mine = s.machines.tailnet.machine(LAPTOP)
+    text, changes = mine.script.read_text(encoding="utf-8"), 'if "silent" in plays:\n'
+    assert text.count(changes) == 1
+    mine.script.write_text(text.replace(changes, f'if "slow" in plays:\n    time.sleep(1)\n{changes}'), encoding="utf-8")
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    its_switch(page).click()
+    page.locator("#set-pages").get_by_text("On, at https://").wait_for()
+    mine.plays("slow")
+    on_its_way: list[Request] = []
+    page.on("request", lambda one: on_its_way.append(one) if one.url.endswith("/api/machines/switch") else None)
+    for done in ("requestfinished", "requestfailed"):
+        page.on(done, lambda one: on_its_way.remove(one) if one in on_its_way else None)
+    for apart, ends_on in ((400, False), (400, True), (150, False), (150, True)):
+        for wait in (apart, apart, 50):
+            its_switch(page).click()
+            page.wait_for_timeout(wait)
+        assert len(on_its_way) == 3, "the first click is done already"
+        until(lambda: page.wait_for_timeout(200) or not on_its_way, within=40)
+        case = f"{apart} ms apart, last {'on' if ends_on else 'off'}"
+        assert s.asks(page, "state")["on"] is ends_on is its_switch(page).is_checked(), case
+        assert page.locator("#set-pages .bad").count() == 0, case
+    s.expects_no_answers()
+
+
 def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site], shots: Path) -> None:
     """Rule 6: no Tailscale; stopped after it was on; an entry that stays;
     turned on and straight back off, where the first answer doesn't count."""

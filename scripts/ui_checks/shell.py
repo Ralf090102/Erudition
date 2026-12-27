@@ -2735,7 +2735,7 @@ def a_note_comes_back_as_it_was(site: Callable[..., Site], is_late: bool) -> Non
     before = held[0].fetch() if is_late else None
     note.unlink()
     if before is None:
-        held[0].fallback()
+        held[0].continue_()
     else:
         comes_back_to(page, f"#/project/{BAKERY}")
     gone = page.get_by_text("Nothing is at this address")
@@ -3147,7 +3147,7 @@ def check_five_open_tabs_cost_next_to_nothing(site: Callable[..., Site]) -> None
 # --- a change without an answer, and what goes with a tab (v22/09) --------------
 
 UNKNOWN = "No answer came, so this may be saved already."
-WASNT = "What you approved, discarded or added in the last seconds wasn't saved."
+MAY_NOT = "What you approved, discarded or added in the last seconds may not be saved."
 
 
 def asked_changes(page: Page, path: str, *ends: str) -> list[tuple[str | None, dict]]:
@@ -3234,6 +3234,75 @@ def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[...,
     expected_trouble(s, "ERR_FAILED")
 
 
+def check_the_same_words_a_minute_later_are_a_new_wish(site: Callable[..., Site]) -> None:
+    """The answers to the first were both lost. By then another tab can have
+    changed it, and who asks for a compaction an hour later wants another one."""
+    s, page = working(site)
+    asked = asked_changes(page, "/api/compact", "lost", "lost")
+    box = page.locator("form.compact").first
+    for times in (2, 3):
+        box.get_by_role("button", name="Compact").click()
+        soon(page, lambda times=times: len(asked) == times)
+        box.locator(".bad" if times == 2 else "p").first.wait_for()
+        page.clock.fast_forward(61_000)
+    assert asked[0][0] == asked[1][0] != asked[2][0]
+    expected_trouble(s, "ERR_FAILED")
+
+    s = site(normal)
+    page, other = s.page, s.open(s.new_link())
+    asked_changes(page, "/api/settings", "lost", "lost")
+    day_or_night = lambda one, name: one.locator("#rail .switch").get_by_role("button", name=name)  # noqa: E731
+    day_or_night(page, "Night").click()
+    page.locator("#rail .account").get_by_text(UNKNOWN).wait_for()
+    day_or_night(other, "Day").click()
+    other.locator("#rail .switch [aria-pressed=true]", has_text="Day").wait_for()
+    other.wait_for_timeout(500)
+    page.clock.fast_forward(61_000)
+    day_or_night(page, "Night").click()
+    page.locator("#rail .switch [aria-pressed=true]", has_text="Night").wait_for()
+    other.reload()
+    other.locator("#rail .switch [aria-pressed=true]", has_text="Night").wait_for()
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_two_drafts_on_their_way_are_each_approved_once(site: Callable[..., Site]) -> None:
+    """The second is asked for while the first is still out. Both answers to
+    the first get lost, and it is approved again on a Home that is as old as
+    that: the server knows that it was done."""
+    s = reviewing(site)
+    page, asked, held = s.page, list[tuple[str, str | None]](), list[Route]()
+
+    def meet(route: Route) -> None:
+        [name] = route.request.post_data_json["approve"]
+        asked.append((name, route.request.headers.get("x-erudition-change")))
+        if name != asked[0][0] or len(held) == 2:
+            return route.fallback()
+        route.fetch()
+        held.append(route)
+
+    def approves(words: str) -> None:
+        draft(s, words).get_by_role("button", name="Approve").click()
+        page.clock.fast_forward(UNDO_MS + 100)
+
+    for path in ("changes", "home*"):
+        page.route(f"**/api/{path}", lambda route: None)
+    page.route("**/api/drafts", meet)
+    approves("Labelled")
+    soon(page, lambda: len(held) == 1)
+    approves("Planned")
+    soon(page, lambda: len(asked) == 2)
+    held[0].abort()
+    soon(page, lambda: len(held) == 2)
+    held[1].abort()
+    draft(s, "Labelled").get_by_text(UNKNOWN).wait_for()
+    approves("Labelled")
+    toast(page, "Already handled elsewhere: “Labelled the photos”.")
+    first, second = ([id for one, id in asked if one == name] for name in (asked[0][0], asked[1][0]))
+    assert len(first) == 3 and first[0] == first[1] and len(second) == 1 and second[0] not in first, asked
+    assert log_of(s, MARCH_10).count("Labelled the photos") == log_of(s, MARCH_5).count("Planned the holiday menu") == 1
+    expected_trouble(s, "ERR_FAILED")
+
+
 def check_a_change_that_the_server_is_still_at_is_waited_for(site: Callable[..., Site]) -> None:
     """A long one, such as a write that waits for a held file. It isn't said to
     be unknown as long as the server knows of it, also when an answer in
@@ -3306,6 +3375,44 @@ def check_an_older_answer_never_takes_a_newer_ones_place(site: Callable[..., Sit
     assert objective(page, "Fourth").count() == 1 and objective(page, "First").get_by_role("checkbox").is_checked()
 
 
+def check_a_list_read_beside_a_change_loses_neither_of_the_two(site: Callable[..., Site]) -> None:
+    """The list is read while the change is on its way. Read before it was
+    done, it hasn't what the change made; read after, it can have more than
+    the change's answer. No later look helps here: none is answered."""
+    def crossed(does: Callable[[Page], object]) -> tuple[Site, Page, Route, Callable[[], None]]:
+        s, page = working(site)
+        held, reads = list[Route](), [1]
+        page.route("**/api/changes", lambda route: route.fulfill(json={"tags": {
+            topic: tag if reads else "another" for topic, tag in route.request.post_data_json["have"].items()}}))
+        page.route("**/api/thread", lambda route: None if reads else (reads.append(1), route.fallback()))
+        page.route("**/api/objectives", held.append)
+        does(page)
+        soon(page, lambda: len(held) == 1)
+
+        def the_agent_adds() -> None:
+            (s.vault / BAKERY).write_text(note_of(s).replace("- [ ] Third\n", "- [ ] Third\n- [ ] By the agent\n"), encoding="utf-8", newline="\n")
+            with page.expect_response("**/api/thread"):
+                reads.clear()
+                page.clock.fast_forward(2_000)
+            page.wait_for_timeout(200)
+
+        return s, page, held[0], the_agent_adds
+
+    s, page, change, the_agent_adds = crossed(lambda page: add_objective(page, "Fourth"))
+    the_agent_adds()
+    change.continue_()
+    page.locator("form.edit").wait_for(state="detached")
+    assert objective(page, "Fourth").count() == objective(page, "By the agent").count() == 1
+
+    s, page, change, the_agent_adds = crossed(lambda page: objective(page, "First").get_by_role("checkbox").click())
+    older = change.fetch()
+    the_agent_adds()
+    change.fulfill(response=older)
+    toast(page, "Ticked.")
+    page.wait_for_timeout(200)
+    assert objective(page, "By the agent").count() == 1 and objective(page, "First").get_by_role("checkbox").is_checked()
+
+
 def check_day_and_night_say_that_they_werent_kept(site: Callable[..., Site]) -> None:
     s = site(normal)
     page, account = s.page, s.page.locator("#rail .account")
@@ -3319,6 +3426,36 @@ def check_day_and_night_say_that_they_werent_kept(site: Callable[..., Site]) -> 
     account.locator("[aria-pressed=true]", has_text="Night").wait_for()
     assert account.locator(".bad").count() == 0
     expected_trouble(s, "503")
+
+
+def check_a_day_or_night_that_is_saved_ends_what_was_said_of_one_before(site: Callable[..., Site]) -> None:
+    """Wherever it is saved. Another setting says nothing about it, and what
+    fails in Settings is told there alone."""
+    s = site(normal)
+    page, account, row = s.page, s.page.locator("#rail .account"), s.page.locator("#set-appearance")
+    go(page, "#/settings/appearance")
+
+    def picks(where: Locator, name: str) -> None:
+        where.get_by_role("radio", name=name, exact=True).check(force=True)
+
+    refuses, nobody = lambda route: route.fulfill(**ANSWER_503), lambda route: route.abort()  # noqa: E731
+    for ends, says, saved in ((refuses, "Not saved: Another program", "Night"), (nobody, UNKNOWN, "Day")):
+        page.route("**/api/settings", ends)
+        account.get_by_role("button", name="Night").click()
+        account.get_by_text(says).wait_for()
+        page.unroute("**/api/settings")
+        picks(page.locator("#set-motion"), "Reduced")
+        page.locator("#set-motion").get_by_text("Saved").wait_for()
+        assert account.locator(".bad").count() == 1
+        picks(row, saved)
+        row.get_by_text("Saved").wait_for()
+        account.locator(".bad").wait_for(state="detached")
+        account.locator("[aria-pressed=true]", has_text=saved).wait_for()
+    page.route("**/api/settings", refuses)
+    picks(row, "Night")
+    row.get_by_text("Not saved: Another program").wait_for()
+    assert account.locator(".bad").count() == 0
+    expected_trouble(s, "503", "ERR_FAILED")
 
 
 def is_asked_as_it_goes(s: Site, page: Page) -> bool:
@@ -3372,6 +3509,25 @@ def check_the_browser_asks_before_something_is_lost_and_not_else(site: Callable[
     expected_trouble(s, "ERR_FAILED", "ERR_INTERNET_DISCONNECTED")
 
 
+def check_the_browser_asks_for_a_change_on_its_way_only_until_it_is_over(site: Callable[..., Site]) -> None:
+    """While the browser is offline. The event stands in for a reload, which
+    without a net would lead away from the page."""
+    s = site(normal)
+    page, held, account = s.page, list[Route](), s.page.locator("#rail .account")
+    asks = lambda: page.evaluate("!dispatchEvent(new Event('beforeunload', {cancelable: true}))")  # noqa: E731
+    page.route("**/api/settings", held.append)
+    account.get_by_role("button", name="Night").click()
+    soon(page, lambda: len(held) == 1)
+    assert not asks()
+    s.context.set_offline(True)
+    assert asks()
+    held[0].fulfill(**ANSWER_503)
+    account.get_by_text("Not saved: ").wait_for()
+    assert not asks()
+    s.context.set_offline(False)
+    expected_trouble(s, "503", "ERR_INTERNET_DISCONNECTED")
+
+
 def check_a_refusal_is_told_where_the_person_is(site: Callable[..., Site], shots: Path) -> None:
     """The view that is open shows no drafts: the foot names those that came
     back, says why and that they wait, or gives the words of one that is gone."""
@@ -3419,12 +3575,13 @@ def check_a_refusal_is_told_where_the_person_is(site: Callable[..., Site], shots
     expected_trouble(s, "503", "ERR_FAILED")
 
 
-def check_a_lost_access_says_what_wasnt_saved(site: Callable[..., Site]) -> None:
-    """Only where something waited, and without a word of the vault."""
+def check_a_lost_access_says_what_may_not_be_saved(site: Callable[..., Site]) -> None:
+    """Only where something waited, and without a word of the vault. It may
+    have got there all the same."""
     s = site(normal)
     refused = {"status": 403, "json": {"error": "This account no longer has access.", "reason": "access"}}
-    for does, says in ((lambda page: add_line(page, "Ask about the seeds"), f"This account no longer has access. {WASNT}"),
-                       (lambda page: page.get_by_role("button", name="Discard").first.click(), f"This account no longer has access. {WASNT}"),
+    for does, says in ((lambda page: add_line(page, "Ask about the seeds"), f"This account no longer has access. {MAY_NOT}"),
+                       (lambda page: page.get_by_role("button", name="Discard").first.click(), f"This account no longer has access. {MAY_NOT}"),
                        (lambda page: None, "This account no longer has access.")):
         page = s.open(s.new_link())
         does(page)

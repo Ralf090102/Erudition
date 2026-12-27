@@ -14,7 +14,7 @@ import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
-const R = {doc: null, failed: null, unkept: null, railKey: "", bandKey: "", stripKey: "null", part: "", open: false, shown: false};
+const R = {doc: null, failed: null, railKey: "", bandKey: "", stripKey: "null", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
@@ -71,7 +71,7 @@ const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}`
    control. */
 export function drawRail() {
   const data = rail(), appearance = shownAppearance();
-  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, R.unkept]);
+  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, S.unkept]);
   if (key === R.railKey) return;
   R.railKey = key;
   if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
@@ -232,14 +232,13 @@ function account(given, appearance) {
   const kind = given?.name ? (/account$/i.test(given.name) ? given.name : `${given.name} account`) : null;
   const reads = isCount(given?.reads) ? `reads ${plural(given.reads, "folder")}` : null;
   const choose = value => () => look.change({appearance: value}, answer => {
-    R.unkept = answer.error ? failure("Not saved", answer, reason(answer.error)) : null;
-    if (R.unkept) say(R.unkept);
+    if (answer.error) say(S.unkept = failure("Not saved", answer, reason(answer.error)));
     drawRail();
     drawSoon();
   });
   return h("section", {class: "account"}, given?.vault ? h("p", {class: "vault"}, given.vault) : null,
     kind || reads ? h("p", {class: "small muted"}, [kind, reads].filter(Boolean).join(" · ")) : null,
-    R.unkept ? h("p", {class: "bad small"}, R.unkept) : null,
+    S.unkept ? h("p", {class: "bad small"}, S.unkept) : null,
     h("div", {class: "switch mono", role: "group", "aria-label": "Day or night"},
       [["light", "Day"], ["dark", "Night"]].map(([value, word]) => h("button", {type: "button", "aria-pressed": String(appearance === value),
         "data-k": `rail ${value}`, onclick: choose(value)}, word))));

@@ -104,8 +104,9 @@ export function startOver() {
   location.reload();
 }
 /* The server refuses this tab: `text` is all it says from now on, and whether
-   something was lost by that. Nobody may read here what it was. */
-const UNSAVED = "What you approved, discarded or added in the last seconds wasn't saved.";
+   something may be lost by that: what was on its way can have got there.
+   Nobody may read here what it was. */
+const UNSAVED = "What you approved, discarded or added in the last seconds may not be saved.";
 function leave(text) {
   if (S.out) return;
   keep("parting", isWaiting() ? `${text} ${UNSAVED}` : text);
@@ -295,31 +296,37 @@ const CHANGING = new Set([
   "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/sync", "/api/upgrade", "/api/access/apply",
   "/api/machines/switch", "/api/machines/code", "/api/machines/remove", "/api/machines/pair"]);
 const isChange = (path, body) => CHANGING.has(path) && (path !== "/api/objectives" || !!body.request);
-/* The changes without an answer, by what they ask for: `asking` is how often
-   just now, and `isOut` whether one of them may have got there. The same one
-   asked for again has the same id, until something else is changed: after Day,
-   Night is a new wish. */
-const unsaid = new Map();
-holds({asks: () => [...unsaid.values()].some(({asking}) => asking)});
+/* What a person asked for last, until it has its answer: `asking` is how often
+   just now, `at` when that ended, and `isOut` whether one of them may have got
+   there. The same asked for again has the same id. It is a new wish once
+   anything else was asked for since, whether the first is still out or not
+   (after Off and On, Off is another Off), and a minute later, by a clock that
+   goes on while the machine sleeps. `out` counts what is on its way. */
+const KEPT_MS = 60_000;
+let wish = null, out = 0;
+holds({asks: () => out > 0});
 /* When nobody answers within `CHANGE_MS` it is asked for once more. After that
    nobody knows whether it was done, unless it never left. As long as the
    server says that it is still at it, which it does sooner than that
    (`Limits.answer_wait`), the page asks on. */
 const AT_WORK = "working", UNANSWERED = ["unanswered", AT_WORK];
 async function changed(path, body, leaving = false) {
-  const what = `${path} ${JSON.stringify(body)}`, change = unsaid.get(what) ?? {id: crypto.randomUUID(), asking: 0, isOut: false};
-  for (const [other, {asking}] of unsaid) if (other !== what && !asking) unsaid.delete(other);
-  unsaid.set(what, change);
+  const what = `${path} ${JSON.stringify(body)}`;
+  if (wish?.what !== what || !wish.asking && Date.now() - wish.at > KEPT_MS) wish = {what, id: crypto.randomUUID(), asking: 0, at: 0, isOut: false};
+  const change = wish;
   const isLost = said => !!said.error && !said.status, how = {keepalive: leaving, limit: leaving ? null : CHANGE_MS, change};
   let said, tries = leaving ? 1 : 2;
+  out++;
   change.asking++;
   do {
     said = await told(path, body, {...how, isAskedAgain: tries > 1});
     tries = said.isAtWork ? 2 : tries - 1;
   } while (isLost(said) && tries && !leaving && !S.out);
+  out--;
   change.asking--;
+  change.at = Date.now();
   if (isLost(said)) return change.isOut ? {error: unsure(), isLost: true} : said;
-  if (unsaid.get(what) === change) unsaid.delete(what);
+  if (wish === change) wish = null;
   return said;
 }
 
