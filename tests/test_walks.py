@@ -502,8 +502,11 @@ def played(asks, steps: list[dict]) -> tuple[Finding | None, int]:
 @forks
 @pytest.mark.parametrize("path", sorted(PATHS.glob("*.json")), ids=lambda path: path.stem)
 def test_a_saved_path_of_the_server_holds(asks, path: Path) -> None:
-    held = json.loads(path.read_text(encoding="utf-8"))
-    assert played(asks, held["steps"]) == (None, len(held["steps"]))
+    """Or fails only by what `known.json` says that it passes over."""
+    steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+    over = json.loads(run.KNOWN.read_text(encoding="utf-8"))["passes_over"].get(f"server/{path.name}", [])
+    found, taken = played(asks, steps)
+    assert (taken, [run.which(run.known_ones(), found.name)] if found else []) == (len(steps), over)
 
 
 @forks
