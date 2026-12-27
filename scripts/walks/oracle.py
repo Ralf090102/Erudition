@@ -1405,6 +1405,7 @@ class Judge:
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
         shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else [*look.held, *(one for one in look.flashed if one not in look.held and _is_hidden(one[1]))]  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
+        says: list[str] | None = None
         at = "out" if look.at == BROWSERS_OWN or self.shows_nothing(look) else self.view(look)
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
@@ -1412,10 +1413,12 @@ class Judge:
                     continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     place = f"{at}/{where}"
-                    if how == "shown" and self.is_unread and not _is_hidden(mark) and any("Not up to date: " in text for text in self._says_at_rest(tab, look)):
-                        return
+                    if how == "shown" and self.is_unread and not _is_hidden(mark):
+                        says = self._says_at_rest(tab, look) if says is None else says
+                        if any("Not up to date: " in text for text in says):
+                            continue
                     if how == "shown" and not _is_hidden(mark):
-                        place = f"any/{where}, until it is closed" if where == BESIDE else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
+                        place = f"any/{where}, until it is closed" if where == BESIDE else "any/the way back, which names the view before" if self._names_the_one_before(tab, where, mark) else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
                     self._say("R3", place, f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def _until(self, number: int, look: Look, mark: str) -> str:
@@ -1440,6 +1443,12 @@ class Judge:
             if is_gone:
                 return ", until the person stops typing"
         return ", until its tab is shown again" if not place["follows"] and goes("() => __walk.hide(false)")[1] else ""
+
+    def _names_the_one_before(self, tab: int, where: str, mark: str) -> bool:
+        """Whether this stands in the bar for the view that the person came
+        from, whose title the browser's history entry holds."""
+        one = self.stage.tabs[tab]
+        return where in ("bar", "the history entry") and bool(one and one.run("mark => JSON.stringify(history.state?.back ?? null).includes(mark)", mark))
 
     def is_kept(self, tab: int, where: str, look: Look, mark: str) -> str:
         """Whether a part of the view, which has a question of its own, wasn't

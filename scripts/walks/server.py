@@ -387,6 +387,11 @@ def splits_first(read: Iterable[str]) -> list[str]:
     return sorted(read, key=lambda what: not what.startswith("split "))
 
 
+def words_in(heard: dict[str, Any]) -> dict[str, Any]:
+    """T3 Code's word on each thread, whenever it was heard."""
+    return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
+
+
 class Asks(Ground):
     """The ground, and the tabs that ask its server."""
 
@@ -522,13 +527,18 @@ class Try:
         if news and any([self.follow(tab) for tab in self.stage.tabs]) and (tab := next((tab for tab in self.stage.tabs if self.follow(tab)), None)):
             return self._say("R4", "changes", "a document that nothing changed keeps its tag", f"at each question another one, for {tab.account or 'the owner'}")
         lives = [tab for tab in self.stage.tabs if not tab.is_out]
-        for tab in lives:
-            for what in splits_first(tab.read):
-                kind, _, about = what.partition(" ")
-                tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
-        if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
-            self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
-        heard = self._heard() if lives else None
+        heard = None
+        for _ in range(3):
+            was = words_in(self.stage.heard()) if lives else {}
+            for tab in lives:
+                for what in splits_first(tab.read):
+                    kind, _, about = what.partition(" ")
+                    tab.read[what] = self._ready(lambda key, path, body, tab=tab: self.ask(tab, path, body), "", kind, about)
+            if any(what.startswith(("split ", "load-tree ")) for tab in lives for what in tab.read):
+                self._goes_on(QUIET)  # what was asked can have split a thread anew, which the documents tell of
+            heard = self._heard() if lives else None
+            if heard is None or words_in(heard) == was:
+                break  # a word that ran out since stands in what was read before
         if heard is None:
             return self._say("R4", "T3 Code's words", "they stand still once T3 Code says nothing new", "they were other ones at six looks") if lives else None
         groups = world.Groups.read(self.stage.vault.parent / "bin")
@@ -553,19 +563,16 @@ class Try:
     def _heard(self) -> dict[str, Any] | None:
         """T3 Code's words, once the tabs know them all: they come when they
         come, in real time. None when they never stand still."""
-        def words(heard: dict[str, Any]) -> dict[str, Any]:
-            return {thread: {**said, "at": 0} for thread, said in heard["words"].items()}
-
         for _ in range(6):
             heard = self.stage.heard()
-            if words(heard) != self.words:
-                self.words = words(heard)
+            if words_in(heard) != self.words:
+                self.words = words_in(heard)
                 self._goes_on(1.5)  # two questions at one moment get one look at everything
             for tab in self.stage.tabs:
                 self.follow(tab)
             self.stage.rests()
             now = self.stage.heard()
-            if words(now) == self.words:
+            if words_in(now) == self.words:
                 return now
         return None
 

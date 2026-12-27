@@ -1,0 +1,15 @@
+{
+  "name": "a word of T3 Code runs out while the others are heard, and what was read before is read again (from the second walk of a process on)",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "the remote is gone", "n": 7731},
+    {"do": "read", "tab": 0, "what": "split thread-shop"},
+    {"do": "read", "tab": 0, "what": "unnamed thread-shop 2026-03-10T07:10:00.000Z"},
+    {"do": "read", "tab": 0, "what": "activity 01-Projects/Bakery/Bakery.md", "then": 7.0},
+    {"do": "write", "tab": 0, "what": "turn on weather"},
+    {"do": "read", "tab": 0, "what": "objectives 01-Projects/Menu/Menu.md"},
+    {"do": "outside", "what": "a thread changes a note", "n": 1},
+    {"do": "read", "tab": 0, "what": "memories"}
+  ]
+}

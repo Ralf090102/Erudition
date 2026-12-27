@@ -1,0 +1,12 @@
+{
+  "name": ["R3", "any/the way back, which names the view before", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Menu/Menu.md"},
+    {"do": "press", "tab": 0, "k": "note 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1}
+  ],
+  "expected": "nothing of “zql4menu”, which this account may not see",
+  "seen": "the page loads itself anew, and the bar still leads back to the note by its title, which the browser's history entry held over the reload (`back` in `history.state`)"
+}
