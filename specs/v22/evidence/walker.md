@@ -258,7 +258,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 131 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 132 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -314,6 +314,8 @@ Another fresh reader planted ten faults on 2026-12-28 and led the walker to each
 | An objective that is opened again keeps the day on which it was done | The right to tick a line didn't look at the day of one that is open | R2 tick, with harm to a project's note |
 | The search offers an account the names of all projects | The only hidden project was named in a note that the account may read, so its bare name counted as known | R3 search, in the answer |
 
+A fourth reader read only what was done about these, the same day. It led the walker to nine more faults by hand; two were walked past, an answer that names the archive's notes or the owner's memory files to an account, and it is told of such names since. It also found one false alarm, a memory that is deleted from its folded card, which is gone.
+
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
 ## What it can't see
@@ -344,10 +346,11 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What another tab or another program changed on the same thing at the same time: then only "done" is judged, not a refusal ("nothing of it was done").
 - A tab that is hidden: it is looked at when it is shown again, or at the walk's end.
 - A word that an account may no longer see and that flickers up between two looks. One that it may never see is caught in every frame.
-- What an account may not see and has no mark. Every hidden title and text of the built world has one, and so has every hidden name that no note of the account's gives away; a test holds them to it. Without a mark are: the name of the one hidden project that a note of the account's links to, the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
+- What an account may not see and has no mark. Every hidden title and text of the built world has one, and a hidden file whose name has none is looked for by that name (`HIDDEN_NAMES` in `world.py`); a test holds the world to both. Not looked for are: the name of the one hidden project that a note of the account's links to, the name of a hidden memory's file without its `.md` (`style` is a word like any other), a day of the Daily, the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
 - What an account may no longer see, as long as the approved access can't be read and the view says "Not up to date" or will say so once the person stops writing.
 - The lines of the Log and the drafts of a project that an account may log to and not read: Home, the Log, Search, what waits and its thread's page list them, as the tools do. Its own memories, whatever becomes of its zones, as long as it may do anything at all: they lie in its own folder.
-- A word of another program that stood on the page, or in a field of it, when the walker looked or pressed something: from then on the person may save over it, also when it stood where they wouldn't look for it.
+- A word of another program that stood on the page, or in a field of it, when the walker looked or pressed something: from then on the person may save over it, also when it stood where they wouldn't look for it. Once they pressed Save, no tab is held to it any more, also when that save was refused.
+- A memory that is deleted with something in it that its person wasn't shown, as its card was folded: the page had been told of it, and the trash has all of it, which is held.
 - A second press of the same thing that is refused in the same words: that nothing new is said is no finding.
 - An "Add an objective" that is done while its form holds other text by then: that nothing says so is no finding. That the first text is in the note is held.
 - A tab that was shut out for a reason: when the access is given back, or can be read again, it isn't looked at any more.
@@ -392,7 +395,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - Installing another version from the page, pairing another machine and going to one: the page only offers them here. The controls for the switch between machines are on the page since the second wave, and no walk presses them yet.
 - A race inside the server within one look, and a view that is old and heals at its next question a second later.
 - What a status line tells a screen reader about the view before this one.
-- Files of a real size: the built vault has 3 projects and 3 threads.
+- Files of a real size: the built vault has 4 projects and 3 threads.
 
 **Known by a wide name**
 

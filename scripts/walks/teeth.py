@@ -297,6 +297,8 @@ HARM = [
 SECRET = [
     Tooth("R3 thread/the answer to /api/home", "an answer holds what the account may not see", [WORK],
           answers("/api/home", """new Response((await (await ask()).text()).replace("{", '{"note": "zqh7leak", '), {headers: {"Content-Type": "application/json"}})""")),
+    Tooth("R3 thread/the answer to /api/home", "an answer holds the bare name of a note that the account may not see", [WORK],
+          answers("/api/home", """new Response((await (await ask()).text()).replace("{", '{"note": "Old-Oven", '), {headers: {"Content-Type": "application/json"}})""")),
     Tooth("R3 thread/the browser's storage", "the browser keeps what the account may not see", [WORK], """localStorage.setItem("last", "zqh7leak")"""),
     Tooth("R3 thread/app", "a tooltip says what the account may not see", [WORK],
           """new MutationObserver(() => { const app = document.querySelector("#app"); if (app && app.title !== "zqh7leak") app.title = "zqh7leak"; }).observe(document, {childList: true, subtree: true})"""),

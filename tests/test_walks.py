@@ -644,6 +644,10 @@ EVERY_NOTE = re.compile(r"|---|(type|status): \w+|blocked:|# \d{4}-\d\d-\d\d|## 
 """What every note has: the names of its parts, and the words of its head that a list gives."""
 
 
+ANY_FOLDER = ("CLAUDE.md", "MEMORY.md")
+"""Files whose name says nothing of what they are about."""
+
+
 def texts_of(held: object) -> Iterator[str]:
     if isinstance(held, dict):
         for value in held.values():
@@ -671,7 +675,8 @@ def said_in(transcript: Path) -> Iterator[tuple[str, dict]]:
 
 def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
     """Every title, name and text in the world at `here` that the work account
-    may not know of, with where it stands. What it may see is read from the
+    may not know of, with where it stands. A note is named without its ending, a
+    memory with it: "style" is a word like any other. What it may see is read from the
     access that is approved, and not from what the walker holds for hidden."""
     vault, home = here / "my-vault", here / "home"
     access = tomllib.loads((vault / world.APPROVED).read_text(encoding="utf-8"))
@@ -688,6 +693,8 @@ def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
         if is_seen(rel) or rel.startswith(".erudition/"):
             continue
         yield rel, rel
+        if path.stem not in known and not rel.startswith("Daily/") and path.name not in ANY_FOLDER:
+            yield rel, path.name if rel.startswith("Memory/") else path.stem
         for line in path.read_text(encoding="utf-8").split("\n"):
             of = re.match(r"- \[\[(\w+)\]\]", line)
             if not EVERY_NOTE.fullmatch(line) and line not in (f"- [[{name}]]" for name in known) and not (rel.startswith("Daily/") and of and of[1] in projects):
@@ -695,6 +702,8 @@ def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
     for path in sorted(home.glob(".claude/projects/*/memory/*.md")):
         rel = path.relative_to(home).as_posix()
         yield rel, rel
+        if path.name not in ANY_FOLDER:
+            yield rel, path.name
         for line in path.read_text(encoding="utf-8").split("\n"):
             if not EVERY_NOTE.fullmatch(line):
                 yield rel, line
