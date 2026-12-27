@@ -94,7 +94,6 @@ async function askSplit(thread, t, limit = undefined) {
   }
   drawSoon();
   askSplit(thread, t);
-  askTree(thread, t);
 }
 
 /* How the context came to hold it: asked only while that shows, once for
