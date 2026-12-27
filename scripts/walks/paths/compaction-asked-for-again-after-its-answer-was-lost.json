@@ -1,0 +1,10 @@
+{
+  "name": "A compaction is asked for and its answers are lost, and the same press again gets the answer of the first: T3 Code was sent one message",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "compact thread-garden", "how": "Enter"},
+    {"do": "press", "tab": 0, "k": "compact thread-garden"}
+  ]
+}

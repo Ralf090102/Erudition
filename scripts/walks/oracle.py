@@ -49,6 +49,8 @@ WORDS = re.compile(r"[a-z]+x\d+(?:n\d+)?x")
 """What the walk writes itself: a word that stands nowhere else."""
 UNDONE = 9.0
 """Seconds in which the time to undo a change is over, and the change is sent and answered."""
+ONE_WISH = 59_000
+"""In ms: so long the page takes the same press again for the same wish, where nobody answered the first."""
 QUIET = 2.5
 """Seconds after which an open tab is as a new one: a question each second,
 and the two seconds that the rule gives."""
@@ -436,6 +438,9 @@ class Judge:
     """The list that each memory stood in when it was deleted, by its undo."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
+    compacted: dict[tuple[int, str], int] = field(default_factory=dict)
+    """By tab and thread: how many messages T3 Code had before a compaction was
+    asked for, once or again until it had its answer."""
     stands_refused: dict[tuple[int, str, str], str] = field(default_factory=dict)
     """What a tab said last when it was refused something, by the verb and what
     that is about: pressed again and refused in the same words, the page has
@@ -578,6 +583,8 @@ class Judge:
         self._harms(self.before)
         if step["do"] != "wait":
             self.syncs.clear()
+        if step["do"] == "server":
+            self.compacted.clear()  # another one doesn't know what the one before did
         if (step["do"], step.get("what")) == ("server", "is killed"):  # what a tab sent as it went goes with the server that hadn't done it yet
             self.claims = [claim for claim in self.claims if not claim.is_left]
             self.typed = [one for one in self.typed if not one.is_left]
@@ -1021,12 +1028,23 @@ class Judge:
     def _sends(self, thread: str) -> int:
         return sum(text.startswith(f"{thread}\n") for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/"))
 
+    def _is_asked_again(self, tab: int, path: str, body: dict[str, Any]) -> bool:
+        """Whether it is the same as the last change of the tab, which nobody
+        answered a moment ago: the page asks under the same id, and the server
+        does it once."""
+        changes, page = self.last[tab].sent, self.stage.tabs[tab]
+        now = page.run("() => __walk.now()") or 0 if page else 0
+        return bool(changes) and changes[-1]["path"] == path and json.loads(changes[-1]["body"]) == body and changes[-1]["end"] == "lost" and now - changes[-1]["ended"] < ONE_WISH
+
     def _claim_compaction(self, tab: int, thread: str) -> None:
         was, whole = self._sends(thread), self.value(tab, f"compact text {thread}")
+        is_again = self._is_asked_again(tab, "/api/compact", {"thread": thread, "instructions": whole.strip()})
+        before = self.compacted.get((tab, thread), was) if is_again else was
+        self.compacted[tab, thread] = before
 
         def holds() -> str | None:
-            if self._sends(thread) != was + 1:
-                return f"T3 Code was sent {self._sends(thread) - was} messages"
+            if self._sends(thread) != before + 1:
+                return f"T3 Code was sent {self._sends(thread) - before} messages"
             return None if any(ledger.sent(0, thread, whole)[0].whole(text, {}) for rel, text in self.disk().items() if rel.startswith("bin/t3-sent/")) else f"T3 Code wasn't sent all of “{whole}”"
 
         self._claim(tab, "compact", thread, r"Compaction asked", holds, lambda: None if self._sends(thread) == was else "T3 Code was sent a message", rights=ledger.sent(tab, thread, whole))
