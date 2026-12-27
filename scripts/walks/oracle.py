@@ -2105,6 +2105,12 @@ class Compared:
         them = [one for one in self.look.sent if one["path"] == kind and one["end"] in ("done", "refused") and one["ended"] / 1000 > self.judge.stage.elapsed - 60]
         return "as two answers crossed" if any(one["began"] < other["began"] < one["ended"] for one in them for other in them) else ""
 
+    def offers_no_look(self) -> str:
+        """What was applied here stands in the place where the page offers to look at what waits."""
+        keys = [{line[0] for line in side["app"]} for side in (self.own, self.new)]
+        is_so = any(line[3] == "Applied" for line in self.own["app"]) and "access look" in keys[1] - keys[0]
+        return "as something was applied there before" if is_so else ""
+
     def answer_was_lost(self) -> str:
         """The last change of an objective here was done, and nobody told the page so."""
         them = [one["end"] for one in self.look.sent if one["path"] == "/api/objectives"]
@@ -2153,7 +2159,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, why = "", "after a script failed"
     if not why and (why := one.has_failed()) and beside:
         name = "any"  # the rail and the title stand beside every view, as the inbox field does
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.answer_was_lost() or one.ages_went_on() or one.plan_was_of_another()
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.offers_no_look() or one.answer_was_lost() or one.ages_went_on() or one.plan_was_of_another()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))
@@ -2252,6 +2258,8 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
         fresh.run("text => __walk.fill('filter', text)", narrowed)
         stage.pass_time(0.1, only=fresh)
     in_hand = {key.replace("objective ", "menu ", 1) for key in tab.run("() => __walk.keysInHand()")}
+    if not tab.run("() => __walk.find('access plan')"):
+        in_hand.add("access look")  # it isn't gone because it was pressed
     for _ in range(8):
         own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
         rows = [tab_.run("() => document.querySelectorAll('#story .story > li').length") for tab_ in (tab, fresh)]
