@@ -657,6 +657,8 @@ class Judge:
             return  # T3 Code was asked already, which the page says, and the text stays
         if edit.startswith(FORMS) and f"save {edit}" not in look.keys():
             return  # it asks whether to drop what was typed, or its thing is gone or can't be read now: without its Save nothing goes by Enter
+        if self._is_being_saved(tab, edit, look):
+            return
         for one in self.typed:
             if one.tab == tab and one.edit == edit:
                 one.is_sent = True
@@ -675,6 +677,12 @@ class Judge:
             self._claim_reword(tab, edit)
         elif kind == "add":
             self._claim_objective(tab, edit)
+
+    def _is_being_saved(self, tab: int, edit: str, look: Look) -> bool:
+        """Whether what this form sent has no answer yet: until then its Save
+        does nothing, and what was written since stays in its field."""
+        own = [claim for claim in self.claims if claim.tab == tab and not claim.is_left and (claim.form == edit or claim.verb == "save" and edit == f"memory {claim.about}")]
+        return any(not change["end"] for claim in own for change in self.requests(claim, look))
 
     def value(self, tab: int, key: str) -> str:
         """What stands in a field of the tab now."""
@@ -708,9 +716,9 @@ class Judge:
             self._claim(tab, "restore", rest, r"It is back\.", lambda: ledger.not_back(rel, text, entries, self.disk(), self.lists.get(rest)),
                         lambda: None if trashed in self.disk() else "it isn't in the trash any more", rights=ledger.memory_gone(tab, "restore", rel, text, self.before, rest))
         elif word == "undo":
-            self._undone(tab, rest, control)
+            self._undone(tab, rest, control, look)
         elif word == "toast":
-            self._undone(tab, "", control)
+            self._undone(tab, "", control, look)
         elif word == "compact" and not key.startswith("compact text"):
             self._sent(tab, key, look) if any(one.edit == key and one.tab == tab for one in self.typed) else self._claim_compaction(tab, rest)
         elif word == "objective":
@@ -1124,7 +1132,7 @@ class Judge:
         here, there = git("rev-parse", "HEAD"), git("ls-remote", "origin", "refs/heads/main").partition("\t")[0]
         return "" if here == there else f"the remote has {there[:8] or 'nothing'}, and the vault {here[:8]}"
 
-    def _undone(self, tab: int, id: str, control: dict[str, Any]) -> None:
+    def _undone(self, tab: int, id: str, control: dict[str, Any], look: Look) -> None:
         """An Undo is pressed: what it takes back is no claim any more, and
         what was typed for it is to come back where a page gives it back."""
         says = control.get("toast") or ""
@@ -1145,7 +1153,11 @@ class Judge:
             if claim.verb == "reword":
                 self.typed = [one for one in self.typed if one.token != claim.about]
                 self.words.pop(claim.about, None)
-        for claim in [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)][-1:]:
+        done = [one for one in self.past if one.tab == tab and one.verb != "add" and one.done.search(says)]
+        alike = [one["k"] for one in look.controls if one.get("toast") == says]
+        after = len(alike) - alike.index(control["k"]) if control["k"] in alike else 1
+        """Which one of those that say the same, counted from the newest: the last ones done have the messages."""
+        for claim in done[-after:][:1]:
             self.past.remove(claim)
             self.typed = [one for one in self.typed if not one.is_sent or one.tab != tab or one.token != claim.about]
             self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights)

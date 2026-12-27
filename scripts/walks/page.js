@@ -168,15 +168,19 @@
     const saysNo = status !== 200 || !!said?.error || !!said?.refused || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
     return saysNo ? "refused" : said?.unsure ? "unsure" : "done";
   }
+  /* The changes that got to the server, by the ids the page gave them: asked for again it gives the same answer, so nobody else may refuse one. */
+  const arrived = new Set();
   async function answered(url, options, path, signal, fault, own) {
     const hidden = secrets;
     if (signal?.aborted) throw signal.reason;
-    if (fault?.how === "refused") {  // the server broke, or something before it said no: nothing was done
+    const change = options.headers?.["X-Erudition-Change"];
+    if (fault?.how === "refused" && !arrived.has(change)) {  // the server broke, or something before it said no: nothing was done
       own.end = "refused";
       return new Response(JSON.stringify({error: "That didn't work."}), {status: fault.status, headers: {"Content-Type": "application/json"}});
     }
     if (fault?.how === "failed") throw new TypeError("Failed to fetch");
     if (fault?.how === "held") await Promise.race([wait(fault.ms), never(signal)]);
+    if (change) arrived.add(change);
     const {answer, body} = await Promise.race([carried(url, options), aborted(signal)]);
     if (fault?.how === "slow") await Promise.race([wait(fault.ms), never(signal)]);
     if (fault?.how === "lost") throw new TypeError("Failed to fetch");

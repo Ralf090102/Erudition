@@ -1,0 +1,15 @@
+{
+  "name": "Two memories are deleted one after the other, and the Undo of the first is pressed while both say Deleted",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold to tidy"},
+    {"do": "press", "tab": 0, "k": "same delete 565d6942a5ee536b755f5b260b81f250"},
+    {"do": "press", "tab": 0, "k": "same sure 565d6942a5ee536b755f5b260b81f250", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "same delete 129b0ae1e154cdab3435563d98c88d2f"},
+    {"do": "press", "tab": 0, "k": "same sure 129b0ae1e154cdab3435563d98c88d2f", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "toast 1"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

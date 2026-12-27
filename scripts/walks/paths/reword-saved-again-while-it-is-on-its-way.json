@@ -1,0 +1,14 @@
+{
+  "name": "An objective is reworded, and before the answer is there again in the same form: Save waits, and the later words stay in the form",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "net", "tab": 0, "on": "write", "how": "never", "then": 0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Scrub typedx1x the oven", "send": true, "then": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Scrub typedx2x the oven", "send": true, "then": 0},
+    {"do": "wait", "then": 14.0}
+  ]
+}
