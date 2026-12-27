@@ -666,8 +666,10 @@ class Judge:
         gone = self.shut_out(tab) or (", as its page took the server for gone" if look and "has stopped" in look.out else ", as its server was gone when the tab went" if not self.stage.pid
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
         if is_asked and look:
-            self.claims = [claim for claim in self.claims if claim.tab != tab or claim.verb == "sign out" or any(change["end"] == "done" for change in self.requests(claim, look))]
+            stays = [claim for claim in self.claims if claim.tab != tab or claim.verb == "sign out" or any(change["end"] == "done" for change in self.requests(claim, look))]
             """The browser asked, and the person went all the same: of what had no answer yet nothing is claimed."""
+            self.late += [right for claim in self.claims if claim not in stays and gone for right in claim.rights]
+            self.claims = stays
         self._goes_with_its_page(tab, gone, look)
 
     def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
