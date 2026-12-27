@@ -614,9 +614,8 @@ class Judge:
 
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
-        goes with it once the browser asked, also what a save left in its
-        field, was refused in another view or still waits for its answer, and
-        is gone already where the tab was shut out."""
+        goes with it once the browser asked, all but what was saved by then,
+        and is gone already where the tab was shut out."""
         self.left.pop(tab, None)
         self.no_more.pop(tab, None)
         is_out = look is not None and self.shows_nothing(look) or tab in self.ended
@@ -625,7 +624,7 @@ class Judge:
 
         def is_its_persons(one: Typed) -> bool:
             if is_asked:
-                return one.token in there or one.token in refused or bool(look and look.open)
+                return not any(change["end"] == "done" and one.token in change["body"] for change in (look.sent if look else []))
             return one.token in there and one.token in refused
 
         for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or is_its_persons(one))]:
@@ -1347,7 +1346,7 @@ class Judge:
             if claim.toast and self._is_anothers_failure(claim, look):
                 claim.not_its |= {text for text in new if claim.failed.search(text)}
                 new = [text for text in new if text not in claim.not_its]
-            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out, look.text if self.place(look) == "out" else ""]
+            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out, look.text if self.shows_nothing(look) else ""]
             if self._is_unsure(claim, look, said):
                 self.claims.remove(claim)
                 self._isnt_kept(claim)

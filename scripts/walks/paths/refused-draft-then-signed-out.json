@@ -1,5 +1,5 @@
 {
-  "name": "A draft's approval is refused after the person went on and signed out: known as R2-3",
+  "name": "A draft's approval is refused after the person went on and signed out",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
