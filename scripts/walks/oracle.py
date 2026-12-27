@@ -706,6 +706,8 @@ class Judge:
         self.typed = [one for one in self.typed if one.tab != tab or one.edit != edit]
 
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
+        if control["off"]:
+            return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
         word, _, rest = key.partition(" ")
         if key.startswith(("add ", "do reword ")):
             named = key.removeprefix("add ").removeprefix("do reword ")
@@ -769,7 +771,9 @@ class Judge:
 
     def _claim(self, tab: int, verb: str, about: str, done: str, holds: Callable[[], str | None], undone: Callable[[], str | None], toast: str = "", row: str = "",
                rights: Iterable[ledger.Right] = (), goes: str = "", asks: str = "") -> None:
-        self.claims = [one for one in self.claims if (one.tab, one.about) != (tab, about) or one.verb.removeprefix("undo ") != verb.removeprefix("undo ") and not one.verb.startswith("undo ")]
+        before = [one for one in self.claims if (one.tab, one.about) == (tab, about) and (one.verb.removeprefix("undo ") == verb.removeprefix("undo ") or one.verb.startswith("undo "))]
+        is_amid = self._waits(before)
+        self.claims = [one for one in self.claims if one not in before]
         failed = re.compile("|".join([NOT_DONE.get(verb.removeprefix("undo "), "Not saved"), *([NOT_UNDONE] if verb.startswith("undo ") else [])]), re.IGNORECASE)
         meanwhile = [one for one in self.claims if one.tab != tab and one.about == about]
         for one in meanwhile:
@@ -780,8 +784,13 @@ class Judge:
         since = self.last.get(tab)
         told, page = "\n".join([since.text if since else "", *self.refusals.get(tab, ())]), self.stage.tabs[tab]
         at = page.run("() => __walk.now()") or 0 if page else 0
-        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, list(rights), asks, goes, row, toast, self.stage.elapsed, since=since, others=len(meanwhile), told=told, at=at))
+        self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, list(rights), asks, goes, row, toast, self.stage.elapsed, since=since, others=len(meanwhile) + is_amid, told=told, at=at))
         self.ledger.rights += self.claims[-1].rights
+
+    def _waits(self, claims: list[Claim]) -> bool:
+        """Whether one of these has no answer yet: it can still be done, also
+        when what was pressed after it is refused."""
+        return any(not change["end"] for claim in claims if (look := self.last.get(claim.tab)) for change in self.requests(claim, look))
 
     def _claim_drafts(self, tab: int, verb: str, ids: list[str], look: Look) -> None:
         for one in self.typed:
@@ -1043,7 +1052,7 @@ class Judge:
         elif name == "open_in_threads":
             wanted = control["on"] is not True
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
-        self._chosen_anew(name, account)
+        is_amid = self._chosen_anew(name, account)
 
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(name)
@@ -1051,11 +1060,15 @@ class Judge:
         self._claim(tab, "set", name, r"^Saved$", lambda: None if held() == wanted or held() is None and wanted == ledger.UNSET[name] else f"the settings hold {held()!r}, not {wanted!r}",
                     lambda: None if held() == was or was is None and held() != wanted else f"the settings hold {held()!r}", row=row or f"set-{name}",
                     rights=ledger.setting(tab, account, name, self.before.get(f"my-vault/{world.SETTINGS}", "")))
+        self.claims[-1].others += is_amid
 
-    def _chosen_anew(self, name: str, account: str) -> None:
-        """What was chosen for this setting before, in any tab, holds no longer."""
+    def _chosen_anew(self, name: str, account: str) -> bool:
+        """What was chosen for this setting before, in any tab, holds no longer.
+        Whether one of these waits for its answer."""
         accounts = {number: tab.account or "personal" for number, tab in enumerate(self.stage.tabs) if tab}
-        self.claims = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) != ("set", name, account)]
+        before = [one for one in self.claims if (one.verb, one.about, accounts.get(one.tab)) == ("set", name, account)]
+        self.claims = [one for one in self.claims if one not in before]
+        return self._waits(before)
 
     def set_typed(self, tab: int, key: str, value: str) -> None:
         """A number or a colour was typed and left: from here on it is a setting."""
@@ -1065,13 +1078,14 @@ class Judge:
         def held() -> Any:
             return json.loads(self.disk().get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
 
-        self._chosen_anew(key, account)
+        is_amid = self._chosen_anew(key, account)
         was = json.loads(self.before.get(f"my-vault/{world.SETTINGS}", "{}") or "{}").get(account, {}).get(key)
         if value == str(ledger.UNSET.get(key) if was is None else was):
             return  # it says so already
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}",
                     lambda: None if held() == was or was is None and str(held()) != value else f"the settings hold {held()!r}", row=f"set-{key}",
                     rights=ledger.setting(tab, account, key, self.before.get(f"my-vault/{world.SETTINGS}", "")))
+        self.claims[-1].others += is_amid
 
     def _claim_fold(self, tab: int, group: str, is_open: bool) -> None:
         """A group is open or folded for the account from here on. The page
