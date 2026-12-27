@@ -1303,7 +1303,7 @@ class Judge:
             """What a row of the settings says of itself, which the page then says to all."""
             if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in since):
                 elsewhere |= {text for _, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
-            new = claim.heard + [text for _, where, text in since if claim.row in ("", where) and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
+            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]

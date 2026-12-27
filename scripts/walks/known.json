@@ -57,6 +57,8 @@
   "passes_over": {
     "compaction-never-answered.json": ["open/R4-21.json"],
     "day-ends-after-many-comparisons.json": ["open/R2-9.json"],
+    "draft-behind-show-all-while-a-note-is-held.json": ["open/R2-7.json"],
+    "draft-sent-from-a-form-that-says-it-is-gone.json": ["open/errors-1.json"],
     "inputs-asked-as-sessions-read.json": ["open/R4-5.json"],
     "late-news-once-the-net-is-back.json": ["open/R2-5.json"],
     "lines-of-the-log-for-one-who-may-log.json": ["open/R3-2.json"],
