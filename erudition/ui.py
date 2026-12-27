@@ -35,6 +35,7 @@ import functools
 import hashlib
 import hmac
 import html
+import http.client
 import itertools
 import json
 import os
@@ -48,7 +49,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import webbrowser
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -901,14 +901,24 @@ def _take_the_first_refusal(knocking: socket.socket) -> None:
         ioctl(knocking.fileno(), 0x98000011, said, len(said), None, 0, ctypes.byref(written), None, None)
 
 
+def _knock(port: int, within: float = _KNOCK_SECONDS) -> socket.socket:
+    """A connection to `port`, or OSError when nobody takes it."""
+    knocking = socket.socket()
+    try:
+        _take_the_first_refusal(knocking)
+        knocking.settimeout(within)
+        knocking.connect((LOOPBACK, port))
+        return knocking
+    except BaseException:
+        knocking.close()
+        raise
+
+
 def _is_held(port: int) -> bool:
     """Whether a program takes the connections to `port`."""
     try:
-        with socket.socket() as knocking:
-            _take_the_first_refusal(knocking)
-            knocking.settimeout(_KNOCK_SECONDS)
-            knocking.connect((LOOPBACK, port))
-            return True
+        _knock(port).close()
+        return True
     except TimeoutError:
         # platform: a listener whose queue is full gives no answer; on Windows it refuses, and no answer is a port nobody listens on, where the first refusal couldn't be taken
         return sys.platform != "win32"
@@ -948,16 +958,18 @@ def _runs(state: dict[str, Any]) -> bool:
         began is None or updates.process_began(pid) in (began, None, updates.NOT_OURS))
 
 
-def _is_reached(state: dict[str, Any], within: float) -> bool:
-    """Whether the server that `ui.json` named takes connections, or does so
-    `within` seconds. One that was killed is known at once by its process."""
+def _reach(state: dict[str, Any], within: float) -> socket.socket | None:
+    """A connection to the server that `ui.json` named, None when it takes
+    none `within` seconds. One that was killed is known at once by its process."""
     until = time.monotonic() + within
-    while not _is_held(state["port"]):
-        # platform: Windows refuses a connection also when a listener's queue is full, so there a server that runs is knocked at again.
-        if sys.platform != "win32" or not _runs(state) or time.monotonic() > until:
-            return False
+    while True:
+        try:
+            return _knock(state["port"], _KNOCK_SECONDS if sys.platform == "win32" else within)
+        except OSError:
+            # platform: Windows refuses a connection also when a listener's queue is full, so there a server that runs is knocked at again.
+            if sys.platform != "win32" or not _runs(state) or time.monotonic() > until:
+                return None
         time.sleep(0.05)
-    return True
 
 
 @dataclass(frozen=True)
@@ -2892,17 +2904,22 @@ def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = Fa
 
 def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any]) -> dict[str, Any] | None:
     """A control request to the server `state` describes; None without a
-    usable answer."""
-    if not _is_reached(state, timeout):
+    usable answer. It goes over the connection that was taken: a server that
+    is just ending may refuse the next one, and Windows tries that for 2 s."""
+    reached = _reach(state, timeout)
+    if reached is None:
         return None
-    origin = f"http://{LOOPBACK}:{state['port']}"
-    request = urllib.request.Request(f"{origin}/control/{path}", json.dumps(body).encode(), {
-        "Origin": origin, "Content-Type": "application/json", CONTROL_HEADER: state["control"]})
-    try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
-            answer = json.loads(response.read())
-    except (OSError, ValueError, RecursionError):
-        return None
+    asking = http.client.HTTPConnection(LOOPBACK, state["port"])
+    with reached:
+        reached.settimeout(timeout)
+        asking.sock = reached
+        try:
+            asking.request("POST", f"/control/{path}", json.dumps(body).encode(), {
+                "Origin": f"http://{LOOPBACK}:{state['port']}", "Content-Type": "application/json", CONTROL_HEADER: state["control"], "Connection": "close"})
+            response = asking.getresponse()
+            answer = json.loads(response.read()) if response.status == 200 else None
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            return None
     return answer if isinstance(answer, dict) else None
 
 

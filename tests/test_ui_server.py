@@ -795,9 +795,44 @@ def test_a_process_that_got_the_dead_servers_number_is_not_the_server(vault, mon
         monkeypatch.setattr(updates, "process_began", lambda _: updates.NOT_OURS)
     says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "began": updates.process_began(os.getpid()) if began == "its own time" else began}
     begun = time.monotonic()
-    assert ui._is_reached(says, 1) is False
+    assert ui._reach(says, 1) is None
     assert (time.monotonic() - begun > 1) is (runs and sys.platform == "win32")
     assert ui._leaving(says, ui.Limits())() is runs
+
+
+def test_a_server_is_asked_over_the_connection_it_took():
+    """One that was just killed takes a knock and refuses what comes a moment
+    later, which on Windows is tried again for two seconds. Here nobody
+    listens any more once a connection is taken."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    port, asked = listener.getsockname()[1], []
+
+    def answers_once() -> None:
+        taken, _ = listener.accept()
+        listener.close()
+        with taken, taken.makefile("rb") as lines:
+            asked.append(lines.readline())
+            taken.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{"ok": true}')
+            lines.read()
+
+    threading.Thread(target=answers_once, daemon=True).start()
+    begun = time.monotonic()
+    assert ui._ask({"pid": None, "port": port, "control": "x"}, "bind", 2, {}) == {"ok": True}
+    assert asked == [b"POST /control/bind HTTP/1.1\r\n"] and time.monotonic() - begun < 1
+
+
+@pytest.mark.parametrize("said", [b"", b"garbage\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{}", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]",
+                                  b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\n{}"])
+def test_another_program_at_the_port_is_no_answer(said):
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def answers() -> None:
+            taken, _ = listener.accept()
+            with taken:
+                taken.recv(65536)
+                taken.sendall(said)
+
+        threading.Thread(target=answers, daemon=True).start()
+        assert ui._ask({"pid": None, "port": listener.getsockname()[1], "control": "x"}, "bind", 2, {}) is None
 
 
 def _stops_nobody(start, vault: Path) -> None:
