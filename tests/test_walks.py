@@ -13,6 +13,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from collections.abc import Callable, Iterator
@@ -792,6 +793,18 @@ def test_the_sweeper_ends_what_it_was_told_of_and_what_that_started_and_nothing_
         for one in (told, *strangers):
             one.kill()
             one.wait()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS empties its temporary folder by night")
+def test_the_runs_folder_lies_where_macos_deletes_nothing_by_night(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At 03:35 it deletes what was neither read nor written for three days,
+    and the files of the built world carry days of long ago. That it does so
+    was seen in a run over that minute, and isn't shown here."""
+    emptied = Path(os.confstr(65537) or "").resolve()  # CS_DARWIN_USER_TEMP_DIR
+    monkeypatch.setattr(tempfile, "tempdir", str(emptied))
+    with run.a_run() as (folder, _tell):
+        assert folder.is_dir() and emptied not in folder.parents
+    assert not folder.exists()
 
 
 @forks

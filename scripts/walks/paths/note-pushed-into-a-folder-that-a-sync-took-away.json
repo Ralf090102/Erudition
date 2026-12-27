@@ -1,0 +1,13 @@
+{
+  "name": "All notes of a project are deleted and the deletion is synced, and then another machine pushes a new note of it: the next sync brings it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a note is deleted", "n": 3, "about": "01-Projects/Garden/Garden.md", "then": 0.3},
+    {"do": "outside", "what": "a note is deleted", "n": 3, "about": "01-Projects/Garden/Beds.md", "then": 0.3},
+    {"do": "outside", "what": "a note is deleted", "n": 3, "about": "01-Projects/Garden/zqh7plot.md", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "sync", "how": "click", "then": 6.0},
+    {"do": "outside", "what": "another machine pushes", "n": 7, "then": 0.5},
+    {"do": "press", "tab": 0, "k": "sync", "how": "click", "then": 6.0}
+  ]
+}

@@ -756,6 +756,7 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
     path = other / "01-Projects/Garden" / f"From-{n}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
     path.write_text(text := f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
     stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text
     git(other, "add", "-A")
