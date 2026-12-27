@@ -486,6 +486,32 @@ def test_a_killed_server_is_replaced(start, vault):
     assert state(vault)["pid"] != dead.pid
 
 
+@pytest.mark.parametrize("by_link", [False, True], ids=["in a terminal", "by a link that is asked for"])
+def test_a_start_after_a_kill_takes_as_long_as_one_where_no_server_was(start, vault, monkeypatch, by_link):
+    """The best of three each, by turns, so both have the machine as it is.
+    Asking the dead server cost 2.5 s and 5 s on Windows, whatever the machine.
+    `launch_server` starts the real server here, but in this test's ports."""
+    servers: list[Ui] = []
+    monkeypatch.setattr(ui.launch, "launch_server", lambda _: servers.append(start("--background")))
+
+    def seconds() -> float:
+        begun = time.monotonic()
+        if by_link:
+            ui.link_for(vault, "personal", None, begun + 60)
+        else:
+            servers.append(start().ready())
+        return time.monotonic() - begun
+
+    anew, after_a_kill = [], []
+    for _ in range(3):
+        anew.append(seconds())
+        servers[-1].kill()
+        after_a_kill.append(seconds())
+        servers[-1].kill()
+        (vault / ".erudition/ui.json").unlink()
+    assert min(after_a_kill) < 1.5 * min(anew) + 1, (anew, after_a_kill)
+
+
 @EITHER_WAY
 @pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 3}])
 def test_a_server_of_another_version_is_replaced(start, vault, theirs):
@@ -646,15 +672,30 @@ def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
             connection.close()
 
 
+def paused(pid: int, is_so: bool) -> None:
+    """Stops the process `pid` where it is, or lets it go on."""
+    if sys.platform != "win32":
+        os.kill(pid, signal.SIGSTOP if is_so else signal.SIGCONT)
+        return
+    import ctypes
+
+    # platform: Windows has no signal for it; what its Task Manager's "suspend" calls takes a handle with PROCESS_SUSPEND_RESUME.
+    kernel32, ntdll = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel32.OpenProcess(0x0800, False, pid))
+    assert handle.value, ctypes.get_last_error()
+    assert (ntdll.NtSuspendProcess if is_so else ntdll.NtResumeProcess)(handle) == 0
+    kernel32.CloseHandle(handle)
+
+
 @EITHER_WAY
-@pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
 def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, vault):
     """The machine is busy, or the process was paused: it is still this
     vault's server, and its address and logins stay."""
     old = in_background(start, vault)
     logins = used_logins(vault)
-    os.kill(old.pid, signal.SIGSTOP)
-    waking = threading.Timer(1.5, os.kill, (old.pid, signal.SIGCONT))
+    paused(old.pid, True)
+    waking = threading.Timer(1.5, paused, (old.pid, False))
     waking.start()
     try:
         beside = start(probe=0.5, port_wait=15).ready()
@@ -664,6 +705,83 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
     assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.pid
     assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
+
+
+def test_that_nobody_listens_on_a_port_is_known_at_once():
+    """The best of five. A start knocks at its port several times, and each
+    knock took a quarter of a second on Windows, whatever the machine."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    took = []
+    for _ in range(5):
+        begun = time.monotonic()
+        assert not ui._is_held(port)
+        took.append(time.monotonic() - begun)
+    assert min(took) < ui._KNOCK_SECONDS / 2, took
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a full queue refuses, as a port nobody listens on does")
+def test_a_server_that_is_too_busy_to_take_a_connection_is_asked_again(vault):
+    """Its queue is full for a second. Taken for dead, it would be joined by another."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    path = vault / ".erudition/ui.json"
+    ui._write_state(path, server, "personal")
+    waiting: list[socket.socket] = []
+    try:
+        with contextlib.suppress(OSError):
+            while len(waiting) < 1000:
+                waiting.append(socket.create_connection(server.server_address[:2], timeout=0.3))
+        assert 0 < len(waiting) < 1000 and not ui._is_held(server.server_port)
+        serving = threading.Timer(1, server.serve_forever, (0.05,))
+        serving.start()
+        link = ui._running_link(path, ui.Limits(probe=15), "personal")
+        assert link is not None and link.startswith(f"http://127.0.0.1:{server.server_port}/")
+        server.shutdown()
+        serving.join()
+    finally:
+        for connection in waiting:
+            connection.close()
+        server.server_close()
+
+
+def test_a_server_that_answers_is_the_vaults_whatever_its_number(start, vault):
+    """One that runs in WSL has its number there, and is reached from Windows."""
+    running = start().login()
+    ended = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
+    ended.wait(20)
+    (vault / ".erudition/ui.json").write_text(json.dumps({**state(vault), "pid": ended.pid}), encoding="utf-8")
+    beside = start().ready()
+    assert beside.port == running.port and beside.ends() == 0
+    running.home()
+
+
+def test_starts_at_the_same_moment_after_a_kill_leave_one_server(start, vault):
+    start().login().kill()
+    together = [start() for _ in range(5)]
+    for one in together:
+        one.ready()
+    assert len({one.port for one in together}) == 1
+    until = time.monotonic() + 20
+    while sum(one.process.poll() is None for one in together) > 1 and time.monotonic() < until:
+        time.sleep(0.05)
+    left = [one for one in together if one.process.poll() is None]
+    assert [one.pid for one in left] == [state(vault)["pid"]]
+
+
+def test_another_vaults_server_at_the_dead_ones_port_is_not_taken_for_its_own(start, tmp_path, vault, monkeypatch):
+    dead = start().login()
+    dead.kill()
+    mine = dict(os.environ)
+    (tmp_path / "other").mkdir()
+    other = ui_world.build(tmp_path / "other", monkeypatch)
+    ui_world.write(other, ".erudition/ui-address.json", json.dumps({"port": dead.port}))
+    neighbour = start().login()
+    own = start(env=mine).login()
+    assert own.port != neighbour.port
+    assert (state(vault)["pid"], state(other)["pid"]) == (own.pid, neighbour.pid)
+    own.home()
+    neighbour.home()
 
 
 def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):

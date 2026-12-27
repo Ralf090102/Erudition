@@ -43,6 +43,7 @@ import re
 import secrets
 import socketserver
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -135,7 +136,7 @@ _NEWS, _ROUND = range(2)
 """What an ask is for, the first in line first."""
 TOPICS_A_QUESTION = 8
 TAG_HEADER = "X-Erudition-Tag"
-# platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
+# platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails, unless the socket is told not to (_take_the_first_refusal); an accepted one takes no time on any system.
 _KNOCK_SECONDS = 0.25
 
 
@@ -876,10 +877,28 @@ class Address:
         self.kept = port
 
 
+def _take_the_first_refusal(knocking: socket.socket) -> None:
+    """Has a connect of `knocking` fail at the first refusal. A Windows that
+    can't be told so goes on trying."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        # platform: SIO_TCP_INITIAL_RTO with TCP_INITIAL_RTO_PARAMETERS: the usual time for an answer, and no second try. Python's own `ioctl` doesn't know it.
+        said, written = struct.pack("HBx", 0xFFFF, 0xFE), wintypes.DWORD()
+        ioctl = ctypes.WinDLL("ws2_32").WSAIoctl
+        ioctl.argtypes = [ctypes.c_size_t, wintypes.DWORD, ctypes.c_char_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                          ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p, ctypes.c_void_p]
+        ioctl(knocking.fileno(), 0x98000011, said, len(said), None, 0, ctypes.byref(written), None, None)
+
+
 def _is_held(port: int) -> bool:
     """Whether a program takes the connections to `port`."""
     try:
-        with socket.create_connection((LOOPBACK, port), _KNOCK_SECONDS):
+        with socket.socket() as knocking:
+            _take_the_first_refusal(knocking)
+            knocking.settimeout(_KNOCK_SECONDS)
+            knocking.connect((LOOPBACK, port))
             return True
     except TimeoutError:
         # platform: a listener whose queue is full gives no answer; on Windows a port nobody listens on is as slow to say so
@@ -891,8 +910,28 @@ def _is_held(port: int) -> bool:
 def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
     """Whether the server that `ui.json` named may still give its port back:
     its process runs, and `port_wait` seconds aren't over."""
-    pid, until = state.get("pid"), time.monotonic() + limits.port_wait
-    return lambda: type(pid) is int and 0 < pid < 2**31 and time.monotonic() < until and logline._pid_alive(pid)
+    until = time.monotonic() + limits.port_wait
+    return lambda: time.monotonic() < until and _runs(state)
+
+
+def _runs(state: dict[str, Any]) -> bool:
+    """Whether a process of this machine has the number of the server that
+    `ui.json` named. One in WSL has its number there, and is reached from
+    Windows all the same."""
+    pid = state.get("pid")
+    return type(pid) is int and 0 < pid < 2**31 and logline._pid_alive(pid)
+
+
+def _is_reached(state: dict[str, Any], within: float) -> bool:
+    """Whether the server that `ui.json` named takes connections, or does so
+    `within` seconds. One that was killed is known at once by its process."""
+    until = time.monotonic() + within
+    while not _is_held(state["port"]):
+        # platform: Windows refuses a connection also when a listener's queue is full, so there a server that runs is knocked at again.
+        if sys.platform != "win32" or not _runs(state) or time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 @dataclass(frozen=True)
@@ -2723,6 +2762,8 @@ def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = Fa
 def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any]) -> dict[str, Any] | None:
     """A control request to the server `state` describes; None without a
     usable answer."""
+    if not _is_reached(state, timeout):
+        return None
     origin = f"http://{LOOPBACK}:{state['port']}"
     request = urllib.request.Request(f"{origin}/control/{path}", json.dumps(body).encode(), {
         "Origin": origin, "Content-Type": "application/json", CONTROL_HEADER: state["control"]})
