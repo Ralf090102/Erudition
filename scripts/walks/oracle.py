@@ -1163,6 +1163,7 @@ class Judge:
         self._claim(tab, "set", key, r"^Saved$", lambda: None if str(held()) == value else f"the settings hold {held()!r}, not {value}",
                     lambda: None if held() == was or was is None and str(held()) != value else f"the settings hold {held()!r}", row=f"set-{key}",
                     rights=ledger.setting(tab, account, key, self.before.get(f"my-vault/{world.SETTINGS}", "")))
+        self.claims[-1].asks = value
         self.claims[-1].others += is_amid
 
     def _claim_fold(self, tab: int, group: str, is_open: bool) -> None:
@@ -1753,6 +1754,9 @@ class Judge:
         own = self.requests(claim, look)
         is_refused = own[-1]["end"] in ("refused", "failed", "lost") if own else self.stopped.get(claim.tab, -1) >= claim.began
         """A page that knows that its server is gone doesn't even ask."""
+        before = [one for one in look.sent if one["path"] == ASKS["set"][0] and claim.about in one["body"] and one["end"] == "done" and one["ended"] / 1000 >= claim.began]
+        if claim.verb == "set" and claim.asks and before and not own:
+            return ", as only the one before was saved"
         if claim.since and is_refused and (is_out or look.at.partition("?")[0] != claim.since.at.partition("?")[0]):
             return ", refused after the person went on"
         if claim.toast and is_refused and not any(claim.about in key.split() for key in look.keys()):
@@ -2083,6 +2087,12 @@ class Compared:
         them = [one for one in self.look.sent if one["path"] == kind and one["end"] in ("done", "refused") and one["ended"] / 1000 > self.judge.stage.elapsed - 60]
         return "as two answers crossed" if any(one["began"] < other["began"] < one["ended"] for one in them for other in them) else ""
 
+    def answer_was_lost(self) -> str:
+        """The last change of an objective here was done, and nobody told the page so."""
+        them = [one["end"] for one in self.look.sent if one["path"] == "/api/objectives"]
+        is_so = self.judge.place(self.look) == "objectives" and them[-1:] == ["lost"]
+        return "after the answer to its last change was lost" if is_so else ""
+
 
 def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     """Whether an open tab shows something else than a new one, once more after
@@ -2125,7 +2135,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         where, why = "", "after a script failed"
     if not why and (why := one.has_failed()) and beside:
         name = "any"  # the rail and the title stand beside every view, as the inbox field does
-    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.ages_went_on() or one.plan_was_of_another()
+    why = why or one.wasnt_read() or one.differs_in_one_thing() or one.session_is_new() or one.was_answered_elsewhere() or one.answers_crossed() or one.answer_was_lost() or one.ages_went_on() or one.plan_was_of_another()
     told = [each for whose in ("the open tab", "a new tab") for each in [each for each in one.found if each[1] == whose][:3]]
     lines = [f"{whose} shows “{text[:160]}”" for _, whose, text in told]
     return Finding("R4", "/".join(filter(None, (name, where))) + (f", {why}" if why else ""), "the open tab shows what a new one shows", "; ".join(lines))

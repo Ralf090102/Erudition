@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "objectives/bar", "press toast *"],
+  "name": ["R4", "objectives/bar, after the answer to its last change was lost", ""],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},
