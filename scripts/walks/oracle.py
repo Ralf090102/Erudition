@@ -1494,8 +1494,9 @@ class Judge:
             new = claim.heard + [text for at, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and is_its[at, text] and where != "toasts" and claim.is_told_there(where, text)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
-            if claim.toast and self._is_anothers_failure(claim, look):
-                beside_it = {text for _, where, text in since if where == claim.row}
+            is_done = claim.verb == "set" and [one["end"] for one in self.requests(claim, look)][-1:] == ["done"]
+            if (claim.toast or is_done) and self._is_anothers_failure(claim, look):
+                beside_it = {text for _, where, text in since if where == claim.row and where != "said"}
                 claim.not_its |= {text for text in new if claim.failed.search(text) and text not in beside_it}
                 new = [text for text in new if text not in claim.not_its]
             said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its and claim.is_told_there("toast", text)] + [look.out, look.text if self.shows_nothing(look) else ""]
@@ -2032,6 +2033,13 @@ class Compared:
         is_so = self.region() == "app/What changes" and len(since) > 1 and before[-1:] == since[-1:]
         return "as what waits was gone for a moment" if is_so else ""
 
+    def was_between(self) -> str:
+        """The table of the access was loaded while something else waited than
+        before and since, and Home, whose news it follows, never heard of that."""
+        at_home, at_table, now = ([what for at, what in self.judge.wanted if round(at, 3) < asked][-1:] for asked in (self.was_asked("/api/home"), self.was_asked("/api/access"), float("inf")))
+        is_so = self.judge.place(self.look) == "settings access" and at_home == now != at_table
+        return "as what waits was gone for a moment" if is_so else ""
+
     def ages_went_on(self) -> str:
         """The view says how long ago something was, and is drawn anew only when it changed."""
         said = {whose: {AGE.sub("ago", text) for _, side, text in self.found if side == whose} for whose in ("the open tab", "a new tab")}
@@ -2153,7 +2161,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
         stage.settle(QUIET)
         again = Compared(judge, tab, look, *_twice(judge, tab, look, late))
         if not again.found or tab.run("() => __walk.forms()"):  # a form that only this tab has came up again with what it missed
-            where, why = "", "until its tab is shown again"
+            where, why = "", one.was_between() or "until its tab is shown again"
         else:
             one, where = again, again.region()
     elif is_followed:

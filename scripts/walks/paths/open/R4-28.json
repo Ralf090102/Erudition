@@ -1,5 +1,6 @@
 {
   "name": ["R4", "settings access/app/What changes, as what waits was gone for a moment", ""],
+  "also": [["R4", "settings access, as what waits was gone for a moment", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

@@ -1,0 +1,11 @@
+{
+  "name": "Night is chosen in the rail just as the server of a work account begins anew: it is refused, and the page loads itself anew over the refusal (R2-16 with a setting).",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 503, "then": 0},
+    {"do": "server", "what": "starts again", "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click", "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}
