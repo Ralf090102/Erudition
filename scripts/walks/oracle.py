@@ -1515,7 +1515,7 @@ class Judge:
                 self.claims.remove(claim)
                 is_said = any(claim.done.search(text) for text in said)
                 if not failed and (is_said or not claim.others):
-                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS, "" if is_said else self._elsewhere(claim, look))
+                    self._hold(claim, claim.holds(), "the page says “Undone.”" if is_said else "Undo was pressed, and nothing says that it failed", AS_IT_WAS, "" if is_said else self._elsewhere(claim, look) or self._went_last(claim, look))
             elif claim.verb.startswith("undo"):
                 self.claims.remove(claim)
                 if not claim.others:
@@ -1697,6 +1697,13 @@ class Judge:
         own = self.requests(claim, look)
         is_told_away = claim.verb.removeprefix("undo ") in ("tick", "move", "reword") and not any(key.startswith("objective ") for key in look.keys())
         return ", refused in a view that doesn't show it" if is_told_away and own and own[-1]["end"] not in ("", "done") else ""
+
+    def _went_last(self, claim: Claim, look: Look) -> str:
+        """Whether an objective was to go back before a line that its note has twice."""
+        own = self.requests(claim, look) if claim.verb == "undo move" else []
+        asked = json.loads(own[-1]["body"]) if own and own[-1]["end"] == "done" else {}
+        after = asked.get("request", {}).get("before")
+        return ", as the next one is there twice" if after and self.disk().get(f"my-vault/{asked['path']}", "").split("\n").count(after) > 1 else ""
 
     def requests(self, claim: Claim, look: Look, and_before: bool = False) -> list[dict[str, Any]]:
         """What the page sent for this claim: the changes of its kind that name

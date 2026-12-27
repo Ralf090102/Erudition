@@ -1,0 +1,35 @@
+{
+  "name": [
+    "R2",
+    "undo move, as the next one is there twice",
+    ""
+  ],
+  "walker": "page",
+  "steps": [
+    {
+      "do": "open",
+      "account": "acme",
+      "thread": "thread-bakery"
+    },
+    {
+      "do": "press",
+      "tab": 0,
+      "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven",
+      "how": "click"
+    },
+    {
+      "do": "press",
+      "tab": 0,
+      "k": "do move 01-Projects/Bakery/Bakery.md - [ ] Clean the oven",
+      "how": "click"
+    },
+    {
+      "do": "press",
+      "tab": 0,
+      "k": "toast 1",
+      "how": "click"
+    }
+  ],
+  "expected": "Undo was pressed, and nothing says that it failed, so it is as it was before",
+  "seen": "“Clean the oven” is back in its section, but last instead of before the first “Order boxes”: the page names the line that it stood before (`move` in `objectives.js`), that line is in the note twice, and the server then puts it last (`_moved` in `objectives.py`, which `test_a_move_before_a_line_that_is_not_there_once_goes_last` holds on purpose). Nothing tells the person that it stands elsewhere now"
+}
