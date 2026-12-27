@@ -104,7 +104,7 @@
     {"do": "server", "what": "comes back in a new version", "does": "the server ends and one of another version starts"},
     {"do": "wait", "name": "two minutes go by", "then": 125, "does": "what counts for some time only gets old", "on": ["thread", "home", "project"]},
     {"do": "night", "does": "it gets midnight, and a new day begins"},
-    {"do": "night", "late": true, "name": "it is late in the evening", "does": "ten seconds are left of the day, and what comes next happens before midnight, in it or after it"},
+    {"do": "night", "late": true, "does": "ten seconds are left of the day, and what comes next happens before midnight, in it or after it"},
     {"do": "bind", "does": "a session of another account starts in a thread", "on": ["thread", "home"]}
   ]
 }

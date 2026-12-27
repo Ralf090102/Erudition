@@ -339,6 +339,8 @@ def title(one: dict[str, Any]) -> str:
     """What an entry of `around` or `moves` in the map is counted by."""
     if one["do"] == "server":
         return f"the server {one['what']}"
+    if one.get("late"):
+        return "it is late in the evening"
     return one.get("name") or one.get("what") or (f"key {one['key']}" if one["do"] == "key" else one["do"])
 
 
@@ -365,7 +367,7 @@ def render(whole: Map) -> str:
     lines += _table(("Step", "What it is"), [(one["do"] if one["do"] != "key" else f"key {one['key']}", one["does"]) for one in whole.moves])
     lines += ["Up to three tabs are open, of the owner and of a work account.", "", "## What happens beside the page", ""]
     lines += _table(("What", "In other words", "Matters most to", "Aimed at"), [
-        (one.get("name") or (f"the server {one['what']}" if one["do"] == "server" else one.get("what", one["do"])), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
+        (title(one), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
     lines += ["## Left out", ""]
     lines += _table(("Control", "Why"), [(_code(k), _cell(why)) for k, why in sorted(whole.left_out.items())])
     lines += ["## What only one tab knows", "", "Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.", ""]

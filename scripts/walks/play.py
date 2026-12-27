@@ -24,7 +24,7 @@ from typing import Any
 from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
-from walks.mapping import Map
+from walks.mapping import Map, title
 from walks.oracle import QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
@@ -556,6 +556,8 @@ def name_of(step: Step, whole: Map) -> str:
             return net_name(whole, step)
         case "key":
             return f"key {step['key']}"
+        case "night":
+            return title(step)
         case other:
             return other
 

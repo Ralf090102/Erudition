@@ -367,7 +367,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
         from walks.server import READS, WRITES
 
         rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
-        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind")]
+        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind") and not one.get("late")]
     from walks.walker import leavings
 
     rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")] + [(name, "leaving", False) for name in leavings(whole)]
