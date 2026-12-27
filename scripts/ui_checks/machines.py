@@ -758,7 +758,9 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     laptop.locator("#app").get_by_text("On, at https://my-laptop.tail0000.ts.net:").wait_for()
     assert its_switch(laptop).is_checked() and focused(laptop) == "machine pages"
     s.machines.sync()
+    its_part(laptop, "Pair another machine").get_by_text(WHO_ELSE, exact=True).wait_for()
     code = show_a_code(laptop)
+    assert its_part(laptop, "Pair another machine").get_by_text(WHO_ELSE, exact=True).count() == 1
     laptop.screenshot(path=shots / "machines-code.png", full_page=True)
     field = code_field(desk, LAPTOP)
     field.fill("wrong")
@@ -789,6 +791,9 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     desk.screenshot(path=shots / "machines-at-the-door.png", full_page=True)
 
 
+WHO_ELSE = ("Pair only a machine that you trust with your personal page. Every program that runs there under your login can open it too, "
+            "a work session's script included.")
+"""What a pairing gives away is told before the code that makes one."""
 NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet."
 WHY_NOT_PAIRED = {
     "none": f'{LAPTOP} shows no code. Press "Show a code" there first.',
