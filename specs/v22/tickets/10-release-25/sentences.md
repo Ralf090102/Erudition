@@ -128,3 +128,16 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 - `generated_at` is left out of a document's tag: whatever a view shows of the day or of time comes from another part of the document. A view that shows how long ago something was exports `ages()`, else it stands still while nothing changes.
 - A reader that found a note and then can't read it raises `reader.unreadable(exc)`, never `NoNote`: the page says "try again" and keeps what it had. `AccountView.projects` leaves out a project whose note can't be read; whoever tells an account that a draft isn't there asks `pending.unread_projects` first.
 
+## After #208 (2026-12-27)
+
+**README**, at "When git-guard itself can't load":
+
+- A work account's command is refused too when its guard hangs or is killed. That needs Claude Code 2.1.295 or newer; an older one runs the command.
+
+**README**, where pairing is explained, and "What it protects against, and what it doesn't" (the user's decision on the pairing):
+
+- After pairing, whatever runs under your login on one machine can open your personal page on the other, also a script that a work account's agent wrote and started: a pairing is kept in a file of that vault, and the guard reads commands, never what a script does. Pair only machines on which you'd leave both accounts alone.
+
+**CLAUDE.md**, at the hooks' form:
+
+- What an account's hook wants beside its command (`onFailure`, `shell`) is part of its form: `_is_as_written_here` compares it, so that `doctor` and `bootstrap` see one that lacks it.

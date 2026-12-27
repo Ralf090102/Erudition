@@ -465,6 +465,19 @@ writer up for longer while the name is away, which Windows was never seen to
 do: the starts of such a moment aren't counted (4 of 500 in CI, 2026-12-27)."""
 
 
+def take_away(path: Path) -> None:
+    """Deletes the file as soon as there is a way to."""
+    until = time.monotonic() + 10
+    while True:
+        try:
+            return path.unlink()
+        except PermissionError:
+            # platform: Windows deletes no file that a program has open, here a start that reads it just now.
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.001)
+
+
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("away", [0, TAKEN_AWAY], ids=["as this system replaces it", "as Windows does when that is slow"])
 def test_no_start_fails_while_current_is_changed(tmp_path, away):
@@ -486,7 +499,7 @@ def test_no_start_fails_while_current_is_changed(tmp_path, away):
             began = time.monotonic()
             for version in itertools.cycle(("0.22.0", "0.23.0")):
                 if away:
-                    (machine.home / "current").unlink()
+                    take_away(machine.home / "current")
                     time.sleep(away)
                 there.switch(version)
                 if time.monotonic() >= began + MOMENT and version == ("0.22.0", "0.23.0")[moment % 2]:

@@ -116,7 +116,7 @@ def plain(answer: object, vault: Path) -> object:
             return "<plan>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
-        if key == "access_mark" and re.fullmatch(r"[0-9a-f]{16}", value):
+        if key in ("access_mark", "machines_mark") and re.fullmatch(r"[0-9a-f]{16}", value):
             return "<mark>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 
@@ -311,6 +311,14 @@ def test_a_vault_another_program_writes_to_is_busy_and_answered(visit, vault):
     with logline.vault_lock(vault):
         status, answer = post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Late"}})
     assert (status, answer["state"]) == (200, "busy")
+
+
+def test_an_objective_added_twice_by_one_id_is_there_once(visit, vault):
+    """As the page asks again when no answer came."""
+    server, body = visit(), {"path": BAKERY, "request": {"do": "add", "text": "Order flour"}}
+    said = [server.ask("POST", "/api/objectives", body, X_Erudition_Change="11111111-1111-4111-8111-111111111111")[:2] for _ in range(2)]
+    assert said[0] == said[1] and json.loads(said[0][1])["state"] == "done"
+    assert (vault / BAKERY).read_text(encoding="utf-8").count("Order flour") == 1
 
 
 def test_a_capture_is_written_and_synced_once(visit, vault):

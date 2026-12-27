@@ -82,6 +82,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "personal",
@@ -682,7 +683,8 @@
     "obsidian": 0
    },
    "access_here": true,
-   "access_mark": "<mark>"
+   "access_mark": "<mark>",
+   "machines_mark": "<mark>"
   }
  },
  {
@@ -5331,6 +5333,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "personal",
@@ -5932,7 +5935,8 @@
     "obsidian": 0
    },
    "access_here": true,
-   "access_mark": "<mark>"
+   "access_mark": "<mark>",
+   "machines_mark": "<mark>"
   }
  },
  {

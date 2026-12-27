@@ -44,3 +44,36 @@ On 2026-12-25, commit `94220f7`, the Mac and the PC, each with a made-up vault i
 - **At the end** no folder and no entry of the check was left.
 
 One connection was dropped in a first run, at the check's own exchange of messages and not at the door; 400 more in a row were all answered. Later commits of 01 changed the guard's rule and what the switch says when its file is held, not how the machines reach each other.
+
+## The whole way by clicks (06's check 7)
+
+On 2026-12-27, commit `6cdeb72c`, the same two machines, made-up vaults and the real Tailscale, each page driven in a headless browser (Chromium on the Mac, Edge on the PC). Three rounds, each with the Mac and then the PC as host, 28 steps a round, all as they should be:
+
+- **There:** the switch by a click (on after 0.4 to 1.4 s), the code shown, typed at the other machine, the name in the sidebar becomes a link, a click on it leads to the host's Home in 1.5 to 1.8 s, with the strip and the host's own notes.
+- **Back:** by the strip's link and by the browser's Back, each time the view as it was: scrolled to the same place, a half-typed line still in its field.
+- **Links from there:** a note opens in Obsidian by the visitor's own vault; the link to a T3 Code thread is the one that T3 Code itself gives at the host.
+- **Not offered there:** the switch. Signing out names both machines.
+- **After it** the entries of Tailscale were as before, and T3 Code's own page answered before, during and after.
+
+What went wrong, none of it at the page as far as is known:
+
+- In a first run the switch didn't show up in Settings on the Mac within 20 s, once. It came in each of some 90 further tries, alone, slowed down, after gaps of 8 to 400 seconds and with the PC. The cause wasn't found. Since then the check notes every request and the page's text when a step fails.
+- Two starts of the check's own server failed on the PC between rounds, because the check took up a made-up vault again whose folder Windows hadn't let go of yet.
+
+## The security review (01's check 16, 06's check 8)
+
+**First reading**, 2026-12-26: its findings were cured in #208 or are in the backlog; what a pairing gives away went to the user, who kept it as built and wants it said plainly.
+
+**Second reading**, 2026-12-27, a fresh reader on the strongest model, on `cefb232` (wave 2 with the changes that are asked again). 13 probes against two page servers with the stand-in for Tailscale, 203 forms of command judged by the guard, 458 tests of the door, routes, server and accounts. No way was found for an account, a machine, a web page or a person to see or do what the plan says it can't. An answer that is kept for a second asking goes to no other login, origin or entrance, and ends with the login.
+
+It failed three sentences, each cured in words:
+
+| What was said | What is so | Now |
+|---|---|---|
+| a program on a paired machine "can open" the personal page | it can do what the person can do there: a line for the inbox was written, and drafts, objectives, memories and a compaction were within reach | Settings and README name reading and changing, and README says that what was changed stays after Remove |
+| the guard refuses a command "that names the file" | it refused every everyday form, and let through ten in which a program's own language names the file (a database shell, an editor) and three in which a line of Python finds it by a pattern | README says which commands are refused and that others aren't; the forms are in the backlog |
+| everything works there but access and installing | the switch, codes and pairings are refused there too | Settings and README name them |
+
+A fresh reader held the rewritten sentences against the code the same day and found them true. The one on what a paired machine's programs can do says a little more than a work session's plain commands can, which the guard stops.
+
+Not judged by the second reading: the real Tailscale (check 7 did), a real browser, the guard's PowerShell forms, and what a compaction or a changed memory does to a real thread.

@@ -326,7 +326,8 @@ def test_the_address_is_in_no_machines_row(synced, capsys, monkeypatch, released
     assert DOOR not in str(read_all(vault))
 
 
-def test_before_it_is_released_nobody_is_told_of_a_page(synced, capsys, monkeypatch):
+def test_once_a_release_shuts_it_nobody_is_told_of_a_page(synced, capsys, monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", False)
     vault = synced["vault"]
     turned(vault, True)
     run_doctor(vault)

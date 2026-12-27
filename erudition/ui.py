@@ -35,6 +35,7 @@ import functools
 import hashlib
 import hmac
 import html
+import http.client
 import itertools
 import json
 import os
@@ -43,14 +44,14 @@ import re
 import secrets
 import socketserver
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import webbrowser
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -88,6 +89,12 @@ CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 LEAVING_HEADER = "X-Erudition-Leaving"
 FOLLOWS_HEADER = "X-Erudition-Follows"
+CHANGE_HEADER = "X-Erudition-Change"
+_CHANGE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ANSWERS_KEPT = 50
+"""How many changes of one login are known by their ids."""
+ANSWERS_BYTES = 4 * 1024 * 1024
+"""How much the kept answers of all logins hold together."""
 STATIC_TYPES = {
     "html": "text/html; charset=utf-8",
     "js": "text/javascript; charset=utf-8",
@@ -126,6 +133,8 @@ _NOT_LET_IN = "This page is open to its owner only, from another machine of thei
 _FROM_A_THREAD = "Another machine's page isn't opened from a thread's tab. Open Erudition with `erudition ui` first."
 _NOT_FROM_HERE = "Only the personal account changes this, in a page of its own server."
 _NO_MACHINE = "There's no such machine."
+_NOT_KNOWN = "What came of this isn't known. It may be done already."
+_AT_WORK = "This is still at work."
 _TIME_CHARS = 64
 T3_ASKS_AT_ONCE = 4
 T3_TRIES = 3
@@ -135,7 +144,7 @@ _NEWS, _ROUND = range(2)
 """What an ask is for, the first in line first."""
 TOPICS_A_QUESTION = 8
 TAG_HEADER = "X-Erudition-Tag"
-# platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
+# platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails, unless the socket is told not to (_take_the_first_refusal); an accepted one takes no time on any system.
 _KNOCK_SECONDS = 0.25
 
 
@@ -183,6 +192,7 @@ class Limits:
     split_again: float = 600
     access_plan: float = 600
     door_look: float = 60
+    answer_wait: float = 8
     body: int = 64 * 1024
 
 
@@ -876,23 +886,90 @@ class Address:
         self.kept = port
 
 
+def _take_the_first_refusal(knocking: socket.socket) -> None:
+    """Has a connect of `knocking` fail at the first refusal. A Windows that
+    can't be told so goes on trying."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        # platform: SIO_TCP_INITIAL_RTO with TCP_INITIAL_RTO_PARAMETERS: the usual time for an answer, and no second try. Python's own `ioctl` doesn't know it.
+        said, written = struct.pack("HBx", 0xFFFF, 0xFE), wintypes.DWORD()
+        ioctl = ctypes.WinDLL("ws2_32").WSAIoctl
+        ioctl.argtypes = [ctypes.c_size_t, wintypes.DWORD, ctypes.c_char_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                          ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p, ctypes.c_void_p]
+        ioctl(knocking.fileno(), 0x98000011, said, len(said), None, 0, ctypes.byref(written), None, None)
+
+
+def _knock(port: int, within: float = _KNOCK_SECONDS) -> socket.socket:
+    """A connection to `port`, or OSError when nobody takes it."""
+    knocking = socket.socket()
+    try:
+        _take_the_first_refusal(knocking)
+        knocking.settimeout(within)
+        knocking.connect((LOOPBACK, port))
+        return knocking
+    except BaseException:
+        knocking.close()
+        raise
+
+
 def _is_held(port: int) -> bool:
     """Whether a program takes the connections to `port`."""
     try:
-        with socket.create_connection((LOOPBACK, port), _KNOCK_SECONDS):
-            return True
+        _knock(port).close()
+        return True
     except TimeoutError:
-        # platform: a listener whose queue is full gives no answer; on Windows a port nobody listens on is as slow to say so
+        # platform: a listener whose queue is full gives no answer; on Windows it refuses, and no answer is a port nobody listens on, where the first refusal couldn't be taken
         return sys.platform != "win32"
     except OSError:
         return False
 
 
+def _is_kept(port: int) -> bool:
+    """Whether a program has `port` for itself though it refuses connections.
+    The trial takes the port for a moment, in which a server that is just
+    starting would find it taken."""
+    if sys.platform == "win32":
+        with socket.socket() as trial:
+            # platform: a listener whose queue is full refuses on Windows as a port nobody listens on does; only the bind tells them apart.
+            trial.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                trial.bind((LOOPBACK, port))
+            except OSError:
+                return True
+    return False
+
+
 def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
     """Whether the server that `ui.json` named may still give its port back:
     its process runs, and `port_wait` seconds aren't over."""
-    pid, until = state.get("pid"), time.monotonic() + limits.port_wait
-    return lambda: type(pid) is int and 0 < pid < 2**31 and time.monotonic() < until and logline._pid_alive(pid)
+    until = time.monotonic() + limits.port_wait
+    return lambda: time.monotonic() < until and _runs(state)
+
+
+def _runs(state: dict[str, Any]) -> bool:
+    """Whether the process of the server that `ui.json` named runs on this
+    machine. One that only has its number began at another time; a release
+    before 0.25.0 wrote none, and one that may not be opened may be it. One in
+    WSL has its number there, and is reached from Windows all the same."""
+    pid, began = state.get("pid"), state.get("began")
+    return type(pid) is int and 0 < pid < 2**31 and logline._pid_alive(pid) and (
+        began is None or updates.process_began(pid) in (began, None, updates.NOT_OURS))
+
+
+def _reach(state: dict[str, Any], within: float) -> socket.socket | None:
+    """A connection to the server that `ui.json` named, None when it takes
+    none `within` seconds. One that was killed is known at once by its process."""
+    until = time.monotonic() + within
+    while True:
+        try:
+            return _knock(state["port"], _KNOCK_SECONDS if sys.platform == "win32" else within)
+        except OSError:
+            # platform: Windows refuses a connection also when a listener's queue is full, so there a server that runs is knocked at again.
+            if sys.platform != "win32" or not _runs(state) or time.monotonic() > until:
+                return None
+        time.sleep(0.05)
 
 
 @dataclass(frozen=True)
@@ -983,6 +1060,61 @@ class Page:
     is_elsewhere: bool = False
 
 
+_Sent = tuple[int, str, bytes, dict[str, str] | None]
+"""An answer as `Handler._send` takes it."""
+
+
+@dataclass(eq=False)
+class Change:
+    """Something that a page asked for by an id, with what the asker could see
+    then. `sent` is what it was answered: None while it is at work, and for
+    good where it got no answer or that isn't kept any more."""
+
+    what: str
+    view: AccountView | None
+    is_over: threading.Event = field(default_factory=threading.Event)
+    sent: _Sent | None = None
+
+
+class Answers:
+    """The last changes of each login, by the ids its page gave them, so that
+    one whose answer was lost is done once however often it is asked for. They
+    are in memory only, where an id is known longer than a large answer."""
+
+    def __init__(self) -> None:
+        self._changes: dict[tuple[str, str], Change] = {}
+        self._lock = threading.Lock()
+
+    def change(self, login: str, id: str, what: str, view: AccountView | None) -> tuple[Change, bool]:
+        """The change with this id, and whether it is asked for the first time."""
+        with self._lock:
+            known = self._changes.get((login, id))
+            if known:
+                return known, False
+            new = self._changes[login, id] = Change(what, view)
+            own = [key for key in self._changes if key[0] == login]
+            for key in own[:-ANSWERS_KEPT]:
+                if self._changes[key].is_over.is_set():
+                    del self._changes[key]
+            return new, True
+
+    def over(self, change: Change, sent: _Sent | None) -> None:
+        """The newest answers are kept, as far as there is room for them."""
+        with self._lock:
+            change.sent = sent
+            room = ANSWERS_BYTES
+            for kept in reversed(self._changes.values()):
+                room -= len(kept.sent[2]) if kept.sent else 0
+                if room < 0:
+                    kept.sent = None
+        change.is_over.set()
+
+    def keep(self, logins: Collection[str]) -> None:
+        """Those of every other login go."""
+        with self._lock:
+            self._changes = {key: change for key, change in self._changes.items() if key[0] in logins}
+
+
 @dataclass
 class Session:
     """Who may use the server at `port`, which pages are open, and when to
@@ -1010,6 +1142,7 @@ class Session:
     deadline: float = 0
     may_visit: Callable[[KeptLogin], bool] = lambda kept: False
     stays: Callable[[], bool] = lambda: False
+    answers: Answers = field(default_factory=Answers)
 
     def __post_init__(self) -> None:
         self.deadline = self._time_left(self.limits.no_page)
@@ -1091,7 +1224,15 @@ class Session:
         logins, links = ({hash: kept for hash, kept in held.items() if stays(hash, kept)} for held in (self.logins, self.links))
         if (len(logins), len(links)) != (len(self.logins), len(self.links)):
             self.logins, self.links = logins, links
+            self.answers.keep(logins)
             self._write()
+
+    def change(self, login: str, id: str, what: str, view: AccountView | None) -> tuple[Change, bool]:
+        """`Answers.change`, for a login that still lives."""
+        with self.lock:
+            if login not in self.logins:
+                raise Refused(403, _LOGGED_OUT, "login")
+            return self.answers.change(login, id, what, view)
 
     def _lives(self, kept: KeptLogin) -> bool:
         if kept.visit is None:
@@ -2383,10 +2524,17 @@ class Handler(BaseHTTPRequestHandler):
             self.body = exc
         except (ConnectionError, TimeoutError):
             return
-        self._answer(self._post)
+        try:
+            self._answer(self._post)
+        finally:
+            self._is_over(None)
 
     login: Login | None = None
     """What the request's key was given for, once that is known."""
+    hash = ""
+    """The hash of that key."""
+    change: Change | None = None
+    """What this request is the first to ask for by an id, until it is answered."""
     visit: door.Visit | None = None
     """How that login came by the door, if it did."""
 
@@ -2529,6 +2677,39 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/hello":
             return self._json(self.server.hello(self._document(), self.origin, self.port))
         view = self._viewer(may_leave=path in _LEAVING)
+        id = self.headers.get(CHANGE_HEADER)
+        return self._asked(path, view) if id is None else self._once(id, path, view)
+
+    def _once(self, id: str, path: str, view: AccountView | None) -> None:
+        """Do what a page asks for by an id of its own, or answer it as the
+        first time. The login is judged by now, as for any other question. What
+        an account was told before its access changed isn't told again. One
+        that takes long is said to be at work, before the page gives up."""
+        if not _CHANGE_ID.fullmatch(id):
+            raise Refused(400, "The id of a change is a UUID.")
+        if isinstance(self.body, Refused):
+            raise self.body
+        what = hashlib.sha256(path.encode() + b"\n" + self.body).hexdigest()
+        change, is_first = self.server.session.change(self.hash, id, what, view)
+        if change.what != what:
+            raise Refused(409, "This id belongs to another change.")
+        if is_first:
+            self.change = change
+            return self._asked(path, view)
+        if not change.is_over.wait(self.server.limits.answer_wait):
+            raise Refused(503, _AT_WORK, "working")
+        sent = change.sent
+        if sent is None or change.view != view:
+            raise Refused(503, _NOT_KNOWN, "unanswered")
+        self._send(*sent)
+
+    def _is_over(self, sent: _Sent | None) -> None:
+        if self.change is not None:
+            self.server.session.answers.over(self.change, sent)
+            self.change = None
+
+    def _asked(self, path: str, view: AccountView | None) -> None:
+        session = self.server.session
         if path.startswith(accesspage.PREFIX):
             return self._access(path)
         if path.startswith("/api/machines/"):
@@ -2628,7 +2809,7 @@ class Handler(BaseHTTPRequestHandler):
         kept = self.server.login_of(hash, self.port)
         if kept is None:
             raise Refused(403, _LOGGED_OUT, "login")
-        self.login, self.visit = kept.login, kept.visit
+        self.login, self.visit, self.hash = kept.login, kept.visit, hash or ""
         view = self.server.view_of(self.login.account)
         self.server.session.used()
         self.server.t3.asked(self.login.account)
@@ -2648,6 +2829,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, STATIC_TYPES["html"], _PAGE.format(text=text).encode())
 
     def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self._is_over((status, kind, body, headers))
         self.send_response(status)
         for name, value in {**_HEADERS, **(headers or {}), "Content-Type": kind, "Content-Length": str(len(body))}.items():
             self.send_header(name, value)
@@ -2722,22 +2904,31 @@ def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = Fa
 
 def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any]) -> dict[str, Any] | None:
     """A control request to the server `state` describes; None without a
-    usable answer."""
-    origin = f"http://{LOOPBACK}:{state['port']}"
-    request = urllib.request.Request(f"{origin}/control/{path}", json.dumps(body).encode(), {
-        "Origin": origin, "Content-Type": "application/json", CONTROL_HEADER: state["control"]})
-    try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
-            answer = json.loads(response.read())
-    except (OSError, ValueError, RecursionError):
+    usable answer. It goes over the connection that was taken: a server that
+    is just ending may refuse the next one, and Windows tries that for 2 s."""
+    reached = _reach(state, timeout)
+    if reached is None:
         return None
+    asking = http.client.HTTPConnection(LOOPBACK, state["port"])
+    with reached:
+        reached.settimeout(timeout)
+        asking.sock = reached
+        try:
+            asking.request("POST", f"/control/{path}", json.dumps(body).encode(), {
+                "Origin": f"http://{LOOPBACK}:{state['port']}", "Content-Type": "application/json", CONTROL_HEADER: state["control"], "Connection": "close"})
+            response = asking.getresponse()
+            answer = json.loads(response.read()) if response.status == 200 else None
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            return None
     return answer if isinstance(answer, dict) else None
 
 
 def _written_state(path: Path) -> dict[str, Any] | None:
-    """What `ui.json` says of a server of any version, which may have ended."""
+    """What `ui.json` says of a server of any version, which may have ended.
+    A file that another program wrote may name a port that there can't be."""
     state = read_json(path)
-    return state if isinstance(state.get("port"), int) and isinstance(state.get("control"), str) else None
+    port = state.get("port")
+    return state if type(port) is int and 0 < port < 2**16 and isinstance(state.get("control"), str) else None
 
 
 def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
@@ -2747,8 +2938,8 @@ def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
     state = _written_state(vault / WORKDIR / STATE)
     if state is None or _ask(state, "stop", Limits().probe, {}) is None:
         return None
-    pid, until = state.get("pid"), time.monotonic() + within
-    while isinstance(pid, int) and 0 < pid < 2**31 and logline._pid_alive(pid) and time.monotonic() < until:
+    until = time.monotonic() + within
+    while _runs(state) and time.monotonic() < until:
         time.sleep(0.05)
     return state
 
@@ -2780,9 +2971,10 @@ def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] 
 
 def _holds_its_port(path: Path, limits: Limits, opened_by: str) -> bool:
     """Whether the server that `ui.json` names, and that may go on, is there,
-    though it doesn't answer: a machine that is busy or was paused."""
+    though it doesn't answer: a machine that is busy or was paused. Only for
+    who holds the start's lock (`_is_kept`)."""
     state = _running(path, limits, opened_by)
-    return state is not None and _is_held(state["port"])
+    return state is not None and (_is_held(state["port"]) or _runs(state) and _is_kept(state["port"]))
 
 
 def _running_link(path: Path, limits: Limits, account: str, thread: str | None = None) -> str | None:
@@ -2859,8 +3051,8 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
 
 
 def _write_state(path: Path, server: Server, account: str) -> None:
-    write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
-                                     "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
+    write_private(path, json.dumps({"pid": os.getpid(), "began": updates.process_began(os.getpid()), "port": server.server_port,
+                                     "control": server.session.control, "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:

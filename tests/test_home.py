@@ -489,12 +489,12 @@ def test_a_machine_says_whether_its_page_can_be_opened_and_never_where(vault, mo
     assert rows(vault, monkeypatch)["desk-pc"] == neither
 
 
-def test_the_rail_says_that_pages_can_be_opened_only_once_that_is_released(vault, monkeypatch):
-    """v22/06: by it the page draws the switch, and asks for its state. Until
-    then a document is what it was, for either account."""
+def test_the_rail_says_that_pages_can_be_opened_unless_a_release_shuts_that(vault, monkeypatch):
+    """v22/06: by it the page draws the switch, and asks for its state, for
+    either account."""
     def rail(viewer: access.AccountView | None = None) -> dict:
         return home.build(ui_world.config(), NOW, home.SeenStore(vault), viewer)["rail"]
 
-    assert door.RELEASED is False and "opens_pages" not in rail() and "opens_pages" not in rail(acme(vault))
-    monkeypatch.setattr(door, "RELEASED", True)
     assert rail()["opens_pages"] is rail(acme(vault))["opens_pages"] is True
+    monkeypatch.setattr(door, "RELEASED", False)
+    assert "opens_pages" not in rail() and "opens_pages" not in rail(acme(vault))

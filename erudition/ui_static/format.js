@@ -10,6 +10,8 @@ export function unique(texts) {
     return seen.get(text) > 1 ? `${text} (${seen.get(text)})` : text;
   });
 }
+/* What is known of a change that nobody answered: `done` is what it asked to be. */
+export const unsure = (done = "done") => `No answer came, so this may be ${done} already`;
 export const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
 export const unlinked = text => text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1");
 export const plain = text => unlinked(text).replace(/\*\*(.+?)\*\*/g, "$1").replaceAll("`", "");

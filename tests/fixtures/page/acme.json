@@ -56,6 +56,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "acme",
@@ -3600,6 +3601,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "acme",

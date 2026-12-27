@@ -1,0 +1,10 @@
+{
+  "name": "what is typed for a compaction while the one before is on its way stays in its field",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000},
+    {"do": "press", "tab": 0, "k": "compact thread-shop", "how": "click", "then": 0},
+    {"do": "type", "tab": 0, "k": "compact text thread-shop", "text": "typedx1x"}
+  ]
+}

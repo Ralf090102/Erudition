@@ -162,9 +162,9 @@ SETTLES: list[object] = []
 
 def heard(server) -> dict:
     """What a server knows that stands in no file: T3 Code's words that hold,
-    and what was wrong with the last doctor."""
+    what was wrong with the last doctor, and the guess it salts its marks with."""
     words = {thread: vars(said) for thread in list(server.t3.kept) if (said := server.t3.said(thread))}
-    return {"words": words, "problem": server.doctor.problem}
+    return {"words": words, "problem": server.doctor.problem, "salt": server.salt.hex()}
 
 
 def tell(listener: socket.socket, server) -> None:
@@ -187,7 +187,7 @@ def beside(order: dict, answers: int) -> None:
 
     ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
     server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
-    server.session.file = None
+    server.session.file, server.salt = None, bytes.fromhex(order["heard"]["salt"])
     server.syncer.ask = server.warmer.want = lambda *_, **__: None
     server.doctor.start_if_old = server.doctor.look = lambda: None
     server.doctor.start_if_failed = lambda _: None
@@ -605,8 +605,9 @@ def main() -> None:
     clock = Clock(folder / "clock")
     move_the_clock(clock, ui_world.NOW)
     holds.refuse(clock.held)
-    from erudition import pins, threadpage, ui  # noqa: F401
+    from erudition import pins, tailscale, threadpage, ui  # noqa: F401
 
+    tailscale.installed = lambda: None
     threadpage.SEND_TIMEOUT = 1.0
     pins.ask = lambda *_, **__: None
     answers = os.dup(1)

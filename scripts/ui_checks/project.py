@@ -110,7 +110,7 @@ def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Si
     assert count.text_content() == "0" and "accent" not in (count.get_attribute("class") or "")
 
 
-def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Callable[..., Site]) -> None:
+def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next_visit(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     page = s.page
     go(page, PROJECT)
@@ -120,15 +120,21 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     toast(page, "Ticked.")
     today = ui_world.NOW.date().isoformat()
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
-    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT")
+    soon(page, lambda: said(rows) == ["Holiday menu page TODAY", "Photos of the cakes NEXT", "Order form TODAY"])
     holiday = objective(page, "Holiday menu page")
-    assert holiday.get_by_role("checkbox").is_checked() and squeeze(holiday.inner_text()) == "Holiday menu page TODAY"
+    soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
+    assert holiday.get_by_role("checkbox").is_checked()
     assert "done" in (holiday.get_attribute("class") or "")
     assert view_of(page).locator(".goals .head").text_content().endswith("2 of 3")
     page.get_by_role("button", name="Undo").click()
     toast(page, "Unticked.")
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and said(rows)[0] == "Holiday menu page NEXT")
     assert not objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT" and "Holiday menu page TODAY" in said(rows)[1:])
 
 
 def busy(vault: Path) -> None:
@@ -177,6 +183,80 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     for route in held:
         with maybe_given_up():
             route.continue_()
+
+
+def check_a_box_holds_still_while_its_tick_is_on_its_way(site: Callable[..., Site]) -> None:
+    """A second click would name the line as it was before the first. The box
+    shows the tick until the list is read again, however slow the line is, and
+    then takes the next click."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    ticks, lists = list[Route](), list[Route]()
+    page.route("**/api/objectives", ticks.append)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    soon(page, lambda: len(ticks) == 1)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and box.get_attribute("aria-disabled") == "true" and len(ticks) == 1
+    ticks[0].continue_()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and len(ticks) == 1
+    page.unroute("**/api/objectives")
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    soon(page, lambda: box.get_attribute("aria-disabled") is None)
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    assert view_of(page).get_by_text("This changed meanwhile").count() == 0
+
+
+def check_a_click_that_began_before_the_ticked_list_came_changes_nothing(site: Callable[..., Site]) -> None:
+    """A double click: the list comes while the button is down for the second
+    press, so it is drawn after it. The box that takes the press is the old
+    one, and its line is no longer in the note. Until the view is left the
+    ticked objective stays where it was: the second press ticked the one that
+    came into its place."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    goals = view_of(page).locator(".goal-list > li")
+    were = [text.split("\n")[0] for text in goals.all_inner_texts()]
+    lists, ticks = list[Route](), list[str]()
+    page.on("request", lambda asked: ticks.append(asked.url) if asked.url.endswith("/api/objectives") else None)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    page.mouse.down()
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    assert len(ticks) == 1 and view_of(page).get_by_text("This changed meanwhile").count() == 0
+    soon(page, lambda: box.get_attribute("aria-disabled") is None and box.is_checked())
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    box.click()
+    soon(page, lambda: "- [x] Holiday menu page" in note_of(s) and box.get_attribute("aria-disabled") is None)
+    assert [text.split("\n")[0] for text in goals.all_inner_texts()] == were
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: goals.count() and not goals.first.inner_text().startswith("Holiday menu page"))
+    assert box.is_checked()
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
@@ -427,7 +507,7 @@ def check_a_projects_objectives_come_with_the_project(site: Callable[..., Site])
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     go(page, PROJECT)
-    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").check()
+    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").click()
     toast(page, "Ticked.")
     soon(page, lambda: "- [x] Water daily" in note_of(s) and exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").is_checked())
     assert asked.count("objectives") == 1 and "project" in asked, asked
@@ -691,8 +771,10 @@ def mill_links(page: Page) -> dict:
 
 def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..., Site]) -> None:
     """Two loads of one world, and the same world built again, put every
-    node, dot and label on the same pixel."""
+    node, dot and label on the same pixel, once the fonts are there: until
+    then a label has another font's width."""
     def picture(page: Page) -> list:
+        page.evaluate("document.fonts.ready.then(() => null)")
         return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
             "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
 
