@@ -1650,6 +1650,15 @@ class Judge:
         is_leaving = any(claim.tab == number and claim.verb == "sign out" for claim in self.claims)
         return self.place(look) == "out" and not is_leaving and not self.is_over(number) and not self.shut_out(number)
 
+    def untold(self, tab: Tab, look: Look) -> str:
+        """The server gives a topic no tag: it can't say when it changes."""
+        for topic in tab.run("() => __walk.untold()"):
+            kind, _, about = topic.partition(":")
+            if kind == self.place(look) or kind == "home" and self.place(look) in ("home", "waiting"):
+                whose = [self.bound.get(about, "")] if kind == "thread" else self.bound.values()
+                return "as a thread's account isn't in the approved access" if any(one and self.is_out(one) for one in whose) else "as its server never says that it changed"
+        return ""
+
     def is_out(self, account: str) -> bool:
         """Whether the approved access gives this account nothing, as its file says."""
         return account not in self._access(world.APPROVED)
@@ -1893,13 +1902,7 @@ class Compared:
     # --- the whole view, by its cause
 
     def untold(self) -> str:
-        """The server gives a topic no tag: it can't say when it changes."""
-        for topic in self.tab.run("() => __walk.untold()"):
-            kind, _, about = topic.partition(":")
-            if kind == self.judge.place(self.look) or kind == "home" and self.judge.place(self.look) in ("home", "waiting"):
-                whose = [self.judge.bound.get(about, "")] if kind == "thread" else self.judge.bound.values()
-                return "as a thread's account isn't in the approved access" if any(one and self.judge.is_out(one) for one in whose) else "as its server never says that it changed"
-        return ""
+        return self.judge.untold(self.tab, self.look)
 
     def day_is_over(self) -> str:
         days = {whose for part, whose, text in self.found if part == "bar" and DAY.fullmatch(text)}

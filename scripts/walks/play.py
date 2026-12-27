@@ -186,7 +186,7 @@ class Try:
         if look.writes:
             return ""
         if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
-            why = "after an answer that failed"
+            why = self.judge.untold(tab, look) or "after an answer that failed"
         elif self.judge.was_gone(number):
             why = "after its server was gone"
         else:
