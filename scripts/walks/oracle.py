@@ -442,6 +442,8 @@ class Judge:
     """The list that each memory stood in when it was deleted, by its undo."""
     mistaken: dict[int, set[str]] = field(default_factory=dict)
     """The drafts that each tab took for handled, which still wait, and leaves out."""
+    pressed: dict[int, set[str]] = field(default_factory=dict)
+    """What was pressed in each tab since it was loaded."""
     before_asked: dict[tuple[int, str], Any] = field(default_factory=dict)
     """By tab and what it asked for: what was there before it was asked for,
     once or again until it had its answer."""
@@ -747,6 +749,7 @@ class Judge:
     def _pressed(self, tab: int, key: str, control: dict[str, Any], look: Look) -> None:
         if control["off"]:
             return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
+        self.pressed.setdefault(tab, set()).add(key)
         if key.startswith(("objective ", "do move ", "do reword ")):  # what was just added stands there, and is something else from now on
             words = plain(self._objective(key[key.index(" ", 3) + 1:])[1])
             self._was_added(tab, lambda one: one.text == words)
@@ -1296,6 +1299,7 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
             self.mistaken.pop(step["tab"], None)
+            self.pressed.pop(step["tab"], None)
             self.ticked_in.pop(step["tab"], None)
             self.unkept.pop(step["tab"], None)
         if step.get("what") == "the vault is being written":
@@ -1874,14 +1878,18 @@ DAY = re.compile(r"(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+")
 Shows = dict[str, list[list[str]]]
 
 
-def differences(own: Shows, new: Shows, whole: Map, asked: Callable[[str, str], bool] = lambda path, key: True) -> list[tuple[str, str, str]]:
+def differences(own: Shows, new: Shows, whole: Map, asked: Callable[[dict[str, Any], str], bool] = lambda one, key: True) -> list[tuple[str, str, str]]:
     """What a tab shows and a new one doesn't, and the other way round:
     `(part, whose, line)`. What the map says that only one tab knows is left
     out, once that tab `asked` for it."""
     found = []
-    alone = [(at, pattern(one[name]), one["asked"]) for one in whole.alone for name, at in (("k", 0), ("says", 1), ("section", 3)) if name in one]
+    alone = [([(at, pattern(one[name])) for name, at in (("k", 0), ("says", 1), ("section", 3)) if name in one], one) for one in whole.alone]
+
+    def is_alone(line: tuple[str, ...]) -> bool:
+        return any(all(says.fullmatch(line[at]) for at, says in fits) and asked(one, line[0]) for fits, one in alone)
+
     for part in new:
-        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not any(one.fullmatch(line[at]) and asked(path, line[0]) for at, one, path in alone)]
+        one, other = ([tuple(line) for line in side.get(part, []) if not PASSING.match(line[1]) and not is_alone(line)]
                       for side in (own, new))
         if one == other:
             continue
@@ -2126,7 +2134,12 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
 def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[list[tuple[str, str, str]], Shows, Shows]:
     """What differs in a part of the view that differed two seconds before as
     well: a thread turns idle in both tabs, but not at the same moment."""
-    def asked(path: str, key: str) -> bool:
+    number = judge.stage.tabs.index(tab)
+
+    def asked(one: dict[str, Any], key: str) -> bool:
+        path, by = one["asked"], one.get("by", "")
+        if by and by in judge.pressed.get(number, ()):
+            return True  # a page that finds no server doesn't get as far as its question
         about = key.partition(" ")[2] if path == "/api/compact" else ""
         return any(name.startswith(path) and about in name for name in (*look.known, *look.missed)) or any(one["path"].startswith(path) and about in one["body"] for one in look.sent)
 

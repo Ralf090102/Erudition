@@ -1,0 +1,11 @@
+{
+  "name": "See what changes is pressed and the server fails at it: that it didn't work is told to this tab alone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "/api/access/plan", "how": "refused", "then": 0, "status": 500},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -397,5 +397,6 @@ Rule 4 leaves these out when it compares an open tab with a new one, besides the
 | the section Applied | what came of it is told to the tab that applied it |
 | “No answer came, so it isn't known whether this was done. *” | only this tab had applied it |
 | “No answer came. Try again.” | only this tab had asked |
+| “That didn't work.” | only this tab had asked |
 | “Nothing was approved. *” | only this tab had applied it |
 | `compact *` | what this tab asked for and what it was told stands beside its own button for five minutes (compact.js); a new tab wasn't told |

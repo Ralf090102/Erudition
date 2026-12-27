@@ -43,7 +43,8 @@
     {"says": "Access changed since you looked. Look again.", "asked": "/api/access/", "why": "only this tab had looked"},
     {"section": "Applied", "asked": "/api/access/", "why": "what came of it is told to the tab that applied it"},
     {"says": "No answer came, so it isn't known whether this was done. *", "asked": "/api/access/", "why": "only this tab had applied it"},
-    {"says": "No answer came. Try again.", "asked": "/api/access/", "why": "only this tab had asked"},
+    {"says": "No answer came. Try again.", "asked": "/api/access/", "by": "access look", "why": "only this tab had asked"},
+    {"says": "That didn't work.", "section": "Account and access", "asked": "/api/access/", "by": "access look", "why": "only this tab had asked"},
     {"says": "Nothing was approved. *", "asked": "/api/access/", "why": "only this tab had applied it"}
   ],
   "named": [

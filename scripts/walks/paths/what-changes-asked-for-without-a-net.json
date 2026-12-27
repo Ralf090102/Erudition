@@ -1,0 +1,11 @@
+{
+  "name": "See what changes is pressed without a net: that no answer came is told to this tab, which didn't even get as far as its question",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 5000},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}
