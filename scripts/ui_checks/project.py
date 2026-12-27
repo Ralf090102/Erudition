@@ -427,7 +427,7 @@ def check_a_projects_objectives_come_with_the_project(site: Callable[..., Site])
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
     go(page, PROJECT)
-    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").check()
+    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").click()
     toast(page, "Ticked.")
     soon(page, lambda: "- [x] Water daily" in note_of(s) and exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").is_checked())
     assert asked.count("objectives") == 1 and "project" in asked, asked
