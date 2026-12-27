@@ -315,7 +315,7 @@ Up to three tabs are open, of the owner and of a work account.
 | what is done never reaches the server | a request to write fails on its way |  |  |
 | what is done never reaches the server, twice | two requests to write in a row fail on their way |  |  |
 | the server fails at what is done | a request to write is answered with 500, and nothing is done |  |  |
-| what is done meets a conflict | a request to write is answered with 409, and nothing is done |  |  |
+| what is done meets a busy server | a request to write is answered with 503, and nothing is done |  |  |
 | what is done is forbidden | a request to write is answered with 403, and nothing is done |  |  |
 | the server fails at what is done, twice | two requests to write in a row are answered with 500 |  |  |
 | the answer to what was done is lost | the server did it and its answer never arrives |  |  |
@@ -324,8 +324,7 @@ Up to three tabs are open, of the owner and of a work account.
 | a view can't be loaded | a request to read fails on its way |  |  |
 | a view can't be loaded, twice | two requests to read in a row fail on their way |  |  |
 | the server fails at a view | a request to read is answered with 500 |  |  |
-| a view is forbidden | a request to read is answered with 403 |  |  |
-| a view meets a conflict | a request to read is answered with 409 |  |  |
+| a view meets a busy server | a request to read is answered with 503 |  |  |
 | a view is never answered | a request to read gets no answer |  |  |
 | a question whether anything changed fails | one of the questions of each second fails |  |  |
 | the server fails at a question whether anything changed | one of the questions of each second is answered with 500 |  |  |
