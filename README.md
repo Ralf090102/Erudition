@@ -265,7 +265,7 @@ What still gets through:
 - a command put together from pieces (`$cmd`, `cp -r "$HOME/vault" x`), a script that a command writes and then runs, a copied program, and a search from a folder above the vault that a variable names (`D=~; grep -r x $D`)
 - on Windows, a PowerShell command put together from pieces, and this machine named by another loopback address or a share
 - the personal page, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
-- your personal page on [another machine](#your-other-machine) that this one is paired with, by a script that uses the pairing's file
+- your personal page on [another machine](#your-other-machine) that this one is paired with, by a script that uses the pairing's file: it can read and change there what you can from here
 - a thread you switch from one account to another: T3 Code hands its history over itself
 - a reply in a shared project's thread that quotes a personal note
 - thread titles, repo folder names, and the prompts of T3 Code's scheduled tasks
@@ -999,11 +999,11 @@ You can open the page of one of your machines from another one, say the desktop'
 
 From then on that machine's name in the sidebar is a link. It opens in the same tab, with a strip on top that says whose page it is and leads back; the browser's Back does the same. To go both ways, do it once in each direction. Each account sees what it sees at that machine's own page. A tab that belongs to a T3 Code thread leads to no other machine.
 
-Everything works there but changing access and installing a version: the page says "Do this at" and the machine's name. "Open in Obsidian" opens the note in the vault you sit at. While the switch is on, that machine's server keeps running without a page. A restart, or Ctrl-C, still ends it: the page then says to start a thread there, or run `erudition ui`.
+Everything works there but changing access, installing a version, and opening the page to machines or pairing them: the page says "Do this at" and the machine's name. "Open in Obsidian" opens the note in the vault you sit at. While the switch is on, that machine's server keeps running without a page. A restart, or Ctrl-C, still ends it: the page then says to start a thread there, or run `erudition ui`.
 
 A pairing ends 30 days after its last use, or when you press Remove; the other machine's open tab ends with it. Turning the switch off keeps the pairings and closes the page to all of them.
 
-**What it gives away.** Only devices signed in to your tailnet as you get an answer: nobody you share a machine with, no tagged device, nothing from the internet. The first time also takes the code. After that the pairing is kept in a file on the other machine (`.erudition/ui-paired.json`), and whatever runs there under your login can use it, without a code, to open your personal page. `git-guard` refuses a work account's command that names the file, but it reads commands, never what a script does. So pair a machine only if you'd leave your personal page open on it. If one is lost, press Remove, and take it out of your tailnet.
+**What it gives away.** Only devices signed in to your tailnet as you get an answer: nobody you share a machine with, no tagged device, nothing from the internet. The first time also takes the code. After that the pairing is kept in a file on the other machine (`.erudition/ui-paired.json`), and with it whatever runs there under your login can use your personal page as you do, without a code: read every note, approve drafts, change memories, compact a thread. What it changed stays when the pairing is gone. `git-guard` refuses a work account's plain commands on the file (`cat`, `cp`, `grep -r`, a line of Python that opens it), but not every program that can read a file, and never what a script does. So pair a machine only if you'd leave your personal page open on it. If one is lost, press Remove, and take it out of your tailnet.
 
 **Closing it by hand,** when the page doesn't start: `tailscale serve status` shows the entry, on a port from 21700 to 21799, and `tailscale serve --https=<that port> off` takes it out. Leave the other entries: T3 Code has one of its own.
 
