@@ -1663,8 +1663,11 @@ class Judge:
         """Whether a text waits where this tab was before, or ticks that nobody
         applied: it stood in a field there, and no good answer came for it since. The server may have it
         all the same, which the page can't know when the answer was lost."""
+        saved = "\n".join(change["body"] for change in look.sent if change["end"] == "done")
+        if any(one.tab == tab and one.at != look.at and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
+            return True  # also a draft's text that was refused after the person went on: it stands in its form again
         left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
-        return any(not any(one["end"] == "done" and json.dumps(value, ensure_ascii=False)[1:-1] in one["body"] for one in look.sent) for value in left)
+        return any(json.dumps(value, ensure_ascii=False)[1:-1] not in saved for value in left)
 
     def shows_nothing(self, look: Look) -> bool:
         """Whether the page has no view any more, as its login or its access is
