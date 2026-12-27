@@ -727,7 +727,7 @@ class Judge:
             return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
         if key.startswith(("objective ", "do move ", "do reword ")):  # what was just added stands there, and is something else from now on
             words = plain(self._objective(key[key.index(" ", 3) + 1:])[1])
-            self.claims = [one for one in self.claims if (one.tab, one.verb, one.text) != (tab, "add an objective", words) or one.holds() is not None]
+            self._was_added(tab, lambda one: one.text == words)
         word, _, rest = key.partition(" ")
         if key.startswith("do reword "):
             self.opening[tab] = self._objective(key.removeprefix("do reword "))
@@ -913,7 +913,13 @@ class Judge:
 
         self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
 
+    def _was_added(self, tab: int, is_it: Callable[[Claim], bool]) -> None:
+        """An objective that this tab added is changed there now: when it stands
+        in its note, that it was added is so."""
+        self.claims = [one for one in self.claims if one.tab != tab or one.verb != "add an objective" or not is_it(one) or one.holds() is not None]
+
     def _claim_reword(self, tab: int, edit: str) -> None:
+        self._was_added(tab, lambda one: one.form == edit)
         one = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None)
         if one is None:
             return
