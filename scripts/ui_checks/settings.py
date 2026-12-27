@@ -477,7 +477,7 @@ def check_machine_names_stay_out_of_element_ids(site: Callable[..., Site]) -> No
     page = s.open(s.new_link())
     go(page, "#/settings/machines")
     page.locator(".settings-tab .set").first.wait_for()
-    assert page.locator(".settings-tab .set").count() == len(names)
+    assert page.locator(".settings-tab .set[id^=set-machine-]").count() == len(names)
     ids = page.evaluate("[...document.querySelectorAll('[id]')].map(el => el.id)")
     assert len(ids) == len(set(ids)), sorted(ids)
     assert not [id for id in ids if any(name.lower().replace(" ", "-") in id.lower() or name in id for name in names[:3])], ids

@@ -63,6 +63,7 @@ class Page:
 
     def __init__(self, account: str = "personal", **limits: float):
         self.server = ui.Server(ui_world.config(), ui.Limits(**limits), (sys.executable, "-c", "print('{}')"))
+        self.server.salt = bytes(16)  # two servers of a test say the same of the same
         self.server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.key, _ = self.server.session.log_in(self.server.session.new_token(account))

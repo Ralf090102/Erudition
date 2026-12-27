@@ -1132,9 +1132,9 @@ def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) 
     s.expects_no_answers()
 
 
-def check_before_the_release_the_tab_is_what_it_was(site: Callable[..., Site]) -> None:
+def check_in_a_release_that_shuts_it_the_tab_is_what_it_was(site: Callable[..., Site]) -> None:
     """Nothing but the list of the machines, and nothing is asked. The same
-    without a second machine once it is released (rule 7)."""
+    without a second machine where it isn't shut (rule 7)."""
     def alone(vault: Path) -> None:
         manifest = vault / DEFAULT_MANIFEST_PATH
         text = manifest.read_text(encoding="utf-8")

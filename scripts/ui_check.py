@@ -58,7 +58,8 @@ import sys
 import ui_world
 ui_world.shift_clock()
 import erudition
-from erudition import ui
+from erudition import tailscale, ui
+tailscale.installed = lambda: None
 erudition.__version__ = os.environ.get("UI_CHECK_VERSION") or erudition.__version__
 first = int(os.environ["UI_CHECK_PORTS"])
 ui.PORTS = range(first, first + 99)

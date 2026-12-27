@@ -605,8 +605,9 @@ def main() -> None:
     clock = Clock(folder / "clock")
     move_the_clock(clock, ui_world.NOW)
     holds.refuse(clock.held)
-    from erudition import pins, threadpage, ui  # noqa: F401
+    from erudition import pins, tailscale, threadpage, ui  # noqa: F401
 
+    tailscale.installed = lambda: None
     threadpage.SEND_TIMEOUT = 1.0
     pins.ask = lambda *_, **__: None
     answers = os.dup(1)

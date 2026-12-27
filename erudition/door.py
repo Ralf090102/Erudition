@@ -38,9 +38,9 @@ from erudition.dailynote import WORKDIR, read_text
 from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
-RELEASED = False
-"""Whether the switch can be turned on at all: not before the user has seen the
-door and the page's half of it together (v22, "Needed" 4)."""
+RELEASED = True
+"""Whether the switch can be turned on at all. False shuts every way in,
+whatever the files say: what a release needs that has to close them at once."""
 
 SWITCH = "ui-machines.json"
 PAIRED = "ui-paired.json"

@@ -1233,8 +1233,8 @@ def test_who_may_ask_about_other_machines(start, machines):
 @pytest.mark.parametrize("released", [False, True])
 def test_while_it_is_off_nothing_changes(start, tmp_path, vault, released):
     """No door, no call of Tailscale and no word to other machines, however
-    the page is used. Before the release nothing turns it on: neither the
-    page, nor a file that somebody wrote, nor a pairing."""
+    the page is used. In a release that shuts it nothing turns it on: neither
+    the page, nor a file that somebody wrote, nor a pairing."""
     machines = ui_world.Machines(tmp_path, vault, range(*OWN_PORTS), _own_doors()[1], released)
     try:
         if not released:

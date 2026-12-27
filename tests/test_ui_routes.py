@@ -116,7 +116,7 @@ def plain(answer: object, vault: Path) -> object:
             return "<plan>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
-        if key == "access_mark" and re.fullmatch(r"[0-9a-f]{16}", value):
+        if key in ("access_mark", "machines_mark") and re.fullmatch(r"[0-9a-f]{16}", value):
             return "<mark>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 

@@ -47,7 +47,8 @@ if "UI_PID" in os.environ:
 if "UI_WORLD_CLOCK" in os.environ:
     import ui_world
     ui_world.shift_clock()
-from erudition import ui
+from erudition import tailscale, ui
+tailscale.installed = lambda: None
 ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
 if "UI_WATCHED" in os.environ:
     def note(event, args):

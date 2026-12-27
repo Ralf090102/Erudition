@@ -651,13 +651,13 @@ def test_the_owners_page_takes_over_a_work_sessions_server(start_as, owned):
     server = start_as("acme").login()
     personal, beside = tab(server, owned, "personal"), tab(server, owned, "acme", "t-1")
     assert rights(personal) == (200, 403, "personal") and personal.home()["access_here"] is False
-    assert not {"access_mark", "machines_mark"} & (personal.home().keys() | server.home().keys())
+    assert "access_mark" not in personal.home() and not {"access_mark", "machines_mark"} & server.home().keys()
     before = state(owned)["pid"]
     taking = start_as("").ready()
     assert server.ends() == 0 and taking.port == server.port
     assert state(owned)["account"] == "personal" and state(owned)["pid"] != before
     assert rights(personal) == (200, 200, "personal") and personal.home()["access_here"] is True
-    assert rights(server) == rights(beside) == (200, 403, "acme") and not {"access_here", "access_mark"} & server.home().keys()
+    assert rights(server) == rights(beside) == (200, 403, "acme") and not {"access_here", "access_mark", "machines_mark"} & server.home().keys()
     assert len(personal.home()["access_mark"]) == 16
 
 
