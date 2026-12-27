@@ -43,7 +43,9 @@ CATCHES_UP = 5
 """Seconds that a page has once its server is there again: it asks for one
 thing after the other, and the server first for what it stopped asking T3 Code."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
-IS_OLD = "Not up to date: "
+SAYS_WHY = ("Not up to date: ", "The list of accounts can't be read")
+"""What a view says while the approved access can't be read: that it is old, or
+why it, or a part of it, isn't there."""
 UNSEEN = ("show", "close", "net")
 """What can happen to a tab that nobody looks at."""
 AWAY = ("reload", "close", "hide", "show")
@@ -159,7 +161,7 @@ class Try:
             return self._comes_to_rest(tab, number)
         for _ in range(MOST_WAIT):
             look = self.looks[number]
-            if self.judge.place(look) == "out" or not self.judge.is_over(number) and IS_OLD in look.text:
+            if self.judge.place(look) == "out" or not self.judge.is_over(number) and any(text in look.text for text in SAYS_WHY):
                 return None
             self._goes_on(1)
             if self.judge.found:
@@ -168,7 +170,7 @@ class Try:
         if self.judge.is_over(number):
             return Finding("R4", f"{place}, after its login ended", "the page says that it is over", "it still shows its view")
         why = "" if self.judge.is_readable(world.APPROVED) else ", while its access can't be read"
-        return Finding("R4", f"{place}/the bar{why}", f"the page says “{IS_OLD}” while the approved access can't be read", "it says nothing")
+        return Finding("R4", f"{place}/the bar{why}", f"the page says “{SAYS_WHY[0]}” while the approved access can't be read", "it says nothing")
 
     def _goes_on(self, seconds: float) -> None:
         self.stage.pass_time(seconds)
