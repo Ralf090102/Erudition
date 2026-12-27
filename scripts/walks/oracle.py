@@ -1667,7 +1667,8 @@ class Judge:
         if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and not self._stands_refused(claim, look) and claim.holds() is not None:
             verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
             was_stopped = "has stopped" in claim.since.out or self.stopped.get(claim.tab, -1) * 1000 >= claim.at
-            why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "without a word"
+            is_anew = claim.since.born and look.born and claim.since.born != look.born
+            why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "as the page loaded itself anew" if is_anew else "without a word"
             self._say("R2", f"{verb}, {why}", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
