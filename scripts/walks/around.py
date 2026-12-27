@@ -347,6 +347,12 @@ def transcript(stage: Stage, thread: str) -> Path | None:
     return path if path and path.exists() else None
 
 
+def _whose(stage: Stage, thread: str) -> str:
+    """The account whose session began in the thread last, also when its transcript is gone."""
+    bound = world.page_world.threadpage._file(stage.vault, thread, ".json")
+    return _account(Path(json.loads(bound.read_text(encoding="utf-8"))["transcript"])) if bound.exists() else world.THREADS.get(thread, "")
+
+
 def _account(path: Path) -> str:
     return world.ACCOUNT if ".claude-acme" in path.parts else ""
 
@@ -378,7 +384,8 @@ def _said(stage: Stage, thread: str, text: str | None) -> None:
 def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     """A session of `account` starts in `thread`: its transcript is what the
     page reads from here on. Written as `threadpage.bind` does, which would
-    drop the walk's other threads by the real date."""
+    drop the walk's other threads by the real date. A thread that becomes the
+    account's leaves the group whose name it may not know."""
     config = ".claude-acme" if account else ".claude"
     session = f"{zlib.crc32(thread.encode()) % 10**8:08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
     log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
@@ -388,6 +395,10 @@ def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     threadpage._write(stage.vault, threadpage._file(stage.vault, thread, ".json"), {
         "thread": thread, "transcript": str(log.save(stage.vault.parent / "home" / config)), "provider": "claude",
         "at": now(stage).astimezone(dt.timezone.utc).isoformat(timespec="seconds")})
+    groups = world.Groups.read(stage.vault.parent / "bin")
+    if account and groups.of.get(thread) == world.OWNERS:
+        groups.of[thread] = None
+        groups.write()
     if stage.pid:
         stage.order("bind", {"account": account or "personal", "thread": thread})
 
@@ -435,7 +446,7 @@ def group_changes(stage: Stage, n: int) -> Did | None:
     knows the groups of its own threads."""
     groups = world.Groups.read(stage.vault.parent / "bin")
     thread = _thread(stage, n)
-    of = world.BREAD if n // 5 % 3 else world.SWEET if world.THREADS.get(thread) else world.OWNERS
+    of = world.BREAD if n // 5 % 3 else world.SWEET if _whose(stage, thread) else world.OWNERS
     match n % 5:
         case 0:
             for one, account in world.RESTS.items():
