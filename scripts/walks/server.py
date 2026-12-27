@@ -373,9 +373,11 @@ def differs(own: Any, new: Any, at: tuple[str, ...] = ()) -> tuple[str, str] | N
 
 
 def apart_from(threads: set[str], document: Any) -> Any:
-    """The document without what it says of these threads."""
+    """The document without what it says of these threads. The rail's numbers
+    count them too, and only the first thread of a list has its ridge, which
+    is another one without them."""
     if isinstance(document, dict):
-        return {name: apart_from(threads, one) for name, one in document.items() if name not in threads}
+        return {name: apart_from(threads, one) for name, one in document.items() if name not in {*threads, "ridge"} and not (name == "threads" and isinstance(one, int | str))}
     if isinstance(document, list):
         return [apart_from(threads, one) for one in document if not (isinstance(one, dict) and any(isinstance(value, str) and value in threads for value in one.values()))]
     return document

@@ -45,6 +45,7 @@
     "several-drafts-while-a-note-is-held-then-a-project.json": ["open/R2-15.json"],
     "table-of-the-access-while-what-waits-is-gone-for-a-moment.json": ["open/R4-28.json"],
     "thread-not-known-after-a-setting-was-refused.json": ["open/R4-12.json"],
-    "thread-opened-without-a-server-while-the-access-cannot-be-read.json": ["open/R4-33.json"]
+    "thread-opened-without-a-server-while-the-access-cannot-be-read.json": ["open/R4-33.json"],
+    "server/transcript-deleted-of-a-thread-that-the-rail-counts.json": ["server/open/R4-6.json"]
   }
 }
