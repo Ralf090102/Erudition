@@ -1,0 +1,11 @@
+{
+  "name": "The note of a draft's project is deleted, so that the server refuses to discard it, and a work account's page loads itself anew right after that: the refusal that nobody sees, by its name",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "outside", "what": "a note is deleted", "n": 33731, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d1", "how": "click"},
+    {"do": "server", "what": "starts again", "then": 3.0}
+  ]
+}

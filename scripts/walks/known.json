@@ -28,6 +28,7 @@
   "passes_over": {
     "approval-refused-as-the-vault-is-written-and-the-tab-goes.json": ["open/R2-6.json"],
     "day-ends-after-many-comparisons.json": ["open/R2-9.json"],
+    "discard-of-a-project-without-a-note-as-its-page-loads-itself-anew.json": ["open/R2-16.json"],
     "draft-discarded-as-another-program-had-settled-it-and-the-tab-goes.json": ["open/R2-6.json"],
     "line-and-draft-as-the-net-goes-behind-a-slow-answer.json": ["open/R2-8.json"],
     "several-drafts-discarded-while-one-is-held.json": ["open/R2-15.json"],

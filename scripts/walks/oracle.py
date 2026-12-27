@@ -696,7 +696,8 @@ class Judge:
             was = self.last.get(number)
             untold = [claim for claim in self.claims if claim.tab == number and claim.toast and not claim.is_left
                       and not any(at >= claim.at and claim.failed.search(text) and claim.is_told_there(where, text) for at, where, text in look.said)]
-            if was and was.born and look.born and was.born != look.born and was.barrier in ("refused", "failed") and self.place(look) != "out" and untold:
+            is_refused = bool(was) and was.barrier in ("refused", "failed") or any(self._refused(claim.about) for claim in untold)
+            if was and was.born and look.born and was.born != look.born and is_refused and self.place(look) != "out" and untold:
                 self._goes_with_its_page(number, ", refused as the page loaded itself anew", None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
