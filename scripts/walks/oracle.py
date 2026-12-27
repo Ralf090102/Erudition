@@ -239,8 +239,8 @@ NOT_DONE = {
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
 BESIDE = "the note beside the view"
-LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /api/home"),
-          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|(home|thread)/an open form|thread/app/Waiting for you, #|\w+/the answer to /api/(home|thread)")}
+LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|[\w ]+/the answer to /api/home"),
+          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|(home|thread)/an open form|thread/app/Waiting for you, #|[\w ]+/the answer to /api/(home|thread)")}
 """Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
@@ -1623,10 +1623,23 @@ class Judge:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
         if (away := self._elsewhere(claim, look)) and claim.verb != "reword":  # the form of a reword stays, and tells it there
             self._say("R2", f"{claim.verb}{away}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
-        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look):
+        if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look) and not self._is_told_later(claim, look):
             is_hidden = claim.verb in ("tick", "move") and not any(claim.about in key for key in look.keys())
             why = " in the rail, as its save failed" if claim.row == "said" else ", refused beside an objective that isn't shown" if is_hidden else ", without a word"
             self._say("R2", f"{claim.verb}{why}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+
+    def _is_told_later(self, claim: Claim, look: Look) -> bool:
+        """Whether the page says it as soon as the person stops writing about
+        something else: until then nothing of the view is drawn anew."""
+        tab = self.stage.tabs[claim.tab]
+        if tab is None or not look.writes:
+            return False
+        was_in = tab.run("() => __walk.rest()")
+        self.stage.settle(QUIET)
+        says = tab.run("() => [...document.querySelectorAll('.bad')].map(one => one.innerText)")
+        if was_in:
+            tab.run("k => __walk.focus(k, 0)", was_in)
+        return any(claim.failed.search(text) for text in says)
 
     def _stands_refused(self, claim: Claim, look: Look) -> bool:
         """Whether the page goes on saying that this very thing was refused, or
