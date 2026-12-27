@@ -1,0 +1,14 @@
+{
+  "name": "Nobody answers as an objective is added, so the form says that it may be saved already, and the person cancels it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx1x flour", "then": 0.3},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "cancel add 01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}
