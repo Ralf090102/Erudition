@@ -74,4 +74,6 @@ It failed three sentences, each cured in words:
 | the guard refuses a command "that names the file" | it refused every everyday form, and let through ten in which a program's own language names the file (a database shell, an editor) and three in which a line of Python finds it by a pattern | README says which commands are refused and that others aren't; the forms are in the backlog |
 | everything works there but access and installing | the switch, codes and pairings are refused there too | Settings and README name them |
 
-Not judged by it: the real Tailscale (check 7 did), a real browser, the guard's PowerShell forms, and what a compaction or a changed memory does to a real thread.
+A fresh reader held the rewritten sentences against the code the same day and found them true. The one on what a paired machine's programs can do says a little more than a work session's plain commands can, which the guard stops.
+
+Not judged by the second reading: the real Tailscale (check 7 did), a real browser, the guard's PowerShell forms, and what a compaction or a changed memory does to a real thread.
