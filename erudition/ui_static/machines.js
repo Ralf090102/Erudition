@@ -193,11 +193,14 @@ async function showCode() {
   await look();
   draw();
 }
+/* Told before the code: the machine keeps its pairing in a file, which any
+   program of the same person can read. */
+const WHO_ELSE = "Pair only a machine that you trust with your personal page. Every program that runs there under your login can open it too, a work session's script included.";
 const spelled = text => [...text].join(" ");
 const endOf = ({state, by}) => state === "used" ? `${by} is paired now.` : state === "late" ? "The code has run out." : "The code was typed wrong too often, so it is good no longer.";
 function codePart() {
   const isOpen = M.state.code?.state === "open", mine = isOpen && isOurs();
-  return part("Pair another machine", "code",
+  return part("Pair another machine", "code", h("p", {}, WHO_ELSE),
     mine ? [h("p", {class: "code"}, h("span", {"aria-hidden": "true"}, h("span", {}, M.code.text.slice(0, 4)), " ", h("span", {}, M.code.text.slice(4))), h("span", {class: "unseen"}, spelled(M.code.text))),
       h("p", {}, "On your other machine: Settings, Machines, Enter a code."),
       h("p", {class: "small muted"}, h("span", {id: "code-left"}, leftOf(M.code)), " left. It is good for one machine.")]
