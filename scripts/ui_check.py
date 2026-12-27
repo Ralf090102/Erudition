@@ -112,6 +112,14 @@ all of it once the run has ended, also when that was killed, which is when no
 line can come any more. Until then what still runs writes on, a git that a
 server began among it, so the folder has to stay away for a moment. The
 servers that it ends are those that the folder names and that answer."""
+STARTS_AND_ENDS = """\
+import subprocess, sys
+subprocess.Popen([sys.executable, "-I", "-S", "-c", *sys.argv[1:]], stdin=sys.stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 creationflags=subprocess.CREATE_NO_WINDOW)
+"""
+"""What starts the `SWEEPER` on Windows. A program that is ended there with
+all it started (`taskkill /T`) is followed from each process to the ones it
+started, and one whose starter has ended isn't found."""
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
 
@@ -961,7 +969,8 @@ def this_run() -> tuple[Path, Callable[[Path], None]]:
     --with` takes away with the run."""
     folder = Path(tempfile.mkdtemp(prefix="ui-check-"))
     apart: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
-    sweeper = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-I", "-S", "-c", SWEEPER, str(folder)], stdin=subprocess.PIPE,
+    script = [STARTS_AND_ENDS, SWEEPER] if sys.platform == "win32" else [SWEEPER]
+    sweeper = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-I", "-S", "-c", *script, str(folder)], stdin=subprocess.PIPE,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", cwd=folder.parent, **apart)
     assert sweeper.stdin
     said = sweeper.stdin
@@ -972,7 +981,10 @@ def this_run() -> tuple[Path, Callable[[Path], None]]:
 
     def ends() -> None:
         said.close()
+        until = time.monotonic() + 60
         sweeper.wait(60)
+        while sys.platform == "win32" and folder.exists() and time.monotonic() < until:
+            time.sleep(0.1)
         if folder.exists():
             print(f"left behind: {folder}", file=sys.stderr)
 
