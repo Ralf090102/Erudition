@@ -477,6 +477,19 @@ def check_sync_now_sends_the_files_it_was_shown_with(site: Callable[..., Site]) 
     assert asked[0]["push_access"] == "second", asked
 
 
+def check_sync_now_pressed_again_syncs_again(site: Callable[..., Site]) -> None:
+    """The same as before, once that has its answer, is another wish: the
+    server does what has an id of its own."""
+    s = site(shop, page_world)
+    page, ids = s.page, list[str | None]()
+    page.route("**/api/sync", lambda route: (ids.append(route.request.headers.get("x-erudition-change")), route.fulfill(json={})))
+    for times in (1, 2):
+        page.locator("#sync").get_by_role("button", name="Sync now").click()
+        soon(page, lambda times=times: len(ids) == times)
+        page.wait_for_timeout(200)
+    assert len(set(ids)) == 2 and None not in ids
+
+
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
     def broken(home: dict) -> None:
         home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}
