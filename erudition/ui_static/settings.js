@@ -63,8 +63,8 @@ async function bring(limit = undefined) {
 }
 const shown = key => key in V.pending ? V.pending[key].value : S.settings[key];
 /* `look.change` sends the changes of a moment as one request: its answer
-   settles every change asked up to its turn. What a row has said since then,
-   as that a colour typed next is none, stays. */
+   settles every change asked up to its turn. What a row has said since then
+   stays: that a word typed next is no colour. */
 function save(key, value) {
   const turn = ++V.turn;
   V.said[key] = {text: "Saving", bad: false};

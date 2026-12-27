@@ -291,10 +291,11 @@ for (const moved of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventL
 
 const PLACES = {home: "Home", thread: "Thread", search: "Search", memories: "Memories", log: "Log", health: "Health", waiting: "Waiting on you",
   objectives: "Objectives", settings: "Settings"};
-/* A note's title comes from the note while the page holds it, and never from the
-   history, which would name it on after the account lost it. */
 let left = "#/";
 addEventListener("hashchange", event => { left = new URL(event.oldURL).hash || "#/"; }, true);
+/* A note goes by its title while the page holds it and the account's rights are
+   the same, and else by its file. The history keeps no title: it would name on
+   what the account lost. */
 function placeOf(hash) {
   const route = routeOf(hash);
   if (route.name === "note") return !isOutdated() && N.notes.get(route.arg)?.title || stem(route.arg);

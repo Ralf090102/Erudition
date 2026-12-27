@@ -82,8 +82,9 @@ function compactsLine(row) {
    off the list: then as it was last, but without its project and its chart,
    which names notes, once the account may see something else. */
 function onPanel() {
-  const rows = H.active ?? [], had = H.panel;
-  H.panel = had && (isWritten(had.thread) || isOnPanel()) ? rows.find(row => row.thread === had.thread) ?? {...had, state: "gone", ...(isOutdated() ? {project: null, ridge: null} : {})} : rows[0] ?? null;
+  const rows = H.active ?? [], had = H.panel, stays = had && (isWritten(had.thread) || isOnPanel());
+  const gone = () => ({...had, state: "gone", ...(isOutdated() ? {project: null, ridge: null} : {})});
+  H.panel = stays ? rows.find(row => row.thread === had.thread) ?? gone() : rows[0] ?? null;
   return H.panel;
 }
 const isOnPanel = () => !!document.activeElement?.closest("#working .feature");
