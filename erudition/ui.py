@@ -1947,8 +1947,11 @@ class Server(_Listener):
         sources.file(vault / WORKDIR / _SEARCH_INDEX)
         note = reader.note(vault, rel, view, sources.scan)
         has_objectives = note["path"].endswith(".md") and any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
-        return {**note, "open": home.note_link(vault, note["path"])["open"],
-                "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
+        try:
+            listed = objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
+        return {**note, "open": home.note_link(vault, note["path"])["open"], "objectives": listed}
 
     def _objectives(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
         return project.all_objectives(self.config, view, sources.now, sources)
@@ -2319,11 +2322,7 @@ class Server(_Listener):
         except TimeoutError:
             failed = dict.fromkeys(ids, _BUSY)
             return _draft_answer(pending.ResolveReport(failed=failed), [])
-        if report.unknown:
-            _, unread = pending.list_pending(vault, interface, home.DRAFT_DAYS, today)
-            if unread:
-                report.failed |= dict.fromkeys(report.unknown, unread[0].removeprefix("⚠️ "))
-                report.unknown = []
+        report.hold_for_unread()
         warnings = [commit_write(vault, rel, "review") for rel in report.paths] if self.config.auto_commit else []
         return _draft_answer(report, [report.unrecorded, *warnings])
 
@@ -2353,6 +2352,7 @@ class Server(_Listener):
         except TimeoutError:
             report = pending.ResolveReport(failed=dict.fromkeys([*share.approve, *share.discard], _BUSY))
         else:
+            report.hold_for_unread()
             for id, why in report.failed.items():
                 home.scoped_error(vault, view.account, why)
                 report.failed[id] = _UNREAD
