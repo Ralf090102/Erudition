@@ -342,9 +342,9 @@ class Try:
         is_setting = fills in ("hours", "lines", "percent", "colour")
         if fills in ("words", "more words") and "typedx" in text:
             token = next((word for word in text.split() if word.startswith("typedx")), text)
-            self.judge.type(number, key, look.at, "any" if key == "#capture-text" else self.judge.place(look), token, is_exact=False, text=text)
+            self.judge.type(number, key, look.at, "any" if key == "#capture-text" else self.judge.view(look), token, is_exact=False, text=text)
         elif not is_setting and text:
-            self.judge.type(number, key, look.at, self.judge.place(look), text, is_exact=fills in ("filter", "search", "project"))
+            self.judge.type(number, key, look.at, self.judge.view(look), text, is_exact=fills in ("filter", "search", "project"))
         if step.get("send"):
             self.judge.step({**step, "do": "type"}, self.looks)
             tab.page.keyboard.press("Enter")

@@ -1,0 +1,15 @@
+{
+  "name": "A draft is changed and approved while the page takes its server for gone, and the page is loaded anew: the text goes with the approval (R2-4)",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 9000, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "edit d5", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "Baked typedx7x twice", "then": 0.3},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "Baked typedx8x thrice", "then": 0.3, "send": true},
+    {"do": "server", "what": "starts again", "then": 0},
+    {"do": "reload", "tab": 0, "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

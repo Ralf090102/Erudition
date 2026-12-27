@@ -3,7 +3,13 @@
   "also": [
     ["R2", "approve, as its server was gone when the tab went", ""],
     ["R2", "add, as its server was gone when the tab went", ""],
-    ["R1", "any/#capture-text, as its server was gone when the tab went", ""]
+    ["R1", "any/#capture-text, as its server was gone when the tab went", ""],
+    ["R1", "home/what, as its server was gone when the tab went", ""],
+    ["R1", "home/outcome, as its server was gone when the tab went", ""],
+    ["R1", "waiting/what, as its server was gone when the tab went", ""],
+    ["R1", "waiting/outcome, as its server was gone when the tab went", ""],
+    ["R1", "thread/what, as its server was gone when the tab went", ""],
+    ["R1", "thread/outcome, as its server was gone when the tab went", ""]
   ],
   "walker": "page",
   "steps": [

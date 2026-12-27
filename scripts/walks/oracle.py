@@ -600,13 +600,14 @@ class Judge:
     def leaves(self, tab: int, look: Look | None, is_asked: bool) -> None:
         """The tab reloads or closes by the person's own doing. What was typed
         goes with it once the browser asked, also what a save left in its
-        field or still waits for its answer, and is gone already where the tab
-        was shut out."""
+        field, was refused in another view or still waits for its answer, and
+        is gone already where the tab was shut out."""
         self.left.pop(tab, None)
         self.no_more.pop(tab, None)
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
         stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
-        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open)]:
+        refused = [change["body"] for change in look.sent if change["end"] not in ("", "done")] if look and is_asked else []
+        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open or any(one.token in body for body in refused))]:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
@@ -1597,6 +1598,10 @@ class Judge:
     def place(self, look: Look) -> str:
         if look.at == BROWSERS_OWN or look.out or not look.controls and look.text and "Loading" not in look.text:
             return "out"
+        return self.view(look)
+
+    def view(self, look: Look) -> str:
+        """The view that the tab is at, whatever its bar says."""
         found = self.map.place_of(look.at)
         return found["name"] if found else "unknown"
 

@@ -32,6 +32,7 @@
     "server/open/R4-25.json"
   ],
   "passes_over": {
+    "changed-draft-sent-without-a-net-then-loaded-anew.json": ["open/R2-4.json"],
     "compaction-never-answered.json": ["open/R4-29.json"],
     "day-ends-after-many-comparisons.json": ["open/R2-9.json"],
     "late-news-once-the-net-is-back.json": ["open/R2-5.json"],
