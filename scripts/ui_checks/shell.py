@@ -3221,7 +3221,10 @@ def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[...,
     asked = asked_changes(page, "/api/settings", "lost", "lost")
     row, rail = page.locator("#set-appearance"), page.locator("#rail .switch")
     rail.get_by_role("button", name="Night").click()
-    page.locator("#rail .account").get_by_text(UNKNOWN).wait_for()
+    told = page.locator("#rail .account").get_by_text(UNKNOWN)
+    told.wait_for()
+    assert page.locator("#gone").is_visible()
+    assert told.evaluate("el => { const at = el.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }")
     for name in ("Day", "Night"):
         rail.get_by_role("button", name=name).click()
         rail.locator("[aria-pressed=true]", has_text=name).wait_for()

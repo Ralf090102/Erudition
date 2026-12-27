@@ -239,9 +239,10 @@ function account(given, appearance) {
   });
   return h("section", {class: "account"}, given?.vault ? h("p", {class: "vault"}, given.vault) : null,
     kind || reads ? h("p", {class: "small muted"}, [kind, reads].filter(Boolean).join(" · ")) : null,
+    R.unkept ? h("p", {class: "bad small"}, R.unkept) : null,
     h("div", {class: "switch mono", role: "group", "aria-label": "Day or night"},
       [["light", "Day"], ["dark", "Night"]].map(([value, word]) => h("button", {type: "button", "aria-pressed": String(appearance === value),
-        "data-k": `rail ${value}`, onclick: choose(value)}, word))), R.unkept ? h("p", {class: "bad small"}, R.unkept) : null);
+        "data-k": `rail ${value}`, onclick: choose(value)}, word))));
 }
 
 /* --- the header band --- */
