@@ -395,10 +395,15 @@ def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[st
         run.write(vault)
 
 
+NOT_OURS = "another account's"
+"""Of a process on Windows that this one may not open: it is another account's,
+or was started with more rights."""
+
+
 def process_began(pid: int) -> str | None:
     """When the process with this number began, in words that no other one
     with the same number gets, also after a restart of the machine; None when
-    the system doesn't tell."""
+    the system doesn't tell, and NOT_OURS."""
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -410,7 +415,7 @@ def process_began(pid: int) -> str | None:
         query_limited_information = 0x1000
         handle = kernel32.OpenProcess(query_limited_information, False, pid)
         if not handle:
-            return "another account's"
+            return NOT_OURS
         try:
             times = [wintypes.FILETIME() for _ in range(4)]
             told = kernel32.GetProcessTimes(handle, *map(ctypes.byref, times))

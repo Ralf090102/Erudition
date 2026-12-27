@@ -785,11 +785,14 @@ def test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_numb
     assert state(vault)["pid"] == server.pid
 
 
-@pytest.mark.parametrize("began, runs", [("another time", False), ("its own time", True), (None, True)])
-def test_a_process_that_got_the_dead_servers_number_is_not_the_server(vault, began, runs):
+@pytest.mark.parametrize("began, may_be_asked, runs", [("another time", True, False), ("its own time", True, True), (None, True, True), ("another time", False, True)])
+def test_a_process_that_got_the_dead_servers_number_is_not_the_server(vault, monkeypatch, began, may_be_asked, runs):
     """Windows gives a number away again at once: a new server had the dead
     one's and waited two seconds for itself. A release before 0.25.0 wrote no
-    time, and where the system tells none the number is all there is."""
+    time, and a server that was started with more rights tells this one none:
+    there the number is all there is."""
+    if not may_be_asked:
+        monkeypatch.setattr(updates, "process_began", lambda _: updates.NOT_OURS)
     says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "began": updates.process_began(os.getpid()) if began == "its own time" else began}
     begun = time.monotonic()
     assert ui._is_reached(says, 1) is False

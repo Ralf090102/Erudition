@@ -941,11 +941,11 @@ def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
 def _runs(state: dict[str, Any]) -> bool:
     """Whether the process of the server that `ui.json` named runs on this
     machine. One that only has its number began at another time; a release
-    before 0.25.0 wrote none. One in WSL has its number there, and is reached
-    from Windows all the same."""
+    before 0.25.0 wrote none, and one that may not be opened may be it. One in
+    WSL has its number there, and is reached from Windows all the same."""
     pid, began = state.get("pid"), state.get("began")
     return type(pid) is int and 0 < pid < 2**31 and logline._pid_alive(pid) and (
-        began is None or updates.process_began(pid) in (began, None))
+        began is None or updates.process_began(pid) in (began, None, updates.NOT_OURS))
 
 
 def _is_reached(state: dict[str, Any], within: float) -> bool:
