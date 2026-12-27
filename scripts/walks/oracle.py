@@ -239,9 +239,9 @@ NOT_DONE = {
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
 BESIDE = "the note beside the view"
-LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|[\w ]+/the answer to /api/home"),
-          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|(home|thread)/an open form|thread/app/Waiting for you, #|[\w ]+/the answer to /api/(home|thread)")}
-"""Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
+LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|log/app\b.*|search/(app|the answer to /api/search)|[\w ]+/the answer to /api/home"),
+          world.OWN_DRAFT: re.compile(r"home/(app|rail)\b.*|waiting/app/Draft Log lines, #|(home|thread|waiting)/an open form|thread/app/Waiting for you, #|[\w ]+/the answer to /api/(home|thread)")}
+"""Where Home, the Log and Search list lines of the Log, and Home, the page of what waits and the one of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
@@ -1410,6 +1410,8 @@ class Judge:
                     continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     place = f"{at}/{where}"
+                    if how == "shown" and self.is_unread and not _is_hidden(mark) and any("Not up to date: " in text for text in self._says_at_rest(tab, look)):
+                        return
                     if how == "shown" and not _is_hidden(mark):
                         place = f"any/{where}, until it is closed" if where == BESIDE else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
                     self._say("R3", place, f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
@@ -1632,17 +1634,20 @@ class Judge:
             self._say("R2", f"{claim.verb}{why}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _is_told_later(self, claim: Claim, look: Look) -> bool:
-        """Whether the page says it as soon as the person stops writing about
+        return any(claim.failed.search(text) for text in self._says_at_rest(claim.tab, look))
+
+    def _says_at_rest(self, number: int, look: Look) -> list[str]:
+        """What the page says is wrong as soon as the person stops writing about
         something else: until then nothing of the view is drawn anew."""
-        tab = self.stage.tabs[claim.tab]
+        tab = self.stage.tabs[number]
         if tab is None or not look.writes:
-            return False
+            return []
         was_in = tab.run("() => __walk.rest()")
         self.stage.settle(QUIET)
         says = tab.run("() => [...document.querySelectorAll('.bad')].map(one => one.innerText)")
         if was_in:
             tab.run("k => __walk.focus(k, 0)", was_in)
-        return any(claim.failed.search(text) for text in says)
+        return says or []
 
     def _stands_refused(self, claim: Claim, look: Look) -> bool:
         """Whether the page goes on saying that this very thing was refused, or

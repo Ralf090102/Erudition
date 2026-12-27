@@ -1,0 +1,14 @@
+{
+  "name": "The approved access can't be read any more while an objective is being reworded: the view says that it isn't up to date once the person stops writing.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "starts again", "then": 0},
+    {"do": "go", "tab": 1, "at": "#/memories", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "outside", "what": "the approved access is broken", "n": 68048, "then": 0},
+    {"do": "go", "tab": 1, "at": "#/settings/home", "then": 1.0}
+  ]
+}
