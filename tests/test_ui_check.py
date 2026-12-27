@@ -91,14 +91,20 @@ def test_a_run_of_the_page_checks_leaves_no_folder(temp, ends):
     assert not answers(int(said))
 
 
-@pytest.mark.parametrize("how", ["SIGKILL", "SIGTERM", "SIGINT"] if sys.platform != "win32" else ["SIGTERM"])
+@pytest.mark.parametrize("how", ["SIGKILL", "SIGTERM", "SIGINT"] if sys.platform != "win32" else ["SIGTERM", "with all it started"])
 def test_a_run_that_is_ended_in_the_middle_leaves_no_folder_and_no_server(temp, how):
-    """On Windows `SIGTERM` is how a program is ended without being told."""
+    """On Windows `SIGTERM` is how a program is ended without being told, and
+    what runs a command there often ends it with all that it started."""
     run = begun(temp, "it is ended")
     port = int(run.stdout.readline())
     assert answers(port) and len(list(temp.glob("ui-check-*"))) == 2
     # platform: a terminal sends Ctrl-C to every process of the group that is in front.
-    os.killpg(run.pid, signal.SIGINT) if how == "SIGINT" else run.send_signal(getattr(signal, how))
+    if how == "SIGINT":
+        os.killpg(run.pid, signal.SIGINT)
+    elif how == "with all it started":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(run.pid)], capture_output=True, timeout=30)
+    else:
+        run.send_signal(getattr(signal, how))
     run.wait(60)
     until = time.monotonic() + 40
     while len(list(temp.glob("ui-check-*"))) > 1 or answers(port):
