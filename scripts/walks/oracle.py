@@ -1020,14 +1020,20 @@ class Judge:
         def held() -> list[str]:
             return sorted(rel for rel in self.disk() if rel.startswith(place))
 
-        was = held()
+        was = {rel: self.before.get(rel) or self.disk()[rel] for rel in held()}
+
+        def is_as_it_was() -> bool:
+            """What was kept until its text changed may go at any question."""
+            now = self.disk()
+            return {*held()} <= was.keys() and all(rel in now or ledger.is_over(text, now) for rel, text in was.items())
+
         for claim in self.claims:
             page = self.stage.tabs[claim.tab]
             if claim.verb == ("bring back" if is_kept else "keep") and page and (page.account or "personal") == account:
                 claim.others += 1  # this press takes back what that one did
         own = {f"{place}{one}.json" for one in ledger.marks_of(key.split(" ")[-1], self.before)}
         self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (own & {*held()} if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did" + (", none of them this one" if is_kept else ""),
-                    lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
+                    lambda: None if is_as_it_was() else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
     def _claim_mark(self, tab: int, look: Look) -> None:
         if any(claim.verb == "mark" and claim.tab == tab and not change["end"] for claim in self.claims for change in self.requests(claim, look)):
