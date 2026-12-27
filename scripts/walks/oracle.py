@@ -1717,7 +1717,10 @@ class Judge:
         path, names = ASKS.get(claim.verb.removeprefix("undo "), ("", False))
         about = json.dumps(claim.asks or claim.about, ensure_ascii=False)[1:-1] if names else ""
         old = [] if and_before or claim.since is None else [(one["began"], one["body"]) for one in claim.since.sent]
-        return [one for one in look.sent if path and one["path"].startswith(path) and about in one["body"] and (one["began"], one["body"]) not in old]
+        own = [one for one in look.sent if path and one["path"].startswith(path) and (one["began"], one["body"]) not in old]
+        if claim.verb == "set" and claim.asks:  # a word can stand in another setting's value
+            return [one for one in own if str(json.loads(one["body"]).get(claim.about, "")) == claim.asks]
+        return [one for one in own if about in one["body"]]
 
     def _cause(self, claim: Claim, look: Look) -> str:
         """Why the page took for failed what was done: its answer was lost, so
