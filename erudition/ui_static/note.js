@@ -108,7 +108,7 @@ function picture({path, alt}) {
 async function fetchImage(path) {
   const image = {};
   N.images.set(path, image);
-  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`, undefined, false, false, READ_MS);
+  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`, undefined, {limit: READ_MS});
   const blob = answer?.ok ? await answer.blob().catch(() => null) : null;
   const url = blob && URL.createObjectURL(blob);
   image.url = url && await opens(url) ? url : null;

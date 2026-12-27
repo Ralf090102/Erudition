@@ -322,7 +322,7 @@ function objectives(doc) {
   P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
   const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
-  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN);
+  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN, item => !item.done);
   const share = list.total ? Math.round(list.done / list.total * 100) : 0;
   const bar = h("div", {class: "progress", "aria-hidden": "true"}, h("b", {}));
   bar.firstChild.style.width = `${share}%`;

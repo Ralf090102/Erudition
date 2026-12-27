@@ -88,7 +88,10 @@ def publish_page(vault: Path, manifest: Manifest, manifest_path: str) -> bool:
     new = _cached(vault, path.stem)
     if not isinstance(new, _Summary):
         new = replace(before, page=page) if isinstance(before, _Summary) else _Summary(__version__, {}, page)
-    _write(vault, path, new)
+    if new.accounts or new.page:
+        _write(vault, path, new)
+    else:
+        path.unlink(missing_ok=True)
     return True
 
 

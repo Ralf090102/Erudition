@@ -126,6 +126,15 @@ def test_a_change_that_fails_says_why(stand_in, part, said):
         assert raised.value.is_silent == (part == "silent")
 
 
+def test_on_linux_a_refused_change_names_the_command_that_allows_it(stand_in, program):
+    """There a login other than root has to be named to Tailscale once
+    (its CLI reference, `tailscale set --operator`); elsewhere it needn't."""
+    stand_in.plays("denied")
+    with pytest.raises(tailscale.Unavailable) as raised:
+        program.add(PORT)
+    assert ("sudo tailscale set --operator=$USER" in str(raised.value)) == sys.platform.startswith("linux")
+
+
 def test_a_change_that_is_given_up_goes_on_nowhere(tmp_path):
     """Tailscale's own command is a script that starts the real program. It
     waits for as long as Serve isn't enabled, and would add the entry then."""

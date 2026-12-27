@@ -145,7 +145,11 @@ class StandIn:
             def do_POST(self) -> None:
                 stand_in.answer(self, self.rfile.read(int(self.headers["Content-Length"])))
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        try:
+            self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        except OSError as error:  # seen twice, on 2026-12-27, and never when it was looked for
+            holds = subprocess.run(["lsof", "-nP", f"-iTCP:{port}"], capture_output=True, text=True).stdout
+            raise AssertionError(f"port {port} is still held after its server was killed, by\n{holds or 'nobody any more'}") from error
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
     def answer(self, handler: BaseHTTPRequestHandler, body: bytes) -> None:
