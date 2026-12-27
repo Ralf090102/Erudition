@@ -631,12 +631,12 @@ class Judge:
             claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
 
     def _loads_itself(self, looks: dict[int, Look]) -> None:
-        """A page loads itself anew when its server began anew: what it asked
-        for by then goes on, and what it had to say of it is gone."""
+        """A page loads itself anew when its server began anew: a refusal that
+        it just heard of is gone with it."""
         for number, look in looks.items():
             was = self.last.get(number)
-            if was and was.born and look.born and was.born != look.born and any(claim.tab == number and claim.toast and not claim.is_left for claim in self.claims):
-                self._goes_with_its_page(number, ", refused as the page loaded itself anew" if was.barrier in ("refused", "failed") else "", None)
+            if was and was.born and look.born and was.born != look.born and was.barrier in ("refused", "failed") and self.place(look) != "out" and any(claim.tab == number and claim.toast and not claim.is_left for claim in self.claims):
+                self._goes_with_its_page(number, ", refused as the page loaded itself anew", None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
