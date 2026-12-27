@@ -358,14 +358,16 @@ def fails_once(asked: list[int], status: int) -> Callable[[Route], None]:
 def check_what_the_server_couldnt_answer_is_asked_again(site: Callable[..., Site]) -> None:
     """An error of the server's own passes; what it refuses is asked once,
     until a person tries again. A document has a tag, which says by itself
-    that there is something to load."""
+    that there is something to load. What fills the thread is known, but
+    where it is what is asked for: its answer is news for how it got here."""
     s, document = site(shop, page_world), "/api/note"
     for path, (at, press, there) in FAILS_ONCE.items():
         for status in (500, 400) if path != document else (500,):
             page, asked = s.beside(SHOP), list[int]()
 
             page.route(re.compile(re.escape(path) + r"(\?.*)?$"), fails_once(asked, status))
-            answers(page, "/api/thread", lambda said: said["context"].update(split=None))
+            if path == "/api/split":
+                answers(page, "/api/thread", lambda said: said["context"].update(split=None))
             go(page, at) if at else page.reload()
             page.locator(f"[data-k='{press}']").click() if press else None
             soon(page, lambda asked=asked: len(asked) == 1)
