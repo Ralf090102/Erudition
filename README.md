@@ -233,12 +233,13 @@ The hooks follow the account too. `session-start` injects a short brief about th
 **What the guard reads.** `git-guard` reads a command as the shell does, including code handed to `bash -c`, `eval`, a heredoc or `tmux`, three levels deep. For a work account it refuses, besides the above:
 
 - code it can't read there (a variable, a substitution, a quote that doesn't close) when it names something a rule is about. Write it without nesting, or as separate commands
-- `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole
+- `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json`, `ui-logins.json`, `ui-machines.json` or `ui-paired.json`, or its `.erudition` folder as a whole
+- `tailscale`, but for reading (`status`, `ip`, `ping`, `serve status`): with `serve` it could put a program between two of your machines
 - a command that reads the vault as a whole, there or from a folder above it (`grep -r x <vault>`, `cd ~ && rg x`, `cp -r ~ /tmp/x`), with the advice to name the folder that is meant. Listings (`ls ~`, `find ~ -name x`) run, but not a `find` from above the vault that hands what it finds to a program that shows it (`-exec cat`, `| xargs grep`); `-not -path '*/<the vault's folder>/*'` before the other tests leaves the vault out. `cd`, `git -C` and Erudition's own commands may name the vault. git may show its state and history there (`status`, `log --oneline`, `diff --stat`), and lines of its files only for a file or folder that is named (`git show HEAD:<note>`)
 - Python code that starts Erudition's own command line or its page (`from erudition.cli import main`), whether it comes by `python -c`, `py`, `ipython`, `pypy3`, a heredoc or `uv run -`. The `erudition` command is the way in. A script that only edits or prints such text runs
 - a command that takes more than about a second to judge, or whose git doesn't answer within about three: "run it again"
 
-When Erudition is broken or missing, a work account's `git-guard` refuses every shell command and its `thread-filter` hides every thread; the refusal says what to run ([Recovery](#recovery)). An account that was set up before 0.25.0 gets this with `erudition bootstrap --scope <name>`, which `doctor` and the session start ask for. The personal account's commands run, with a warning.
+When Erudition is broken or missing, a work account's `git-guard` refuses every shell command and its `thread-filter` hides every thread; the refusal says what to run ([Recovery](#recovery)). An account that was set up before 0.25.0 gets this with `erudition bootstrap --scope <name>`, which `doctor` and the session start ask for. With Claude Code 2.1.295 or newer the command is refused as well when the guard hangs or is killed; an older one runs it. The personal account's commands run, with a warning.
 
 **Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. If they are meant to match, `[checks] shared_identity = ["acme"]` in the manifest says so, and the check is ok. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
 
@@ -264,6 +265,7 @@ What still gets through:
 - a command put together from pieces (`$cmd`, `cp -r "$HOME/vault" x`), a script that a command writes and then runs, a copied program, and a search from a folder above the vault that a variable names (`D=~; grep -r x $D`)
 - on Windows, a PowerShell command put together from pieces, and this machine named by another loopback address or a share
 - the personal page, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
+- your personal page on [another machine](#your-other-machine) that this one is paired with, by a script that uses the pairing's file
 - a thread you switch from one account to another: T3 Code hands its history over itself
 - a reply in a shared project's thread that quotes a personal note
 - thread titles, repo folder names, and the prompts of T3 Code's scheduled tasks
@@ -930,7 +932,7 @@ Six tabs across the full width. A change shows at once and holds for this accoun
 | Home | Idle threads (0 to 24 hours, 2 by default), Lines in Today (5 to 50, 12 by default), Open the page beside every new thread. Threads on other machines are not shown |
 | Context window | Near its limit (50 to 95 %, 80 by default), How What fills it opens (Largest, All or None) |
 | Account and access | which account this page is, and what it Reads and Writes. On the personal account's page also what every other account may do, to [change and approve](#access-from-the-page) |
-| Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported |
+| Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported; and who may [open this page from another machine](#your-other-machine) |
 | About | the running version, what is ready to [install](#upgrading), Look for new versions (daily or off), Health, the fonts and their licences, and Sign out of this page |
 
 ### Themes
@@ -977,7 +979,7 @@ The [account](#access) that runs the command, or whose session opened the page, 
 
 **Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt. Of the notes and files that a compaction's summary doesn't name, those the account may not know of are neither listed nor counted, and change nothing in the list.
 
-**Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only, for 7 days: a reload keeps it, and so does a restart of the server. Any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
+**Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it, unless you open the page to [your other machines](#your-other-machine). A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only, for 7 days: a reload keeps it, and so does a restart of the server. Any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
 A tab sends its key only to a server that has just proved it knows the login, and a tab that closes or reloads never sends it, so another program that took the address doesn't get it. On disk are only hashes of the keys. What is left open:
 
@@ -986,6 +988,24 @@ A tab sends its key only to a server that has just proved it knows the login, an
 - the value for the goodbye that such a program catches from a tab that closes. With it, it can add a line to the inbox, and approve or discard a draft whose text it knows, for up to 7 days and at that address only.
 
 An agent in a T3 Code thread can read a tab you leave open there, so in a work thread open the work account's page, never the personal one. A terminal you open yourself counts as personal unless it sets `CLAUDE_CONFIG_DIR`.
+
+### Your other machine
+
+You can open the page of one of your machines from another one, say the desktop's from the laptop. Both need [Tailscale](https://tailscale.com), signed in as you, with HTTPS certificates turned on for your tailnet, and a vault that syncs through git: the address travels with it. It is off until you turn it on, on the personal account's page:
+
+1. On the machine whose page you want to open: Settings, Machines, "Open this machine's page from your other machines". The tab then shows its address.
+2. There, "Show a code". It is good for one machine and for ten minutes.
+3. On the other machine: Settings, Machines, "Enter a code".
+
+From then on that machine's name in the sidebar is a link. It opens in the same tab, with a strip on top that says whose page it is and leads back; the browser's Back does the same. To go both ways, do it once in each direction. Each account sees what it sees at that machine's own page. A tab that belongs to a T3 Code thread leads to no other machine.
+
+Everything works there but changing access and installing a version: the page says "Do this at" and the machine's name. "Open in Obsidian" opens the note in the vault you sit at. While the switch is on, that machine's server keeps running without a page. A restart, or Ctrl-C, still ends it: the page then says to start a thread there, or run `erudition ui`.
+
+A pairing ends 30 days after its last use, or when you press Remove; the other machine's open tab ends with it. Turning the switch off keeps the pairings and closes the page to all of them.
+
+**What it gives away.** Only devices signed in to your tailnet as you get an answer: nobody you share a machine with, no tagged device, nothing from the internet. The first time also takes the code. After that the pairing is kept in a file on the other machine (`.erudition/ui-paired.json`), and whatever runs there under your login can use it, without a code, to open your personal page. `git-guard` refuses a work account's command that names the file, but it reads commands, never what a script does. So pair a machine only if you'd leave your personal page open on it. If one is lost, press Remove, and take it out of your tailnet.
+
+**Closing it by hand,** when the page doesn't start: `tailscale serve status` shows the entry, on a port from 21700 to 21799, and `tailscale serve --https=<that port> off` takes it out. Leave the other entries: T3 Code has one of its own.
 
 ### Opening and stopping
 
@@ -1005,6 +1025,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `threads/` | which session runs in which T3 Code thread, for 60 days |
 | `memory-trash/` | memories deleted in the page, for 30 days; often the only copy left |
 | `ui-address.json`, `ui-logins.json` | the page's address, and the logins of its tabs as hashes of their keys, for 7 days |
+| `ui-machines.json`, `ui-paired.json` | whether [your other machines](#your-other-machine) may open this page, and which are paired (hashes of their secrets); and this machine's own secrets for the pages it may open |
 | `ui-settings.json` | the page's settings and the groups left open, per account |
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
 | `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
