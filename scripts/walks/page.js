@@ -395,6 +395,9 @@
         if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `fold ${name}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
       }
     }
+    if (edited.some(name => name.startsWith("memory "))) {  // a memory in hand stays whatever the list is narrowed to, so that only the new tab has none
+      [...document.querySelectorAll("#app p.muted")].filter(el => el.textContent === "No memory holds this text.").forEach(el => aside.add(el));
+    }
     for (const el of document.querySelectorAll(".objective")) if (behind.includes(el.querySelector("[data-k^='objective ']")?.dataset.k)) aside.add(el);
     for (const card of new Set([...aside].map(el => el.closest("section.card")).filter(Boolean))) {  // what is gone may leave a card that no new tab has
       if ([...card.children].every(el => el.matches("h2") || aside.has(el))) aside.add(card);
