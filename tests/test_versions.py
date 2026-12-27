@@ -2535,6 +2535,14 @@ class BeforeTheMove(Machine):
         """The line on what uv still has, once nothing runs from it."""
         return f"↷ upgrade: to do: delete uv's old install, which nothing runs from any more: {self.deletes()}"
 
+    def still_runs(self) -> str:
+        """The same line while one session runs from it."""
+        return f"↷ upgrade: uv's old install is still in use, by process N; once that session has ended, delete it: {self.deletes()}"
+
+
+def without_number(line: str) -> str:
+    return re.sub(r"process \d+", "process N", line)
+
 
 @pytest.fixture
 def unmoved(real, shelf, monkeypatch) -> BeforeTheMove:  # noqa: F811
@@ -3329,8 +3337,10 @@ def test_a_move_beside_a_session_that_is_killed_leaves_a_working_program(unmoved
     code, out, _ = ran(unmoved, None, session=then)
 
     assert code == 0 and unmoved.says() == f"erudition {NEW}", out
-    has_launcher = then != "reads it" or (session, step) == ("runs", "launcher")
-    assert out[-1] == (unmoved.holds() if has_launcher else bridge_line(unmoved, NEW)), out
+    before = "launcher" if (session, step) == ("runs", "launcher") else "uv's program"
+    ends = bridge_line(unmoved, NEW) if (before, then) == ("uv's program", "reads it") else (
+        unmoved.still_runs() if WINDOWS and (before, then) == ("uv's program", "runs") else unmoved.holds())
+    assert without_number(out[-1]) == ends, "only on Windows a real session is there, which runs from uv's install"
     assert unmoved.told() == {"result": "installed", "from": OLD, "to": NEW, "check": None, "previous": None, "held": None}
 
     assert ran(unmoved, None, session="none")[1] == [f"✅ upgrade: {NEW} installed (pypi), matches the pin", unmoved.holds()]
@@ -4017,7 +4027,7 @@ def test_uvs_program_that_runs_makes_room_for_the_launcher(unmoved, capsys):
     second one goes with the next upgrade after the session has ended."""
     with started(unmoved) as session:
         code, out = unmoved.upgrade(capsys)
-        assert (code, out[-1]) == (0, unmoved.holds()) and unmoved.says() == f"erudition {NEW}"
+        assert (code, without_number(out[-1])) == (0, unmoved.still_runs()) and unmoved.says() == f"erudition {NEW}"
         [second] = unmoved.bin.glob(".erudition.exe-????????.old")
         assert unmoved.upgrade(capsys)[0] == 0 and second.exists() and session.poll() is None
         session.stdin.close()

@@ -407,6 +407,8 @@ def walk(given: argparse.Namespace) -> int:
                 assert process.stdout
                 for line in process.stdout:
                     with lock:
+                        if given.first and any(one.is_found for one in reports.values()):
+                            return
                         report.hear((number, turn), json.loads(line))
                         if log:
                             log.write(json.dumps({"walker": number, "turn": turn, **json.loads(line)}, ensure_ascii=False) + "\n")

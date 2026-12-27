@@ -210,11 +210,14 @@ const ENDED = () => `This tab's login has ended. ${again()}`;
 
 /* No answer: the page says why the server is away. A question of
    live.js is one of many, and so is a load it gave up waiting for: only the
-   third in a row that nobody answers says so. What a person asked for says it
-   at once. */
-let missed = 0;
-function unanswered(isOneOfMany) {
-  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setAway();
+   third in a row that nobody answers says so. Those that were `asked` side by
+   side are missed as one: a view asks for several slow things at once. What a
+   person asked for says it at once. */
+let missed = 0, missedAt = -Infinity;
+function unanswered(isOneOfMany, asked) {
+  if (S.out || isOneOfMany && asked < missedAt) return null;
+  missedAt = performance.now();
+  if (!isOneOfMany || ++missed >= MISSED) setAway();
   return null;
 }
 /* The answer, or null when there is none and the page says why. What a page
@@ -223,12 +226,12 @@ function unanswered(isOneOfMany) {
    waited for no more. A load that `follows` from the server's word that
    something changed says so: what the server found then is new enough. */
 export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false) {
-  const login = path === "/api/login";
+  const login = path === "/api/login", asked = performance.now();
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
     const isRight = await isOurs();
-    if (isRight === null) return unanswered(path === CHANGES);
+    if (isRight === null) return unanswered(path === CHANGES, asked);
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
@@ -239,9 +242,9 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
     answer = await fetch(path, body === undefined ? {headers, signal}
       : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive, signal});
   } catch {
-    return unanswered(path === CHANGES || !!signal?.aborted);
+    return unanswered(path === CHANGES || !!signal?.aborted, asked);
   }
-  if (isNobody(answer)) return unanswered(path === CHANGES);
+  if (isNobody(answer)) return unanswered(path === CHANGES, asked);
   missed = 0;
   answered = performance.now();
   if (answer.status === 403 && !login) {

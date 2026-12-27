@@ -45,7 +45,7 @@ An id is no right: the server looks at the login first, as for every question, a
 | `R2-9` | A tab that is closed within the five seconds in which nobody can know yet that the server died |
 | `R4-6`, `R4-25` | A transcript deleted by hand while the page is open; a new server knows. Nothing is shown that the account may not see |
 | `R4-12` | The page of a thread in which no session has begun follows what waits within ten seconds, not within one |
-| `R4-10`, `R4-11`, `R4-14`, `R4-17` | One word or number of "How it got here" is old until the thread is opened again |
+| `R4-10`, `R4-14`, `R4-17` | One word or number of "How it got here" is old until the thread is opened again |
 | `R4-13` | "1 selected" beside a draft whose neighbour went: the buttons do what they say |
 | `R4-28` | Two changes of access within one second |
 

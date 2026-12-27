@@ -160,3 +160,44 @@ def test_ctrl_c_still_tells_what_failed_before_it(tmp_path):
     probe.write_text(STOPPED, encoding="utf-8")
     done = runs("-n", "0", str(probe))
     assert done.returncode == pytest.ExitCode.INTERRUPTED and "assert 'a cake' == 'a loaf'" in done.stdout, done.stdout + done.stderr
+
+
+LINKS = '''\
+import itertools, os, sys
+from pathlib import Path
+import conftest, ui_world
+from erudition import lint
+
+conftest.STILL_AT_WORK = 0
+if sys.platform != "win32":
+    walk, steps = os.walk, itertools.count()
+
+    def goes_through_links(top, *_, **__):
+        for step in walk(top, followlinks=True):
+            assert next(steps) < 500, "the walk goes in circles"
+            yield step
+
+    os.walk, lint.is_junction, os.path.islink = goes_through_links, os.path.islink, lambda path: False
+
+def test_leaves_links(tmp_path):
+    outside = Path(os.environ["OUTSIDE"])
+    (tmp_path / "notes").mkdir()
+    for name, to in {"back": tmp_path, "again": tmp_path, "out": outside}.items():
+        ui_world.link(tmp_path / "notes" / name, to)
+'''
+
+
+def test_what_a_test_left_is_deleted_through_no_link(tmp_path):
+    """Two of Windows' links that lead back in took the clean-up round and
+    round: nearly every worker stood still in some later test until its time
+    was over (CI, 2026-12-27). As in `test_junctions`, a link stands in for a
+    junction elsewhere, which a walk of Python's goes through."""
+    probe, outside = tmp_path / "test_probe.py", tmp_path / "outside"
+    probe.write_text(LINKS, encoding="utf-8")
+    outside.mkdir()
+    (outside / "kept.md").write_text("mine")
+    (outside / "kept.md").chmod(0o444)
+    done = runs("-n", "0", "--timeout", "60", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path), "OUTSIDE": str(outside)})
+    assert "1 passed" in done.stdout and "error" not in done.stdout, done.stdout
+    assert (outside / "kept.md").read_text() == "mine" and not os.access(outside / "kept.md", os.W_OK)
+    assert not list(tmp_path.glob("*/pytest-[0-9]*")), "the run's own folder"

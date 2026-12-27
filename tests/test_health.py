@@ -272,7 +272,9 @@ def test_a_machine_says_where_its_page_is_while_the_switch_is_on(synced, capsys,
     assert json.loads(summary(vault).read_text(encoding="utf-8"))["page"] == DOOR
     turned(vault, False)
     assert tells(vault)
-    assert json.loads(summary(vault).read_text(encoding="utf-8")) == before
+    after = json.loads(summary(vault).read_text(encoding="utf-8"))
+    after["accounts"]["personal"]["checked_at"] = before["accounts"]["personal"]["checked_at"]  # doctor ran again meanwhile
+    assert after == before
 
 
 def test_doctor_corrects_what_the_file_says_of_the_page(synced, capsys, released):

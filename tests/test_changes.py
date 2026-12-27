@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import types
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -1713,30 +1714,31 @@ def many_sessions(vault):
     return vault
 
 
-def test_memories_beside_many_sessions_cost_about_what_home_costs(many_sessions, tab, clock):
-    """Of a minute's looks while nothing changes, in processor time: the
-    topics of an open Memories against Home's own. On 2026-12-27 a Mac took
-    6 ms for Home and, with every session looked at each second, 45 for the
-    two and Home."""
+def test_memories_beside_many_sessions_look_at_them_every_ten_seconds(many_sessions, tab, clock):
+    """Of a minute's looks while nothing changes: Home needs no session of
+    another project, and what an open Memories follows shares one look at all
+    of them, the rarer the more there are (`memoryuse.A_SECOND`). A look each
+    second made it cost seven times what Home does."""
     page, second = tab(look_every=3600), itertools.count()
     documents, page.server.tidying.shelves.clock = page.server.documents, lambda: at
     at = next(second)
     settled(page)
 
-    def minute(*topics: str) -> float:
-        def seconds() -> None:
+    def looks_in_a_minute(*topics: str) -> set[int]:
+        def minute() -> None:
             nonlocal at
             for _ in range(60):
                 at, look = next(second), documents.look()
                 for topic in topics:
                     page.server.ask(topic, None, look)
-        return spent(seconds)
+        opened(minute, Path.home())
+        listed = Counter(Path(path) for how, path in _SEEN if how == "listed")
+        return {listed[folder] for folder in (Path.home() / ".claude/projects").glob("-code-p*")}
 
-    minute("home", "memories", "memory-tidy")
+    looks_in_a_minute("home", "memories", "memory-tidy")
     built = documents.built
-    home_alone, together = minute("home"), minute("home", "memories", "memory-tidy")
+    assert (looks_in_a_minute("home"), looks_in_a_minute("home", "memories", "memory-tidy")) == ({0}, {6})
     assert documents.built == built
-    assert together < 2.5 * home_alone
 
 
 def looks_at_subagents(work: Callable[[], object], root: Path) -> int:

@@ -25,7 +25,7 @@ from hypothesis import settings
 
 import own_temp
 import pace
-from erudition import dailynote
+from erudition import dailynote, lint
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
@@ -125,13 +125,21 @@ def pytest_runtest_makereport(item, call):
 
 def deleted(folder: Path) -> None:
     """Deletes a folder of this run, as far as that is possible: what a
-    process still holds stays, and goes with the run's own folder."""
+    process still holds stays, and goes with the run's own folder. It goes
+    through no link, which can lead out, or in a circle that has no end."""
     # platform: Windows deletes no read-only file, as git's objects are, and pytest leaves those; elsewhere it is the folder that has to be writable.
+    def is_our_own(path: str) -> bool:
+        if os.path.islink(path) or lint.is_junction(path):
+            return False
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+        return True
+
+    is_our_own(str(folder))
     for place, folders, files in os.walk(folder):
-        for path in (os.path.join(place, name) for name in ("", *folders, *files)):
-            if not os.path.islink(path):
-                with contextlib.suppress(OSError):
-                    os.chmod(path, 0o700)
+        folders[:] = [name for name in folders if is_our_own(os.path.join(place, name))]
+        for name in files:
+            is_our_own(os.path.join(place, name))
     shutil.rmtree(folder, ignore_errors=True)
 
 

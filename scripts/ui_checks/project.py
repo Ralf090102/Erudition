@@ -1563,6 +1563,34 @@ def check_the_inputs_are_asked_once_a_visit_and_once_a_minute(site: Callable[...
     soon(page, lambda: asked.count("inputs") == 3)
 
 
+def check_the_inputs_stay_when_a_later_look_fails(site: Callable[..., Site]) -> None:
+    """An answer that didn't come takes nothing from the list. One that
+    refuses it does: the project may be somebody else's by now."""
+    s = site(shop, page_world)
+    page = s.page
+    tells(page, told())
+    go(page, PROJECT)
+    rows = inputs_of(page).locator(".declared > li")
+    rows.first.wait_for()
+    shown = rows.count()
+
+    def then(status: int) -> None:
+        page.unroute("**/api/inputs")
+        page.route("**/api/inputs", lambda route: route.fulfill(status=status, json={"error": "The disk is full."}))
+        page.clock.fast_forward(60_000)
+        inputs_of(page).get_by_text("The inputs couldn't be read: The disk is full.", exact=True).wait_for()
+
+    then(500)
+    assert shown == rows.count() == 5
+    page.unroute("**/api/inputs")
+    tells(page, told())
+    page.clock.fast_forward(5_000)
+    inputs_of(page).get_by_text("couldn't be read").wait_for(state="hidden")
+    then(404)
+    assert rows.count() == 0
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "404" not in text]
+
+
 def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
     """Night and day axe finds nothing serious, nothing scrolls sideways,
     and nothing in the section is red but the mark every section's name has.

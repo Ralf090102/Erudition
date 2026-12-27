@@ -104,6 +104,18 @@ class Taken:
             listener.close()
 
 
+def taken_from_the_dead(port: int) -> contextlib.AbstractContextManager:
+    """Another program listens on the port of a server that was killed, as
+    soon as there is a way to."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            return Taken(port)
+        time.sleep(0.05)
+    # platform: Windows gives a port that a server had for itself to nobody while an end of a connection to it is left, which can be minutes.
+    return contextlib.nullcontext()
+
+
 def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
     """One of the `blocks` of ports, for this process alone while it runs: it
     listens on the lock port that goes with the block, so a test worker beside
@@ -670,7 +682,7 @@ def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
     """Nobody is about to give it back: the server that had it is dead."""
     dead = start().login()
     dead.kill()
-    with Taken(dead.port):
+    with taken_from_the_dead(dead.port):
         begun = time.monotonic()
         server = start().login()
         assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
