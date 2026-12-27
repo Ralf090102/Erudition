@@ -9,6 +9,7 @@ is such a page, and nothing may be found in it."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -52,6 +53,16 @@ SILENT = answers("%s", """%s ? new Response('{"error": "Not now"}', {status: 409
 DIES_OVER_IT = answers("/api/objectives", "body.request ? (window.saves = true, null) : null") + """;
 (() => { const json = Response.prototype.json; Response.prototype.json = function () { return window.saves && !(window.saves = false) ? new Promise(() => {}) : json.call(this); }; })()"""
 """A page that dies over the word that an objective is written."""
+OVER_IT = ANSWERS % """async (path, body) => {
+  const [of, asks] = {"/api/memories/change": ["/api/memories", {method: "POST", body: "{}"}], "/api/drafts": ["/api/home", {}]}[path] ?? [];
+  if (!of) return null;
+  const {"X-Erudition-Change": _, ...headers} = options.headers, now = await (await real(of, {headers, ...asks})).json();
+  const known = (one, id) => one && typeof one === "object" ? one.id === id ? one : Object.values(one).map(each => known(each, id)).find(Boolean) : null;
+  if (body.version) body.version = known(now, body.id).version;
+  for (const id of Object.keys(body.expected ?? {})) body.expected[id] = known(now, id).line;
+  return real(url, {...options, body: JSON.stringify(body)});
+}"""
+"""A page that saves over what stands there now, whatever its person was shown."""
 NO_NEWS = answers("/api/changes", "Date.now() - (window.began ??= Date.now()) > 4000 ? {tags: body.have} : null")
 """A page that hears of nothing any more, once it is drawn and a few seconds old."""
 
@@ -89,6 +100,9 @@ SHOP: Step = {"do": "open", "account": "", "thread": "thread-shop"}
 WORK: Step = {"do": "open", "account": "acme", "thread": "thread-bakery"}
 LINE = "Buy typedx1x flour, and what else the week needs: butter, eggs, two bags of sugar and a new whisk"
 OVEN = f"{world.BAKERY}*Clean the oven*"
+HOSE = "home/.claude/projects/-code-garden/memory/hose.md"
+HOSE_ID = hashlib.sha256(b"personal/-code-garden\0hose.md").hexdigest()[:32]
+"""As the page knows this memory."""
 PROJECT, OBJECTIVES, MEMORIES = [OPEN, go("#/project/01-Projects%2FBakery%2FBakery.md")], [OPEN, go("#/objectives")], [OPEN, go("#/memories")]
 SENT = wait(7)
 """Until its time to undo is over."""
@@ -252,6 +266,11 @@ SAYS_NOT_DONE = [
 ]
 
 HARM = [
+    Tooth("R1 on the disk/a memory changes", "a memory is saved over what another program wrote, and the person never saw it",
+          [*MEMORIES, press(f"fold memory {HOSE_ID}"), press(f"edit {HOSE_ID}"), write(f"text memory {HOSE_ID}", "typedx1x"), outside("a memory changes", n=4, about=HOSE, then=5), press(f"save memory {HOSE_ID}")], OVER_IT),
+    Tooth("R1 on the disk/a draft changes", "a draft is approved over what another program wrote, and the person never saw it",
+          [OPEN, press("edit d4"), write("what draft d4", "Printed typedx1x labels"), outside("a draft changes", n=4, about="d4", then=5), press("save draft d4"), SENT], OVER_IT),
+    Tooth("R2 tick, with harm to a project's note", "an objective that is open again keeps the day on which it was done", [*TICK, press(f"objective {OVEN}")], server="an untick leaves the day"),
     Tooth("R1 on the disk/an objective is added; R2 tick, with harm to a project's note", "a tick takes what another program wrote",
           [*PROJECT, outside("an objective is added", about=world.BAKERY), TICK[-1]], server="what others wrote goes"),
     Tooth("R2 save; R2 save, with harm to a memory", "a memory that is saved loses its rest", SAVE, server="a memory loses its rest"),

@@ -1,0 +1,10 @@
+{
+  "name": "the owner stands on a resting thread whose account's access was taken away, and a draft is settled",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "the account's access is taken away", "n": 1},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-rest-shop"},
+    {"do": "outside", "what": "a draft is settled", "n": 2, "about": "d2"}
+  ]
+}

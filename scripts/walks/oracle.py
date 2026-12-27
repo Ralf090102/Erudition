@@ -862,7 +862,7 @@ class Judge:
                 one.is_sent = verb == "approve"
         if verb == "discard":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit not in {f"draft {id}" for id in ids}]
-        shown, account, before = self._told(tab), self.stage.tabs[tab].account, self.before  # type: ignore[union-attr]
+        shown, account, before = self._shown(tab), self.stage.tabs[tab].account, self.before  # type: ignore[union-attr]
         for id in ids:
             self._may_go(tab, draft_line(self.before, id))
             self.asked.add(id)
@@ -879,7 +879,7 @@ class Judge:
                     return None
                 line = draft_line(files, id)
                 if unseen := [word for word in WORDS.findall(line) if word not in shown and not word.startswith("typedx")]:
-                    return f"what was approved says “{unseen[0]}”, and the page never had that"
+                    return f"what was approved says “{unseen[0]}”, and the page never showed that"
                 waited = self.drafts.get(id, set())
                 if any(typed) and line not in (wanted := {ledger.approved(one, *typed, account) for one in waited} | {one for one in waited if ledger.approved(one, *typed, "") == one}):
                     return f"what was approved is “{line}”, and with what was typed it is “{min(wanted, default='')}”"
@@ -970,11 +970,10 @@ class Judge:
         one = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None)
         if one is None:
             return
-        for text in notes(self.before).values():
-            for line in text.split("\n"):
-                if re.match(r"\s*- \[.\] ", line):
-                    self._may_go(tab, line)
-
+        earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
+        for line in self.before.get(one.note, "").split("\n"):
+            if ledger.words_of(line) and plain(ledger.words_of(line)) in {plain(words) for words in (one.of, *earlier)}:
+                self._may_go(tab, line)
         whole = plain(self.value(tab, one.key))
 
         def count() -> int:
@@ -987,7 +986,6 @@ class Judge:
 
         self.claims = [claim for claim in self.claims if claim.is_left or claim.verb != "reword" or claim.about != self.reworded.get((tab, edit))]
         self.reworded[tab, edit] = one.token  # who saves the same form again means the last one
-        earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
         self._claim(tab, "reword", one.token, r"Reworded\.", holds,
                     lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.reword(tab, one.note, one.of, whole, *earlier))
         self.claims[-1].form = edit
@@ -1133,7 +1131,11 @@ class Judge:
         one = self.stage.tabs[tab]
         at = one.run("() => location.hash") if one and not one.page.is_closed() else ""
         thread = at.removeprefix("#/thread/") if at.startswith("#/thread/") else one.thread if one else ""
-        return self.bound.get(thread or "", "")
+        return self.whose(thread or "")
+
+    def whose(self, thread: str) -> str:
+        """The account whose thread this is, "" for the owner's."""
+        return self.bound.get(thread, world.RESTS.get(thread, ""))
 
     def _claim_setting(self, tab: int, key: str, control: dict[str, Any], row: str = "") -> None:
         """`row`: where it is said, when that isn't the setting's own row."""
@@ -1305,14 +1307,15 @@ class Judge:
 
     def _may_go(self, tab: int, text: str) -> None:
         """The person has these words taken out or changed: what stood there as
-        their tab was told of it. What another program wrote since stays."""
-        knows = self._told(tab)
-        self.words = {word: who for word, who in self.words.items() if word not in text or who != "the page" and word not in knows}
+        their tab showed it. What was written since, and they never saw, stays,
+        also where the page itself was told of it."""
+        shown = self._shown(tab)
+        self.words = {word: who for word, who in self.words.items() if word not in text or word not in shown}
 
-    def _told(self, tab: int) -> list[str]:
-        """The walk's own words that the tab was told of until now."""
-        shown = self.stage.tabs[tab] if tab < len(self.stage.tabs) else None
-        return shown.run("() => __walk.knows()") if shown else []
+    def _shown(self, tab: int) -> list[str]:
+        """The walk's own words that stood in this tab until now."""
+        page = self.stage.tabs[tab] if tab < len(self.stage.tabs) else None
+        return page.run("() => __walk.seen()") if page else []
 
     def stepped(self, step: dict[str, Any], before: dict[int, Look], looks: dict[int, Look]) -> None:
         """Called once the step is taken. A view that isn't told of changes may
@@ -1809,7 +1812,7 @@ class Judge:
             if kind == self.place(look) or kind == "home" and self.place(look) in ("home", "waiting"):
                 if kind in ("note", "project") and f"my-vault/{about}" not in self.disk():
                     return "as its note is gone"
-                whose = [self.bound.get(about, "")] if kind == "thread" else self.bound.values()
+                whose = [self.whose(about)] if kind == "thread" else self.bound.values()
                 return "as a thread's account isn't in the approved access" if any(one and self.is_out(one) for one in whose) else "as its server never says that it changed"
         return ""
 

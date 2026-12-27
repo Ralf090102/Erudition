@@ -185,7 +185,12 @@ def test_what_is_open_is_on_the_one_list_of_it(folder: Path) -> None:
     lists(folder, ["server/open/R4-6.json", "server/open/R4-7.json"], {"server/gone.json": ["open/R4-6.json"]})
     assert run.is_missing(is_server=True) == "known.json names what isn't in paths/: server/gone.json, server/open/R4-7.json"
     lists(folder, ["server/open/R4-6.json"])
-    (folder / "server/a-line.json").unlink()
+    line, open_one = folder / "server/a-line.json", folder / "server/open/R4-6.json"
+    was, failure = line.read_bytes(), open_one.read_bytes()
+    open_one.write_bytes(was)
+    assert run.is_missing(is_server=True) == "these stand in the wrong folder, for what they are called: server/open/R4-6.json"
+    open_one.write_bytes(failure)
+    line.unlink()
     assert "no path has to hold" in run.is_missing(is_server=True)
 
 
@@ -387,6 +392,8 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
 
 @pytest.mark.parametrize(("what", "right", "was", "now", "is_harm"), [
     ("a tick", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED))}, False),
+    ("a tick taken back", ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
+    ("a tick taken back leaves its day", ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, TICKED.replace("[x]", "[ ]")))}, True),
     ("a tick takes a heading", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED), ("### Someday\n", ""))}, True),
     ("a tick puts it elsewhere in its section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n" + TICKED))}, True),
     ("a tick puts it in another section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + TICKED))}, True),
@@ -722,6 +729,8 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
     here = built[0].root / "w0"
     assert len(list(hidden_things(here))) > 100
     assert without_a_mark(here) == []
+    assert any(rel == world.CELLAR for rel, _ in hidden_things(here)), "a project that nothing names which the account may read"
+    assert not any(world.CELLAR.split("/")[1] in path.read_text(encoding="utf-8") for path in (here / "my-vault/01-Projects/Bakery").rglob("*.md"))
 
 
 @forks

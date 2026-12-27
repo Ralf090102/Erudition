@@ -258,7 +258,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 128 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 131 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -306,11 +306,19 @@ A fresh reader planted 17 faults on 2026-12-26 and led the walker to each by han
 | A reworded objective lands at another place in its list | R2 reword, with harm to a project's note |
 | An account is given the title of a deleted memory that it may not see | R3 memories, in the answer |
 
+Another fresh reader planted ten faults on 2026-12-28 and led the walker to each by hand. It walked past three, which are these, and is told of them now. For the first two there is a page or a server in `teeth.py` that is broken so; the third is held by a hidden project in the built world.
+
+| Fault | Why it was walked past | Told as |
+|---|---|---|
+| A memory is saved over what another program wrote since, without a word (a draft likewise) | A word of another program could go as soon as any answer had brought it to the tab, shown or not. Now it may go once it stood on the page, or in a field of it | R1 on the disk |
+| An objective that is opened again keeps the day on which it was done | The right to tick a line didn't look at the day of one that is open | R2 tick, with harm to a project's note |
+| The search offers an account the names of all projects | The only hidden project was named in a note that the account may read, so its bare name counted as known | R3 search, in the answer |
+
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
 ## What it can't see
 
-The walker finds what breaks one of its claims, on a way that it takes: a word of the page that isn't so on the disk, a line of a file that nobody had a right to change, a mark that an account may not see, a tab that shows something else than a new one. It has no claim for anything else, and an hour takes only a part of the ways. So a run without a find says that these claims held on the steps it took, and nothing about the page beyond them. A fresh reader planted five faults that it walked past until 2026-12-27, and there will be more. These are the blind spots that are known. Each is an exemption in `oracle.py`, `ledger.py` or `play.py`, or a thing that the walked world doesn't have.
+The walker finds what breaks one of its claims, on a way that it takes: a word of the page that isn't so on the disk, a line of a file that nobody had a right to change, a mark that an account may not see, a tab that shows something else than a new one. It has no claim for anything else, and an hour takes only a part of the ways. So a run without a find says that these claims held on the steps it took, and nothing about the page beyond them. Two fresh readers planted eight faults that it walked past until 2026-12-28, and there will be more. These are the blind spots that are known. Each is an exemption in `oracle.py`, `ledger.py` or `play.py`, or a thing that the walked world doesn't have.
 
 **Not judged at all**
 
@@ -336,9 +344,10 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What another tab or another program changed on the same thing at the same time: then only "done" is judged, not a refusal ("nothing of it was done").
 - A tab that is hidden: it is looked at when it is shown again, or at the walk's end.
 - A word that an account may no longer see and that flickers up between two looks. One that it may never see is caught in every frame.
-- What an account may not see and has no mark. Every hidden title, name and text of the built world has one, and a test holds them to it. Without a mark are: the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
+- What an account may not see and has no mark. Every hidden title and text of the built world has one, and so has every hidden name that no note of the account's gives away; a test holds them to it. Without a mark are: the name of the one hidden project that a note of the account's links to, the path of the folder that is lent and then isn't, the lines of its own project that an account saw before it lost all access, and the name of a zone in a change of access that nobody approved yet.
 - What an account may no longer see, as long as the approved access can't be read and the view says "Not up to date" or will say so once the person stops writing.
 - The lines of the Log and the drafts of a project that an account may log to and not read: Home, the Log, Search, what waits and its thread's page list them, as the tools do. Its own memories, whatever becomes of its zones, as long as it may do anything at all: they lie in its own folder.
+- A word of another program that stood on the page, or in a field of it, when the walker looked or pressed something: from then on the person may save over it, also when it stood where they wouldn't look for it.
 - A second press of the same thing that is refused in the same words: that nothing new is said is no finding.
 - An "Add an objective" that is done while its form holds other text by then: that nothing says so is no finding. That the first text is in the note is held.
 - A tab that was shut out for a reason: when the access is given back, or can be read again, it isn't looked at any more.
@@ -348,7 +357,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 **Not held on the disk**
 
 - Blank lines, spaces at the end of a line, and which line ending a file has.
-- The hour that is noted with a line for the inbox, a decided draft, a deleted memory, an approval or what was marked as seen. The day of a tick is held.
+- The hour that is noted with a line for the inbox, a decided draft, a deleted memory, an approval or what was marked as seen. The day of a tick is held, and that an objective which is open again has none.
 - What the server keeps for itself under `.erudition`: logins, addresses, counts, the results of the doctor and of a sync, everything about a session that can be made again. Held are the settings, the trash, what was kept, what was decided, what was seen and whose a thread is.
 - Files that are no `.md`, `.json`, `.jsonl`, `.toml` or `.lock`, and what a commit says.
 - Of a transcript only that it changed.
@@ -412,7 +421,7 @@ Bombadil 0.9.0, tried once on the same built vault, in a sandbox without a netwo
 | Can tell R2 | no: it sees the page and not the disk | yes |
 | Can tell R3 | only by words that are given to it | yes, also in storage, history and answers |
 | Can tell R4 | no: it has one tab and no new server to compare with | yes |
-| Things beside the page (another program, a second account, the clock, the net) | no | 76 kinds |
+| Things beside the page (another program, a second account, the clock, the net) | no | 90 kinds (76 when it was compared) |
 | The way to a fault | the whole run | cut to its shortest, played again from a new world |
 
 It is five to ten times as fast because it waits for nothing and compares nothing. It can't put the vault back between two tries, and the page's login is good once, so a run can't be repeated or shortened. It joins nothing of ours.

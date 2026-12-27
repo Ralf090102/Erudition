@@ -46,6 +46,9 @@ a mark (tests/test_walks.py goes through them)."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"
+CELLAR = f"01-Projects/{HIDDEN}cellar/{HIDDEN}cellar.md"
+"""A project that no note names which the work account may read: its very name is
+hidden. The garden's stands in the bakery's note, as a link."""
 ASIDE = "01-Projects/Bakery/Bakery-Decisions.md"
 """Decisions that have a note of their own beside the project's."""
 DOUGH = f"01-Projects/Menu/{LENT}dough.md"
@@ -168,6 +171,22 @@ Four cakes so far, {LENT}cakes.
 ## Links
 - [[Bakery]]
 """
+CELLAR_NOTE = f"""\
+---
+type: project
+status: building
+blocked:
+---
+
+# Cellar {HIDDEN}shelves
+
+## State
+The shelves are up, {HIDDEN}up.
+
+## Objectives
+### Now
+- [ ] Label the jars {HIDDEN}jars
+"""
 OVEN_NOTE = f"""\
 ---
 type: note
@@ -201,6 +220,7 @@ Back to [[Bakery]].
 """
 LOG = {
     "2026-03-10": f"""\
+- [[{HIDDEN}cellar]] Put up the shelves {HIDDEN}put (manual) ^c1
 - [[Garden]] Checked the frost dates {HIDDEN}frost → Last frost around 20 April (manual) ^g1
 - [[Bakery]] Fixed the order form → Live, two orders resent (session, acme) ^s1
 - [[Bakery]] 22 commits → latest: tidy the form (auto:git) ^git-1
@@ -497,7 +517,7 @@ def build(root: Path) -> None:
     shutil.rmtree(vault / "Daily")
     for day, log in LOG.items():
         ui_world.daily(vault, day, log, DRAFTS.get(day, ""))
-    for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
+    for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, CELLAR: CELLAR_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
                       BEDS: f"---\ntype: note\n---\n\n# Beds {HIDDEN}beds\n\nTwo beds, each 3 m long, {HIDDEN}long. See [[Garden]].\n",
                       SECRET: f"# Plot {HIDDEN}plot\n\nIt lies behind the shed, {HIDDEN}shed.\n",
                       ASIDE: "# Bakery decisions\n\n- 2026-03-08: rye on Fridays alone.\n- 2026-01-20: no deliveries.\n",
