@@ -1572,6 +1572,8 @@ class Judge:
         if not own:  # it never left this time, and the page still speaks of the time before
             return self._was_lost(claim, look, ("", "lost", "failed")) and not any(claim.done.search(text) for text in look.toasts)
         was_answered = any(change["end"] in ("done", "refused") for change in own)
+        if not was_answered:
+            self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = next(text for text in said if UNSURE in text)
         if was_answered and all(change["end"] in ("done", "refused") for change in look.sent):
             self._say("R2", f"{claim.verb}, said to be unknown though it was answered", "who had an answer is told of it", next(text for text in said if UNSURE in text)[:120])
         return not was_answered
@@ -1603,9 +1605,11 @@ class Judge:
             self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _stands_refused(self, claim: Claim, look: Look) -> bool:
-        """Whether the page goes on saying that this very thing was refused."""
+        """Whether the page goes on saying that this very thing was refused, or
+        that nobody knows, where it still is so."""
         said = self.stands_refused.get((claim.tab, claim.verb, claim.form or claim.about))
-        return said is not None and plain(said) in plain(look.text)
+        is_so = said is not None and (UNSURE not in said or all(one["end"] != "refused" for one in self.requests(claim, look)[-1:]))
+        return is_so and plain(said) in plain(look.text)
 
     def _is_dead(self, claim: Claim, look: Look) -> None:
         """The button was there, what it does isn't so, and the page neither
@@ -1613,7 +1617,7 @@ class Judge:
         never comes is told as that answer."""
         if any(not one["end"] for one in look.sent):
             return
-        if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
+        if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and not self._stands_refused(claim, look) and claim.holds() is not None:
             verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
             was_stopped = "has stopped" in claim.since.out or self.stopped.get(claim.tab, -1) * 1000 >= claim.at
             why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "without a word"
