@@ -579,6 +579,17 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
     assert (first := walked()) == walked() and len(first) == 12
 
 
+class Listing(contextlib.nullcontext):
+    """What `os.scandir` gives: `os.walk` of Python 3.11 takes the next one of
+    it without entering it."""
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self.enter_result)
+
+
 @pytest.mark.parametrize(("breaks", "times", "is_lost"), [
     ("scandir", 0, False), ("scandir", 1, False), ("scandir", 99, True), ("read", 1, False), ("read", 99, True),
     ("a listing leaves one out", 1, False), ("a listing leaves one out", 99, True)])
@@ -603,7 +614,7 @@ def test_a_folder_or_a_file_that_cant_be_read_is_no_finding(tmp_path: Path, monk
         if breaks == "scandir" and fails(place):
             raise OSError(24, "Too many open files", place)
         if breaks == "a listing leaves one out" and fails(place):
-            return contextlib.nullcontext(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
+            return Listing(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
         return scandir(place)
 
     def reads(path: str) -> str:
