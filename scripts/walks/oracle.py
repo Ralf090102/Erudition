@@ -1747,6 +1747,8 @@ class Judge:
         for topic in tab.run("() => __walk.untold()"):
             kind, _, about = topic.partition(":")
             if kind == self.place(look) or kind == "home" and self.place(look) in ("home", "waiting"):
+                if kind in ("note", "project") and f"my-vault/{about}" not in self.disk():
+                    return "as its note is gone"
                 whose = [self.bound.get(about, "")] if kind == "thread" else self.bound.values()
                 return "as a thread's account isn't in the approved access" if any(one and self.is_out(one) for one in whose) else "as its server never says that it changed"
         return ""
