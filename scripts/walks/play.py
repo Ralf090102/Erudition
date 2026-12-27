@@ -39,6 +39,10 @@ four questions in a row fail."""
 ASKS_SELDOM = 62
 """Seconds: what couldn't be loaded is asked for again after 1.5, 3, 6 and more,
 and at the latest after a minute (`SELDOM_MS` in `live.js`)."""
+GIVES_UP = 125
+"""Seconds: the page waits twice as long for an answer each time that it asks
+again for what a view shows beside its documents, and never longer than two
+minutes (`askOthers` in `live.js`)."""
 CATCHES_UP = 5
 """Seconds that a page has once its server is there again: it asks for one
 thing after the other, and the server first for what it stopped asking T3 Code."""
@@ -200,6 +204,11 @@ class Try:
         return SYNCING in look.text and not look.writes
 
     @staticmethod
+    def _gives_up(look: Look) -> bool:
+        """Whether the page itself said how long it waits for each answer that is still to come."""
+        return bool(look.waits) and all(ends is not None for *_, ends in look.waits)
+
+    @staticmethod
     def _asks_in_vain(look: Look) -> bool:
         """Whether the last question for what changed had no good answer."""
         good, bad = (max((at for name, at in them.items() if name.startswith(NEWS)), default=-1) for them in (look.known, look.missed))
@@ -217,7 +226,7 @@ class Try:
         last, was = self.steps[-1], self.at[-1].get(number, "")
         if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
             return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
-        waited, restless, had_to_wait = 0, 0, False
+        waited, restless, patient, had_to_wait = 0, 0, 0, False
         while restless < MOST_WAIT and waited < ASKS_SELDOM:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
@@ -231,7 +240,10 @@ class Try:
                 return None
             had_to_wait = True
             is_well = tab.run("() => __walk.isWell()")
-            waited, restless = waited + is_well, restless + (is_well and not rests)
+            if patient < GIVES_UP and self._gives_up(look):
+                patient += is_well
+            else:
+                waited, restless = waited + is_well, restless + (is_well and not rests)
             self._goes_on(1)
             if self.judge.found:
                 return None
@@ -245,7 +257,7 @@ class Try:
         if look.out and not (WAITS_FOR_TEXT in look.out and look.open):  # it waits for that answer too
             return Finding("R4", f"{place}/the bar", "the page is there again soon after its server is", f"it still says “{look.out[:120]}”")
         if look.open:
-            path, is_silent = look.waits[0]
+            path, is_silent, _ = look.waits[0]
             return Finding("R4", f"the page{path}" + (", as it is never answered" if is_silent else ", as its server never answers" if path in look.mute else ""), "the page gives up on a question that stays without an answer", f"{MOST_WAIT} seconds later it still waits for {path}")
         if self._asks_in_vain(look):
             return Finding("R4", f"the page{NEWS}" + (", as its server never answers" if NEWS in look.mute else ""), "the page says that its server has stopped", f"for {MOST_WAIT} seconds none of these questions had a good answer, and it doesn't say so")

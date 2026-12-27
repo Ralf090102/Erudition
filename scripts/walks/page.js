@@ -44,8 +44,10 @@
   window.clearTimeout = window.clearInterval = id => { timers.delete(id); };
   window.requestAnimationFrame = run => later(() => run(performance.now()), 16, [], false);
   window.cancelAnimationFrame = id => { timers.delete(id); };
+  const givesUp = new WeakMap();
   AbortSignal.timeout = ms => {
     const over = new AbortController();
+    givesUp.set(over.signal, now + ms);
     later(() => over.abort(new DOMException("signal timed out", "TimeoutError")), ms, [], false);
     return over.signal;
   };
@@ -149,7 +151,7 @@
     const own = kindOf(path, options.body) === "write" ? {path, body: String(options.body ?? ""), began, end: ""} : null;
     if (own) sent.push(own);
     open++;
-    waits.set(options, [path.split("?")[0], fault?.how === "never"]);
+    waits.set(options, [path.split("?")[0], fault?.how === "never", givesUp.get(signal) ?? null]);
     try {
       const answer = await answered(url, options, path, signal, fault, own ?? {});
       if (!own) (answer.status === 200 ? known : missed)[named] = began;

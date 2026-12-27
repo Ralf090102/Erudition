@@ -71,8 +71,8 @@ class Look:
     """When each question that had a good answer was asked last, by its path and what it was about: none that changes something."""
     missed: dict[str, int] = field(default_factory=dict)
     """The same of those that had none."""
-    waits: list[tuple[str, bool]] = field(default_factory=list)
-    """The questions that it waits for, and whether the net will never answer them."""
+    waits: list[tuple[str, bool, float | None]] = field(default_factory=list)
+    """The questions that it waits for, whether the net will never answer them, and when the page gives each up."""
     mute: list[str] = field(default_factory=list)
     """The questions that the server left without an answer, though it was there."""
     barrier: str = ""
