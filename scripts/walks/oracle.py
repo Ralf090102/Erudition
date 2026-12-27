@@ -1221,7 +1221,7 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
-            if self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
+            if look.at != BROWSERS_OWN and self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
         for number, look in looks.items():

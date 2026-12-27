@@ -148,10 +148,10 @@
     waits.set(options, [path.split("?")[0], fault?.how === "never"]);
     try {
       const answer = await answered(url, options, path, signal, fault, own ?? {});
-      (answer.status === 200 ? known : missed)[named] = began;
+      if (!own) (answer.status === 200 ? known : missed)[named] = began;
       return answer;
     } catch (error) {
-      missed[named] = began;
+      if (!own) missed[named] = began;
       if (own) own.end = fault?.how === "failed" ? "failed" : "lost";
       throw error;
     } finally {
