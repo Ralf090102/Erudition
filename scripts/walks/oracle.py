@@ -166,6 +166,8 @@ class Claim:
     """The form that asks for it, which stays open when it is refused."""
     text: str = ""
     """What its field said then. The form stays for a person who wrote on."""
+    has_gone: bool = False
+    """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
 
     def is_told_there(self, where: str, text: str) -> bool:
         """Whether a refusal that stands there can be this one's: a form tells
@@ -482,7 +484,9 @@ class Judge:
     renewed: dict[str, float] = field(default_factory=dict)
     """When a new session began in each thread last."""
     barred: set[int] = field(default_factory=set)
-    """Tabs whose account lost its access at some time: their login is over for good."""
+    """Tabs that were told that their account has no access: their login is over for good."""
+    doubtful: set[int] = field(default_factory=set)
+    """Tabs whose account lost its access. One that asked for nothing until it was given back goes on."""
     shaken: set[int] = field(default_factory=set)
     """Tabs with trouble on their way to the server since they were loaded."""
     names_a_project: set[str] = field(default_factory=set)
@@ -1247,8 +1251,10 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
-            if self.shows_nothing(look) and self.shut_out(number):
+            if self.shows_nothing(look) and (self.shut_out(number) or number in self.doubtful):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
+            elif look.controls and "whole" not in self.taken:
+                self.doubtful.discard(number)
         self.last = dict(looks)
         for number, look in looks.items():
             self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value} | UNAPPLIED.intersection(look.keys())
@@ -1496,6 +1502,8 @@ class Judge:
         if self._is_anothers_failure(claim, look, '"do":"add"' if claim.form else ""):  # the next one is written in the same form
             claim.heard = [text for text in claim.heard if not claim.failed.search(text)]
         failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
+        is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
+        claim.has_gone |= not is_there and not self.is_away(look)
         if failed:
             self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
         if not is_quiet or look.open and not failed:
@@ -1507,7 +1515,6 @@ class Judge:
             if any(one["end"] == "done" for one in self.requests(claim, look)):
                 self._hold(claim, claim.holds(), "the server said that it did it")
             return
-        is_there = claim.goes in look.keys() or any(key == claim.goes for key, _, _ in look.fields)
         if failed:
             self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
             self._reason(claim, look, failed[-1], self.disk())
@@ -1518,7 +1525,7 @@ class Judge:
         elif any(one["end"] == "done" for one in own):  # its button stays, or came again with what the page asked for since
             self._hold(claim, seen := claim.holds(), "the server said that it did it", when=claim.amid)
             is_written_on = claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields)
-            if seen is None and not is_written_on:
+            if seen is None and not is_written_on and not claim.has_gone:
                 self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
         elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
@@ -1571,7 +1578,7 @@ class Judge:
 
     def is_over(self, number: int) -> bool:
         """Whether this tab's login is over for good."""
-        return number in self.ended or number in self.barred
+        return number in self.ended or number in self.barred or number in self.doubtful and not self.is_unread
 
     def is_shut_out(self, number: int, look: Look) -> bool:
         """Whether this tab shows no view any more, though nobody ended its login or took its access."""

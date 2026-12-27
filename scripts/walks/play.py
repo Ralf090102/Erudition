@@ -455,7 +455,7 @@ class Try:
         if step["what"] in ("the account's access is taken away", "the approved access is broken"):
             self.judge.taken.add("whole")
             if step["what"] == "the account's access is taken away":
-                self.judge.barred |= {number for number, tab in enumerate(self.stage.tabs) if tab is not None and tab.account}
+                self.judge.doubtful |= {number for number, tab in enumerate(self.stage.tabs) if tab is not None and tab.account}
             self.judge.is_unread = step["what"] == "the approved access is broken"
         elif step["what"] == "a part of its access is taken away":
             self.judge.taken, self.judge.is_unread = {"part"}, False
