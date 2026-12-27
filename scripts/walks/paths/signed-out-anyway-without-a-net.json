@@ -1,0 +1,13 @@
+{
+  "name": "Sign out is refused, and pressed again without a net: the page leaves all the same and says that its login hasn't ended",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/about", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "then": 0, "status": 500},
+    {"do": "press", "tab": 0, "k": "sign out", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 11000},
+    {"do": "press", "tab": 0, "k": "sign out", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -507,6 +507,8 @@ class Judge:
     """When a new session began in each thread last."""
     barred: set[int] = field(default_factory=set)
     """Tabs that were told that their account has no access: their login is over for good."""
+    signs_out: set[int] = field(default_factory=set)
+    """Tabs in which "Sign out" was pressed."""
     doubtful: set[int] = field(default_factory=set)
     """Tabs whose account lost its access. One that asked for nothing until it was given back goes on."""
     shaken: set[int] = field(default_factory=set)
@@ -1137,6 +1139,7 @@ class Judge:
             path = self.stage.vault / ".erudition/ui-logins.json"
             return path.exists() and hash in path.read_text(encoding="utf-8")
 
+        self.signs_out.add(tab)
         self._claim(tab, "sign out", "", r"You signed out of this page", lambda: "its login still opens the page" if lives() else None, lambda: None)
 
     def _access(self, rel: str) -> dict[str, dict[str, list[str]]]:
@@ -1302,7 +1305,8 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
-            if self.shows_nothing(look) and (self.shut_out(number) or number in self.doubtful):
+            has_left = number in self.signs_out and "You left this page, but Erudition didn't answer" in look.text  # pressed again after that was told
+            if self.shows_nothing(look) and (self.shut_out(number) or number in self.doubtful or has_left):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
             elif look.controls and "whole" not in self.taken:
                 self.doubtful.discard(number)
