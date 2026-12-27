@@ -268,6 +268,33 @@ def check_an_invalid_hex_is_refused_in_place(site: Callable[..., Site]) -> None:
     assert page.get_by_role("radio", name="Blue").is_checked()
 
 
+def check_a_colour_that_is_wrong_is_told_whatever_comes_of_the_one_before(site: Callable[..., Site]) -> None:
+    """The one before is on its way as the next is typed. That it was saved
+    says nothing of what stands in the field, and that it failed is told too."""
+    s = site(themed("ridge", accent=themes.ACCENTS["Blue"]), page_world)
+    page, wrong = appearance_tab(s), "Not a colour: write it as #rrggbb, like #d42a20."
+    field, how, said = page.get_by_label("Accent as a hex colour"), page.locator("#set-accent .how .said"), page.locator("#said")
+    for end, tells, to_all in ((None, wrong, ""), (ANSWER_503, f"Not saved: Another program is writing to the vault. Try again. {wrong}", "Not saved: ")):
+        held = list[Route]()
+        page.route("**/api/settings", held.append)
+        page.evaluate("document.getElementById('said').textContent = ''")
+        for text in ("#00ff88", "red"):
+            field.fill(text)
+            field.press("Enter")
+            soon(page, lambda text=text: len(held) == 1 or text == "red")
+        assert how.inner_text() == wrong
+        held[0].fulfill(**end) if end else held[0].continue_()
+        page.wait_for_timeout(500)
+        assert how.inner_text() == tells and field.input_value() == "red" and field.get_attribute("aria-invalid") == "true"
+        assert said.inner_text().startswith(to_all) and "Saved" not in said.inner_text(), said.inner_text()
+        page.unroute("**/api/settings")
+    assert threadpage.settings(s.vault, "personal")["accent"] == "#00ff88"
+    field.fill("#00ff99")
+    field.press("Enter")
+    how.filter(has_text=re.compile("^Saved$")).wait_for()
+    expected_trouble(s, "503")
+
+
 def check_a_refused_save_puts_the_control_back(site: Callable[..., Site]) -> None:
     """With the settings route failing the choice returns to the stored one
     and its row says why; a number the server refuses is put back with the

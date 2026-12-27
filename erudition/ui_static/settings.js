@@ -63,22 +63,27 @@ async function bring(limit = undefined) {
 }
 const shown = key => key in V.pending ? V.pending[key].value : S.settings[key];
 /* `look.change` sends the changes of a moment as one request: its answer
-   settles every change asked up to its turn. */
+   settles every change asked up to its turn. What a row has said since then,
+   as that a colour typed next is none, stays. */
 function save(key, value) {
   const turn = ++V.turn;
-  V.pending[key] = {value, turn};
   V.said[key] = {text: "Saving", bad: false};
+  V.pending[key] = {value, turn, said: V.said[key]};
   draw();
   look.change({[key]: value}, answer => settle(turn, answer));
 }
 function settle(upTo, answer) {
   const {error} = answer;
-  for (const [key, {turn}] of Object.entries(V.pending)) {
+  let isLast = true;
+  for (const [key, {turn, said}] of Object.entries(V.pending)) {
     if (turn > upTo) continue;
     delete V.pending[key];
-    V.said[key] = error ? {text: failure("Not saved", answer, refusal(key, error)), bad: true} : {text: "Saved", bad: false};
+    const since = V.said[key] === said ? null : V.said[key];
+    isLast &&= !since;
+    if (error) V.said[key] = {text: [failure("Not saved", answer, refusal(key, error)), since?.text].filter(Boolean).join(" "), bad: true};
+    else if (!since) V.said[key] = {text: "Saved", bad: false};
   }
-  say(error ? failure("Not saved", answer, reason(error)) : "Saved");
+  if (error || isLast) say(error ? failure("Not saved", answer, reason(error)) : "Saved");
   draw();
 }
 /* The server names the setting in its rule ("idle_hours is a whole number
