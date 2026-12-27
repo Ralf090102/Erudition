@@ -6,7 +6,7 @@
     {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "how": "click"},
     {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "how": "click"},
     {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
-    {"do": "outside", "what": "a file is held", "n": 66564, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "times": 2, "status": 500, "then": 0},
     {"do": "press", "tab": 0, "k": "save reword 1", "how": "Enter"},
     {"do": "press", "k": "save reword 1", "tab": 0, "how": "click"}
   ]
