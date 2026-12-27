@@ -1538,6 +1538,8 @@ class Judge:
             self._hold(claim, claim.holds(), "the server said that it did it")
         elif own[-1]["end"] == "refused" and not claim.others:
             self._hold(claim, claim.undone(), "the server said that it didn't do it", "nothing of it was done", self._cause(claim, look))
+        if (away := self._elsewhere(claim, look)) and claim.verb != "reword":  # the form of a reword stays, and tells it there
+            self._say("R2", f"{claim.verb}{away}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
         if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
@@ -1614,8 +1616,8 @@ class Judge:
             self._say("R2", f"{claim.verb}, {seen}", f"what the page says of it is so: “{said[:80]}”", "the disk has it as the page asked for it to be changed")
 
     def _elsewhere(self, claim: Claim, look: Look) -> str:
-        """Whether an Undo of an objective was refused in a view without
-        objectives: the page tells it beside the objective alone."""
+        """Whether what a press did to an objective was refused in a view
+        without objectives: the page tells it beside the objective alone."""
         own = self.requests(claim, look)
         is_told_away = claim.verb.removeprefix("undo ") in ("tick", "move", "reword") and not any(key.startswith("objective ") for key in look.keys())
         return ", refused in a view that doesn't show it" if is_told_away and own and own[-1]["end"] not in ("", "done") else ""

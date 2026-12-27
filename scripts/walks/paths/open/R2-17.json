@@ -10,5 +10,5 @@
     {"do": "press", "tab": 0, "k": "toast 1"}
   ],
   "expected": "Undo was pressed, and nothing says that it failed, so it is as it was",
-  "seen": "the objective stays ticked: the page keeps the refusal for the view that shows the objective (`O.told` in `objectives.js`, `P.told` in `project.js`), and the person is in another one"
+  "seen": "the objective stays ticked: the page keeps the refusal for the view that shows the objective (`O.told` in `objectives.js`, `P.told` in `project.js`), and going back there drops it, so nobody is told"
 }
