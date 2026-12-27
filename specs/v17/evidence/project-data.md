@@ -68,7 +68,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
     "line": "2026-03-01: one form for all orders, simpler than two."
    }
   ],
-  "total": 2
+  "total": 2,
+  "stamp": "1e4942cd1d12"
  },
  "waiting": {
   "items": [
@@ -117,7 +118,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
   "items": [
    {
     "text": "Holiday menu page",
-    "line": "- [ ] Holiday menu page",
+    "before": "- [ ] ",
+    "after": "",
     "done": false,
     "done_on": null,
     "section": null,
@@ -126,7 +128,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    },
    {
     "text": "Photos of the cakes",
-    "line": "- [ ] Photos of the cakes",
+    "before": "- [ ] ",
+    "after": "",
     "done": false,
     "done_on": null,
     "section": "Later",
@@ -135,7 +138,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    },
    {
     "text": "Order form",
-    "line": "- [x] Order form ✅ 2026-03-10",
+    "before": "- [x] ",
+    "after": " ✅ 2026-03-10",
     "done": true,
     "done_on": "2026-03-10",
     "section": null,
@@ -144,6 +148,10 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    }
   ],
   "writable": true,
+  "sections": [
+   null,
+   "Later"
+  ],
   "done": 1,
   "total": 3
  },
@@ -216,7 +224,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    }
   ],
   "total": 6,
-  "page": 0
+  "page": 0,
+  "stamp": "99a9417718a1"
  },
  "links": {
   "nodes": [
@@ -274,7 +283,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
   ],
   "total": 4,
   "more": 0
- }
+ },
+ "grouped": []
 }
 ```
 

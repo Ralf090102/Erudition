@@ -101,11 +101,11 @@ class _Kept(NamedTuple):
 class _Ids:
     """The newest ids of one account's captures, oldest first, in
     `.erudition/captures/<account>.json`. Used under the vault lock. What
-    can't be read in it counts as never kept."""
+    can't be understood in it counts as never kept."""
 
     def __init__(self, vault: Path, account: str) -> None:
         self.vault, self.path = vault, vault / dailynote.WORKDIR / "captures" / f"{account}.json"
-        held = dailynote.read_json(self.path).get("ids")
+        held = dailynote.json_to_change(self.path).get("ids")
         self.kept = {id: _Kept(entry["path"], entry["written"])
                      for id, entry in (held.items() if isinstance(held, dict) else ())
                      if isinstance(entry, dict) and isinstance(entry.get("path"), str)

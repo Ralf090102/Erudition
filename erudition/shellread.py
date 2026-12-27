@@ -21,7 +21,7 @@ import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import takewhile
+from itertools import dropwhile, takewhile
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
@@ -257,6 +257,12 @@ def program_at(args: list[str]) -> int:
         or (i and (args[i - 1][:1] == "-" or args[i - 1] == "function")))), len(args))
 
 
+def _is_a_loop(words: list[str]) -> bool:
+    """Whether `words` are a loop up to the names it sets, no list among them: its commands may begin right behind."""
+    led = list(dropwhile(_KEYWORDS.__contains__, words))
+    return led[:1] in (["for"], ["select"]) and "in" not in led[2:]
+
+
 @dataclass
 class _Heredoc:
     command: Command
@@ -306,6 +312,9 @@ class _Reader:
                     current.written.append(len(current.words))
                 if redirected or (here in ("<", ">") and word.isdigit()):
                     current.redirects.add(len(current.words))
+                elif self.as_bash and word in ("do", "{") and _is_a_loop(current.words):
+                    done.append(Pipeline(joiner=";"))
+                    current = done[-1].commands[-1]
                 elif word in ("case", "esac") and _KEYWORDS.issuperset(current.words):
                     cases += 1 if word == "case" else -1
                 current.grouped = max(current.grouped, groups)
@@ -361,6 +370,8 @@ class _Reader:
                 groups += (here == "(" and not pattern) - (here == ")")
                 if groups < 0:
                     raise _UnreadableError
+                if self.as_bash and here == ")" and _is_a_loop(current.words):
+                    done.append(Pipeline(joiner=";"))
             elif here in ";&|":
                 self._operator(done)
             else:
@@ -438,8 +449,8 @@ class _Reader:
         return found
 
     def _arithmetic(self, command: Command) -> bool:
-        """Reads the `((…))` that starts here, where `<<` and `#` mean
-        something else, unless it is a subshell that starts with another."""
+        """Reads the `((…))` that starts here, where `<<` and `#` mean something else and a single quote
+        hides no `$(…)`, unless it is a subshell that starts with another."""
         start, depth = self.at, 1
         self.at += 2
         while depth:
@@ -447,6 +458,8 @@ class _Reader:
             if here in ("(", ")"):
                 self.at += 1
                 depth += 1 if here == "(" else -1
+            elif here == "'":
+                self.at += 1
             else:
                 self._piece(command)
         closed = self._peek() == ")"

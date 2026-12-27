@@ -1,0 +1,10 @@
+{
+  "name": "a new version comes while an access is ticked and not approved: the page waits with its reload",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme write", "how": "click"},
+    {"do": "server", "what": "comes back in a new version"}
+  ]
+}

@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import pace
 import pytest
 import ui_world
 from test_access_runs import (
@@ -264,6 +266,26 @@ def test_one_long_word_is_scanned_as_fast_as_many_short_ones(world, times):
         took[words[:10]] = time.perf_counter() - begun
         assert "Shared/Alpha/long.md:2: email: someone@example.com" in hits
     assert took["abcdefghij"] < 3 * took["abcd efgh "] + 1
+
+
+@pytest.mark.parametrize("sign", [" 1.", "(1.", " 1a", "1 ", "+1(", "-1_", "+1", "1-", "a1 "])
+def test_a_row_made_to_look_like_a_phone_number_is_scanned_at_once(world, sign):
+    """Each digit was tried as the beginning of a number up to the row's end: a note of 1 MB took a quarter of an hour."""
+    world.write("Shared/Alpha/row.md", sign * (60_000 // len(sign)) + "\nCall +63 912 345 6789 now\n")
+    table, hits = load_manifest(world.vault).access, []
+    assert pace.passes(lambda: hits.append(access_plan.prescan(world.vault, table, "shared/alpha").hits)) < pace.SLOW
+    assert "Shared/Alpha/row.md:2: phone: +63 912 345 6789" in hits[0]
+
+
+def test_a_phone_number_is_found_wherever_one_pattern_for_it_would_find_it():
+    pattern = re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])")
+    some, found = random.Random(17), 0
+    for _ in range(40_000):
+        line = "".join(some.choices("0123 ().-+a_", (3, 3, 3, 3, 4, 1, 1, 2, 2, 1, 1, 1), k=some.randrange(28)))
+        wanted = [match.group(0) for match in pattern.finditer(line)]
+        assert list(access_plan._phone_numbers(line)) == wanted, line
+        found += len(wanted)
+    assert found > 10_000
 
 
 def test_the_hits_are_of_what_is_gained(world):
@@ -689,6 +711,24 @@ def test_a_lock_that_appears_in_between_refuses_a_first_approval(tmp_path, monke
     world.approve()
     with pytest.raises(Changed):
         _both(plan)
+
+
+def test_a_manifest_saved_while_ours_is_on_its_way_to_the_disk_is_kept(world, monkeypatch):
+    """An editor takes no lock of ours."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    flushed, saved = os.fsync, []
+
+    def saving(file):
+        flushed(file)
+        if not saved:
+            saved.append(world.manifest.read_bytes() + b"\n# theirs\n")
+            world.manifest.write_bytes(saved[0])
+
+    monkeypatch.setattr(os, "fsync", saving)
+    with pytest.raises(Changed) as caught:
+        _both(plan)
+    assert str(caught.value) == "The manifest changed meanwhile; look again."
+    assert world.manifest.read_bytes() == saved[0]
 
 
 @needs_modes
@@ -1217,16 +1257,16 @@ def test_a_claude_md_that_cant_be_written_is_a_failure_too(world, monkeypatch):
 
 
 def test_a_manifest_held_right_after_its_write_is_told_of_with_where_the_change_stands(world, monkeypatch):
-    write = dailynote.write_atomic
+    write = dailynote.write_bytes_atomic
     left: list[list[int]] = []
 
-    def then_held(vault, path, text, newline=None):
-        write(vault, path, text, newline)
+    def then_held(vault, path, data, was=None):
+        write(vault, path, data, was)
         if path == world.manifest:
             left.append(refused(monkeypatch, path, 100))
 
     monkeypatch.setattr(denyrules, "HELD_SECONDS", -1.0)
-    monkeypatch.setattr(dailynote, "write_atomic", then_held)
+    monkeypatch.setattr(dailynote, "write_bytes_atomic", then_held)
     with pytest.raises(AccessCliError) as said:
         access_cli.zone_grant(world.vault, "acme", "shared/alpha", "read", yes=True)
     left[0].clear()
@@ -1309,6 +1349,21 @@ def test_a_file_that_powershell_saved_its_own_way_ends_no_command_in_a_traceback
     said = "".join(capsys.readouterr())
     assert f"{file} isn't UTF-8 text" in said and "Save it as UTF-8" in said and "Traceback" not in said
     assert world.tree() == before
+
+
+def test_a_manifest_with_a_byte_order_mark_is_changed_as_one_without(world):
+    """The mark isn't written back: older releases, on the vault's other
+    machines too, take a marked manifest for no TOML."""
+    path = world.vault / "System/machines.toml"
+    text = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    after = []
+    for mark in (b"", b"\xef\xbb\xbf"):
+        path.write_bytes(mark + text)
+        assert access_plan.plan_approve(world.vault).lines == (), "the mark is no change of access"
+        assert path.read_bytes() == mark + text
+        access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]), approve=False)
+        after.append(path.read_bytes())
+    assert after[0] == after[1] != text
 
 
 def test_a_lock_that_cant_be_replaced_leaves_nothing_approved_and_says_so(world, monkeypatch, capsys):

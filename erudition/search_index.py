@@ -17,6 +17,7 @@ runs on the machine updates only the first.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import sqlite3
 import stat
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
-from erudition import lint
+from erudition import access, lint
 from erudition.dailynote import ensure_workdir
 
 MAX_LINK_CHARS = 1000
@@ -287,13 +288,20 @@ def _reindex_stale(conn: sqlite3.Connection, vault_path: Path) -> int:
     return changed
 
 
+def notes_under(folder: Path) -> Iterator[Path]:
+    """The notes in `folder` and below it, as they are named, but for those of
+    Obsidian and Erudition; through no link and no junction, which can lead in
+    a circle."""
+    for at, _, names in access.walk(folder):
+        if ".obsidian" not in at.parts and ".erudition" not in at.parts:
+            yield from (at / name for name in names if fnmatch.fnmatch(name, "*.md"))
+
+
 def _note_mtimes(vault_path: Path) -> dict[str, float]:
     """Every note's mtime. A note that went away meanwhile, a link that leads
     nowhere and a folder named like a note are left out."""
     found = {}
-    for note in vault_path.rglob("*.md"):
-        if ".obsidian" in note.parts or ".erudition" in note.parts:
-            continue
+    for note in notes_under(vault_path):
         try:
             status = note.stat()
         except OSError:

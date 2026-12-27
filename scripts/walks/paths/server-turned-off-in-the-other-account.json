@@ -1,0 +1,12 @@
+{
+  "name": "a thread gets a session of another account, and a server is turned off in that one",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery"},
+    {"do": "press", "tab": 0, "k": "open fills/servers", "how": "click"},
+    {"do": "bind", "thread": "thread-bakery", "account": ""},
+    {"do": "press", "tab": 0, "k": "all drafts", "how": "click"},
+    {"do": "press", "tab": 0, "k": "switch server my-notes", "how": "click"}
+  ]
+}

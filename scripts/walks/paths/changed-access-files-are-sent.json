@@ -1,0 +1,11 @@
+{
+  "name": "access files that were changed here are sent once their owner says so: the control names the version it was shown",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a change of access waits", "n": 1},
+    {"do": "press", "tab": 0, "k": "sync", "how": "click"},
+    {"do": "press", "tab": 0, "k": "sync *", "how": "click"},
+    {"do": "press", "tab": 0, "k": "sync", "how": "click"}
+  ]
+}

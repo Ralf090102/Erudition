@@ -20,6 +20,7 @@ from test_sessions import Log, attached
 from test_sessions_loads import RELAYED, RELAYED_AS, REPORT, REPORTED, TASK, hook
 from test_subagents import put
 from test_subagents import sub as subagents_log
+from test_transcript import T3_NOTICES
 
 import page_world
 import ui_world
@@ -77,6 +78,11 @@ def text(said: str) -> dict:
     return {"target": said, "target_kind": "text"}
 
 
+def in_the_shop(world: Path, name: str) -> str:
+    """How a file is named in a thread on the Bakery's repo."""
+    return f"./{name.removeprefix('code/Shop-Site/')}" if name.startswith("code/Shop-Site/") else str(world / name)
+
+
 def path(said: str) -> dict:
     return {"target": said, "target_kind": "path"}
 
@@ -102,7 +108,6 @@ def planned(log: Log) -> None:
 def test_the_turns_and_what_brought_each_item_in(world):
     log = shop(world)
     planned(log)
-    repo = world / "code/Shop-Site"
     assert tree(world, log) == {"earlier": 0, "compactions": 0, "turns": [
         {"at": at(17), "kind": "relay", "text": RELAYED_AS, "tokens": 106, "source": "estimate", "count": 1, "more": 0, "items": [
             item("Message from another thread", "prompt", 106, "relay", **text(RELAYED_AS))]},
@@ -114,16 +119,16 @@ def test_the_turns_and_what_brought_each_item_in(world):
             item("Reply", "reply", 9, "model", **text("Skill")),
             item("Skill", "tool", 33, "model", **text("tidy")),
             item("Reply", "reply", 22, "model", skill="tidy", **text("Bash")),
-            item("Bash", "tool", 100, "model", skill="tidy", **text("cat"), files=[str(repo / "specs/board.md")],
+            item("Bash", "tool", 100, "model", skill="tidy", **text("cat"), files=["./specs/board.md"],
                  named_by={"name": "UserPromptSubmit", "kind": "hook", "event": "UserPromptSubmit", "hint": True}, input=PLANNING),
             item("Reply", "reply", 43, "model", **text("read_note")),
             item("read_note", "note", 200, "model", **path(OVEN),
                  named_by={"name": "SessionStart", "kind": "hook", "event": "SessionStart"}, input="always"),
             item("Reply", "reply", 33, "model", times=2, **text("Read")),
-            item("Read", "file", 50, "model", **path(str(repo / "prices.py"))),
-            item("Read", "file", 80, "model", **path(str(repo / "specs/v2/plan.md")), input=PLANNING),
+            item("Read", "file", 50, "model", **path("./prices.py")),
+            item("Read", "file", 80, "model", **path("./specs/v2/plan.md"), input=PLANNING),
             item("Reply", "reply", 32, "model", **text("Bash")),
-            item("Bash", "tool", 60, "model", **text("grep"), files=[str(repo / "menu.py"), str(repo / "form.py")]),
+            item("Bash", "tool", 60, "model", **text("grep"), files=["./menu.py", "./form.py"]),
         ]},
         {"at": at(1), "kind": "start", "tokens": 5, "source": "estimate", "count": 1, "more": 0, "items": [
             item("SessionStart", "hook", 5, "hook", event="SessionStart")]},
@@ -238,19 +243,18 @@ def test_an_account_is_told_no_text_and_nothing_it_may_not_read(world, acme):
     document = tree(world, log, acme)
     assert all("text" not in turn for turn in document["turns"])
     assert [turn["kind"] for turn in document["turns"]] == ["relay", "task", "prompt", "start"]
-    repo = world / "code/Shop-Site"
     hinted = {"name": "UserPromptSubmit", "kind": "hook", "event": "UserPromptSubmit", "hint": True}
     assert rows(document) == [
         {"name": "SessionStart", "kind": "hook", "times": 1, "by": "hook"},
         {"name": "Your prompt", "kind": "prompt", "times": 1, "by": "person"},
         {"name": "UserPromptSubmit", "kind": "hook", "times": 1, "by": "hook"},
         {"name": "Skill", "kind": "tool", "times": 1, "by": "model"},
-        {"name": "Bash", "kind": "tool", "times": 1, "files": [str(repo / "specs/board.md")], "by": "model", "named_by": hinted, "input": PLANNING},
+        {"name": "Bash", "kind": "tool", "times": 1, "files": ["./specs/board.md"], "by": "model", "named_by": hinted, "input": PLANNING},
         {"name": "read_note", "kind": "note", "times": 1, "target": OVEN, "by": "model", "input": "always",
          "named_by": {"name": "SessionStart", "kind": "hook", "event": "SessionStart"}},
-        {"name": "Read", "kind": "file", "times": 1, "target": str(repo / "prices.py"), "by": "model"},
-        {"name": "Read", "kind": "file", "times": 1, "target": str(repo / "specs/v2/plan.md"), "by": "model", "input": PLANNING},
-        {"name": "Bash", "kind": "tool", "times": 1, "files": [str(repo / "menu.py"), str(repo / "form.py")], "by": "model"},
+        {"name": "Read", "kind": "file", "times": 1, "target": "./prices.py", "by": "model"},
+        {"name": "Read", "kind": "file", "times": 1, "target": "./specs/v2/plan.md", "by": "model", "input": PLANNING},
+        {"name": "Bash", "kind": "tool", "times": 1, "files": ["./menu.py", "./form.py"], "by": "model"},
         {"name": "task-notification", "kind": "other", "times": 1, "by": "task"},
         {"name": "Message from another thread", "kind": "prompt", "times": 1, "by": "relay"},
         {"name": "Grep", "kind": "tool", "times": 2, "by": "model"},
@@ -265,7 +269,8 @@ def test_an_account_is_told_no_text_and_nothing_it_may_not_read(world, acme):
 def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world, acme):
     """Its session's repo, its own config folder and a repo of a zone it may
     read; the session's shell going somewhere gives no right to it, and
-    nothing says where a link in a worktree that is gone led."""
+    nothing says where a link in a worktree that is gone led. The session
+    started in that worktree."""
     gone = "home/.t3/worktrees/Shop-Site/menu-1f2e"
     may = ["code/Shop-Site/menu.py", "home/.claude-acme/CLAUDE.md"]
     may_not = ["code/Garden/plan.md", "home/.claude/CLAUDE.md", "elsewhere/notes.txt", "home/.claude-acme/../.claude/x.md",
@@ -278,7 +283,7 @@ def test_a_file_outside_the_vault_is_named_to_an_account_by_where_it_lies(world,
     assert told == [*({"target": str(world / name), "times": 1} for name in may), {"target": "a file", "times": len(may_not)}]
     everything = [row["target"] for row in rows(tree(world, log), "target") if row["target"] != "Go on."]
     spelled = os.path.normpath if os.name == "nt" else str
-    assert everything == [spelled(world / name) for name in [*may, *may_not]]
+    assert everything == [*(spelled(world / name) for name in [*may, *may_not[:-1]]), "./menu.py"]
 
 
 @pytest.mark.parametrize("command, taken_for", [
@@ -309,7 +314,7 @@ def test_a_command_whose_file_may_lie_elsewhere_names_an_account_none(world, acm
     ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden/deep")
     log = shop(world)
     log.tool("Bash", {"command": command.replace("/{world}", world.as_posix())}, "x" * 40)
-    assert rows(tree(world, log), "files") == [{"files": [str(world / taken_for)]}]
+    assert rows(tree(world, log), "files") == [{"files": [in_the_shop(world, taken_for)]}]
     assert rows(tree(world, log, acme), "files", "input") == [{"files": ["a file"]}]
 
 
@@ -320,7 +325,7 @@ def test_a_command_whose_file_may_lie_elsewhere_names_an_account_none(world, acm
 def test_a_command_whose_file_surely_lies_in_its_repo_names_it(world, acme, command):
     log = shop(world)
     log.tool("Bash", {"command": command.replace("/{world}", world.as_posix())}, "x" * 40)
-    assert rows(tree(world, log, acme), "files", "input") == [{"files": [str(world / "code/Shop-Site/specs/board.md")], "input": PLANNING}]
+    assert rows(tree(world, log, acme), "files", "input") == [{"files": ["./specs/board.md"], "input": PLANNING}]
 
 
 @pytest.mark.parametrize("command, folder, told", [
@@ -335,7 +340,7 @@ def test_a_file_whose_place_nobody_knows_is_only_a_name(world, acme, command, fo
     name in quotes is no path, so the page makes no link of it."""
     log = shop(world)
     log.tool("Bash", {"command": command}, "x" * 40, **({"cwd": str(world / "code/Shop-Site" / folder)} if folder else {}))
-    board, name = str(world / "code/Shop-Site/specs/board.md"), " board.md" if "' " in command else "C:board.md" if "C:" in command else "board.md"
+    board, name = "./specs/board.md", " board.md" if "' " in command else "C:board.md" if "C:" in command else "board.md"
     assert rows(tree(world, log), "files", "input") == [{"files": [board], "input": PLANNING} if told else {"files": [f'"{name}"']}]
     assert rows(tree(world, log, acme), "files", "input") == [{"files": [board], "input": PLANNING} if told else {"files": ["a file"]}]
 
@@ -353,7 +358,7 @@ def test_a_file_read_through_a_link_to_a_hidden_one_is_only_a_file_to_an_account
     ui_world.link(world / "code/Shop-Site/to-garden", world / "code/Garden")
     log = shop(world)
     reads(world, log, "code/Shop-Site/to-garden/plan.md", "code/Shop-Site/menu.py")
-    assert [row["target"] for row in rows(tree(world, log, acme))] == ["a file", str(world / "code/Shop-Site/menu.py")]
+    assert [row["target"] for row in rows(tree(world, log, acme))] == ["a file", "./menu.py"]
 
 
 def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
@@ -401,10 +406,9 @@ def test_half_a_character_in_a_file_name_breaks_no_answer(world, acme):
     log, cut = shop(world), str(Path(world.anchor) / "elsewhere" / "cut \ud83d.md")
     log.tool("Bash", {"command": f"cat '{cut}' menu.py"}, "x" * 40)
     log.tool("Read", {"file_path": cut}, "x" * 40)
-    menu = str(world / "code/Shop-Site/menu.py")
     whole = rows(tree(world, log), "target", "files")
-    assert whole == [{"target": "cat", "files": [cut, menu]}, {"target": cut}]
-    assert rows(tree(world, log, acme), "target", "files") == [{"files": ["a file", menu]}, {"target": "a file"}]
+    assert whole == [{"target": "cat", "files": [cut, "./menu.py"]}, {"target": cut}]
+    assert rows(tree(world, log, acme), "target", "files") == [{"files": ["a file", "./menu.py"]}, {"target": "a file"}]
 
 
 def test_what_a_hidden_file_named_isnt_said(world, acme):
@@ -458,6 +462,11 @@ def starts(log: Log, call: str, says: str, tokens: int = 1_000, name: str = "Age
     log.answer(tokens, {"type": "tool_use", "id": call, "name": name, "input": {"description": says, "prompt": "p"}}, timestamp=at.isoformat())
 
 
+def an_hour_later(log: Log) -> Log:
+    log.lines = [line.replace("T10:", "T11:") for line in log.lines]
+    return log
+
+
 def own(tokens: int, *files: str, more: int = 0, **fields) -> dict:
     return {"tokens": tokens, "read": len(files) + more, "files": list(files), "more": more, **fields}
 
@@ -472,7 +481,6 @@ def test_a_subagents_result_has_its_own_window(world):
     log = shop(world)
     for says in ("Survey", "Survey", "Without a file"):
         log.tool("Agent", {"description": says, "prompt": "p"}, "r" * 40)
-    repo = world / "code/Shop-Site"
     first = shop_sub(world, "code/Shop-Site/menu.py", f"my-vault/{OVEN}", tokens=163_000)
     first.tool("mcp__n__read_note", {"path": OVEN}, "Hot")
     starts(first, "toolu_deep", "Deeper")
@@ -480,7 +488,7 @@ def test_a_subagents_result_has_its_own_window(world):
                          deep=(shop_sub(world, "code/Shop-Site/form.py", tokens=9_000), "toolu_deep"))
     assert subagent_rows(document) == [
         {"name": "Agent", "target": "Survey", "times": 1, "own": [
-            own(163_000, str(repo / "menu.py"), OVEN), own(9_000, str(repo / "form.py"), nested=True, **text("Do deep"))]},
+            own(163_000, "./menu.py", OVEN), own(9_000, "./form.py", nested=True, **text("Do deep"))]},
         {"name": "Agent", "target": "Survey", "times": 1, "own": [own(5_000)]},
         {"name": "Agent", "target": "Without a file", "times": 1}]
     assert "others" not in document and all("running" not in turn for turn in document["turns"])
@@ -501,11 +509,10 @@ def test_a_running_subagent_stands_in_the_turn_that_started_it(world):
     starts(log, "toolu_a", "Survey")
     log.prompt("Two.")
     starts(log, "toolu_b", "Nothing written yet", name="Task")
-    menu = str(world / "code/Shop-Site/menu.py")
     document = tree_with(world, log, gone=(shop_sub(world), "toolu_1"), long=(shop_sub(world), "toolu_long"),
                          a=(shop_sub(world, "code/Shop-Site/menu.py"), "toolu_a"))
     not_yet = {"name": "Task", **text("Nothing written yet"), "state": "running", "own": []}
-    survey, long = ({"name": "Agent", **text(says), "state": "running", "own": [window]} for says, window in (("Survey", own(5_000, menu)), ("Long", own(5_000))))
+    survey, long = ({"name": "Agent", **text(says), "state": "running", "own": [window]} for says, window in (("Survey", own(5_000, "./menu.py")), ("Long", own(5_000))))
     assert [(turn.get("text"), turn.get("running")) for turn in document["turns"]] == [
         ("Two.", [not_yet]), ("One.", [survey]), (None, [long])]
     assert [turn["count"] for turn in document["turns"]] == [1, 2, 1] and "others" not in document
@@ -574,14 +581,14 @@ def test_subagents_without_a_known_call_come_last(world):
     document = tree_with(world, log, known=(shop_sub(world), "toolu_1"), lost=(shop_sub(world, "code/Shop-Site/menu.py"), "toolu_nobody"),
                          alone=(shop_sub(world), None), typed=(shop_sub(world), None, {"description": "", "agentType": "Explore"}))
     assert document["others"] == {"more": 0, "items": [
-        {**text("Do lost"), "own": [own(5_000, str(world / "code/Shop-Site/menu.py"))]}, {"own": [own(5_000)]}, {**text("Explore"), "own": [own(5_000)]}]}
+        {**text("Do lost"), "own": [own(5_000, "./menu.py")]}, {"own": [own(5_000)]}, {**text("Explore"), "own": [own(5_000)]}]}
     assert [row["name"] for row in document["turns"][0]["items"] if "own" in row] == ["Agent"]
 
 
 def test_subagents_from_before_the_last_compaction_are_counted(world, acme):
-    """Those whose result went with it, with the ones that they started:
-    not one still running, one whose call nobody knows, or one of after it.
-    An account's own are all it is told of."""
+    """Those whose result went with it, with the ones that they started, and
+    one whose call nobody knows when it wrote nothing since: not one still
+    running or one of after it. An account's own are all it is told of."""
     log = shop(world)
     log.tool("Agent", {"description": "First", "prompt": "p"}, "r" * 40)
     log.tool("Agent", {"description": "Without a file", "prompt": "p"}, "r" * 40)
@@ -590,14 +597,15 @@ def test_subagents_from_before_the_last_compaction_are_counted(world, acme):
     log.tool("Agent", {"description": "Second", "prompt": "p"}, "r" * 40)
     first = shop_sub(world)
     starts(first, "toolu_deep", "Deeper")
-    known = {"first": (first, "toolu_1"), "deep": (shop_sub(world), "toolu_deep"), "second": (shop_sub(world), "toolu_3"), "lost": (shop_sub(world), None)}
-    assert tree_with(world, log, **known)["compacted_subagents"] == 2
+    known = {"first": (first, "toolu_1"), "deep": (shop_sub(world), "toolu_deep"), "second": (shop_sub(world), "toolu_3"),
+             "lost": (shop_sub(world), None), "since": (an_hour_later(shop_sub(world)), None)}
+    assert tree_with(world, log, **known)["compacted_subagents"] == 3
     starts(log, "toolu_long", "Long")
     log.compaction(90_000, 5_000)
     known["long"] = shop_sub(world), "toolu_long"
     for view in (None, acme):
         document = tree_with(world, log, view, **known)
-        assert document["compacted_subagents"] == 3 and len(document["others"]["items"]) == 1
+        assert document["compacted_subagents"] == 4 and len(document["others"]["items"]) == 1
     elsewhere = world / "home/.claude/theirs"
     log.save(world / "home/.claude-acme").with_suffix("").joinpath("subagents").rename(elsewhere)
     ui_world.link(log.save(world / "home/.claude-acme").with_suffix("") / "subagents", elsewhere)
@@ -620,7 +628,7 @@ def test_what_was_loaded_for_a_subagent_is_none_of_what_it_read(world, acme):
     read.tool("Read", {"file_path": str(world / memory)}, "Be brief.")
     read.tool("Bash", {"command": "cat AGENTS.md"}, "Be brief.")
     known = {"read": (read, "toolu_1"), "only": (loads(shop_sub(world), hidden, memory), "toolu_2")}
-    at = {name: str(world / name) for name in (hidden, memory, inner, menu, "code/Shop-Site/AGENTS.md")}
+    at = {name: in_the_shop(world, name) for name in (hidden, memory, inner, menu, "code/Shop-Site/AGENTS.md")}
     read_them = at[menu], at[memory], at["code/Shop-Site/AGENTS.md"]
     for view, first, second in ((None, [at[hidden], at[inner]], [at[hidden], at[memory]]), (acme, [at[inner], "a file"], [at[memory], "a file"])):
         rows_of = [row["own"] for row in subagent_rows(tree_with(world, log, view, **known))]
@@ -680,7 +688,7 @@ def test_only_so_many_files_and_other_subagents_are_named(world, monkeypatch):
     log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
     names = [f"code/Shop-Site/f{n:02}.py" for n in range(63)]
     document = tree_with(world, log, one=(shop_sub(world, *names), "toolu_1"))
-    assert subagent_rows(document)[0]["own"] == [own(5_000, *(str(world / name) for name in names[:60]), more=3)]
+    assert subagent_rows(document)[0]["own"] == [own(5_000, *(f"./f{n:02}.py" for n in range(60)), more=3)]
     theirs = shop_sub(world, *names[:2])
     attached(theirs, type="instructions", files=[{"path": str(world / name), "content": "x"} for name in names[2:6]])
     for kept, loaded, more in ((3, 1, 3), (2, 0, 4)):
@@ -715,9 +723,8 @@ def test_an_account_is_told_of_its_subagents_what_it_may_see(world, acme):
     secret = {"description": "secret", "agentType": "secret-agent"}
     document = tree_with(world, log, acme, one=(theirs, "toolu_1", secret), run=(shop_sub(world), "toolu_run", secret),
                          deep=(shop_sub(world), "toolu_deep", secret), lost=(shop_sub(world), "toolu_nobody", secret))
-    menu = str(world / "code/Shop-Site/menu.py")
     assert subagent_rows(document) == [{"name": "Agent", "times": 1, "own": [
-        own(5_000, menu, OVEN, "a file", "a file", "a file", "a vault note"), own(5_000, nested=True)]}]
+        own(5_000, "./menu.py", OVEN, "a file", "a file", "a file", "a vault note"), own(5_000, nested=True)]}]
     assert document["turns"][0]["running"] == [{"name": "Agent", "state": "running", "own": [own(5_000)]}] and document["others"] == {"more": 0, "items": [{"own": [own(5_000)]}]}
     assert "secret" not in str(document) and "Garden" not in str(document)
 
@@ -739,4 +746,80 @@ def test_a_file_a_subagents_shell_named_is_told_as_the_sessions_own(world, acme,
     for view, told in ((None, True), (acme, is_sure)):
         document = tree_with(world, log, view, one=(theirs, "toolu_1"))
         (files,) = [row["files"] for row in rows(document, "files") if row]
-        assert subagent_rows(document)[0]["own"][0]["files"] == files == [str(world / taken_for) if told else "a file"]
+        assert subagent_rows(document)[0]["own"][0]["files"] == files == [in_the_shop(world, taken_for) if told else "a file"]
+
+
+@pytest.mark.parametrize("is_personal", [True, False])
+def test_a_notice_of_t3_code_is_a_turn_of_its_own_kind(world, acme, is_personal):
+    """An account is told that there was one and not what it says, as of any turn."""
+    log = shop(world)
+    log.prompt(T3_NOTICES["a pull request that was merged"])
+    log.answer(1_000)
+    told = tree(world, log, None if is_personal else acme)["turns"][0]
+    says = "Pull request #4 (https://example.com/pull/4) was merged int…"
+    assert (told["kind"], told.get("text")) == ("notice", says if is_personal else None)
+    assert told["items"] == [item("Message from T3 Code", "other", told["tokens"], "notice", **(text(says) if is_personal else {}))]
+
+
+FORKED = {"success": True, "status": "forked", "agentId": "a", "commandName": "tidy", "result": "r"}
+"""What Claude Code notes beside the result of a skill that ran as a subagent
+(counted 2026-12-25: 21 of 211 results of a skill). That one's own files name
+no call and no words, and it began 0.1 seconds after the call at most."""
+OF_A_SKILL = {"description": ""}
+
+
+def test_a_skills_subagent_stands_with_the_skill(world, acme):
+    """And the one that it started. A skill that only brought its text in has
+    none, nor is one of theirs that began after both had their results."""
+    log = shop(world)
+    log.tool("Skill", {"skill": "tidy"}, "r" * 40, toolUseResult=FORKED)                         # 10:00 to 10:01
+    log.tool("Skill", {"skill": "plan"}, "Launching skill: plan", toolUseResult={"success": True, "commandName": "plan"})
+    theirs = shop_sub(world, "code/Shop-Site/menu.py")                                           # from 10:00
+    starts(theirs, "toolu_deep", "Deeper")
+    known = {"one": (theirs, None, OF_A_SKILL), "deep": (shop_sub(world), "toolu_deep"), "later": (an_hour_later(shop_sub(world)), None, OF_A_SKILL)}
+    document = tree_with(world, log, **known)
+    windows = [own(5_000, "./menu.py"), own(5_000, nested=True, **text("Do deep"))]
+    assert rows(document, "name", "target", "own") == [{"name": "Skill", "target": "tidy", "own": windows}, {"name": "Skill", "target": "plan"}]
+    assert document["others"] == {"more": 0, "items": [{**text("general-purpose"), "own": [own(5_000)]}]}
+    windows[1] = own(5_000, nested=True)
+    assert rows(tree_with(world, log, acme, **known), "name", "target", "own") == [{"name": "Skill", "own": windows}, {"name": "Skill"}]
+    log.compaction(90_000, 5_000)
+    document = tree_with(world, log, **known)
+    assert document["compacted_subagents"] == 2 and len(document["others"]["items"]) == 1
+
+
+def test_a_subagent_of_one_of_two_skills_at_once_is_given_to_neither(world):
+    log = shop(world)
+    log.answer(1_000, *({"type": "tool_use", "id": f"toolu_{name}", "name": "Skill", "input": {"skill": name}} for name in ("tidy", "plan")))
+    for name in ("tidy", "plan"):
+        log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": f"toolu_{name}", "content": "r" * 40}]}, toolUseResult=FORKED)
+    document = tree_with(world, log, one=(shop_sub(world), None, OF_A_SKILL))
+    assert not any("own" in row for row in rows(document, "own")) and len(document["others"]["items"]) == 1
+
+
+WORKTREE = "home/.t3/worktrees/Shop-Site/menu-1f2e"
+
+
+@pytest.mark.parametrize("folder, file, told", [
+    ("code/Shop-Site", "code/Shop-Site/specs/v2/plan.md", "./specs/v2/plan.md"),
+    ("code/Shop-Site/specs", "code/Shop-Site/menu.py", "./menu.py"),
+    ("code/Shed", "code/Shed/plan.md", "./plan.md"),
+    (WORKTREE, f"{WORKTREE}/specs/board.md", "./specs/board.md"),
+    # Any other place, another checkout of the same repo too, is said whole.
+    (WORKTREE, "code/Shop-Site/specs/board.md", None),
+    ("code/Shop-Site", "code/Shop-Site-old/menu.py", None),
+    ("code/Shop-Site", "code/Garden/plan.md", None),
+    ("elsewhere", "elsewhere/notes.txt", None),
+    ("my-vault", "my-vault/Memory/style.md", "Memory/style.md"),
+])
+def test_a_file_of_the_threads_own_checkout_is_named_by_its_path_there(world, folder, file, told):
+    """`./` tells it from a note, which has its path in the vault. The
+    worktree is gone, and no note is the Shed's."""
+    (world / "code/Shed").mkdir()
+    log = Log(cwd=str(world / folder))
+    reads(world, log, file)
+    log.tool("Bash", {"command": f"cat '{(world / file).as_posix()}'"}, "x" * 40)
+    log.tool("Agent", {"description": "Survey", "prompt": "p"}, "r" * 40)
+    document = tree_with(world, log, one=(shop_sub(world, file), "toolu_3"))
+    read, shell, agent = rows(document, "target", "files", "own")
+    assert [read["target"], *shell["files"], *agent["own"][0]["files"]] == [told or str(world / file)] * 3

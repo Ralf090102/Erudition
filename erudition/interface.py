@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from collections.abc import Callable
 from typing import Any
 
-from erudition.manifest import Manifest
+from erudition.manifest import Manifest, not_utf8, text_in
 
 
 class InterfaceError(RuntimeError):
@@ -175,7 +175,9 @@ def load_interface(vault_path: Path, manifest: Manifest) -> Interface | None:
     if not path.is_file():
         raise InterfaceError(f"Note interface {path} not found ([notes] interface in the manifest)")
     try:
-        data = tomllib.loads(path.read_bytes().decode())
+        data = tomllib.loads(text_in(path.read_bytes()))
+    except UnicodeDecodeError as exc:
+        raise InterfaceError(f"{manifest.notes_interface} {not_utf8(exc)}. Save it as UTF-8.") from exc
     except tomllib.TOMLDecodeError as exc:
         raise InterfaceError(f"Can't read the note interface {path}: {exc}") from exc
     try:

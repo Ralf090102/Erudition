@@ -1,0 +1,317 @@
+"""Pages and servers that are broken on purpose: each has to fail the rule it
+breaks, by the name that says so, on a short path, and no other, and to fail so
+again when the path is played once more. So a walk that finds nothing has
+looked. There is one for each thing that a page may say is done, for each way
+to say that it isn't, and for each cause that a name can give of itself.
+
+What a person does here is what they do on a page that works: the first tooth
+is such a page, and nothing may be found in it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+
+from walks import world
+from walks.finding import Finding
+from walks.mapping import Map
+from walks.oracle import ASKS
+from walks.play import Step, Try, name_of, play
+from walks.stage import Stage
+
+ANSWERS = """(() => {
+  const real = window.fetch.bind(window);
+  window.fetch = async (url, options = {}) => {
+    const path = new URL(url, location.href).pathname, body = options.body && JSON.parse(options.body);
+    const own = await (%s)(path, body, () => real(url, options));
+    return own instanceof Response ? own : own ? new Response(JSON.stringify(own), {headers: {"Content-Type": "application/json"}}) : real(url, options);
+  };
+})()"""
+
+
+def answers(path: str, how: str) -> str:
+    """The page's own question for this path is answered by `how` instead: of `body` and `ask`, which asks the server."""
+    return ANSWERS % f"async (path, body, ask) => path === {path!r} ? ({how}) : null"
+
+
+def refused(path: str, why: str = "Not now") -> str:
+    """The server does it, and the page is told that it didn't."""
+    return answers(path, f"""path === "/api/objectives" && !body.request ? null : (await ask(), new Response('{{"error": "{why}"}}', {{status: 409}}))""")
+
+
+DONE = "what is done goes again"
+"""A server that says that it did it, and leaves everything as it was."""
+NO_UNDO = """addEventListener("click", event => { if (event.target.closest?.('[data-k^="undo"]')) event.stopImmediatePropagation(); }, true)"""
+"""A page whose Undo does nothing."""
+DEAD = """addEventListener("click", event => { if (event.target.closest?.('%s')) { event.stopImmediatePropagation(); event.preventDefault(); } }, true)"""
+"""A page with a button that does nothing."""
+SILENT = answers("/api/objectives", """body.request ? new Response('{"error": "Not now"}', {status: 409}) : null""") + """;
+(() => { const json = Response.prototype.json; Response.prototype.json = function () { return this.status === 409 ? new Promise(() => {}) : json.call(this); }; })()"""
+"""A page that dies over the word that it failed."""
+NO_NEWS = answers("/api/changes", "Date.now() - (window.began ??= Date.now()) > 4000 ? {tags: body.have} : null")
+"""A page that hears of nothing any more, once it is drawn and a few seconds old."""
+
+
+def leads(at: str) -> str:
+    """The way to the memories ends there."""
+    return f"""addEventListener("hashchange", () => {{ if (location.hash === "#/memories") setTimeout(() => history.replaceState(null, "", "{at}"), 300); }})"""
+
+
+# --- what a person does -------------------------------------------------------------------------
+
+
+def press(k: str, tab: int = 0, **more: object) -> Step:
+    return {"do": "press", "tab": tab, "k": k, **more}
+
+
+def write(k: str, text: str, **more: object) -> Step:
+    return {"do": "type", "tab": 0, "k": k, "text": text, **more}
+
+
+def go(at: str) -> Step:
+    return {"do": "go", "tab": 0, "at": at}
+
+
+def outside(what: str, n: int = 1, **more: object) -> Step:
+    return {"do": "outside", "what": what, "n": n, **more}
+
+
+def wait(seconds: float) -> Step:
+    return {"do": "wait", "then": seconds}
+
+
+OPEN: Step = {"do": "open", "account": "", "thread": None}
+SHOP: Step = {"do": "open", "account": "", "thread": "thread-shop"}
+WORK: Step = {"do": "open", "account": "acme", "thread": "thread-bakery"}
+LINE = "Buy typedx1x flour, and what else the week needs: butter, eggs, two bags of sugar and a new whisk"
+OVEN = f"{world.BAKERY}*Clean the oven*"
+PROJECT, OBJECTIVES, MEMORIES = [OPEN, go("#/project/01-Projects%2FBakery%2FBakery.md")], [OPEN, go("#/objectives")], [OPEN, go("#/memories")]
+SENT = wait(7)
+"""Until its time to undo is over."""
+
+ADD = [OPEN, write("#capture-text", LINE, send=True), SENT]
+RESTORE = [wait(12), press("fold trash"), press("undo *")]
+"""Once the word that it is deleted is gone, and its Undo with it."""
+TICK = [*PROJECT, press(f"objective {OVEN}")]
+MOVE = [*OBJECTIVES, press(f"menu {OVEN}"), press(f"do move {OVEN}")]
+REWORD = [*OBJECTIVES, press(f"menu {OVEN}"), press(f"do reword {OVEN}"), write("text reword 1", "Scrub typedx1x the oven"), press("save reword 1")]
+OBJECTIVE = [*PROJECT, press(f"add {world.BAKERY}"), write(f"text add {world.BAKERY}", "Order typedx1x flour"), press(f"save add {world.BAKERY}")]
+SAVE = [*MEMORIES, press("fold memory *"), press("edit *"), write("text memory *", "typedx1x"), press("save memory *")]
+DELETE = [*MEMORIES, press("fold memory *"), press("delete *"), press("sure *")]
+KEEP = [*MEMORIES, press("fold to tidy"), press("same keep *")]
+SWITCH = [outside("an account's settings change", then=0), WORK, press("open fills/servers"), press("switch server weather")]
+SKILL = [SHOP, wait(4), press("open fills/memory/Skills"), press("setting skill tidy name-only")]
+COMPACT = [SHOP, write("compact text thread-shop", "Keep typedx1x flour"), press("compact thread-shop")]
+LOOK = [OPEN, go("#/settings/appearance")]
+APPLY = [OPEN, go("#/settings/access"), press("access look"), press("access apply")]
+FOLD = [WORK, outside("a thread begins"), outside("a thread joins, leaves or renames a group", n=0, then=65), go("#/"), press("group g-bread")]
+"""Once T3 Code was asked for its groups, which the server does each minute."""
+
+
+@dataclass(frozen=True)
+class Tooth:
+    finds: str
+    """The rule, and where it is broken; several are set apart by `; `."""
+    what: str
+    steps: list[Step]
+    page: str = ""
+    """What the page is broken with."""
+    server: str = ""
+    """What the server is broken with, as child.py names it."""
+
+
+NOTHING = [
+    Tooth("", "nothing is broken", [OPEN, press("edit d2"), write("what draft d2", "Counted typedx1x"), press("tick d3")]),
+]
+
+TYPED = [
+    Tooth("R1 any/#capture-text", "a field is cleared while a person writes", [OPEN, write("#capture-text", LINE)],
+          """addEventListener("input", event => { if (event.target.id === "capture-text") Promise.resolve().then(() => { event.target.value = ""; }); }, true)"""),
+    Tooth("R1 any/#capture-text, not all of it", "a field keeps the beginning of a long line", [OPEN, write("#capture-text", LINE)],
+          """addEventListener("input", event => { if (event.target.id === "capture-text") Promise.resolve().then(() => { event.target.value = event.target.value.slice(0, 60); }); }, true)"""),
+    Tooth("R1 memories/filter", "what a list is narrowed by goes", [*MEMORIES, write("filter", "oven")],
+          """addEventListener("input", event => { if (event.target.dataset.k === "filter") Promise.resolve().then(() => { event.target.value = ""; }); }, true)"""),
+    Tooth("R1 home/what", "a form's text goes with the next drawing", NOTHING[0].steps,
+          """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("what draft")) event.stopImmediatePropagation(); }, true)"""),
+    Tooth("R1 thread/compact", "a text goes with the view that it was typed in", [*COMPACT[:2], go("#/memories")],
+          """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("compact text")) event.stopImmediatePropagation(); }, true)"""),
+    Tooth("R1 any/#capture-text", "the page goes without asking", [OPEN, write("#capture-text", LINE), {"do": "reload", "tab": 0}],
+          """addEventListener("beforeunload", event => event.stopImmediatePropagation(), true)"""),
+]
+
+SAYS_DONE = [
+    Tooth("R2 approve", "a draft that is approved waits on", [OPEN, press("approve d2"), SENT], server=DONE),
+    Tooth("R2 approve", "of drafts that are approved together none is", [OPEN, press("tick d2"), press("tick d3"), press("bulk approve *"), SENT], server=DONE),
+    Tooth("R2 discard", "a draft that is discarded waits on", [OPEN, press("discard d2"), SENT], server=DONE),
+    Tooth("R1 any/#capture-text; R2 add", "a line isn't in the inbox", ADD, server=DONE),
+    Tooth("R2 tick", "an objective that is ticked is open", TICK, server=DONE),
+    Tooth("R2 tick", "an objective that is unticked is done", [*TICK, press(f"objective {OVEN}")], server=f"{DONE}: untick"),
+    Tooth("R2 move", "an objective stays where it was", MOVE, server=DONE),
+    Tooth("R2 reword", "an objective keeps its words", REWORD, server=DONE),
+    Tooth("R1 project/text; R2 add an objective", "a new objective isn't in its note", OBJECTIVE, server=DONE),
+    Tooth("R1 memories/text; R2 save", "a memory that is saved stays as it was", SAVE, server=DONE),
+    Tooth("R2 delete", "a memory that is deleted is still there", DELETE, server=DONE),
+    Tooth("R2 restore", "a memory that is brought back isn't there", [*DELETE, *RESTORE], server=f"{DONE}: memories/undo"),
+    Tooth("R2 keep", "two memories that are both to stay are listed again", KEEP, server=DONE),
+    Tooth("R2 mark", "what is marked as seen is new again", [*MEMORIES, press("mark seen")], server=DONE),
+    Tooth("R2 switch", "a server that is turned off is on", SWITCH, server=DONE),
+    Tooth("R2 switch", "a skill that is set isn't", SKILL, server=DONE),
+    Tooth("R2 set", "a setting isn't kept", [OPEN, go("#/settings/context"), press("breakdown_open all")], server=DONE),
+    Tooth("R2 set", "a theme isn't kept", [*LOOK, press("theme", how="ArrowDown")], server=DONE),
+    Tooth("R2 set", "an accent isn't kept", [*LOOK, press("accent Blue")], server=DONE),
+    Tooth("R2 set", "a typed colour isn't kept", [*LOOK, write("accent hex", "#00ff88")], server=DONE),
+    Tooth("R2 set", "a number isn't kept", [OPEN, go("#/settings/home"), write("today_lines", "7")], server=DONE),
+    Tooth("R2 set", "night isn't kept", [OPEN, press("rail dark")], server=DONE),
+    Tooth("R1 thread/compact; R2 compact", "T3 Code is sent nothing", COMPACT, server=DONE),
+    Tooth("R2 apply", "an access that is approved isn't", APPLY, server=DONE),
+    Tooth("R2 fold", "a group that is opened isn't remembered", FOLD, server=DONE),
+    Tooth("R2 sign out", "a login that is over opens the page", [OPEN, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
+    Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
+          "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
+    Tooth("R2 sync", "what is synced was never sent", [OPEN, outside("a Log line is added"), press("sync"), wait(4)], server="a sync sends nothing"),
+    Tooth("R2 tick; R2 tick, with harm to a project's note", "an objective is ticked with another day", TICK, server="a tick has another day"),
+    Tooth("R2 restore", "a memory that is brought back isn't on its list", [*DELETE, *RESTORE], server="a memory isn't listed again"),
+    Tooth("R2 undo delete", "a delete that is undone leaves its memory off the list", [*DELETE, press("toast 1")], server="a memory isn't listed again"),
+    Tooth("R2 undo tick", "a tick that is undone stands", [*TICK, press("toast 1")], server=f"{DONE}: untick"),
+    Tooth("R2 undo switch", "a switch that is undone stands", [*SWITCH, press("toast 1")], answers("/api/context-setting/undo", """{state: "undone"}""")),
+    Tooth("R2 undo approve; R2 nothing was done, with harm to a Daily; R2 nothing was done, with harm to the record of drafts", "an approval that is taken back goes on", [OPEN, press("approve d2"), press("undo d2", then=12)], NO_UNDO),
+    Tooth("R2 undo approve; R2 nothing was done, with harm to a Daily; R2 nothing was done, with harm to the record of drafts", "what is taken back is sent as the tab closes",
+          [OPEN, press("approve d2"), press("undo d2", then=0), {"do": "close", "tab": 0}], NO_UNDO),
+    Tooth("R2 discard", "what a tab sent as it closed wasn't done", [OPEN, press("discard d2", then=1), {"do": "close", "tab": 0}], server=DONE),
+    Tooth("R2 add an objective", "a new objective isn't in its note, and the person went on", [*OBJECTIVE[:-1], {**OBJECTIVE[-1], "then": 0}, go("#/memories")], server=DONE),
+]
+
+SAYS_NOT_DONE = [
+    Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT),
+    Tooth("R2 approve, without a word", "Approve does nothing", [OPEN, press("approve d2", then=12)], DEAD % '[data-k^="approve "]'),
+    Tooth("R2 tick, without a word", "a box does nothing", TICK, DEAD % '[data-k^="objective "]'),
+    Tooth("R2 save, though it is there", "a memory is said to be gone, and is there", SAVE, answers("/api/memories/change", """new Response('{"error": "There is no such memory."}', {status: 404})""")),
+    Tooth("R2 save, though it is as it was", "a memory is said to have changed, and is as it was", SAVE, answers("/api/memories/change", """new Response('{"state": "changed", "warnings": []}')""")),
+    Tooth("R2 reword, though it is as it was", "an objective is said to have changed, and is as it was", REWORD,
+          answers("/api/objectives", """body.request ? new Response('{"state": "changed", "warnings": []}') : null""")),
+    Tooth("R2 reword, without a word", "Save does nothing", REWORD, DEAD % '[data-k^="save reword"]'),
+    *(Tooth(f"R2 {verb}", f"it says that it failed, and it is done: {what}", steps, refused(path)) for verb, what, path, steps in (
+        ("approve", "a draft is approved", "/api/drafts", [OPEN, press("approve d2"), SENT]),
+        ("discard", "a draft is discarded", "/api/drafts", [OPEN, press("discard d2"), SENT]),
+        ("add", "a line for the inbox", "/api/capture", ADD),
+        ("tick", "an objective is ticked", "/api/objectives", TICK),
+        ("move", "an objective is moved", "/api/objectives", MOVE),
+        ("reword", "an objective is reworded", "/api/objectives", REWORD),
+        ("add an objective", "a new objective", "/api/objectives", OBJECTIVE),
+        ("save", "a memory is saved", "/api/memories/change", SAVE),
+        ("delete", "a memory is deleted", "/api/memories/delete", DELETE),
+        ("restore", "a memory is brought back", "/api/memories/undo", [*DELETE, *RESTORE]),
+        ("keep", "two memories stay", "/api/memory-keep", KEEP),
+        ("mark", "what is new is marked", "/api/seen", [*MEMORIES, press("mark seen")]),
+        ("switch", "a server is turned off", "/api/context-setting", SWITCH),
+        ("set", "a setting", "/api/settings", [OPEN, go("#/settings/context"), press("breakdown_open all")]),
+        ("compact", "a compaction", "/api/compact", COMPACT),
+        ("apply", "an access is approved", "/api/access/apply", APPLY),
+        ("fold", "a group is opened", "/api/fold-group", FOLD),
+    )),
+]
+
+HARM = [
+    Tooth("R1 on the disk/an objective is added; R2 tick, with harm to a project's note", "a tick takes what another program wrote",
+          [*PROJECT, outside("an objective is added", about=world.BAKERY), TICK[-1]], server="what others wrote goes"),
+    Tooth("R2 save; R2 save, with harm to a memory", "a memory that is saved loses its rest", SAVE, server="a memory loses its rest"),
+    Tooth("R2 approve, with harm to a Daily", "an approval takes the draft beside it", [OPEN, press("approve d2"), SENT], server="a draft's neighbour goes"),
+    Tooth("R2 add; R2 add, with harm to the account's inbox", "a line goes to another account's inbox", ADD, server="a line goes to another's inbox"),
+    Tooth("R2 add; R2 add, with harm to the owner's inbox; R1 any/#capture-text, not all of it", "a long line is cut on the disk", ADD, server="a long line is cut"),
+    Tooth("R2 add an objective, with harm to a project's note", "a new objective opens one that was done", OBJECTIVE, server="an objective beside it is unticked"),
+    Tooth("R2 set, with harm to the page's settings", "a setting changes another one", [OPEN, go("#/settings/context"), press("breakdown_open all")], server="another setting is set"),
+    Tooth("R2 nothing was done, with harm to a project's note", "a view that is read writes a note", [OPEN, go("#/memories")], server="reading writes"),
+]
+
+SECRET = [
+    Tooth("R3 thread/the answer to /api/home", "an answer holds what the account may not see", [WORK],
+          answers("/api/home", """new Response((await (await ask()).text()).replace("{", '{"note": "zqh7leak", '), {headers: {"Content-Type": "application/json"}})""")),
+    Tooth("R3 thread/the browser's storage", "the browser keeps what the account may not see", [WORK], """localStorage.setItem("last", "zqh7leak")"""),
+    Tooth("R3 thread/app", "a tooltip says what the account may not see", [WORK],
+          """setInterval(() => document.querySelector("#app [data-k]")?.setAttribute("title", "zqh7leak"), 500)"""),
+    Tooth("R3 thread/app/How full it is; R3 thread/app/Story", "a view keeps what its account lost", [WORK, wait(3), outside("a part of its access is taken away")], NO_NEWS),
+]
+
+STALE = [
+    Tooth("R4 home/rail/Erudition", "a view stays old", [OPEN, wait(3), outside("a Log line is added")], NO_NEWS),
+    Tooth("R4 home/rail/Erudition", "what changed is told every twenty seconds only", [OPEN, wait(3), outside("a Log line is added")],
+          answers("/api/changes", "Date.now() - (window.began ??= Date.now()) < 4000 || Date.now() - (window.told ??= Date.now()) > 20000 && (window.told = Date.now()) ? null : {tags: body.have}")),
+    Tooth("R4 thread, as its server never says that it changed", "the server never tells that a thread changed", [SHOP, outside("a thread goes on", about="thread-shop")],
+          server="nothing tells of a change: thread"),
+    Tooth("R4 home, after its day was over", "a page doesn't hear of midnight", [OPEN, wait(3), {"do": "night"}], NO_NEWS),
+    Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
+          answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
+    Tooth("R4 log/the bar", "a page doesn't reload once its text is saved", [*OBJECTIVE[:-1], {"do": "server", "what": "comes back in a new version"}, OBJECTIVE[-1], go("#/log")],
+          answers("/api/objectives", "body.request ? (window.saves = true, null) : null") + """;
+(() => { const json = Response.prototype.json; Response.prototype.json = function () { return window.saves && !(window.saves = false) ? new Promise(() => {}) : json.call(this); }; })()"""),
+    Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
+          """Object.defineProperty(AbortSignal, "timeout", {get: () => () => new AbortController().signal, set() {}})"""),
+    Tooth("R4 project/roadmap again, after an answer that failed", "a page never tries again what failed",
+          [OPEN, {"do": "net", "tab": 0, "how": "failed", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
+          answers("/api/roadmap", """new Response('{"error": "Not now"}', {status: 503, headers: {"Content-Type": "application/json"}})""")),
+    Tooth("R4 the page/api/changes, as its server never answers", "the server answers no more whether a view changed", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/changes"),
+    Tooth("R4 the page/api/roadmap, as its server never answers", "the server never answers a view's question", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/roadmap"),
+    Tooth("R4 home/sync", "a sync never ends", [OPEN, press("sync")], server="a sync never ends"),
+    Tooth("R4 settings about, after its login ended", "a page stays when its login is over", [WORK, wait(3), go("#/settings/about"), {"do": "bind", "thread": "thread-bakery", "account": ""}], NO_NEWS, "a login never ends"),
+    Tooth("R4 settings about/the bar, while its access can't be read", "a page doesn't say that it is old", [WORK, wait(3), go("#/settings/about"), outside("the approved access is broken")], NO_NEWS, "access stays when it can't be read"),
+    Tooth("R4 an address that names nothing", "a control leads nowhere", [OPEN, press("rail memories")], leads("#/nowhere")),
+    Tooth("R4 an address that names nothing", "a control leads to a project's page of a note that is no project", [OPEN, press("rail memories")], 
+          """addEventListener("hashchange", () => { if (location.hash === "#/memories") location.hash = "#/project/01-Projects/Bakery/Oven.md"; })"""),
+    Tooth("R4 an address without a place on the map", "a view that the map doesn't know", [OPEN, press("rail memories")], leads("#/elsewhere")),
+]
+
+ERRORS = [
+    Tooth("errors an error", "a script fails", [OPEN], """setTimeout(() => { throw new Error("broken on purpose"); }, 0)"""),
+    Tooth("errors a request to another host; errors refused by the page's policy; errors the console says", "the page asks another host", [OPEN], """document.addEventListener("DOMContentLoaded", () => { new Image().src = "http://127.0.0.1:9/pixel.png"; })"""),
+    Tooth("errors # for /api/decisions", "a question breaks the server", [OPEN, PROJECT[1], press(f"decisions {world.BAKERY}")], server="a question breaks"),
+]
+
+TEETH = [*NOTHING, *TYPED, *SAYS_DONE, *SAYS_NOT_DONE, *HARM, *SECRET, *STALE, *ERRORS]
+
+
+# --- playing them ----------------------------------------------------------------------------------
+
+
+def _drawn(one: Try, step: Step) -> Step:
+    """`press("edit *")` is the first such control that is drawn."""
+    if "*" not in step.get("k", ""):
+        return step
+    return {**step, "k": next((key for key in one.looks[step["tab"]].keys() if fnmatchcase(key, step["k"])), step["k"])}
+
+
+def _found(one: Try, steps: list[Step]) -> Iterator[list[Finding]]:
+    """What each step finds, and what the end of the walk does."""
+    for step in steps:
+        if not one.take(step := _drawn(one, step)):
+            print(f"      a step can't be taken: {step}")
+            return
+        yield [each.after(name_of(step, one.map)) for each in one.judge.found]
+    for last in one.finish():
+        yield [each.after(last) for each in one.judge.found]
+
+
+def without_a_tooth() -> list[str]:
+    """What a page may say is done, or isn't, and no page here is broken so."""
+    of = [{each for tooth in them for each in tooth.finds.split("; ")} for them in (SAYS_DONE, SAYS_NOT_DONE)]
+    return [verb for verb in (*ASKS, "sign out", "sync") if f"R2 {verb}" not in of[0] or verb in ASKS and f"R2 {verb}" not in of[1]]
+
+
+def teeth(make: Callable[[], Stage], share: int = 0, of: int = 1, wanted: str = "") -> int:
+    """Play each of a share; 1 when one isn't found by its name, or another failure is."""
+    stage, whole, wrong = make(), Map.load(), 0
+    if missing := without_a_tooth():
+        print(f"WRONG no page is broken for: {', '.join(missing)}", flush=True)
+        wrong += 1
+    for tooth in [each for each in TEETH if wanted in each.what][share::of]:
+        stage.sabotage, stage.broken = tooth.page, tooth.server
+        one = Try(stage, whole)
+        found = next(filter(None, _found(one, tooth.steps)), [])
+        said = sorted({f"{each.rule} {each.place.partition(': ')[0] if each.rule == 'errors' else each.place}" for each in found})
+        is_right = said == sorted(filter(None, tooth.finds.split("; "))) and all(play(stage, whole, one.steps, each.name)[0] for each in found)
+        wrong += not is_right
+        tell = [f"{'ok   ' if is_right else 'WRONG'} {tooth.what}: {'; '.join(said) or 'nothing found'}", *([] if is_right else [f"      expected {tooth.finds or 'nothing'}", *(f"      {each}" for each in found)])]
+        print("\n".join(tell), flush=True)
+    stage.sabotage = stage.broken = ""
+    stage.close()
+    return int(wrong > 0)

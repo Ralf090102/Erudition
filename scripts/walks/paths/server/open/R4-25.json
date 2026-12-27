@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "server: thread, as a thread's account isn't in the approved access", ""],
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "show", "tab": 1, "path": "thread-bakery"},
+    {"do": "outside", "what": "the approved access is broken", "n": 4449, "about": "01-Projects/Bakery/Bakery.md"},
+    {"do": "write", "tab": 0, "what": "untick Order form"}
+  ],
+  "expected": "what a new server says",
+  "seen": "the running server says \"2026-03-10T09:00:04+01:00\" and a new one \"2026-03-10T09:00:13+01:00\""
+}

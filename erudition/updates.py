@@ -331,7 +331,7 @@ def row(vault: Path, pin: str | None, personal: bool, sources: Sources) -> dict[
         return _row("source", install.why_not, erudition.__version__)
     here = Here(vault, install.home, pin, personal, sources)
     said = functools.partial(_row, installed=here.installed, looked=here.looked)
-    kept = f"Running sessions keep {here.installed} until they end."
+    kept = "Running sessions keep the version they began with until they end."
     if here.installing:
         return said("installing", f"Installing {here.installing}. This page comes back by itself.", to=here.installing)
     failed = here.failure()

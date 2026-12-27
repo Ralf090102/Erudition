@@ -6,7 +6,8 @@ import {S, $, address, draw, drawSoon, say} from "./state.js";
 import {h, title, muted, failed} from "./dom.js";
 import {placeName} from "./memories.js";
 import {folderName, plain, plural, shortDay} from "./format.js";
-import {call, count} from "./server.js";
+import {count, read} from "./server.js";
+import {beside} from "./live.js";
 
 const TYPING_MS = 150;
 const Q = {asked: 0, for: "", results: null, more: false, error: null, projects: []};
@@ -45,18 +46,19 @@ function here(change) {
   return address("search", query, {project, archive: archive ? "1" : ""});
 }
 
-async function load(show = draw) {
+async function load(show = draw, limit = undefined) {
   const now = wanted(), turn = ++Q.asked, query = now.query.trim();
   if (!query) {
     Object.assign(Q, {for: JSON.stringify(now), results: null, error: null});
     draw();
   }
-  const said = await call("/api/search", {query, project: now.project.trim() || null, archive: now.archive});
+  const said = await read("/api/search", {query, project: now.project.trim() || null, archive: now.archive}, limit), was = Q.error;
   if (turn !== Q.asked) return;
+  beside("search", said, longer => load(drawSoon, longer), () => turn === Q.asked && S.route.name === "search");
   Q.projects = said.projects ?? Q.projects;
   if (!query) return show();
   Object.assign(Q, {for: JSON.stringify(now), results: said.results ?? [], more: !!said.more, error: said.error ?? null});
-  say(Q.error ? "The search failed." : found());
+  if (!limit || Q.error !== was) say(Q.error ? "The search failed." : found());
   show();
 }
 function enter(_, fresh) {

@@ -1,0 +1,9 @@
+{
+  "name": "a first save from the page writes the settings that the account hadn't, as they are unset",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a setting of the page changes", "n": 11541},
+    {"do": "write", "tab": 0, "what": "set appearance dark"}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": ["R2", "discard, refused after the person went on", ""],
+  "also": [["R2", "approve, refused after the person went on", ""], ["R2", "approve, as its draft was gone already", ""], ["R2", "discard, as its draft was gone already", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "tick d5", "tab": 0, "how": "click"},
+    {"do": "press", "k": "tick d4", "tab": 0, "how": "Space"},
+    {"do": "press", "tab": 0, "k": "bulk discard d4 d5", "how": "click", "then": 0},
+    {"do": "outside", "what": "a draft changes", "n": 37939, "about": "d5"},
+    {"do": "go", "tab": 0, "at": "#/objectives"}
+  ],
+  "expected": "the page says that it is done, so it is so on the disk",
+  "seen": "the draft stands 0 times in the Log and 1 times among what waits"
+}

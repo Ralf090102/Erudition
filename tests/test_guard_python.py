@@ -118,7 +118,7 @@ def test_a_guard_that_cant_load_refuses_a_work_account(tmp_path, module, damage)
 
     for options in (("--scope", "tundra"), ("--scope=tundra",)):
         code, err, out = ends_with("ls", *options)
-        assert (code, out) == (2, "") and err.startswith("BLOCKED: ") and "reinstall" in err, err
+        assert (code, out) == (2, "") and err.startswith("BLOCKED: ") and "uv tool install --force --no-cache erudition-mcp" in err, err
     for options in ((), ("--scope", "personal")):
         code, err, out = ends_with("ls", *options)
         assert code == 0 and "git-guard failed (allowing)" in err, err

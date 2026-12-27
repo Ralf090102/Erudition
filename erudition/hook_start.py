@@ -14,7 +14,7 @@ from erudition.config import from_project_folder
 from erudition.hook_account import (
     err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context,
 )
-from erudition.manifest import ManifestError, host_key
+from erudition.manifest import ManifestError, host_key, text_in
 from erudition.pins import older
 from erudition.vault import Vault
 
@@ -208,16 +208,16 @@ def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
 
 
 def _hooks_out_of_date(view: access.AccountView) -> bool:
-    """Whether the account's settings lack a hook this version installs.
-    False when they can't be read: doctor says that."""
+    """Whether the account's settings lack a hook this version installs, or
+    have it in an older form. False when they can't be read: doctor says that."""
     from erudition import bootstrap
 
     folder = access.account_config_dir(view.table, view.account, host_key())
     try:
-        settings = json.loads((folder / "settings.json").read_text(encoding="utf-8")) if folder else None
+        settings = json.loads(text_in((folder / "settings.json").read_bytes())) if folder else None
     except (OSError, ValueError, RecursionError):
         return False
-    return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account))
+    return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account, older_too=True))
 
 
 def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:

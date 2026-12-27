@@ -1,0 +1,11 @@
+{
+  "name": "the server dies while an approval can still be taken back, and comes back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "approve d3", "then": 0},
+    {"do": "server", "what": "is killed", "then": 7},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 12}
+  ]
+}

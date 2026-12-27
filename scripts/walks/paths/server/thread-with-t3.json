@@ -1,0 +1,16 @@
+{
+  "name": "a thread goes on, asks and ends while T3 Code is slow, silent, gone and well",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a thread goes on", "n": 3},
+    {"do": "outside", "what": "T3 Code is silent", "n": 1},
+    {"do": "outside", "what": "a thread asks", "n": 3},
+    {"do": "outside", "what": "T3 Code is gone", "n": 1},
+    {"do": "wait", "then": 20},
+    {"do": "outside", "what": "T3 Code is well", "n": 1},
+    {"do": "outside", "what": "a thread is answered", "n": 1},
+    {"do": "wait", "then": 20}
+  ]
+}

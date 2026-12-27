@@ -1,0 +1,13 @@
+{
+  "name": "the page is reloaded while its server is gone, so the browser shows a page of its own, and again once it is back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "server", "what": "is killed"},
+    {"do": "reload", "tab": 0},
+    {"do": "wait", "then": 3},
+    {"do": "server", "what": "starts"},
+    {"do": "reload", "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/objectives"}
+  ]
+}

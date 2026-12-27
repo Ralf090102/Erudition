@@ -1,0 +1,12 @@
+{
+  "name": "an objective is ticked on a project's page, reworded by a program, and a thread's page follows",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 1, "at": "#/project/01-Projects%2FGarden%2FGarden.md"},
+    {"do": "press", "tab": 1, "k": "objective 01-Projects/Garden/Garden.md Mend the hose"},
+    {"do": "outside", "what": "an objective is reworded", "n": 1},
+    {"do": "wait", "then": 5}
+  ]
+}

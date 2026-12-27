@@ -966,7 +966,7 @@ def test_an_interrupted_install_whose_restore_fails_notes_the_manual_line(world,
 
     assert raised.value.__notes__ == [
         f"restoring {INSTALLED} failed too ([Errno 13] Permission denied); "
-        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"]
+        f"repair by hand: uv tool install --force --no-cache erudition-mcp=={PIN}"]
 
 
 def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, monkeypatch):
@@ -982,7 +982,7 @@ def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, 
     assert out[-1] == (
         f"❌ upgrade: install failed (error: boom); restoring {INSTALLED} failed too "
         f"({denied}); "
-        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"
+        f"repair by hand: uv tool install --force --no-cache erudition-mcp=={PIN}"
     )
     assert code == 1
 
@@ -1379,7 +1379,8 @@ def test_the_next_check_prints_the_child_result_once(world, capsys):
     _, second = _upgrade(world, capsys, "--check", host=host)
 
     assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", first[0])
-    assert first[1] == upgrade.NEXT and upgrade.NEXT not in second
+    asks = [f"↷ upgrade: to do: erudition doctor{scope}, which says whether it needs erudition bootstrap there" for scope in ("", " --scope acme")]
+    assert first[1:3] == asks and not any("bootstrap" in line for line in second)
     assert not any("background run" in line for line in second)
     assert not world["log"].exists()
     assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
@@ -1391,7 +1392,7 @@ def test_a_child_that_failed_is_told_without_a_next_step(world, capsys):
     _, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
 
     assert out[0] == f"❌ upgrade: background run at 2026-12-22T10:00:00: couldn't install {PIN}"
-    assert upgrade.NEXT not in out
+    assert not any("bootstrap" in line for line in out)
 
 
 def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsys):
@@ -1402,7 +1403,7 @@ def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsy
     code, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
 
     assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", out[0])
-    assert out[2].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
+    assert out[3].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
     assert code == 0 and world["log"].exists()
 
 

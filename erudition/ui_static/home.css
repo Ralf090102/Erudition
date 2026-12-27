@@ -34,6 +34,7 @@
 .feature .numeral.big { font-size: var(--typography-numeral-panel-font-size); line-height: var(--typography-numeral-panel-line-height); }
 .feature .numeral.accent, .feature .accent { color: var(--panel-accent); }
 .feature .where { display: flex; align-items: center; }
+.feature .lead .where { flex-wrap: wrap; }
 .feature .tile { background: var(--panel-text); color: var(--panel); margin-right: 8px; }
 .feature .ridge { min-width: 0; }
 .feature .filled-by { display: grid; gap: 10px; }
@@ -62,6 +63,7 @@
 .cards .thread-card { position: relative; }
 .cards .thread-card .card-title a::after { content: ""; position: absolute; inset: 0; border-radius: var(--rounded-card); }
 .cards .thread-card:hover { border-color: var(--text-muted); }
+.cards .group.open:hover { border-color: var(--border); }
 
 /* The one filled button of a view. */
 .button.filled { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
@@ -72,6 +74,7 @@
 .waiting .items, .waiting-all .items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   column-gap: var(--spacing-gutter); align-items: start; }
 .waiting .items > li, .waiting-all .items > li { min-width: 0; }
+.installing { margin-bottom: var(--spacing-md); }
 .items > li > .item { padding-bottom: var(--spacing-md); }
 .item .kind { display: flex; gap: 10px; }
 .item .kind .n { min-width: 18px; }

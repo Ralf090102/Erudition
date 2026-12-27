@@ -1,0 +1,47 @@
+/* Another machine's page (v22/06): the strip that says whose it is, above
+   every view, and the names in the rail that lead there. */
+#away { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  padding: 10px var(--spacing-page); background: var(--surface); border-bottom: 1px solid var(--border); }
+#away .whose { min-width: 0; font: var(--typography-view-title-font-weight) var(--typography-view-title-font-size)/var(--typography-view-title-line-height) var(--typography-view-title-font-family); }
+:root:has(#away:not([hidden])) { scroll-padding-top: var(--strip); }
+:root:has(#away:not([hidden])) :is(#gone, .bulk) { top: var(--strip); }
+:root:has(#away:not([hidden])) #peek { top: var(--strip); }
+:root:has(#away:not([hidden])) .contents { top: calc(var(--strip) + 16px); max-height: calc(100vh - var(--strip) - 32px); }
+@media (min-width: 900px) {
+  :root:has(#away:not([hidden])) #rail { top: var(--strip); height: calc(100vh - var(--strip)); }
+}
+@media (max-width: 899.98px) {
+  #away { padding: 8px var(--spacing-page-narrow); }
+  :root:has(#away:not([hidden])) #rail.open { top: var(--strip); }
+}
+@media print {
+  #away { position: static; }
+}
+
+.machines li { flex-wrap: wrap; }
+.machines .name { flex: 1 1 0; }
+#rail .machines .name:has(button) { overflow: visible; white-space: normal; }
+.machines button { display: inline; padding: 4px 0; border: 0; border-radius: var(--rounded-key); background: none; font: inherit; text-align: left; white-space: normal;
+  overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 3px; }
+.machines button:is(:hover, :focus-visible) { background: none; text-decoration-color: currentColor; }
+.machines li[aria-current] .name { font-weight: 600; }
+.machines li > p { flex: 0 0 100%; padding: 2px 0 6px 15px; }
+.machines ul + p { margin-top: 8px; }
+
+/* Settings' tab "Machines", under the list: the code to type at another
+   machine, the paired ones, and a field for each machine that shows a code. */
+.tab-machines .code { margin: 0; font: 400 var(--typography-numeral-count-font-size)/1.2 var(--typography-mono-label-font-family); letter-spacing: 0.06em; }
+.tab-machines .code span span + span { margin-left: 0.35em; }
+.tab-machines :is(.paired, .enter) { width: 100%; }
+.tab-machines :is(.paired, .enter) > li { display: grid; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.tab-machines :is(.paired, .enter) > li:first-child { border-top: 0; padding-top: 4px; }
+.paired > li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.paired .what { display: grid; gap: 2px; min-width: 0; }
+.paired .question { grid-column: 1 / -1; display: grid; gap: 8px; }
+.enter form { display: grid; grid-template-columns: minmax(0, 1fr) 20ch auto; gap: 8px 16px; align-items: center; }
+.enter input { width: 100%; text-transform: uppercase; }
+.enter input[aria-invalid="true"] { border-color: var(--error); }
+@media (max-width: 599.98px) {
+  .enter form { grid-template-columns: minmax(0, 1fr) auto; }
+  .enter label { grid-column: 1 / -1; }
+}

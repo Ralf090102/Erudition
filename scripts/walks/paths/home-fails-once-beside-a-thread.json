@@ -1,0 +1,9 @@
+{
+  "name": "the server fails once as a draft comes: the title and the rail count it soon after",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "net", "tab": 0, "on": "read", "how": "refused", "status": 500, "then": 0},
+    {"do": "outside", "what": "a draft is added", "n": 71142}
+  ]
+}

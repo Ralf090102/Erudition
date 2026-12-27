@@ -1,0 +1,45 @@
+{
+  "places": [
+    {"name": "out", "is": "never", "what": "the page without its view: signed out, login ended, no access, or its server has stopped", "follows": true},
+    {"name": "unknown", "is": "#/nowhere.*", "at": "#/nowhere", "what": "an address that names nothing", "follows": false}
+  ],
+  "controls": [
+    {"k": "#skip", "does": "jumps past the rail", "kind": "show", "on": ["home", "project"], "with": ["Enter"]},
+    {"k": "#to-home", "does": "leads home", "kind": "lead", "on": ["log", "project"]},
+    {"k": "rail home", "of": "rail *", "does": "leads home", "kind": "lead", "on": ["log", "project", "thread"]},
+    {"k": "rail memories", "of": "rail *", "does": "leads to the memories", "kind": "lead", "on": ["home", "project"]},
+    {"k": "rail log", "of": "rail *", "does": "leads to the Log", "kind": "lead", "on": ["home", "project"]},
+    {"k": "rail health", "of": "rail *", "does": "leads to Health", "kind": "lead", "on": ["home", "project"]},
+    {"k": "rail settings", "of": "rail *", "does": "leads to Settings", "kind": "lead", "on": ["home", "project"]},
+    {"k": "rail *", "does": "leads to another entry of the rail", "kind": "lead", "on": ["home"], "generic": true},
+    {"k": "rail project *", "does": "leads to a project", "kind": "lead", "on": ["home", "note"]},
+    {"k": "rail light", "of": "rail *", "does": "makes it day", "kind": "write", "on": ["home", "thread"]},
+    {"k": "rail dark", "of": "rail *", "does": "makes it night", "kind": "write", "on": ["home", "thread"]},
+    {"k": "rail menu", "does": "opens and closes the rail in a narrow window", "kind": "show", "on": ["home"], "narrow": true},
+    {"k": "band *", "does": "leads back along the way above the view", "kind": "lead", "on": ["thread", "project", "log"]},
+    {"k": "#q", "does": "searches while it is typed in", "kind": "field", "on": ["home", "thread", "project"], "fills": "search"},
+    {"k": "#capture-text", "does": "holds a line for the inbox, which Enter adds", "kind": "field", "on": ["home", "thread", "project", "memories"], "fills": "words", "asks": 2},
+    {"k": "toast *", "does": "takes back what the message says", "kind": "undo", "on": ["home", "project", "memories", "thread"], "first": [{"do": "type", "k": "#capture-text", "send": true, "then": 0}]},
+    {"k": "close peek", "does": "closes the note beside the view", "kind": "show", "on": ["thread", "project", "search"], "at": ["#/search/oven", "#/thread/thread-bakery"], "first": [{"do": "press", "k": ["story *", "hit note * * *"]}]},
+    {"k": "open peek", "does": "opens the peeked note as a view", "kind": "lead", "on": ["thread", "project", "search"], "at": ["#/search/oven", "#/thread/thread-bakery"], "first": [{"do": "press", "k": ["story *", "hit note * * *"]}]},
+    {"k": "unknown home", "does": "leads home from an address that names nothing", "kind": "lead", "on": ["unknown"]},
+    {"k": "again", "does": "loads a view or a part again that couldn't be loaded", "kind": "ask", "on": ["home", "note", "memories", "settings appearance", "search"], "after": "an answer that failed", "before": [{"do": "net", "how": "failed", "on": "read", "times": 2, "then": 0}]},
+    {"k": "copy *", "does": "copies a command", "kind": "show", "on": ["home", "waiting", "health"], "who": "owner"},
+    {"k": "sync", "does": "syncs the vault now", "kind": "ask", "on": ["home", "thread"]},
+    {"k": "access sync", "does": "syncs the access that was just approved", "kind": "ask", "on": ["settings access"], "who": "owner", "after": "a sync that failed", "first": [{"do": "outside", "what": "a change of access waits", "fit": [4, 1]}, {"do": "go", "at": "#/"}, {"do": "go", "at": "#/settings/access"}, {"do": "press", "k": "access look"}, {"do": "press", "k": "access apply"}]},
+    {"k": "sync *", "does": "sends changed access files", "kind": "ask", "varies": true, "on": ["home"], "who": "owner", "after": "a sync that found changed access files", "first": [{"do": "outside", "what": "a change of access waits", "fit": [4, 1]}, {"do": "press", "k": "sync", "then": 3}]}
+  ],
+  "left_out": [
+    {"k": "title", "why": "a heading that only holds the focus; pressing it does nothing"},
+    {"k": "peek title", "why": "the heading of the peek, as `title`"},
+    {"k": "obsidian", "why": "leads out of the browser, to Obsidian"},
+    {"k": "access sync *", "why": "`sync *` on the view of the access that was just approved: the same control over the same request, and the files wait for a word only for seconds there"},
+    {"k": "fix *", "why": "`stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each"}
+  ],
+  "named": [
+    {"in": "dom.js", "by": "key", "k": []},
+    {"in": "dom.js", "by": "all key", "k": []},
+    {"in": "toasts.js", "by": "key", "k": ["toast *", "undo *"]},
+    {"in": "sync.js", "by": "version ? `${key} ${version}` : key", "k": ["sync", "sync *", "access sync", "access sync *"]}
+  ]
+}

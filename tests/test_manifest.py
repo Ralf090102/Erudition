@@ -392,3 +392,31 @@ def test_names_that_ntfs_keeps_apart_are_two_names_on_windows(monkeypatch, one, 
     """NTFS pairs letter with letter by a table older than Python's."""
     monkeypatch.setattr(manifest_module.sys, "platform", "win32")
     assert same_path_key(one) != same_path_key(other)
+
+
+MARK = b"\xef\xbb\xbf"
+
+
+def test_a_manifest_with_a_byte_order_mark_is_read_as_without(tmp_path):
+    """PowerShell 5's `Set-Content -Encoding utf8` puts one there."""
+    path = tmp_path / DEFAULT_MANIFEST_PATH
+    path.parent.mkdir()
+    text = b'erudition_version = "0.1.0"\r\n[hosts.thisbox]\r\nprojects_root = "C:/Code"\r\n'
+    path.write_bytes(text)
+    plain = load_manifest(tmp_path)
+    path.write_bytes(MARK + text)
+    assert load_manifest(tmp_path) == plain
+    assert plain.hosts and plain.erudition_version == "0.1.0"
+
+
+@pytest.mark.parametrize(("data", "said"), [
+    (MARK + b'erudition_version = "0.1.0"\n[hosts\n', r"machines\.toml: .*\(at line 2, column \d+\)$"),
+    ("\n# für\n".encode("cp1252"), r"^System/machines\.toml isn't UTF-8 text \(line 2\)\. Save it as UTF-8\.$"),
+    ("# für\n".encode("utf-16"), r"^System/machines\.toml isn't UTF-8 text \(line 1\)\. Save it as UTF-8\.$"),
+], ids=["no TOML", "a code page", "utf-16"])
+def test_a_manifest_that_isnt_valid_is_said_with_its_line(tmp_path, data, said):
+    path = tmp_path / DEFAULT_MANIFEST_PATH
+    path.parent.mkdir()
+    path.write_bytes(data)
+    with pytest.raises(ManifestError, match=said):
+        load_manifest(tmp_path)

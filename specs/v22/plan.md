@@ -113,3 +113,12 @@ Asked in one go at the sign-off. **The user agreed to all of it on 2026-12-25**,
 ## Amendments
 
 - 2026-12-25: signed off by the user.
+- 2026-12-25, the user's yes to the coordinator's four questions from 05's list:
+  - 150 points of the backlog are deleted, and it is written anew.
+  - Three fixes may change what a work account sees or does: personal repos named with a dot are closed (fix 21), the guard stops three everyday commands that reach the vault from above (fix 25), and it lets harmless searches with the word "python" through (fix 7). 08 may touch `erudition/guard.py` and `erudition/access_plan.py` for them and for fixes 17 and 23.
+  - One old repo that no zone claims is shut to work accounts, by the personal account in the vault's manifest.
+  - Erudition's own notes in the vault are tidied. What a work account may not write there (two sentences in the note interface, two finished reviews to the archive) is done in a personal-account thread that the coordinator starts, beside the steps named in "Needed from the user".
+- 2026-12-25: 05 also wrote `backlog-judged.md`, the evidence for each verdict; it is on the ticket's list now.
+- 2026-12-25: 08 starts in parts before 06 and 07 are merged, with the fixes whose files no running ticket touches ([parts](tickets/08-first-fixes/parts.md)).
+- 2026-12-26: the walker keeps its map as JSON and needs a claim in `oracle.py` for each control that writes, so 06 and 07 may touch those files of `scripts/walks/` for what they add themselves. They start from 03 merged on trial, while its checks 1, 2 and 7 and its critic are still running.
+- 2026-12-26: 07's rule 10 asks T3 Code's lists every 60 s in place of 15 for a project with a thread on Home, and every 10 minutes in place of 60 s for one that has nothing to do with Home. Measured with the first numbers: a list costs 0.84 to 0.95 s of processor time, not the 0.6 s the plan went by, so an open page took 17 to 22% of a core, where 0.24.1 takes none while no thread works. Threads that work are as current as before.

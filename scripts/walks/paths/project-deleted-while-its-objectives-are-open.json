@@ -1,0 +1,11 @@
+{
+  "name": "a project's note is deleted while the list of all objectives is open, and the tab is hidden and shown: the list is without it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "outside", "what": "a note is deleted", "n": 63939, "about": "01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "then": 0},
+    {"do": "hide", "tab": 0},
+    {"do": "show", "tab": 0}
+  ]
+}

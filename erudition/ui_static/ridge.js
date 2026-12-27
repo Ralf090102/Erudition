@@ -22,7 +22,11 @@
      marks and the end take the focus and show a tip.
 
    legend(ground) -> the five groups' swatches and names.
-   threadCard(row, {ground}) -> a row of `/api/active` as a card. */
+   threadCard(row, {ground, group, level}) -> a row of `/api/active` as a card;
+     group    the name of the T3 Code group it stands for, or null
+     level    its title's heading level, 3 by default
+   whereLine(row, group) -> the card's first line: project, machine, group
+   fullness(row, ground) -> its share, tokens and bar */
 
 import {address} from "./state.js";
 import {h} from "./dom.js";
@@ -205,18 +209,26 @@ function stateLine(row) {
   const [dot, words] = STATE[row.state] ?? ["quiet", row.since ? `Idle since ${time(row.since)}` : "Idle"];
   return h("p", {class: "state mono muted"}, h("span", {class: `dot ${dot}`, "aria-hidden": "true"}), words);
 }
+export const letterOf = project => String(project?.letter ?? project?.name ?? "").slice(0, 1).toUpperCase();
+/* Project and machine, and behind them the name of the group whose only
+   thread here it is, cut where the line ends. */
+export function whereLine(row, group = null) {
+  const letter = letterOf(row.project), where = [row.project?.name, row.machine].filter(Boolean).join(" \u00b7 ");
+  if (!where && !group) return null;
+  return h("p", {class: "where mono muted"}, letter ? [h("i", {class: "tile", "aria-hidden": "true"}, letter), " "] : null,
+    group ? [where ? h("span", {}, `${where} \u00b7\u00a0`) : null, h("bdi", {class: "in-group", title: group}, group)] : where);
+}
+export function fullness(row, ground) {
+  const of = row.tokens == null ? null : row.compacts_at ? `${size(row.tokens)} of ${size(row.compacts_at)}` : `${size(row.tokens)} tokens`;
+  return [h("div", {class: "figures"}, row.share == null ? h("span", {class: "small muted"}, "Size not known yet")
+    : h("span", {class: row.near ? "numeral accent" : "numeral"}, percent(row.share)), of ? h("span", {class: "mono muted"}, of) : null),
+  bar(row.groups, row.reserve, {ground, tokens: row.tokens, total: row.compacts_at ? row.compacts_at + count(row.reserve) : null})];
+}
 /* A row of `/api/active` as the frames draw a thread that isn't featured:
    project and machine, its title (the link to its page), how full, the bar
    and its state. */
-export function threadCard(row, {ground = "canvas"} = {}) {
-  const project = row.project, letter = String(project?.letter ?? project?.name ?? "").slice(0, 1).toUpperCase();
-  const where = [project?.name, row.machine].filter(Boolean).join(" · ");
-  const of = row.tokens == null ? null : row.compacts_at ? `${size(row.tokens)} of ${size(row.compacts_at)}` : `${size(row.tokens)} tokens`;
-  return h("article", {class: `thread-card on-${ground}`},
-    where ? h("p", {class: "where mono muted"}, letter ? [h("i", {class: "tile", "aria-hidden": "true"}, letter), " "] : null, where) : null,
-    h("h3", {class: "card-title"}, h("a", {href: address("thread", row.thread), "data-k": `card ${row.thread}`}, row.title || "Untitled")),
-    h("div", {class: "figures"}, row.share == null ? h("span", {class: "small muted"}, "Size not known yet")
-      : h("span", {class: row.near ? "numeral accent" : "numeral"}, percent(row.share)), of ? h("span", {class: "mono muted"}, of) : null),
-    bar(row.groups, row.reserve, {ground, tokens: row.tokens, total: row.compacts_at ? row.compacts_at + count(row.reserve) : null}),
-    stateLine(row));
+export function threadCard(row, {ground = "canvas", group = null, level = 3} = {}) {
+  return h("article", {class: `thread-card on-${ground}`}, whereLine(row, group),
+    h(`h${level}`, {class: "card-title"}, h("a", {href: address("thread", row.thread), "data-k": `card ${row.thread}`}, row.title || "Untitled")),
+    fullness(row, ground), stateLine(row));
 }

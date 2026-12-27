@@ -1,0 +1,10 @@
+{
+  "name": "a setting is saved while another program holds the file of the settings, and the server says that it is busy",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "write", "tab": 0, "what": "set today_lines 20"},
+    {"do": "outside", "what": "a file is held", "n": 19, "then": 0},
+    {"do": "write", "tab": 0, "what": "set today_lines 5"}
+  ]
+}

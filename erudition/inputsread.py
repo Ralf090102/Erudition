@@ -540,8 +540,8 @@ class _Question:
         self.rel, _ = self.files.locate(path, (".md",))
         try:
             text = self.files.text(self.rel)
-        except OSError:
-            raise reader.NoNote from None
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
         self.note = lint.parse_note(self.rel, text, len(text))
         declared: Vault = scan.setup.declared
         self.interface, self.manifest = declared.interface, declared.manifest

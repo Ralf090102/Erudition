@@ -1,0 +1,13 @@
+{
+  "name": "a setting is read as unset while its file is held: the tab looks again every five seconds",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/settings/home", "then": 0.6},
+    {"do": "press", "tab": 0, "k": "open_in_threads", "how": "click", "then": 3.0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 5000, "then": 0},
+    {"do": "outside", "what": "a setting of the page changes", "n": 10188},
+    {"do": "outside", "what": "a file is held", "n": 54503},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  ]
+}

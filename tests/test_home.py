@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 import erudition
 import ui_world
-from erudition import access, home, logline, pending, render
+from erudition import access, door, home, logline, pending, render
 from erudition.manifest import load_manifest
 from ui_world import NOW
 
@@ -136,14 +136,21 @@ def test_the_document(vault):
          "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "next_count": 2, "board": None},
         {"name": "Bakery", "note": note("01-Projects/Bakery/Bakery.md"), "status": "paused",
          "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}
-    assert {key: doc[key] for key in ("schema", "generated_at", "host", "erudition")} == {
-        "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
+    assert {key: doc[key] for key in ("schema", "generated_at", "day", "host", "erudition")} == {
+        "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "day": "2026-03-10", "host": "my-laptop", "erudition": erudition.__version__}
 
 
 def acme(vault) -> access.AccountView:
     lock = access.load_lock(vault)
     assert isinstance(lock, access.AccessTable)
     return access.AccountView("acme", lock, vault)
+
+
+def test_the_day_is_the_one_where_the_page_runs(vault):
+    """Half past midnight there is still yesterday in UTC."""
+    now = NOW.replace(hour=0, minute=30)
+    assert now.astimezone(dt.timezone.utc).date() < now.date()
+    assert home.build(ui_world.config(), now, home.SeenStore(vault, None))["day"] == now.date().isoformat()
 
 
 def test_the_document_of_a_work_account(vault):
@@ -157,7 +164,7 @@ def test_the_document_of_a_work_account(vault):
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
     assert {key: value for key, value in doc.items() if key not in ("rail", "waiting", "about")} == {
         "update": FROM_SOURCE,
-        "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
+        "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "day": "2026-03-10", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [
             {"kind": "check", "title": "Settings failed on this machine", "note": None, "command": None, "host": "my-laptop",
@@ -455,3 +462,39 @@ def test_home_never_loads_the_mcp_server(vault):
 
     code = "import erudition.home, sys; sys.exit('erudition.server' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], env=os.environ, timeout=60).returncode == 0
+
+
+# --- the machines whose page can be opened (v22/01) -------------------------------------
+
+
+DOOR = "https://desk-pc.tail0000.ts.net:21712"
+
+
+def rows(vault, monkeypatch, viewer: access.AccountView | None = None) -> dict[str, dict]:
+    doc = home.build(ui_world.config(), NOW, home.SeenStore(vault), viewer)
+    assert "tail0000" not in json.dumps(doc)
+    return {row["name"]: {key: row[key] for key in ("has_page", "paired") if key in row} for row in doc["rail"]["machines"]}
+
+
+def test_a_machine_says_whether_its_page_can_be_opened_and_never_where(vault, monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", True)
+    neither, unknown = {"has_page": False, "paired": False}, {"my-laptop": {}, "attic": {"has_page": False, "paired": False}}
+    assert rows(vault, monkeypatch) == {**unknown, "desk-pc": neither, "old-pc": neither}
+    ui_world.with_page(vault, "desk-pc", DOOR)
+    ui_world.paired(vault, "desk-pc", "old-pc")
+    assert rows(vault, monkeypatch) == {**unknown, "desk-pc": {"has_page": True, "paired": True}, "old-pc": {"has_page": False, "paired": True}}
+    seen = rows(vault, monkeypatch, acme(vault))
+    assert seen["my-laptop"] == {} and all(row == {"has_page": name == "desk-pc", "paired": name in ("desk-pc", "old-pc")} for name, row in seen.items() if name != "my-laptop")
+    monkeypatch.setattr(door, "RELEASED", False)
+    assert rows(vault, monkeypatch)["desk-pc"] == neither
+
+
+def test_the_rail_says_that_pages_can_be_opened_only_once_that_is_released(vault, monkeypatch):
+    """v22/06: by it the page draws the switch, and asks for its state. Until
+    then a document is what it was, for either account."""
+    def rail(viewer: access.AccountView | None = None) -> dict:
+        return home.build(ui_world.config(), NOW, home.SeenStore(vault), viewer)["rail"]
+
+    assert door.RELEASED is False and "opens_pages" not in rail() and "opens_pages" not in rail(acme(vault))
+    monkeypatch.setattr(door, "RELEASED", True)
+    assert rail()["opens_pages"] is rail(acme(vault))["opens_pages"] is True

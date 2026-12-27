@@ -8,6 +8,9 @@ import {S, $, edits} from "./state.js";
 import {time} from "./format.js";
 
 const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500, MISSED = 3;
+/* As long as `erudition upgrade` waits at most for the page's server to end
+   and for the next one to start (upgrade.py), and a little more. */
+const INSTALL_MS = 90_000;
 const CHANGES = "/api/changes", PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
 
 export function kept(name) {
@@ -18,44 +21,69 @@ export function keep(name, value) {
     value ? sessionStorage.setItem(name, value) : sessionStorage.removeItem(name);
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
-/* Out of the storage with the key, and with the look that look.js keeps for its login. */
+/* Out of the storage with the key, and with what is kept for its login: the
+   look, whose page it is, and what app.js keeps for the way back. */
 export function dropKey() {
-  keep("key", null);
-  keep("look", null);
+  for (const name of ["key", "look", "elsewhere", "trip"]) keep(name, null);
 }
 export function recall() {
   S.key ??= kept("key");
   S.thread ??= kept("thread");
+  S.elsewhere ??= JSON.parse(kept("elsewhere"));
+}
+/* Whose page it is and from where it is seen, as the server says it with a
+   login and with the look (state.js). */
+export function seenFrom(elsewhere) {
+  S.elsewhere = elsewhere ?? null;
+  keep("elsewhere", S.elsewhere && JSON.stringify(S.elsewhere));
 }
 /* False when the server is gone; a link that is used up leaves the tab as it was. */
 export async function logIn(token) {
   const answer = await ask("/api/login", {token});
   if (!answer?.ok) return !!answer;
   dropKey();
-  ({key: S.key, thread: S.thread} = await answer.json());
+  const said = await answer.json();
+  ({key: S.key, thread: S.thread} = said);
+  seenFrom(said.elsewhere);
   keep("key", S.key);
   keep("thread", S.thread);
   count("open");
   return true;
 }
 
-const again = () => S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
-export const loggedOut = () => S.thread ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
+/* A page of this machine has this address, and another machine's has a name:
+   by that a tab without a login tells, which knows neither machine's. */
+const isAway = () => location.hostname !== "127.0.0.1";
+const again = () => S.elsewhere ? `Go back to ${S.elsewhere.visitor} and open ${S.elsewhere.host} again.`
+  : isAway() ? "Open this page from Erudition on your other machine."
+  : S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
+export const loggedOut = () => S.thread || isAway() ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
 const OTHER = () => `Another program uses Erudition's address. ${again()}`;
-const STOPPED = () => !S.key ? `Erudition has stopped. ${again()}`
+/* Whether another machine's server stopped or its page was closed to this one
+   can't be told: only the first comes back by itself. */
+const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't answer. ${S.loadedAt ? `This page is from ${time(S.loadedAt)}. ` : ""}${again()}`
+  : !S.key ? `Erudition has stopped. ${again()}`
   : `Erudition has stopped. This page ${S.loadedAt ? `is from ${time(S.loadedAt)} and ` : ""}comes back by itself.`;
-const UPDATED = "Erudition was updated. This page reloads once your text is saved.";
+/* A tab that saw an install begin (health.js keeps the version) knows why its
+   server is away, for as long as an install takes that away. A server that is
+   away for longer has stopped, whatever began. */
+let answered = performance.now();
+const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
+const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
+const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
+  rights: "This account's access may have changed. This page reloads once your text is saved."};
 /* The bar at the top. The same words aren't put there twice: a screen reader
    would say them again at each try. */
 function tell(text) {
   if ($("gone").textContent !== text) $("gone").textContent = text;
   if ($("gone").hidden !== !text) $("gone").hidden = !text;
 }
-function setGone(why) {
+function setGone(why, isCalm = !why) {
   S.gone = !!why;
-  $("gone").classList.toggle("calm", !why);
-  tell(why || (updated ? UPDATED : ""));
+  $("gone").classList.toggle("calm", isCalm);
+  tell(why || RELOADS[old] || "");
 }
+const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
 export function sayOnly(text) {
   S.out = true;
   const line = document.createElement("p");
@@ -69,8 +97,8 @@ export function startOver() {
   S.out = true;
   S.entry = null;
   edits.clear();
-  for (const id of ["app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
-  $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
+  for (const id of ["away", "app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
+  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
   $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();
@@ -94,7 +122,7 @@ export function parting() {
 /* `farewell` is what a tab that closes or reloads says instead of its key. It
    is made at a right proof, for this address, and the server takes it for the
    goodbye, a line for the inbox and drafts only. */
-let proving = null, updated = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
+let proving = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
@@ -103,6 +131,9 @@ const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).pa
 /* What is asked at the same time shares one proof: true, false when the page
    already says why there is none, null when nobody answered. */
 const isOurs = () => proving ??= hello().finally(() => { proving = null; });
+/* For another machine's stopped server its Tailscale answers, and no program
+   of ours: that is nobody. */
+const isNobody = answer => isAway() && !answer.ok && !answer.headers.get("Content-Type")?.startsWith("application/json");
 /* The proof is made for the address it is asked at, so a program that passes
    the question on to our server elsewhere has the wrong one. A tab that got a
    wrong one keeps its key in memory alone: a reload would hand what the
@@ -117,6 +148,7 @@ async function hello() {
   } catch {
     return null;
   }
+  if (isNobody(answer)) return null;
   const said = answer.ok ? await answer.json().catch(() => null) : null;
   const secret = await crypto.subtle.importKey("raw", hash, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
   const says = async word => hex(await crypto.subtle.sign("HMAC", secret, text.encode(`${word} ${location.origin}`)));
@@ -129,20 +161,44 @@ async function hello() {
     return false;
   }
   farewell = `${id} ${leaving}`;
+  answered = performance.now();
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
-  if (said.version !== VERSION) updated ??= setInterval(renew, SAVED_MS);
-  else updated = clearInterval(updated);
-  if (wasGone || updated) setGone(null);
-  if (updated) renew();
-  else if (wasGone) returned();
+  if (said.version !== VERSION) old = "version";
+  else if (old === "version") old = isOther ? "rights" : null;
+  if (old) renewSoon();
+  else if (wasGone) {
+    setGone(null);
+    returned();
+  }
   return true;
 }
-/* Another version runs, and this page is the old one's: it reloads, once
-   nothing typed goes with it. Until then the new server saves what the old
-   page sends. */
+/* Why this page is an old one: another version runs, or its account may see
+   something else by now (a server that began anew can't tell, and says so
+   too). It reloads, once nothing typed goes with it. Until
+   then the new server saves what the old page sends. A reload that has begun
+   leaves this document alive until the next one comes, and asked for again it
+   would begin anew: only one that came to nothing, because somebody stopped
+   it, is asked for a second time. */
+let old = null, isOther = false, renewing = null, reloaded = -HELLO_MS;
+function renewSoon() {
+  renewing ??= setInterval(renew, SAVED_MS);
+  setGone(null);
+  renew();
+}
+export function rightsChanged() {
+  isOther = true;
+  old ??= "rights";
+  renewSoon();
+}
+/* What is shown may be more than the account may still see. */
+export const isOutdated = () => isOther;
 function renew() {
-  if (!S.out && !S.gone && !asking && !isUnsaved()) location.reload();
+  if (!old) renewing = clearInterval(renewing);
+  if (!old) return;
+  if (S.out || S.gone || asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
+  reloaded = performance.now();
+  location.reload();
 }
 /* Until what was asked is answered and shown, no reload takes it away: the
    answer may bring the only Undo. */
@@ -152,45 +208,50 @@ async function shown(answering) {
 }
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
-/* No answer: the page says that the server has stopped. A question of
+/* No answer: the page says why the server is away. A question of
    live.js is one of many, and so is a load it gave up waiting for: only the
-   third in a row that nobody answers says so. What a person asked for says it
-   at once. */
-let missed = 0;
-function unanswered(isOneOfMany) {
-  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setGone(STOPPED());
+   third in a row that nobody answers says so. Those that were `asked` side by
+   side are missed as one: a view asks for several slow things at once. What a
+   person asked for says it at once. */
+let missed = 0, missedAt = -Infinity;
+function unanswered(isOneOfMany, asked) {
+  if (S.out || isOneOfMany && asked < missedAt) return null;
+  missedAt = performance.now();
+  if (!isOneOfMany || ++missed >= MISSED) setAway();
   return null;
 }
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
    server is known to be gone or never proved itself. After `limit` ms it is
-   waited for no more: a load that has one follows from the server's word that
-   something changed, and what the server found then is new enough. */
-export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null) {
-  const login = path === "/api/login";
+   waited for no more. A load that `follows` from the server's word that
+   something changed says so: what the server found then is new enough. */
+export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false) {
+  const login = path === "/api/login", asked = performance.now();
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
     const isRight = await isOurs();
-    if (isRight === null) return unanswered(path === CHANGES);
+    if (isRight === null) return unanswered(path === CHANGES, asked);
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
-  if (limit && path !== CHANGES) headers["X-Erudition-Follows"] = "1";
+  if (follows) headers["X-Erudition-Follows"] = "1";
   const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {
     answer = await fetch(path, body === undefined ? {headers, signal}
       : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive, signal});
   } catch {
-    return unanswered(path === CHANGES || !!signal?.aborted);
+    return unanswered(path === CHANGES || !!signal?.aborted, asked);
   }
+  if (isNobody(answer)) return unanswered(path === CHANGES, asked);
   missed = 0;
+  answered = performance.now();
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
     if (reason === "access" || reason === "login") {
       dropKey();
-      return leave(reason === "access" ? "This account no longer has access." : ENDED()), null;
+      return leave(reason === "access" ? `This account no longer has access${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}.` : ENDED()), null;
     }
   }
   if (S.out && !login) return null;
@@ -200,11 +261,13 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
 }
 /* The answer's document; `error` is why there is none. A document that is
    only looked at is asked for with `read`: it holds no reload back, since the
-   page of the next version loads it again. */
-export const call = (path, body, keepalive) => shown(read(path, body, undefined, keepalive));
+   page of the next version loads it again. And it is given up after `READ_MS`:
+   whoever shows it asks again (live.js). `limit` is live.js's. */
+export const READ_MS = 20_000;
+export const call = (path, body, keepalive) => shown(read(path, body, null, keepalive));
 export async function read(path, body, limit, keepalive) {
-  const answer = await ask(path, body, keepalive, keepalive, limit);
-  if (!answer) return {error: S.gone ? "Erudition has stopped" : "no answer"};
+  const answer = await ask(path, body, keepalive, keepalive, limit === undefined ? READ_MS : limit, !!limit);
+  if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
   const given = await answer.json().catch(() => null);
   if (answer.ok && !given) return {error: "no answer"};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};

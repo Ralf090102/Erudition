@@ -449,23 +449,53 @@ def test_each_shell_takes_the_same_form_of_current(broken, tmp_path, shell):
     assert ran == {**dict.fromkeys(ran, "0.22.10"), "as it is": "0.9.0"}
 
 
-STARTS, SWITCHES = 500, 100
+STARTS, MOMENTS = 500, 10
+MOMENT, REST = 0.02, 0.3
+"""Seconds that `current` is changed without a pause, and seconds until it is
+again. An upgrade changes it once and a way back is minutes later, while a
+start on Windows looks three times within a tenth of a second: a writer that
+never rested took all three from it now and then (2 of 500 starts on a loaded
+PC). The rest is longer than a start looks, so no more than one look of a
+start meets a change."""
+TAKEN_AWAY = 0.023
+"""The longest that Windows took the name away while the file was replaced."""
+LOOKED_FOR = 0.1
+"""Seconds that a start looks for the name at least. A busy machine can hold the
+writer up for longer while the name is away, which Windows was never seen to
+do: the starts of such a moment aren't counted (4 of 500 in CI, 2026-12-27)."""
 
 
 @pytest.mark.timeout(600)
-def test_no_start_fails_while_current_is_changed(tmp_path):
-    """Each start reads `current` anew; the writer is the one an upgrade uses
-    and never rests while something starts: with 100 changes in all, a
-    launcher on Windows that looked only once went unnoticed."""
-    machine = Machine(tmp_path, "windows" if WINDOWS else "posix", "0.22.0", "0.23.0")
-    there = Versions(machine.home)
+@pytest.mark.parametrize("away", [0, TAKEN_AWAY], ids=["as this system replaces it", "as Windows does when that is slow"])
+def test_no_start_fails_while_current_is_changed(tmp_path, away):
+    """Each start reads `current` anew; the writer is the one an upgrade uses.
+    With the name taken away, a launcher that looked only once fails here on
+    every system; the shell's isn't run with it, since no replace elsewhere
+    leaves a moment without the name."""
+    machine = Machine(tmp_path, "windows" if WINDOWS or away else "posix", "0.22.0", "0.23.0")
+    there, changed = Versions(machine.home), list[tuple[float, float]]()
+
+    def start() -> tuple[float, subprocess.CompletedProcess, float]:
+        return time.monotonic(), machine.run("--version"), time.monotonic()
+
     with ThreadPoolExecutor(4) as pool:
-        running = [pool.submit(machine.run, "--version") for _ in range(STARTS)]
-        for turn in itertools.count():
-            if turn >= SWITCHES and all(one.done() for one in running):
+        running = [pool.submit(start) for _ in range(STARTS)]
+        for moment in itertools.count():
+            if moment >= MOMENTS and all(one.done() for one in running):
                 break
-            there.switch(("0.22.0", "0.23.0")[turn % 2])
-    said = Counter((done.returncode, done.stdout.strip(), done.stderr) for done in (one.result() for one in running))
+            began = time.monotonic()
+            for version in itertools.cycle(("0.22.0", "0.23.0")):
+                if away:
+                    (machine.home / "current").unlink()
+                    time.sleep(away)
+                there.switch(version)
+                if time.monotonic() >= began + MOMENT and version == ("0.22.0", "0.23.0")[moment % 2]:
+                    break
+            changed.append((began, time.monotonic()))
+            time.sleep(REST)
+    too_long = [one for one in changed if away and one[1] - one[0] >= LOOKED_FOR]
+    said = Counter((done.returncode, done.stdout.strip(), done.stderr) for began, done, ended in (one.result() for one in running)
+                   if not any(began < until and since < ended for since, until in too_long))
     assert set(said) == {(0, b"erudition 0.22.0", b""), (0, b"erudition 0.23.0", b"")} and min(said.values()) >= STARTS // 10, said
 
 
@@ -499,7 +529,23 @@ def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_p
 
     assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
     [line] = done.stderr.decode().splitlines()
-    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
+    assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force --no-cache erudition-mcp, then erudition upgrade"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere a version's Python is a link, and the shell that starts it is gone by then")
+@pytest.mark.parametrize("args, code", [(("--version",), 127), (GUARD[0], 2), (FILTER[0], 0)], ids=["a command", "the guard", "the filter"])
+def test_a_version_whose_python_is_cut_short_names_the_repair(tmp_path, form, args, code):
+    machine = Machine(tmp_path, form, "0.22.0")
+    machine.switch("0.22.0")
+    python = machine.versions / "0.22.0" / "Scripts" / "python.exe"
+    python.write_bytes(python.read_bytes()[: python.stat().st_size * 2 // 3])
+
+    done = machine.run(*args, stdin=b"hook input")
+
+    assert done.returncode == code and (is_hidden(done) if args in FILTER else done.stdout == b"")
+    [line] = done.stderr.decode().splitlines()
+    assert line.startswith(f"erudition: the {'bridge' if form == 'bridge' else 'launcher'} failed (OSError: ") and line.endswith(
+        "); to mend it, close every session, then run uv tool install --force --no-cache erudition-mcp, then erudition upgrade"), line
 
 
 def nobody_reads(how: str) -> int:

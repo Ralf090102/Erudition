@@ -533,7 +533,7 @@ def test_the_scope_hooks_run_git_guard_on_the_merge_tools():
     assert bootstrap.scope_hooks_missing(settings, "tundra") == []
     settings["hooks"]["PreToolUse"] = [g for g in settings["hooks"]["PreToolUse"]
                                        if g.get("matcher") != review.MERGE_MATCHER]
-    assert bootstrap.scope_hooks_missing(settings, "tundra") == ["git-guard"]
+    assert bootstrap.scope_hooks_missing(settings, "tundra") == [("PreToolUse", review.MERGE_MATCHER, "git-guard")]
 
 
 def test_the_personal_merge_guard_is_added_once():

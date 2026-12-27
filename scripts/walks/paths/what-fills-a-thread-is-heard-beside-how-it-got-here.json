@@ -1,0 +1,12 @@
+{
+  "name": "a thread compacts while how it got here is open, and what fills it is known only seconds after",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "press", "tab": 0, "k": "how"},
+    {"do": "press", "tab": 0, "k": "how compacted 2026-03-10T07:10:00.000Z"},
+    {"do": "wait", "then": 8},
+    {"do": "net", "tab": 0, "on": "/api/split", "how": "held", "ms": 2500, "then": 0},
+    {"do": "outside", "what": "threads use many tools", "n": 307}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "a line for the inbox comes back to its field when the server is gone as it is sent",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "type", "k": "#capture-text", "tab": 0, "text": "Buy typedx1n1x flour", "send": true, "then": 1.2},
+    {"do": "server", "what": "is killed"},
+    {"do": "wait", "then": 8},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 8}
+  ]
+}

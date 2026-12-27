@@ -1,0 +1,13 @@
+{
+  "name": "a program changes a memory before a person deletes it: it stays, and another one goes and comes back",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "read", "tab": 0, "what": "memories", "then": 0},
+    {"do": "outside", "what": "a memory changes", "n": 0, "then": 0},
+    {"do": "write", "tab": 0, "what": "delete-memory Garden tools", "then": 0},
+    {"do": "write", "tab": 0, "what": "delete-memory The hose"},
+    {"do": "read", "tab": 0, "what": "memories"},
+    {"do": "write", "tab": 0, "what": "restore-memory Garden tools"}
+  ]
+}

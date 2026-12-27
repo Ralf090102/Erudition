@@ -1,0 +1,10 @@
+{
+  "name": "a sync ends while a draft is being changed, and the page says so once the form is closed",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "sync", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "edit d5", "how": "click"},
+    {"do": "press", "tab": 0, "k": "cancel draft d5", "how": "click"}
+  ]
+}

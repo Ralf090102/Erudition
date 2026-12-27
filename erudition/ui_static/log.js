@@ -6,7 +6,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, noteLink, stateText, muted, bad, tag, failed} from "./dom.js";
 import {plain, plural, dayName} from "./format.js";
 import {event} from "./story.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 
 const hasTime = line => line.at.includes("T");
 /* One Log line. The project stands over the first of its lines, its commits under the last. */
@@ -35,7 +35,7 @@ const asked = () => S.route.params.get("find")?.toLowerCase().match(/[\p{L}\p{N}
 function wholeLog(home) {
   const panel = home.activity;
   if (panel.state !== "ok") return h("section", {id: "log"}, stateText(panel, "activity"));
-  const today = home.generated_at.slice(0, 10), wanted = S.route.params.get("day"), words = asked();
+  const today = home.day, wanted = S.route.params.get("day"), words = asked();
   const days = panel.days.map(day => {
     const rows = day.projects.flatMap(group => (group.lines.length ? group.lines : [null])
       .map((line, at, lines) => entry(line, group, at === 0, at === lines.length - 1 || !line, day.date === wanted ? words : null)));
@@ -54,7 +54,7 @@ const lineCount = home => home.activity.state === "ok" ? home.activity.days.flat
 export const load = () => refresh(true);
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home ? wholeLog(home) : homeFailed() ? failed("The log couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity));
+  el.append(...[home ? [notUpToDate(), wholeLog(home)] : homeFailed() ? failed("The log couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity).filter(Boolean));
 }
 export function band() {
   const home = homeDoc(), lines = home && lineCount(home);

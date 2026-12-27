@@ -81,8 +81,10 @@ until the vault pins a newer one or `erudition upgrade` runs without `--back`.
 
 Never writes the pin, the manifest, the lock or an account's settings: a
 hook that is new in the version reaches those through `erudition bootstrap`.
-Both doctors say so where they run; the background result says it (`NEXT`),
-since none runs there.
+The last lines say for which account that is left to do, as the new version's
+own doctor found when it was checked (`left_to_do`). Where the lines of the
+doctors are printed themselves they say it, and after a background run, in
+which none runs, the person is sent to them.
 """
 
 from __future__ import annotations
@@ -129,8 +131,11 @@ WAIT_SECONDS = 60
 PAGE_STOP_SECONDS = 10
 PAGE_START_TIMEOUT = 60
 LAUNCHER_SECONDS = 2
+MEND = f"uv tool install --force --no-cache {PACKAGE}, then erudition upgrade"
+"""What mends each install, whatever of it is damaged or gone. `--no-cache`:
+where uv makes hard links, as on Windows, a file that was damaged in place is
+damaged in uv's cache too, and `--force` and `--reinstall` bring it back."""
 PAGE_UNKNOWN = "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"
-NEXT = "↷ upgrade: now run erudition doctor; a hook that is new in this version needs erudition bootstrap, once per account"
 
 
 class Refusal(Exception):
@@ -406,7 +411,7 @@ def replace_install(paths: ToolPaths, version: str, sha256: str, was: str, uv: s
             _restore(paths, shim)
         except OSError as exc:
             return (f"restoring {was} failed too ({exc}); "
-                    f"repair by hand: uv tool install --force {PACKAGE}=={version}")
+                    f"repair by hand: uv tool install --force --no-cache {PACKAGE}=={version}")
         return None
 
     try:
@@ -805,7 +810,7 @@ def _runs_through_uvx(uv: str, host: Host) -> bool:
     return said.returncode == 0 and os.path.isabs(cache) and Path(os.path.realpath(host.prefix)).is_relative_to(os.path.realpath(cache))
 
 
-def _report_background_run(paths: ToolPaths) -> None:
+def _report_background_run(paths: ToolPaths, vault: Path | None) -> None:
     """Print the last result the Windows child logged, once."""
     try:
         lines = paths.log.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -817,7 +822,8 @@ def _report_background_run(paths: ToolPaths) -> None:
         status, _, text = rest.partition(" ")
         print(f"{'✅' if status == 'ok' else '❌'} upgrade: background run at {stamp}: {text}")
         if status == "ok":
-            print(NEXT)
+            for account in _accounts(vault):
+                print(f"↷ upgrade: to do: {_its_doctor_says('it', account)}")
     try:
         os.replace(paths.log, paths.seen)
     except OSError as exc:
@@ -866,6 +872,71 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     host = host_key()
     folders = {account: access.account_config_dir(table, account, host) for account in sorted(table.accounts)}
     return [a for a, folder in folders.items() if a != access.PERSONAL and folder is not None and folder.is_dir()]
+
+
+def _accounts(vault: Path | None) -> list[str | None]:
+    """The accounts on this host as `--scope` names them: None for the personal one."""
+    return [None, *_scoped_accounts(vault)]
+
+
+def _for(command: str, account: str | None) -> str:
+    return f"erudition {command} --scope {account}" if account else f"erudition {command}"
+
+
+def _its_doctor_says(version: str, account: str | None) -> str:
+    return f"{_for('doctor', account)}, which says whether {version} needs erudition bootstrap there"
+
+
+def left_to_do(version: str, vault: Path | None) -> list[str]:
+    """What the person has to do in each account now that this version is in
+    use, by what its own doctor found when it was checked: `erudition
+    bootstrap` where a check names it, and what else fails there. Without such
+    a result, to ask that doctor. What it says of the version is left out: the
+    upgrade says that itself."""
+    from erudition import access, doctor
+    from erudition.manifest import host_key
+
+    left = []
+    for account in _accounts(vault):
+        found = doctor.read_cached(vault, host_key(), account or access.PERSONAL) if vault is not None else "missing"
+        if not isinstance(found, dict) or found.get("erudition") != version:
+            left.append(_its_doctor_says(version, account))
+            continue
+        broken = [check for check in found["checks"] if check["status"] in ("warn", "fail") and check["id"] != "version"]
+        asks = [check for check in broken if doctor.BOOTSTRAP in f"{check.get('detail')} {check.get('fix')}"]
+        fails = [check for check in broken if check["status"] == "fail" and check not in asks]
+        names, others = (", ".join(dict.fromkeys(doctor.CHECK_IDS[check["id"]] for check in checks)) for checks in (asks, fails))
+        if names:
+            left.append(f"{_for('bootstrap', account)}, since {version}'s doctor asks for it ({names})")
+        if others:
+            left.append(f"see {_for('doctor', account)}, which fails {others}")
+    return left
+
+
+def _runs_from(paths: ToolPaths, host: Host) -> list[str] | None:
+    """Each process but this one that runs from uv's install, as a person can
+    find it; None when that can't be told. On Windows nobody is told where a
+    process stands, and uv's program in the bin folder doesn't count: the
+    launcher has its place, and stays there as long as what it started."""
+    from erudition import versions
+
+    if host.platform == "win32":
+        try:
+            procs = host.processes()
+        except OSError:
+            return None
+        mine, folder = parent_chain(procs, host.pid), _norm(paths.folder) + os.sep
+        return [f"process {proc.pid}" for proc in sorted(procs, key=lambda one: one.pid) if proc.pid not in mine and _norm(proc.image).startswith(folder)]
+    if (listed := versions._commands()) is None:
+        return None
+
+    def is_named(commands: str) -> bool:
+        return versions._is_named(commands, paths.tools, PACKAGE, paths.folder)
+
+    others = [line for line in listed.splitlines() if line.split()[:1] not in ([], [str(host.pid)])]
+    those = [line.split()[0] for line in others if is_named(line)] if is_named("\n".join(others)) else []
+    stands = versions._where_they_stand(those)
+    return [f"process {pid} in {stands[pid]}" if pid in stands else f"process {pid}" for pid in sorted(those, key=int)]
 
 
 def _page_of(vault: Path, account: object) -> Page | None:
@@ -1025,7 +1096,10 @@ class Tool:
 class _Beside:
     """An upgrade where each version has a folder of its own, or gets one now.
     `paths`: where uv keeps its programs, None without a uv. `tool` is what
-    runs until the first move, and is there still for a while after it."""
+    runs until the first move, and is there still for a while after it.
+    `suspect`: the version in use while it isn't trusted (`look_for_damage`).
+    `finished`: the version that an earlier run, which was cut short, had put
+    in use without its last lines."""
 
     args: argparse.Namespace
     host: Host
@@ -1034,11 +1108,14 @@ class _Beside:
     pin: Pin
     paths: ToolPaths | None
     tool: Tool | None = None
+    suspect: str = ""
+    finished: str = ""
 
     def run(self, target: str) -> int:
         """The new version is installed and checked beside the one in use,
         then `current` names it, and on the first move the launcher takes the
-        place of uv's program last.
+        place of uv's program last. The page's server runs from the version in
+        use, so it is moved to uv's install before that version is made anew.
 
         The lock is let go of while PyPI is asked, and what is there is looked
         at again once it is held: another run can have changed all of it."""
@@ -1051,13 +1128,14 @@ class _Beside:
         if args.to is None and pin.problem:
             print(f"⚠️ upgrade: {pin.problem}")
         self.refuse_what_cannot_begin()
+        self.refuse_to_mend_itself(target)
         if args.check:
             return self.say_what_would_happen(target)
         with _alone(versions):
             versions.step("locked")
             self.tidy()
             if self.is_done(target):
-                return self.end()
+                return self.end(self.finished)
             seen = self.in_use()
         check: Check = "published"
         missing = None
@@ -1074,11 +1152,11 @@ class _Beside:
             was, known = self.in_use(), versions.state_before()
             if versions.current() == target:
                 _say_level(target, pin)
-                return self.end()
+                return self.end(self.finished)
             first = self.runs_from_uv()
             before, old = self.said_in_use(), self.tool.folder if first and self.tool else versions.folder(was)
-            begun = State("installing", was, target, held=known.held if known else None,
-                          previous=known.previous if known and known.previous != was else None)
+            left = self.suspect if self.suspect not in ("", target) else known.previous if known else None
+            begun = State("installing", was, target, held=known.held if known else None, previous=left if left != was else None)
             if missing is not None:
                 return self.failed(begun, missing, before)
             if was != seen:
@@ -1086,20 +1164,24 @@ class _Beside:
             if not versions.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), before)
             versions.step("begun")
-            print(f"↷ upgrade: installing {target} {'in a folder of its own, ' if first else ''}beside {before}"
-                  f"{', downgrading' if older(target, was) else ''}", flush=True)
+            does = (f"checking {target}, which is here already, before it takes the place of {before}" if self.is_here(target) else
+                    f"installing {target} {'in a folder of its own, ' if first else ''}beside {before}")
+            print(f"↷ upgrade: {does}{', downgrading' if older(target, was) else ''}", flush=True)
             try:
+                if first and target in versions.damaged:
+                    _page_server_anew(versions, self.host, self.vault, command(old))
                 versions.take(wheel, uv, command(old), self.vault, _scoped_accounts(self.vault))
+                for good in (target, self.suspect):
+                    versions.damaged.pop(good, None)
                 self.switch(begun)
             except Failed as why:
                 return self.failed(begun, why, before)
-        print(f"✅ upgrade: {target} installed; a session that is open keeps {before} until it ends")
+        print(f"✅ upgrade: {target} installed; {self.what_a_session_keeps(before, target)}")
         if pin.version is not None and older(target, pin.version):
             print(f"⚠️ upgrade: the vault pins {pin.version}, so doctor's version check fails until the pin changes")
         if first:
             self.say_what_the_path_finds()
-        print(NEXT)
-        return self.end()
+        return self.end(target)
 
     def back(self) -> int:
         """`--back`: `current` names the version before again, once that has
@@ -1129,13 +1211,29 @@ class _Beside:
                 self.switch(begun)
             except Failed as why:
                 return self.failed(begun, why, was)
-        print(f"✅ upgrade: {to} in use again; a session that is open keeps {was} until it ends")
+        print(f"✅ upgrade: {to} in use again; {self.what_a_session_keeps(was, to)}")
         return self.end()
+
+    def what_a_session_keeps(self, before: str, now: str) -> str:
+        """`before`: what was in use until `now`. A session from before that
+        can run a version that is older still."""
+        others = [one for one in self.versions.names() if one not in (before, now) and self.versions.is_in_use(one)]
+        if not others:
+            return f"a session that is open keeps {before} until it ends"
+        return f"a session that is open keeps the version it began with until it ends: {', '.join(others)} or {before}"
+
+    def is_here(self, version: str) -> bool:
+        """Whether this version needs no install: `Versions.take` leaves a
+        folder that is whole and undamaged as it is."""
+        from erudition.versions import damage
+
+        return self.versions.is_whole(version) and damage(self.versions.folder(version)) is None
 
     def version_before(self, state: State | None) -> str:
         """The version that `--back` takes, as this state names it once a run
-        that was cut short is tidied up after. Refusal without one."""
-        from erudition.versions import is_link, no_folder
+        that was cut short is tidied up after. Refusal without one. One that is
+        damaged is said to be: it can still be the better one of the two."""
+        from erudition.versions import damage, is_link, no_folder
 
         was, to = self.in_use(), state.previous if state else None
         if to is None or to == was or self.runs_from_uv():
@@ -1147,6 +1245,8 @@ class _Beside:
             raise Refusal(f"{to} was in use before {was}, and its folder is gone ({folder})")
         if not self.versions.is_whole(to):
             raise Refusal(f"{to} was in use before {was}, and it can't run any more ({folder} isn't whole)")
+        if why := damage(folder, self.versions.problems.append):
+            print(f"⚠️ upgrade: {to} is damaged: {why}")
         return to
 
     def say_what_back_would_do(self) -> int:
@@ -1168,11 +1268,16 @@ class _Beside:
         run ends a hold as well."""
         if target == self.versions.current():
             _say_level(target, self.pin)
-        elif not _is_above(self.args, target, self.in_use(), "pypi"):
+        elif not self.is_above(target):
             return False
         if (state := self.versions.state_before()) is not None and state.held is not None:
             self.versions.tell(replace(state, held=None))
         return True
+
+    def is_above(self, target: str) -> bool:
+        """`_is_above`, but for the version that `current` names: uv's install
+        has only taken its place, so it is nothing older that is asked for."""
+        return target != self.versions.named() and _is_above(self.args, target, self.in_use(), "pypi")
 
     def say_what_would_happen(self, target: str) -> int:
         """`--check`: changes nothing."""
@@ -1187,13 +1292,25 @@ class _Beside:
             if there:
                 _say_level(target, self.pin)
             return 0
-        if _is_above(self.args, target, was, "pypi"):
+        if self.is_above(target):
             return 0
         judged(target)
         _uv(self.host)
+        self.say_what_is_held()
         where = f"in a folder of its own, beside uv's {was}" if first else f"(installed {was})"
-        print(f"↷ upgrade: would install {target} {where}{', downgrading' if older(target, was) else ''}")
+        does = (f"check {target}, which is here already, and have it take the place of {self.said_in_use()}" if self.is_here(target) else
+                f"install {target} {where}")
+        print(f"↷ upgrade: would {does}{', downgrading' if older(target, was) else ''}")
         return 0
+
+    def say_what_is_held(self) -> None:
+        """The version that this machine went back from, until the vault pins
+        a newer one, as `versions.held_back` has it for the page."""
+        from erudition.pins import older
+
+        state = self.versions.state()
+        if state is not None and state.held and not (self.pin.version and older(state.held, self.pin.version)):
+            print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
 
     def say_what_the_path_finds(self) -> None:
         """Once the launcher was put in a place: another one can come first."""
@@ -1245,6 +1362,37 @@ class _Beside:
             raise Refusal(f"the erudition on the PATH is uv's in {here}, and uv puts its programs into {self.paths.bin} now; "
                           f"run it again with UV_TOOL_BIN_DIR={here}")
 
+    def look_for_damage(self) -> None:
+        """Before anything goes by what is in use: a damaged version counts
+        as one that can't run, so a uv tool install that was made to mend it
+        is what is in use, and stays so until there is a whole one again.
+
+        Not all damage is seen. So the version that `current` names counts as
+        damaged too while uv's program has the launcher's place, as the first
+        command of `MEND` leaves it, until this run has put a good one in use.
+        An upgrade that was killed and a `uv tool upgrade` leave it so as well:
+        a folder made for nothing."""
+        versions = self.versions
+        if self.args.back:
+            return
+        versions.look_for_damage()
+        self.say_problems()
+        for version, why in versions.damaged.items():
+            print(f"⚠️ upgrade: {version} is damaged: {why}")
+        used = versions.named()
+        if used and used not in versions.damaged and self.tool and self.on_the_path() == "another" and _source(self.tool.folder) == "pypi":
+            self.suspect, versions.damaged[used] = used, "a repair has begun"
+            print(f"↷ upgrade: {self.place} isn't Erudition's launcher, as after a repair, so this run doesn't rely on the {used} that is there")
+
+    def refuse_to_mend_itself(self, target: str) -> None:
+        """Nothing can take away the folder that it runs from."""
+        from erudition.pins import older
+        from erudition.versions import home_of
+
+        own = _own_version(self.host) if home_of(self.host.prefix) is not None else ""
+        if own in self.versions.damaged and not older(own, target) and not (self.args.older and older(target, own)):
+            raise Refusal(f"{own} is damaged and can't mend itself; close every session, then run {MEND}")
+
     def has_moved(self) -> bool:
         return self.versions.current() is not None or self.on_the_path() in ("launcher", "bridge")
 
@@ -1272,9 +1420,9 @@ class _Beside:
 
         if home_of(self.host.prefix) is not None:
             return _own_version(self.host)
-        if newest := self.versions.newest():
-            return newest
-        raise Refusal(f"no version under {self.versions.folders} can run; install one: uv tool install --force {PACKAGE}")
+        if left := self.versions.newest() or next(iter(self.versions.damaged), None):
+            return left
+        raise Refusal(f"no version under {self.versions.folders} can run; install one: {MEND}")
 
     def tidy(self) -> bool:
         """What every run does first: have `current` name a version, finish a
@@ -1299,6 +1447,7 @@ class _Beside:
                     raise Refusal(self.not_done(left, failed, self.said_in_use())) from failed
                 did = f"gone back to {left.to}" if left.goes_back else f"installed {left.to}"
                 print(f"↷ upgrade: finished an earlier run, which had {did}")
+                self.finished = "" if left.goes_back else left.to
                 return left.goes_back
             versions.tell(left.failed(None))
             did = f"gone back to {left.to}" if left.goes_back else f"installed {left.to}"
@@ -1346,8 +1495,8 @@ class _Beside:
 
     def before(self, begun: State) -> str | None:
         """The version to go back to once this run is done: the one it found,
-        where that has a folder of its own."""
-        return begun.was if begun.was is not None and begun.was != begun.to and self.versions.is_whole(begun.was) else None
+        else the one before that, where it has a folder of its own."""
+        return next((one for one in (begun.was, begun.previous) if one is not None and one != begun.to and self.versions.is_whole(one)), None)
 
     def put_launcher(self) -> str | None:
         return self.versions.put_launcher(self.place, self.paths.folder if self.paths else None)
@@ -1379,8 +1528,6 @@ class _Beside:
     def what_runs(self, in_use: str) -> str:
         """What a new session gets from the `erudition` on the PATH after a run
         that failed, as that says itself: `in_use` when all is as it was."""
-        import erudition
-
         place = self.place
         said = self.said_by(place) if place else in_use.removeprefix("uv's ")
         if said == in_use.removeprefix("uv's "):
@@ -1390,7 +1537,7 @@ class _Beside:
         if self.on_the_path() == "unread":
             return "try again once no other program holds it"
         there = f"{place} doesn't run Erudition now" if place and os.path.lexists(place) else f"there is no {place} now"
-        return f"{there}; this puts one there: uvx --from {PACKAGE}=={erudition.__version__} erudition upgrade"
+        return f"{there}; this puts one there: {MEND}"
 
     def said_by(self, program: Path) -> str | None:
         """The version of Erudition that this program says it is."""
@@ -1406,29 +1553,43 @@ class _Beside:
         for problem in dict.fromkeys(self.versions.problems):
             print(f"⚠️ upgrade: {problem}")
 
-    def end(self) -> int:
-        """What every run says last that has changed what it could."""
-        from erudition.pins import older
-
+    def end(self, installed: str = "") -> int:
+        """What every run says last that has changed what it could, and what is
+        left to do in each account for the version that it has `installed`."""
         there, current = self.on_the_path(), None
         try:
             current = self.versions.current()
         except Refusal as why:
             self.versions.problems.append(str(why))
         self.say_problems()
-        state = self.versions.state() if self.args.back else None
-        if state is not None and state.held and not (self.pin.version and older(state.held, self.pin.version)):
-            print(f"↷ upgrade: {state.held} is held back on this machine until the vault pins a newer one, or erudition upgrade runs without --back")
+        if self.args.back:
+            self.say_what_is_held()
         if there is None and current and (found := self.host.found(self.host.prefix)) and (said := self.said_by(Path(found))) != current:
             print(f"⚠️ upgrade: the erudition on the PATH ({found}) runs {said or 'another program'} and not {current}; "
                   "with uv on the PATH, erudition upgrade puts the launcher there")
+        if installed:
+            left = [f"to do: {one}" for one in left_to_do(installed, self.vault)]
+            for line in left or [f"nothing to do for any account: {installed} needs no erudition bootstrap"]:
+                print(f"↷ upgrade: {line}")
         if there == "bridge" and current:
             print(f"↷ upgrade: a session from before the move keeps uv's {self.place} open. It runs {current} for every new start; "
                   "the first upgrade after that session has ended puts the launcher in its place")
         if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
-            print("↷ upgrade: uv still holds its old install; once every session that is open now has ended, "
-                  f"delete it: {_deletes(self.paths.folder, self.host)}")
+            print(f"↷ upgrade: {_what_uv_holds(self.paths, self.host)}")
         return 0
+
+
+def _what_uv_holds(paths: ToolPaths, host: Host) -> str:
+    """What is to be done about the install that uv still has, once the launcher
+    has the place of its program."""
+    running, delete = _runs_from(paths, host), _deletes(paths.folder, host)
+    if running is None:
+        return f"uv still holds its old install; once every session that is open now has ended, delete it: {delete}"
+    if not running:
+        return f"to do: delete uv's old install, which nothing runs from any more: {delete}"
+    *others, last = running
+    by, ended = (f"{', '.join(others)} and {last}", "those sessions have") if others else (last, "that session has")
+    return f"uv's old install is still in use, by {by}; once {ended} ended, delete it: {delete}"
 
 
 def _deletes(folder: Path, host: Host) -> str:
@@ -1475,15 +1636,15 @@ def _tool_in(folder: Path) -> Tool | None:
     return Tool(folder, named[0]) if len(named) == 1 and is_version(named[0]) else None
 
 
-def _moves_to(args: argparse.Namespace, target: str, tool: Tool) -> str | None:
-    """The version that the first move installs: the one asked for, or the
-    installed one where the vault pins one below it. None when that is from
-    before versions had folders of their own."""
+def _moves_to(args: argparse.Namespace, target: str, installed: str) -> str | None:
+    """The version that a move away from uv's install installs: the one asked
+    for, or the `installed` one where the vault pins one below it. None when
+    that is from before versions had folders of their own."""
     from erudition.pins import older
     from erudition.versions import FIRST
 
-    if args.to is None and older(target, tool.version):
-        target = tool.version
+    if args.to is None and older(target, installed):
+        target = installed
     return None if older(target, FIRST) else target
 
 
@@ -1530,15 +1691,17 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:
         beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, uvs_paths(host))
+        beside.look_for_damage()
         return beside.back() if args.back else beside.run(target)
     uv = _uv(host)
     paths = ToolPaths(_uv_dir(uv), _uv_dir(uv, "--bin"))
-    _report_background_run(paths)
+    _report_background_run(paths, vault)
     windows = host.platform == "win32"
     current = _recover_interrupted(paths, windows, args.check)
     is_the_tool = access.same_folder(host.prefix, paths.folder)
     source, tool = _source(current) if is_the_tool else None, _tool_in(current)
     beside = _Beside(args, host, versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step), vault, pin, paths, tool)
+    beside.look_for_damage()
     through_uvx = not is_the_tool and _runs_through_uvx(uv, host)
     if (through_uvx or source is not None) and beside.has_moved():
         return beside.back() if args.back else beside.run(target)
@@ -1548,7 +1711,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     if tool is not None and (through_uvx or source == "pypi"):
         if args.back:
             return beside.back()
-        if (moves_to := _moves_to(args, target, tool)) is not None:
+        if (moves_to := _moves_to(args, target, beside.versions.named() or tool.version)) is not None:
             return beside.run(moves_to)
         if through_uvx:
             raise Refusal(f"{target} is from before versions had folders of their own; name a newer one: "

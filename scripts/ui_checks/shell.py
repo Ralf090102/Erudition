@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 
 import pace
 from ui_check import *  # noqa: F403
-from ui_checks.views import read_on
+from update_world import NEXT, NOW
+from ui_checks.views import INSTALLING, Installed, read_on, ready, says_update
 
 from erudition import lint
 
@@ -426,6 +427,101 @@ def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> No
     without_a_server(s)
 
 
+def pressed_install(page: Page) -> None:
+    page.get_by_role("button", name="Install", exact=True).click()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+
+
+def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[..., Site], shots: Path) -> None:
+    """The tab that saw the install begin says so in the bar, as calmly as it
+    says that a new version waits, and on Home for as long as it runs. A
+    server that doesn't come back has stopped, though an install took it."""
+    here = Installed(site(shop, page_world), ready)
+    s, page = here.s, here.tab("#/")
+    says = page.locator("#needs .installing")
+    pressed_install(page)
+    toast(page, INSTALLING).wait_for(state="detached", timeout=20_000)
+    assert says.inner_text() == INSTALLING and page.locator("#needs").get_by_text("ready to install").count() == 0
+    shots_at(page, shots, "installing-home")
+    go(page, "#/waiting")
+    page.locator("#app .installing").get_by_text(INSTALLING).wait_for()
+
+    s.kill()
+    bar(page, INSTALLING).wait_for(timeout=7_000)
+    assert "calm" in (page.locator("#gone").get_attribute("class") or "")
+    shots_at(page, shots, "installing-bar")
+    no_findings(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("#capture-text").fill("Buy string")
+    page.locator("#capture-text").press("Enter")
+    toast(page, "Not added to the inbox: Erudition is being updated.").wait_for(timeout=12_000)
+    assert page.get_by_text("Erudition has stopped").count() == 0
+
+    s.context.clock.run_for(95_000)
+    bar(page, "Erudition has stopped. This page is from").wait_for(timeout=7_000)
+    assert "calm" not in (page.locator("#gone").get_attribute("class") or "")
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    without_a_server(s)
+
+
+def check_no_answer_to_the_install_button_is_said_until_the_server_is_back(site: Callable[..., Site]) -> None:
+    here = Installed(site(shop, page_world), ready)
+    page = here.tab()
+    page.get_by_role("button", name="Install", exact=True).click()
+    here.s.kill()
+    page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+    said = page.locator("#app .update").get_by_text("Erudition has stopped.")
+    said.wait_for()
+    here.comes_back(NOW)
+    page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    said.wait_for(state="detached", timeout=3_000)
+    says_update(page, f"Erudition {NEXT} is ready to install.")
+    page.get_by_role("button", name="Install", exact=True).wait_for()
+    assert here.machine.ran() == []
+    without_a_server(here.s)
+
+
+def check_health_says_its_version_before_the_vault_is_read(site: Callable[..., Site], shots: Path) -> None:
+    """As after an update: a server that has just started takes seconds."""
+    s, held = site(shop, page_world), []
+    s.page.route("**/api/home*", held.append)
+    s.page.goto(f"{s.origin}/#/health")
+    s.page.reload()
+    line = s.page.locator("#health").get_by_text(f"This page runs Erudition {ui.erudition.__version__}.")
+    line.wait_for()
+    shots_at(s.page, shots, "health-early")
+    s.page.unroute("**/api/home*")
+    for route in held:
+        with maybe_given_up():
+            route.continue_()
+    s.page.get_by_role("heading", name="Machines").wait_for()
+    assert line.count() == 0
+
+
+def check_a_reload_that_takes_its_time_is_asked_for_once(site: Callable[..., Site]) -> None:
+    """The document lives on until the next one comes, and what brought the
+    reload comes again meanwhile: the timer, and each answer of the server.
+    One that somebody stops, as with Esc, is asked for again."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    reloads, held = loads(page), []
+    page.route(f"{s.origin}/", held.append)
+    s.kill()
+    s.start("99.0.0")
+    until(lambda: page.wait_for_timeout(50) or bool(held), 8)
+    page.wait_for_timeout(3_000)
+    assert len(reloads) == 1, reloads
+
+    s.context.new_cdp_session(page).send("Page.stopLoading")
+    until(lambda: page.wait_for_timeout(50) or len(held) == 2, 12)
+    held[1].continue_()
+    page.wait_for_selector("#app[aria-busy=false]")
+    page.wait_for_timeout(1_500)
+    assert len(reloads) == 2 and not page.locator("#gone").is_visible()
+    without_a_server(s)
+
+
 def check_another_version_waits_for_text_that_is_not_saved(site: Callable[..., Site], shots: Path) -> None:
     """An open edit, a line typed for the inbox, then on its way there. Each is
     saved by the new server before the reload."""
@@ -613,10 +709,10 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
 def check_another_version_waits_for_no_list_that_is_only_looked_at(site: Callable[..., Site]) -> None:
     """Its server can take long over them, and the next page asks again."""
     s = site(shop, page_world)
-    page, held = s.beside(SHOP, at="#/memories"), []
+    page, held = s.beside(SHOP), []
     page.route("**/api/memories", held.append)
     page.route("**/api/memory-tidy", held.append)
-    come_back(page)
+    page.evaluate("location.hash = '#/memories'")
     until(lambda: page.wait_for_timeout(50) or len(held) == 2, 5)
     reloads = loads(page)
     with another_version(s, page):
@@ -1059,6 +1155,33 @@ def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots
     assert not page.locator("#rail").is_visible() and page.url.endswith("#/memories")
     page.set_viewport_size({"width": 900, "height": 900})
     assert page.locator("#rail").is_visible() and not menu.is_visible()
+
+
+def check_the_sidebar_says_the_whole_version_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    """v22/08, rule 2: as Health and Settings do, beside the name, on one line
+    and whole. Under 900 px the sidebar is the menu's sheet."""
+    s = site(shop, page_world)
+    says = {"erudition": "0.25.0"}
+    answers(s.context, "/api/home", lambda home: home.update(says))
+    page = s.beside(SHOP, at="#/")
+    version, name = page.locator("#version"), page.locator("#rail .brand-name")
+    for given in ("0.25.0", "0.25.10", "10.25.10"):
+        says["erudition"] = given
+        poll(page)
+        soon(page, lambda given=given: version.text_content() == given)
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            for width in (1280, 900, 560, 400):
+                page.set_viewport_size({"width": width, "height": 900})
+                if width < 900 and not page.locator("#rail").is_visible():
+                    page.get_by_role("button", name="Menu", exact=True).click()
+                page.locator("#rail").wait_for()
+                inner = page.locator("#rail .rail-top").evaluate("el => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)")
+                here, beside = version.bounding_box(), name.bounding_box()
+                assert here and beside and here["x"] >= beside["x"] + beside["width"] + 4 and here["x"] + here["width"] <= inner + 0.5, (given, width, here, beside, inner)
+                assert here["height"] < 24 and version.evaluate("el => el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === 'inline'"), (given, width, here)
+                if given == "0.25.10":
+                    page.screenshot(path=shots / f"version-{width}-{scheme}.png")
 
 
 def check_slash_focuses_search_at_every_width(site: Callable[..., Site]) -> None:
@@ -2710,7 +2833,9 @@ def check_a_hidden_tab_asks_nothing_but_its_ping(site: Callable[..., Site]) -> N
 
 def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> None:
     """Home, a thread, a project and a thread bound to nobody, side by side
-    for 20 s. The look at the theme every 5 s is `settings.js`'s own and stays."""
+    for 20 s. The look at the theme every 5 s is `settings.js`'s own and stays.
+    Of the thread bound to nobody the server can't tell whether anything
+    changed, so it is loaded every ten seconds."""
     s = site(shop, page_world)
     tabs = {"home": s.page, "thread": s.beside(SHOP), "project": s.beside(SHOP, at=f"#/project/{BAKERY}"),
             "nobody's": s.open(s.new_link())}
@@ -2722,7 +2847,8 @@ def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> N
     for name, sent in asked.items():
         paths = [path for _, path in sent]
         others = [path for path in paths if path not in {*QUESTIONS, "/api/look"}]
-        assert not others, f"{name} asked for {others}"
+        untold = ("/api/thread", "/api/context-settings?thread=thread-of-nobody") if name == "nobody's" else ()
+        assert all(others.count(path) <= 2 for path in untold) and set(others) == set(untold), f"{name} asked for {others}"
         assert 14 <= paths.count("/api/changes") <= 21, f"{name} asked {paths.count('/api/changes')} times in 20 s"
 
 
@@ -2852,7 +2978,7 @@ def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Sit
     lines = page.locator("#rail .places a", has_text="Log").locator(".count")
     before = int(lines.inner_text().split()[0])
     page.wait_for_timeout(3_000)
-    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look"}], asked
+    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look", "/api/home?poll=1"}], asked
     log_line(s, "Greased the tins")
     soon(page, lambda: int(lines.inner_text().split()[0]) == before + 1)
     expected_trouble(s, "400")
@@ -2875,6 +3001,27 @@ def check_a_load_that_nobody_answers_holds_nothing_up_for_long(site: Callable[..
     log_line(s, "Hung three")
     page.locator("#today li", has_text="Hung three").wait_for(timeout=WITHIN)
     assert not page.locator("#gone").is_visible()
+
+
+def check_loads_given_up_together_are_one_missed_answer(site: Callable[..., Site]) -> None:
+    """A project asks for itself, its roadmap and its inputs at once. That
+    all three take too long says nothing of the server, which answers what
+    else it is asked. Time runs out ten times as fast here."""
+    s = site(shop, page_world)
+    page = s.page
+    page.add_init_script("const wait = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => wait(ms / 10);")
+    page.reload()
+    settled(page)
+    page.evaluate("""() => { window.wasGone = false; new MutationObserver(() => { wasGone ||= !document.getElementById('gone').hidden; })
+        .observe(document.getElementById('gone'), {attributes: true}); }""")
+    late: list[str] = []
+    page.on("requestfailed", lambda request: late.append(request.url.removeprefix(s.origin)))
+    for path in ("project", "roadmap", "inputs"):
+        page.route(f"**/api/{path}", lambda route: None)
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: {"/api/project", "/api/roadmap", "/api/inputs"} <= set(late))
+    page.wait_for_timeout(500)
+    assert not page.evaluate("wasGone"), late
 
 
 def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) -> None:

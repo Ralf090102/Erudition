@@ -1,0 +1,15 @@
+{
+  "name": "lines, drafts and objectives come and go by other programs",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a Log line is added", "n": 3},
+    {"do": "outside", "what": "a draft is added", "n": 4},
+    {"do": "outside", "what": "a draft is settled", "n": 1},
+    {"do": "outside", "what": "a draft changes", "n": 2},
+    {"do": "outside", "what": "many objectives are added", "n": 0},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 0},
+    {"do": "outside", "what": "a Daily is deleted", "n": 0}
+  ]
+}

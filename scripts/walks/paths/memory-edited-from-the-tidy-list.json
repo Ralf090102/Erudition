@@ -1,0 +1,10 @@
+{
+  "name": "a memory is changed from the list of what to tidy, and its row in the list of all stays",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold to tidy", "how": "click"},
+    {"do": "press", "tab": 0, "k": "same edit 1499bed4c8c9ca8e11baebe749831c86", "how": "click"}
+  ]
+}

@@ -29,9 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from erudition import dailynote
+from erudition import access, dailynote
 from erudition.interface import Interface
-from erudition.manifest import machine_name
+from erudition.manifest import machine_name, same_path_key
 
 if TYPE_CHECKING:
     from erudition.vaultscan import Scan
@@ -167,7 +167,7 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
         wanted = [(day, interface.daily_path(day)) for day in (today - dt.timedelta(days=back) for back in range(days, -1, -1))]
         return [(day, rel) for day, rel in wanted if (scan.has(rel) if scan else (vault / rel).is_file())]
     out = []
-    for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in vault.rglob("*.md")]:
+    for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in access.notes_under(vault)]:
         day = interface.daily_date(rel)
         if day is not None:
             out.append((day, rel))
@@ -176,8 +176,10 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
-    arrow, no `^id`, one line."""
-    text = _one_line(text).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    arrow, no `^id`, one line, and no half of a character that JSON can
+    carry and UTF-8 can't."""
+    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = _one_line(whole).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -220,11 +222,11 @@ def append_log_line(
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
     """The line carrying `^id` in the Daily for `date` (YYYY-MM-DD), if any.
-    Read only: the digest's dry run and its real run both ask it."""
+    Read only: the digest's dry run and its real run both ask it. Raises
+    OSError or UnicodeDecodeError for a Daily that can't be read."""
     try:
-        target = Path(vault) / interface.daily_path(dt.date.fromisoformat(date))
-        text, _ = dailynote.read(target)
-    except (OSError, ValueError):
+        text, _ = dailynote.read(Path(vault) / interface.daily_path(dt.date.fromisoformat(date)))
+    except FileNotFoundError:
         return None
     pattern = re.compile(rf"^\s*- .*\^{re.escape(id)}\s*$")
     return next((line.strip() for line in text.split("\n") if pattern.match(line)), None)
@@ -353,9 +355,9 @@ def _resolves(vault: Path, link: str) -> bool:
     name = target if target.endswith(".md") else f"{target}.md"
     if "/" in target and (vault / name).is_file():
         return True
-    return any(
-        ".obsidian" not in path.parts and ".erudition" not in path.parts for path in vault.rglob(Path(name).name)
-    )
+    wanted = same_path_key(Path(name).name)
+    return any(same_path_key(one) == wanted for at, _, names in access.walk(vault)
+               if ".obsidian" not in at.parts and ".erudition" not in at.parts for one in names)
 
 
 _held = threading.local()

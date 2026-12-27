@@ -1,0 +1,14 @@
+{
+  "name": "an account loses the right to read its own zone and keeps the right to log to it: Home tells it the drafts and the lines of the Log, and nothing else",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme read"},
+    {"do": "press", "tab": 0, "k": "access look"},
+    {"do": "press", "tab": 0, "k": "access apply"},
+    {"do": "press", "tab": 0, "k": "access sync"},
+    {"do": "go", "tab": 1, "at": "#/"}
+  ]
+}

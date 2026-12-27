@@ -334,21 +334,27 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
    "this_machine": false,
    "state": "never",
    "threads": null,
-   "last_seen": null
+   "last_seen": null,
+   "has_page": false,
+   "paired": false
   },
   {
    "name": "desk-pc",
    "this_machine": false,
    "state": "failed",
    "threads": null,
-   "last_seen": "2026-03-09T20:00:00Z"
+   "last_seen": "2026-03-09T20:00:00Z",
+   "has_page": false,
+   "paired": false
   },
   {
    "name": "old-pc",
    "this_machine": false,
    "state": "silent",
    "threads": null,
-   "last_seen": "2026-03-01T07:00:00Z"
+   "last_seen": "2026-03-01T07:00:00Z",
+   "has_page": false,
+   "paired": false
   }
  ],
  "account": {

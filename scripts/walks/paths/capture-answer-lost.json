@@ -1,0 +1,10 @@
+{
+  "name": "a line goes to the inbox once, though its answer is lost",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "how": "lost", "on": "write", "then": 0, "times": 1},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1x", "send": true},
+    {"do": "wait", "then": 10}
+  ]
+}

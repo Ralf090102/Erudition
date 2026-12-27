@@ -17,6 +17,11 @@ A link can belong to a T3 Code thread (erudition/threadpage.py): the hook of
 a session start asks for one, starting a server without a window when none
 runs, and the tab that uses it shows that thread. Every answer about the
 vault is built from the viewer's `AccountView` at that moment.
+
+The server has a second listener, the door, for the owner's other machines
+(erudition/door.py, v22). A request is another machine's when it came in
+there, whatever it says of itself: `DoorHandler` lets in only the owner by way
+of Tailscale, and answers only what `AT_BOTH` and `ONLY_AT_THE_DOOR` name.
 """
 
 from __future__ import annotations
@@ -54,13 +59,16 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, syncing, themes, threadpage, updates
+from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, door, health, home, inputsread, launch, lint, loadtree
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, shellfiles
+from erudition import syncing, themes
+from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
+from erudition.dailynote import WORKDIR, Held, ensure_workdir, json_to_change, read_json, write_atomic
+from erudition.door import ID_DIGITS, hash_of, proof, same, write_private
 from erudition.git_utils import commit_write
-from erudition.manifest import host_key
+from erudition.manifest import ManifestError, host_key
 from erudition.vault import Vault
 from erudition.vaultscan import Scan, Stamp
 
@@ -101,7 +109,7 @@ _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
 _VAULT_BUSY = "Another program is writing to the vault. Try again."
-_UNREAD = "a Daily note can't be read or written"
+_UNREAD = "a note can't be read or written now"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
 _STEP_FAILED = "Saved, but a step after it failed."
@@ -110,11 +118,15 @@ _ACCOUNT_WARNINGS = {"done": _STEP_FAILED, "refused": "Nothing was changed: this
 _OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
 _WHOSE_THREAD = "The list of accounts can't be read, so whose thread this is can't be told. Try again."
 _NOTE_TYPES = ("project", "area")
+_SEARCH_INDEX = "search.db"
+"""`search_index`'s file, which knows what links to a note."""
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
+_NOT_LET_IN = "This page is open to its owner only, from another machine of theirs that is paired with this one."
+_FROM_A_THREAD = "Another machine's page isn't opened from a thread's tab. Open Erudition with `erudition ui` first."
+_NOT_FROM_HERE = "Only the personal account changes this, in a page of its own server."
+_NO_MACHINE = "There's no such machine."
 _TIME_CHARS = 64
-ID_DIGITS = 16
-"""How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
 T3_TRIES = 3
 """How often T3 Code is asked about what a transcript shows and its word
@@ -163,9 +175,14 @@ class Limits:
     t3_settles: float = 5
     t3_again: float = 2
     t3_hold: float = 0.8
+    t3_lists: float = 60
+    t3_lists_far: float = 600
+    t3_lists_written: float = 14 * 24 * 3600
+    t3_groups: float = 600
     split_after: float = 0
     split_again: float = 600
     access_plan: float = 600
+    door_look: float = 60
     body: int = 64 * 1024
 
 
@@ -373,18 +390,24 @@ class T3Watch:
     Such an ask goes ahead of the round's, since the page waits for it and the
     first round of a server is a day of threads long. A thread that round has
     in line and T3 Code said nothing of yet keeps its place there, unless a
-    question is open."""
+    question is open.
+
+    Each word on a thread also says its group, which `groups` keeps with what
+    the `lists` of the projects say (`T3Lists`)."""
 
     def __init__(self, threads: threadpage.Threads, limits: Limits,
                  ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
         self.threads, self.limits, self.ask = threads, limits, ask
         self.kept: dict[str, threadpage.T3Said] = {}
+        self.groups = threadgroups.Groups(limits.t3_groups)
+        self.lists = T3Lists(self)
         self.viewers: dict[str, float] = {}
         self.wake, self.stopped = threading.Event(), threading.Event()
         self.lock = threading.Lock()
         self.worker: threading.Thread | None = None
         self.asking: dict[str, threading.Event] = {}
-        """What says that the answer is there, of each thread in line or being asked about."""
+        """What says that the answer is there, of each thread in line or being
+        asked about, and of a round of the lists (`LISTS`)."""
         self.in_round: set[str] = set()
         """Those of them that only a round has in line."""
         self.queue: queue.PriorityQueue[tuple[int, int, str]] = queue.PriorityQueue()
@@ -411,6 +434,16 @@ class T3Watch:
                 self.worker.start()
         if time.monotonic() - self.refreshed_at > self.limits.t3_every:
             self.wake.set()
+
+    def is_wanted(self) -> bool:
+        """Whether a page is open that asked for something lately."""
+        return not self.stopped.is_set() and time.monotonic() - self.asked_at < self.limits.page_silent
+
+    def lately(self) -> set[str]:
+        """The accounts whose pages asked for something lately."""
+        now = time.monotonic()
+        with self.lock:
+            return {account for account, at in self.viewers.items() if at >= now - self.limits.page_silent}
 
     def follow(self, bound: threadpage.Bound, stamp: Stamp, read: Callable[[], sessions.Record | None]) -> None:
         """A listed thread's transcript was found as `stamp` says. It is
@@ -449,10 +482,12 @@ class T3Watch:
         """The last page closed: ask nothing until one asks for something."""
         with self.lock:
             self.asked_at = float("-inf")
+            self.lists.viewers.clear()
 
     def stop(self) -> None:
         self.stopped.set()
         self.wake.set()
+        self.lists.wake.set()
 
     def _run(self) -> None:
         """A refresh that fails is said on stderr and the watch goes on; the
@@ -461,7 +496,7 @@ class T3Watch:
         path, and whoever reads this server's output isn't known."""
         failing = False
         while not self.stopped.is_set():
-            if time.monotonic() - self.asked_at < self.limits.page_silent:
+            if self.is_wanted():
                 try:
                     self.refresh()
                     failing = False
@@ -495,9 +530,8 @@ class T3Watch:
 
     def _to_ask(self) -> list[tuple[threadpage.Bound, Stamp | None]]:
         """Whom this round asks about, each with its transcript as it is now."""
-        now = time.monotonic()
+        now, viewers = time.monotonic(), self.lately()
         with self.lock:
-            viewers = {account for account, at in self.viewers.items() if at >= now - self.limits.page_silent}
             busy = {thread for thread, found in self.kept.items() if threadpage.busy(found)}
             done = self.kept.keys() - busy
         watched = [(bound, changes.stamp(bound.transcript)) for bound in self.threads.to_watch(self.limits.t3_written, busy)]
@@ -536,9 +570,11 @@ class T3Watch:
 
     def _ask_on(self) -> None:
         while True:
-            thread = self._next()
+            thread, began = self._next(), time.monotonic()
             try:
                 found = None if self.stopped.is_set() else self.ask(thread)
+                if found is not None and found.grouping is not None:
+                    self.groups.hear(thread, found.grouping, began)
                 with self.lock:
                     if found is None:
                         self.kept.pop(thread, None)
@@ -547,6 +583,142 @@ class T3Watch:
             finally:
                 with self.lock:
                     self.asking.pop(thread).set()
+
+
+MOST_SELDOM = 10
+"""How many times as seldom as others a list is asked for that T3 Code never gives."""
+LISTS = "the lists"
+"""What `T3Watch.asking` holds while lists are asked for; no thread's id has a
+space in it."""
+
+
+class T3Lists:
+    """T3 Code's lists of the projects whose threads are bound here: they say
+    which quiet threads of a group are open, and that one left its group long
+    before `T3Watch` asks about it again. One costs about a second of processor
+    time. They are asked for beside the server, one at a time, while a page is
+    looked at: such a page asks for something each second, a hidden one only
+    pings. Each `t3_lists` seconds for a project with a thread on Home or in a
+    group that is shown there, each `t3_lists_far` seconds for any other that a
+    session wrote in for the last `t3_lists_written`.
+
+    A list is asked for by the project's id once T3 Code said it, before that
+    by the folder a session began in, if it is still there: one list names the
+    project of all its threads. One that T3 Code doesn't give while it gives
+    others is asked for half as often each time, `MOST_SELDOM` times as seldom
+    at most. A failure is said as `T3Watch` says one."""
+
+    def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
+        self.watch, self.ask = watch, ask
+        self.wake = threading.Event()
+        self.worker: threading.Thread | None = None
+        self.next_at = float("-inf")
+        self.viewers: dict[str, float] = {}
+        """The accounts with a page that is looked at, and when it asked last."""
+        self.asked: dict[str, tuple[float, int]] = {}
+        """When each list was asked for last, by its project's id or a folder,
+        and how often in a row it wasn't given while T3 Code gave others."""
+        self.folders: dict[Path, str] = {}
+        self.projects: dict[str, str] = {}
+        """The id of the project that a folder was found to be in."""
+
+    def wanted(self, account: str = access.PERSONAL) -> None:
+        """A page of `account` asked for more than a ping does."""
+        with self.watch.lock:
+            self.viewers[account] = now = time.monotonic()
+            if self.worker is None:
+                self.worker = threading.Thread(target=self._run, name="t3 lists", daemon=True)
+                self.worker.start()
+        if now >= self.next_at:
+            self.wake.set()
+
+    def lately(self) -> set[str]:
+        """The accounts whose page is looked at."""
+        now = time.monotonic()
+        with self.watch.lock:
+            return {account for account, at in self.viewers.items() if now - at <= self.watch.limits.t3_every}
+
+    def is_wanted(self) -> bool:
+        return not self.watch.stopped.is_set() and bool(self.lately())
+
+    def _run(self) -> None:
+        failing = False
+        while not self.watch.stopped.is_set():
+            if self.is_wanted():
+                try:
+                    self.refresh()
+                    failing = False
+                except Exception as exc:  # noqa: BLE001
+                    self.next_at = time.monotonic() + self.watch.limits.t3_every
+                    if not failing:
+                        print(f"erudition ui: asking T3 Code for its lists failed ({type(exc).__name__}); "
+                              "asking again each round.", file=sys.stderr, flush=True)
+                    failing = True
+            self.wake.wait(max(self.next_at - time.monotonic(), 0) if self.is_wanted() else self.watch.limits.t3_every)
+            self.wake.clear()
+
+    def refresh(self) -> None:
+        """Ask for every list that is due, those near Home first, and find when
+        the next one is. `T3Watch.asking` holds it from before `next_at` moves
+        until the last answer is kept."""
+        with self.watch.lock:
+            answered = self.watch.asking[LISTS] = threading.Event()
+        try:
+            self._ask_for_all_that_are_due()
+        finally:
+            with self.watch.lock:
+                self.watch.asking.pop(LISTS, None)
+            answered.set()
+
+    def _ask_for_all_that_are_due(self) -> None:
+        """The threads are looked at again after `t3_every` seconds, however
+        long T3 Code takes to answer."""
+        limits = self.watch.limits
+        self.next_at = look_again = time.monotonic() + limits.t3_every
+        threads = self.watch.threads.near_home_or_written_in(limits.t3_lists_written, self.lately())
+        while True:
+            due, now = self._due_at(threads), time.monotonic()
+            late = [place for place, (_, at) in due.items() if at <= now]
+            if not late or now >= look_again or not self.is_wanted():
+                self.next_at = min([look_again, *(at for _, at in due.values())])
+                return
+            self._ask_for(min(late, key=lambda place: (not due[place][0], due[place][1])))
+
+    def _due_at(self, threads: list[tuple[threadpage.Bound, bool]]) -> dict[str, tuple[bool, float]]:
+        """Each list to ask for, whether a thread of it is near Home, and when
+        it is due."""
+        limits, places = self.watch.limits, dict[str, bool]()
+        for bound, is_near in threads:
+            if place := self._place_of(bound):
+                places[place] = places.get(place, False) or is_near
+        due = {}
+        for place, is_near in places.items():
+            asked, failed = self.asked.get(place, (float("-inf"), 0))
+            due[place] = is_near, asked + (limits.t3_lists if is_near else limits.t3_lists_far) * min(2 ** min(failed, MOST_SELDOM), MOST_SELDOM)
+        return due
+
+    def _place_of(self, bound: threadpage.Bound) -> str | None:
+        """What names the thread's project to T3 Code, None when nothing does."""
+        if project := self.watch.groups.project_of(bound.thread):
+            return project
+        folder = self.folders.get(bound.transcript) or memories._first_cwd(bound.transcript)
+        if folder:
+            self.folders[bound.transcript] = folder
+        return self.projects.get(folder) or (folder if shellfiles.is_whole(folder) and os.path.isdir(folder) else None)
+
+    def _ask_for(self, place: str) -> None:
+        began = time.monotonic()
+        was_silent = self.watch.groups.asked(began, place)
+        words = self.ask(place)
+        if words is None:
+            self.asked[place] = began, self.asked.get(place, (began, 0))[1] + (not was_silent)
+            return
+        project = next((word.project for word in words.values() if word.project), None)
+        if project and project != place:
+            self.projects[place] = project
+        for name in {place, project or place}:
+            self.asked[name] = began, 0
+        self.watch.groups.hear_list(project or place, words, began)
 
 
 class SplitWarmer:
@@ -681,27 +853,21 @@ class Address:
 
     def __init__(self, vault: Path):
         self.vault, self.path = vault, vault / WORKDIR / ADDRESS
-        port = read_json(self.path).get("port")
+        try:
+            port, self.is_known = json_to_change(self.path).get("port"), True
+        except Held:
+            port, self.is_known = None, False
         self.kept = port if type(port) is int and port in PORTS else None
 
     def ports(self, leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
-        """The ports to try, in order: the kept one, or the one the vault's
-        path gives; that one again while the server that has it is `leaving`;
-        the rest, round the range; and at last 0, whichever is free."""
-        named = hashlib.sha256(os.path.realpath(self.vault).encode(errors="surrogatepass")).digest()
-        first = self.kept or PORTS[int.from_bytes(named) % len(PORTS)]
-        yield first
-        may_be_free_soon = leaving()
-        while may_be_free_soon:
-            may_be_free_soon = leaving()
-            time.sleep(0.05)
-            yield first
-        at = PORTS.index(first)
-        yield from (*PORTS[at + 1:], *PORTS[:at], 0)
+        """`door.in_turn`, and at last 0, whichever is free."""
+        yield from door.in_turn(self.vault, self.kept, PORTS, leaving)
+        yield 0
 
     def keep(self, port: int) -> None:
-        """Keep the port the server got, unless none of the range was free."""
-        if port not in PORTS or port == self.kept:
+        """Keep the port the server got, unless none of the range was free or
+        another one may be kept, in a file that couldn't be read."""
+        if port not in PORTS or port == self.kept or not self.is_known:
             return
         write_atomic(self.vault, self.path, json.dumps({"port": port}) + "\n")
         if self.kept:
@@ -741,13 +907,15 @@ class Login:
 class KeptLogin:
     """What a key opens and until when, in the wall clock's seconds, at the
     `port` it was given at; or, as `is_link`, what a link gives a key for that
-    nobody used yet. `restored`: an earlier server gave it, or the link it is from."""
+    nobody used yet. `restored`: an earlier server gave it, or the link it is
+    from. One with a `visit` was given at the door, to another machine."""
 
     login: Login
     until: float
     port: int
     restored: bool = False
     is_link: bool = False
+    visit: door.Visit | None = None
 
     def lives(self, now: float, port: int, limits: Limits) -> bool:
         """Whether the key opens something `now` at `port`. No tab can use it
@@ -755,15 +923,6 @@ class KeptLogin:
         that would outlast a login made now is from before the clock was set
         back."""
         return self.port == port and now < self.until <= now + (limits.thread_login if self.is_link else limits.kept_login)
-
-
-def _hash(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()
-
-
-def _proof(hash: str, word: str, origin: str) -> str:
-    """What only a holder of the key, or of its `hash`, can say to `word` at `origin`."""
-    return hmac.new(bytes.fromhex(hash), f"{word} {origin}".encode(), hashlib.sha256).hexdigest()
 
 
 class LoginFile:
@@ -795,15 +954,20 @@ class LoginFile:
         if not isinstance(hash, str) or not re.fullmatch(r"[0-9a-f]{64}", hash) or not isinstance(account, str) or not account \
                 or not isinstance(thread, str | None) or type(until) not in (int, float) or type(port) is not int:
             raise ValueError("not a login")
-        return hash, KeptLogin(Login(account, thread), until, port, restored=True, is_link=entry.get("link") is True)
+        said = entry.get("visit")
+        visit = None if said is None else door.Visit(*(said[name] for name in ("pairing", "visitor", "page", "vault")))
+        if visit and not all(isinstance(value, str) for value in dataclasses.astuple(visit)):
+            raise ValueError("not a visit")
+        return hash, KeptLogin(Login(account, thread), until, port, restored=True, is_link=entry.get("link") is True, visit=visit)
 
     def write(self, logins: dict[str, KeptLogin]) -> None:
         """A file that can't be replaced is removed: a login that just ended
         must not come back with the next server, and tabs can log in again."""
         text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until, "port": kept.port,
-                            **({"link": True} if kept.is_link else {})} for hash, kept in logins.items()])
+                            **({"link": True} if kept.is_link else {}),
+                            **({"visit": dataclasses.asdict(kept.visit)} if kept.visit else {})} for hash, kept in logins.items()])
         try:
-            _write_private(self.path, text)
+            write_private(self.path, text)
         except OSError as exc:
             print(f"erudition ui: the logins can't be kept ({type(exc).__name__}); a restart ends them.", file=sys.stderr, flush=True)
             with contextlib.suppress(OSError):
@@ -812,10 +976,11 @@ class LoginFile:
 
 @dataclass(frozen=True)
 class Page:
-    """An open page that last said so at `seen`."""
+    """An open page that last said so at `seen`; `is_elsewhere` on another machine."""
 
     login: Login
     seen: float
+    is_elsewhere: bool = False
 
 
 @dataclass
@@ -824,7 +989,11 @@ class Session:
     stop. With a `file`, the logins and links are kept there too. A server in the
     `background` ends `unused` seconds after its last use, whatever page
     closed; one that was started in a terminal ends soon after its last page,
-    and gives it back."""
+    and gives it back. None ends while it `stays`.
+
+    The door's logins and links are kept beside the page's, each good at the
+    port it was given at and no other, and for as long as it `may_visit`. What
+    is asked `at` no port in particular is asked at the page's."""
 
     limits: Limits
     file: LoginFile | None = None
@@ -839,6 +1008,8 @@ class Session:
     stopped: threading.Event = field(default_factory=threading.Event)
     handed_over: bool = False
     deadline: float = 0
+    may_visit: Callable[[KeptLogin], bool] = lambda kept: False
+    stays: Callable[[], bool] = lambda: False
 
     def __post_init__(self) -> None:
         self.deadline = self._time_left(self.limits.no_page)
@@ -851,27 +1022,38 @@ class Session:
         if self.background:
             self.deadline = self._time_left(0)
 
-    def new_token(self, account: str, thread: str | None = None) -> str:
+    def outlives_its_pages(self) -> None:
+        """Another machine's page was opened from one of these, and Back has
+        to find this server: it stays as one in the background does."""
+        with self.lock:
+            self.background = True
+            self.deadline = self._time_left(0)
+
+    def new_token(self, account: str, thread: str | None = None, visit: door.Visit | None = None, at: int | None = None) -> str:
         """A login token for `account`, and time for the browser to use it.
         The agent of a thread may get to its link later."""
         token = secrets.token_urlsafe(32)
         until = self.clock() + (self.limits.thread_login if thread else self.limits.login)
         with self.lock:
             self._must_be_ours()
-            self.links[_hash(token)] = KeptLogin(Login(account, thread), until, self.port, is_link=True)
+            self.links[hash_of(token)] = KeptLogin(Login(account, thread), until, self.port if at is None else at, is_link=True, visit=visit)
             self._write()
             self.deadline = max(self.deadline, self._time_left(self.limits.no_page))
         return token
 
-    def log_in(self, token: str) -> tuple[str, Login] | None:
-        """A new key for a token that is still good, which it uses up."""
+    def log_in(self, token: str, at: int | None = None) -> tuple[str, Login] | None:
+        """A new key for a token that is still good, which it uses up. At
+        another port than its own a token is unknown, and stands."""
         with self.lock:
             self._must_be_ours()
-            link = self.links.pop(_hash(token), None)
-            if link is None or not self._lives(link):
+            link = self.links.get(hash_of(token))
+            if link is None or not self._is_at(link, at):
+                return None
+            del self.links[hash_of(token)]
+            if not self._lives(link):
                 return None
             key = secrets.token_urlsafe(32)
-            self.logins[_hash(key)] = KeptLogin(link.login, self.clock() + self.limits.kept_login, self.port, link.restored)
+            self.logins[hash_of(key)] = KeptLogin(link.login, self.clock() + self.limits.kept_login, link.port, link.restored, visit=link.visit)
             self._write()
             return key, link.login
 
@@ -912,41 +1094,52 @@ class Session:
             self._write()
 
     def _lives(self, kept: KeptLogin) -> bool:
-        return kept.lives(self.clock(), self.port, self.limits)
+        if kept.visit is None:
+            return kept.lives(self.clock(), self.port, self.limits)
+        return kept.lives(self.clock(), kept.port, self.limits) and self.may_visit(kept)
+
+    def _is_at(self, kept: KeptLogin, at: int | None) -> bool:
+        return kept.port == (self.port if at is None else at)
+
+    def end_visits(self) -> None:
+        """The door closes for every other machine."""
+        with self.lock:
+            self._keep(lambda hash, kept: kept.visit is None)
 
     def _end_old_ones(self) -> None:
         self._keep(lambda hash, kept: self._lives(kept))
 
-    def kept(self, hash: str | None) -> KeptLogin | None:
-        """None for the hash of a key that no server of this vault gave, or whose login ended."""
+    def kept(self, hash: str | None, at: int | None = None) -> KeptLogin | None:
+        """None for the hash of a key that no server of this vault gave there, or whose login ended."""
         with self.lock:
             self._end_old_ones()
-            return self.logins.get(hash or "")
+            found = self.logins.get(hash or "")
+            return found if found and self._is_at(found, at) else None
 
-    def login_of(self, key: str | None) -> Login | None:
+    def login_of(self, key: str | None, at: int | None = None) -> Login | None:
         """What a key was given for."""
-        kept = self.kept(_hash(key or ""))
+        kept = self.kept(hash_of(key or ""), at)
         return kept.login if kept else None
 
-    def _known(self, id: str) -> str | None:
+    def _known(self, id: str, at: int | None) -> str | None:
         """The whole hash of the living login that a tab named by its `id`."""
         with self.lock:
             self._end_old_ones()
-            return next((hash for hash in self.logins if hash[:ID_DIGITS] == id), None)
+            return next((hash for hash, kept in self.logins.items() if hash[:ID_DIGITS] == id and self._is_at(kept, at)), None)
 
-    def proof(self, id: str, nonce: str, origin: str) -> str | None:
+    def proof(self, id: str, nonce: str, origin: str, at: int | None = None) -> str | None:
         """What only a server that knows the login can answer to `nonce`, and
         only for the address it is at; None for a login it doesn't know."""
-        known = self._known(id)
-        return _proof(known, nonce, origin) if known else None
+        known = self._known(id, at)
+        return proof(known, nonce, origin) if known else None
 
-    def leaving(self, said: str, origin: str) -> str | None:
+    def leaving(self, said: str, origin: str, at: int | None = None) -> str | None:
         """The hash of the login whose tab closes or reloads. It can't wait
         for a proof then, so it says its id and a value that it made for this
         address, and never its key."""
         id, _, value = said.partition(" ")
-        known = self._known(id)
-        return known if known and _same(value, _proof(known, "leaving", origin)) else None
+        known = self._known(id, at)
+        return known if known and same(value, proof(known, "leaving", origin)) else None
 
     def bound(self, account: str, thread: str) -> None:
         """`account` works in `thread` now: its agent shares that thread's
@@ -959,23 +1152,23 @@ class Session:
             self._keep(lambda hash, kept: stays(kept.login))
             self.pages = {id: page for id, page in self.pages.items() if stays(page.login)}
 
-    def seen(self, page: str | None = None, login: Login | None = None) -> None:
+    def seen(self, page: str | None = None, login: Login | None = None, is_elsewhere: bool = False) -> None:
         """A logged-in page asked for something, so one is open."""
         with self.lock:
             if page and login:
-                self.pages[page] = Page(login, time.monotonic())
+                self.pages[page] = Page(login, time.monotonic(), is_elsewhere)
             self.deadline = self._time_left(self.limits.idle)
 
     def sign_out(self, key: str | None) -> None:
         """The key opens nothing more; a reload's goodbye keeps it."""
-        self.end(_hash(key or ""))
+        self.end(hash_of(key or ""))
 
     def end(self, ended: str) -> None:
         with self.lock:
             self._must_be_ours()
             self._keep(lambda hash, kept: hash != ended)
 
-    def closed(self, page: str, login: Login | None = None) -> None:
+    def closed(self, page: str) -> None:
         with self.lock:
             self.pages.pop(page, None)
             if not self.pages:
@@ -991,11 +1184,11 @@ class Session:
         return [page for page in self.pages.values() if page.seen > since]
 
     def is_open(self, login: Login) -> bool:
-        """Whether a page is open for the account in the thread, or its login
-        lives: its tab then finds the server by itself."""
+        """Whether a page is open here for the account in the thread, or its
+        login lives: its tab then finds the server by itself."""
         with self.lock:
             self._end_old_ones()
-            known = [kept.login for kept in self.logins.values()] + [page.login for page in self._open_pages()]
+            known = [kept.login for kept in self.logins.values()] + [page.login for page in self._open_pages() if not page.is_elsewhere]
             return login in known
 
     def _ends(self) -> float:
@@ -1016,12 +1209,16 @@ class Session:
                 if now - wall > self.limits.clock_jump:
                     self.deadline = self._time_left(self.limits.idle)
                 self._end_old_ones()
-                if time.monotonic() > self._ends():
-                    return
+                is_unused = time.monotonic() > self._ends()
+            if is_unused and not self.stays():
+                return
             wall = now
 
 
-class Server(ThreadingHTTPServer):
+class _Listener(ThreadingHTTPServer):
+    """One of the two that the page's server listens with. The requests of
+    both count as its own."""
+
     daemon_threads = True
     block_on_close = False
     # platform: on macOS and Linux a port that just closed can't be bound for a while without SO_REUSEADDR, which there still refuses a second listener at the same address; on Windows that option lets a second program take the port, so there SO_EXCLUSIVEADDRUSE is set instead (server_bind).
@@ -1030,40 +1227,11 @@ class Server(ThreadingHTTPServer):
     # platform: a browser opens a connection per script at once; macOS resets those beyond the queue, which is 5 by default.
     request_queue_size = 128
 
-    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,),
-                 background: bool = False, started_as: str = ""):
-        """Listens on the first of `ports` that is free. `started_as`: the
-        account whose session or terminal started it, for good."""
-        super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
+    def __init__(self, handler: Callable[[Any, Any, Any], BaseHTTPRequestHandler], page: Server, ports: Iterable[int]):
+        """Listens on the first of `ports` that is free."""
+        super().__init__((LOOPBACK, 0), handler, bind_and_activate=False)
+        self.page = page
         self._listen(ports)
-        self.config, self.limits, self.started_as = config, limits, started_as
-        self.locks = access.LockCache(config.vault_path)
-        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
-        self.session.restore(self._ended_meanwhile)
-        self.revoked: dict[str, str] = {}
-        """The account of each login that ended with it, by the key's hash: a
-        tab asks for several things at once, and each is told why."""
-        self.offered: set[tuple[str, str]] = set()
-        """Each account with the ids of the drafts it had and asked to end: a
-        tab that closes asks once more, and that is no refusal."""
-        self.doctor = Doctor(config, limits, doctor_command)
-        self.newest = updates.DailyLook(config.vault_path, limits.version_look)
-        self.syncer = Syncer(config, limits)
-        self.threads = threadpage.Threads(config)
-        self.t3 = T3Watch(self.threads, limits)
-        self.warmer = SplitWarmer(self.threads.split, limits)
-        self.access_desk = accesspage.Desk(config.vault_path, limits.access_plan, self._send_approved)
-        self.documents = changes.Documents(config.vault_path, config.manifest_path)
-        self.inputs = inputsread.Comparison(config, self.documents)
-        self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
-        self.counting = threading.Lock()
-        self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
-        self.tidying = memoryuse.Tidying(config, self.documents)
-        self.static = static_files()
-        kind, page = self.static["index.html"]
-        self.static["index.html"] = kind, page.replace(_VERSION_META % b"", _VERSION_META % html.escape(erudition.__version__).encode())
-        self.busy = 0
-        self.idle = threading.Condition()
 
     def _listen(self, ports: Iterable[int]) -> None:
         taken: OSError | None = None
@@ -1089,6 +1257,134 @@ class Server(ThreadingHTTPServer):
         # platform: HTTPServer.server_bind asks DNS for this machine's name, which takes seconds on some networks.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = LOOPBACK, self.server_address[1]
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self.page.idle:
+            self.page.busy += 1
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self.page.idle:
+                self.page.busy -= 1
+                self.page.idle.notify_all()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A browser that hung up mid-answer is no error to report."""
+
+
+class _Entrance:
+    """The door's listener, which opens, moves and closes while the page's
+    goes on. It answers nobody before the server `serves`."""
+
+    def __init__(self, page: Server):
+        self._page = page
+        self._listener: _Listener | None = None
+        self._is_serving = False
+        self._lock = threading.RLock()
+
+    @property
+    def port(self) -> int | None:
+        listener = self._listener
+        return listener.server_port if listener else None
+
+    def open(self, port: int) -> None:
+        with self._lock:
+            self.close()
+
+            def answer(request: Any, client_address: Any, _: Any) -> BaseHTTPRequestHandler:
+                return DoorHandler(request, client_address, self._page, port)
+
+            self._listener = _Listener(answer, self._page, [port])
+            if self._is_serving:
+                self._serve(self._listener)
+
+    def serves(self) -> None:
+        with self._lock:
+            if self._listener is not None and not self._is_serving:
+                self._serve(self._listener)
+            self._is_serving = True
+
+    def _serve(self, listener: _Listener) -> None:
+        threading.Thread(target=listener.serve_forever, args=(0.1,), name="door http", daemon=True).start()
+
+    def close(self) -> None:
+        with self._lock:
+            listener, self._listener = self._listener, None
+            if listener is not None:
+                if self._is_serving:
+                    listener.shutdown()
+                listener.server_close()
+
+
+class Server(_Listener):
+    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,),
+                 background: bool = False, started_as: str = "", way: door.Way | None = None, leaving: Callable[[], bool] = lambda: False):
+        """Listens on the first of `ports` that is free, and at the door when
+        its switch is on. `started_as`: the account whose session or terminal
+        started it, for good. `way`: how it reaches other machines; a test's
+        own, or the real one. `leaving`: whether the server before this one
+        may still give the door's port back."""
+        self.busy, self.idle = 0, threading.Condition()
+        super().__init__(Handler, self, ports)
+        self.config, self.limits, self.started_as = config, limits, started_as
+        self.locks = access.LockCache(config.vault_path)
+        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port, may_visit=self._may_visit)
+        self.revoked: dict[str, str] = {}
+        """The account of each login that ended with it, by the key's hash: a
+        tab asks for several things at once, and each is told why."""
+        self.offered: set[tuple[str, str]] = set()
+        """Each account with the ids of the drafts it had and asked to end: a
+        tab that closes asks once more, and that is no refusal."""
+        self.doctor = Doctor(config, limits, doctor_command)
+        self.newest = updates.DailyLook(config.vault_path, limits.version_look)
+        self.syncer = Syncer(config, limits)
+        self.threads = threadpage.Threads(config)
+        self.t3 = T3Watch(self.threads, limits)
+        self.warmer = SplitWarmer(self.threads.split, limits)
+        self.access_desk = accesspage.Desk(config.vault_path, limits.access_plan, self._send_approved)
+        self.documents = changes.Documents(config.vault_path, config.manifest_path)
+        self.inputs = inputsread.Comparison(config, self.documents)
+        self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
+        self.counting = threading.Lock()
+        self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
+        self.tidying = memoryuse.Tidying(config, self.documents)
+        self.static = static_files()
+        kind, page = self.static["index.html"]
+        self.static["index.html"] = kind, page.replace(_VERSION_META % b"", _VERSION_META % html.escape(erudition.__version__).encode())
+        way = way or door.Way()
+        self.entrance = _Entrance(self)
+        self.host = door.Host(config.vault_path, way.tailscale, self.entrance, self._why_unheard, self._tell_machines,
+                              door.Limits(look=limits.door_look), lambda: self.session.clock(), PORTS)
+        self.visitor = door.Visitor(config.vault_path, way, self.host.name)
+        self.session.stays = lambda: self.host.is_on
+        self.turns: dict[object, bool] = {}
+        self.salt = secrets.token_bytes(16)
+        self.rights: dict[str, tuple[access.AccessTable, str]] = {}
+        self.host.begin(leaving)
+        self.session.restore(self._ended_meanwhile)
+        self.entrance.serves()
+
+    def _may_visit(self, kept: KeptLogin) -> bool:
+        """Whether a login that was given at the door may go on there."""
+        return kept.visit is not None and kept.port == self.entrance.port and self.host.lives(kept.visit.pairing)
+
+    def _why_unheard(self) -> str | None:
+        try:
+            return health.why_unheard(self.config.vault_path, Vault.of(self.config).manifest, self.config.manifest_path)
+        except ManifestError as exc:
+            return str(exc)
+
+    def _tell_machines(self) -> None:
+        """Whether this machine's page is open, and where, for the others."""
+        try:
+            is_news = health.publish_page(self.config.vault_path, Vault.of(self.config).manifest, self.config.manifest_path)
+        except ManifestError as exc:
+            raise OSError(str(exc)) from None
+        if is_news:
+            self.syncer.ask(at_once=True)
 
     @property
     def origin(self) -> str:
@@ -1121,25 +1417,25 @@ class Server(ThreadingHTTPServer):
             return False
         return True if isinstance(self.locks.get(), access.AccessTable) else None
 
-    def login_of(self, hash: str | None) -> Login | None:
-        """What the key with that hash was given for. It ends when its account
+    def login_of(self, hash: str | None, at: int) -> KeptLogin | None:
+        """What the key with that hash opens at the port `at`. It ends when its account
         has left the lock. One an earlier server gave is judged at each
         request: this server heard of no session that started before it."""
-        kept = self.session.kept(hash)
+        kept = self.session.kept(hash, at)
         if hash and kept and self._has_left(kept.login.account):
             self.revoked[hash] = kept.login.account
             self.session.end(hash)
         if self._has_left(self.revoked.get(hash or "", access.PERSONAL)):
             raise Refused(403, _NO_ACCESS, "access")
         if kept is None or not kept.restored:
-            return kept.login if kept else None
+            return kept
         taken = self._is_anothers_thread(kept.login)
         if taken is None:
             raise Refused(503, _WHOSE_THREAD)
         if taken:
             self.session.end(hash or "")
             return None
-        return kept.login
+        return kept
 
     def may_change_access(self, login: Login) -> bool:
         """Whether `login` may see and change who may do what: only the
@@ -1158,12 +1454,108 @@ class Server(ThreadingHTTPServer):
             version = change.version if change else None
         self.syncer.ask(version, at_once=True)
 
-    def hello(self, body: dict[str, Any]) -> dict[str, Any]:
-        """The proof a tab asks for before it sends its key."""
+    def hello(self, body: dict[str, Any], origin: str, at: int) -> dict[str, Any]:
+        """The proof a tab asks for before it sends its key to `origin`."""
         id, nonce = (_text(body, name, _ID_CHARS) for name in ("id", "nonce"))
         if not re.fullmatch(rf"[0-9a-f]{{{ID_DIGITS}}}", id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
             raise Refused(400, "id is 16 and nonce 32 hex digits.")
-        return {"version": erudition.__version__, "proof": self.session.proof(id, nonce, self.origin)}
+        return {"version": erudition.__version__, "proof": self.session.proof(id, nonce, origin, at)}
+
+    def visitors_token(self, account: str, visit: door.Visit) -> str | None:
+        """A login of `account` for a tab of another machine, None for an
+        account that has no access here."""
+        try:
+            self.view_of(account)
+        except Refused:
+            return None
+        return self.session.new_token(account, visit=visit, at=self.entrance.port)
+
+    @property
+    def turns_to(self) -> bool | None:
+        """What the switch is being set to at this moment."""
+        return ([None, *self.turns.values()])[-1]
+
+    def machines(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """The switch and the paired machines. Who can't change them learns
+        whether it is on, and of the machines those its account is used on.
+        `turning` is what the switch is being set to at this moment, and
+        `is_held` says that nobody can tell now which machines are paired."""
+        state, may_change = self.host.state(), self.may_change_access(login)
+        if may_change:
+            return {"may_change": True, **state, "cannot": self._why_unheard(), "turning": self.turns_to,
+                    "is_held": state["trouble"] == door.HELD and not state["paired"]}
+        known = self._known_machines(self.view_of(login.account))
+        return {"may_change": False, "on": state["on"], "paired": [{"name": one["name"]} for one in state["paired"] if one["name"] in known]}
+
+    def _known_machines(self, view: AccountView | None) -> set[str]:
+        """The vault's other machines that the viewer knows of."""
+        listed = health.read_all(Vault.of(self.config), self.config.manifest_path, dt.datetime.now(dt.timezone.utc))
+        return {machine.host for machine in listed if not machine.this_machine and (view is None or view.account in machine.accounts)}
+
+    def turn_door(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """Turn the switch; `why` says what stands against it, or is left to do."""
+        on, why = body.get("on"), None
+        if not isinstance(on, bool):
+            raise Refused(400, "on is true or false.")
+        turn = object()
+        self.turns[turn] = on
+        try:
+            if on:
+                try:
+                    self.host.turn_on()
+                except door.Cannot as exc:
+                    why = str(exc)
+            else:
+                why = self.host.turn_off()
+                self.session.end_visits()
+        finally:
+            del self.turns[turn]
+        return {**self.machines(body, login), "why": why}
+
+    def new_code(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """A code to type at another machine, told this once."""
+        try:
+            return {"code": self.host.new_code(), "seconds": door.CODE_SECONDS, "why": None}
+        except door.Cannot as exc:
+            return {"code": None, "seconds": 0, "why": str(exc)}
+
+    def unpair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """Remove a pairing; `why` says why it stays."""
+        id, why = _text(body, "id", _ID_CHARS), None
+        try:
+            self.host.remove(id)
+        except PermissionError:
+            why = door.HELD
+        except OSError as exc:
+            why = f"That can't be saved ({exc.strerror or type(exc).__name__}). Try again."
+        return {**self.machines(body, login), "why": why}
+
+    def pair(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """Pair this machine with the one that shows the code."""
+        machine, code = _text(body, "machine", _ID_CHARS), _text(body, "code", _ID_CHARS)
+        address = self._address_of(machine, None)
+        answer = self.visitor.pair(machine, address, code) if address else door.Answer("off")
+        return {"reason": answer.reason, "detail": answer.detail}
+
+    def open_machine(self, body: dict[str, Any], login: Login) -> dict[str, Any]:
+        """A link to another machine's page for the same account, or why there
+        is none. A thread's tab gets none: the browser is its agent's too, and
+        this machine can't end a login on the other (D20)."""
+        machine, view = _text(body, "machine", _ID_CHARS), self.view_of(login.account)
+        if login.thread is not None:
+            raise Refused(403, _FROM_A_THREAD, "thread")
+        address = self._address_of(machine, view)
+        answer = self.visitor.open(machine, address, login.account, f"{self.origin}/", self.config.vault_path.name) if address else door.Answer("off")
+        if answer.link:
+            self.session.outlives_its_pages()
+        return {"link": answer.link, "reason": answer.reason, "detail": answer.detail if view is None else None}
+
+    def _address_of(self, machine: str, view: AccountView | None) -> str | None:
+        """Where that machine says its page is; None when it isn't open. The
+        page names a machine and is never told its address."""
+        if machine not in self._known_machines(view):
+            raise Refused(404, _NO_MACHINE)
+        return health.pages(Vault.of(self.config), self.config.manifest_path).get(machine)
 
     def login_link(self, account: str, thread: str | None = None) -> str:
         """The token sits in the fragment, which a browser never sends."""
@@ -1181,7 +1573,8 @@ class Server(ThreadingHTTPServer):
 
     def tags(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The tag each topic in `have` has now, "" for one with nothing to
-        load: what the viewer may not have is answered as what isn't there."""
+        load: what the viewer may not have is answered as what isn't there. An
+        account's page hears too when its rights are others than before."""
         have = body.get("have")
         if not isinstance(have, dict) or len(have) > TOPICS_A_QUESTION or not all(isinstance(tag, str) for tag in have.values()):
             raise Refused(400, f"have maps at most {TOPICS_A_QUESTION} topics to their tags.")
@@ -1194,7 +1587,20 @@ class Server(ThreadingHTTPServer):
         look = self.documents.look(self._look_every())
         tags = {topic: self._tag(topic, view, look) for topic in have}
         again = self._after_t3(view)
-        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags}
+        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags, **({"rights": self._rights(view)} if view else {})}
+
+    def _rights(self, view: AccountView) -> str:
+        """Another text once the account may see or do something else. It names
+        nothing, nobody can work out from it what it was made of, and what
+        changes for other accounts alone leaves it as it is."""
+        table, told = self.rights.get(view.account, (None, ""))
+        if table is not view.table:
+            account = view.table.accounts[view.account]
+            zones = {grant.zone: view.table.zones.get(grant.zone) for grant in account.grants}
+            own = [dataclasses.replace(account, host_config_dirs={}), access.account_config_dir(view.table, view.account, host_key()), zones]
+            told = hmac.new(self.salt, repr(own).encode(), "sha256").hexdigest()[:changes.TAG_DIGITS]
+            self.rights[view.account] = view.table, told
+        return told
 
     def _after_t3(self, view: AccountView | None) -> changes.Look | None:
         """The world with T3 Code's word on what a transcript just showed; None
@@ -1238,9 +1644,10 @@ class Server(ThreadingHTTPServer):
 
     def _builder(self, topic: str, view: AccountView | None) -> changes.Builder:
         kind, _, about = topic.partition(":")
-        whole = {"home": self._home, "active": self._active}.get(topic)
+        whole = {"home": self._home, "active": self._active, "objectives": self._objectives, "memories": self._memories_listed,
+                 "memory-tidy": self._to_tidy, "look": self._look}.get(topic)
         by_kind: dict[str, Callable[[changes.Sources, AccountView | None, str], dict[str, Any]]] = {
-            "thread": self._thread, "project": self._project, "settings": self._thread_settings}
+            "thread": self._thread, "project": self._project, "settings": self._thread_settings, "note": self._note}
         of_one = by_kind.get(kind) if about else None
         if whole is None and of_one is None:
             raise Refused(400, f"There's no topic {topic[:64]}.")
@@ -1294,7 +1701,18 @@ class Server(ThreadingHTTPServer):
             sources.file(vault / WORKDIR / threadpage.COUNTS)
             document["counts"] = threadpage.counts(vault, viewer, sources.now.date())
             document["access_here"] = self.started_as == access.PERSONAL
+            if document["access_here"]:
+                document["access_mark"] = accesspage.mark(vault, self.config.manifest_path, sources)
+            if door.RELEASED:
+                document["machines_mark"] = self._machines_mark(sources)
         return document
+
+    def _machines_mark(self, sources: changes.Sources) -> str:
+        """Another word once the owner's `machines` may say something else. It
+        tells nothing but that, since another machine's page has it too."""
+        found = sources.stamp(self.host.book.path), sources.value(
+            "the machine pages", lambda: (self.host.trouble, self.turns_to, {**(self.host.code or {}), "left": None}))
+        return hashlib.blake2b(repr(found).encode(), key=self.salt, digest_size=8).hexdigest()
 
     def _live(self, view: AccountView | None, sources: changes.Sources) -> home.Live:
         """What the rail and Waiting on you read beside the vault."""
@@ -1325,7 +1743,7 @@ class Server(ThreadingHTTPServer):
         without its moment: the same word heard again changes nothing."""
         def undated(thread: str) -> threadpage.T3Said | None:
             said = self.t3.said(thread)
-            return dataclasses.replace(said, at=0.0) if said else None
+            return said.undated() if said else None
 
         return lambda thread: sources.value(("t3 code on", thread), lambda: undated(thread))
 
@@ -1342,7 +1760,23 @@ class Server(ThreadingHTTPServer):
         """The viewer's working, waiting and lately idle threads, from kept
         data and the background refresh's word: it asks nothing."""
         problems: list[dict[str, str]] = []
-        return {"threads": self._rows(view, sources, problems), "problems": problems}
+        rows = self._rows(view, sources, problems)
+        return {"threads": rows, "grouped": self._grouped(rows, view, sources, problems), "problems": problems}
+
+    def _grouped(self, rows: list[dict[str, Any]], view: AccountView | None, sources: changes.Sources, problems: list[dict[str, str]],
+                 project: str | None = None) -> list[dict[str, Any]]:
+        """The groups of the viewer's threads (`Threads.grouped`) by what T3
+        Code said last, of which only what it said of those threads is looked
+        at. Without its groups Home still has its threads."""
+        bounds = self.threads.bound_to(view, sources)
+        threads = tuple(bounds)
+        known = sources.value(("t3 groups", threads), lambda: self.t3.groups.known(threads, time.monotonic()))
+        try:
+            return self.threads.grouped(rows, bounds, known, view, problems, sources, project)
+        except Exception as exc:  # noqa: BLE001
+            problems.append({"part": "groups", "message": self.threads._reason(exc, view)})
+            sources.part_failed(exc)
+            return []
 
     def _thread(self, sources: changes.Sources, view: AccountView | None, thread: str) -> dict[str, Any]:
         document = self.threads.document(thread, view, sources.now, self._word(sources)(thread), self._settings(view, sources), sources)
@@ -1352,14 +1786,51 @@ class Server(ThreadingHTTPServer):
         return self.threads.context_settings(thread, view, sources)
 
     def _project(self, sources: changes.Sources, view: AccountView | None, path: str, page: int = 0) -> dict[str, Any]:
+        rows: list[dict[str, Any]] = []
+
         def live() -> home.Live:
-            rows = self._rows(view, sources)
+            rows.extend(self._rows(view, sources))
             return home.Live(rows, self._questions(rows, view, sources))
 
         try:
-            return project.document(self.config, path, view, sources.now, live, page, sources)
+            document = project.document(self.config, path, view, sources.now, live, page, sources)
         except project.NotAProject as exc:
             raise Refused(400, str(exc)) from None
+        return {**document, "grouped": self._grouped(rows, view, sources, [], document["path"])}
+
+    def _note(self, sources: changes.Sources, view: AccountView | None, path: str) -> dict[str, Any]:
+        """The note, where it lies, and the objectives to tick of a project's
+        or an area's, None for any other. No project or area ends in `.MD`."""
+        vault = self.config.vault_path
+        rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
+        sources.file(vault / WORKDIR / _SEARCH_INDEX)
+        note = reader.note(vault, rel, view, sources.scan)
+        has_objectives = note["path"].endswith(".md") and any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
+        return {**note, "open": home.note_link(vault, note["path"])["open"],
+                "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
+
+    def _objectives(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        return project.all_objectives(self.config, view, sources.now, sources)
+
+    def _memories_listed(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        """Every memory, the trash, and what is new since the viewer's mark."""
+        problems: list[dict[str, str]] = []
+        found, store = self._memories(view, problems, sources), home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
+        sources.file(store.path)
+        sources.folder(found.trash_dir)
+        listing, trash = found.listing(), found.trash()
+        for one in trash:
+            sources.changes_at(dt.datetime.fromisoformat(one["deleted"]) + memories.KEEP + dt.timedelta(seconds=1))
+        live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
+        new = home.new_since(self.config, sources.now, view, live, sources)
+        return {"memories": listing, "left_out": found.left_out, "trash": trash, "new": new, "problems": problems}
+
+    def _to_tidy(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        return self.tidying.answer(view, sources)
+
+    def _look(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        sources.folder(self.config.vault_path / themes.FOLDER)
+        return self._with_look(self._settings(view, sources), view)
 
     def _look_now(self, view: AccountView | None) -> tuple[changes.Sources, AccountView | None]:
         """What an answer nobody keeps is made of, and the viewer with it."""
@@ -1403,10 +1874,8 @@ class Server(ThreadingHTTPServer):
     def compact(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return self.threads.compact(_text(body, "thread", _THREAD_CHARS), _text(body, "instructions", empty=True), view)
 
-    def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        sources, view = self._look_now(view)
-        note = reader.note(self.config.vault_path, _text(body, "path"), view, sources.scan)
-        return {**note, "open": home.note_link(self.config.vault_path, note["path"])["open"]}
+    def note(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask(f"note:{_text(body, 'path')}", view, follows=follows)
 
     def search(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         query, project, archive = body.get("query"), body.get("project"), body.get("archive", False)
@@ -1469,7 +1938,9 @@ class Server(ThreadingHTTPServer):
         its folder's sessions work on, as the account may see it, and the
         first project that can't be found goes to `problems`."""
         sources = sources or changes.Sources()
-        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view, sources.lock), view,
+        lock = sources.lock
+        folders = sources.value("config folders", lambda: threadpage.config_dirs(self.config.vault_path, view, lock))
+        return memoryuse.Listed(self.config, folders, view,
                                  project_of=(lambda cwd: self._memory_project(cwd, view, problems, sources.scan))
                                  if problems is not None else None, sources=sources)
 
@@ -1485,9 +1956,12 @@ class Server(ThreadingHTTPServer):
             return None
         return threadpage._project_row(note, view)
 
-    def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def objectives(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> dict[str, Any] | changes.Document:
         """Read, or with a `request` change, the objectives of a project or
-        area note. Any other note is answered as one that isn't there."""
+        area note. Any other note is answered as one that isn't there. Without
+        a `path` they are those of every project of the viewer."""
+        if not body:
+            return self.ask("objectives", view, follows=follows)
         path, request = _text(body, "path"), body.get("request")
         if not isinstance(request, dict | None):
             raise Refused(400, "request is an object.")
@@ -1523,22 +1997,16 @@ class Server(ThreadingHTTPServer):
     def _has_objectives(self, rel: str, view: AccountView | None) -> bool:
         if view is not None and not view.may(rel, "read"):
             return False
+        note = self.config.vault_path / rel
         try:
-            text = (self.config.vault_path / rel).read_text(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
+            return note.is_file() and lint.parse_frontmatter(reader._read(note))[0].get("type") in _NOTE_TYPES
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
+        except ValueError:
             return False
-        return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
 
-    def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        """Every memory, the trash, and what is new since the viewer's mark."""
-        problems: list[dict[str, str]] = []
-        sources, view = self._look_now(view)
-        found = self._memories(view, problems, sources)
-        listing = found.listing()
-        store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
-        live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
-        new = home.new_since(self.config, sources.now, view, live, sources)
-        return {"memories": listing, "trash": found.trash(), "new": new, "problems": problems}
+    def all_memories(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
+        return self.ask("memories", view, follows=follows)
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Mark what is new as seen up to `at`, the newest memory the page
@@ -1585,12 +2053,14 @@ class Server(ThreadingHTTPServer):
         self.remembered.clear()
         return self._changed(answer, view)
 
-    def memories_to_tidy(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def memories_to_tidy(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         """The viewer's memories that nearly repeat each other, and those that
         no thread of its opened."""
-        return self.tidying.document(view)
+        if not follows:
+            self.tidying.shelves.look_again()
+        return self.tidying.put_in_order(view, self.ask("memory-tidy", view, follows=follows))
 
-    def keep_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def keep_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any] | changes.Document:
         """Keep the memory or group `id` out of what there is to tidy, or no
         longer; `all` with false keeps none any longer."""
         keep = body.get("keep")
@@ -1624,7 +2094,7 @@ class Server(ThreadingHTTPServer):
     def upgrade(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Installs the version `to` that a button named, in a process that
         stops this server and starts the new one, and answers with this
-        machine's row as it is then."""
+        machine's row as it is then, None when that can't be told."""
         to, vault = _text(body, "to", _ID_CHARS), self.config.vault_path
         pin = Vault.of(self.config).pin.version
         try:
@@ -1635,7 +2105,10 @@ class Server(ThreadingHTTPServer):
             refusals.record(vault, account=view.account if view else access.PERSONAL, action="upgrade", path="", zone=None,
                             rule=f"back to {to}", surface="ui")
             raise Refused(403, "Only the personal account goes back to an older version.") from None
-        return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        try:
+            return {"update": updates.row(vault, pin, view is None, changes.Sources())}
+        except (OSError, ValueError):
+            return {"update": None}
 
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the
@@ -1654,10 +2127,21 @@ class Server(ThreadingHTTPServer):
         viewer = view.account if view else access.PERSONAL
         return self._with_look(threadpage.save_settings(self.config.vault_path, viewer, wanted), view)
 
-    def look(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def fold_group(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Remember a group as open or folded. Any id is taken: whether T3
+        Code has such a group is nothing an account is told here."""
+        group, is_open = body.get("group"), body.get("open")
+        if not isinstance(group, str) or not threadgroups.GROUP_ID.fullmatch(group):
+            raise Refused(400, "group is the id of a group of T3 Code's.")
+        if not isinstance(is_open, bool):
+            raise Refused(400, "open is true or false.")
+        threadpage.fold_group(self.config.vault_path, view.account if view else access.PERSONAL, group, is_open)
+        return {"ok": True}
+
+    def look(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         """The account's theme in both appearances, the themes it may pick,
         and its settings."""
-        return self._with_look(threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL), view)
+        return self.ask("look", view, follows=follows)
 
     def _with_look(self, kept: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """A kept theme the account may no longer use is named as the one it gets."""
@@ -1710,17 +2194,16 @@ class Server(ThreadingHTTPServer):
         interface = Vault.of(self.config).interface
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
-        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits,
-                                     home.DRAFT_DAYS, today)
+
+        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits, home.DRAFT_DAYS, today)
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
-            if (view.account, id) in self.offered:
+            if share.is_unsure or (view.account, id) in self.offered:
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")
-        unread = gone and pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1]
-        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if unread else pending.ResolveReport(unknown=gone)
+        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if share.is_unsure else pending.ResolveReport(unknown=gone)
         if not (share.approve or share.discard):
             return _draft_answer(missing, [])
         try:
@@ -1751,26 +2234,11 @@ class Server(ThreadingHTTPServer):
             return {"vault files read": vault.files_read, "vault walks": vault.walks, "documents built": self.documents.built,
                     **self.counted}
 
-    def process_request(self, request: Any, client_address: Any) -> None:
-        with self.idle:
-            self.busy += 1
-        super().process_request(request, client_address)
-
-    def process_request_thread(self, request: Any, client_address: Any) -> None:
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            with self.idle:
-                self.busy -= 1
-                self.idle.notify_all()
-
-    def handle_error(self, request: Any, client_address: Any) -> None:
-        """A browser that hung up mid-answer is no error to report."""
-
     def finish(self) -> None:
         """Take no new request and let the running ones end. A second Ctrl-C
         stops the waiting."""
         self.session.hand_over()
+        self.host.finish()
         self.t3.stop()
         self.warmer.stop()
         self.inputs.stop()
@@ -1841,10 +2309,10 @@ def _reading(view: AccountView | None, sources: changes.Sources) -> AccountView 
     return view and dataclasses.replace(view, scan=sources.scan)
 
 
-_Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] | changes.Document]
-_FOLLOWED: dict[str, Callable[[Server, dict[str, Any], AccountView | None, bool], dict[str, Any] | changes.Document]] = {
-    "/api/thread": Server.thread, "/api/active": Server.active, "/api/project": Server.project}
-"""The documents a page follows, beside those it loads with a GET."""
+_Route = Callable[..., dict[str, Any] | changes.Document]
+_FOLLOWED = frozenset({"/api/thread", "/api/active", "/api/project", "/api/note", "/api/objectives", "/api/memories", "/api/memory-tidy"})
+"""The documents a page follows, beside `/api/look` and those it loads with a
+GET: these routes take `follows`."""
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/routine": Server.routine, "/api/unnamed": Server.unnamed,
@@ -1853,7 +2321,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
-    "/api/look": Server.look, "/api/seen": Server.seen,
+    "/api/look": Server.look, "/api/seen": Server.seen, "/api/fold-group": Server.fold_group,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact, "/api/capture": Server.capture,
@@ -1861,8 +2329,35 @@ _ROUTES: dict[str, _Route] = {
     "/api/memory-tidy": Server.memories_to_tidy, "/api/memory-keep": Server.keep_memory,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
+_ASKS_FOR_NOTHING = ("/api/ping", "/api/bye")
 _LEAVING = ("/api/bye", "/api/capture", "/api/drafts")
 """What a tab still sends as it closes or reloads, without its key."""
+_MACHINES: dict[str, Callable[[Server, dict[str, Any], Login], dict[str, Any]]] = {
+    "/api/machines/state": Server.machines, "/api/machines/switch": Server.turn_door, "/api/machines/code": Server.new_code,
+    "/api/machines/remove": Server.unpair, "/api/machines/pair": Server.pair, "/api/machines/open": Server.open_machine,
+}
+"""What the page asks its own server about the owner's other machines."""
+_MACHINES_FOR_EACH = ("/api/machines/state", "/api/machines/open")
+"""Of these, what a login that can't change access may ask too."""
+
+AT_BOTH = frozenset({
+    "/api/login", "/api/hello", "/api/home", "/api/refresh", "/api/changes", "/api/ping", "/api/bye",
+    "/api/thread", "/api/active", "/api/split", "/api/routine", "/api/unnamed", "/api/load-tree", "/api/inputs",
+    "/api/note", "/api/image", "/api/project", "/api/decisions", "/api/roadmap", "/api/search", "/api/objectives",
+    "/api/memories", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-tidy", "/api/memory-keep",
+    "/api/sync", "/api/settings", "/api/fold-group", "/api/look", "/api/seen", "/api/count", "/api/drafts", "/api/capture",
+    "/api/context-settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact"})
+"""What a page asks, wherever it is shown, beside its own files. A new route
+goes into one of these three lists (`tests/test_ui_server.py` names one that
+is in none), and until it does the door refuses it. A sync that pushes access
+files is asked only here."""
+ONLY_HERE = ("/control/", accesspage.PREFIX, "/api/machines/", "/api/upgrade")
+"""What is done at the machine itself: each of these and all below them."""
+ONLY_AT_THE_DOOR = ("/door/pair", "/door/open")
+"""What another machine's server asks (erudition/door.py)."""
+_MACHINES_ASK: dict[str, Callable[[Server, dict[str, Any], door.Origin], dict[str, Any]]] = {
+    "/door/pair": lambda server, body, address: server.host.asked_to_pair(body, address),
+    "/door/open": lambda server, body, address: server.host.asked_to_open(body, address, server.visitors_token)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1892,15 +2387,32 @@ class Handler(BaseHTTPRequestHandler):
 
     login: Login | None = None
     """What the request's key was given for, once that is known."""
+    visit: door.Visit | None = None
+    """How that login came by the door, if it did."""
+
+    @property
+    def port(self) -> int:
+        """Where the request came in."""
+        return self.server.server_port
+
+    @property
+    def origin(self) -> str:
+        return self.server.origin
+
+    def _is_let_in(self) -> bool:
+        """Only at the page's own address, and never by way of Tailscale,
+        which writes who asks: another machine gets in at the door alone."""
+        is_from_elsewhere = any(name.lower().startswith("tailscale-") for name in self.headers)
+        return self.headers.get_all("Host") == [f"{LOOPBACK}:{self.port}"] and not is_from_elsewhere
 
     def _answer(self, respond: Any) -> None:
         path = urlsplit(self.path).path
         try:
-            if self.headers.get("Host") != f"{LOOPBACK}:{self.server.server_port}":
+            if not self._is_let_in():
                 raise Refused(403, "Wrong host.")
             respond(path)
         except Refused as exc:
-            if path.startswith(("/api/", "/control/")):
+            if path.startswith(("/api/", "/control/", "/door/")):
                 self._json({"error": str(exc), **({"reason": exc.reason} if exc.reason else {})}, exc.status)
             else:
                 self._html(exc.status, html.escape(str(exc)))
@@ -1910,10 +2422,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 404)
         except changes.NotBuilt as exc:
             tag = failed_tag(exc, self.login.account if self.login else "")
-            busy = isinstance(exc.why, TimeoutError)
+            busy = isinstance(exc.why, TimeoutError | Held)
             self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
+        except Held:
+            self._json({"error": _VAULT_BUSY}, 503)
         except Exception as exc:  # noqa: BLE001
             self._json({"error": self._unexpected(exc)}, 500)
 
@@ -1954,7 +2468,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _login(self, body: dict[str, Any]) -> None:
         token = body.get("token")
-        given = self.server.session.log_in(token) if isinstance(token, str) else None
+        given = self.server.session.log_in(token, self.port) if isinstance(token, str) else None
         if given is None:
             raise Refused(403, _LOGGED_OUT, "login")
         key, login = given
@@ -1962,7 +2476,16 @@ class Handler(BaseHTTPRequestHandler):
         if login.thread:
             with contextlib.suppress(OSError):
                 threadpage.mark_opened(self.server.config.vault_path, login.thread)
-        self._json({"key": key, "thread": login.thread})
+        kept = self.server.session.kept(hash_of(key), self.port)
+        self.visit = kept.visit if kept else None
+        self._json({"key": key, "thread": login.thread, "elsewhere": self._elsewhere()})
+
+    def _elsewhere(self) -> dict[str, str] | None:
+        """For a page that another machine shows: whose page it is, and the
+        visitor's name, its own page and its vault's folder. It is said beside
+        the documents, which every viewer of an account gets the same."""
+        visit = self.visit
+        return {"host": self.server.host.name, "visitor": visit.visitor, "page": visit.page, "vault": visit.vault} if visit else None
 
     def _control(self, path: str, body: dict[str, Any]) -> None:
         session = self.server.session
@@ -1987,32 +2510,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"open": session.is_open(Login(account, thread))})
         raise Refused(404, "Nothing here.")
 
-    def _post(self, path: str) -> None:
-        if self.headers.get("Origin") != self.server.origin:
+    def _must_be_a_pages(self) -> None:
+        """What another site's page can't send."""
+        if self.headers.get_all("Origin") != [self.origin]:
             raise Refused(403, "Wrong origin.")
         if (self.headers.get("Content-Type") or "").partition(";")[0].strip().lower() != "application/json":
             raise Refused(415, "Only JSON.")
+
+    def _post(self, path: str) -> None:
+        self._must_be_a_pages()
         session = self.server.session
         if path.startswith("/control/"):
-            if not _same(self.headers.get(CONTROL_HEADER), session.control):
+            if not same(self.headers.get(CONTROL_HEADER), session.control):
                 raise Refused(403, "Wrong control secret.")
             return self._control(path, self._document())
         if path == "/api/login":
             return self._login(self._document())
         if path == "/api/hello":
-            return self._json(self.server.hello(self._document()))
+            return self._json(self.server.hello(self._document(), self.origin, self.port))
         view = self._viewer(may_leave=path in _LEAVING)
         if path.startswith(accesspage.PREFIX):
             return self._access(path)
+        if path.startswith("/api/machines/"):
+            return self._machines(path)
         body = self._document()
+        if path == "/api/look":
+            look = self.server.look(body, view, self._follows())
+            return self._json({**look.content, "elsewhere": self._elsewhere()}, tag=look.tag)
         if path == "/api/refresh":
             session.seen()
             return self._json(self.server.refresh(view))
         if path in _ROUTES:
             try:
-                if path in _FOLLOWED:
-                    return self._json(_FOLLOWED[path](self.server, body, view, self._follows()))
-                return self._json(_ROUTES[path](self.server, body, view))
+                follows = {"follows": True} if path in _FOLLOWED and self._follows() else {}
+                return self._json(_ROUTES[path](self.server, body, view, **follows))
             except TimeoutError:
                 raise Refused(503, _VAULT_BUSY) from None
         if path not in ("/api/ping", "/api/bye", "/api/changes"):
@@ -2025,7 +2556,10 @@ class Handler(BaseHTTPRequestHandler):
         if sign_out and self.headers.get(KEY_HEADER) is None:
             raise Refused(403, "Only the key signs out.")
         assert self.login is not None
-        (session.closed if path == "/api/bye" else session.seen)(page, Login(self.login.account, thread))
+        if path == "/api/bye":
+            session.closed(page)
+        else:
+            session.seen(page, Login(self.login.account, thread), self.visit is not None)
         if path == "/api/changes":
             return self._json(self.server.tags(body, view))
         if path == "/api/bye":
@@ -2045,11 +2579,22 @@ class Handler(BaseHTTPRequestHandler):
         if route is None:
             raise Refused(404, "Nothing here.")
         try:
-            return self._json(route(self.server.access_desk, _hash(self.headers.get(KEY_HEADER) or ""), body))
+            return self._json(route(self.server.access_desk, hash_of(self.headers.get(KEY_HEADER) or ""), body))
         except accesspage.Refusal as exc:
             raise Refused(exc.status, str(exc)) from None
         except TimeoutError:
             raise Refused(503, _VAULT_BUSY) from None
+
+    def _machines(self, path: str) -> None:
+        assert self.login is not None
+        if not door.RELEASED:
+            raise Refused(403, door.NOT_RELEASED, "unreleased")
+        if path not in _MACHINES_FOR_EACH and not self.server.may_change_access(self.login):
+            raise Refused(403, _NOT_FROM_HERE)
+        ask = _MACHINES.get(path)
+        if ask is None:
+            raise Refused(404, "Nothing here.")
+        self._json(ask(self.server, self._document(), self.login))
 
     def _read_body(self) -> bytes:
         length = self.headers.get("Content-Length") or ""
@@ -2077,15 +2622,18 @@ class Handler(BaseHTTPRequestHandler):
         key, or, where a tab `may_leave`, of what it says instead."""
         key, session = self.headers.get(KEY_HEADER), self.server.session
         if key is None and may_leave:
-            hash = session.leaving(self.headers.get(LEAVING_HEADER) or "", self.server.origin)
+            hash = session.leaving(self.headers.get(LEAVING_HEADER) or "", self.origin, self.port)
         else:
-            hash = _hash(key or "")
-        self.login = self.server.login_of(hash)
-        if self.login is None:
+            hash = hash_of(key or "")
+        kept = self.server.login_of(hash, self.port)
+        if kept is None:
             raise Refused(403, _LOGGED_OUT, "login")
+        self.login, self.visit = kept.login, kept.visit
         view = self.server.view_of(self.login.account)
         self.server.session.used()
         self.server.t3.asked(self.login.account)
+        if urlsplit(self.path).path not in _ASKS_FOR_NOTHING:
+            self.server.t3.lists.wanted(self.login.account)
         return view
 
     def _json(self, document: dict[str, Any] | changes.Document, status: int = 200, tag: str | None = None) -> None:
@@ -2108,16 +2656,68 @@ class Handler(BaseHTTPRequestHandler):
         self.server.tally(bytes_sent=len(body))
 
 
+class DoorHandler(Handler):
+    """A request that came in at the door, and so from another machine. Who
+    isn't its owner, come by way of Tailscale to the door's address, gets one
+    answer whatever they ask. What isn't in a list of the door's is done at
+    this machine only."""
+
+    def __init__(self, request: Any, client_address: Any, page: Server, port: int):
+        self._came_in_at = port
+        super().__init__(request, client_address, page)
+
+    @property
+    def port(self) -> int:
+        return self._came_in_at
+
+    @property
+    def origin(self) -> str:
+        return str(self.address)
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        self._html(403, _NOT_LET_IN)
+
+    def _is_let_in(self) -> bool:
+        return True
+
+    def _answer(self, respond: Any) -> None:
+        address = self.server.host.lets_in(self.port, self.command == "POST", self.headers)
+        if address is None:
+            return self._html(403, _NOT_LET_IN)
+        self.address = address
+        super()._answer(respond)
+
+    def _get(self, path: str) -> None:
+        if path != "/" and path.removeprefix("/") not in self.server.static:
+            self._must_be_asked_here(path in AT_BOTH)
+        super()._get(path)
+
+    def _post(self, path: str) -> None:
+        self._must_be_asked_here(path in AT_BOTH or path in ONLY_AT_THE_DOOR)
+        if path == "/api/sync":
+            self._must_be_asked_here(self._document().get("push_access") is None)
+        if path not in ONLY_AT_THE_DOOR:
+            return super()._post(path)
+        self._must_be_a_pages()
+        self._json(_MACHINES_ASK[path](self.server, self._document(), self.address))
+
+    def _must_be_asked_here(self, is_so: bool) -> None:
+        if not is_so:
+            raise Refused(403, f"Do this at {self.server.host.name}.", "elsewhere")
+
+    def _viewer(self, may_leave: bool = False) -> AccountView | None:
+        view = super()._viewer(may_leave)
+        assert self.visit is not None
+        self.server.host.used(self.visit.pairing)
+        return view
+
+
 def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = False) -> str:
     """A text of the request; `empty` lets any through."""
     value = body.get(name)
     if not isinstance(value, str) or not (empty or 0 < len(value) <= longest):
         raise Refused(400, f"{name} is missing.")
     return value
-
-
-def _same(given: str | None, secret: str) -> bool:
-    return hmac.compare_digest((given or "").encode(), secret.encode())
 
 
 def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any]) -> dict[str, Any] | None:
@@ -2258,20 +2858,8 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
     return bool(answer and answer.get("open"))
 
 
-def _write_private(path: Path, text: str) -> None:
-    """Replace `path` with a file that only this OS user can read, from its first byte."""
-    temp = path.with_name(f".{path.stem}-{os.getpid()}.tmp")
-    temp.unlink(missing_ok=True)
-    try:
-        with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as f:
-            f.write(text)
-        dailynote._retrying(lambda: os.replace(temp, path), temp)
-    finally:
-        temp.unlink(missing_ok=True)
-
-
 def _write_state(path: Path, server: Server, account: str) -> None:
-    _write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
+    write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
                                      "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
 
 
@@ -2307,7 +2895,7 @@ def _show(link: str, no_open: bool, opened: str) -> None:
 
 def serve(
     config: EruditionConfig, account: str, no_open: bool, limits: Limits, doctor_command: tuple[str, ...],
-    background: bool = False,
+    background: bool = False, way: door.Way | None = None,
 ) -> int:
     """`background`: started by `link_for`, which asks for the links; this
     process's output goes to a file, so it prints none."""
@@ -2321,7 +2909,7 @@ def serve(
             link = _running_link(path, limits, account)
         if link is None:
             address = Address(config.vault_path)
-            server = Server(config, limits, doctor_command, address.ports(may_answer_yet), background, account)
+            server = Server(config, limits, doctor_command, address.ports(may_answer_yet), background, account, way, may_answer_yet)
             address.keep(server.server_port)
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
             _write_state(path, server, account)
@@ -2341,7 +2929,7 @@ def serve(
     return 0
 
 
-def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str, ...] = DOCTOR) -> int:
+def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str, ...] = DOCTOR, way: door.Way | None = None) -> int:
     parser = argparse.ArgumentParser(prog="erudition ui", description="Open the home screen in your browser.")
     parser.add_argument("--no-open", action="store_true", help="print the login link instead of opening the browser")
     parser.add_argument("--link", action="store_true",
@@ -2363,7 +2951,7 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
             thread = os.environ.get("T3CODE_THREAD_ID") or None
             print(link_for(config.vault_path, account.id, thread, time.monotonic() + limits.link_wait, limits), flush=True)
             return 0
-        return serve(config, account.id, args.no_open, limits, doctor_command, args.background)
+        return serve(config, account.id, args.no_open, limits, doctor_command, args.background, way)
     except (RuntimeError, OSError, ValueError) as exc:
         if account is None or account.kind == "personal":
             print(f"⚠️ {exc}")

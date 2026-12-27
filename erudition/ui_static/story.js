@@ -4,6 +4,7 @@ import {S, address, draw, drawSoon} from "./state.js";
 import {h, btn, bad, muted, fold, flip} from "./dom.js";
 import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./format.js";
 import {read} from "./server.js";
+import {beside} from "./live.js";
 
 /* Text the page didn't write, beside text it did: neither turns the other's
    direction. */
@@ -96,14 +97,16 @@ function reads({kind, notes, first: at}) {
    comes by itself, the older one stays without a word; `again` is a person's
    second try. */
 const unnamed = new Map();
-async function askUnnamed(thread, one, context, again = false) {
+async function askUnnamed(thread, one, context, again = false, limit = undefined) {
   const key = `${thread} ${one.at}`, own = unnamed.get(key) ?? {};
   const at = `${one.unnamed} ${context?.tokens}`;
-  if (own.asking || own.for === at && !again) return;
+  if (own.asking) return again && !limit ? draw() : undefined;
+  if (own.for === at && !again) return;
   unnamed.set(key, Object.assign(own, {asking: true, for: at, error: null}));
-  if (again || !own.said) draw();
-  const said = await read("/api/unnamed", {thread, at: one.at});
+  if (!limit && (again || !own.said)) draw();
+  const said = await read("/api/unnamed", {thread, at: one.at}, limit);
   Object.assign(own, {asking: false}, said.error ? {error: said.error} : {said});
+  beside(`unnamed ${key}`, said, longer => askUnnamed(thread, one, context, true, longer), () => S.route.name === "thread" && (S.route.arg || S.thread) === thread);
   drawSoon();
 }
 function unnamedPart(one, context) {

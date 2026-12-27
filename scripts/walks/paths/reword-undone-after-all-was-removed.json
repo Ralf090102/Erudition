@@ -1,0 +1,14 @@
+{
+  "name": "an objective is reworded, another program removes them all, and the person takes the rewording back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "press", "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "type", "k": "text reword 1", "tab": 0, "text": "typedx1x", "send": true, "then": 0.6},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 28665},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click"}
+  ]
+}

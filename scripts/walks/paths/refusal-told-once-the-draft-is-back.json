@@ -1,0 +1,13 @@
+{
+  "name": "an approval is refused while its Daily can't be read: the draft says so once it can",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "press", "tab": 0, "k": "edit d7", "how": "Space"},
+    {"do": "outside", "what": "a file is held", "n": 14680, "about": "d7"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
+    {"do": "press", "tab": 0, "k": "save draft d7", "how": "click", "then": 9.0},
+    {"do": "wait", "then": 20.0}
+  ]
+}

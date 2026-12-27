@@ -1,0 +1,10 @@
+{
+  "name": "a change of access comes to wait for its owner while Settings are open: they show it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "the approved access is broken", "n": 1},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "outside", "what": "a change of access waits", "n": 2}
+  ]
+}

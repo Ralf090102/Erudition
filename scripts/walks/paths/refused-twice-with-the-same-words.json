@@ -1,0 +1,10 @@
+{
+  "name": "two lines for the inbox are refused with the same words, one after the other",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "server", "what": "is killed"},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x", "send": true, "then": 7.0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx2x", "send": true, "then": 9.0}
+  ]
+}

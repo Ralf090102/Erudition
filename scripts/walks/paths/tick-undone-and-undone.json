@@ -1,0 +1,12 @@
+{
+  "name": "an objective is ticked in its project, and its Undo is undone twice",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Menu/Menu.md"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Menu/Menu.md Taste the plum cake zql4plum", "how": "Space"},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "toast 2", "how": "click"},
+    {"do": "press", "tab": 0, "k": "toast 3", "how": "click"}
+  ]
+}

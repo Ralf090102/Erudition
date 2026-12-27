@@ -1,0 +1,16 @@
+{
+  "name": "midnight, a restart and a new version, with everything read before",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "read", "tab": 0, "what": "memories"},
+    {"do": "read", "tab": 0, "what": "search oven"},
+    {"do": "read", "tab": 0, "what": "note 01-Projects/Bakery/Oven.md"},
+    {"do": "read", "tab": 0, "what": "inputs 01-Projects/Bakery/Bakery.md"},
+    {"do": "read", "tab": 0, "what": "load-tree thread-shop"},
+    {"do": "night"},
+    {"do": "server", "what": "starts again"},
+    {"do": "server", "what": "comes back in a new version"},
+    {"do": "outside", "what": "a note is renamed", "n": 0}
+  ]
+}

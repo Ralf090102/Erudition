@@ -1,0 +1,12 @@
+{
+  "name": "the answer for one view comes after another was opened",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "how": "slow", "on": "read", "then": 0, "ms": 3000, "times": 2},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects%2FBakery%2FBakery.md", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/", "then": 0},
+    {"do": "wait", "then": 6}
+  ]
+}

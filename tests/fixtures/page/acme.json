@@ -7,7 +7,8 @@
   "status": 200,
   "answer": {
    "key": "<key>",
-   "thread": "thread-bakery"
+   "thread": "thread-bakery",
+   "elsewhere": null
   }
  },
  {
@@ -50,7 +51,9 @@
       "this_machine": false,
       "state": "failed",
       "threads": null,
-      "last_seen": "2026-03-09T20:00:00Z"
+      "last_seen": "2026-03-09T20:00:00Z",
+      "has_page": false,
+      "paired": false
      }
     ],
     "account": {
@@ -142,6 +145,7 @@
    },
    "viewer": "acme",
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -1997,6 +2001,7 @@
      "link": "https://app.t3.codes/threads/env-page/thread-bakery"
     }
    ],
+   "grouped": [],
    "problems": []
   }
  },
@@ -2072,7 +2077,8 @@
     }
    ],
    "cut": false,
-   "open": "<vault>/01-Projects/Bakery/Oven.md"
+   "open": "<vault>/01-Projects/Bakery/Oven.md",
+   "objectives": null
   }
  },
  {
@@ -2302,7 +2308,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -2348,7 +2355,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -2357,7 +2365,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -2366,7 +2375,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -2375,6 +2385,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -2555,7 +2569,8 @@
      }
     ],
     "total": 6,
-    "page": 0
+    "page": 0,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [
@@ -2570,7 +2585,8 @@
     "points": [],
     "total": 1,
     "more": 0
-   }
+   },
+   "grouped": []
   }
  },
  {
@@ -2648,7 +2664,8 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "total": 2
+    "total": 2,
+    "stamp": "1e4942cd1d12"
    },
    "waiting": {
     "items": [
@@ -2694,7 +2711,8 @@
     "items": [
      {
       "text": "Holiday menu page",
-      "line": "- [ ] Holiday menu page",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": null,
@@ -2703,7 +2721,8 @@
      },
      {
       "text": "Photos of the cakes",
-      "line": "- [ ] Photos of the cakes",
+      "before": "- [ ] ",
+      "after": "",
       "done": false,
       "done_on": null,
       "section": "Later",
@@ -2712,7 +2731,8 @@
      },
      {
       "text": "Order form",
-      "line": "- [x] Order form ✅ 2026-03-10",
+      "before": "- [x] ",
+      "after": " ✅ 2026-03-10",
       "done": true,
       "done_on": "2026-03-10",
       "section": null,
@@ -2721,6 +2741,10 @@
      }
     ],
     "writable": true,
+    "sections": [
+     null,
+     "Later"
+    ],
     "done": 1,
     "total": 3
    },
@@ -2864,7 +2888,8 @@
    "activity": {
     "items": [],
     "total": 6,
-    "page": 1
+    "page": 1,
+    "stamp": "99a9417718a1"
    },
    "links": {
     "nodes": [
@@ -2879,7 +2904,8 @@
     "points": [],
     "total": 1,
     "more": 0
-   }
+   },
+   "grouped": []
   }
  },
  {
@@ -3233,6 +3259,7 @@
      "version": "5465409f5fedc535db2e56b1befe277da6f4483bc413d55f5b31aeedf71253e5"
     }
    ],
+   "left_out": false,
    "trash": [],
    "new": {
     "items": [
@@ -3308,6 +3335,7 @@
   "status": 200,
   "answer": {
    "memories": [],
+   "left_out": false,
    "trash": [
     {
      "undo": "0a23972afd97076a1995a6d4ffe125ed",
@@ -3567,7 +3595,9 @@
       "this_machine": false,
       "state": "failed",
       "threads": null,
-      "last_seen": "2026-03-09T20:00:00Z"
+      "last_seen": "2026-03-09T20:00:00Z",
+      "has_page": false,
+      "paired": false
      }
     ],
     "account": {
@@ -3659,6 +3689,7 @@
    },
    "viewer": "acme",
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -4357,7 +4388,7 @@
         "name": "Read",
         "kind": "file",
         "tokens": 497,
-        "target": "<code>/Shop-Site/README.md",
+        "target": "./README.md",
         "target_kind": "path",
         "times": 1,
         "by": "model"
