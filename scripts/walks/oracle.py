@@ -1406,7 +1406,7 @@ class Judge:
                     self.claims.remove(claim)
                     self.late += claim.rights if claim.left else []
                     if claim.is_held and not claim.verb.startswith("undo"):
-                        self._hold(claim, claim.holds(), "it said so before the tab went", when=claim.left or self._refused(claim.about))
+                        self._hold(claim, claim.holds(), "it said so before the tab went", when=", refused as the tab went" if claim.left and claim.left == claim.amid else claim.left or self._refused(claim.about))
                     elif claim.is_held and not claim.others:
                         self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
                 continue

@@ -1,0 +1,11 @@
+{
+  "name": "A draft that another program settled a moment before is discarded, and the tab is closed: no page is left to say that it was handled elsewhere",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a draft is settled", "n": 26839, "about": "d9", "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d9"},
+    {"do": "close", "tab": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}
