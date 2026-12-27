@@ -559,6 +559,20 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
     assert page.evaluate("drawn") <= 3, page.evaluate("drawn")
 
 
+def check_an_image_that_never_comes_is_given_up(site: Callable[..., Site]) -> None:
+    """After the time that every document has, which is short here."""
+    def one(vault: Path) -> None:
+        shop(vault)
+        (vault / "01-Projects/Bakery/p.png").write_bytes(picture(60, 10))
+        ui_world.write(vault, OVEN, "# Oven\n\n![[p.png]]\n")
+
+    page = site(one, page_world).beside(SHOP)
+    page.evaluate("const real = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => real(ms === 20000 ? 1500 : ms)")
+    page.route("**/api/image*", lambda route: None)
+    go(page, f"#/note/{OVEN}")
+    page.locator("[data-image]", has_text="(it couldn't be shown)").wait_for(timeout=6_000)
+
+
 # --- v17/10: the other views in Ridge ------------------------------------------
 
 READING = "01-Projects/Bakery/Reading.md"

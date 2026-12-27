@@ -73,6 +73,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - After signing out at home first, the other machine's page still says that the login at home stays.
 - No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory, or when a held sync without files is told as one with files.
 - "Paired machines" tells days in UTC: before 08:00 in Manila the last use reads as yesterday's (read in the code, not seen).
+- **A switch's file that is held just after it changed** (v22's sweep): if another program holds `ui-machines.json` for more than five seconds before the server has read what it says now, the logins of the other machines' open tabs end, and a doctor run at that moment tells them that the page is closed. The next press on the machine's name opens it again; the address comes back with the next doctor run or server start.
 
 ## Tests and tools
 
@@ -99,6 +100,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **A page check that failed twice** (v22, beside other long runs): `every_control_there_is_answered` and `the_whole_way_from_the_switch_to_the_other_machines_page` each ended once in Chromium's ERR_TOO_MANY_RETRIES for a font that came through the checks' stand-in for Tailscale. Chromium says so of a request that it began 32 times, and it begins one anew after each certificate error; every request there met at least one. Since 2026-12-27 the checks' browser trusts the stand-in (`Tailnet.browser_args`), so none is begun twice. The failure was never brought about on purpose: if it comes again, that wasn't the cause.
 - A settings file that its own owner may not read is refused at each change; 0.24.1 replaced it, with all that it held.
 - `uv tool upgrade --reinstall` fails after an install of Erudition's own, and uv names the setting. Belongs in the README's Recovery section.
+- A message that a person sent under one of T3 Code's notices, and that has a line "User message:" of its own, is shown and digested from that line on. Cutting at the first such line would cut the notices that quote another agent, which is commoner (v22's sweep).
 
 ## Not now, by the user
 
