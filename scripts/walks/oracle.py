@@ -1329,7 +1329,7 @@ class Judge:
             new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
-            if claim.toast and self._is_anothers_failure(claim, them, look):
+            if claim.toast and self._is_anothers_failure(claim, look):
                 claim.not_its |= {text for text in new if claim.failed.search(text)}
                 new = [text for text in new if text not in claim.not_its]
             said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out]
@@ -1396,11 +1396,13 @@ class Judge:
             else:
                 claim.heard = new
 
-    def _is_anothers_failure(self, claim: Claim, them: list[Claim], look: Look) -> bool:
-        """Whether the server refused another one of this kind, or never had it, and nothing says so of this one."""
-        def failed(one: Claim) -> bool:
-            return any(change["end"] not in ("", "done") for change in self.requests(one, look))
-        return ASKS[claim.verb][1] and not failed(claim) and any(one is not claim and one.tab == claim.tab and one.verb == claim.verb and failed(one) for one in them) if claim.verb in ASKS else False
+    def _is_anothers_failure(self, claim: Claim, look: Look) -> bool:
+        """Whether a question of this kind failed since that was about something
+        else, also one from long before, and none about this did."""
+        path, names = ASKS.get(claim.verb, ("", False))
+        own = self.requests(claim, look)
+        failed = [change for change in look.sent if names and change["path"].startswith(path) and change["end"] not in ("", "done")]
+        return not any(change in own for change in failed) and any(change["ended"] / 1000 >= claim.began for change in failed)
 
     def _is_mistaken(self, claim: Claim, says: str) -> None:
         """A draft that waits was taken for handled."""
