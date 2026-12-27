@@ -35,7 +35,7 @@ HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 one grant lends it, and of its own things, which end with its access."""
 LONG_TEXT = "{}" + " and more of it" * 12
 """What a person types now and then: longer than a line of the page."""
-LENT_LINE, OWN_DRAFT = f"{LENT}good", f"{OWN}holiday"
+LENT_LINE, OWN_DRAFT, OWN_MEMORY = f"{LENT}good", f"{OWN}holiday", f"{OWN}deploy"
 LOGGED = {LENT_LINE: "shared/menu", OWN_DRAFT: "professional/acme"}
 """The marks that stand in a line of the Log and in a draft, each with the zone
 of its project: whoever may log there is told of them."""
@@ -230,7 +230,7 @@ MEMORIES = {
     "home/.claude/projects/-code-garden/memory/hose.md": f"---\nname: The hose {HIDDEN}hose\ndescription: It leaks, {HIDDEN}leaks.\n---\n\nIt leaks at the tap {HIDDEN}tap when the water is turned on too far, so open it half and close it at the wall before night.\n",
     "home/.claude/projects/-code-garden/memory/twin.md": f"---\nname: The hose again {HIDDEN}again\ndescription: It leaks, {HIDDEN}leaks.\n---\n\nIt leaks at the tap {HIDDEN}tap when the water is turned on too far, so open it half and close it at the wall before night. Always.\n",
     "home/.claude-acme/projects/-code-shop/memory/deploy.md":
-        f"---\nname: Deploying the shop\ndescription: How it goes live, {OWN}deploy.\n---\n\nPush to main, then wait for the oven page.\n",
+        f"---\nname: Deploying the shop\ndescription: How it goes live, {OWN_MEMORY}.\n---\n\nPush to main, then wait for the oven page.\n",
     "home/.claude-acme/projects/-code-shop/memory/labels.md": "---\nname: Labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm.\n",
     "home/.claude-acme/projects/-code-shop/memory/trays.md": "---\nname: Tray labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm. Really.\n",
     "my-vault/Memory/style.md": f"---\nname: Writing style {HIDDEN}writing\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences {HIDDEN}short about the oven.\n",

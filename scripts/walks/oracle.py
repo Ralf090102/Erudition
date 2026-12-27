@@ -1215,11 +1215,14 @@ class Judge:
 
     def _is_given(self, mark: str, where: str, place: str) -> bool:
         """Whether the account may still know this, as access is approved now:
-        what lies in a zone that it may read, and of one where it may log the
-        lines of the Log and the drafts, where the page lists them."""
+        what lies in a zone that it may read, of one where it may log the lines
+        of the Log and the drafts, where the page lists them, and its own
+        memories as long as it may do anything."""
         if not self.is_approved or _is_hidden(mark):
             return False
         zones = self._access(world.APPROVED).get(world.ACCOUNT, {})
+        if mark == world.OWN_MEMORY:
+            return any(zones.values())  # its memories lie in the account's own folder, and no zone gives them
         if mark.startswith(world.LENT) and "read" in zones.get("shared/menu", []):
             return True
         return "log" in zones.get(world.LOGGED.get(mark, ""), []) and bool(LISTED[mark].fullmatch(f"{place}/{where}"))
