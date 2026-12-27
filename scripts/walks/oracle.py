@@ -900,13 +900,12 @@ class Judge:
         rel, words = self._objective(rest)
         self.ticked[tab] = self.last[tab].at
         self.ticked_in.setdefault(tab, set()).add(words)
-        was, day = objective_counts(self.before.get(rel, ""), words), around.today(self.stage)
+        was, day, own = objective_counts(self.before.get(rel, ""), words), around.today(self.stage), list[Claim]()
 
         def holds() -> str | None:
             text = self.disk().get(rel, "")
             now, step = objective_counts(text, words), 1 if is_ticked else -1
-            claim = next((one for one in self.claims if one.verb == "tick" and one.about == rest), None)
-            if claim and claim.others and now[not is_ticked] <= was[not is_ticked]:
+            if own and own[0].others and now[not is_ticked] <= was[not is_ticked]:
                 return None
             if now != (was[0] - step, was[1] + step):
                 return f"{was} of these lines were open and done, now {now}"
@@ -914,18 +913,20 @@ class Judge:
 
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
                     lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.tick(tab, rel, words), asks=words)
+        own.append(self.claims[-1])
         if self.place(self.last[tab]) == "project":
             self.claims[-1].again = "Unticked." if is_ticked else "Ticked."
 
     def _claim_move(self, tab: int, rest: str, says: str) -> None:
         rel, words = self._objective(rest)
         target = says.removeprefix("Move to ")
-        text = self.before.get(rel, "")
+        text, own = self.before.get(rel, ""), list[Claim]()
         was = section_of(text, words)
 
         def holds() -> str | None:
             now = section_of(after := self.disk().get(rel, ""), words)
-            if not (now.count(target) > was.count(target) or target in now and target == "Now"):
+            is_twice = own and own[0].others  # the first press may have done it before the second
+            if not (now.count(target) > was.count(target) or target in now and (target == "Now" or is_twice)):
                 return f"it stands under {now or 'nothing'}"
             return comes_last(text, after, words, target)
 
@@ -934,6 +935,7 @@ class Judge:
             return "the line moved" if now != was else in_its_order(text, after)
 
         self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
+        own.append(self.claims[-1])
 
     def _was_added(self, tab: int, is_it: Callable[[Claim], bool]) -> None:
         """An objective that this tab added is changed there now: when it stands
