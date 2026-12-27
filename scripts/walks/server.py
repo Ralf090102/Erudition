@@ -557,7 +557,8 @@ class Try:
                     self._same(kind, about, *self._with_groups(held, until, lambda key=key, kind=kind, about=about: self.stage.ask(new["origin"], key, *TOPIC[kind](about))), is_told=bool(held.tag))
                 for what in splits_first(tab.read):
                     kind, _, about = what.partition(" ")
-                    self._same(kind, about, tab.read[what], self._ready(lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about))
+                    self._same(kind, about, *self._with_groups(tab.read[what], until, lambda key=key, kind=kind, about=about: self._ready(
+                        lambda key, path, body: self.stage.ask(new["origin"], key, path, body), key, kind, about)))
         finally:
             with suppress(ProcessLookupError):
                 os.killpg(new["pid"], signal.SIGKILL)
