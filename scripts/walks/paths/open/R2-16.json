@@ -1,0 +1,14 @@
+{
+  "name": ["R2", "approve, refused as the page loaded itself anew", ""],
+  "also": [["R2", "discard, refused as the page loaded itself anew", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 1.0},
+    {"do": "server", "what": "starts again", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "wait", "then": 9}
+  ],
+  "expected": "the page says that it is done, so it is so on the disk",
+  "seen": "the server began anew, so a work account's page loads itself anew as soon as the approval has its answer; that was a refusal, which nobody sees, and the draft waits as before"
+}

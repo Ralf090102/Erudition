@@ -77,6 +77,8 @@ class Look:
     """The questions that the server left without an answer, though it was there."""
     barrier: str = ""
     """What the next change would meet on its way to the server, as a step says it."""
+    born: float = 0
+    """When this page was loaded: another number says that it was loaded anew."""
     told: bool = True
     """Whether the server answered it since what it may not show changed."""
     writes: bool = False

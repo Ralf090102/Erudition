@@ -622,10 +622,21 @@ class Judge:
             self.typed.remove(one)
         gone = self.shut_out(tab) or (", as its page took the server for gone" if look and "has stopped" in look.out else ", as its server was gone when the tab went" if not self.stage.pid
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
-        for one in [one for one in self.typed if one.tab == tab]:
+        self._goes_with_its_page(tab, gone, look)
+
+    def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
+        for one in [one for one in self.typed if one.tab == tab and not one.is_left]:
             one.is_left, one.left = True, gone
-        for claim in [claim for claim in self.claims if claim.tab == tab and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
+        for claim in [claim for claim in self.claims if claim.tab == tab and not claim.is_left and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
             claim.is_left, claim.left = True, gone or (self._when(claim, look) if look else "")
+
+    def _loads_itself(self, looks: dict[int, Look]) -> None:
+        """A page loads itself anew when its server began anew: what it asked
+        for by then goes on, and what it had to say of it is gone."""
+        for number, look in looks.items():
+            was = self.last.get(number)
+            if was and was.born and look.born and was.born != look.born and any(claim.tab == number and claim.toast and not claim.is_left for claim in self.claims):
+                self._goes_with_its_page(number, ", refused as the page loaded itself anew" if was.barrier in ("refused", "failed") else "", None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
@@ -1200,6 +1211,7 @@ class Judge:
             if self.planned.get(tab, ([], False))[1]:
                 them = [*self.planned[tab][0], self._access(world.WANTED)]
                 self.planned[tab] = them, not any(text == "What changes is shown" for _, _, text in look.said)
+        self._loads_itself(looks)
         self._claims(looks, now, is_quiet)
         self._typed(looks, now, is_quiet)
         if is_quiet:
