@@ -807,7 +807,7 @@ def _begins_a_server(start, vault: Path) -> None:
 
 
 @pytest.mark.parametrize("does", [_begins_a_server, _stops_nobody, _ends_the_others_logins, _knows_no_open_thread])
-@pytest.mark.parametrize("port", [70000, -1, 0, True, 10**30])
+@pytest.mark.parametrize("port", [65536, 70000, -1, 0, True, 10**30])
 def test_a_state_file_without_a_port_names_no_server(start, vault, port, does):
     """Written by hand or by another program, for a process that runs."""
     says = {"pid": os.getpid(), "port": port, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
