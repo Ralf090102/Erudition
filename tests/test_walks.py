@@ -508,6 +508,17 @@ def test_a_path_that_is_known_to_fail_fails_as_it_did(asks, path: Path) -> None:
     assert found is not None and list(found.name) == held["name"]
 
 
+@forks
+def test_a_play_says_a_word_after_each_step(asks) -> None:
+    """A run ends a walker that says nothing for 45 seconds, and a play of
+    many steps takes longer than that when the machine is busy."""
+    from walks import server
+
+    heard: list[int] = []
+    server.play(asks, [OWNER, step("wait", then=1.0), ACCOUNT], tell=heard.append)
+    assert heard == [1, 2, 3]
+
+
 OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", account="acme", thread="thread-bakery")
 
 

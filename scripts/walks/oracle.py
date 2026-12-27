@@ -208,6 +208,8 @@ LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /a
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 UNREAD_DAILY = "Couldn't read a Daily note"
+UNAPPLIED = {"access back"}
+"""What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
 IS_GONE = "This is gone. Your text is still here"
 FORMS = ("draft ", "memory ", "reword ", "add ")
@@ -1226,7 +1228,7 @@ class Judge:
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
         for number, look in looks.items():
-            self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value}
+            self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value} | UNAPPLIED.intersection(look.keys())
         today = around.today(self.stage)
         if self.day and today != self.day:
             self.midnight = self.stage.elapsed
@@ -1628,8 +1630,8 @@ class Judge:
         return [one for one in self.typed if not one.is_exact and not one.is_sent]
 
     def is_unsaved(self, tab: int, look: Look) -> bool:
-        """Whether a text waits where this tab was before: it stood in a field
-        there, and no good answer came for it since. The server may have it
+        """Whether a text waits where this tab was before, or ticks that nobody
+        applied: it stood in a field there, and no good answer came for it since. The server may have it
         all the same, which the page can't know when the answer was lost."""
         left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
         return any(not any(one["end"] == "done" and json.dumps(value, ensure_ascii=False)[1:-1] in one["body"] for one in look.sent) for value in left)

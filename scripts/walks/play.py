@@ -25,7 +25,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map
-from walks.oracle import QUIET, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
+from walks.oracle import QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -239,7 +239,7 @@ class Try:
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
         if WAITS_FOR_TEXT in look.out and self.judge.no_more.get(number):
             return Finding("R4", "any, as what was being changed is gone", "the page is there again once the person is done with the text", f"it still says “{look.out[:120]}”, and nothing takes that text any more")
-        if WAITS_FOR_TEXT in look.out and ("access back" in look.keys() or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
+        if WAITS_FOR_TEXT in look.out and (UNAPPLIED.intersection(look.keys()) or any(value for key, value, _ in look.fields if key != "#q") or self.judge.is_unsaved(number, look)):
             self.told[number] = look.at
             return None
         if look.out and not (WAITS_FOR_TEXT in look.out and look.open):  # it waits for that answer too

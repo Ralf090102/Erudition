@@ -750,12 +750,13 @@ LOSES: dict[str, Callable[[set[str]], set[str]]] = {
 }
 
 
-def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None) -> tuple[Finding | None, Try]:
-    """Take these steps in a new world. The first finding, or the first one
-    named `wanted`; what `is_known` is passed over."""
+def play(stage: Asks, steps: Iterable[Step], wanted: Name | None = None, is_known: Callable[[Name], Any] | None = None, tell: Callable[[int], None] = lambda _: None) -> tuple[Finding | None, Try]:
+    """Take these steps in a new world, and `tell` how many were taken. The
+    first finding, or the first one named `wanted`; what `is_known` is passed over."""
     one = Try(stage)
-    for step in steps:
+    for number, step in enumerate(steps, 1):
         one.take(step)
+        tell(number)
         if found := first(one, wanted, is_known):
             return found, one
     return None, one
@@ -919,9 +920,11 @@ class Walker:
         return lot.choice(sorted(them, key=lambda one: self.done[name.format(one), account])[:6])
 
     def _new(self, stage: Asks, one: Finding, steps: list[Step]) -> None:
+        def tell(number: int) -> None:
+            self.say({"tries": number})
+
         def plays(them: list[Step], name: Name) -> tuple[list[Step], Finding] | None:
-            self.say({"tries": len(them)})
-            found, played = play(stage, them, name)
+            found, played = play(stage, them, name, tell=tell)
             return (played.steps, found) if found else None
 
         opened = [step for step in steps if step["do"] == "open"]
@@ -936,7 +939,7 @@ class Walker:
             self.say({"again": found.name})
             return
         self.told.add(found.name)
-        held = sum(play(stage, path, found.name)[0] is not None for _ in range(3))
+        held = sum(play(stage, path, found.name, tell=tell)[0] is not None for _ in range(3))
         self.say({"new": found.__dict__, "steps": path, "held": held, "walk": self.number, "of": len(steps)})
 
 
