@@ -35,7 +35,7 @@ import erudition
 import pace
 import page_world
 import ui_world
-from erudition import accesspage, doctor, door, home, logline, tailscale, ui
+from erudition import accesspage, doctor, door, home, logline, tailscale, ui, updates
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
@@ -785,6 +785,18 @@ def test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_numb
     assert state(vault)["pid"] == server.pid
 
 
+@pytest.mark.parametrize("began, runs", [("another time", False), ("its own time", True), (None, True)])
+def test_a_process_that_got_the_dead_servers_number_is_not_the_server(vault, began, runs):
+    """Windows gives a number away again at once: a new server had the dead
+    one's and waited two seconds for itself. A release before 0.25.0 wrote no
+    time, and where the system tells none the number is all there is."""
+    says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "began": updates.process_began(os.getpid()) if began == "its own time" else began}
+    begun = time.monotonic()
+    assert ui._is_reached(says, 1) is False
+    assert (time.monotonic() - begun > 1) is (runs and sys.platform == "win32")
+    assert ui._leaving(says, ui.Limits())() is runs
+
+
 def _stops_nobody(start, vault: Path) -> None:
     assert ui.stop_running(vault, 0.1) is None
 
@@ -1040,7 +1052,7 @@ def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
     """Its file names this process, which goes on."""
     in_background(start, vault)
     path = vault / ".erudition/ui.json"
-    path.write_text(json.dumps(state(vault) | {"pid": os.getpid()}), encoding="utf-8")
+    path.write_text(json.dumps(state(vault) | {"pid": os.getpid(), "began": None}), encoding="utf-8")
     begun = time.monotonic()
     assert ui.stop_running(vault, 0.5) is not None
     assert 0.5 <= time.monotonic() - begun < 5

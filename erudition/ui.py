@@ -939,11 +939,13 @@ def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
 
 
 def _runs(state: dict[str, Any]) -> bool:
-    """Whether a process of this machine has the number of the server that
-    `ui.json` named. One in WSL has its number there, and is reached from
-    Windows all the same."""
-    pid = state.get("pid")
-    return type(pid) is int and 0 < pid < 2**31 and logline._pid_alive(pid)
+    """Whether the process of the server that `ui.json` named runs on this
+    machine. One that only has its number began at another time; a release
+    before 0.25.0 wrote none. One in WSL has its number there, and is reached
+    from Windows all the same."""
+    pid, began = state.get("pid"), state.get("began")
+    return type(pid) is int and 0 < pid < 2**31 and logline._pid_alive(pid) and (
+        began is None or updates.process_began(pid) in (began, None))
 
 
 def _is_reached(state: dict[str, Any], within: float) -> bool:
@@ -2919,8 +2921,8 @@ def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
     state = _written_state(vault / WORKDIR / STATE)
     if state is None or _ask(state, "stop", Limits().probe, {}) is None:
         return None
-    pid, until = state.get("pid"), time.monotonic() + within
-    while isinstance(pid, int) and 0 < pid < 2**31 and logline._pid_alive(pid) and time.monotonic() < until:
+    until = time.monotonic() + within
+    while _runs(state) and time.monotonic() < until:
         time.sleep(0.05)
     return state
 
@@ -3032,8 +3034,8 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
 
 
 def _write_state(path: Path, server: Server, account: str) -> None:
-    write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
-                                     "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
+    write_private(path, json.dumps({"pid": os.getpid(), "began": updates.process_began(os.getpid()), "port": server.server_port,
+                                     "control": server.session.control, "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:

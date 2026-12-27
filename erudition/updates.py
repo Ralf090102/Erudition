@@ -127,7 +127,7 @@ class Run:
     def goes_on(self) -> bool:
         """The system gives the number of a process that ended to another one,
         which began later."""
-        return logline._pid_alive(self.pid) and (self.began is None or _began(self.pid) in (self.began, None))
+        return logline._pid_alive(self.pid) and (self.began is None or process_began(self.pid) in (self.began, None))
 
     def told_nothing(self, state: versions.State | None) -> bool:
         """Whether `state.json` says nothing of how it ended. That a run
@@ -389,13 +389,13 @@ def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[st
         how = ["--back"] if to == here.before else ["--to", to]
         (dailynote.ensure_workdir(vault / WORKDIR) / RUN_LOG).write_text("", encoding="utf-8")
         process = launch.launch_detached([*launch._this_install(), "upgrade", "--vault", str(vault), *how], vault, dict(env), RUN_LOG, vault)
-        run = Run(process.pid, _began(process.pid), to, _now(), here.state.text() if here.state else None)
+        run = Run(process.pid, process_began(process.pid), to, _now(), here.state.text() if here.state else None)
         # platform: on macOS and Linux a process that ended counts as running until its parent has asked how it ended, and its number is its own until then
         threading.Thread(target=process.wait, name="upgrade", daemon=True).start()
         run.write(vault)
 
 
-def _began(pid: int) -> str | None:
+def process_began(pid: int) -> str | None:
     """When the process with this number began, in words that no other one
     with the same number gets, also after a restart of the machine; None when
     the system doesn't tell."""
