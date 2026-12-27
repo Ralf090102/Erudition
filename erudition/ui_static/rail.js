@@ -6,7 +6,7 @@
    absent or the route fails it still names its places. */
 
 import {S, $, address, drawSoon, say, wouldLose} from "./state.js";
-import {h, failure, reason} from "./dom.js";
+import {h, bad, failure, reason} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
 import {loading, redraw} from "./live.js";
@@ -22,6 +22,8 @@ const narrow = matchMedia("(max-width: 899.98px)");
 /* The newest `/api/home` answer, from the rail's own asking or from Home's. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
+/* For a view that goes on showing what an older answer said. */
+export const notUpToDate = () => R.doc && R.failed ? bad(`Not up to date: ${R.failed}.`) : null;
 export function heard(doc) {
   R.doc = doc;
   R.failed = null;

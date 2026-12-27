@@ -28,11 +28,12 @@ export const listing = drafts => { D.listed = drafts; };
 /* Beside a thread its project's drafts come first. */
 export function draftsCard(found, project, known) {
   const own = item => item.project === project ? 0 : 1;
-  const drafts = found.filter(item => !hidden(item.id)).sort((a, b) => own(a) - own(b));
-  const [shown, more] = limited("drafts", drafts, MAX_BESIDE, item => !!editOf(item.id)), gone = editsWithout(drafts, known);
+  const drafts = found.filter(item => item.kind === "draft" && !hidden(item.id)).sort((a, b) => own(a) - own(b));
+  const unread = found.filter(item => item.kind !== "draft");
+  const [shown, more] = limited("drafts", drafts, MAX_BESIDE, item => !!editOf(item.id)), gone = editsWithout(drafts, known && !unread.length);
   D.listed = shown;
-  return drafts.length || gone.length ? card("needs", h("h2", {}, drafts.length > 1 ? `Waiting for you, ${drafts.length}` : "Waiting for you"),
-    gone, bulkBar(shown), shown.map(item => draftItem(item, shown.length > 1)), more) : null;
+  return drafts.length || gone.length || unread.length ? card("needs", h("h2", {}, drafts.length > 1 ? `Waiting for you, ${drafts.length}` : "Waiting for you"),
+    gone, bulkBar(shown), shown.map(item => draftItem(item, shown.length > 1)), more, unread.map(item => needItem(item, {}))) : null;
 }
 
 /* The open edits whose draft isn't in the list; `known` says the list could be read. */

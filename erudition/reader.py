@@ -34,7 +34,7 @@ from erudition import access, dailynote, lint, logline, search_index
 from erudition.access import AccountView
 from erudition.interface import Interface
 from erudition.manifest import folded, path_under
-from erudition.vaultscan import Scan
+from erudition.vaultscan import Scan, isnt_there
 
 Node = str | list[Any]
 Extra = tuple[str, str, str, str]
@@ -95,8 +95,8 @@ def note(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | No
     rel, path = files.locate(rel, _MARKDOWN)
     try:
         modified, text = path.stat().st_mtime, _read(path)
-    except OSError:
-        raise NoNote from None
+    except OSError as exc:
+        raise unreadable(exc) from None
     source = text.encode()
     cut = len(source) > MAX_SOURCE
     if cut:
@@ -121,11 +121,17 @@ def image(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | N
     try:
         with path.open("rb") as file:
             data = file.read(MAX_IMAGE + 1)
-    except OSError:
-        raise NoNote from None
+    except OSError as exc:
+        raise unreadable(exc) from None
     if len(data) > MAX_IMAGE:
         raise NoNote
     return IMAGE_TYPES[path.suffix.lower()], data
+
+
+def unreadable(why: OSError) -> Exception:
+    """What says that a file which was found couldn't be read: NoNote for one
+    that went in between, and `dailynote.Held` for one that is there."""
+    return NoNote() if isnt_there(why) else dailynote.Held("another program holds the file")
 
 
 def _read(path: Path) -> str:

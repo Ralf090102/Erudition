@@ -98,7 +98,7 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - A name on `changes.Sources.value` stands for one thing in every builder: documents of one moment share it. A new document joins `test_documents_of_one_look_are_what_each_is_alone`.
 - The look is followed in every view (`settings.followed`). Home carries `access_mark` and `machines_mark`, which say only that the owner's table or machines may have changed.
-- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. A note, Objectives and Memories use it; a project and a thread wait for the end of typing.
+- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. The answer to a question for news holds an account's `rights`, a keyed hash of its own ones: when that is another, the page reloads, and until a typed text is saved `drawSoon` waits for no typing (`isOutdated` in `server.js`) and everything told to `live.beside` is asked for again.
 
 **08 part D2**
 
@@ -119,3 +119,12 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 **08 part D2**
 
 - The bar is `panel` with `panel-text` also while an update that this tab saw begin installs.
+
+## From 09 and 03, for CLAUDE.md
+
+- Whoever writes something by what a file of `.erudition/` holds (that file with a change, a note, a commit) reads it with `dailynote.json_to_change`, which waits for a file that another program holds and raises `Held`; `read_json` takes such a file for empty, and is for what is only shown.
+- A fault that `scripts/walks/` finds gets a path in `paths/open/` and an entry in `known.json`; its name says rule, view and a cause that `oracle.py` checks, never `*` for a view. Whoever cures it moves its path up to `paths/`: `run.py --saved` is red while an open path holds.
+- What a view shows without following it (a roadmap, a tree, a search) is loaded with `read` and its answer told to `live.beside(name, said, load, isWanted, every)`: what the server couldn't give is asked for again, ever more seldom, while the view shows it. `read` gives up after `READ_MS`; `call`, for what a person did, waits.
+- `generated_at` is left out of a document's tag: whatever a view shows of the day or of time comes from another part of the document. A view that shows how long ago something was exports `ages()`, else it stands still while nothing changes.
+- A reader that found a note and then can't read it raises `reader.unreadable(exc)`, never `NoNote`: the page says "try again" and keeps what it had. `AccountView.projects` leaves out a project whose note can't be read; whoever tells an account that a draft isn't there asks `pending.unread_projects` first.
+

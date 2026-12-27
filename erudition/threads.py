@@ -396,7 +396,11 @@ def learn_own_thread(vault: Path, folder: Path) -> None:
 
 def _read_map(vault: Path) -> dict[str, Any]:
     """This machine's part of the map, empty when there is none to use."""
-    part = dailynote.read_json(vault / dailynote.WORKDIR / MAP).get(host_key())
+    return _part_of(dailynote.read_json(vault / dailynote.WORKDIR / MAP))
+
+
+def _part_of(everything: dict[str, Any]) -> dict[str, Any]:
+    part = everything.get(host_key())
     part = part if isinstance(part, dict) else {}
     projects, threads, linked = part.get("projects"), part.get("threads"), part.get("linked")
     return {"linked": {machine: {project: one for project, one in found.items() if _is_linked(one)}
@@ -431,8 +435,8 @@ def _change_map(vault: Path, change: Callable[[dict[str, Any]], dict[str, Any]])
     folder = dailynote.ensure_workdir(vault / dailynote.WORKDIR)
     path = folder / MAP
     with logline.file_lock(path.with_suffix(".lock")):
-        part = _read_map(vault)
+        everything = dailynote.json_to_change(path)
+        part = _part_of(everything)
         merged = change(part)
         if merged != part:
-            everything = {**dailynote.read_json(path), host_key(): merged}
-            dailynote.write_atomic(vault, path, json.dumps(everything, indent=1, sort_keys=True) + "\n")
+            dailynote.write_atomic(vault, path, json.dumps({**everything, host_key(): merged}, indent=1, sort_keys=True) + "\n")

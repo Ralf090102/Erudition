@@ -332,6 +332,7 @@ function view() {
   if (M.told && !M.told.isSaid) answer(null, M.told.text);
   return shown;
 }
+const HELD = "It may still be there, but it can't be read now. Your text is kept.";
 function drawn() {
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
   const tidy = toTidy(), words = S.filter.trim().toLowerCase();
@@ -343,8 +344,8 @@ function drawn() {
   const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { S.filter = event.target.value; draw(); }});
   box.value = S.filter;
   return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null,
-    M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), newSince(), M.list.length ? [tidySection(tidy), box] : null,
-    gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
+    M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), M.doc.left_out ? bad("Not every memory is listed: one can't be read now.") : null, newSince(), M.list.length ? [tidySection(tidy), box] : null,
+    gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: M.doc.left_out ? HELD : GONE}, area(edit)))),
     groups.map(group => {
       const own = shown.filter(memory => groupOf(memory) === group), accounts = new Set(own.map(memory => memory.account));
       return h("section", {class: "card"}, h("h2", {}, named.get(group), accounts.size === 1 ? tag(own[0].account) : null), own.map(entry));

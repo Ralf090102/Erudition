@@ -33,6 +33,7 @@ import datetime as dt
 import errno
 import functools
 import hashlib
+import hmac
 import html
 import itertools
 import json
@@ -64,7 +65,7 @@ from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
+from erudition.dailynote import WORKDIR, Held, ensure_workdir, json_to_change, read_json, write_atomic
 from erudition.door import ID_DIGITS, hash_of, proof, same, write_private
 from erudition.git_utils import commit_write
 from erudition.manifest import ManifestError, host_key
@@ -114,7 +115,7 @@ _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
 _VAULT_BUSY = "Another program is writing to the vault. Try again."
-_UNREAD = "a Daily note can't be read or written"
+_UNREAD = "a note can't be read or written now"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
 _STEP_FAILED = "Saved, but a step after it failed."
@@ -861,7 +862,10 @@ class Address:
 
     def __init__(self, vault: Path):
         self.vault, self.path = vault, vault / WORKDIR / ADDRESS
-        port = read_json(self.path).get("port")
+        try:
+            port, self.is_known = json_to_change(self.path).get("port"), True
+        except Held:
+            port, self.is_known = None, False
         self.kept = port if type(port) is int and port in PORTS else None
 
     def ports(self, leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
@@ -870,8 +874,9 @@ class Address:
         yield 0
 
     def keep(self, port: int) -> None:
-        """Keep the port the server got, unless none of the range was free."""
-        if port not in PORTS or port == self.kept:
+        """Keep the port the server got, unless none of the range was free or
+        another one may be kept, in a file that couldn't be read."""
+        if port not in PORTS or port == self.kept or not self.is_known:
             return
         write_atomic(self.vault, self.path, json.dumps({"port": port}) + "\n")
         if self.kept:
@@ -1430,6 +1435,7 @@ class Server(_Listener):
         self.session.stays = lambda: self.host.is_on
         self.turns: dict[object, bool] = {}
         self.salt = secrets.token_bytes(16)
+        self.rights: dict[str, tuple[access.AccessTable, str]] = {}
         self.host.begin(leaving)
         self.session.restore(self._ended_meanwhile)
         self.entrance.serves()
@@ -1640,7 +1646,8 @@ class Server(_Listener):
 
     def tags(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The tag each topic in `have` has now, "" for one with nothing to
-        load: what the viewer may not have is answered as what isn't there."""
+        load: what the viewer may not have is answered as what isn't there. An
+        account's page hears too when its rights are others than before."""
         have = body.get("have")
         if not isinstance(have, dict) or len(have) > TOPICS_A_QUESTION or not all(isinstance(tag, str) for tag in have.values()):
             raise Refused(400, f"have maps at most {TOPICS_A_QUESTION} topics to their tags.")
@@ -1653,7 +1660,20 @@ class Server(_Listener):
         look = self.documents.look(self._look_every())
         tags = {topic: self._tag(topic, view, look) for topic in have}
         again = self._after_t3(view)
-        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags}
+        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags, **({"rights": self._rights(view)} if view else {})}
+
+    def _rights(self, view: AccountView) -> str:
+        """Another text once the account may see or do something else. It names
+        nothing, nobody can work out from it what it was made of, and what
+        changes for other accounts alone leaves it as it is."""
+        table, told = self.rights.get(view.account, (None, ""))
+        if table is not view.table:
+            account = view.table.accounts[view.account]
+            zones = {grant.zone: view.table.zones.get(grant.zone) for grant in account.grants}
+            own = [dataclasses.replace(account, host_config_dirs={}), access.account_config_dir(view.table, view.account, host_key()), zones]
+            told = hmac.new(self.salt, repr(own).encode(), "sha256").hexdigest()[:changes.TAG_DIGITS]
+            self.rights[view.account] = view.table, told
+        return told
 
     def _after_t3(self, view: AccountView | None) -> changes.Look | None:
         """The world with T3 Code's word on what a transcript just showed; None
@@ -1853,16 +1873,12 @@ class Server(_Listener):
 
     def _note(self, sources: changes.Sources, view: AccountView | None, path: str) -> dict[str, Any]:
         """The note, where it lies, and the objectives to tick of a project's
-        or an area's, None for any other. One that is there and can't be read
-        now is another failure than one that isn't there."""
+        or an area's, None for any other. No project or area ends in `.MD`."""
         vault = self.config.vault_path
         rel, _ = reader._Files(vault, view, sources.scan).locate(path, reader._MARKDOWN)
         sources.file(vault / WORKDIR / _SEARCH_INDEX)
-        try:
-            note = reader.note(vault, rel, view, sources.scan)
-        except reader.NoNote:
-            raise TimeoutError("another program holds the note") from None
-        has_objectives = any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
+        note = reader.note(vault, rel, view, sources.scan)
+        has_objectives = note["path"].endswith(".md") and any(name == "type" and value in _NOTE_TYPES for name, value in note["properties"])
         return {**note, "open": home.note_link(vault, note["path"])["open"],
                 "objectives": objectives.read(vault, note["path"], view, sources.scan) if has_objectives else None}
 
@@ -1880,7 +1896,7 @@ class Server(_Listener):
             sources.changes_at(dt.datetime.fromisoformat(one["deleted"]) + memories.KEEP + dt.timedelta(seconds=1))
         live = home.Live(memories=listing, marked=store.read(), decided=store.decided())
         new = home.new_since(self.config, sources.now, view, live, sources)
-        return {"memories": listing, "trash": trash, "new": new, "problems": problems}
+        return {"memories": listing, "left_out": found.left_out, "trash": trash, "new": new, "problems": problems}
 
     def _to_tidy(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
         return self.tidying.answer(view, sources)
@@ -2054,11 +2070,13 @@ class Server(_Listener):
     def _has_objectives(self, rel: str, view: AccountView | None) -> bool:
         if view is not None and not view.may(rel, "read"):
             return False
+        note = self.config.vault_path / rel
         try:
-            text = (self.config.vault_path / rel).read_text(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
+            return note.is_file() and lint.parse_frontmatter(reader._read(note))[0].get("type") in _NOTE_TYPES
+        except OSError as exc:
+            raise reader.unreadable(exc) from None
+        except ValueError:
             return False
-        return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None, follows: bool = False) -> changes.Document:
         return self.ask("memories", view, follows=follows)
@@ -2249,17 +2267,16 @@ class Server(_Listener):
         interface = Vault.of(self.config).interface
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
-        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits,
-                                     home.DRAFT_DAYS, today)
+
+        share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits, home.DRAFT_DAYS, today)
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
-            if (view.account, id) in self.offered:
+            if share.is_unsure or (view.account, id) in self.offered:
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")
-        unread = gone and pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1]
-        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if unread else pending.ResolveReport(unknown=gone)
+        missing = pending.ResolveReport(failed=dict.fromkeys(gone, _UNREAD)) if share.is_unsure else pending.ResolveReport(unknown=gone)
         if not (share.approve or share.discard):
             return _draft_answer(missing, [])
         try:
@@ -2485,10 +2502,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 404)
         except changes.NotBuilt as exc:
             tag = failed_tag(exc, self.login.account if self.login else "")
-            busy = isinstance(exc.why, TimeoutError)
+            busy = isinstance(exc.why, TimeoutError | Held)
             self._json({"error": _VAULT_BUSY if busy else self._unexpected(exc.why)}, 503 if busy else 500, tag)
         except (ConnectionError, TimeoutError):
             return
+        except Held:
+            self._json({"error": _VAULT_BUSY}, 503)
         except Exception as exc:  # noqa: BLE001
             self._json({"error": self._unexpected(exc)}, 500)
 

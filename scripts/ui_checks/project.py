@@ -448,7 +448,7 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
         text = note.read_text(encoding="utf-8")
         note.write_text(text.replace("## Decisions\n", f"## Decisions\n- 2026-03-10: {words}.\n"), encoding="utf-8")
         poll(page)
-        soon(page, lambda: len(asked) == 1)
+        soon(page, lambda: len(asked) >= 1)
         assert decisions_say(page) == (82, ["Close"])
 
     decide("candles too")
@@ -456,7 +456,9 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
     decisions_of(page).get_by_text("The decisions couldn't be read: The vault is busy.").wait_for()
     assert decisions_say(page) == (82, ["Close"])
     decide("no candles after all")
-    asked.pop().continue_()
+    page.unroute("**/api/decisions")
+    for route in asked:
+        route.continue_()
     soon(page, lambda: decisions_say(page) == (84, ["Close"]))
     assert "no candles after all" in inner_texts(decisions_of(page).locator(".decisions li"))[0]
     assert decisions_of(page).get_by_text("couldn't be read").count() == 0
@@ -1307,7 +1309,7 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_roadmap_is_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """A project that changed, a tab shown again and an older Activity page
     leave the roadmap; until its answer nothing is drawn."""
     s = site(busy, page_world)
@@ -1329,9 +1331,12 @@ def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
     page.unroute("**/api/roadmap")
-    go(page, "#/memories")
-    go(page, PROJECT)
+    page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("roadmap") == 2)
+    go(page, "#/memories")
+    page.clock.fast_forward(60_000)
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("roadmap") == 3)
 
 
 def check_a_work_account_sees_the_roadmap_of_its_own_repo(site: Callable[..., Site]) -> None:
@@ -1528,7 +1533,7 @@ def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) ->
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_inputs_are_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """The home poll asks for the project and leaves the inputs; until their
     answer nothing is drawn."""
     s = site(declaring, page_world)
@@ -1549,9 +1554,41 @@ def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(100)
     assert asked.count("inputs") == 1, asked
     page.unroute("**/api/inputs")
-    go(page, "#/memories")
-    go(page, PROJECT)
+    tells(page, told())
+    page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("inputs") == 2)
+    go(page, "#/memories")
+    page.clock.fast_forward(60_000)
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("inputs") == 3)
+
+
+def check_the_inputs_stay_when_a_later_look_fails(site: Callable[..., Site]) -> None:
+    """An answer that didn't come takes nothing from the list. One that
+    refuses it does: the project may be somebody else's by now."""
+    s = site(shop, page_world)
+    page = s.page
+    tells(page, told())
+    go(page, PROJECT)
+    rows = inputs_of(page).locator(".declared > li")
+    rows.first.wait_for()
+    shown = rows.count()
+
+    def then(status: int) -> None:
+        page.unroute("**/api/inputs")
+        page.route("**/api/inputs", lambda route: route.fulfill(status=status, json={"error": "The disk is full."}))
+        page.clock.fast_forward(60_000)
+        inputs_of(page).get_by_text("The inputs couldn't be read: The disk is full.", exact=True).wait_for()
+
+    then(500)
+    assert shown == rows.count() == 5
+    page.unroute("**/api/inputs")
+    tells(page, told())
+    page.clock.fast_forward(5_000)
+    inputs_of(page).get_by_text("couldn't be read").wait_for(state="hidden")
+    then(404)
+    assert rows.count() == 0
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "404" not in text]
 
 
 def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:

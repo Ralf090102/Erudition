@@ -70,7 +70,8 @@ const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't an
 let answered = performance.now();
 const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
 const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
-const UPDATED = "Erudition was updated. This page reloads once your text is saved.";
+const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
+  rights: "This account's access may have changed. This page reloads once your text is saved."};
 /* The bar at the top. The same words aren't put there twice: a screen reader
    would say them again at each try. */
 function tell(text) {
@@ -80,7 +81,7 @@ function tell(text) {
 function setGone(why, isCalm = !why) {
   S.gone = !!why;
   $("gone").classList.toggle("calm", isCalm);
-  tell(why || (updated ? UPDATED : ""));
+  tell(why || RELOADS[old] || "");
 }
 const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
 export function sayOnly(text) {
@@ -123,7 +124,7 @@ export function parting() {
 /* `farewell` is what a tab that closes or reloads says instead of its key. It
    is made at a right proof, for this address, and the server takes it for the
    goodbye, a line for the inbox and drafts only. */
-let proving = null, updated = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
+let proving = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
@@ -165,20 +166,38 @@ async function hello() {
   answered = performance.now();
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
-  if (said.version !== VERSION) updated ??= setInterval(renew, SAVED_MS);
-  else updated = clearInterval(updated);
-  if (wasGone || updated) setGone(null);
-  if (updated) renew();
-  else if (wasGone) returned();
+  if (said.version !== VERSION) old = "version";
+  else if (old === "version") old = isOther ? "rights" : null;
+  if (old) renewSoon();
+  else if (wasGone) {
+    setGone(null);
+    returned();
+  }
   return true;
 }
-/* Another version runs, and this page is the old one's: it reloads, once
-   nothing typed goes with it. Until then the new server saves what the old
-   page sends. A reload that has begun leaves this document alive until the
-   next one comes, and asked for again it would begin anew: only one that came
-   to nothing, because somebody stopped it, is asked for a second time. */
-let reloaded = -HELLO_MS;
+/* Why this page is an old one: another version runs, or its account may see
+   something else by now (a server that began anew can't tell, and says so
+   too). It reloads, once nothing typed goes with it. Until
+   then the new server saves what the old page sends. A reload that has begun
+   leaves this document alive until the next one comes, and asked for again it
+   would begin anew: only one that came to nothing, because somebody stopped
+   it, is asked for a second time. */
+let old = null, isOther = false, renewing = null, reloaded = -HELLO_MS;
+function renewSoon() {
+  renewing ??= setInterval(renew, SAVED_MS);
+  setGone(null);
+  renew();
+}
+export function rightsChanged() {
+  isOther = true;
+  old ??= "rights";
+  renewSoon();
+}
+/* What is shown may be more than the account may still see. */
+export const isOutdated = () => isOther;
 function renew() {
+  if (!old) renewing = clearInterval(renewing);
+  if (!old) return;
   if (S.out || S.gone || asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
   reloaded = performance.now();
   location.reload();
@@ -193,11 +212,14 @@ const ENDED = () => `This tab's login has ended. ${again()}`;
 
 /* No answer: the page says why the server is away. A question of
    live.js is one of many, and so is a load it gave up waiting for: only the
-   third in a row that nobody answers says so. What a person asked for says it
-   at once, or once it was asked for again. */
-let missed = 0;
-function unanswered(isOneOfMany) {
-  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setAway();
+   third in a row that nobody answers says so. Those that were `asked` side by
+   side are missed as one: a view asks for several slow things at once. What a
+   person asked for says it at once, or once it was asked for again. */
+let missed = 0, missedAt = -Infinity;
+function unanswered(isOneOfMany, asked) {
+  if (S.out || isOneOfMany && asked < missedAt) return null;
+  missedAt = performance.now();
+  if (!isOneOfMany || ++missed >= MISSED) setAway();
   return null;
 }
 /* The answer, or null when there is none and the page says why. What a page
@@ -208,7 +230,8 @@ function unanswered(isOneOfMany) {
    is what `body` changes (below); one that `isAskedAgain` when nobody answers
    says nothing yet. */
 export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false, change = null, isAskedAgain = false} = {}) {
-  const login = path === "/api/login", noAnswer = isOneOfMany => isAskedAgain ? null : unanswered(path === CHANGES || isOneOfMany);
+  const login = path === "/api/login", asked = performance.now();
+  const noAnswer = isOneOfMany => isAskedAgain ? null : unanswered(path === CHANGES || isOneOfMany, asked);
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
@@ -248,9 +271,11 @@ export async function ask(path, body, {keepalive = false, leaving = keepalive, l
 /* The answer's document; `error` is why there is none, and then `status` what
    the server said, if it did. A document that is only looked at is asked for
    with `read`: it holds no reload back, since the page of the next version
-   loads it again. */
+   loads it again. And it is given up after `READ_MS`: whoever shows it asks
+   again (live.js). `limit` is live.js's. */
+export const READ_MS = 20_000;
 export const call = (path, body, leaving) => shown(isChange(path, body) ? changed(path, body, leaving) : read(path, body));
-export const read = (path, body, limit) => told(path, body, {limit, follows: !!limit});
+export const read = (path, body, limit) => told(path, body, {limit: limit === undefined ? READ_MS : limit, follows: !!limit});
 async function told(path, body, how) {
   const answer = await ask(path, body, how);
   if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};

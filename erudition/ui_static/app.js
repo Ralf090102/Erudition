@@ -4,7 +4,7 @@
 import {S, $, address, routeOf, onDraw, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
@@ -26,9 +26,10 @@ import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
    `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
-   `title(route)` and `band(route)` (rail.js says what a band holds), and
-   `follows(route)`, the documents live.js loads again when they change. One
-   without `view` yet says so. */
+   `title(route)` and `band(route)` (rail.js says what a band holds),
+   `follows(route)`, the documents live.js loads again when they change, and
+   `ages()`, the words of what gets older without any news. One without `view`
+   yet says so. */
 const NAMES = {log: "Log", health: "Health", waiting: "Waiting on you", objectives: "Objectives", settings: "Settings", project: "Project"};
 function mounted(name, module) {
   return {
@@ -41,6 +42,7 @@ function mounted(name, module) {
       return [...el.childNodes];
     },
     follows: module.follows && (() => module.follows(S.route)),
+    ages: module.ages,
     ready: () => module.ready?.(S.route) ?? true,
     title: () => module.title?.(S.route) ?? NAMES[name],
     band: () => module.band?.(S.route) ?? {back: [["Home", address("home")]], name: NAMES[name]},
@@ -72,9 +74,10 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    their element, so every drawing waits for their end. A selection and a
    list that is down are lost too: only what the person does just now is drawn
    over them, and the answer to a press over a selection older than the
-   press. News waits for typing as well. */
+   press. News waits for typing as well, unless the account's rights changed:
+   it may take away what the account may no longer see. */
 const holding = new Set();
-let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null;
+let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null, aged;
 const isActing = () => !!window.event?.isTrusted;
 const isReady = () => $("app").getAttribute("aria-busy") === "false";
 function isChoosing() {
@@ -102,7 +105,7 @@ function draw() {
   isDrawing = true;
   const shown = JSON.stringify([S.route.name, S.route.arg]);
   try { live.redraw($("app"), view.view(), shown !== drawn); } finally { isDrawing = false; }
-  drawn = shown;
+  [drawn, aged] = [shown, view.ages?.()];
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -131,7 +134,8 @@ function refocus(wanted, had, order, caret) {
   }
 }
 function drawSoon() {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) live.dropNow();
+  else if (holding.size || isReading()) wait("soon");
   else draw();
 }
 /* What waits is looked at again after each click or input that may end the
@@ -172,7 +176,8 @@ document.addEventListener("selectionchange", () => {
 });
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) drawSoon();
+  else if (holding.size || isReading()) wait("soon");
   else rail.drawRail();
 });
 
@@ -187,9 +192,11 @@ live.follow(() => {
 function readAgain() {
   if (!VIEWS[S.route.name].follows) load();
 }
-/* "Today" becomes "Yesterday" at midnight without any news. */
+/* "Today" becomes "Yesterday" at midnight without any news, and "2 hours ago"
+   becomes 3. */
 let day = dayOf(new Date());
 setInterval(() => {
+  if (aged !== VIEWS[S.route.name].ages?.()) drawSoon();
   if (day === dayOf(new Date())) return;
   day = dayOf(new Date());
   drawSoon();
@@ -231,6 +238,7 @@ function arrive(stay = false) {
   if (!known) history.replaceState({id: crypto.randomUUID(), from: before ? S.route.name : null}, "");
   S.entry = history.state;
   S.route = routeOf(location.hash);
+  live.dropUnwanted();
   if (!stay) {
     const typing = document.activeElement === $("q") && S.route.name === "search";
     S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, focus: before && !typing ? "title" : null};

@@ -295,6 +295,36 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "404" not in text]
 
 
+def check_typed_text_isnt_called_gone_while_its_memory_is_held(site: Callable[..., Site], shots: Path) -> None:
+    """The list says that it leaves one out, and the text can be saved once
+    the memory can be read."""
+    s, page = working(site, at="#/memories")
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.locator("textarea").fill(tools.read_text(encoding="utf-8").replace("shed", "cellar"))
+    page.locator("textarea").blur()
+    held = {"now": True}
+
+    def without(said: dict) -> None:
+        if held["now"]:
+            said.update(left_out=True, memories=[one for one in said["memories"] if one["title"] != "Garden tools"])
+
+    answers(page, "/api/memories", without)
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_text("It may still be there, but it can't be read now. Your text is kept.").wait_for()
+    page.get_by_text("Not every memory is listed: one can't be read now.").wait_for()
+    assert not page.get_by_text("This is gone").count() and "cellar" in page.locator("textarea").input_value()
+    page.screenshot(path=shots / "memory-held.png")
+    held["now"] = False
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Saved.").wait_for()
+    assert "cellar" in tools.read_text(encoding="utf-8") and not page.get_by_text("can't be read now").count()
+
+
 def handled(page: Page) -> None:
     """Until the page has read every answer it asked for (`ANSWERS_HANDLED`).
     Polled from here: the page's CSP refuses the string `wait_for_function`
@@ -304,6 +334,93 @@ def handled(page: Page) -> None:
             return
         page.wait_for_timeout(50)
     raise AssertionError(f"{page.evaluate('window.asking')} answers never read")
+
+
+FAILS_ONCE = {
+    "/api/note": ("#/note/01-Projects/Bakery/Oven.md", None, ".card.note .text"),
+    "/api/roadmap": ("#/project/01-Projects/Bakery/Bakery.md", None, "[aria-label=Roadmap] ol, [aria-label=Roadmap] .muted"),
+    "/api/search": ("#/search/oven", None, ".hit"),
+    "/api/access": ("#/settings/access", None, "[data-k='access look']"),
+    "/api/load-tree": ("", "how", "#fills.how .turn"),
+    "/api/split": ("", None, "#fills"),
+}
+"""Each question's view, what is pressed for it, and what stands there once it was answered."""
+
+
+def fails_once(asked: list[int], status: int) -> Callable[[Route], None]:
+    def handle(route: Route) -> None:
+        asked.append(1)
+        route.fulfill(status=status, json={"error": "Not now"}) if len(asked) == 1 else route.continue_()
+
+    return handle
+
+
+def check_what_the_server_couldnt_answer_is_asked_again(site: Callable[..., Site]) -> None:
+    """An error of the server's own passes; what it refuses is asked once,
+    until a person tries again. A document has a tag, which says by itself
+    that there is something to load."""
+    s, document = site(shop, page_world), "/api/note"
+    for path, (at, press, there) in FAILS_ONCE.items():
+        for status in (500, 400) if path != document else (500,):
+            page, asked = s.beside(SHOP), list[int]()
+
+            page.route(re.compile(re.escape(path) + r"(\?.*)?$"), fails_once(asked, status))
+            answers(page, "/api/thread", lambda said: said["context"].update(split=None))
+            go(page, at) if at else page.reload()
+            page.locator(f"[data-k='{press}']").click() if press else None
+            soon(page, lambda asked=asked: len(asked) == 1)
+            page.wait_for_timeout(200)
+            page.clock.fast_forward(2_000)
+            if status == 500:
+                soon(page, lambda asked=asked: len(asked) == 2)
+                page.locator(there).first.wait_for()
+                assert not page.get_by_role("button", name="Try again").count(), path
+            else:
+                page.wait_for_timeout(300)
+                page.clock.fast_forward(10_000)
+                page.wait_for_timeout(300)
+                assert len(asked) == 1, (path, len(asked))
+            close_tab(page)
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "400" not in text]
+
+
+def check_an_age_goes_on_while_nothing_changes(site: Callable[..., Site]) -> None:
+    """Health stays open from the morning on: nothing of it changes and no
+    midnight comes."""
+    page = site(shop, page_world).page
+    checked = (ui_world.NOW - dt.timedelta(hours=2, minutes=5)).isoformat()
+    answers(page, "/api/home", lambda home: home["health"].update(lint={"errors": 0, "warnings": 1, "checked_at": checked}))
+    page.reload()
+    go(page, "#/health")
+    page.get_by_text("checked 2 hours ago").wait_for()
+    shell.settled(page)
+    asked = shell.requests_of(page)
+    page.clock.fast_forward(5 * 3_600_000)
+    page.get_by_text("checked 7 hours ago").wait_for(timeout=3_000)
+    assert "/api/home?poll=1" not in [path for _, path in asked], "something did change"
+
+
+def check_what_goes_on_failing_is_asked_ever_more_seldom(site: Callable[..., Site]) -> None:
+    """Two of them side by side: the project's roadmap, and the project itself
+    without a tag that would say when it is over."""
+    s, asked = site(shop, page_world), list[str]()
+    page = s.page
+    fails = lambda route: (asked.append(route.request.url.rpartition("/")[2]), route.fulfill(status=500, json={"error": "The disk is full"}))  # noqa: E731
+    for path in ("roadmap", "project"):
+        page.route(f"**/api/{path}", fails)
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: len(asked) >= 1)
+    for _ in range(25):
+        page.clock.fast_forward(1_000)
+        page.wait_for_timeout(120)
+    assert all(3 <= asked.count(one) <= 6 for one in ("project", "roadmap")), asked
+    go(page, "#/memories")
+    page.wait_for_timeout(300)
+    gone = asked.count("roadmap")
+    page.clock.fast_forward(120_000)
+    page.wait_for_timeout(500)
+    assert asked.count("roadmap") == gone, "nobody looks at it any more"
+    shell.expected_trouble(s, "500")
 
 
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:

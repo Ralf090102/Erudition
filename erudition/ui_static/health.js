@@ -6,7 +6,7 @@ import {S, address, draw, drawSoon, here, passFocus} from "./state.js";
 import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
 
 function machineTrouble(machine) {
@@ -29,7 +29,7 @@ function versionOf(machine, panel) {
   return isOlder(machine.erudition, panel.installed)
     ? [`${machine.erudition}${pin}`, h("span", {class: "older"}, ` · older than this one (${panel.installed})`)] : `${machine.erudition}${pin}`;
 }
-const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
+const since = at => ago((Date.now() - Date.parse(at)) / 3600000);
 
 /* --- the version this machine uses, and the one its button installs --- */
 
@@ -49,7 +49,7 @@ export function updatePart(update, place) {
   const {looked} = update, line = here(update.line), button = S.elsewhere ? null : update.button;
   const key = `${button?.to} ${place}`;
   return h("div", {class: "update"}, h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, line),
-    looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${ago(hoursSince(looked.at))}.` : "Couldn't look for new versions yet.") : null,
+    looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${since(looked.at)}.` : "Couldn't look for new versions yet.") : null,
     S.elsewhere && update.button && update.state !== "level" ? doItThere() : !button ? null : !isFor(U.asking, place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
       : [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(); }},
         btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
@@ -137,12 +137,13 @@ function problemRow(problem, at) {
    vault doesn't name the machine. */
 const apart = panel => panel.state === "ok" && panel.machines.some(machine => machine.this_machine) ? null : updatePart(homeDoc()?.update, "health");
 
-const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(hoursSince(panel.lint.checked_at))}.`
+const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${since(panel.lint.checked_at)}.`
   : here("Notes haven't been checked on this machine.");
 
 /* --- the route --- */
 
 export const load = () => refresh();
+export const ages = () => [homeDoc()?.update?.looked?.at, homeDoc()?.health?.lint?.checked_at].filter(Boolean).map(since).join();
 const checksOf = (panel, key) => panel.machines.reduce((all, machine) => all + Object.values(machine.accounts).reduce((n, account) => n + account[key].length, 0), 0);
 /* What failed first, then what warns, then the machines (F5). */
 function summary(panel, running) {
@@ -168,7 +169,7 @@ function report(panel, running) {
 const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION_HERE()}.`), muted("Loading"));
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home?.health ? report(home.health, home.doctor_running)
+  el.append(...[home?.health ? [notUpToDate(), report(home.health, home.doctor_running)]
     : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : early()].flat(Infinity).filter(Boolean));
 }
 export function band() {

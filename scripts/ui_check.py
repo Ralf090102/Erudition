@@ -780,7 +780,7 @@ def sent(s: Site) -> list[dict]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
 
-KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
+KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "day", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
         "version", "line", "key", "group", "session", "host", "status", "type", "since"}
 """Fields the page works with. Every other text is one a note, a name or a
 program could fill. The times among them (`since` with `at`, `modified` and
@@ -888,7 +888,7 @@ def poll(page: Page) -> None:
             tags = got.json()["tags"]
             told.update(topic.partition(":")[0] for topic, tag in tags.items() if tag)
             times.append(1)
-            route.fulfill(response=got, json={"tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
+            route.fulfill(response=got, json={**got.json(), "tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
         except PlaywrightError as error:
             if "disposed" not in str(error) and not page.is_closed():
                 raise

@@ -168,12 +168,24 @@ class Ui:
         return int(self.told.read_text(encoding="utf-8"))
 
     def kill(self) -> None:
-        """Ends the server as a crash does, and with it what started it."""
-        if self.process.poll() is None:
+        """Ends the server as a crash does, and with it what started it, and
+        waits until its port is free."""
+        is_there = self.process.poll() is None
+        if is_there:
             with contextlib.suppress(OSError, ValueError):
                 os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
         self.process.kill()
         self.process.wait(10)
+        until = time.monotonic() + 10
+        # platform: Windows ends a process a moment after it was told to, and only the one that started the server is waited for.
+        while sys.platform == "win32" and is_there and self.port and not self._has_let_go():
+            assert time.monotonic() < until, f"the server that was killed still listens on {self.port}"
+            time.sleep(0.02)
+
+    def _has_let_go(self) -> bool:
+        with contextlib.suppress(OSError), Taken(self.port):
+            return True
+        return False
 
     def ready(self) -> Ui:
         seen = self.said

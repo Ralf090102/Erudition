@@ -13,11 +13,13 @@ import itertools
 import io
 import json
 import os
+import re
 import statistics
 import sys
 import threading
 import time
 import types
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -774,6 +776,9 @@ def test_an_hour_moves_nothing_and_midnight_moves_home(vault, tab, clock, accoun
     clock.passes(hours=3, seconds=1)
     assert "home" in moved(page, before) and documents.built == built + len(TOPICS)
     assert page.load("home")[2]["rail"]["counts"]["log_today"] == 0
+    before = settled(page)
+    clock.passes(days=1)
+    assert "home" in moved(page, before), "the page says which day it is, also after one in which nothing happened"
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -1316,6 +1321,40 @@ def test_a_note_and_objectives_an_account_may_no_longer_read_are_gone_at_its_nex
     assert page.tags(*topics) == mine
 
 
+def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vault, tab, clock):
+    """The page takes away what it shows when that word is another one. Of
+    another server it is always: made of a guess, it can't be compared."""
+    page = tab()
+    acmes = page.beside("acme")
+    approved(vault)
+
+    def said(whose: Tab) -> str | None:
+        return whose.get("/api/changes", {"page": "tab-1", "thread": None, "have": {}})[2].get("rights")
+
+    zone = '[zones."professional/{0}"]\nnotes = ["{1}"]\n\n[zones."professional/acme"]'
+    told = [said(acmes)]
+    assert re.fullmatch("[0-9a-f]{32}", told[0] or "") and said(acmes) == told[0] and said(page) is None
+    assert said(tab().beside("acme")) != told[0]
+    approve(vault, '[zones."professional/acme"]', zone.format("baker", "03-Areas/Garage"))
+    approve(vault, "[accounts.acme]", '[accounts.baker]\nconfig_dir = "~/.claude-baker"\ngrants = [{ zone = "professional/baker", allow = ["read"] }]\n\n[accounts.acme]')
+    approve(vault, "[hosts.attic]", '[hosts.attic]\naccount_config_dir.acme = "~/.claude-attic"')
+    assert said(acmes) == told[0]
+    for old, new in (('"write", "log"] }', '"write"] }'), (', { zone = "shared/recipes", allow = ["read"] }', ""),
+                     ('"01-Projects/Bakery"]', '"01-Projects/Bakery", "01-Projects/Shop"]'), ("[accounts.acme]", '[accounts.acme]\ndeny = ["01-Projects/Bakery/Prices"]'),
+                     ("[hosts.my-laptop]", '[hosts.my-laptop]\naccount_config_dir.acme = "~/.claude-baking"'), ("claude-acme", "claude-acme-2")):
+        approve(vault, old, new)
+        assert said(acmes) not in told, new
+        told.append(said(acmes))
+
+
+def test_the_list_of_all_objectives_offers_a_change_only_where_the_account_may_write(vault, tab, clock):
+    page = tab()
+    approved(vault)
+    offered = {whose: {one["name"]: one["writable"] for one in who.load("objectives")[2]["projects"]}
+               for whose, who in (("personal", page), ("acme", page.beside("acme")))}
+    assert offered == {"personal": {"Bakery": True, "Garden": True}, "acme": {"Bakery": True, "Garden": False}}
+
+
 def test_memories_of_a_folder_an_account_no_longer_has_are_gone_at_its_next_question(vault, tab, clock):
     recipe(".claude-acme/projects/-code-new")
     recipe(".claude-acme/projects/-code-shop-site")
@@ -1675,30 +1714,31 @@ def many_sessions(vault):
     return vault
 
 
-def test_memories_beside_many_sessions_cost_about_what_home_costs(many_sessions, tab, clock):
-    """Of a minute's looks while nothing changes, in processor time: the
-    topics of an open Memories against Home's own. On 2026-12-27 a Mac took
-    6 ms for Home and, with every session looked at each second, 45 for the
-    two and Home."""
+def test_memories_beside_many_sessions_look_at_them_every_ten_seconds(many_sessions, tab, clock):
+    """Of a minute's looks while nothing changes: Home needs no session of
+    another project, and what an open Memories follows shares one look at all
+    of them, the rarer the more there are (`memoryuse.A_SECOND`). A look each
+    second made it cost seven times what Home does."""
     page, second = tab(look_every=3600), itertools.count()
     documents, page.server.tidying.shelves.clock = page.server.documents, lambda: at
     at = next(second)
     settled(page)
 
-    def minute(*topics: str) -> float:
-        def seconds() -> None:
+    def looks_in_a_minute(*topics: str) -> set[int]:
+        def minute() -> None:
             nonlocal at
             for _ in range(60):
                 at, look = next(second), documents.look()
                 for topic in topics:
                     page.server.ask(topic, None, look)
-        return spent(seconds)
+        opened(minute, Path.home())
+        listed = Counter(Path(path) for how, path in _SEEN if how == "listed")
+        return {listed[folder] for folder in (Path.home() / ".claude/projects").glob("-code-p*")}
 
-    minute("home", "memories", "memory-tidy")
+    looks_in_a_minute("home", "memories", "memory-tidy")
     built = documents.built
-    home_alone, together = minute("home"), minute("home", "memories", "memory-tidy")
+    assert (looks_in_a_minute("home"), looks_in_a_minute("home", "memories", "memory-tidy")) == ({0}, {6})
     assert documents.built == built
-    assert together < 2.5 * home_alone
 
 
 def looks_at_subagents(work: Callable[[], object], root: Path) -> int:

@@ -1554,7 +1554,11 @@ def valid_setting(name: str, value: object) -> bool:
 
 
 def settings(vault: Path, account: str) -> dict[str, Setting]:
-    kept = dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS).get(account)
+    return _settings_in(dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS), account)
+
+
+def _settings_in(data: dict[str, Any], account: str) -> dict[str, Setting]:
+    kept = data.get(account)
     kept = kept if isinstance(kept, dict) else {}
     return {name: kept[name] if name in kept and valid_setting(name, kept[name]) else default for name, default in DEFAULTS.items()}
 
@@ -1562,10 +1566,9 @@ def settings(vault: Path, account: str) -> dict[str, Setting]:
 def save_settings(vault: Path, account: str, changed: dict[str, Setting]) -> dict[str, Setting]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
         opened = _open_groups(data, account)
-        return {**data, account: {**settings(vault, account), **changed, **({OPEN_GROUPS: opened} if opened else {})}}
+        return {**data, account: {**_settings_in(data, account), **changed, **({OPEN_GROUPS: opened} if opened else {})}}
 
-    _change(vault, SETTINGS, change)
-    return settings(vault, account)
+    return _settings_in(_change(vault, SETTINGS, change), account)
 
 
 def open_groups(vault: Path, account: str) -> list[str]:
@@ -1621,7 +1624,10 @@ def _number(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
 
 
-def _change(vault: Path, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+def _change(vault: Path, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    """What the file holds from now on."""
     path = dailynote.ensure_workdir(vault / dailynote.WORKDIR) / name
     with logline.file_lock(path.with_suffix(".lock")):
-        _write(vault, path, change(dailynote.read_json(path)))
+        changed = change(dailynote.json_to_change(path))
+        _write(vault, path, changed)
+    return changed

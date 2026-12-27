@@ -15,7 +15,9 @@ import math
 import os
 import shutil
 import signal
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,7 @@ from hypothesis import settings
 
 import own_temp
 import pace
+from erudition import dailynote, lint
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
@@ -122,13 +125,21 @@ def pytest_runtest_makereport(item, call):
 
 def deleted(folder: Path) -> None:
     """Deletes a folder of this run, as far as that is possible: what a
-    process still holds stays, and goes with the run's own folder."""
+    process still holds stays, and goes with the run's own folder. It goes
+    through no link, which can lead out, or in a circle that has no end."""
     # platform: Windows deletes no read-only file, as git's objects are, and pytest leaves those; elsewhere it is the folder that has to be writable.
+    def is_our_own(path: str) -> bool:
+        if os.path.islink(path) or lint.is_junction(path):
+            return False
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+        return True
+
+    is_our_own(str(folder))
     for place, folders, files in os.walk(folder):
-        for path in (os.path.join(place, name) for name in ("", *folders, *files)):
-            if not os.path.islink(path):
-                with contextlib.suppress(OSError):
-                    os.chmod(path, 0o700)
+        folders[:] = [name for name in folders if is_our_own(os.path.join(place, name))]
+        for name in files:
+            is_our_own(os.path.join(place, name))
     shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -236,6 +247,49 @@ def _git_background_maintenance_off(monkeypatch):
     for name, value in env.items():
         if name.startswith("GIT_CONFIG_") and os.environ.get(name) != value:
             monkeypatch.setenv(name, value)
+
+
+class Holds(dict[str, float]):
+    """The names of the files that another program holds, and how many more
+    times each can't be read."""
+
+    def add(self, name: str, reads: float = float("inf")) -> None:
+        self[name] = reads
+
+
+class Waits(threading.local):
+    """The clock by which `dailynote` waits for a held file: only waiting moves
+    it, and a look a hair, so a busy machine takes no try away. Each thread
+    has its own."""
+
+    now = 0.0
+
+    def monotonic(self) -> float:
+        self.now += 1e-6
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def held(monkeypatch) -> Holds:
+    """Whoever waits for a file has waited its whole time after a few tries."""
+    names = Holds()
+
+    def reader(reads: Callable) -> Callable:
+        def read(path: Path, *given, **more):
+            if names.get(path.name, 0) > 0:
+                names[path.name] -= 1
+                raise PermissionError(13, "It is being used by another process", str(path))
+            return reads(path, *given, **more)
+        return read
+
+    monkeypatch.setattr(Path, "read_bytes", reader(Path.read_bytes))
+    monkeypatch.setattr(Path, "read_text", reader(Path.read_text))
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.02)
+    monkeypatch.setattr(dailynote, "time", Waits())
+    return names
 
 
 @pytest.fixture

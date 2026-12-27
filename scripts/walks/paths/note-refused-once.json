@@ -1,0 +1,9 @@
+{
+  "name": "the server fails once as a note is opened: the note comes without a press",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "read", "how": "refused", "status": 500, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Oven.md"}
+  ]
+}

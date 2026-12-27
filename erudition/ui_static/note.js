@@ -4,7 +4,7 @@
 import {S, address, routeOf, drawSoon} from "./state.js";
 import {h, title, muted, bad, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
-import {ask, read, tagOf} from "./server.js";
+import {READ_MS, ask, read, tagOf} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
 import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
@@ -108,7 +108,7 @@ function picture({path, alt}) {
 async function fetchImage(path) {
   const image = {};
   N.images.set(path, image);
-  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`);
+  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`, undefined, false, false, READ_MS);
   const blob = answer?.ok ? await answer.blob().catch(() => null) : null;
   const url = blob && URL.createObjectURL(blob);
   image.url = url && await opens(url) ? url : null;

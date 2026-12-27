@@ -2833,7 +2833,9 @@ def check_a_hidden_tab_asks_nothing_but_its_ping(site: Callable[..., Site]) -> N
 
 def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> None:
     """Home, a thread, a project and a thread bound to nobody, side by side
-    for 20 s. The look at the theme every 5 s is `settings.js`'s own and stays."""
+    for 20 s. The look at the theme every 5 s is `settings.js`'s own and stays.
+    Of the thread bound to nobody the server can't tell whether anything
+    changed, so it is loaded every ten seconds."""
     s = site(shop, page_world)
     tabs = {"home": s.page, "thread": s.beside(SHOP), "project": s.beside(SHOP, at=f"#/project/{BAKERY}"),
             "nobody's": s.open(s.new_link())}
@@ -2845,7 +2847,8 @@ def check_a_page_where_nothing_changes_only_asks(site: Callable[..., Site]) -> N
     for name, sent in asked.items():
         paths = [path for _, path in sent]
         others = [path for path in paths if path not in {*QUESTIONS, "/api/look"}]
-        assert not others, f"{name} asked for {others}"
+        untold = ("/api/thread", "/api/context-settings?thread=thread-of-nobody") if name == "nobody's" else ()
+        assert all(others.count(path) <= 2 for path in untold) and set(others) == set(untold), f"{name} asked for {others}"
         assert 14 <= paths.count("/api/changes") <= 21, f"{name} asked {paths.count('/api/changes')} times in 20 s"
 
 
@@ -2975,7 +2978,7 @@ def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Sit
     lines = page.locator("#rail .places a", has_text="Log").locator(".count")
     before = int(lines.inner_text().split()[0])
     page.wait_for_timeout(3_000)
-    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look"}], asked
+    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look", "/api/home?poll=1"}], asked
     log_line(s, "Greased the tins")
     soon(page, lambda: int(lines.inner_text().split()[0]) == before + 1)
     expected_trouble(s, "400")
@@ -2998,6 +3001,27 @@ def check_a_load_that_nobody_answers_holds_nothing_up_for_long(site: Callable[..
     log_line(s, "Hung three")
     page.locator("#today li", has_text="Hung three").wait_for(timeout=WITHIN)
     assert not page.locator("#gone").is_visible()
+
+
+def check_loads_given_up_together_are_one_missed_answer(site: Callable[..., Site]) -> None:
+    """A project asks for itself, its roadmap and its inputs at once. That
+    all three take too long says nothing of the server, which answers what
+    else it is asked. Time runs out ten times as fast here."""
+    s = site(shop, page_world)
+    page = s.page
+    page.add_init_script("const wait = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => wait(ms / 10);")
+    page.reload()
+    settled(page)
+    page.evaluate("""() => { window.wasGone = false; new MutationObserver(() => { wasGone ||= !document.getElementById('gone').hidden; })
+        .observe(document.getElementById('gone'), {attributes: true}); }""")
+    late: list[str] = []
+    page.on("requestfailed", lambda request: late.append(request.url.removeprefix(s.origin)))
+    for path in ("project", "roadmap", "inputs"):
+        page.route(f"**/api/{path}", lambda route: None)
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: {"/api/project", "/api/roadmap", "/api/inputs"} <= set(late))
+    page.wait_for_timeout(500)
+    assert not page.evaluate("wasGone"), late
 
 
 def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) -> None:

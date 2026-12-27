@@ -145,6 +145,7 @@
    },
    "viewer": "acme",
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -3258,6 +3259,7 @@
      "version": "5465409f5fedc535db2e56b1befe277da6f4483bc413d55f5b31aeedf71253e5"
     }
    ],
+   "left_out": false,
    "trash": [],
    "new": {
     "items": [
@@ -3333,6 +3335,7 @@
   "status": 200,
   "answer": {
    "memories": [],
+   "left_out": false,
    "trash": [
     {
      "undo": "0a23972afd97076a1995a6d4ffe125ed",
@@ -3686,6 +3689,7 @@
    },
    "viewer": "acme",
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {

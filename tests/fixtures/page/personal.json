@@ -248,6 +248,7 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -4895,6 +4896,7 @@
      "version": "047cb8c43396c81ae2f0e9cb90396611a61b0adf788fee429e88ce500ba8a24e"
     }
    ],
+   "left_out": false,
    "trash": [],
    "new": {
     "items": [
@@ -5013,6 +5015,7 @@
      "version": "047cb8c43396c81ae2f0e9cb90396611a61b0adf788fee429e88ce500ba8a24e"
     }
    ],
+   "left_out": false,
    "trash": [
     {
      "undo": "0a23972afd97076a1995a6d4ffe125ed",
@@ -5494,6 +5497,7 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
+   "day": "2026-03-10",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
