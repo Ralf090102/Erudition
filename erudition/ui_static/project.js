@@ -29,7 +29,10 @@ const WEB = /^https?:\/\//i;
 /* `docs` and `failures`, by path; `askedAt`, when each document was asked
    for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
-   `ticking`, the ticks sent and not yet read back; `roadmaps` and `inputs`,
+   `ticking`, the ticks sent and not yet read back, and `undrawn`, those read
+   back in a list that isn't drawn yet; `stood`, by an objective's key, its
+   place as one was ticked here, `{at, isBelow}`, below being among the done
+   ones; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
    `decisions`, every one of a project whose list was opened, `{items, error,
    isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
@@ -38,7 +41,7 @@ const WEB = /^https?:\/\//i;
    `drafts`, by path, the ids of the drafts that waited on the project so far;
    `card`, what its card shows, and `isKept`, whether that is no longer the
    first thing. */
-const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), undrawn: new Map(), stood: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 const isShown = path => !S.out && S.route.name === "project" && pathOf(S.route) === path;
 /* The server's error as the end of a sentence, with one full stop. */
@@ -64,6 +67,7 @@ async function bring(route, limit = undefined) {
     P.askedAt.set(path, at);
     if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
+    P.undrawn.set(path, new Map([...P.undrawn.get(path) ?? [], ...P.ticking.get(path) ?? []]));
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
     if (S.open.has(decisionsKey(path))) readDecisions(path);
@@ -102,6 +106,7 @@ async function reread(path, doc) {
 export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
+  P.stood.clear();
   foldOthers();
   if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
@@ -188,12 +193,17 @@ const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
-/* Until the list is read again a box shows its tick and takes no other: that
-   one would name the line as it was before. */
+/* Until the list is read again and drawn, which waits for a button that is
+   down, a box shows its tick and takes no other: that one would name the line
+   as it was before. Until the view is left it stays where it was: the second
+   press of a double click would tick what came into its place. */
+const isBelow = item => P.stood.get(item.key)?.isBelow ?? item.done;
+const placeOf = item => P.stood.get(item.key)?.at ?? P.stood.size;
 
 async function tick(path, item, done) {
   const ticks = P.ticking.get(path) ?? new Map();
   P.ticking.set(path, ticks.set(item.line, done));
+  if (!P.stood.has(item.key)) P.stood = new Map(P.goals.map((one, at) => [one.key, {at, isBelow: isBelow(one)}]));
   P.told = null;
   S.changes++;
   draw();
@@ -302,10 +312,11 @@ function objectives(doc) {
   const items = list.items.map((item, at) => {
     const line = lineOf(item);
     return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
-  });
+  }).sort((one, other) => placeOf(one) - placeOf(other));
   P.goals = items;
+  P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
-  const open = items.filter(item => !item.done), done = items.filter(item => item.done);
+  const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
   const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN);
   const share = list.total ? Math.round(list.done / list.total * 100) : 0;
   const bar = h("div", {class: "progress", "aria-hidden": "true"}, h("b", {}));
@@ -316,7 +327,7 @@ function objectives(doc) {
     P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
 }
 function goal(path, item, writable, isNext) {
-  const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => !!P.ticking.get(path)?.has(now().line);
+  const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => [P.ticking, P.undrawn].some(ticks => ticks.get(path)?.has(now().line));
   const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
     onclick: event => { if (isTicking()) event.preventDefault(); }, onchange: event => tick(path, now(), event.target.checked)});
   box.checked = item.done;

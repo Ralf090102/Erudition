@@ -214,6 +214,46 @@ def check_a_box_holds_still_while_its_tick_is_on_its_way(site: Callable[..., Sit
     assert view_of(page).get_by_text("This changed meanwhile").count() == 0
 
 
+def check_a_click_that_began_before_the_ticked_list_came_changes_nothing(site: Callable[..., Site]) -> None:
+    """A double click: the list comes while the button is down for the second
+    press, so it is drawn after it. The box that takes the press is the old
+    one, and its line is no longer in the note. Until the view is left the
+    ticked objective stays where it was: the second press ticked the one that
+    came into its place."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    goals = view_of(page).locator(".goal-list > li")
+    were = [text.split("\n")[0] for text in goals.all_inner_texts()]
+    lists, ticks = list[Route](), list[str]()
+    page.on("request", lambda asked: ticks.append(asked.url) if asked.url.endswith("/api/objectives") else None)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    page.mouse.down()
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    assert len(ticks) == 1 and view_of(page).get_by_text("This changed meanwhile").count() == 0
+    soon(page, lambda: box.get_attribute("aria-disabled") is None and box.is_checked())
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    box.click()
+    soon(page, lambda: "- [x] Holiday menu page" in note_of(s) and box.get_attribute("aria-disabled") is None)
+    assert [text.split("\n")[0] for text in goals.all_inner_texts()] == were
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: goals.count() and not goals.first.inner_text().startswith("Holiday menu page"))
+    assert box.is_checked()
+
+
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
     """`writable` false in the answer stands in for an account whose access
     lets it read the note and not write it."""

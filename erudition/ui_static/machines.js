@@ -351,8 +351,8 @@ function onlyTold(row, isPersonal) {
   return row("pages", NAME, `${on ? "On" : "Off"}. ${paired.length ? `Paired with ${paired.map(one => one.name).join(", ")}.` : ""}`,
     null, h("small", {class: "muted"}, isPersonal ? takeOver("This") : "Only the personal account can change this."));
 }
-/* `row` is how Settings draws a row. Without another machine, and before
-   pages can be opened at all, there is nothing under the list. */
+/* `row` is how Settings draws a row. Without another machine, and in a
+   release that shuts the door, there is nothing under the list. */
 export function machinesPart(row, isPersonal) {
   if (S.elsewhere) return homeDoc().rail.opens_pages ? muted(`Which machines may open this page is set at ${S.elsewhere.host}.`) : null;
   if (!isOffered()) return null;

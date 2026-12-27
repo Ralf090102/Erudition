@@ -7,9 +7,9 @@ The code is `erudition/door.py` (the switch, pairings, codes, asking another mac
 
 ## Released or not
 
-`door.RELEASED` is `False`. Until it is `True`:
+`door.RELEASED` is `True` since 2026-12-27. While it is `False`:
 
-- every `/api/machines/*` answers 403 `{"error": "This version can't open its page to your other machines yet.", "reason": "unreleased"}`, for each login;
+- every `/api/machines/*` answers 403 `{"error": "This version can't open its page to your other machines.", "reason": "unreleased"}`, for each login;
 - the rail's rows say `has_page: false, paired: false`.
 
 So a page that draws the switch only when `/api/machines/state` answers 200 draws nothing before the release. The two servers below turn it on for themselves.

@@ -162,9 +162,9 @@ SETTLES: list[object] = []
 
 def heard(server) -> dict:
     """What a server knows that stands in no file: T3 Code's words that hold,
-    and what was wrong with the last doctor."""
+    what was wrong with the last doctor, and the guess it salts its marks with."""
     words = {thread: vars(said) for thread in list(server.t3.kept) if (said := server.t3.said(thread))}
-    return {"words": words, "problem": server.doctor.problem}
+    return {"words": words, "problem": server.doctor.problem, "salt": server.salt.hex()}
 
 
 def tell(listener: socket.socket, server) -> None:
@@ -178,11 +178,6 @@ def tell(listener: socket.socket, server) -> None:
                 lines.flush()
 
 
-SALT = bytes(16)
-"""Of both servers of a walk: what a server salts with a guess of its own
-(Home's `machines_mark`) can't be compared with what a new one says."""
-
-
 def beside(order: dict, answers: int) -> None:
     """In the forked process: a new server that knows nothing but the disk and
     what it is told. It writes no file of the page's own, asks T3 Code nothing,
@@ -192,7 +187,7 @@ def beside(order: dict, answers: int) -> None:
 
     ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
     server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
-    server.session.file, server.salt = None, SALT
+    server.session.file, server.salt = None, bytes.fromhex(order["heard"]["salt"])
     server.syncer.ask = server.warmer.want = lambda *_, **__: None
     server.doctor.start_if_old = server.doctor.look = lambda: None
     server.doctor.start_if_failed = lambda _: None
@@ -583,7 +578,6 @@ def serve(order: dict, first_port: int, answers: int) -> None:
 
     def init(self, *args, **more):
         made(self, *args, **more)
-        self.salt = SALT
         counted(self)
         threading.Thread(target=tell, args=(listener, self), daemon=True).start()
 
