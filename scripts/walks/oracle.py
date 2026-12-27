@@ -714,8 +714,8 @@ class Judge:
                 self._goes_with_its_page(number, TAKEN_ANEW, None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
-        if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
-            return  # T3 Code was asked already, which the page says, and the text stays
+        if edit.startswith("compact ") and not any(one["k"] == edit and not one["off"] for one in look.controls):
+            return  # T3 Code was asked already, or this view offers no compaction and its text can only be copied: the page says either, and the text stays
         if edit.startswith(FORMS) and f"save {edit}" not in look.keys():
             return  # it asks whether to drop what was typed, or its thing is gone or can't be read now: without its Save nothing goes by Enter
         if self._is_being_saved(tab, edit, look):
