@@ -179,6 +179,7 @@ class Stage(Ground):
             if self.pid or "net::ERR" not in str(error):
                 raise
             tab.is_away = True
+            tab.page.wait_for_url("chrome-error://**")  # it comes a moment after the error, and a closing asked for before is lost with the old page
 
     def _hears(self, tab: Tab, kind: str, text: str) -> None:
         if text == "walk: the page's last words":

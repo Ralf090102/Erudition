@@ -1095,6 +1095,8 @@ class Judge:
             them, to = [("server", name) for name in words[3:]], "off"
             said = rf"^{len(them)} servers? off for this account"
         elif words[0] == "setting":
+            if control["on"] == "true":
+                return  # the page shows it as chosen, and asks for nothing
             them, to = [(words[1], " ".join(words[2:-1]))], words[-1]
         elif words[0] == "back":
             them, to = [(words[2], " ".join(words[3:]))], "on"
