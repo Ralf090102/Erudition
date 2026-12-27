@@ -110,7 +110,7 @@ def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Si
     assert count.text_content() == "0" and "accent" not in (count.get_attribute("class") or "")
 
 
-def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Callable[..., Site]) -> None:
+def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next_visit(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     page = s.page
     go(page, PROJECT)
@@ -120,7 +120,7 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     toast(page, "Ticked.")
     today = ui_world.NOW.date().isoformat()
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
-    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT")
+    soon(page, lambda: said(rows) == ["Holiday menu page TODAY", "Photos of the cakes NEXT", "Order form TODAY"])
     holiday = objective(page, "Holiday menu page")
     soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
     assert holiday.get_by_role("checkbox").is_checked()
@@ -130,6 +130,11 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     toast(page, "Unticked.")
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and said(rows)[0] == "Holiday menu page NEXT")
     assert not objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT" and "Holiday menu page TODAY" in said(rows)[1:])
 
 
 def busy(vault: Path) -> None:
