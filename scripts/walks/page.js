@@ -19,9 +19,13 @@
   /* `goal`: until when time was to go on as the page reloaded; the new one goes on from there.
      `leaves`: since when it reloads. Until then the old page's time stands still. */
   let goal = null, leaves = 0;
-  const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides, goal]));
+  /* What the page said and no look has seen yet. A page that loads itself anew takes it away:
+     what a person had two seconds to read was told all the same. */
+  let said = [];
+  const keep = () => real.set(KEPT, JSON.stringify([wall, now, seed, hides, goal, said.slice(-40)]));
   const before = JSON.parse(real.get(KEPT) ?? "null");
-  if (before) [wall, now, seed, hides, goal] = before;
+  if (before) [wall, now, seed, hides, goal, said] = before;
+  said = said.filter(([at]) => at <= now - 2000);
   const born = now;
   class Moved extends real.Date {
     constructor(...given) { if (given.length) super(...given); else super(wall); }
@@ -210,7 +214,6 @@
   }
 
   /* --- what the page says --- */
-  const said = [];
   const SAYS = "[role=status], [role=alert], .toast, .said, .bad, .failed";
   const heard = new WeakMap();
   function hear(el) {
@@ -219,7 +222,7 @@
     const text = squeeze(place.textContent);
     if (heard.get(place) === text) return;
     heard.set(place, text);
-    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || formOf(place) || place.id || place.className || place.getAttribute("role"), text]);
+    if (text) said.push([Math.round(now), place.closest(".set")?.id || draftOf(place) || formOf(place) || (place.closest("section.account") ? "the rail" : "") || place.id || place.className || place.getAttribute("role"), text]);
   }
   /* The form that it stands in, by the name of what is edited there: its buttons end with it. */
   const formOf = place => place.closest("form.edit") ? `a form: ${place.closest("form.edit").querySelector("[data-k^='cancel '], [data-k^='keep ']")?.dataset.k.replace(/^\w+ /, "") ?? ""}` : "";

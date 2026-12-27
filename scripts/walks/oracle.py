@@ -176,9 +176,12 @@ class Claim:
     def is_told_there(self, where: str, text: str) -> bool:
         """Whether a refusal that stands there can be this one's: a form, a
         draft's row and message, and a row of the settings tell their own, and
-        beside an objective stands what was done to that one."""
+        beside an objective stands what was done to that one. The rail and what
+        is said to all tell of a setting."""
         if not self.failed.search(text) and UNSURE not in text:
             return True
+        if where in ("said", "the rail") and self.verb.removeprefix("undo ") in OF_OBJECTIVES:
+            return False
         if where.startswith("draft "):
             return self.row == where
         if OF_A_DRAFT.search(text):
@@ -237,6 +240,7 @@ LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /a
 """Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
+OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
 OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
 """What the page says at the foot of a draft whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
@@ -690,7 +694,9 @@ class Judge:
         it just heard of is gone with it."""
         for number, look in looks.items():
             was = self.last.get(number)
-            if was and was.born and look.born and was.born != look.born and was.barrier in ("refused", "failed") and self.place(look) != "out" and any(claim.tab == number and claim.toast and not claim.is_left for claim in self.claims):
+            untold = [claim for claim in self.claims if claim.tab == number and claim.toast and not claim.is_left
+                      and not any(at >= claim.at and claim.failed.search(text) and claim.is_told_there(where, text) for at, where, text in look.said)]
+            if was and was.born and look.born and was.born != look.born and was.barrier in ("refused", "failed") and self.place(look) != "out" and untold:
                 self._goes_with_its_page(number, ", refused as the page loaded itself anew", None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
@@ -1214,10 +1220,11 @@ class Judge:
         """An Undo is pressed: what it takes back is no claim any more, and
         what was typed for it is to come back where a page gives it back."""
         says = control.get("toast") or ""
+        lines = [one for one in self.claims if one.tab == tab and one.verb == "add"]
         for claim in [one for one in self.claims if one.tab == tab]:
             is_it = claim.toast == id if id and claim.verb in ("approve", "discard") else bool(claim.done.search(says))
-            if not is_it:
-                continue
+            if not is_it or claim in lines[:-1]:
+                continue  # a second line for the inbox sends the first, whose Undo goes with that
             self.claims.remove(claim)
             if claim.toast:  # it is taken back before it was sent
                 self.asked.discard(claim.about)
@@ -1504,6 +1511,8 @@ class Judge:
                         self._hold(claim, claim.holds(), "a group was opened or folded, and nothing says that it isn't remembered")
             elif claim.toast and "has stopped" in look.out and UNREAD_DAILY in look.text:
                 claim.heard = new  # why it failed stands with the draft, which is there again once its note can be read
+            elif claim.toast and "couldn't be loaded" in look.text and f"what draft {claim.about}" in look.keys() and self.stage.elapsed - claim.began < 60:
+                claim.heard = new  # its text is back in a form, and why stands with the draft once the view is loaded
             elif claim.toast and is_quiet and not look.open and draft_stands(now, claim.about)[1] and any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look)):
                 self.claims.remove(claim)
                 self._is_mistaken(claim, "the server says that it is gone, and the page doesn't say that it failed")
