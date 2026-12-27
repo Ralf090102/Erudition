@@ -1602,7 +1602,9 @@ class Judge:
         if (away := self._elsewhere(claim, look)) and claim.verb != "reword":  # the form of a reword stays, and tells it there
             self._say("R2", f"{claim.verb}{away}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
         if own[-1]["end"] in ("refused", "failed", "lost") and claim.since and look.at == claim.since.at and not claim.heard and not self._stands_refused(claim, look):
-            self._say("R2", f"{claim.verb} in the rail, as its save failed" if claim.row == "said" else f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
+            is_hidden = claim.verb in ("tick", "move") and not any(claim.about in key for key in look.keys())
+            why = " in the rail, as its save failed" if claim.row == "said" else ", refused beside an objective that isn't shown" if is_hidden else ", without a word"
+            self._say("R2", f"{claim.verb}{why}", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 
     def _stands_refused(self, claim: Claim, look: Look) -> bool:
         """Whether the page goes on saying that this very thing was refused, or

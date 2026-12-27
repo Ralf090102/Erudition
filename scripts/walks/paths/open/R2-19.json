@@ -1,0 +1,13 @@
+{
+  "name": ["R2", "tick, refused beside an objective that isn't shown", ""],
+  "also": [["R2", "move, refused beside an objective that isn't shown", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "open thread-shop", "how": "click"},
+    {"do": "outside", "what": "many objectives are added", "n": 70469, "about": "01-Projects/Bakery/Bakery.md - [ ] Order boxes", "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Order boxes", "how": "click"}
+  ],
+  "expected": "the page says that it failed",
+  "seen": "the server refuses the tick, and by then the objective stands behind “Show all”, since other ones came before it: the page says it beside the objective only, so nobody is told (`shown` in `block`, `objectives.js`, counts those behind “Show all”)"
+}
