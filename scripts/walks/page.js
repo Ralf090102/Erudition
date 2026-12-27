@@ -365,7 +365,8 @@
      `edited`: the forms that are open in the tab, by their edits' names. */
   function shows(mine = [], edited = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
-    const isTicked = el => el.matches(".objective.done") && ticked.has(squeeze(el.querySelector("label span")?.textContent));
+    const words = el => el.querySelector("label span")?.textContent ?? "";
+    const isTicked = el => el.matches(".objective.done") && [words(el), words(el).replace(/[*`[\]]/g, "")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks (`bare`)
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
       if (name === FIRST) document.querySelectorAll(FIRST).forEach(el => aside.add(el));

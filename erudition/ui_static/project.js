@@ -30,9 +30,9 @@ const WEB = /^https?:\/\//i;
    for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
    `ticking`, the ticks sent and not yet read back, and `undrawn`, those read
-   back in a list that isn't drawn yet; `stood`, by an objective's key, its
-   place as one was ticked here, `{at, isBelow}`, below being among the done
-   ones; `roadmaps` and `inputs`,
+   back in a list that isn't drawn yet; `stood`, by the key of an objective
+   that was ticked here, its place then, `{at, isBelow}`, below being among
+   the done ones; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
    `decisions`, every one of a project whose list was opened, `{items, error,
    isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
@@ -198,12 +198,17 @@ const hostNow = () => homeDoc()?.host ?? null;
    as it was before. Until the view is left it stays where it was: the second
    press of a double click would tick what came into its place. */
 const isBelow = item => P.stood.get(item.key)?.isBelow ?? item.done;
-const placeOf = item => P.stood.get(item.key)?.at ?? P.stood.size;
+/* The note's order, but for those that were ticked here. */
+function inPlace(items) {
+  const [kept, others] = [true, false].map(is => items.filter(item => P.stood.has(item.key) === is));
+  for (const item of kept.sort((one, other) => P.stood.get(one.key).at - P.stood.get(other.key).at)) others.splice(P.stood.get(item.key).at, 0, item);
+  return others;
+}
 
 async function tick(path, item, done) {
   const ticks = P.ticking.get(path) ?? new Map();
   P.ticking.set(path, ticks.set(item.line, done));
-  if (!P.stood.has(item.key)) P.stood = new Map(P.goals.map((one, at) => [one.key, {at, isBelow: isBelow(one)}]));
+  if (!P.stood.has(item.key)) P.stood.set(item.key, {at: P.goals.findIndex(one => one.key === item.key), isBelow: !done});
   P.told = null;
   S.changes++;
   draw();
@@ -309,10 +314,10 @@ function objectives(doc) {
       control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
-  const items = list.items.map((item, at) => {
+  const items = inPlace(list.items.map((item, at) => {
     const line = lineOf(item);
     return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
-  }).sort((one, other) => placeOf(one) - placeOf(other));
+  }));
   P.goals = items;
   P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
