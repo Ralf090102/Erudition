@@ -1228,6 +1228,8 @@ class Judge:
         return "log" in zones.get(world.LOGGED.get(mark, ""), []) and bool(LISTED[mark].fullmatch(f"{place}/{where}"))
 
     def _claim_access(self, tab: int) -> None:
+        if self._waits([one for one in self.claims if one.tab == tab and one.verb == "apply"]):
+            return  # the page is at it, and pressed again it does nothing
         was, planned, here = self._access(world.APPROVED), self.planned.pop(tab, ([], False))[0], str(self.stage.vault.parent.resolve())
 
         def holds() -> str | None:

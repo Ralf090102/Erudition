@@ -4,11 +4,13 @@
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 1, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 1, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
     {"do": "server", "what": "starts again", "then": 0},
-    {"do": "go", "tab": 1, "at": "#/memories", "then": 1.0},
+    {"do": "type", "tab": 1, "k": "text reword 1", "text": "Scrub typedx1x the oven", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
     {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
     {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
-    {"do": "outside", "what": "the approved access is broken", "n": 68048, "then": 0},
-    {"do": "go", "tab": 1, "at": "#/settings/home", "then": 1.0}
+    {"do": "outside", "what": "the approved access is broken", "n": 68048, "then": 0}
   ]
 }
