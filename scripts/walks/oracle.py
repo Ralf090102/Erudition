@@ -206,6 +206,7 @@ LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /a
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 UNREAD_DAILY = "Couldn't read a Daily note"
+IS_GONE = "This is gone. Your text is still here"
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
@@ -405,6 +406,8 @@ class Judge:
     nothing to add."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
+    gone: dict[int, set[str]] = field(default_factory=dict)
+    """The forms of each tab that say that their thing is gone."""
     no_more: dict[int, set[str]] = field(default_factory=dict)
     """The views of each tab with a text for something that is gone: it can only be copied or dropped."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -1193,7 +1196,8 @@ class Judge:
             self.ledger.end(lambda right: right.tab in busy or right in self.late)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
-            (set.add if "This is gone. Your text is still here" in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
+            (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
+            self.gone[number] = {*self.gone.get(number, ()), *(where for _, where, text in look.said if IS_GONE in text)} if IS_GONE in look.text else set()
             if self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
@@ -1398,8 +1402,10 @@ class Judge:
     def _is_dead(self, claim: Claim, look: Look) -> None:
         """The button was there, what it does isn't so, and the page neither
         asked its server nor said a word. One that waits for an answer that
-        never comes is told as that answer."""
-        if any(not one["end"] for one in look.sent):
+        never comes is told as that answer, and a form that says that its
+        thing is gone has said why."""
+        gone = self.gone.get(claim.tab, set())
+        if any(not one["end"] for one in look.sent) or (claim.row in gone if claim.row else gone):
             return
         if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
             verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
@@ -1759,7 +1765,7 @@ class Compared:
         own, new = ({line[0] for line in side["app"]} for side in (self.own, self.new))
         mistaken = self.judge.mistaken.get(self.number, set())
         is_left_out = any(f"approve {id}" in new - own for id in mistaken)
-        if not self.has_drafts():  # only the numbers at its top tell
+        if not is_left_out:  # it is behind "Show all", or the view has no drafts: only the numbers tell
             mine, its = ([int(number) for _, whose, text in self.found if whose == side for number in re.findall(r"\d+", text)] for side in ("the open tab", "a new tab"))
             wait = sum(draft_stands(self.judge.disk(), id)[1] > 0 for id in mistaken)
             is_left_out = bool(wait and mine) and [number + wait for number in mine] == its

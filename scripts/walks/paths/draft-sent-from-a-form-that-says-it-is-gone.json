@@ -1,0 +1,12 @@
+{
+  "name": "Enter in the form of a draft whose Daily is held: the form says that the draft is gone, so nothing has to be said again",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "edit d5", "tab": 0, "how": "click"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a note is written and held", "n": 38644, "about": "01-Projects/Bakery/Bakery.md - [ ] Holiday menu page"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 0},
+    {"do": "type", "k": "what draft d5", "tab": 0, "text": "[[Bakery]] typedx30n9x **now**", "send": true}
+  ]
+}
