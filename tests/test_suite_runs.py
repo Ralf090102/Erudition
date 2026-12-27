@@ -200,4 +200,4 @@ def test_what_a_test_left_is_deleted_through_no_link(tmp_path):
     done = runs("-n", "0", "--timeout", "60", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path), "OUTSIDE": str(outside)})
     assert "1 passed" in done.stdout and "error" not in done.stdout, done.stdout
     assert (outside / "kept.md").read_text() == "mine" and not os.access(outside / "kept.md", os.W_OK)
-    assert not list(tmp_path.glob("pytest-of-*/*/test_leaves_links0/*"))
+    assert not list(tmp_path.glob("*/pytest-[0-9]*")), "the run's own folder"
