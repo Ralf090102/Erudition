@@ -20,7 +20,7 @@ import pytest
 import erudition
 import page_world
 import ui_world
-from erudition import logline, refusals, syncing, themes, threadpage, ui
+from erudition import logline, refusals, syncing, themes, threadpage, ui, updates
 from erudition.access import LOCK_PATH, AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -116,6 +116,8 @@ def plain(answer: object, vault: Path) -> object:
             return "<plan>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
+        if key == "access_mark" and re.fullmatch(r"[0-9a-f]{16}", value):
+            return "<mark>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 
     return put(answer)
@@ -208,6 +210,15 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
 @pytest.mark.parametrize("account", ["", "acme"])
 def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, body):
     assert post(visit(account), path, body)[0] != 500
+
+
+def test_a_project_note_that_ends_in_capitals_opens_without_boxes_to_tick(visit, vault):
+    server = visit("")
+    note = vault / "01-Projects/Bakery/PLAN.MD"
+    note.write_text((vault / BAKERY).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    status, said = post(server, "/api/note", {"path": "01-Projects/Bakery/PLAN.MD"})
+    assert (status, said["path"], said["objectives"]) == (200, "01-Projects/Bakery/PLAN.MD", None)
+    assert post(server, "/api/note", {"path": BAKERY})[1]["objectives"]["sections"]
 
 
 def test_a_split_runs_under_the_login_of_the_threads_account(visit, vault, tmp_path):
@@ -689,6 +700,18 @@ def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monk
     with logline.file_lock(vault / ".erudition/memory-keep-personal.lock"):
         status, answer = post(server, "/api/memory-keep", asked)
     assert status == 503 and "Try again" in answer["error"]
+
+
+def test_an_upgrade_that_began_is_said_though_its_row_cant_be_told(vault, monkeypatch):
+    """The page asks for the row again with the Home document."""
+    begun = []
+    monkeypatch.setattr(updates, "begin", lambda *args: begun.append(args[2]))
+    monkeypatch.setattr(updates, "row", lambda *args: (_ for _ in ()).throw(PermissionError(13, "in use", "state.json")))
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",), started_as="personal")
+    try:
+        assert server.upgrade({"to": "9.9.9"}, None) == {"update": None} and begun == ["9.9.9"]
+    finally:
+        server.server_close()
 
 
 # --- what a summary doesn't name (v21/13) --------------------------------------------------

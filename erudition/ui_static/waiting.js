@@ -13,8 +13,8 @@
 import {S, address, drawSoon} from "./state.js";
 import {h, muted, bad, stateText, failed, doItThere} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
-import {updatePart} from "./health.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
+import {installing, updatePart} from "./health.js";
 import {t3Link} from "./format.js";
 
 const KINDS = {
@@ -34,6 +34,8 @@ const ok = panel => !!panel && panel.state !== "error" && panel.state !== "off" 
 /* What waits, less the drafts acted on here. */
 const visible = panel => panel.items.filter(item => item.kind !== "draft" || !isHandled(item.id));
 export const total = home => ok(home?.waiting) && Number.isInteger(home.waiting.total) ? Math.max(0, home.waiting.total - held()) : null;
+/* What is typed for a draft that is gone; with a note that can't be read, whether it is gone isn't known. */
+const ownerless = home => editsWithout(needs(home).filter(item => item.kind === "draft"), !needs(home).some(item => item.kind === "error"));
 const kindLabel = (kind, number) => h("p", {class: kind === "question" ? "kind mono accent" : "kind mono muted"},
   h("span", {class: "n muted", "aria-hidden": "true"}, String(number).padStart(2, "0")), KINDS[kind]?.[0] ?? kind);
 
@@ -90,9 +92,9 @@ export function waitingPart(home, error, skip = null, filled = !skip) {
     .filter((item, at) => at < SHOWN || item.kind === "draft" && isEdited(item.id)));
   const drafts = kept.filter(item => item.kind === "draft");
   listing(drafts);
-  const gone = editsWithout(needs(home).filter(item => item.kind === "draft"), true);
+  const gone = ownerless(home);
   const onlyAbove = shown.length < visible(panel).length;
-  return part(gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, filled))
+  return part(installing(home), gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, filled))
     : gone.length ? null : h("p", {class: "muted"}, onlyAbove ? "Only the thread above waits on you." : "Nothing waits on you."));
 }
 function skeleton() {
@@ -134,8 +136,8 @@ export function view(el, route) {
       h("h2", {id: `kind-${kind}`, class: "section-label"}, `${KINDS[kind][1]}, ${found.length}`), h("ol", {class: "items"}, drawn));
   });
   el.append(...[
-    project ? h("p", {class: "small muted only"}, `Only ${project}. `, h("a", {href: address("waiting"), "data-k": "every project"}, "Show every project")) : null,
-    editsWithout(needs(home).filter(item => item.kind === "draft"), true), bulkBar(drafts),
+    notUpToDate(), project ? h("p", {class: "small muted only"}, `Only ${project}. `, h("a", {href: address("waiting"), "data-k": "every project"}, "Show every project")) : null,
+    installing(home), ownerless(home), bulkBar(drafts),
     groups.length ? h("div", {class: "waiting-all"}, groups) : h("p", {class: "muted"}, project ? `Nothing waits on you for ${project}.` : "Nothing waits on you."),
   ].flat(Infinity).filter(Boolean));
 }

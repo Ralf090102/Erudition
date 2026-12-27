@@ -1,5 +1,5 @@
 {
-  "name": "Several drafts are approved at once while another program holds the project's note: known as R2-7 for each of them",
+  "name": "Several drafts are approved at once while another program holds the project's note: none is called handled",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

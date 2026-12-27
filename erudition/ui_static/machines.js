@@ -5,14 +5,17 @@
 
    `/api/changes` knows of none of these, since it is asked from another
    machine too. So the tab asks `/api/machines/state` itself: when it is loaded,
-   after what a person did, and every other second while a code can still be
-   used or the switch is turning. That is the one timer beside live.js. */
+   after what a person did, when Home's document has another mark for them, which
+   says to the owner that they changed and nothing else, and every other second
+   while a code can still be used or the switch is turning. That is the one
+   timer beside live.js. */
 
 import {S, draw, drawSoon, edits, isChanged, passFocus, say} from "./state.js";
 import {h, btn, bad, failed, field, muted, reason} from "./dom.js";
 import {shortDay, unique} from "./format.js";
 import {call, keep, kept, read} from "./server.js";
 import {homeDoc, pairedAgain, refresh, whyNotOpen} from "./rail.js";
+import {beside} from "./live.js";
 import {takeOver} from "./access.js";
 import {isTrouble, notSynced} from "./sync.js";
 
@@ -23,10 +26,10 @@ import {isTrouble, notSynced} from "./sync.js";
    time it ends by this clock; `ended` what became of it while one looked.
    `asking` and `removing` hold the pairing whose Remove was pressed, `typed`
    what came of a code by the machine it was typed for, `looked` what Look
-   again came to. */
+   again came to, `seen` Home's mark at the last question. */
 const FRESH = {began: false, why: null, codeWhy: null, ended: null, asking: null, told: null, paired: null, looked: null};
-const M = {...FRESH, state: null, error: null, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
-const TICK_MS = 1_000, TURNS_AT_MOST = 45_000, ANOTHER_S = 5;
+const M = {...FRESH, state: null, error: null, seen: undefined, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
+const TICK_MS = 1_000, BEGINS_MS = 1_000, TURNS_AT_MOST = 45_000, ANOTHER_S = 5;
 
 const others = () => (homeDoc()?.rail?.machines ?? []).filter(machine => !machine.this_machine);
 const isOffered = () => !S.elsewhere && !!homeDoc()?.rail?.opens_pages && others().length > 0;
@@ -52,13 +55,20 @@ function begin() {
   if (!M.turning && kept("turning")) M.turning = {...JSON.parse(kept("turning")), unheard: true};
   look().then(() => { if (M.state?.may_change) askToSync(); });
 }
-addEventListener("home-changed", begin);
+addEventListener("home-changed", () => {
+  if (!M.began) begin();
+  else if (isShown() && isOffered() && homeDoc().machines_mark !== M.seen) look();
+});
 
-async function look() {
+async function look(limit = undefined) {
+  M.seen = homeDoc()?.machines_mark;
   M.looks++;
-  const turn = ++M.turn, said = await read("/api/machines/state", {});
+  const turn = ++M.turn, said = await read("/api/machines/state", {}, limit);
   M.looks--;
-  if (turn === M.turn) took(said);
+  if (turn === M.turn) {
+    beside("machines", said, look, isShown);
+    took(said);
+  }
   follow();
 }
 function took(said) {
@@ -66,7 +76,7 @@ function took(said) {
   M.error = said.error ?? null;
   if (!said.error) {
     codeOf(M.state?.code, said.code);
-    M.state = said;
+    M.state = known(said);
   }
   if (M.turning?.unheard) isTurned();
   if (drawn() !== before) drawSoon();
@@ -88,9 +98,13 @@ function codeOf(before, now) {
 /* A code can be open that this tab wasn't told, or that a newer one of
    another tab took the place of. */
 const isOurs = (code = M.state?.code) => !!M.code && code?.state === "open" && code.left < (M.code.ends - Date.now()) / 1000 + ANOTHER_S;
+/* While the switch's file is held nobody can tell who is paired: the last list stays. */
+const known = said => said.is_held ? {...said, paired: M.state?.paired ?? []} : said;
+/* The server says for how long the switch is turning. One asked right after
+   the press may not have begun yet. */
 function isTurned() {
-  const {on, at} = M.turning;
-  if (M.state?.on !== on && Date.now() - at < TURNS_AT_MOST) return;
+  const {on, at} = M.turning, since = Date.now() - at;
+  if (M.error || !M.state ? since < TURNS_AT_MOST : M.state.turning != null || M.state.on !== on && since < BEGINS_MS) return;
   if (M.state?.on !== on) M.why = `The page wasn't turned ${on ? "on" : "off"}. Try again.`;
   M.turning = null;
   keep("turning", null);
@@ -135,7 +149,7 @@ async function turnTo(on) {
   keep("turning", null);
   M.turn++;
   if (said.error) M.why = `${reason(said.error)}.`;
-  else Object.assign(M, {state: said, why: said.why, error: null, code: said.on ? M.code : null});
+  else Object.assign(M, {state: known(said), why: said.why, error: null, code: said.on ? M.code : null});
   say(against()[0] ?? (M.state?.on ? "On." : "Off."));
   draw();
   follow();
@@ -226,11 +240,12 @@ async function remove(one, name) {
   M.removing = one.id;
   draw();
   const said = await call("/api/machines/remove", {id: one.id}), now = isLost(said) ? await read("/api/machines/state", {}) : said;
-  const isGone = !now.error && !now.paired.some(({id}) => id === one.id);
-  const why = isLost(now) ? `No answer came, so it isn't known whether ${one.name} was removed.` : now.error ? `${one.name} wasn't removed: ${reason(now.error)}.` : `${one.name} wasn't removed. Try again.`;
+  const isGone = !now.error && !now.why && !now.is_held && !now.paired.some(({id}) => id === one.id);
+  const why = isLost(now) || isLost(said) && now.is_held ? `No answer came, so it isn't known whether ${one.name} was removed.`
+    : now.error ? `${one.name} wasn't removed: ${reason(now.error)}.` : `${one.name} wasn't removed. ${now.why ?? "Try again."}`;
   Object.assign(M, {asking: null, removing: null, told: isGone ? {text: `${one.name} is removed.`} : {text: why, bad: true}});
   M.turn++;
-  if (!now.error) M.state = now;
+  if (!now.error) M.state = known(now);
   say(M.told.text);
   passFocus(isGone ? "paired" : `remove ${name}`, name);
   draw();
@@ -338,7 +353,7 @@ function onlyTold(row, isPersonal) {
 export function machinesPart(row, isPersonal) {
   if (S.elsewhere) return homeDoc().rail.opens_pages ? muted(`Which machines may open this page is set at ${S.elsewhere.host}.`) : null;
   if (!isOffered()) return null;
-  if (!M.state) return M.error ? failed("Which machines may open this page couldn't be loaded.", `${reason(M.error)}.`, look) : muted("Loading");
+  if (!M.state) return M.error ? failed("Which machines may open this page couldn't be loaded.", `${reason(M.error)}.`, () => look()) : muted("Loading");
   if (!M.state.may_change) return onlyTold(row, isPersonal);
   return [switchRow(row), M.state.on && !M.turning ? codePart() : null, pairedPart(), enterPart()];
 }

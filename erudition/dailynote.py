@@ -63,11 +63,11 @@ def _filled(path: Path) -> bool:
         return False
 
 
-def _retrying(action, source: Path, within: float = _REPLACE_RETRY_SECONDS):
-    """`action()`, retried for up to `within` seconds while it raises
-    PermissionError (a rename in flight, a reader holding the file open) and
-    `source` exists."""
-    deadline = time.monotonic() + within
+def _retrying(action, source: Path, within: float | None = None):
+    """`action()`, retried for up to `within` seconds (else
+    `_REPLACE_RETRY_SECONDS`) while it raises PermissionError (a rename in
+    flight, a reader holding the file open) and `source` exists."""
+    deadline = time.monotonic() + (_REPLACE_RETRY_SECONDS if within is None else within)
     while True:
         try:
             return action()
@@ -147,10 +147,10 @@ def replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], b
     return is_replaced
 
 
-def bytes_in(target: Path) -> bytes:
+def bytes_in(target: Path, within: float | None = None) -> bytes:
     """Nothing for a file that isn't there."""
     try:
-        return _retrying(target.read_bytes, target)
+        return _retrying(target.read_bytes, target, within)
     except FileNotFoundError:
         return b""
 
@@ -192,7 +192,27 @@ def read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def read_text(target: Path, within: float = _REPLACE_RETRY_SECONDS) -> str:
+class Held(PermissionError):
+    """The file is there but can't be read, as when another program holds it:
+    what is in it isn't known."""
+
+
+def json_to_change(path: Path, within: float | None = None) -> dict:
+    """The JSON object in `path` for a caller that writes something by it, as
+    that file with a change: empty when there is no file or it holds anything
+    else. It waits for a file that another program holds, for up to `within`
+    seconds if given, and raises `Held` in the end, since what it takes for
+    empty would be lost."""
+    try:
+        data = json.loads(text_in(bytes_in(path, within)))
+    except PermissionError as exc:
+        raise Held(exc.errno, "it can't be read; another program may be using it", str(path)) from exc
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_text(target: Path, within: float | None = None) -> str:
     """`target.read_text(encoding="utf-8")` for a reader that holds no lock:
     retried for up to `within` seconds while a writer's rename is in flight."""
     return _retrying(lambda: target.read_text(encoding="utf-8"), target, within)

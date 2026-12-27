@@ -6,7 +6,7 @@
    absent or the route fails it still names its places. */
 
 import {S, $, address, drawSoon, edits, isChanged, say} from "./state.js";
-import {h, reason} from "./dom.js";
+import {h, bad, reason} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
 import {loading, redraw} from "./live.js";
@@ -22,6 +22,8 @@ const narrow = matchMedia("(max-width: 899.98px)");
 /* The newest `/api/home` answer, from the rail's own asking or from Home's. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
+/* For a view that goes on showing what an older answer said. */
+export const notUpToDate = () => R.doc && R.failed ? bad(`Not up to date: ${R.failed}.`) : null;
 export function heard(doc) {
   R.doc = doc;
   R.failed = null;
@@ -62,7 +64,7 @@ export function tabTitle(part) {
 
 /* --- the rail --- */
 
-const VERSION = /^(\d+)\.(\d+)\./;
+const VERSION = /^\d+(\.\d+)+\S*$/;
 const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}` : S.route.name;
 
 /* Drawn again only when what it shows changed; the focus stays on the same
@@ -73,8 +75,8 @@ export function drawRail() {
   if (key === R.railKey) return;
   R.railKey = key;
   if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
-  const version = VERSION.exec(R.doc?.erudition ?? "");
-  $("version").textContent = version ? `${version[1]}.${version[2]}` : "";
+  const version = R.doc?.erudition ?? "";
+  $("version").textContent = VERSION.test(version) ? version : "";
   keepFocus($("rail-body"), () => [places(data?.counts ?? {}), data?.projects?.length ? projects(data.projects) : null,
     data?.machines?.length ? machines(data.machines) : null, account(data?.account, appearance)]);
 }

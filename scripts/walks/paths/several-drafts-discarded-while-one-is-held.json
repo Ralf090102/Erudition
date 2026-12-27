@@ -1,5 +1,5 @@
 {
-  "name": "Two drafts are discarded at once, and another program holds the Daily of one: known as R2-7",
+  "name": "Two drafts are discarded at once, and another program holds the Daily of one: known as R2-15",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": null},

@@ -1,35 +1,18 @@
-/* Health: each machine's doctor report and the notes' lint, folded under
-   one line. Home shows it below its columns; the `health` route shows it
-   open, under its summary. This machine's row says which version it uses, and
-   its button installs another (`updatePart`). */
+/* Health: each machine's doctor report and the notes' lint, under one line
+   that sums them up. This machine's row says which version it uses, and its
+   button installs another (`updatePart`). */
 
 import {S, address, draw, drawSoon, here, passFocus} from "./state.js";
-import {h, btn, muted, table, fold, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
+import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
-
-/* `open` is the key the fold's state is kept under: Home's, by default,
-   and the route's own, so a visit to one leaves the other as it was. */
-export const below = (key, name, line, body, open = key) => h("section", {id: key}, fold(open, [h("b", {}, name), h("span", {class: "muted"}, ` ${line}`)], h("div", {class: "small"}, body)));
-export const foldState = panel => panel.state === "error" ? "Couldn't be read" : "Off";
 
 function machineTrouble(machine) {
   const count = Object.values(machine.accounts).reduce((sum, account) => sum + account.failed.length, 0);
   return {failed: `${machine.host}: ${plural(count, "check")} failed`, silent: `${machine.host} is silent`,
     never: `${machine.host} has never reported`, unreadable: `${machine.host}: report can't be read`}[machine.state];
-}
-/* The notes' errors come first, then their warnings, then the machines,
-   so the line never says "fine" over counts that aren't (F5). */
-function healthLine(panel, running) {
-  const trouble = panel.machines.map(machineTrouble).filter(Boolean), count = panel.machines.length, lint = panel.lint;
-  const fine = count === 1 ? "This machine is fine" : count === 2 ? "Both machines fine" : `All ${count} machines fine`;
-  const machines = trouble.length > 2 ? `${trouble.length} of ${count} machines need a look` : trouble.join(", ") || fine;
-  const notes = lint && (lint.errors || lint.warnings) ? `${[lint.errors ? plural(lint.errors, "error") : null, lint.warnings ? plural(lint.warnings, "warning") : null]
-    .filter(Boolean).join(" and ")} in notes` : null;
-  const line = notes ? `${notes}; ${machines.charAt(0).toLowerCase()}${machines.slice(1)}` : machines;
-  return here(running ? `${line}, checking now` : line);
 }
 /* As `pins.older` has it: what isn't `1.2.3`, such as a build of one's own,
    is older than each that is. */
@@ -46,13 +29,14 @@ function versionOf(machine, panel) {
   return isOlder(machine.erudition, panel.installed)
     ? [`${machine.erudition}${pin}`, h("span", {class: "older"}, ` · older than this one (${panel.installed})`)] : `${machine.erudition}${pin}`;
 }
-const hoursSince = at => (Date.now() - Date.parse(at)) / 3600000;
+const since = at => ago((Date.now() - Date.parse(at)) / 3600000);
 
 /* --- the version this machine uses, and the one its button installs --- */
 
 /* `asking` is the button whose question is open, and at which `place`: once
    the button is for another version, nobody asked that. `told` is such a
-   button too, and why pressing it came to nothing. */
+   button too, and why pressing it came to nothing; `unanswered` when that was
+   because no server was there, which is over once one answers. */
 const U = {asking: null, sending: false, told: null};
 const isFor = (kept, place, button) => kept?.place === place && kept.ask === button?.ask;
 const yesTo = button => button.ask.split("?")[0];
@@ -65,12 +49,15 @@ export function updatePart(update, place) {
   const {looked} = update, line = here(update.line), button = S.elsewhere ? null : update.button;
   const key = `${button?.to} ${place}`;
   return h("div", {class: "update"}, h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, line),
-    looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${ago(hoursSince(looked.at))}.` : "Couldn't look for new versions yet.") : null,
+    looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${since(looked.at)}.` : "Couldn't look for new versions yet.") : null,
     S.elsewhere && update.button && update.state !== "level" ? doItThere() : !button ? null : !isFor(U.asking, place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
       : [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(); }},
         btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
     isFor(U.told, place, button) ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
 }
+/* That an install runs, beside what waits: nobody has to do anything, and the
+   message at the foot of the page that said it goes. */
+export const installing = home => home?.update?.state === "installing" ? h("p", {class: "installing"}, here(home.update.line)) : null;
 function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;
@@ -92,7 +79,7 @@ async function install() {
   const {to, place, ask} = U.asking, said = await call("/api/upgrade", {to});
   if (said.update?.state === "installing") keep("installing", said.update.to);
   if (!said.error) await refresh();
-  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`} : null});
+  Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`, unanswered: !said.status} : null});
   passFocus(said.error ? `install ${to} ${place}` : `update ${place}`, `${to} ${place}`);
   if (said.update && place === "waiting") notify(said.update.line);
   draw();
@@ -104,6 +91,7 @@ const VERSION_HERE = () => document.querySelector("meta[name=version]")?.content
 function outcome() {
   const update = homeDoc()?.update, awaited = kept("installing");
   if (!update?.line || homeFailed()) return;
+  if (U.told?.unanswered) U.told = null;
   if (update.state === "installing") return keep("installing", update.to);
   if (!awaited || update.installed === awaited && VERSION_HERE() !== awaited) return;
   keep("installing", null);
@@ -149,17 +137,13 @@ function problemRow(problem, at) {
    vault doesn't name the machine. */
 const apart = panel => panel.state === "ok" && panel.machines.some(machine => machine.this_machine) ? null : updatePart(homeDoc()?.update, "health");
 
-const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(hoursSince(panel.lint.checked_at))}.`
+const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${since(panel.lint.checked_at)}.`
   : here("Notes haven't been checked on this machine.");
-export function healthPanel(panel, running, open = "health") {
-  if (panel.state !== "ok") return below("health", "Health", foldState(panel), [stateText(panel, "health"), apart(panel)], open);
-  return below("health", "Health", healthLine(panel, running), [panel.message ? h("p", {class: "bad"}, here(panel.message)) : null,
-    table(panel.machines.map(machine => machineRow(machine, panel))), apart(panel), panel.problems.map(problemRow), h("p", {class: "muted"}, lintLine(panel))], open);
-}
 
-/* --- the route: the same report, open, under its summary --- */
+/* --- the route --- */
 
 export const load = () => refresh();
+export const ages = () => [homeDoc()?.update?.looked?.at, homeDoc()?.health?.lint?.checked_at].filter(Boolean).map(since).join();
 const checksOf = (panel, key) => panel.machines.reduce((all, machine) => all + Object.values(machine.accounts).reduce((n, account) => n + account[key].length, 0), 0);
 /* What failed first, then what warns, then the machines (F5). */
 function summary(panel, running) {
@@ -180,10 +164,13 @@ function report(panel, running) {
     h("section", {}, h("h2", {class: "section-label"}, "Machines"), h("div", {class: "machine-table"}, table(panel.machines.map(machine => machineRow(machine, panel)))), apart(panel)),
     h("section", {}, h("h2", {class: "section-label"}, "Notes"), h("p", {}, lintLine(panel).replace(/^Notes: (.)/, (_, first) => first.toUpperCase()))));
 }
+/* A server that has just started takes a while to read the vault: until then
+   the page says the one thing that it knows itself. */
+const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION_HERE()}.`), muted("Loading"));
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home?.health ? report(home.health, home.doctor_running)
-    : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity).filter(Boolean));
+  el.append(...[home?.health ? [notUpToDate(), report(home.health, home.doctor_running)]
+    : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : early()].flat(Infinity).filter(Boolean));
 }
 export function band() {
   const panel = homeDoc()?.health;

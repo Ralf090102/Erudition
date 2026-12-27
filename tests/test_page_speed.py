@@ -8,6 +8,7 @@ against real ones."""
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import os
 import re
@@ -19,13 +20,14 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import pace
 import page_world
 import ui_world
-from erudition import changes, inputsread, project, sessionrepo, sessions, ui, vaultscan
+from erudition import changes, inputsread, project, sessionrepo, sessions, threadpage, ui, vaultscan
 from test_page_data import Page
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "page_speed.py"
@@ -132,6 +134,43 @@ def test_a_built_vault_meets_the_four_targets(built, server, capsys):
     assert all(re.fullmatch(rf"met +{pattern}", line) for line, pattern in zip(said, SAID.values(), strict=True)), said
     assert said[0].endswith("read 0, documents sent 0") and "(60)" in said[3]
     assert notes(built) == before and server.session.logins == logins
+
+
+def keeps_its_ticked_objectives(vault: Path) -> None:
+    """The Bakery's note with 110 more, each ticked and as long as a real one."""
+    note = vault / BAKERY
+    done = "".join(f"- [x] Objective {n}: what was to be done, told in the words of a person who plans, and why it mattered then \u2705 2026-02-{1 + n % 28:02}\n"
+                   for n in range(110))
+    note.write_text(note.read_text(encoding="utf-8").replace("### Later\n", f"{done}### Later\n"), encoding="utf-8", newline="\n")
+
+
+def threads_at_work(vault: Path, tmp: Path, count: int) -> None:
+    """On the Bakery's site, begun half an hour ago."""
+    began = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=30)
+    for n in range(count):
+        log = page_world.Transcript(str(uuid.uuid4()), tmp / "code/Shop-Site")
+        log.prompt("Build the next part")
+        log.title(f"Build part {n} of the holiday menu and its prices")
+        for turn in range(12):
+            log.tool("Read", {"file_path": f"docs/page-{turn}.md"}, "x" * 500, 1000 * (turn + 1))
+        log.lines = [line.replace("2026-03-10T07:", f"{began:%Y-%m-%dT%H:}") for line in log.lines]
+        threadpage.bind(vault, f"thread-at-work-{n}", str(log.save(tmp / "home/.claude")))
+
+
+def test_the_largest_project_keeps_its_size_with_ten_more_threads(built, server, capsys, tmp_path):
+    """Its note keeps every objective it ever ticked."""
+    keeps_its_ticked_objectives(built)
+    threads_at_work(built, tmp_path, 10)
+    code, said = run(capsys, "--built", built, "--only", "project")
+    assert code == 0 and re.fullmatch(rf"met +{SAID['project']}", said[-1]), said
+    document, _, size = tab_of(server).load("/api/project", {"path": BAKERY})
+    assert len(document["threads"]) == 10 and len(document["objectives"]["items"]) > 110 and size < page_speed.PROJECT_BYTES
+
+
+def tab_of(server: ui.Server) -> Any:
+    page = page_speed.Page()
+    page.port, (page.key, _) = server.server_port, server.session.log_in(server.session.new_token("personal"))
+    return page
 
 
 def reads_every_note(monkeypatch) -> None:

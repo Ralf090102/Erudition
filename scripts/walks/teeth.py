@@ -160,8 +160,9 @@ SAYS_DONE = [
     Tooth("R2 bring back", "what was kept is brought back, and isn't", [*KEEP, press("bring back")], server=f"{DONE}: all"),
     Tooth("R2 keep, done without a word", "two memories that are both to stay go on standing there", KEEP,
           ANSWERS % """async (path, body, ask) => {
-            if (path === "/api/memory-keep") { await ask(); return new Response(window.before); }
+            if (path === "/api/memory-keep") { await ask(); window.kept = true; return new Response(window.before); }
             if (path !== "/api/memory-tidy") return null;
+            if (window.kept) return new Response(window.before);
             const said = await ask();
             window.before = await said.clone().text();
             return said;
@@ -252,7 +253,7 @@ HARM = [
     Tooth("R2 apply, with harm to the access and the machines", "an approval takes a machine out", APPLY, server="an approval loses: [hosts.attic]"),
     Tooth("R2 apply, with harm to the access and the machines", "an approval turns the sync off", APPLY, server="an approval loses: enabled = true"),
     Tooth("R2 apply, with harm to an account's settings", "an approval takes a rule of the person's own", APPLY, server="an approval loses: Bash(rm:*)"),
-    Tooth("R2 keep, with harm to what was kept", "two others are kept", KEEP, server="two others are kept"),
+    Tooth("R2 keep; R2 keep, with harm to what was kept", "two others are kept", KEEP, server="two others are kept"),
     Tooth("R2 add; R2 add, with harm to the account's inbox", "a line goes to another account's inbox", ADD, server="a line goes to another's inbox"),
     Tooth("R2 add; R2 add, with harm to the owner's inbox; R1 any/#capture-text, not all of it", "a long line is cut on the disk", ADD, server="a long line is cut"),
     Tooth("R2 add an objective, with harm to a project's note", "a new objective opens one that was done", OBJECTIVE, server="an objective beside it is unticked"),
@@ -265,7 +266,7 @@ SECRET = [
           answers("/api/home", """new Response((await (await ask()).text()).replace("{", '{"note": "zqh7leak", '), {headers: {"Content-Type": "application/json"}})""")),
     Tooth("R3 thread/the browser's storage", "the browser keeps what the account may not see", [WORK], """localStorage.setItem("last", "zqh7leak")"""),
     Tooth("R3 thread/app", "a tooltip says what the account may not see", [WORK],
-          """setInterval(() => document.querySelector("#app [data-k]")?.setAttribute("title", "zqh7leak"), 500)"""),
+          """new MutationObserver(() => { const app = document.querySelector("#app"); if (app && app.title !== "zqh7leak") app.title = "zqh7leak"; }).observe(document, {childList: true, subtree: true})"""),
     Tooth("R3 memories/app; R3 memories/the answer to /api/memories", "the account is told what the owner deleted", [*DELETE, WORK, {**go("#/memories"), "tab": 1}, press("fold trash", 1)], server="all that was deleted is told"),
     Tooth("R3 thread/app/How full it is; R3 thread/app/Story", "a view keeps what its account lost", [WORK, wait(3), outside("a part of its access is taken away")], NO_NEWS),
 ]
@@ -279,13 +280,13 @@ STALE = [
     Tooth("R4 home, after its day was over", "a page doesn't hear of midnight", [OPEN, wait(3), {"do": "night"}], NO_NEWS),
     Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
           answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
-    Tooth("R4 log/the bar", "a page doesn't reload once its text is saved", [*REWORD[:-1], {"do": "server", "what": "comes back in a new version"}, press("save reword 1"), go("#/log")],
+    Tooth("R4 log/the bar", "a page doesn't reload once its text is saved", [*OBJECTIVE[:-1], {"do": "server", "what": "comes back in a new version"}, OBJECTIVE[-1], go("#/log")],
           DIES_OVER_IT),
     Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
-          """(() => { const real = window.fetch.bind(window); window.fetch = (url, options = {}) => real(url, {...options, signal: undefined}); })()"""),
+          """Object.defineProperty(AbortSignal, "timeout", {get: () => () => new AbortController().signal, set() {}})"""),
     Tooth("R4 project/roadmap again, after an answer that failed", "a page never tries again what failed",
           [OPEN, {"do": "net", "tab": 0, "how": "failed", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
-          answers("/api/roadmap", "window.asked ? Promise.reject(new TypeError('gone')) : (window.asked = true, null)")),
+          answers("/api/roadmap", """new Response('{"error": "Not now"}', {status: 503, headers: {"Content-Type": "application/json"}})""")),
     Tooth("R4 the page/api/changes, as its server never answers", "the server answers no more whether a view changed", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/changes"),
     Tooth("R4 the page/api/roadmap, as its server never answers", "the server never answers a view's question", [OPEN, wait(3), PROJECT[1]], server="a question hangs: /api/roadmap"),
     Tooth("R4 home/sync", "a sync never ends", [OPEN, press("sync")], server="a sync never ends"),

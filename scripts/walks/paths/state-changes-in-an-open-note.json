@@ -1,0 +1,9 @@
+{
+  "name": "a project's state changes while its note is open: the note follows",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "outside", "what": "a project's state changes", "n": 1, "about": "01-Projects/Bakery/Bakery.md"}
+  ]
+}

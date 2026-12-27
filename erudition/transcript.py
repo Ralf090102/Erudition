@@ -97,12 +97,13 @@ class Session:
 
 
 def parse(path: str | Path) -> Session | None:
-    """The session in `path`, or None when it holds no prompt from the user."""
+    """The session in `path`, or None when it holds no prompt from the user
+    or isn't there. Raises OSError when it can't be read."""
     path = Path(path)
     session = Session(session_id=path.stem, path=path)
     try:
         handle = path.open(encoding="utf-8", errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return None
     with handle:
         for raw in handle:

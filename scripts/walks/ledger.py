@@ -175,6 +175,11 @@ def marks(now: Files, beside: str = "") -> dict[str, str]:
     return {id: text for id, text in says.items() if beside in ("", id)} | groups
 
 
+def marks_of(id: str, files: Files) -> dict[str, str]:
+    """The marks that keep this memory, or a group that it is in, or the group with this id."""
+    return marks(files, id) if id in memory_places(files) else {one: text for one, text in marks(files).items() if one == id}
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -417,7 +422,7 @@ def kept(tab: int, account: str, id: str, files: Files) -> list[Right]:
     place = rf"my-vault/\.erudition/memory-keep/{account or 'personal'}/"
     if not id:
         return [Right(tab, "keep", _files(rf"{place}\w+\.json"), lambda line, after: not after)]
-    own = marks(files, id) if id in memory_places(files) else {one: text for one, text in marks(files).items() if one == id}
+    own = marks_of(id, files)
 
     def says(held: str, now: Files) -> bool:
         said = json.loads(held)

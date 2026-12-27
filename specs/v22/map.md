@@ -15,7 +15,7 @@ What a walk goes through (ticket 03, R1): every place of the page, every control
 | note | `#/note/{note}` | a note, with its objectives to tick | when its tab is shown again |
 | search | `#/search/oven` | what a search found | when its tab is shown again |
 | log | `#/log` | every Log line of 14 days | while it is open |
-| project | `#/project/{project}` | a project: why, state, objectives, decisions, roadmap, inputs, activity, links | while it is open; Inputs only when it is entered; Roadmap only when it is entered |
+| project | `#/project/{project}` | a project: why, state, objectives, decisions, roadmap, inputs, activity, links | while it is open |
 | objectives | `#/objectives` | the open objectives of every project | when its tab is shown again |
 | settings appearance | `#/settings/appearance` | Settings: day or night, accent, theme, motion | when its tab is shown again |
 | settings home | `#/settings/home` | Settings: what Home shows | when its tab is shown again |
@@ -357,7 +357,7 @@ Up to three tabs are open, of the owner and of a work account.
 | `code show` | as `machine pages` |
 | `enter` | a heading that only holds the focus |
 | `fix *` | `stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each |
-| `fold *` | `healthPanel` draws it, which no view shows any more; the folds of the other parts have their own line |
+| `fold *` | `dom.js` draws it for every view; each fold that a view shows has its own line |
 | `fold unopened *` | stands only where this machine keeps sessions for 30 days or more and none opened the memory: the walk's world is a day old. Its row is the one of `fold same *` |
 | `install *` | stands only where Erudition was installed as a program that can replace itself: the walk runs it from the repo, and an install would ask PyPI. tests/test_updates.py and scripts/ui_checks/home.py go through it |
 | `install no *` | as `install *` |

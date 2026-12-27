@@ -1,0 +1,11 @@
+{
+  "name": "the approved access can't be read after the server began again: the page says that what it shows is old",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "is killed"},
+    {"do": "server", "what": "starts"},
+    {"do": "outside", "what": "the approved access is broken", "n": 56065},
+    {"do": "go", "tab": 0, "at": "#/waiting"}
+  ]
+}

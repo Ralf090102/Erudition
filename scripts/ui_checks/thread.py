@@ -292,8 +292,8 @@ def check_a_name_turns_nothing_around_it(site: Callable[..., Site], shots: Path)
 def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     """A button at the end of the open list says how many there are and
     brings them, muted, to their places by time. It says so while it asks and
-    when it can't. A closed list never asks; both choices outlive a reload
-    (v21/04)."""
+    when it can't, and then asks again by itself too. A closed list never
+    asks; both choices outlive a reload (v21/04)."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".change").wait_for()
@@ -326,13 +326,20 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     assert routine.get_attribute("aria-expanded") == "true"
     assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["Hide routine commands"]
     page.locator("#story").screenshot(path=shots / "routine-loading.png")
-    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    failure = {"status": 500, "json": {"error": "Something went wrong"}}
+    held.pop().fulfill(**failure)
+    page.unroute("**/api/routine")
+    page.route("**/api/routine", lambda route: route.fulfill(**failure))
     page.get_by_text("The routine commands couldn't be loaded.").wait_for()
-    s.trouble[:] = [text for text in s.trouble if "500" not in text]
     assert "Something went wrong" in aloud.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
     every_look(page, "routine-failed", shots)
     page.unroute("**/api/routine")
+    page.route("**/api/routine", held.append)
     page.locator("#story").get_by_role("button", name="Try again").click()
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    held.pop().continue_()
+    page.unroute("**/api/routine")
     whole = ["./open.sh failed", "cat menu.py | head", "grep x menu.py", "make build", "ls -la", *closed]
     soon(page, lambda: told() == whole)
     times = inner_texts(rows.locator("> .at"))
@@ -423,7 +430,7 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     the largest first, each as the Story names it with its tokens at the right
     edge, whose unit a screen reader hears at each and a line below says.
     They are asked for when it is opened, and again while it stands open
-    and the thread goes on (v21/13)."""
+    and the thread goes on (v21/13), or by itself after the server failed."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".change").wait_for()
@@ -452,18 +459,25 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     page.keyboard.press("Enter")
     soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
     page.locator("#story").screenshot(path=shots / "unnamed-loading.png")
-    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    failure = {"status": 500, "json": {"error": "Something went wrong"}}
+    held.pop().fulfill(**failure)
+    page.unroute("**/api/unnamed")
+    page.route("**/api/unnamed", lambda route: route.fulfill(**failure))
     page.get_by_text("The list couldn't be loaded.").wait_for()
-    s.trouble[:] = [text for text in s.trouble if "500" not in text]
     assert "Something went wrong" in aloud.inner_text() and rows.count() == 0 and focused(page) == line.get_attribute("data-k")
     every_look(page, "unnamed-failed", shots)
     page.unroute("**/api/unnamed")
-    asked.clear()
+    page.route("**/api/unnamed", held.append)
     page.locator("#story .unnamed").get_by_role("button", name="Try again").click()
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    asked.clear()
+    held.pop().continue_()
+    page.unroute("**/api/unnamed")
     whole = ["Oven 12k tokens \u2248", "Bakery 6k tokens \u2248", "menu.py \u00b7 Shop-Site 2k tokens \u2248",
              long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 tokens \u2248", "plan.md \u00b7 specs/v2 100 tokens \u2248"]
     soon(page, lambda: [squeeze(text) for text in inner_texts(rows)] == whole)
-    assert inner_texts(aloud) == [""] and len(asked) == 1
+    assert inner_texts(aloud) == [""]
     key = page.locator("#story .unnamed p", has_text="In tokens. \u2248: Erudition's estimate.")
     assert key.is_visible() and rows.locator(".mark").first.get_attribute("title") == "Erudition's estimate"
     assert inner_texts(rows.get_by_role("link")) == ["Oven", "Bakery"]
@@ -476,19 +490,19 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     every_look(page, "unnamed", shots)
     peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
     page.wait_for_timeout(6_000)
-    assert len(asked) == 1, "asked again for a thread that stands still"
+    assert not asked, "asked again for a thread that stands still"
 
     log.tool("Read", {"file_path": str(repo / "menu.py")}, "x", 90_000)
     save(s.vault, log)
     page.get_by_text("read again since").wait_for(timeout=8_000)
     assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k tokens \u2248" and page.get_by_text("read again since").count() == 1
-    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 2
+    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 1
     every_look(page, "unnamed-again", shots)
     line.click()
     log.tool("Read", {"file_path": str(repo / "README.md")}, "x", 90_100)
     save(s.vault, log)
     page.locator("#story li", has_text="Read README.md").wait_for(timeout=8_000)
-    assert len(asked) == 2 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
+    assert len(asked) == 1 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
 
     said = {"unnamed": 1}
     answers(page, "/api/thread", lambda document: [event.update(said) for event in document["story"]["events"] if "unnamed" in event])
@@ -505,20 +519,57 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     assert compactions.count() == 2
 
 
+def check_a_daily_that_cant_be_read_is_told_beside_a_thread(site: Callable[..., Site], shots: Path) -> None:
+    """Its item is no draft: the page drew it as one and broke. What was
+    typed for a draft isn't called gone while nobody can say so."""
+    s = site(shop, page_world)
+    for at in ("", "#/", "#/waiting", "#/project/01-Projects/Bakery/Bakery.md"):
+        page = s.beside("thread-shop")
+        answers(page, "/api/project", lambda answer: answer["waiting"].update(items=[item for item in answer["waiting"]["items"] if item["kind"] == "draft"]))
+        go(page, at) if at else None
+        page.locator("[data-k^='edit d']").first.click()
+        page.get_by_label("What happened").fill("Typed for it")
+        page.get_by_label("What happened").blur()
+        errors: list[str] = []
+        page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+        unread = {"kind": "error", "title": "Couldn't read a Daily note that may hold drafts", "detail": "Another program holds it.", "account": "", "note": None}
+        answers(page, "/api/thread", lambda answer, unread=unread: answer.update(drafts=[unread]))
+        answers(page, "/api/home", lambda answer, unread=unread: [
+            answer[part].update(items=[item for item in answer[part]["items"] if item["kind"] != "draft"] + [unread]) for part in ("needs_you", "waiting")])
+        answers(page, "/api/project", lambda answer, unread=unread: answer["waiting"].update(items=[unread]))
+        poll(page)
+        page.get_by_text("Couldn't read a Daily note that may hold drafts").first.wait_for(timeout=8_000)
+        assert page.get_by_label("What happened").input_value() == "Typed for it"
+        assert not page.get_by_text("This is gone").count() and not errors, errors
+        page.screenshot(path=shots / f"unread-daily-{len(at)}.png")
+        close_tab(page)
+
+
+def stays_unknown(page: Page) -> None:
+    """No server tells of such a thread, and that isn't the news that it is gone."""
+    for _ in range(3):
+        with page.expect_response("**/api/changes"):
+            page.clock.fast_forward(1_000)
+        settled(page)
+    assert page.get_by_text("Erudition doesn't know what runs in this thread.").count() == 1
+    assert page.get_by_text("couldn't be loaded").count() == 0
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator("#needs").count() == 1, "the drafts are known all the same"
+    stays_unknown(page)
+    assert page.locator("#needs").count() == 1
     threadpage.bind(s.vault, "thread-new", str(s.vault.parent / "home/.claude/projects/-code/44444444-2222-4333-8444-555555555555.jsonl"))
     new = s.beside("thread-new")
     new.get_by_text("This thread has just started.").wait_for()
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    go(page, "#/log")
-    go(page, "#/thread")
-    page.get_by_text("The story couldn't be read. disk full").wait_for()
+    page.clock.fast_forward(10_000)
+    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=4_000)
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -1121,6 +1172,7 @@ def check_a_thread_the_account_may_not_see_shows_nothing_of_it(site: Callable[..
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator(".thread-panel, #fills, #story").count() == 0
     assert "Plan the beds" not in (page.locator("#app").text_content() or "")
+    stays_unknown(page)
 
 
 def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> None:
@@ -1946,10 +1998,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
     page.get_by_text("How it got here couldn't be read.").wait_for()
     assert page.get_by_text("The transcript can't be read.").count() == 1
+    page.get_by_role("button", name="Try again").click()
+    page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
+    soon(page, lambda: len(held) == 1)
+    held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
+    page.get_by_text("How it got here couldn't be read.").wait_for()
     page.get_by_role("button", name=WHAT).click()
     page.locator("#fills .free").wait_for()
     page.get_by_role("button", name=HOW).click()
-    page.get_by_role("button", name="Try again").click()
     page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
     soon(page, lambda: len(held) == 1)
     held.pop().continue_()
@@ -2461,6 +2517,29 @@ def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Si
     page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=WITHIN)
     page.wait_for_timeout(3_000)
     assert count("/api/split") == count("/api/load-tree") == 1, asked
+
+
+def check_how_it_got_here_is_asked_again_once_it_is_known_what_fills_the_thread(site: Callable[..., Site]) -> None:
+    """How large the summary of a compaction is comes from that answer, which
+    can take as long as the agent's program: here longer than the page waits
+    from one look at how it got here to the next."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked, held = requests_of(page), list[Route]()
+    looks = lambda: [path for _, path in asked].count("/api/load-tree")  # noqa: E731
+    page.route("**/api/split", held.append)
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    save(s.vault, log)
+    soon(page, lambda: looks() == 1 and len(held) == 1)
+    page.wait_for_timeout(6_000)
+    assert looks() == 1, "nothing is new meanwhile"
+    held[0].continue_()
+    soon(page, lambda: looks() == 2)
 
 
 

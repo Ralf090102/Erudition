@@ -207,6 +207,7 @@ WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 UNREAD_DAILY = "Couldn't read a Daily note"
 IS_GONE = "This is gone. Your text is still here"
+FORMS = ("draft ", "memory ", "reword ", "add ")
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
@@ -406,8 +407,6 @@ class Judge:
     nothing to add."""
     refusals: dict[int, set[str]] = field(default_factory=dict)
     """What each tab said that it didn't do: it may be drawn again long after."""
-    gone: dict[int, set[str]] = field(default_factory=dict)
-    """The forms of each tab that say that their thing is gone."""
     no_more: dict[int, set[str]] = field(default_factory=dict)
     """The views of each tab with a text for something that is gone: it can only be copied or dropped."""
     reworded: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -621,6 +620,8 @@ class Judge:
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
             return  # T3 Code was asked already, which the page says, and the text stays
+        if edit.startswith(FORMS) and f"save {edit}" not in look.keys():
+            return  # it asks whether to drop what was typed, or its thing is gone or can't be read now: without its Save nothing goes by Enter
         for one in self.typed:
             if one.tab == tab and one.edit == edit:
                 one.is_sent = True
@@ -629,8 +630,6 @@ class Judge:
             token = next((one.token for one in self.typed if one.tab == tab and one.key == edit), "")
             if token:
                 self._claim_line(tab, token, self.value(tab, edit))
-        elif f"keep {edit}" in look.keys() and kind in ("draft", "memory"):
-            pass  # it asks whether to drop what was typed, and a form of several fields without its Save doesn't go by Enter
         elif kind == "draft":
             self._claim_drafts(tab, "approve", [about], look)
         elif kind == "memory":
@@ -897,7 +896,8 @@ class Judge:
             page = self.stage.tabs[claim.tab]
             if claim.verb == ("bring back" if is_kept else "keep") and page and (page.account or "personal") == account:
                 claim.others += 1  # this press takes back what that one did
-        self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (len(held()) > len(was) if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did",
+        own = {f"{place}{one}.json" for one in ledger.marks_of(key.split(" ")[-1], self.before)}
+        self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (own & {*held()} if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did" + (", none of them this one" if is_kept else ""),
                     lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
     def _claim_mark(self, tab: int) -> None:
@@ -1197,7 +1197,6 @@ class Judge:
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
-            self.gone[number] = {*self.gone.get(number, ()), *(where for _, where, text in look.said if IS_GONE in text)} if IS_GONE in look.text else set()
             if self.place(look) == "out" and "has stopped" not in look.out and self.shut_out(number):
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
         self.last = dict(looks)
@@ -1402,10 +1401,8 @@ class Judge:
     def _is_dead(self, claim: Claim, look: Look) -> None:
         """The button was there, what it does isn't so, and the page neither
         asked its server nor said a word. One that waits for an answer that
-        never comes is told as that answer, and a form that says that its
-        thing is gone has said why."""
-        gone = self.gone.get(claim.tab, set())
-        if any(not one["end"] for one in look.sent) or (claim.row in gone if claim.row else gone):
+        never comes is told as that answer."""
+        if any(not one["end"] for one in look.sent):
             return
         if claim.verb in ASKS and claim.since and look.at == claim.since.at and not claim.heard and not claim.others and claim.holds() is not None:
             verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
@@ -1436,11 +1433,11 @@ class Judge:
             self._hold(claim, claim.holds(), "its form went as if it were done", when=claim.amid)
         elif not (own := self.requests(claim, look)):
             self._is_dead(claim, look)
-        elif own[-1]["end"] == "done":
-            self._hold(claim, claim.holds(), "the server said that it did it")
-            if claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields):
-                return
-            self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
+        elif any(one["end"] == "done" for one in own):  # its button stays, or came again with what the page asked for since
+            self._hold(claim, seen := claim.holds(), "the server said that it did it", when=claim.amid)
+            is_written_on = claim.text and any(key == claim.goes and plain(value) != claim.text for key, value, _ in look.fields)
+            if seen is None and not is_written_on:
+                self._say("R2", f"{claim.verb}, done without a word", "its form or its button goes once it is done", "the server said that it did it, and the page shows it as before")
         elif own[-1]["end"] in ("refused", "failed", "lost") and not claim.heard and not self._stands_refused(claim, look):
             self._say("R2", f"{claim.verb}, without a word", "the page says that it failed", f"its question was {own[-1]['end']}, and the page says nothing")
 

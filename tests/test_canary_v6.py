@@ -41,7 +41,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, door, filesight, memory_sync, tailscale
+from erudition import capture, changes, commands, door, filesight, memory_sync, memoryuse, tailscale
 from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -843,6 +843,7 @@ def sweep_page(world: World, account: str) -> None:
         for query in ("7f3a", "personal", "why", "see"):
             for project in (None, "Personal", "Tundra", "Acme"):
                 ask(f"search {query} {project}, {state}", "/api/search", {"query": query, "project": project, "archive": True})
+        ask(f"objectives of all, {state}", "/api/objectives", {})
         ask(f"memories, {state}", "/api/memories", {})
         for id, version in strange:
             ask(f"memory change, {state}", "/api/memories/change", {"id": id, "version": version, "text": "---\nname: x\n---\n\nx\n"})
@@ -1116,6 +1117,7 @@ THREAD_SHOWS = {
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a",
                                          "{OWN}-group-7f3a", "{OWN}-quiet-7f3a", '"elsewhere": 1'],
+    "objectives of all": ["{OWN}-objective-7f3a"],
     "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
@@ -1190,10 +1192,10 @@ def _personal_view(module, name: str, at: int | str, personal: str | None = None
 
 
 PAGE_FILTERS = {
-    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memories, "Memories", 2)),
+    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memoryuse, "Listed", 2)),
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
-    "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
+    "the vault's memories": (memoryuse, "Listed", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
     "item names": (threadpage, "Shown", 1), "a file outside the vault": (filesight, "of", 2),
     "the context settings": (threadpage.Threads, "context_settings", 2),
@@ -2267,8 +2269,8 @@ def tags_of(ask, viewer: str, topics: list[str]) -> dict[str, str]:
         have = dict.fromkeys(topics[at:at + 8], "")
         status, _, text = ask(viewer, "/api/changes", {"page": "a", "thread": None, "have": have})
         said = json.loads(text)
-        assert status == 200 and said.keys() == {"tags"} and said["tags"].keys() == have.keys(), text
-        assert all(re.fullmatch(r"([0-9a-f]{32})?", tag) for tag in said["tags"].values()), text
+        assert status == 200 and said.keys() == {"tags", *(["rights"] if viewer in ACCOUNTS else [])} and said["tags"].keys() == have.keys(), text
+        assert all(re.fullmatch(r"([0-9a-f]{32})?", tag) for tag in [*said["tags"].values(), said.get("rights", "")]), text
         found |= said["tags"]
     return found
 

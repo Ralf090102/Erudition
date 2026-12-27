@@ -2,7 +2,7 @@
 
 Untracked (everything under `.erudition/` is), so two machines never merge
 it. Shape: `{"last_run": iso (from the first backfill on), "sessions": {short_id: {"last_seen":
-iso, "status": str}}}`. Reads never fail: a missing or corrupt file is an
+iso, "status": str}}, "owed": {name: {"since": iso, ...}}}`. Reads never fail: a missing or corrupt file is an
 empty state. Writes go through a lock and an atomic replace.
 """
 
@@ -22,10 +22,19 @@ def state_path(vault: Path) -> Path:
 
 
 def load(vault: Path) -> dict:
-    data = dailynote.read_json(state_path(vault))
+    return _with_sessions(dailynote.read_json(state_path(vault)))
+
+
+def _with_sessions(data: dict) -> dict:
     if not isinstance(data.get("sessions"), dict):
         data["sessions"] = {}
     return data
+
+
+def load_to_write(vault: Path) -> dict:
+    """The state for a caller that writes a note by it: without it every draft
+    that was decided would come back. Raises `dailynote.Held`."""
+    return _with_sessions(dailynote.json_to_change(state_path(vault)))
 
 
 def save(vault: Path, data: dict) -> None:
@@ -43,16 +52,18 @@ def save(vault: Path, data: dict) -> None:
 def editing(vault: Path) -> Iterator[dict]:
     """Load, let the caller change, save: all under the state lock."""
     with file_lock(Path(vault) / ".erudition" / "state.lock"):
-        data = load(vault)
+        data = load_to_write(vault)
         yield data
         save(vault, data)
 
 
-def mark(vault: Path, short_id: str, status: str) -> None:
+def mark(vault: Path, decided: dict[str, str]) -> None:
+    """Keep the status of each draft in `decided`, by its id."""
     with editing(vault) as data:
-        entry = data["sessions"].setdefault(short_id, {})
-        entry["status"] = status
-        entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
+        for short_id, status in decided.items():
+            entry = data["sessions"].setdefault(short_id, {})
+            entry["status"] = status
+            entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def _parse(value) -> dt.datetime | None:

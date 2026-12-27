@@ -57,9 +57,9 @@ windows_only = pytest.mark.skipif(not WINDOWS, reason="needs Windows")
 OLD, NEW = "0.11.0", "0.11.1"
 
 STAND_IN = '''
-import json, os, sys, time
+import datetime, json, os, sys, time
 
-VERSION, BREAKS, FAILS = {version!r}, {breaks!r}, {fails!r}
+VERSION, BREAKS, FAILS, ASKS = {version!r}, {breaks!r}, {fails!r}, {asks!r}
 
 
 def log(**said):
@@ -103,8 +103,18 @@ def main():
             time.sleep(60)
         scope = args[args.index("--scope") + 1] if "--scope" in args else None
         failing = [one for one in FAILS if one[3] in (None, scope)]
-        checks = [{{"id": id, "status": "fail", "subject": subject, "detail": detail, "fix": None}} for id, subject, detail, _ in failing]
-        print(json.dumps({{"checks": [{{"id": "vault", "status": "ok", "subject": None, "detail": "fine", "fix": None}}, *checks]}}))
+        checks = [{{"id": "vault", "status": "ok", "subject": None, "detail": "fine", "fix": None}},
+                  *({{"id": id, "status": "fail", "subject": subject, "detail": detail, "fix": None}} for id, subject, detail, _ in failing),
+                  *({{"id": id, "status": status, "subject": None, "detail": detail, "fix": fix}}
+                    for id, status, detail, fix, whose in ASKS if whose == scope)]
+        said = json.dumps({{"schema": 1, "erudition": VERSION, "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                           "scope": scope, "checks": checks, "failed": any(check["status"] == "fail" for check in checks)}})
+        print(said)
+        if "STAND_IN_KEEPS" in os.environ and BREAKS != "doctor keeps nothing":
+            kept = os.environ["STAND_IN_KEEPS"].format(scope or "personal")
+            os.makedirs(os.path.dirname(kept), exist_ok=True)
+            with open(kept, "w", encoding="utf-8") as file:
+                file.write(said)
         return 1 if failing or BREAKS == "doctor says 1" else 0
     if args[0] == "wait":
         print("waiting", flush=True)
@@ -115,15 +125,16 @@ def main():
 '''
 
 
-def a_wheel(version: str, breaks: str = "", fails: tuple[tuple, ...] = (), more: dict[str, str] | None = None) -> bytes:
+def a_wheel(version: str, breaks: str = "", fails: tuple[tuple, ...] = (), asks: tuple[tuple, ...] = (), more: dict[str, str] | None = None) -> bytes:
     """A release of the stand-in. `breaks`: what it does wrong. `fails`: what
     its doctor finds, each an ID, a subject, a detail and the account that has
-    it, None for all."""
+    it, None for all. `asks`: what else it says of one account, None for the
+    personal one, each an ID, a status, a detail and a fix."""
     info = f"erudition_mcp-{version}.dist-info"
     return made_wheel(version, more={
         "erudition/__init__.py": f"__version__ = {version!r}\n",
         "erudition/__main__.py": "import sys\nfrom erudition.cli import main\nsys.exit(main())\n",
-        "erudition/cli.py": STAND_IN.format(version=version, breaks=breaks, fails=fails),
+        "erudition/cli.py": STAND_IN.format(version=version, breaks=breaks, fails=fails, asks=asks),
         f"{info}/entry_points.txt": "[console_scripts]\nerudition = erudition.cli:main\n",
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: erudition-mcp\nVersion: {version}\nRequires-Python: >=3.11\n",
         **(more or {})})
@@ -248,6 +259,7 @@ def shelf(tmp_path_factory) -> Path:
 def machine(real, shelf, monkeypatch) -> Machine:  # noqa: F811
     made = Machine(real, shelf)
     monkeypatch.setenv("STAND_IN_LOG", str(made.log))
+    monkeypatch.setenv("STAND_IN_KEEPS", str(doctor.cache_path(real["vault"], "{}")))
     monkeypatch.setattr(versions, "FIRST", "0.9.0")
     only_own_processes(monkeypatch, real["tmp"])
     return made
@@ -425,6 +437,10 @@ def test_a_home_that_cannot_be_written_in_is_no_lock_to_delete(tmp_path):
 # --- an upgrade ------------------------------------------------------------
 
 
+def nothing_left(version: str) -> str:
+    return f"↷ upgrade: nothing to do for any account: {version} needs no erudition bootstrap"
+
+
 @pytest.mark.timeout(300)
 def test_a_newer_pin_is_installed_beside_the_version_in_use(machine, capsys):
     machine.install(OLD)
@@ -441,7 +457,7 @@ def test_a_newer_pin_is_installed_beside_the_version_in_use(machine, capsys):
 
     assert (code, out) == (0, [
         f"↷ upgrade: installing {NEW} beside {OLD}", f"✅ upgrade: {NEW} installed; a session that is open keeps {OLD} until it ends",
-        upgrade.NEXT])
+        nothing_left(NEW)])
     assert machine.says() == f"erudition {NEW}"
     assert (machine.names(), machine.current()) == ([OLD, NEW], f"{NEW}\n".encode())
     assert machine.told() == {"result": "installed", "from": OLD, "to": NEW, "check": None, "previous": OLD, "held": None}
@@ -750,7 +766,7 @@ def test_an_upgrade_that_has_installed_says_so_also_when_it_can_delete_nothing(m
 
     assert (code, machine.names()) == (0, ["0.10.0", "0.10.5", OLD, NEW]), out
     assert out[1].startswith(f"✅ upgrade: {NEW} installed")
-    assert out[-1] == f"⚠️ upgrade: {current} can't be read, and it names the version in use; {what_to_do(case)}"
+    assert out[-2:] == [f"⚠️ upgrade: {current} can't be read, and it names the version in use; {what_to_do(case)}", nothing_left(NEW)]
 
 
 @pytest.mark.timeout(300)
@@ -944,7 +960,7 @@ def test_what_the_new_versions_doctor_may_fail(machine, capsys, monkeypatch, old
 @pytest.mark.parametrize("taken", [True, False])
 def test_healths_results_are_those_of_the_version_in_use(machine, capsys, taken):
     """Each doctor's run leaves its result in the vault, so the one that ran
-    last must be the one that stays; the stand-in's leaves none."""
+    last must be the one that stays, or the new one's be put there again."""
     machine.install(OLD, fails=(MISSING,))
     machine.release(NEW, fails=(MISSING, *(() if taken else (UNREADABLE,))))
 
@@ -952,9 +968,8 @@ def test_healths_results_are_those_of_the_version_in_use(machine, capsys, taken)
 
     asked = [(call["version"], "--scope" in call["argv"]) for call in machine.calls() if call["argv"][:1] == ["doctor"]]
     assert asked[-4:] == [(NEW, False), (NEW, True), (OLD, False), (OLD, True)]
-    kept = [doctor.cache_path(machine.world["vault"], account) for account in ("personal", "acme")]
-    assert [path.exists() for path in kept] == [taken, taken]
-    assert all(json.loads(path.read_text(encoding="utf-8"))["checks"][1]["id"] == "hooks" for path in kept if taken)
+    kept = [json.loads(doctor.cache_path(machine.world["vault"], account).read_text(encoding="utf-8")) for account in ("personal", "acme")]
+    assert [(one["erudition"], one["checks"][1]["id"]) for one in kept] == [(NEW if taken else OLD, "hooks")] * 2
 
 
 # --- killed at any step ----------------------------------------------------
@@ -1407,7 +1422,9 @@ def test_while_nobody_can_tell_what_is_pinned_no_version_is_deleted(machine, cap
     code, out = machine.upgrade(capsys, "--to", NEW)
 
     assert code == 0 and machine.names() == ["0.10.0", "0.10.5", OLD, NEW]
-    assert out[-1] == "⚠️ upgrade: kept 0.10.0: what the vault pins can't be told"
+    left = ([nothing_left(NEW)] if name != "no vault" else
+            [f"↷ upgrade: to do: erudition doctor, which says whether {NEW} needs erudition bootstrap there"])
+    assert out[2:] == ["⚠️ upgrade: kept 0.10.0: what the vault pins can't be told", *left]
 
 
 def test_a_session_that_started_while_its_version_was_put_aside_gets_it_back(machine, monkeypatch):
@@ -1929,8 +1946,8 @@ def test_what_uvs_cache_damages_is_made_once_more_past_it(machine, capsys, name,
     assert asked() == TWICE
     [file] = machine.versions.folder(NEW).glob(f"**/site-packages/{name}")
     assert b"half of it is missing" not in file.read_bytes()
-    assert out[-1] == (f"⚠️ upgrade: with uv's cache {NEW} came to this: {why}. Made without it, it is good, so that cache may be damaged, "
-                       "for other programs too; uv cache clean empties it"), out
+    assert out[2:] == [f"⚠️ upgrade: with uv's cache {NEW} came to this: {why}. Made without it, it is good, so that cache may be damaged, "
+                       "for other programs too; uv cache clean empties it", nothing_left(NEW)]
     assert machine.told()["result"] == "installed"
     nothing_is_there_that_nobody_compared(machine, out)
 
@@ -2157,7 +2174,7 @@ def test_the_version_is_chosen_as_for_a_uv_tool_install(machine, capsys):
     assert (code, out) == (0, [
         f"↷ upgrade: installing 0.10.5 beside {OLD}, downgrading",
         f"✅ upgrade: 0.10.5 installed; a session that is open keeps {OLD} until it ends",
-        f"⚠️ upgrade: the vault pins {NEW}, so doctor's version check fails until the pin changes", upgrade.NEXT])
+        f"⚠️ upgrade: the vault pins {NEW}, so doctor's version check fails until the pin changes", nothing_left("0.10.5")])
     assert machine.says() == "erudition 0.10.5" and machine.told()["previous"] == OLD
 
 
@@ -2511,16 +2528,27 @@ class BeforeTheMove(Machine):
     def package(self) -> Path:
         return next(self.tool.glob("**/site-packages/erudition"), self.tool)
 
+    def deletes(self, windows: bool = WINDOWS) -> str:
+        return f"Remove-Item -Recurse -Force -LiteralPath '{self.tool}'" if windows else f"rm -r {self.tool}"
+
     def holds(self) -> str:
-        """The line on what uv still has."""
-        how = f"Remove-Item -Recurse -Force -LiteralPath '{self.tool}'" if WINDOWS else f"rm -r {self.tool}"
-        return f"↷ upgrade: uv still holds its old install; once every session that is open now has ended, delete it: {how}"
+        """The line on what uv still has, once nothing runs from it."""
+        return f"↷ upgrade: to do: delete uv's old install, which nothing runs from any more: {self.deletes()}"
+
+    def still_runs(self) -> str:
+        """The same line while one session runs from it."""
+        return f"↷ upgrade: uv's old install is still in use, by process N; once that session has ended, delete it: {self.deletes()}"
+
+
+def without_number(line: str) -> str:
+    return re.sub(r"process \d+", "process N", line)
 
 
 @pytest.fixture
 def unmoved(real, shelf, monkeypatch) -> BeforeTheMove:  # noqa: F811
     made = BeforeTheMove(real, shelf)
     monkeypatch.setenv("STAND_IN_LOG", str(made.log))
+    monkeypatch.setenv("STAND_IN_KEEPS", str(doctor.cache_path(real["vault"], "{}")))
     monkeypatch.setattr(versions, "FIRST", "0.9.0")
     only_own_processes(monkeypatch, real["tmp"])
     return made
@@ -2543,7 +2571,7 @@ def test_a_uv_tool_install_moves_into_a_folder_of_its_own(unmoved, capsys, named
 
     assert (code, out) == (0, [
         f"↷ upgrade: installing {pin} in a folder of its own, beside uv's {OLD}",
-        f"✅ upgrade: {pin} installed; a session that is open keeps uv's {OLD} until it ends", upgrade.NEXT, unmoved.holds()])
+        f"✅ upgrade: {pin} installed; a session that is open keeps uv's {OLD} until it ends", nothing_left(pin), unmoved.holds()])
     assert (unmoved.says(), unmoved.names(), unmoved.current()) == (f"erudition {pin}", [pin], f"{pin}\n".encode())
     assert unmoved.told() == {"result": "installed", "from": OLD, "to": pin, "check": None, "previous": None, "held": None}
     assert launcher.leads_to(unmoved.program.read_bytes(), unmoved.home) and not unmoved.program.is_symlink()
@@ -2607,8 +2635,10 @@ def test_a_move_that_fails_leaves_uvs_install_as_it_was_and_the_next_one_moves(u
     assert unmoved.says() == f"erudition {OLD}" and not (unmoved.home / "current").exists()
     assert without_compiled(_tree(unmoved.tool)) == before and _tree(unmoved.bin) == program
     assert (unmoved.told()["result"], unmoved.told()["from"], unmoved.told()["previous"]) == ("failed", OLD, None)
-    assert unmoved.upgrade(capsys, "--check")[1] == ([f"↷ upgrade: would install {NEW} in a folder of its own, beside uv's {OLD}"]
-                                                     if how != "nobody published it" else [f"❌ upgrade: erudition-mcp {NEW} is not on PyPI (yet?)"])
+    would = (f"check {NEW}, which is here already, and have it take the place of uv's {OLD}" if unmoved.versions.folder(NEW).exists() else
+             f"install {NEW} in a folder of its own, beside uv's {OLD}")
+    assert unmoved.upgrade(capsys, "--check")[1] == [f"↷ upgrade: would {would}" if how != "nobody published it" else
+                                                     f"❌ upgrade: erudition-mcp {NEW} is not on PyPI (yet?)"]
 
     unmoved.release(NEW)
     assert unmoved.upgrade(capsys)[0] == 0 and unmoved.says() == f"erudition {NEW}"
@@ -2923,7 +2953,7 @@ def test_the_move_through_uvx_is_the_one_of_the_machines_uv_tool_install(unmoved
 
     assert (code, out) == (0, [
         f"↷ upgrade: installing {NEW} in a folder of its own, beside uv's {OLD}",
-        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {OLD} until it ends", upgrade.NEXT, unmoved.holds()])
+        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {OLD} until it ends", nothing_left(NEW), unmoved.holds()])
     assert unmoved.says() == f"erudition {NEW}" and unmoved.told()["from"] == OLD
     assert unmoved.upgrade(capsys, prefix=prefix)[1][0] == f"✅ upgrade: {NEW} installed (pypi), matches the pin"
 
@@ -3047,7 +3077,7 @@ def test_what_the_sentence_names_mends_what_nobody_sees_too(hurt, capsys, newest
 
     assert (code, out) == (0, [
         not_trusted(hurt, NEW), f"↷ upgrade: installing {NEW} in a folder of its own, beside uv's {newest}{down}",
-        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {newest} until it ends", upgrade.NEXT, hurt.holds()])
+        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {newest} until it ends", nothing_left(NEW), hurt.holds()])
     assert files_of(folder) == hurt.whole and hurt.names() == [NEW]
     assert hurt.says() == f"erudition {NEW}" and launcher.leads_to(hurt.program.read_bytes(), hurt.home)
     code, out = hurt.upgrade(capsys)
@@ -3268,7 +3298,7 @@ def test_while_a_session_holds_uvs_program_new_starts_get_the_version_through_th
 
     assert (code, out) == (0, [
         f"↷ upgrade: installing {NEW} in a folder of its own, beside uv's {OLD}",
-        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {OLD} until it ends", upgrade.NEXT, bridge_line(unmoved, NEW)])
+        f"✅ upgrade: {NEW} installed; a session that is open keeps uv's {OLD} until it ends", nothing_left(NEW), bridge_line(unmoved, NEW)])
     assert unmoved.says() == f"erudition {NEW}" and what_is(unmoved.program) == program
     assert bridged(_tree(unmoved.tool), unmoved) == before and unmoved.cli().read_bytes().startswith(cli)
     assert {path: data for path, data in _tree(unmoved.cache / "archive-v0").items() if path in cached} == cached
@@ -3307,8 +3337,10 @@ def test_a_move_beside_a_session_that_is_killed_leaves_a_working_program(unmoved
     code, out, _ = ran(unmoved, None, session=then)
 
     assert code == 0 and unmoved.says() == f"erudition {NEW}", out
-    has_launcher = then != "reads it" or (session, step) == ("runs", "launcher")
-    assert out[-1] == (unmoved.holds() if has_launcher else bridge_line(unmoved, NEW)), out
+    before = "launcher" if (session, step) == ("runs", "launcher") else "uv's program"
+    ends = bridge_line(unmoved, NEW) if (before, then) == ("uv's program", "reads it") else (
+        unmoved.still_runs() if WINDOWS and (before, then) == ("uv's program", "runs") else unmoved.holds())
+    assert without_number(out[-1]) == ends, "only on Windows a real session is there, which runs from uv's install"
     assert unmoved.told() == {"result": "installed", "from": OLD, "to": NEW, "check": None, "previous": None, "held": None}
 
     assert ran(unmoved, None, session="none")[1] == [f"✅ upgrade: {NEW} installed (pypi), matches the pin", unmoved.holds()]
@@ -3539,6 +3571,151 @@ def test_doctor_names_a_program_that_the_path_finds_before_the_launcher(unmoved,
         f"the erudition on the PATH ({program}) is another program, so a new session may not run {NEW}; the launcher is {unmoved.program}, which has to come first"]
 
 
+# --- what is left to do, as the last lines say it ---------------------------
+
+LACKS = "settings.json lacks thread-filter on PostToolUse, new since this account was set up (erudition bootstrap --scope acme adds it)"
+FOR_ACME = "↷ upgrade: to do: erudition bootstrap --scope acme, since {}'s doctor asks for it ({})"
+LEFT: dict[str, tuple[dict, list[str]]] = {
+    "nothing": ({}, [nothing_left(NEW)]),
+    "a warning that is no matter of bootstrap": ({"asks": (("vault_hooks", "warn", "a work session loads them", None, None),)}, [nothing_left(NEW)]),
+    "a new hook in one account": ({"asks": (("hooks", "warn", LACKS, None, "acme"),)}, [FOR_ACME.format(NEW, "hooks")]),
+    "in both, and more than one thing": (
+        {"asks": (("powershell_guard", "warn", "settings.json lacks git-guard on PowerShell (erudition bootstrap adds it)", None, None),
+                  ("hooks", "warn", LACKS, None, "acme"), ("deny", "warn", "two rules of old", "erudition bootstrap --scope acme", "acme"),
+                  ("hooks", "warn", LACKS, None, "acme"))},
+        [f"↷ upgrade: to do: erudition bootstrap, since {NEW}'s doctor asks for it (PowerShell guard)", FOR_ACME.format(NEW, "hooks, deny")]),
+    "a fault that the version in use has too": ({"fails": (("notes", None, "missing Projects", "acme"), ("version", None, "another is pinned", None))},
+                                                 ["↷ upgrade: to do: see erudition doctor --scope acme, which fails notes"]),
+    "a doctor that keeps no result": ({"breaks": "doctor keeps nothing"}, [
+        f"↷ upgrade: to do: erudition doctor{scope}, which says whether {NEW} needs erudition bootstrap there" for scope in ("", " --scope acme")]),
+}
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("case", LEFT)
+def test_the_last_lines_say_what_is_left_to_do_and_for_which_account(machine, capsys, case):
+    """What the new version's own doctor found when it was checked: a hook
+    that is new in it reaches an account through `erudition bootstrap`. The
+    result kept before is the older version's."""
+    how, left = LEFT[case]
+    machine.install(OLD, fails=how.get("fails", ()))
+    for account in ("personal", "acme"):
+        doctor.write_cache(machine.world["vault"], account, {
+            "schema": 1, "erudition": OLD, "generated_at": "2026-12-24T10:00:00Z", "failed": False,
+            "checks": [{"id": "hooks", "status": "warn", "subject": None, "detail": "erudition bootstrap adds another", "fix": None}]})
+    machine.release(NEW, **how)
+
+    code, out = machine.upgrade(capsys)
+
+    assert (code, out[2:]) == (0, left)
+    assert machine.upgrade(capsys)[1] == [f"✅ upgrade: {NEW} installed (pypi), matches the pin"]
+
+
+@pytest.mark.timeout(300)
+def test_a_run_that_ends_a_killed_one_says_what_that_left_to_do(machine, capsys):
+    machine.install(OLD)
+    machine.release(NEW, asks=(("hooks", "warn", LACKS, None, "acme"),))
+    ended_at(machine, "switched")
+    assert machine.upgrade(capsys)[1] == [f"↷ upgrade: finished an earlier run, which had installed {NEW}", f"✅ upgrade: {NEW} installed (pypi), matches the pin",
+                                          FOR_ACME.format(NEW, "hooks")]
+
+
+@pytest.mark.timeout(300)
+def test_each_version_that_a_session_keeps_is_named(machine, capsys):
+    machine.install("0.10.0")
+    with started(machine) as session:
+        machine.install("0.10.5", OLD)
+        machine.release(NEW)
+        kept = f"a session that is open keeps the version it began with until it ends: 0.10.0 or {OLD}"
+        assert machine.upgrade(capsys)[1][1] == f"✅ upgrade: {NEW} installed; {kept}"
+        assert machine.upgrade(capsys, "--back")[1][1] == f"✅ upgrade: {OLD} in use again; {kept.replace(OLD, NEW)}"
+        session.stdin.close()
+        assert session.wait(30) == 0
+    assert machine.upgrade(capsys, "--back")[1][1] == f"✅ upgrade: {NEW} in use again; a session that is open keeps {OLD} until it ends"
+
+
+@pytest.mark.timeout(300)
+def test_a_version_that_is_there_already_is_checked_and_not_installed(machine, capsys):
+    moved_on(machine, capsys, OLD, NEW)
+    assert machine.upgrade(capsys, "--back")[0] == 0
+    was = machine.versions.folder(NEW).stat().st_ino
+
+    code, out = machine.upgrade(capsys, "--check")
+    assert (code, out) == (0, [went(OLD, NEW)[2], f"↷ upgrade: would check {NEW}, which is here already, and have it take the place of {OLD}"])
+    code, out = machine.upgrade(capsys)
+    assert (code, out[0]) == (0, f"↷ upgrade: checking {NEW}, which is here already, before it takes the place of {OLD}")
+    assert machine.versions.folder(NEW).stat().st_ino == was and machine.says() == f"erudition {NEW}"
+
+    assert machine.upgrade(capsys, "--back")[0] == 0
+    damage(machine.versions.folder(NEW), "erudition/cli.py")
+    assert machine.upgrade(capsys, "--check")[1][-1] == f"↷ upgrade: would install {NEW} (installed {OLD})"
+    assert machine.upgrade(capsys)[1][0] == f"↷ upgrade: installing {NEW} beside {OLD}"
+    assert machine.versions.folder(NEW).stat().st_ino != was
+
+
+@pytest.mark.timeout(300)
+def test_check_says_that_a_version_is_held_back_until_a_newer_one_is_pinned(machine, capsys):
+    """As the page does, which asks for the same version."""
+    moved_on(machine, capsys, OLD, NEW)
+    assert machine.upgrade(capsys, "--back")[0] == 0
+    held = went(OLD, NEW)[2]
+    assert machine.upgrade(capsys, "--check")[1][0] == held and machine.told()["held"] == NEW
+    machine.release(ABOVE)
+    _set_pin(machine.world, ABOVE)
+    assert machine.upgrade(capsys, "--check") == (0, [f"↷ upgrade: would install {ABOVE} (installed {OLD})"])
+    _set_pin(machine.world, OLD)
+    assert machine.upgrade(capsys, "--check") == (0, [f"✅ upgrade: {OLD} installed (pypi), matches the pin"]), "nothing would be installed"
+
+
+@posix_only
+@pytest.mark.timeout(300)
+def test_the_session_that_needs_uvs_old_install_is_named(unmoved, capsys):
+    where = os.path.realpath(unmoved.world["tmp"])
+    with started(unmoved) as one, started(unmoved) as other:
+        begun = [f"process {pid} in {where}" for pid in sorted((one.pid, other.pid))]
+        said = f"↷ upgrade: uv's old install is still in use, by {begun[0]} and {begun[1]}; once those sessions have ended, delete it: {unmoved.deletes()}"
+        assert unmoved.upgrade(capsys)[1][-1] == said
+        other.stdin.close()
+        other.wait(30)
+        said = f"↷ upgrade: uv's old install is still in use, by process {one.pid} in {where}; once that session has ended, delete it: {unmoved.deletes()}"
+        assert unmoved.upgrade(capsys)[1][-1] == said
+        with pytest.MonkeyPatch.context() as blind:
+            blind.setattr(versions, "_commands", lambda: None)
+            assert unmoved.upgrade(capsys)[1][-1] == (
+                f"↷ upgrade: uv still holds its old install; once every session that is open now has ended, delete it: {unmoved.deletes()}")
+        one.stdin.close()
+        one.wait(30)
+    assert unmoved.upgrade(capsys)[1][-1] == unmoved.holds()
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("running, said", [
+    (0, "to do: delete uv's old install, which nothing runs from any more: {}"),
+    (1, "uv's old install is still in use, by process 502; once that session has ended, delete it: {}"),
+    (2, "uv's old install is still in use, by process 502 and process 512; once those sessions have ended, delete it: {}"),
+    (None, "uv still holds its old install; once every session that is open now has ended, delete it: {}")],
+    ids=["nothing", "one session", "two", "nobody knows"])
+def test_on_windows_the_process_is_named_that_needs_uvs_old_install(unmoved, capsys, running, said):
+    """The processes are made up. There uv's program starts the install's
+    Python, that the real one, whose image is any Python's, and Windows tells
+    nobody where a process stands. A session from after the move runs from a
+    program at the same place, the launcher, for as long as it lasts."""
+    assert unmoved.upgrade(capsys)[0] == 0
+    python, program, base, own = str(unmoved.tool / "Scripts" / "python.exe"), str(unmoved.bin / "erudition.exe"), r"C:\Python312\python.exe", os.getpid()
+
+    def a_session(first: int, runs: str) -> list[upgrade.Proc]:
+        return [upgrade.Proc(first, 4, program), upgrade.Proc(first + 1, first, runs), upgrade.Proc(first + 2, first + 1, base)]
+
+    def listed() -> list[upgrade.Proc]:
+        if running is None:
+            raise OSError(1, "Snapshot failed")
+        this_one = [upgrade.Proc(700, 4, program), upgrade.Proc(701, 700, python), upgrade.Proc(own, 701, base)]
+        return [upgrade.Proc(4, 0, ""), *this_one, *a_session(601, str(unmoved.versions.folder(NEW) / "Scripts" / "python.exe")),
+                *(one for number in range(running) for one in a_session(501 + 10 * number, python))]
+
+    assert unmoved.upgrade(capsys, platform="win32", processes=listed)[1][-1] == f"↷ upgrade: {said.format(unmoved.deletes(windows=True))}"
+
+
 # --- back to the version before (26) ----------------------------------------
 
 
@@ -3622,7 +3799,7 @@ def test_a_step_back_that_fails_keeps_the_hold(machine, capsys):
     moved_on(machine, capsys, OLD, NEW)
     assert machine.upgrade(capsys, "--back")[0] == 0
     [cli] = machine.versions.folder(NEW).glob("**/site-packages/erudition/cli.py")
-    cli.write_text(STAND_IN.format(version=NEW, breaks="server", fails=()), encoding="utf-8")
+    cli.write_text(STAND_IN.format(version=NEW, breaks="server", fails=(), asks=()), encoding="utf-8")
     assert machine.upgrade(capsys, "--back")[0] == 1 and machine.says() == f"erudition {OLD}"
     assert machine.told() == {"result": "failed", "from": OLD, "to": NEW, "check": "server", "previous": NEW, "held": NEW}
 
@@ -3850,7 +4027,7 @@ def test_uvs_program_that_runs_makes_room_for_the_launcher(unmoved, capsys):
     second one goes with the next upgrade after the session has ended."""
     with started(unmoved) as session:
         code, out = unmoved.upgrade(capsys)
-        assert (code, out[-1]) == (0, unmoved.holds()) and unmoved.says() == f"erudition {NEW}"
+        assert (code, without_number(out[-1])) == (0, unmoved.still_runs()) and unmoved.says() == f"erudition {NEW}"
         [second] = unmoved.bin.glob(".erudition.exe-????????.old")
         assert unmoved.upgrade(capsys)[0] == 0 and second.exists() and session.poll() is None
         session.stdin.close()
@@ -4012,6 +4189,11 @@ async def a_session(machine: Machine, during: Callable[[ClientSession], Awaitabl
         await during(session)
 
 
+def found(out: list[str]) -> list[str]:
+    """Without the number of a process, and without what bootstrap is needed for."""
+    return [re.sub(r"(process) \d+|(asks for it) \(.*\)", lambda one: f"{one[1]} N" if one[1] else one[2], line) for line in out]
+
+
 async def asks(session: ClientSession) -> None:
     answer = await session.call_tool("scope_info", {})
     assert not answer.isError and answer.content
@@ -4089,13 +4271,21 @@ def page_says(machine: Machine) -> tuple[str, int]:
 class TestReleases:
     """The program as it is released, upgraded by the version in use."""
 
-    def test_an_install_and_two_upgrades_each_leave_a_working_erudition(self, released):
+    def test_an_install_and_two_upgrades_each_leave_a_working_erudition(self, released, monkeypatch):
+        """The stand-in for `claude` lists no server to the personal account's
+        doctor, so there `erudition bootstrap` is asked for each time."""
+        what_bootstrap_takes(released.world["vault"])
+        a_claude(released.world["tmp"] / "programs")
+        monkeypatch.setenv("FAKE_CLAUDE_LOG", str(released.world["tmp"] / "claude-calls.jsonl"))
         everything_works(released, FIRST)
         for before, version in itertools.pairwise(RELEASES):
             out = upgraded(released, version)
-            assert out[-2:] == [f"✅ upgrade: {version} installed; a session that is open keeps {before} until it ends", upgrade.NEXT], out
+            assert out[1] == f"✅ upgrade: {version} installed; a session that is open keeps {before} until it ends"
+            whose = ("", " --scope acme") if version == SECOND else ("",)
+            assert found(out[2:]) == [f"↷ upgrade: to do: erudition bootstrap{scope}, since {version}'s doctor asks for it" for scope in whose], out
             everything_works(released, version)
-        assert released.names() == list(RELEASES)
+            accounts_are_set_up(released)
+        assert out[2].endswith("(mcp)") and released.names() == list(RELEASES)
 
     def test_the_newest_release_takes_this_one_beside_an_account_it_set_up(self, among_releases, shelf, published, monkeypatch):
         """The code that decides is the published one's, and the settings that
@@ -4178,15 +4368,19 @@ class TestReleases:
         by = [REAL_UV, "tool", "run", *machine.offered(), "--from", f"erudition-mcp=={THIRD}", "python"] if way == "uvx" else None
 
         def steps() -> None:
-            last = bridge_line(machine, "{}") if WINDOWS else machine.holds()
-            out = upgraded(machine, to, by=by)
-            assert out == [f"↷ upgrade: installing {to} in a folder of its own, beside uv's {FIRST}",
-                           f"✅ upgrade: {to} installed; a session that is open keeps uv's {FIRST} until it ends", upgrade.NEXT, last.replace("{}", to)]
+            last = bridge_line(machine, "{}") if WINDOWS else (
+                f"↷ upgrade: uv's old install is still in use, by process N in {os.path.realpath(machine.world['tmp'])}; "
+                f"once that session has ended, delete it: {machine.deletes()}")
+            out = found(upgraded(machine, to, by=by))
+            assert [*out[:2], out[-1]] == [f"↷ upgrade: installing {to} in a folder of its own, beside uv's {FIRST}",
+                                           f"✅ upgrade: {to} installed; a session that is open keeps uv's {FIRST} until it ends", last.replace("{}", to)]
+            assert {f"↷ upgrade: to do: erudition bootstrap{scope}, since {to}'s doctor asks for it" for scope in ("", " --scope acme")} <= set(out[2:-1])
+            assert all(line.startswith("↷ upgrade: to do: ") for line in out[2:-1]), "neither account is set up"
             everything_works(machine, to)
             upgraded(machine, then)
             everything_works(machine, then)
             for back, left in ((to, then), (then, to)):
-                assert upgraded(machine, back, "--back") == [*went(back, left), last.replace("{}", back)]
+                assert found(upgraded(machine, back, "--back")) == [*went(back, left), last.replace("{}", back)]
                 everything_works(machine, back)
 
         async def beside(session: ClientSession) -> None:

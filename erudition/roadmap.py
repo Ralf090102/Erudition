@@ -77,8 +77,8 @@ def document(config: EruditionConfig, rel: str, view: AccountView | None) -> dic
     clean, path = project._files(vault, view).locate(rel, (".md",))
     try:
         text = reader._read(path)
-    except OSError:
-        raise reader.NoNote from None
+    except OSError as exc:
+        raise reader.unreadable(exc) from None
     note = lint.parse_note(clean, text, len(text))
     declared = Vault.of(config)
     project._refuse_other_types(clean, note, declared.interface)

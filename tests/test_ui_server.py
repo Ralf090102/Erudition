@@ -6,6 +6,7 @@ does with its login, reloads and closed tabs is checked in scripts/ui_check.py."
 from __future__ import annotations
 
 import ast
+import contextlib
 import datetime as dt
 import functools
 import http.client
@@ -13,6 +14,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import ssl
@@ -28,12 +30,15 @@ import erudition
 import pace
 import page_world
 import ui_world
-from erudition import accesspage, doctor, door, home, tailscale, ui
+from erudition import accesspage, doctor, door, home, logline, tailscale, ui
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
 CHILD = """\
-import json, os, sys
+import json, os, signal, sys
+if "UI_PID" in os.environ:
+    with open(os.environ["UI_PID"], "w", encoding="utf-8") as told:
+        told.write(str(os.getpid()))
 if "UI_WORLD_CLOCK" in os.environ:
     import ui_world
     ui_world.shift_clock()
@@ -64,6 +69,14 @@ sys.exit(1)
 """
 
 
+STARTER = """\
+import subprocess, sys
+sys.exit(subprocess.call([sys.executable, *sys.argv[1:]]))
+"""
+"""Python as Windows has it in a virtual environment: the program that is
+started starts the real one and ends when that has ended."""
+
+
 class Taken:
     """Other programs that listen on `ports` of `host`."""
 
@@ -89,6 +102,18 @@ class Taken:
     def __exit__(self, *_: object) -> None:
         for listener in self.sockets:
             listener.close()
+
+
+def taken_from_the_dead(port: int) -> contextlib.AbstractContextManager:
+    """Another program listens on the port of a server that was killed, as
+    soon as there is a way to."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            return Taken(port)
+        time.sleep(0.05)
+    # platform: Windows gives a port that a server had for itself to nobody while an end of a connection to it is left, which can be minutes.
+    return contextlib.nullcontext()
 
 
 def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
@@ -130,20 +155,33 @@ class Ui:
     """One `erudition ui` process and a client that knows its link."""
 
     def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False,
-                 env: dict[str, str] | None = None, **limits: float):
+                 env: dict[str, str] | None = None, starter: bool = False, **limits: float):
         stub = tmp / "stub.py"
         stub.write_text(STUB, encoding="utf-8")
-        self.log = tmp / "doctor-runs.txt"
+        self.log, self.told = tmp / "doctor-runs.txt", tmp / f"server-{secrets.token_hex(4)}.pid"
         command = [] if real_doctor else [sys.executable, str(stub)]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
         self.process = subprocess.Popen(
-            [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
+            [sys.executable, *(["-c", STARTER] if starter else []), "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
-            env={"UI_PORTS": json.dumps(OWN_PORTS), **(env or os.environ), "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
+            env={"UI_PORTS": json.dumps(OWN_PORTS), **(env or os.environ), "STUB_LOG": str(self.log), "UI_PID": str(self.told), "PYTHONIOENCODING": "utf-8"},
             creationflags=flags)
         self.link, self.key, self.port = "", "", 0
         self.said: list[str] = []
+
+    @property
+    def pid(self) -> int:
+        """The server's own number, as it says it. `process` can be a starter."""
+        return int(self.told.read_text(encoding="utf-8"))
+
+    def kill(self) -> None:
+        """Ends the server as a crash does, and with it what started it."""
+        if self.process.poll() is None:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+        self.process.kill()
+        self.process.wait(10)
 
     def ready(self) -> Ui:
         seen = self.said
@@ -231,19 +269,23 @@ def vault(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def start(tmp_path, vault):
+def start(request, tmp_path, vault):
     started: list[Ui] = []
 
     def _start(*argv: str, **options) -> Ui:
-        started.append(Ui(tmp_path, *argv, **options))
+        started.append(Ui(tmp_path, *argv, starter=getattr(request, "param", False), **options))
         return started[-1]
 
     yield _start
     for running in started:
-        running.process.kill()
-        running.process.wait(10)
+        running.kill()
         if running.process.stdout:
             running.process.stdout.close()
+
+
+EITHER_WAY = pytest.mark.parametrize("start", [False, True], indirect=True, ids=["started itself", "by a starter"])
+"""For a test that asks which process the server is, or whether that ended:
+on Windows, inside a virtual environment, it isn't the one that was started."""
 
 
 def state(vault: Path) -> dict:
@@ -380,12 +422,13 @@ def test_a_burst_of_connections_waits_for_its_turn(vault):
 # --- one server per vault -----------------------------------------------------------
 
 
+@EITHER_WAY
 def test_a_second_start_gives_a_new_link_to_the_running_server(start, vault):
     first = start().login()
     second = start().ready()
     assert second.ends() == 0 and second.port == first.port and second.link != first.link
     assert second.use_link()[0] == 200
-    assert state(vault)["pid"] == first.process.pid
+    assert state(vault)["pid"] == first.pid
     first.home()
 
 
@@ -434,15 +477,16 @@ def test_the_second_of_two_starts_waits_for_the_first_to_be_findable(vault, monk
     assert len(made) == 1
 
 
+@EITHER_WAY
 def test_a_killed_server_is_replaced(start, vault):
     dead = start().ready()
-    dead.process.kill()
-    dead.process.wait(10)
-    assert state(vault)["pid"] == dead.process.pid
+    dead.kill()
+    assert state(vault)["pid"] == dead.pid
     start().login().home()
-    assert state(vault)["pid"] != dead.process.pid
+    assert state(vault)["pid"] != dead.pid
 
 
+@EITHER_WAY
 @pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 3}])
 def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     """0.13.0 wrote no protocol and 0.20.0, the last release, wrote 3, and
@@ -454,7 +498,7 @@ def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     new = start().login()
     assert old.ends() == 0
     new.home()
-    assert state(vault)["pid"] == new.process.pid and state(vault)["version"] == erudition.__version__
+    assert state(vault)["pid"] == new.pid and state(vault)["version"] == erudition.__version__
 
 
 # --- one address --------------------------------------------------------------------------
@@ -490,8 +534,7 @@ def test_a_server_that_starts_again_has_the_same_address(start, vault):
     second = start().login()
     assert second.port == first.port
     second.home()
-    second.process.kill()
-    second.process.wait(10)
+    second.kill()
     third = start().login()
     third.home()
     assert third.port == first.port and kept_port(vault) == {"port": first.port}
@@ -603,21 +646,22 @@ def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
             connection.close()
 
 
+@EITHER_WAY
 @pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
 def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, vault):
     """The machine is busy, or the process was paused: it is still this
     vault's server, and its address and logins stay."""
     old = in_background(start, vault)
     logins = used_logins(vault)
-    os.kill(old.process.pid, signal.SIGSTOP)
-    waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
+    os.kill(old.pid, signal.SIGSTOP)
+    waking = threading.Timer(1.5, os.kill, (old.pid, signal.SIGCONT))
     waking.start()
     try:
         beside = start(probe=0.5, port_wait=15).ready()
     finally:
         waking.join()
     assert beside.port == old.port and beside.ends() == 0
-    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
+    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.pid
     assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
 
@@ -637,9 +681,8 @@ def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
 def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
     """Nobody is about to give it back: the server that had it is dead."""
     dead = start().login()
-    dead.process.kill()
-    dead.process.wait(10)
-    with Taken(dead.port):
+    dead.kill()
+    with taken_from_the_dead(dead.port):
         begun = time.monotonic()
         server = start().login()
         assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
@@ -782,21 +825,25 @@ def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, k
     assert is_up(server, 0 if keeps else 1) is keeps
 
 
+@EITHER_WAY
 @pytest.mark.parametrize("version", [None, "0.1.0"])
 def test_a_running_server_of_any_version_is_stopped_and_waited_for(start, vault, version):
     server = in_background(start, vault)
     path = vault / ".erudition/ui.json"
     if version:
         path.write_text(json.dumps(state(vault) | {"version": version, "protocol": 1}), encoding="utf-8")
+    # platform: a process that ended counts as running until the one that started it, here this one, has asked for its end.
+    threading.Thread(target=server.process.wait).start()
     stopped = ui.stop_running(vault, 10)
-    assert server.process.poll() == 0 and stopped is not None and stopped["account"] == "personal"
+    assert not logline._pid_alive(server.pid) and stopped is not None and stopped["account"] == "personal"
+    assert server.ends() == 0
     assert ui.stop_running(vault, 10) is None
 
 
+@EITHER_WAY
 def test_a_server_that_crashed_was_not_running(start, vault):
     server = in_background(start, vault)
-    server.process.kill()
-    server.process.wait(10)
+    server.kill()
     assert state(vault) and ui.stop_running(vault, 10) is None
 
 

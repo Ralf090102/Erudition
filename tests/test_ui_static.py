@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import erudition
-from erudition import ui
+from erudition import ui, upgrade
 from test_ui_server import start, vault  # noqa: F401  (fixtures)
 
 FOLDER = Path(ui.__file__).parent / "ui_static"
@@ -161,15 +161,16 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
             and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
 
 
-LEFT_OVER = {"health.js healthPanel"}
-"""Known and not removed yet: `health.js` is outside v21/05's files."""
+def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
+    """After that it says that Erudition has stopped, which is wrong before."""
+    said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))
+    assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
 
 def test_no_script_exports_what_nothing_uses():
     """A part of a view that moved to another script leaves nothing behind
     (`log.js` kept Home's old story for two releases)."""
-    dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
-    assert set(dead) <= LEFT_OVER, dead
+    assert _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS}) == []
 
 
 # --- v22/06: a page seen from another machine ---------------------------------
@@ -178,7 +179,6 @@ OF_A_MACHINE = re.compile(r"\bthis machine\b|\byour own terminal\b|\berudition u
 NAMED = "goes through `here`, which names the host on a page seen from another machine"
 OWN = "stands on a machine's own page only"
 SAT_AT = "means the machine that the person sits at"
-WITH_07 = "`project.js` belongs to v22/07; the coordinator names the host there at the merge"
 IN_SCRIPTS = {
     ("access.js", "It opens nothing on this machine that is closed now."): OWN,
     ("access.js", " in your own terminal."): OWN,
@@ -186,7 +186,6 @@ IN_SCRIPTS = {
     ("access.js", " in your own terminal, and this page takes over."): OWN,
     ("access.js", " in your own terminal adds one."): OWN,
     ("dom.js", "${label} on this machine"): SAT_AT,
-    ("health.js", "This machine is fine"): NAMED,
     ("health.js", "this machine"): OWN,
     ("health.js", "Notes haven't been checked on this machine."): NAMED,
     ("health.js", "this machine is fine"): NAMED,
@@ -195,7 +194,7 @@ IN_SCRIPTS = {
     ("machines.js", "Its page isn't open to other machines, or that hasn't reached this machine yet."): OWN,
     ("memories.js", "Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days"): NAMED,
     ("memories.js", "This machine keeps sessions for ${plural(given.days, "): NAMED,
-    ("project.js", "The repo isn't on this machine."): WITH_07,
+    ("project.js", "The repo isn't on this machine."): NAMED,
     ("rail.js", "erudition ui"): OWN,
     ("rail.js", "Tailscale isn't running on this machine."): OWN,
     ("rail.js", "erudition ui\\"): OWN,
@@ -224,14 +223,13 @@ SHOWN = "reaches the page through `here`, `reason` or `stateText` of the page, w
 NOT_THERE = "is in an answer that a page seen from another machine never gets"
 TOLD = "goes to a terminal, a log or an agent, and to no page"
 BY_THE_PAGE = "the page says it in its own words (`again` in `server.js`)"
-IN_CONTEXT = "a failed change goes through `reason`; `context.js`, which 06 may not touch, still shows `refused` as it comes: the coordinator names the host there"
 IN_MODULES = {
     ("access_cli.py", "No zone claims these repos of this machine, so {} can read, change and push them, a .env file in one too: {}. A zone that claims one "
                       "(`erudition zone add … --repos <folder>`) closes it to every account without a grant on it."): NOT_THERE,
     ("access_cli.py", "The erudition.toml in this folder names another vault ({}) than this machine's ({}); say which one you mean with --vault."): TOLD,
     ("access_cli.py", "Can't tell which repos of this machine no zone claims: {}"): NOT_THERE,
     ("access_cli.py", "This machine's own vault can't be told ({}); say which one you mean with --vault."): TOLD,
-    ("contextsettings.py", "this account has no config folder on this machine"): IN_CONTEXT,
+    ("contextsettings.py", "this account has no config folder on this machine"): SHOWN,
     ("doctor.py", "{} lets no hook run but those of whoever manages this machine (`allowManagedHooksOnly`), {}: ask them to allow Erudition's"): SHOWN,
     ("doctor.py", "erudition doctor: couldn't publish this machine's health ({})"): TOLD,
     ("doctor.py", "{} installed; {} is held back on this machine{}"): SHOWN,

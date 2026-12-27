@@ -346,34 +346,36 @@ def _says_not_done(ui) -> None:
 def _shows_all(ui) -> None:
     """Whoever asks for a note is the owner."""
     note = ui.Server.note
-    ui._ROUTES["/api/note"] = lambda self, body, view: note(self, body, None)
+    ui._ROUTES["/api/note"] = lambda self, body, view, **asked: note(self, body, None, **asked)
 
 
 def _breaks(ui) -> None:
-    def fails(self, body, view):
+    def fails(self, body, view, **asked):
         raise KeyError("decisions")
 
     ui._ROUTES["/api/decisions"] = fails
 
 
 def _hangs(ui, path: str) -> None:
-    ui._ROUTES[path] = lambda self, body, view: threading.Event().wait()
+    ui._ROUTES[path] = lambda self, body, view, **asked: threading.Event().wait()
 
 
 def _breaks_all(ui) -> None:
-    def fails(self, body, view):
+    def fails(self, body, view, **asked):
         raise KeyError("each")
 
     ui._ROUTES.update(dict.fromkeys((path for path in ui._ROUTES if path not in ("/api/hello", "/api/login", "/api/bye")), fails))
 
 
 def _after(ui, path: str, does) -> None:
-    """The route answers as ever, and then `does` harm to the vault."""
+    """The route answers as ever, and then `does` harm to the vault. The list
+    of all objectives is asked for at the same route, and names no note."""
     route = ui._ROUTES[path]
 
-    def harmed(self, body, view):
-        answer = route(self, body, view)
-        does(self.config.vault_path, body)
+    def harmed(self, body, view, **asked):
+        answer = route(self, body, view, **asked)
+        if path != "/api/objectives" or "path" in body:
+            does(self.config.vault_path, body)
         return answer
 
     ui._ROUTES[path] = harmed
