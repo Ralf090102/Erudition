@@ -750,7 +750,7 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     s = two(site)
     laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK, at=MACHINES_TAB)
     assert not its_switch(laptop).is_checked() and its_part(laptop, "Pair another machine").count() == 0
-    laptop.locator("#set-pages").get_by_text("It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access and installing versions stay here.").wait_for()
+    laptop.locator("#set-pages").get_by_text("It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access, installing versions and pairing machines stay here.").wait_for()
     its_part(desk, "Enter a code").locator("li", has_text=LAPTOP).get_by_text(NO_PAGE).wait_for()
     assert machine_link(desk, LAPTOP).count() == code_field(desk, LAPTOP).count() == 0
     laptop.screenshot(path=shots / "machines-off.png", full_page=True)
@@ -791,8 +791,8 @@ def check_the_whole_way_from_the_switch_to_the_other_machines_page(site: Callabl
     desk.screenshot(path=shots / "machines-at-the-door.png", full_page=True)
 
 
-WHO_ELSE = ("Pair only a machine that you trust with your personal page. Every program that runs there under your login can open it too, "
-            "a work session's script included.")
+WHO_ELSE = ("Pair only a machine that you trust with your personal page. Every program that runs there under your login, a work session's script included, "
+            "can then use it as you do: read every note, approve drafts, change memories.")
 """What a pairing gives away is told before the code that makes one."""
 NO_PAGE = "Its page isn't open to other machines, or that hasn't reached this machine yet."
 WHY_NOT_PAIRED = {

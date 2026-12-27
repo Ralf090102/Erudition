@@ -164,7 +164,7 @@ const TURNING = {true: "Turning on\u2026", false: "Turning off\u2026"};
 /* What stands against it, each sentence once. */
 const against = () => [...new Set([M.why, M.state.trouble, M.state.on ? null : M.state.cannot].filter(Boolean))];
 const NAME = "Open this machine's page from your other machines";
-const ABOUT = "It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access and installing versions stay here.";
+const ABOUT = "It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access, installing versions and pairing machines stay here.";
 /* Off, with something left to do for that. */
 const isLeftOver = () => !M.state.on && !!M.state.trouble;
 function switchRow(row) {
@@ -195,7 +195,7 @@ async function showCode() {
 }
 /* Told before the code: the machine keeps its pairing in a file, which any
    program of the same person can read. */
-const WHO_ELSE = "Pair only a machine that you trust with your personal page. Every program that runs there under your login can open it too, a work session's script included.";
+const WHO_ELSE = "Pair only a machine that you trust with your personal page. Every program that runs there under your login, a work session's script included, can then use it as you do: read every note, approve drafts, change memories.";
 const spelled = text => [...text].join(" ");
 const endOf = ({state, by}) => state === "used" ? `${by} is paired now.` : state === "late" ? "The code has run out." : "The code was typed wrong too often, so it is good no longer.";
 function codePart() {
