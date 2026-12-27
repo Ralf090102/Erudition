@@ -170,9 +170,16 @@ class Claim:
     """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
 
     def is_told_there(self, where: str, text: str) -> bool:
-        """Whether a refusal that stands there can be this one's: a form tells
-        its own, and beside an objective stands what was done to that one."""
-        return not self.form or not self.failed.search(text) or where == f"a form: {self.form}" or not where.startswith("a form") and where != "bad small"
+        """Whether a refusal that stands there can be this one's: a form, a
+        draft's row and message, and a row of the settings tell their own, and
+        beside an objective stands what was done to that one."""
+        if not self.failed.search(text) and UNSURE not in text:
+            return True
+        if where.startswith("draft ") or OF_A_DRAFT.search(text):
+            return self.row.startswith("draft ")
+        if where.startswith("a form: "):
+            return where == f"a form: {self.form or f'memory {self.about}'}" and self.verb.removeprefix("undo ") not in WITHOUT_FORM
+        return not self.form or where != "bad small"
 
 
 class Shown:
@@ -218,6 +225,8 @@ LISTED = {world.LENT_LINE: re.compile(r"home/(app|rail)\b.*|\w+/the answer to /a
 """Where Home lists lines of the Log, and Home and the page of a thread the drafts."""
 WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
+OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
+"""What the page says at the foot of a draft whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
 UNAPPLIED = {"access back"}
 """What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
@@ -736,7 +745,7 @@ class Judge:
         elif key.startswith("same keep ") or key == "bring back":
             self._claim_kept(tab, key)
         elif key == "mark seen":
-            self._claim_mark(tab)
+            self._claim_mark(tab, look)
         elif key == "sign out":
             self._claim_sign_out(tab)
         elif key in ("rail light", "rail dark"):
@@ -947,7 +956,9 @@ class Judge:
         self._claim(tab, "keep" if is_kept else "bring back", key, r"$^", lambda: None if (own & {*held()} if is_kept else not held()) else f"{len(held())} files say what stays, and {len(was)} did" + (", none of them this one" if is_kept else ""),
                     lambda: None if held() == was else f"{len(held())} files say what stays, and {len(was)} did", rights=ledger.kept(tab, account, key.split(" ")[-1] if is_kept else "", self.before), goes=key)
 
-    def _claim_mark(self, tab: int) -> None:
+    def _claim_mark(self, tab: int, look: Look) -> None:
+        if any(claim.verb == "mark" and claim.tab == tab and not change["end"] for claim in self.claims for change in self.requests(claim, look)):
+            return  # "Marking…" stands there, and it does nothing until the first press has its answer
         account = self.stage.tabs[tab].account  # type: ignore[union-attr]
         rel = f"my-vault/.erudition/ui-marked{'-' + account if account else ''}.json"
         was = self.before.get(rel)
@@ -1358,13 +1369,13 @@ class Judge:
             """What a row of the settings says of itself, which the page then says to all."""
             if claim.row in ("", "said") and any(where.startswith("set-") and "Not saved" in text for _, where, text in since):
                 elsewhere |= {text for _, where, text in since if where.startswith("set-") or where == "said" and text.startswith("Not saved")}
-            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (not where.startswith("a form") or claim.verb.removeprefix("undo ") not in WITHOUT_FORM) and claim.is_told_there(where, text)]
+            new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and claim.is_told_there(where, text)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
             if claim.toast and self._is_anothers_failure(claim, look):
                 claim.not_its |= {text for text in new if claim.failed.search(text)}
                 new = [text for text in new if text not in claim.not_its]
-            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out, look.text if self.shows_nothing(look) else ""]
+            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its and claim.is_told_there("toast", text)] + [look.out, look.text if self.shows_nothing(look) else ""]
             if self._is_unsure(claim, look, said):
                 self.claims.remove(claim)
                 self._isnt_kept(claim)
