@@ -1,0 +1,14 @@
+{
+  "name": "An approval with new words is never answered, the server begins anew and doesn't know that it was asked for: it says that the draft is gone, which claims neither",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "never", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "edit d6", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "what draft d6", "text": "Called typedx1x again", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save draft d6", "how": "click", "then": 9.0},
+    {"do": "server", "what": "starts again", "then": 3.0},
+    {"do": "wait", "then": 26.0}
+  ]
+}

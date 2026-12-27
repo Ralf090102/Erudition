@@ -827,6 +827,14 @@ class Judge:
         at = page.run("() => __walk.now()") or 0 if page else 0
         self.claims.append(Claim(tab, verb, about, re.compile(done), failed, holds, undone, list(rights), asks, goes, row, toast, self.stage.elapsed, since=since, others=len(meanwhile) + is_amid, told=told, at=at))
         self.ledger.rights += self.claims[-1].rights
+        if since and self._was_lost(self.claims[-1], since):
+            self.claims[-1].others += 1
+
+    def _was_lost(self, claim: Claim, look: Look, ends: tuple[str, ...] = ("", "lost")) -> bool:
+        """Whether this very thing was asked for before and nobody answered,
+        and it wasn't done since: then it may have been done by that."""
+        ended = [one["end"] for one in self.requests(claim, look, and_before=True)] if ASKS.get(claim.verb, ("", False))[1] else []
+        return any(end in ends for end in ended[len(ended) - ended[::-1].index("done") if "done" in ended else 0:])
 
     def _waits(self, claims: list[Claim]) -> bool:
         """Whether one of these has no answer yet: it can still be done, also
@@ -1510,7 +1518,7 @@ class Judge:
                 is_named = not of_some or any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look))
                 if is_named and re.search(f"handled elsewhere|{IS_GONE}", failed[-1]) and draft_stands(now, claim.about)[1]:
                     self._is_mistaken(claim, f"the page says “{failed[-1]}”")
-                elif not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
+                elif IS_GONE not in failed[-1] and not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
                 if not of_some:
                     self._reason(claim, look, failed[-1], now)
@@ -1559,8 +1567,10 @@ class Judge:
         if any(LAST in text for text in said) and claim.verb in ("approve", "discard", "add"):
             return True
         own = self.requests(claim, look)
-        if not own or not any(UNSURE in text for text in said):
+        if not any(UNSURE in text for text in said):
             return False
+        if not own:  # it never left this time, and the page still speaks of the time before
+            return self._was_lost(claim, look, ("", "lost", "failed")) and not any(claim.done.search(text) for text in look.toasts)
         was_answered = any(change["end"] in ("done", "refused") for change in own)
         if was_answered and all(change["end"] in ("done", "refused") for change in look.sent):
             self._say("R2", f"{claim.verb}, said to be unknown though it was answered", "who had an answer is told of it", next(text for text in said if UNSURE in text)[:120])
