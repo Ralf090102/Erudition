@@ -1448,6 +1448,8 @@ class Judge:
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """Its form or its button went, and nothing says that it failed: so the page says that it is done."""
         claim.heard += [text for _, _, text in look.said]
+        if self._is_anothers_failure(claim, look):
+            claim.heard = [text for text in claim.heard if not claim.failed.search(text)]
         failed = [text for text in claim.heard if claim.failed.search(text) and text not in claim.told]
         if failed:
             self.stands_refused[claim.tab, claim.verb, claim.form or claim.about] = failed[-1]
@@ -1987,10 +1989,12 @@ FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decis
 
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
     """Open and close in the new tab what is open and closed in the other, and
-    narrow the list as it is narrowed there."""
+    narrow the list as it is narrowed there. The menu of an objective whose
+    form is open has nothing to choose, and stays closed."""
     if (narrowed := tab.run("() => __walk.value('filter')")) and fresh.run("() => __walk.value('filter')") is not None:
         fresh.run("text => __walk.fill('filter', text)", narrowed)
         stage.pass_time(0.1, only=fresh)
+    in_hand = {key.replace("objective ", "menu ", 1) for key in tab.run("() => __walk.keysInHand()")}
     for _ in range(8):
         own, new = ({one["k"]: one for one in tab_.run("() => __walk.folds()")} for tab_ in (tab, fresh))
         rows = [tab_.run("() => document.querySelectorAll('#story .story > li').length") for tab_ in (tab, fresh)]
@@ -1998,7 +2002,7 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
             k in own and (own[k]["on"], own[k]["says"]) != (one["on"], one["says"]) if not re.match(r"all |earlier |links as |more story|delete |same delete |access look", k)
             else re.sub(r"^(same )?delete ", r"\1sure ", k) in own if "delete " in k
             else k not in own or k == "more story" and rows[1] < rows[0] or k.startswith("earlier ") and own[k]["says"] != one["says"])]
-        press = [k for k in press if not re.match(r"links as ", k) or k not in own]
+        press = [k for k in press if (not re.match(r"links as ", k) or k not in own) and k not in in_hand]
         if not press or not fresh.run("k => __walk.click(k)", press[0]):
             return
         stage.pass_time(0.1, only=fresh)
