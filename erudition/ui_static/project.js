@@ -11,7 +11,7 @@ import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js"
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
-import {beside, loading} from "./live.js";
+import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
 import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
@@ -125,13 +125,14 @@ async function readRoadmap(path, limit = undefined) {
   if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }
 /* As the roadmap, and sooner while the server still reads the project's
-   sessions. */
+   sessions. What is listed stays until there is an answer, and a refusal is one. */
 async function readInputs(path, limit = undefined) {
   const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked, before = JSON.stringify([kept.given, kept.error]);
   P.inputs.set(path, kept);
   const said = await read("/api/inputs", {path}, limit);
   if (turn !== kept.asked) return;
-  Object.assign(kept, {given: said.error ? null : said.inputs, error: said.error ?? null});
+  kept.error = said.error ?? null;
+  if (!isLacking(said)) kept.given = said.inputs;
   beside(`inputs ${path}`, said, longer => readInputs(path, longer), () => isShown(path), kept.given?.state === "reading" ? READING_MS : OLD_MS);
   if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }

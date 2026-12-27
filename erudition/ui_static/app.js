@@ -4,7 +4,7 @@
 import {S, $, address, edits, isChanged, routeOf, onDraw} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
@@ -74,7 +74,8 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    their element, so every drawing waits for their end. A selection and a
    list that is down are lost too: only what the person does just now is drawn
    over them, and the answer to a press over a selection older than the
-   press. News waits for typing as well. */
+   press. News waits for typing as well, unless the account's rights changed:
+   it may take away what the account may no longer see. */
 const holding = new Set();
 let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null, aged;
 const isActing = () => !!window.event?.isTrusted;
@@ -133,7 +134,8 @@ function refocus(wanted, had, order, caret) {
   }
 }
 function drawSoon() {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) live.dropNow();
+  else if (holding.size || isReading()) wait("soon");
   else draw();
 }
 /* What waits is looked at again after each click or input that may end the
@@ -174,7 +176,8 @@ document.addEventListener("selectionchange", () => {
 });
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) drawSoon();
+  else if (holding.size || isReading()) wait("soon");
   else rail.drawRail();
 });
 

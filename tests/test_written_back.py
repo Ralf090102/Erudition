@@ -495,6 +495,20 @@ def test_a_draft_acted_on_while_its_note_is_held_is_no_refusal(tmp_path, monkeyp
     assert [one["path"] for one in refusals.read(vault)] == ["id nobodys"]
 
 
+def test_an_accounts_draft_isnt_gone_while_the_daily_it_is_in_is_held(tmp_path, monkeypatch, held):
+    vault, today = page_world.build(tmp_path, monkeypatch), dt.date.today().isoformat()
+    ui_world.daily(vault, today, "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    page = Page("acme")
+    draft = next(item for item in page.ask("/api/home")[1]["needs_you"]["items"] if item["kind"] == "draft")
+    body = {"approve": [], "discard": [draft["id"]], "edits": {}, "expected": {draft["id"]: draft["line"]}}
+    held.add(f"{today}.md")
+    said = page.ask("/api/drafts", body)[1]
+    assert not said["gone"] and "can't be read" in said["failed"][0]["reason"] and not refusals.read(vault)
+    held.clear()
+    assert page.ask("/api/drafts", body)[1]["discarded"] == [draft["id"]]
+    page.close()
+
+
 def test_an_account_is_told_that_a_projects_drafts_arent_listed(tmp_path, monkeypatch, held):
     vault = page_world.build(tmp_path, monkeypatch)
     ui_world.daily(vault, dt.date.today().isoformat(), "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
@@ -555,6 +569,30 @@ def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held,
     assert [page.ask(route, {"path": path})[0] for route in routes] == [200] * len(routes)
     assert [page.ask(route, {"path": "01-Projects/None/None.md"})[0] for route in routes] == [404] * len(routes)
     page.close()
+
+
+@pytest.mark.parametrize("route", ["note", "objectives", "roadmap"])
+def test_a_project_whose_note_goes_while_it_is_read_is_gone(tmp_path, monkeypatch, route):
+    """The other parts of a project ask for another try, since they take the
+    note from the look at the whole vault, and that finds it gone."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    page, path = Page(), "01-Projects/Bakery/Bakery.md"
+    assert page.ask(f"/api/{route}", {"path": path})[0] == 200
+    note = vault / path
+    note.write_text(note.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+    def goes(reads: Callable) -> Callable:
+        def read(self: Path, *given, **more):
+            if self.name == "Bakery.md":
+                self.unlink(missing_ok=True)
+            return reads(self, *given, **more)
+        return read
+
+    monkeypatch.setattr(Path, "read_bytes", goes(Path.read_bytes))
+    monkeypatch.setattr(Path, "read_text", goes(Path.read_text))
+    status, said = page.ask(f"/api/{route}", {"path": path})
+    page.close()
+    assert status == 404, said
 
 
 def test_the_list_of_memories_says_that_it_leaves_one_out(tmp_path, monkeypatch, held):

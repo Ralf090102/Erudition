@@ -6,7 +6,7 @@ import {S, address, draw, drawSoon, here, passFocus} from "./state.js";
 import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
 
 function machineTrouble(machine) {
@@ -169,7 +169,7 @@ function report(panel, running) {
 const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION_HERE()}.`), muted("Loading"));
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home?.health ? report(home.health, home.doctor_running)
+  el.append(...[home?.health ? [notUpToDate(), report(home.health, home.doctor_running)]
     : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : early()].flat(Infinity).filter(Boolean));
 }
 export function band() {

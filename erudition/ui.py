@@ -33,6 +33,7 @@ import datetime as dt
 import errno
 import functools
 import hashlib
+import hmac
 import html
 import itertools
 import json
@@ -1361,6 +1362,7 @@ class Server(_Listener):
         self.session.stays = lambda: self.host.is_on
         self.turns: dict[object, bool] = {}
         self.salt = secrets.token_bytes(16)
+        self.rights: dict[str, tuple[access.AccessTable, str]] = {}
         self.host.begin(leaving)
         self.session.restore(self._ended_meanwhile)
         self.entrance.serves()
@@ -1571,7 +1573,8 @@ class Server(_Listener):
 
     def tags(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The tag each topic in `have` has now, "" for one with nothing to
-        load: what the viewer may not have is answered as what isn't there."""
+        load: what the viewer may not have is answered as what isn't there. An
+        account's page hears too when its rights are others than before."""
         have = body.get("have")
         if not isinstance(have, dict) or len(have) > TOPICS_A_QUESTION or not all(isinstance(tag, str) for tag in have.values()):
             raise Refused(400, f"have maps at most {TOPICS_A_QUESTION} topics to their tags.")
@@ -1584,7 +1587,20 @@ class Server(_Listener):
         look = self.documents.look(self._look_every())
         tags = {topic: self._tag(topic, view, look) for topic in have}
         again = self._after_t3(view)
-        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags}
+        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags, **({"rights": self._rights(view)} if view else {})}
+
+    def _rights(self, view: AccountView) -> str:
+        """Another text once the account may see or do something else. It names
+        nothing, nobody can work out from it what it was made of, and what
+        changes for other accounts alone leaves it as it is."""
+        table, told = self.rights.get(view.account, (None, ""))
+        if table is not view.table:
+            account = view.table.accounts[view.account]
+            zones = {grant.zone: view.table.zones.get(grant.zone) for grant in account.grants}
+            own = [dataclasses.replace(account, host_config_dirs={}), access.account_config_dir(view.table, view.account, host_key()), zones]
+            told = hmac.new(self.salt, repr(own).encode(), "sha256").hexdigest()[:changes.TAG_DIGITS]
+            self.rights[view.account] = view.table, told
+        return told
 
     def _after_t3(self, view: AccountView | None) -> changes.Look | None:
         """The world with T3 Code's word on what a transcript just showed; None
@@ -2183,7 +2199,7 @@ class Server(_Listener):
         self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
-            if share.is_project_held or (view.account, id) in self.offered:
+            if share.is_unsure or (view.account, id) in self.offered:
                 continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")

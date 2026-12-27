@@ -13,7 +13,7 @@
 import {S, address, drawSoon} from "./state.js";
 import {h, muted, bad, stateText, failed, doItThere} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {installing, updatePart} from "./health.js";
 import {t3Link} from "./format.js";
 
@@ -136,7 +136,7 @@ export function view(el, route) {
       h("h2", {id: `kind-${kind}`, class: "section-label"}, `${KINDS[kind][1]}, ${found.length}`), h("ol", {class: "items"}, drawn));
   });
   el.append(...[
-    project ? h("p", {class: "small muted only"}, `Only ${project}. `, h("a", {href: address("waiting"), "data-k": "every project"}, "Show every project")) : null,
+    notUpToDate(), project ? h("p", {class: "small muted only"}, `Only ${project}. `, h("a", {href: address("waiting"), "data-k": "every project"}, "Show every project")) : null,
     installing(home), ownerless(home), bulkBar(drafts),
     groups.length ? h("div", {class: "waiting-all"}, groups) : h("p", {class: "muted"}, project ? `Nothing waits on you for ${project}.` : "Nothing waits on you."),
   ].flat(Infinity).filter(Boolean));

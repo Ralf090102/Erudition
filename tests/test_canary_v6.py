@@ -2269,8 +2269,8 @@ def tags_of(ask, viewer: str, topics: list[str]) -> dict[str, str]:
         have = dict.fromkeys(topics[at:at + 8], "")
         status, _, text = ask(viewer, "/api/changes", {"page": "a", "thread": None, "have": have})
         said = json.loads(text)
-        assert status == 200 and said.keys() == {"tags"} and said["tags"].keys() == have.keys(), text
-        assert all(re.fullmatch(r"([0-9a-f]{32})?", tag) for tag in said["tags"].values()), text
+        assert status == 200 and said.keys() == {"tags", *(["rights"] if viewer in ACCOUNTS else [])} and said["tags"].keys() == have.keys(), text
+        assert all(re.fullmatch(r"([0-9a-f]{32})?", tag) for tag in [*said["tags"].values(), said.get("rights", "")]), text
         found |= said["tags"]
     return found
 

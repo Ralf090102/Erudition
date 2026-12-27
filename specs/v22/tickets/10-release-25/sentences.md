@@ -98,7 +98,7 @@ As their builders wrote them; 10 checks each against the code before it goes in.
 
 - A name on `changes.Sources.value` stands for one thing in every builder: documents of one moment share it. A new document joins `test_documents_of_one_look_are_what_each_is_alone`.
 - The look is followed in every view (`settings.followed`). Home carries `access_mark` and `machines_mark`, which say only that the owner's table or machines may have changed.
-- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. A note, Objectives and Memories use it; a project and a thread wait for the end of typing.
+- `dropNow` in `live.js` lets go at once of what the viewer may no longer see. The answer to a question for news holds an account's `rights`, a keyed hash of its own ones: when that is another, the page reloads, and until a typed text is saved `drawSoon` waits for no typing (`isOutdated` in `server.js`) and everything told to `live.beside` is asked for again.
 
 **08 part D2**
 

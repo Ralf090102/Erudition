@@ -7,7 +7,7 @@
 import {S, $, routeOf} from "./state.js";
 import {h, title, muted, inObsidian} from "./dom.js";
 import {stem} from "./format.js";
-import {read} from "./server.js";
+import {read, tagOf} from "./server.js";
 import {beside} from "./live.js";
 import {drawn, refusal, toLine, dropImages} from "./note.js";
 import {goRound} from "./rail.js";
@@ -16,7 +16,7 @@ const FROM = {thread: "#story, .how", project: ".links, .inputs", search: ".hit"
 const BEHIND = ["rail", "bar", "app", "skip"];
 /* `key` names the link it was opened by, which a redraw replaces; `inBox` is
    Enter in the search box, which opens the first result. */
-const P = {asked: 0, key: null, inBox: false};
+const P = {asked: 0, key: null, inBox: false, tag: null};
 const isOpen = () => !$("peek").hidden;
 
 const isPlain = event => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
@@ -33,7 +33,7 @@ document.addEventListener("click", event => {
 
 function open(link) {
   const to = link.getAttribute("href"), {arg: path, params} = routeOf(to);
-  Object.assign(P, {key: link.dataset.k, inBox: document.activeElement === $("q")});
+  Object.assign(P, {key: link.dataset.k, inBox: document.activeElement === $("q"), tag: null});
   const body = h("div", {class: "note"}, named(title(stem(path))), muted("Loading"));
   const head = h("div", {class: "peek-head"}, h("button", {type: "button", "aria-label": "Close", "data-k": "close peek", onclick: close}, "\u2715"),
     h("a", {class: "button", href: to, "data-k": "open peek"}, "Open note"));
@@ -46,7 +46,10 @@ async function load(path, params, head, body, limit = undefined) {
   const turn = ++P.asked, note = await read("/api/note", {path}, limit);
   if (turn !== P.asked) return;
   beside("peek", note, longer => load(path, params, head, body, longer), () => turn === P.asked && isOpen());
+  if (!note.error && tagOf(note) === P.tag) return;
+  P.tag = note.error ? null : tagOf(note);
   if (body.contains(document.activeElement)) $("peek").focus();
+  head.querySelector("[data-k=obsidian]")?.remove();
   if (note.error) return body.replaceChildren(named(title(stem(path))), ...[refusal(note, () => load(path, params, head, body))].flat());
   const {heading, text, properties, inProperties, lost, isFound, cut} = drawn(note, params);
   head.append(inObsidian(note, "Open in Obsidian", "button"));

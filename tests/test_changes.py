@@ -13,6 +13,7 @@ import itertools
 import io
 import json
 import os
+import re
 import statistics
 import sys
 import threading
@@ -1318,6 +1319,32 @@ def test_a_note_and_objectives_an_account_may_no_longer_read_are_gone_at_its_nex
     assert (status, tag) == (404, None) and "Holiday menu" not in json.dumps(said)
     assert [one["name"] for one in acmes.load("objectives")[2]["projects"]] == ["Garden"]
     assert page.tags(*topics) == mine
+
+
+def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vault, tab, clock):
+    """The page takes away what it shows when that word is another one. Of
+    another server it is always: made of a guess, it can't be compared."""
+    page = tab()
+    acmes = page.beside("acme")
+    approved(vault)
+
+    def said(whose: Tab) -> str | None:
+        return whose.get("/api/changes", {"page": "tab-1", "thread": None, "have": {}})[2].get("rights")
+
+    zone = '[zones."professional/{0}"]\nnotes = ["{1}"]\n\n[zones."professional/acme"]'
+    told = [said(acmes)]
+    assert re.fullmatch("[0-9a-f]{32}", told[0] or "") and said(acmes) == told[0] and said(page) is None
+    assert said(tab().beside("acme")) != told[0]
+    approve(vault, '[zones."professional/acme"]', zone.format("baker", "03-Areas/Garage"))
+    approve(vault, "[accounts.acme]", '[accounts.baker]\nconfig_dir = "~/.claude-baker"\ngrants = [{ zone = "professional/baker", allow = ["read"] }]\n\n[accounts.acme]')
+    approve(vault, "[hosts.attic]", '[hosts.attic]\naccount_config_dir.acme = "~/.claude-attic"')
+    assert said(acmes) == told[0]
+    for old, new in (('"write", "log"] }', '"write"] }'), (', { zone = "shared/recipes", allow = ["read"] }', ""),
+                     ('"01-Projects/Bakery"]', '"01-Projects/Bakery", "01-Projects/Shop"]'), ("[accounts.acme]", '[accounts.acme]\ndeny = ["01-Projects/Bakery/Prices"]'),
+                     ("[hosts.my-laptop]", '[hosts.my-laptop]\naccount_config_dir.acme = "~/.claude-baking"'), ("claude-acme", "claude-acme-2")):
+        approve(vault, old, new)
+        assert said(acmes) not in told, new
+        told.append(said(acmes))
 
 
 def test_the_list_of_all_objectives_offers_a_change_only_where_the_account_may_write(vault, tab, clock):
