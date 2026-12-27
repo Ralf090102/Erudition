@@ -387,7 +387,7 @@
   function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
     const words = el => el.querySelector("label span")?.textContent ?? "";
-    const isMine = el => [words(el), words(el).replace(/[*`[\]]/g, "")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks (`bare`)
+    const isMine = el => [words(el), words(el).replace(/[*`[\]]/g, "").replaceAll("→", "->")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks, and an arrow as it is typed (`bare`)
     const isTicked = el => el.matches(".objective.done") && isMine(el);
     /* On a project's page one that is open again keeps its place too, and "Next" stands at the first open one in that order: both are held to what they say, not to where. */
     const again = location.hash.startsWith("#/project/") ? [...document.querySelectorAll(".objective:not(.done)")].filter(isMine) : [];
