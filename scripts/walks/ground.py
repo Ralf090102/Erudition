@@ -20,7 +20,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from walks import holds, world
+from walks import holds, tailnet, world
+from walks.child import TAILNET
 
 HERE = Path(__file__).resolve().parent
 SLICE, LONG_SLICE = 0.5, 2.0
@@ -34,14 +35,17 @@ class Lost(Exception):
 
 
 class Ground:
-    def __init__(self, root: Path, first_port: int):
+    def __init__(self, root: Path, first_port: int, has_tailscale: bool = True):
+        """`has_tailscale`: whether the server gets the way into the walk's
+        tailnet. Without it, it finds none, whatever the machine has."""
         self.root, self.first_port = root, first_port
         self.vault = root / "w" / "my-vault"
         (root / "clock").write_bytes(bytes(24))
         holds.in_this_process()
+        self.net = tailnet.Net(root, lambda: self.elapsed + self.jumped)
         self.breeder = subprocess.Popen(
             [sys.executable, str(HERE / "child.py"), str(root), str(first_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8", env={**os.environ, "TZ": "Europe/Paris"})
+            text=True, encoding="utf-8", env={**os.environ, "TZ": "Europe/Paris", **({TAILNET: self.net.environment} if has_tailscale else {})})
         self.elapsed = self.jumped = 0.0
         self.pid = 0
         self.link = self.origin = ""
@@ -72,6 +76,7 @@ class Ground:
         self.clear()
         holds.OWN.clear()
         world.again(self.root)
+        self.net.anew()
         self.pushed.clear()
         self.texts.clear()
         self.stood.clear()
@@ -90,6 +95,7 @@ class Ground:
         self.clear()
         self.breeder.kill()
         self.breeder.wait()
+        self.net.closes()
 
     # --- the server ----------------------------------------------------------
 

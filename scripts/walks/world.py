@@ -15,8 +15,10 @@ slow, silent or broken as `bin/t3-mode` says."""
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
+import secrets
 import shutil
 import struct
 import sys
@@ -57,6 +59,14 @@ THREADS = {"thread-garden": "", "thread-shop": "", "thread-bakery": ACCOUNT}
 BREAD, SWEET, OWNERS = "g-bread", "g-sweet", "g-owners"
 """T3 Code's groups, which no thread is in at first. Only threads of the owner
 join the last."""
+HERE, DESK, OLD, ATTIC = ui_world.HOST, "desk-pc", "old-pc", "attic"
+"""The machine that is walked, the one that is paired with it, one whose page a
+code opens, and one that says nothing of a page. An account knows the second."""
+SWITCH, PAIRED = ".erudition/ui-machines.json", ".erudition/ui-paired.json"
+"""The switch of this machine's page with who may open it, and the secrets by
+which this machine opens the others'."""
+SECRETS = "secrets.json"
+"""Beside the world: the secret that `desk-pc` has for this machine, and the other way round."""
 RESTS = {"thread-rest": "", "thread-rest-shop": ACCOUNT}
 """Threads that were quiet since the day before, with whose they are. They are
 there once all threads were put into one group."""
@@ -479,9 +489,46 @@ def _bind(vault: Path, thread: str, transcript: Path) -> None:
     page_world.threadpage.bind(vault, thread, str(transcript))
 
 
-def build(root: Path) -> None:
+def doors_beside(first_port: int) -> range:
+    """Where the doors of a walk have their ports, whose servers begin at this one."""
+    return range(first_port + 500, first_port + 525)
+
+
+def doors_of(root: Path) -> range:
+    """Those of the world that was built here."""
+    return range(*json.loads((root / "doors.json").read_text(encoding="utf-8")))
+
+
+def door_of(doors: range, machine: str) -> int:
+    return doors[(HERE, DESK, OLD).index(machine)]
+
+
+def name_of(machine: str) -> str:
+    """Its name in the tailnet."""
+    return f"{machine}.{ui_world.TAILNET}"
+
+
+def address_of(doors: range, machine: str) -> str:
+    return f"https://{name_of(machine)}:{door_of(doors, machine)}"
+
+
+def with_machines(root: Path, vault: Path, doors: range) -> None:
+    """The switch is off, and was on before: it has its port. One machine is
+    paired in both directions, by secrets that are made now."""
+    (root / "doors.json").write_text(json.dumps([doors.start, doors.stop]), encoding="utf-8")
+    comes, goes = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    (root / SECRETS).write_text(json.dumps([comes, goes]), encoding="utf-8")
+    pairing = {"name": DESK, "hash": hashlib.sha256(comes.encode()).hexdigest(), "paired": "2026-03-01", "used": "2026-03-09"}
+    ui_world.write(vault, SWITCH, json.dumps({"on": False, "port": door_of(doors, HERE), "name": name_of(HERE), "entries": [], "pairings": [pairing]}, indent=1) + "\n")
+    ui_world.write(vault, PAIRED, json.dumps({DESK: goes}, indent=1) + "\n")
+    for machine in (DESK, OLD):
+        ui_world.with_page(vault, machine, address_of(doors, machine))
+
+
+def build(root: Path, doors: range) -> None:
     """Build the world at `root / "w"` and keep a copy of it to begin from.
-    Sets this process's home to the one in it."""
+    Sets this process's home to the one in it. `doors`: the ports at which its
+    machines may open their pages to each other."""
     here = root / "w"
     here.mkdir()
     no_samples = root / "git-template"
@@ -533,6 +580,7 @@ def build(root: Path) -> None:
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (page_world.NOTES_AT, page_world.NOTES_AT))
     _stand_ins(here / "bin")
+    with_machines(root, vault, doors)
     page_world.git(vault, "add", "-A")
     page_world.git(vault, "commit", "-qm", "more notes", at=page_world.NOTES_AT)
     page_world.git(vault, "push", "-q")

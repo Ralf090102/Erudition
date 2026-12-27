@@ -216,7 +216,7 @@ def a_stage(folder: Path, port: int, broken: str = "") -> Iterator[Callable[[], 
     from walks import world
     from walks.stage import Stage
 
-    world.build(folder)
+    world.build(folder, world.doors_beside(port))
     with sync_playwright() as playwright:
         browsers: list[Any] = []
 
@@ -262,7 +262,7 @@ def as_walker(given: argparse.Namespace) -> None:
     if given.server:
         from walks import server, world
 
-        world.build(folder)
+        world.build(folder, world.doors_beside(port))
 
         def make() -> server.Asks:
             asks = server.Asks(folder, port)
@@ -531,7 +531,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if is_server:
         from walks import server, world
 
-        world.build(Path(given.folder))
+        world.build(Path(given.folder), world.doors_beside(given.port))
         asks = server.Asks(Path(given.folder), given.port)
         asks.broken = given.broken
         try:

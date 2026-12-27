@@ -35,8 +35,13 @@ from contextlib import suppress
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
+sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
+from walks import waiting  # noqa: E402
+
 REFUSED = "refused"
 """The file beside the vault with the drafts that the server didn't settle."""
+TAILNET = "WALK_TAILNET"
+"""The variable that tells of the tailnet that the walk plays (`tailnet.py`)."""
 CLOCK = struct.Struct("ddd")
 """Seconds since the start: for deadlines, and for the date. Then how many files are held."""
 
@@ -151,11 +156,15 @@ def busy(server) -> list[str]:
             working.append(name)
     if SETTLES:
         working.append("what waits for a file")
+    if WAITS and not WAITS[0].are_over:
+        working.append("the switch")
     return working
 
 
 LEFT: list[str] = []
 """What pages sent as they went, once it is done."""
+WAITS: list[waiting.Waits] = []
+"""What is done for the switch and for other machines, where a tailnet is played."""
 SETTLES: list[object] = []
 """The drafts that are being settled, and what a page sent as it went, which
 waits for no answer. Both can stand still until another program lets go."""
@@ -179,15 +188,18 @@ def tell(listener: socket.socket, server) -> None:
                 lines.flush()
 
 
-def beside(order: dict, answers: int) -> None:
+def beside(order: dict, answers: int, way) -> None:
     """In the forked process: a new server that knows nothing but the disk and
     what it is told. It writes no file of the page's own, asks T3 Code nothing,
-    and starts no sync, no doctor and no split. Only to be compared with."""
-    from erudition import threadgroups, threadpage, ui
+    opens no door, and starts no sync, no doctor and no split. Only to be
+    compared with."""
+    from erudition import door, threadgroups, threadpage, ui
     from erudition.config import from_machine
 
+    door.Host.begin = lambda *_: None  # type: ignore[method-assign]
+
     ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
-    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
+    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal", way=way)
     server.session.file, server.salt = None, bytes.fromhex(order["heard"]["salt"])
     server.syncer.ask = server.warmer.want = lambda *_, **__: None
     server.doctor.start_if_old = server.doctor.look = lambda: None
@@ -709,15 +721,16 @@ BROKEN = {"a document stays old": _stays_old, "done is said and nothing is writt
 After a colon stands where: `what is done goes again: untick`."""
 
 
-def serve(order: dict, first_port: int, answers: int) -> None:
-    """In the forked process: the server, until it is told to stop or killed."""
+def serve(order: dict, first_port: int, answers: int, way=None) -> None:
+    """In the forked process: the server, until it is told to stop or killed.
+    `way`: into the tailnet; without one it finds no Tailscale."""
     import erudition
     from erudition import ui
 
     os.setpgid(0, 0)
     erudition.__version__ = order.get("version") or erudition.__version__
     if "heard" in order:
-        return beside(order, answers)
+        return beside(order, answers, way)
     ui.PORTS = range(first_port, first_port + 25)
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
@@ -739,13 +752,12 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     notes_refusals(ui, Path.home().parent / REFUSED)
     counts_the_last_words(ui)
     writes_down_what_breaks(ui)
-    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
+    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"), way)
     os._exit(code)
 
 
 def main() -> None:
     folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
-    sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
     import ui_world
     from walks import holds
 
@@ -754,9 +766,14 @@ def main() -> None:
     clock = Clock(folder / "clock")
     move_the_clock(clock, ui_world.NOW)
     holds.refuse(clock.held)
-    from erudition import pins, tailscale, threadpage, ui  # noqa: F401
+    from erudition import door, pins, tailscale, threadpage, ui
 
     tailscale.installed = lambda: None
+    way = None
+    if TAILNET in os.environ:
+        WAITS.append(waits := waiting.Waits(clock))
+        waits.is_held = lambda: bool(clock.held())
+        way = waiting.way(os.environ.pop(TAILNET), waits, door, tailscale, ui, lambda: ui_world.NOW.timestamp() + clock.date())
     threadpage.SEND_TIMEOUT = 1.0
     pins.ask = lambda *_, **__: None
     answers = os.dup(1)
@@ -769,7 +786,7 @@ def main() -> None:
             signal.signal(signal.SIGCHLD, signal.SIG_DFL)
             threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
             try:
-                serve(json.loads(line), first_port, answers)
+                serve(json.loads(line), first_port, answers, way)
             except BaseException:  # noqa: BLE001
                 traceback.print_exc()
                 os.write(answers, b'{"failed": true}\n')

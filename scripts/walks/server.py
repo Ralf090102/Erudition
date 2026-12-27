@@ -402,13 +402,13 @@ class Asks(Ground):
         self.tabs: list[Tab] = []
 
     def ask(self, origin: str, key: str, path: str, body: Body | None = None, follows: bool = False) -> Answer:
-        """The server's answer. One that waits for what another program holds
-        gets the time that this takes."""
+        """The server's answer. One that waits for what another program holds,
+        or for Tailscale, gets the time that this takes."""
         said: list[Answer] = []
         asking = threading.Thread(target=lambda: said.append(self._ask(origin, key, path, body, follows)), daemon=True)
         asking.start()
         asking.join(0.5)
-        while asking.is_alive() and self.later:
+        while asking.is_alive() and (self.later or self.net.takes_time):
             self.pass_time(1)
             asking.join(0.2)
         asking.join()

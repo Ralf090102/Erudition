@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_ui_server import OWN_PORTS
+from test_ui_server import OWN_PORTS, _own_doors
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -473,7 +473,7 @@ def built(tmp_path_factory: pytest.TempPathFactory):
     before, root = dict(os.environ), tmp_path_factory.mktemp("walk").resolve()
     for name in [name for name in os.environ if name.startswith(("ERUDITION", "CLAUDE", "T3"))]:
         del os.environ[name]
-    world.build(root)
+    world.build(root, _own_doors()[1])
     inside, asks = dict(os.environ), server.Asks(root, OWN_PORTS[0])
     os.environ.clear()
     os.environ.update(before)
@@ -929,3 +929,55 @@ def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
+
+
+# --- the switch, and the tailnet of a walk ---------------------------------------------------------
+
+
+@pytest.fixture
+def owner(asks) -> Callable[..., dict]:
+    """What the server answers the owner's own tab, in a world set anew.
+    Tailscale is a stand-in here, so a pass says nothing of the real one."""
+    asks.anew()
+    link = asks.order("login-link", {"account": "personal", "thread": None})["link"]
+    key = asks.ask(asks.origin, "", "/api/login", {"token": link.partition("#login=")[2]}).document["key"]
+    return lambda path, **body: asks.ask(asks.origin, key, f"/api/machines/{path}", body).document
+
+
+@forks
+def test_the_switch_of_a_walk_turns_in_the_stand_in_and_in_the_walks_own_ports(asks, owner) -> None:
+    on = owner("switch", on=True)
+    assert (on["on"], on["why"], list(asks.net.here.entries)) == (True, None, [on["address"].removeprefix("https://")])
+    assert int(on["address"].rpartition(":")[2]) in _own_doors()[1]
+    assert asks.net.shows(on["address"]) == 200
+    off = owner("switch", on=False)
+    assert (off["on"], off["why"], asks.net.here.entries, asks.net.shows(on["address"])) == (False, None, {}, 0)
+
+
+@forks
+def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(built, asks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The floor under each walk: a machine it runs on may have a real one."""
+    from walks import server
+
+    ran, program = tmp_path / "ran", tmp_path / "bin/tailscale"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\necho \"$@\" >> {ran}\n", encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    bare = server.Asks(asks.root, OWN_PORTS[0], has_tailscale=False)
+    try:
+        bare.anew()
+        link = bare.order("login-link", {"account": "personal", "thread": None})["link"]
+        key = bare.ask(bare.origin, "", "/api/login", {"token": link.partition("#login=")[2]}).document["key"]
+        said = bare.ask(bare.origin, key, "/api/machines/switch", {"on": True}).document
+        assert (said["on"], said["why"], ran.exists()) == (False, "Tailscale isn't installed on this machine.", False)
+    finally:
+        bare.close()
+
+
+@forks
+def test_a_silent_tailscale_is_waited_for_by_the_walks_clock(asks, owner) -> None:
+    asks.net.plays("silent")
+    began, real = asks.elapsed, time.monotonic()
+    said = owner("switch", on=True)
+    assert "didn't answer" in said["why"] and asks.elapsed - began >= 5 and time.monotonic() - real < 10
