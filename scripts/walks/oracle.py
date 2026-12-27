@@ -87,6 +87,8 @@ class Typed:
     is_exact: bool = False
     """Whether the field is to hold just this. It holds only while the person
     does nothing else in that tab."""
+    born: float = 0
+    """When the page was loaded that it was typed in."""
 
     @property
     def edit(self) -> str:
@@ -626,7 +628,7 @@ class Judge:
         names = [one.token for one in self.typed if (one.tab, one.key) == (tab, key) and one.is_sent] + [name for name in (key.removeprefix("compact ").removeprefix("text ").partition(" ")[2] or key.removeprefix("compact text "),) if name]
         waits = [one["body"] for one in self.last[tab].sent if one["end"] == ""] if tab in self.last else []
         is_later = any(name in body for name in names for body in waits)
-        self.typed.append(Typed(token, text or token, tab, key, at, where, note, of, is_orphan=bool(note) and note not in self.disk(), is_exact=is_exact, is_later=is_later))
+        self.typed.append(Typed(token, text or token, tab, key, at, where, note, of, is_orphan=bool(note) and note not in self.disk(), is_exact=is_exact, is_later=is_later, born=self.last[tab].born if tab in self.last else 0))
 
     def others_wrote(self, what: str, words: Iterable[str]) -> None:
         """Another program did something: what it wrote is to stay, what it
@@ -1806,7 +1808,8 @@ class Judge:
                 continue  # as with a claim: what became of it shows once the page is there again
             if one.is_exact:
                 if look.at == one.at and all(value != one.text for key, value, _ in look.fields if key == one.key):
-                    self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the field holds “{one.text}”, as it was typed", "it holds something else")
+                    why = ", as the page loaded itself anew" if one.born and look.born != one.born else ""
+                    self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{why}", f"the field holds “{one.text}”, as it was typed", "it holds something else")
                     self.typed.remove(one)
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
@@ -2207,7 +2210,13 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
             cut = {line[3] for line in lines if line[0].startswith(("all objectives ", "all done "))}
             for line in (line for them in (own[part], lines) for line in them if line[0].startswith(("all objectives ", "all done "))):
                 line[1] = SMALL.sub("#", line[1])
-            new[part] = [line for line in lines if line[3] not in cut or line in own[part]]
+            left, new[part] = list(own[part]), []
+            for line in lines:
+                if line in left:
+                    left.remove(line)
+                elif line[3] in cut:
+                    continue  # one more has room in a new tab's list
+                new[part].append(line)
     if any(line[1].startswith("Syncing") for shows in (own, new) for line in shows["app"]):
         for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
             shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]

@@ -143,7 +143,7 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(folder: Path) -> Non
 OPEN = [(path, name) for path, name in run.known_ones()]
 VIEWS = {place["name"] for place in Map.load().places} | {"any", "the page"}
 CAUSES = {
-    "R1": {"after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
+    "R1": {"as the page loaded itself anew", "after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
     "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
