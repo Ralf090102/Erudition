@@ -1,6 +1,6 @@
 {
   "name": ["R2", "approve, refused as the page loaded itself anew", ""],
-  "also": [["R2", "discard, refused as the page loaded itself anew", ""]],
+  "also": [["R2", "discard, refused as the page loaded itself anew", ""], ["R2", "set, refused as the page loaded itself anew", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

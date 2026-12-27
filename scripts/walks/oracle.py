@@ -184,6 +184,8 @@ class Claim:
             return True
         if where in ("said", "the rail") and self.verb.removeprefix("undo ") in OF_OBJECTIVES:
             return False
+        if self.verb == "set" and (named := re.search(r"^Not saved: (\w+) is ", text)) and named[1].lower() in ledger.UNSET:
+            return named[1].lower() == self.about  # what is said to all names the setting it is about
         if where.startswith("draft "):
             return self.row == where
         if OF_A_DRAFT.search(text):
@@ -253,6 +255,7 @@ IS_GONE = "This is gone. Your text is still here"
 FORMS = ("draft ", "memory ", "reword ", "add ")
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
+TAKEN_ANEW = ", refused as the page loaded itself anew"
 NOT_UNDONE = r"Not undone|Not brought back|No answer|isn't known"
 """How the page says that this isn't done. Whose words two claims of a tab
 could be is held against neither."""
@@ -702,11 +705,11 @@ class Judge:
         it just heard of is gone with it."""
         for number, look in looks.items():
             was = self.last.get(number)
-            untold = [claim for claim in self.claims if claim.tab == number and claim.toast and not claim.is_left
+            untold = [claim for claim in self.claims if claim.tab == number and claim.verb != "sign out" and not claim.is_left
                       and not any(at >= claim.at and claim.failed.search(text) and claim.is_told_there(where, text) for at, where, text in look.said)]
             is_refused = bool(was) and was.barrier in ("refused", "failed") or any(self._refused(claim.about) for claim in untold)
             if was and was.born and look.born and was.born != look.born and is_refused and self.place(look) != "out" and untold:
-                self._goes_with_its_page(number, ", refused as the page loaded itself anew", None)
+                self._goes_with_its_page(number, TAKEN_ANEW, None)
 
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         if edit.startswith("compact ") and any(one["k"] == edit and one["off"] for one in look.controls):
@@ -1471,6 +1474,8 @@ class Judge:
                         self._hold(claim, claim.holds(), "it said so before the tab went", when=", refused as the tab went" if claim.left and claim.left == claim.amid else claim.left or self._refused(claim.about))
                     elif claim.is_held and not claim.others:
                         self._hold(claim, claim.undone(), "Undo was pressed in time", "nothing of it was done")
+                    elif claim.left == TAKEN_ANEW and not claim.others:
+                        self._hold(claim, claim.holds(), "the server refused it", "the page says so", claim.left)
                 continue
             if look.at == BROWSERS_OWN:
                 continue  # nothing of the page is there to say how it ended, until it is loaded again
