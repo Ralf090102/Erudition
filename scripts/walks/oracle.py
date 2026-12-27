@@ -476,8 +476,11 @@ class Judge:
     found: list[Finding] = field(default_factory=list)
     last: dict[int, Look] = field(default_factory=dict)
     """Each tab as it was seen last."""
-    in_form: dict[int, tuple[str, str]] = field(default_factory=dict)
-    """What the form opened last in each tab is about: a note, and the words of an objective."""
+    in_form: dict[tuple[int, str], tuple[str, str]] = field(default_factory=dict)
+    """What each form for new words is about, by its tab and its field: a note,
+    and the words of an objective."""
+    opening: dict[int, tuple[str, str]] = field(default_factory=dict)
+    """The same for a form that was just asked for, and has no field yet."""
     ticked: dict[int, str] = field(default_factory=dict)
     """Where each tab ticked an objective last."""
     shown: dict[int, str] = field(default_factory=dict)
@@ -593,10 +596,14 @@ class Judge:
             if field:
                 self._sent(field.tab, field.edit, looks[step["tab"]])
 
+    def of_form(self, tab: int, key: str) -> tuple[str, str]:
+        """The note that a field writes to, and the words of an objective that it had."""
+        return (f"my-vault/{key.removeprefix('text add ')}", "") if key.startswith("text add ") else self.in_form.get((tab, key), ("", ""))
+
     def type(self, tab: int, key: str, at: str, where: str, token: str, is_exact: bool, text: str = "") -> None:
         there = "\n".join(value for name, value, _ in self.last[tab].fields if name == key) if tab in self.last else ""
         self.typed = [one for one in self.typed if (one.tab, one.key) != (tab, key) or one.is_sent and one.token not in there]
-        note, of = self.in_form.get(tab, ("", "")) if key.startswith(("text reword ", "text add ")) else ("", "")
+        note, of = self.of_form(tab, key)
         names = [one.token for one in self.typed if (one.tab, one.key) == (tab, key) and one.is_sent] + [name for name in (key.removeprefix("compact ").removeprefix("text ").partition(" ")[2] or key.removeprefix("compact text "),) if name]
         waits = [one["body"] for one in self.last[tab].sent if one["end"] == ""] if tab in self.last else []
         is_later = any(name in body for name in names for body in waits)
@@ -719,9 +726,8 @@ class Judge:
         if control["off"]:
             return  # it says that it can't be pressed, as the box of an objective does until its tick has an answer
         word, _, rest = key.partition(" ")
-        if key.startswith(("add ", "do reword ")):
-            named = key.removeprefix("add ").removeprefix("do reword ")
-            self.in_form[tab] = self._objective(named) if key.startswith("do ") else (f"my-vault/{named}", "")
+        if key.startswith("do reword "):
+            self.opening[tab] = self._objective(key.removeprefix("do reword "))
         if word in ("cancel", "drop") and rest:
             self._dropped(tab, rest)
         elif key.startswith("new reword "):  # its own line is gone, and it becomes a new one
@@ -936,7 +942,7 @@ class Judge:
         one, whole = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None), plain(self.value(tab, f"text {edit}"))
         if not whole:
             return
-        note, word = (one.note, one.token) if one else (self.in_form.get(tab, ("", ""))[0], whole)
+        note, word = (one.note, one.token) if one else (self.of_form(tab, f"text {edit}")[0], whole)
         if one:
             one.is_sent = True
 
@@ -1291,6 +1297,10 @@ class Judge:
                 self.barred.add(number)  # its key is dropped: when its access can be read again, this tab stays as it is
             elif look.controls and "whole" not in self.taken:
                 self.doubtful.discard(number)
+        for tab, about in list(self.opening.items()):
+            had = {key for key, _, _ in self.last[tab].fields} if tab in self.last else set()
+            for key in [key for key, _, _ in looks[tab].fields if key.startswith("text reword ") and key not in had] if tab in looks else []:
+                self.in_form[tab, key] = self.opening.pop(tab, about)
         self.last = dict(looks)
         for number, look in looks.items():
             self.left.setdefault(number, {})[look.at] = {value for key, value, _ in look.fields if key != "#q" and value} | UNAPPLIED.intersection(look.keys())
