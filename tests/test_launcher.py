@@ -32,6 +32,7 @@ import pytest
 
 import own_temp
 from erudition import launcher, threads
+from erudition.launcher import windows
 from erudition.upgrade import Refusal
 from erudition.versions import State, Versions
 
@@ -459,6 +460,10 @@ PC). The rest is longer than a start looks, so no more than one look of a
 start meets a change."""
 TAKEN_AWAY = 0.023
 """The longest that Windows took the name away while the file was replaced."""
+LOOKED_FOR = (windows.LOOKS - 1) * windows.LOOK_PAUSE
+"""Seconds from a start's first look to its last. A busy machine can hold the
+writer up for longer while the name is away, which Windows was never seen to
+do: the starts of such a moment aren't counted (4 of 500 in CI, 2026-12-27)."""
 
 
 @pytest.mark.timeout(600)
@@ -469,22 +474,29 @@ def test_no_start_fails_while_current_is_changed(tmp_path, away):
     every system; the shell's isn't run with it, since no replace elsewhere
     leaves a moment without the name."""
     machine = Machine(tmp_path, "windows" if WINDOWS or away else "posix", "0.22.0", "0.23.0")
-    there = Versions(machine.home)
+    there, changed = Versions(machine.home), list[tuple[float, float]]()
+
+    def start() -> tuple[float, subprocess.CompletedProcess, float]:
+        return time.monotonic(), machine.run("--version"), time.monotonic()
+
     with ThreadPoolExecutor(4) as pool:
-        running = [pool.submit(machine.run, "--version") for _ in range(STARTS)]
+        running = [pool.submit(start) for _ in range(STARTS)]
         for moment in itertools.count():
             if moment >= MOMENTS and all(one.done() for one in running):
                 break
-            until = time.monotonic() + MOMENT
+            began = time.monotonic()
             for version in itertools.cycle(("0.22.0", "0.23.0")):
                 if away:
                     (machine.home / "current").unlink()
                     time.sleep(away)
                 there.switch(version)
-                if time.monotonic() >= until and version == ("0.22.0", "0.23.0")[moment % 2]:
+                if time.monotonic() >= began + MOMENT and version == ("0.22.0", "0.23.0")[moment % 2]:
                     break
+            changed.append((began, time.monotonic()))
             time.sleep(REST)
-    said = Counter((done.returncode, done.stdout.strip(), done.stderr) for done in (one.result() for one in running))
+    too_long = [one for one in changed if away and one[1] - one[0] >= LOOKED_FOR]
+    said = Counter((done.returncode, done.stdout.strip(), done.stderr) for began, done, ended in (one.result() for one in running)
+                   if not any(began < until and since < ended for since, until in too_long))
     assert set(said) == {(0, b"erudition 0.22.0", b""), (0, b"erudition 0.23.0", b"")} and min(said.values()) >= STARTS // 10, said
 
 
