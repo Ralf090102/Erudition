@@ -362,9 +362,16 @@
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
   const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));
+  /* It is drawn past the end of a list that is cut, where a new tab has it behind "Show all": the keys of those in hand, and which of them this tab cut away. */
+  const keysInHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => el.closest(".objective").querySelector("[data-k^='objective ']")?.dataset.k).filter(Boolean);
+  const cutAway = keys => {
+    const notes = [...document.querySelectorAll("[data-k^='all objectives ']")].map(el => el.dataset.k.match(/^all objectives (.*?\.md) /)?.[1]).filter(Boolean);
+    return keys.filter(key => ![...document.querySelectorAll("[data-k]")].some(el => el.dataset.k === key) && notes.some(note => key.startsWith(`objective ${note} `)));
+  };
   /* `mine`: the objectives that a person ticked in the tab, or has in hand. They stay there, and a new tab leaves them out once they are done.
-     `edited`: the forms that are open in the tab, by their edits' names. */
-  function shows(mine = [], edited = []) {
+     `edited`: the forms that are open in the tab, by their edits' names.
+     `behind`: the keys of the objectives in hand that the new tab cut away. */
+  function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
     const isTicked = el => el.matches(".objective.done") && ticked.has(squeeze(el.querySelector("label span")?.textContent));
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
@@ -377,6 +384,7 @@
         if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `fold ${name}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
       }
     }
+    for (const el of document.querySelectorAll(".objective")) if (behind.includes(el.querySelector("[data-k^='objective ']")?.dataset.k)) aside.add(el);
     for (const card of new Set([...aside].map(el => el.closest("section.card")).filter(Boolean))) {  // what is gone may leave a card that no new tab has
       if ([...card.children].every(el => el.matches("h2") || aside.has(el))) aside.add(card);
     }
@@ -489,7 +497,7 @@
     calm() { faults = []; document.activeElement?.blur(); },
     untold: () => untold,
     now: () => now,
-    forms, openForms, inHand,
+    forms, openForms, inHand, keysInHand, cutAway,
     /* Lets go of the field that a person writes in or of what they selected, and says which it was. */
     rest() {
       const at = document.activeElement, key = at?.matches?.(`${FIELD}, select`) ? nameOf(at) : null;

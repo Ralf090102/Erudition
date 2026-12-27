@@ -1898,7 +1898,9 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     """What the open tab shows and what the new one does, without the
     objectives that were ticked in it, which stay there until the person goes
     on, and without what stands around its open forms. A text that a field
-    refused stays there as its person's own. An objective that stays where it
+    refused stays there as its person's own. An objective whose form is open
+    stands past the end of a list that is cut, where the new tab counts it
+    under "Show all". An objective that stays where it
     was ticked is counted by "Show all", and takes the place of another in a
     list that is cut. What a person unfolded can be folded again, also once it
     is short. A group is remembered, but for one that the page said is open or
@@ -1906,7 +1908,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     held to nothing."""
     number = judge.stage.tabs.index(tab)
     ticked, edited = sorted({*map(bare, judge.ticked_in.get(number, ())), *tab.run("() => __walk.inHand()")}), tab.run("() => __walk.openForms()")
-    own, new = (one.run("([mine, edited]) => __walk.shows(mine, edited)", [ticked, edited]) for one in (tab, fresh))
+    behind = fresh.run("keys => __walk.cutAway(keys)", tab.run("() => __walk.keysInHand()"))
+    own, new = (one.run("([mine, edited, behind]) => __walk.shows(mine, edited, behind)", [ticked, edited, behind]) for one in (tab, fresh))
     if judge.unkept.get(number) or tab.run("() => !!document.activeElement?.closest('.group .cards, .group .others')"):
         stand = [{one["k"]: one["on"] for one in tab_.run("() => __walk.folds()") if one["k"].startswith("group ")} for tab_ in (tab, fresh)]
         if any(stand[0][k] != stand[1][k] for k in stand[0].keys() & stand[1].keys()):
