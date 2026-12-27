@@ -175,7 +175,7 @@ class Claim:
     has_gone: bool = False
     """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
     lines: set[str] = field(default_factory=set)
-    """What a draft said at any time: its message at the foot has some of its words."""
+    """What a draft or an objective said at any time: its message at the foot has some of its words."""
 
     def is_told_there(self, where: str, text: str) -> bool:
         """Whether a refusal that stands there can be this one's: a form, a
@@ -248,7 +248,7 @@ WITHOUT_FORM = ("tick", "move", "delete", "switch")
 """What is done by a press alone: what an open form says is about its own text."""
 OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
 OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
-"""What the page says at the foot of a draft whose view was left, by some of its words."""
+"""What the page says at the foot of a draft or an objective whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
 UNAPPLIED = {"access back"}
 """What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
@@ -937,6 +937,7 @@ class Judge:
         self._claim(tab, "tick", rest, r"Ticked\." if is_ticked else r"Unticked\.", holds,
                     lambda: None if objective_counts(self.disk().get(rel, ""), words) == was else "the line changed", rights=ledger.tick(tab, rel, words), asks=words)
         own.append(self.claims[-1])
+        own[0].lines = {words}
         if self.place(self.last[tab]) == "project":
             self.claims[-1].again = "Unticked." if is_ticked else "Ticked."
 
@@ -959,6 +960,7 @@ class Judge:
 
         self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
         own.append(self.claims[-1])
+        own[0].lines = {words}
 
     def _was_added(self, tab: int, is_it: Callable[[Claim], bool]) -> None:
         """An objective that this tab added is changed there now: when it stands
@@ -990,7 +992,7 @@ class Judge:
         earlier = self.saved_as.setdefault((tab, edit), [])  # the line has its words of the last time that it was saved, if it was
         self._claim(tab, "reword", one.token, r"Reworded\.", holds,
                     lambda: None if count() == 0 else f"the notes hold it {count()} times", rights=ledger.reword(tab, one.note, one.of, whole, *earlier))
-        self.claims[-1].form = edit
+        self.claims[-1].form, self.claims[-1].lines = edit, {one.of, whole}
         earlier.append(whole)
 
     def _claim_objective(self, tab: int, edit: str) -> None:
@@ -1019,7 +1021,7 @@ class Judge:
 
         self._claim(tab, "add an objective", word, r"$^", holds, lambda: None if stands() == at_press else "its note has it",
                     rights=ledger.new_objective(tab, note, whole), goes=f"text {edit}")
-        self.claims[-1].form, self.claims[-1].text = edit, whole
+        self.claims[-1].form, self.claims[-1].text, self.claims[-1].lines = edit, whole, {whole}
         if note not in self.before:
             self.claims[-1].amid = ", after its note was renamed or deleted"
 
@@ -1297,7 +1299,7 @@ class Judge:
             self.past.remove(claim)
             self.typed = [one for one in self.typed if not one.is_sent or one.tab != tab or one.token != claim.about]
             self._claim(tab, f"undo {claim.verb}", claim.about, r"Undone\.", claim.undone, lambda: None, rights=claim.rights, asks=claim.asks)
-            self.claims[-1].is_past, self.claims[-1].others = True, claim.others
+            self.claims[-1].is_past, self.claims[-1].others, self.claims[-1].lines = True, claim.others, claim.lines
             if claim.again:
                 self.past.append(replace(claim, done=re.compile(f"^{claim.again}"), again="Ticked." if claim.again == "Unticked." else "Unticked.", holds=claim.undone, undone=claim.holds))
         if "Reworded" in says or "Saved" in says:
@@ -1750,7 +1752,7 @@ class Judge:
 
     def _elsewhere(self, claim: Claim, look: Look) -> str:
         """Whether what a press did to an objective was refused in a view
-        without objectives: the page tells it beside the objective alone."""
+        without objectives, where only a message at the foot can tell it."""
         own = self.requests(claim, look)
         is_told_away = claim.verb.removeprefix("undo ") in ("tick", "move", "reword") and not any(key.startswith("objective ") for key in look.keys())
         return ", refused in a view that doesn't show it" if is_told_away and own and own[-1]["end"] not in ("", "done") else ""
