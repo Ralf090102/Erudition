@@ -426,6 +426,9 @@
     return parts;
   }
 
+  /* Whether this word stands on a card in which a field holds what a person typed. */
+  const isKeptByText = word => [...document.querySelectorAll("#app article")].some(el => el.outerHTML.includes(word) && [...el.querySelectorAll("textarea, input")].some(one => one.value));
+
   /* The parts of the page that have this word in their text or on an element of
      theirs, each with its section; "the document" where it is neither. */
   function partsWith(word) {
@@ -511,7 +514,7 @@
     calm() { faults = []; document.activeElement?.blur(); },
     untold: () => untold,
     now: () => now,
-    forms, openForms, inHand, keysInHand, cutAway,
+    forms, openForms, inHand, keysInHand, cutAway, isKeptByText,
     /* Lets go of the field that a person writes in or of what they selected, and says which it was. */
     rest() {
       const at = document.activeElement, key = at?.matches?.(`${FIELD}, select`) ? nameOf(at) : null;

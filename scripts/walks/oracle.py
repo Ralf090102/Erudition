@@ -1323,14 +1323,15 @@ class Judge:
         never = bool(self.stage.tabs[tab] and self.stage.tabs[tab].account)  # type: ignore[union-attr]
         shown = [] if self.stage.tabs[tab] and self.stage.tabs[tab].hidden else [*look.held, *(one for one in look.flashed if one not in look.held and _is_hidden(one[1]))]  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
+        at = "out" if look.at == BROWSERS_OWN or self.shows_nothing(look) else self.view(look)
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
-                if self._is_given(mark, where, self.place(look)):
+                if self._is_given(mark, where, at):
                     continue
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
-                    place = f"{self.place(look)}/{where}"
+                    place = f"{at}/{where}"
                     if how == "shown" and not _is_hidden(mark):
-                        place = f"any/{where}, until it is closed" if where == BESIDE else f"{self.place(look)}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(where, look)
+                        place = f"any/{where}, until it is closed" if where == BESIDE else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
                     self._say("R3", place, f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def _until(self, number: int, look: Look, mark: str) -> str:
@@ -1356,11 +1357,14 @@ class Judge:
                 return ", until the person stops typing"
         return ", until its tab is shown again" if not place["follows"] and goes("() => __walk.hide(false)")[1] else ""
 
-    def is_kept(self, where: str, look: Look) -> str:
+    def is_kept(self, tab: int, where: str, look: Look, mark: str) -> str:
         """Whether a part of the view, which has a question of its own, wasn't
-        asked for since what its account may see changed."""
-        path = ONCE.get(where)
-        return ", which wasn't asked for again once its access changed" if path and asked_at(look, path) < self.access_at else ""
+        asked for since what its account may see changed, or whether it stands
+        on a card for which a person typed something that isn't sent."""
+        path, one = ONCE.get(where), self.stage.tabs[tab]
+        if path and asked_at(look, path) < self.access_at:
+            return ", which wasn't asked for again once its access changed"
+        return ", which a typed text keeps there" if one and one.run("mark => __walk.isKeptByText(mark)", mark) else ""
 
     def is_readable(self, rel: str) -> bool:
         try:
