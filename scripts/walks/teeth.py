@@ -144,6 +144,8 @@ TYPED = [
 ]
 
 SAYS_DONE = [
+    Tooth("R2 add; R1 any/#capture-text", "the second of two lines is never kept", [OPEN, write("#capture-text", "Buy typedx1x flour", send=True, then=0), write("#capture-text", "Buy typedx2x eggs", send=True), SENT],
+          answers("/api/capture", "body.text.includes('typedx2x') ? {warnings: []} : null")),
     Tooth("R2 approve", "a draft that is approved waits on", [OPEN, press("approve d2"), SENT], server=DONE),
     Tooth("R2 approve", "of drafts that are approved together none is", [OPEN, press("tick d2"), press("tick d3"), press("bulk approve *"), SENT], server=DONE),
     Tooth("R2 discard", "a draft that is discarded waits on", [OPEN, press("discard d2"), SENT], server=DONE),

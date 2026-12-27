@@ -160,6 +160,8 @@ class Claim:
     the same: then only what the page says is done is held against the disk."""
     heard: list[str] = field(default_factory=list)
     """What the page said of it while its end was still to come."""
+    not_its: set[str] = field(default_factory=set)
+    """What the page said meanwhile of another one of its kind that failed."""
     form: str = ""
     """The form that asks for it, which stays open when it is refused."""
     text: str = ""
@@ -476,6 +478,7 @@ class Judge:
     asked: set[str] = field(default_factory=set)
     """The drafts that somebody approved or discarded and didn't take back."""
     unread_at: float = float("-inf")
+    locked_until: float = float("-inf")
     """When another program held a file last."""
     harmed_at: float = 0
     """When the disk was compared last."""
@@ -551,7 +554,7 @@ class Judge:
             if control:
                 self._pressed(step["tab"], step["k"], control, look)
         elif step["do"] == "type" and step.get("send"):
-            field = next((one for one in self.typed if one.tab == step["tab"] and one.key == step["k"]), None)
+            field = next((one for one in reversed(self.typed) if one.tab == step["tab"] and one.key == step["k"]), None)
             if field:
                 self._sent(field.tab, field.edit, looks[step["tab"]])
 
@@ -605,9 +608,15 @@ class Judge:
         self.left.pop(tab, None)
         self.no_more.pop(tab, None)
         is_out = look is not None and self.place(look) == "out" or tab in self.ended
-        stands = "\n".join(value for _, value, _ in look.fields) if look and is_asked else ""
-        refused = [change["body"] for change in look.sent if change["end"] not in ("", "done")] if look and is_asked else []
-        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or one.token in stands or is_asked and look and look.open or any(one.token in body for body in refused))]:
+        there = "\n".join(value for _, value, _ in look.fields) if look else ""
+        refused = "\n".join(change["body"] for change in look.sent if change["end"] not in ("", "done")) if look else ""
+
+        def is_its_persons(one: Typed) -> bool:
+            if is_asked:
+                return one.token in there or one.token in refused or bool(look and look.open)
+            return one.token in there and one.token in refused
+
+        for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or is_its_persons(one))]:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
@@ -628,7 +637,7 @@ class Judge:
                 one.is_sent = True
         kind, _, about = edit.partition(" ")
         if edit == "#capture-text":
-            token = next((one.token for one in self.typed if one.tab == tab and one.key == edit), "")
+            token = next((one.token for one in reversed(self.typed) if one.tab == tab and one.key == edit), "")  # an earlier line can still wait for its answer
             if token:
                 self._claim_line(tab, token, self.value(tab, edit))
         elif kind == "draft":
@@ -830,7 +839,7 @@ class Judge:
         self._claim(tab, "move", rest, rf"Moved to {re.escape(target)}\.", holds, undone, rights=ledger.move(tab, rel, words, target, self.before), asks=words)
 
     def _claim_reword(self, tab: int, edit: str) -> None:
-        one = next((one for one in self.typed if one.tab == tab and one.edit == edit), None)
+        one = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None)
         if one is None:
             return
         for text in notes(self.before).values():
@@ -858,7 +867,7 @@ class Judge:
 
     def _claim_objective(self, tab: int, edit: str) -> None:
         """A new objective: no word says that it is added, but its form goes."""
-        one, whole = next((one for one in self.typed if one.tab == tab and one.edit == edit), None), plain(self.value(tab, f"text {edit}"))
+        one, whole = next((one for one in reversed(self.typed) if one.tab == tab and one.edit == edit), None), plain(self.value(tab, f"text {edit}"))
         if not whole:
             return
         note, word = (one.note, one.token) if one else (self.in_form.get(tab, ("", ""))[0], whole)
@@ -1146,6 +1155,8 @@ class Judge:
             self.mistaken.pop(step["tab"], None)
             self.ticked_in.pop(step["tab"], None)
             self.unkept.pop(step["tab"], None)
+        if step.get("what") == "the vault is being written":
+            self.locked_until = self.stage.elapsed + LASTS[step["what"]](step.get("n", 0))
         self.alone_at = max(self.alone_at, self.stage.elapsed + LASTS.get(step.get("what", ""), lambda n: 0)(step.get("n", 0)))
         if mine is None and step["do"] != "wait" or mine in self.shaken or any(claim.tab != mine for claim in self.claims):
             self.shown.clear()
@@ -1306,7 +1317,10 @@ class Judge:
             new = claim.heard + [text for _, where, text in since if (claim.row in ("", where) or claim.toast and where == "toast") and text not in elsewhere and where != "toasts" and (where != "a form" or claim.verb.removeprefix("undo ") not in WITHOUT_FORM)]
             old = claim.since.toasts if claim.since else []
             """What stood there before the person did it, and is about something else."""
-            said = new + [text for text in look.toasts if text in new or text not in old] + [look.out]
+            if claim.toast and self._is_anothers_failure(claim, them, look):
+                claim.not_its |= {text for text in new if claim.failed.search(text)}
+                new = [text for text in new if text not in claim.not_its]
+            said = new + [text for text in look.toasts if text in new or text not in old and text not in claim.not_its] + [look.out]
             if claim.toast and any(claim.done.search(text) for text in said):
                 claim.is_held = True
             stands = any(claim.done.search(text) for text in look.toasts) or any(text.startswith("Saving") for text in look.toasts)
@@ -1369,6 +1383,12 @@ class Judge:
                 self._unsaid(replace(claim, heard=new), look)
             else:
                 claim.heard = new
+
+    def _is_anothers_failure(self, claim: Claim, them: list[Claim], look: Look) -> bool:
+        """Whether the server refused another one of this kind, or never had it, and nothing says so of this one."""
+        def failed(one: Claim) -> bool:
+            return any(change["end"] not in ("", "done") for change in self.requests(one, look))
+        return ASKS[claim.verb][1] and not failed(claim) and any(one is not claim and one.tab == claim.tab and one.verb == claim.verb and failed(one) for one in them) if claim.verb in ASKS else False
 
     def _is_mistaken(self, claim: Claim, says: str) -> None:
         """A draft that waits was taken for handled."""
@@ -1527,13 +1547,13 @@ class Judge:
         """A page that goes sends what waits for its Undo, and hears of no
         answer. The server has a reason to refuse a draft whose words are other
         ones by now, that is gone or held, whose project has no note any more,
-        or whose new text names a project."""
+        or whose new text names a project, and any while another session writes."""
         noted = self.stage.vault.parent / REFUSED
         if not noted.exists() or about not in noted.read_text(encoding="utf-8").split("\n"):
             return ""
         now, line = self.disk(), re.compile(rf"(?m)^- \[\[(.+?)\]\].* \^{about}$")
         is_orphan = any(f"my-vault/01-Projects/{name}/{name}.md" not in now for text in now.values() for name in line.findall(text))
-        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(now, about)[1] == 0 or is_orphan or about in self.names_a_project or self.stage.elapsed - self.unread_at < 15
+        has_reason = len(self.drafts.get(about, ())) > 1 or draft_stands(now, about)[1] == 0 or is_orphan or about in self.names_a_project or self.stage.elapsed - max(self.unread_at, self.locked_until) < 15
         return ", refused as the tab went" + ("" if has_reason else ", for no reason")
 
     def _typed(self, looks: dict[int, Look], now: dict[str, str], is_quiet: bool) -> None:
