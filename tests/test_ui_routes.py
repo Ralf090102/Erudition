@@ -118,6 +118,8 @@ def plain(answer: object, vault: Path) -> object:
             return "<time>"
         if key in ("access_mark", "machines_mark") and re.fullmatch(r"[0-9a-f]{16}", value):
             return "<mark>"
+        if key == "rights" and re.fullmatch(r"[0-9a-f]{32}", value):
+            return "<rights>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 
     return put(answer)

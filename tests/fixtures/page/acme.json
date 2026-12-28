@@ -384,7 +384,8 @@
   },
   "status": 200,
   "answer": {
-   "ok": true
+   "ok": true,
+   "rights": "<rights>"
   }
  },
  {
