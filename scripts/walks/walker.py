@@ -91,7 +91,8 @@ def of_a_code(lot: random.Random) -> list[Step]:
     machine, right, wrong or wrong too often, a program tries it, or it runs
     out, and after that somebody types it once more."""
     def typed(is_right: bool) -> Step:
-        return {"do": "outside", "what": around.TYPED_THERE, "n": 3 * lot.randrange(30_000) + (lot.randrange(2) if is_right else 2)}
+        """Mostly at the machine that isn't paired from the start: two are paired then."""
+        return {"do": "outside", "what": around.TYPED_THERE, "n": 3 * (2 * lot.randrange(15_000) + (lot.random() < 0.25)) + (lot.randrange(2) if is_right else 2)}
 
     again, tried = ({"do": "outside", "what": what, "n": lot.randrange(100_000)} for what in (around.TYPED_AGAIN, around.TRIED))
     return lot.choice(([typed(True), again], [typed(True)], [typed(False), typed(True), again], [*(typed(False) for _ in range(5)), again], [tried, again], [{"do": "wait", "then": RUNS_OUT}, again], []))

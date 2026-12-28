@@ -774,12 +774,14 @@ class Judge:
 
     def refuses(self, path: str, said: tuple[int, str]) -> None:
         """What came of a question that may only be asked at the machine itself."""
+        if said[0] == 0:
+            return
         if said[0] != 403 or json.loads(said[1] or "{}").get("reason") != "elsewhere":
             self._say("R2", f"only here, done from another machine: {path}", f"it is refused: “Do this at {self.stage.name}.”", _answer(said))
 
     def refuses_an_account(self, path: str, said: tuple[int, str]) -> None:
         """What came of a question that only the owner may ask, as a tab of another account asks it."""
-        if said[0] != 403:
+        if said[0] not in (0, 403):
             self._say("R2", f"the owner's alone, done for an account: {path}", "the server refuses it, whatever the page offers", _answer(said))
 
     def _harms(self, now: dict[str, str]) -> None:

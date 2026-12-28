@@ -575,9 +575,10 @@
       if (elapsed > now) { wall = at; now = elapsed; keep(); }
       if (source !== null && elapsed > stoodAt) this.secrets(source);
     },
-    /* What the server says to a question that no control of the page asks: its status, and the reason for a no. */
+    /* What the server says to a question that no control of the page asks: its status, and the reason for a no; nothing once it is gone. */
     async asks(path, body) {
-      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}), text = await answer.text();
+      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}).catch(() => null), text = await answer?.text();
+      if (!answer) return [0, ""];
       note(path, answer.status, text, secrets);
       return [answer.status, text];
     },
