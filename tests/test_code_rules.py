@@ -28,7 +28,10 @@ import ast
 import io
 import re
 import tokenize
+from collections.abc import Collection
 from pathlib import Path
+
+import pytest
 
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
 
@@ -372,6 +375,248 @@ def test_r8_every_start_names_its_stdin():
 
 def test_r9_the_wanted_version_is_read_in_one_place():
     problems = r9_one_pin(_modules())
+    assert not problems, _report(problems)
+
+
+CLOCKS = {f"{name}{unit}" for name in ("perf_counter", "process_time", "monotonic", "time") for unit in ("", "_ns")}
+PACES = {"passes", "seconds", "a_pass"}
+
+
+def _calls(node: ast.AST, module: str, names: set[str]) -> bool:
+    """`time.monotonic()`, or `monotonic()` where it was imported by name, which `_by_name` puts among a file's own."""
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in names and (
+        isinstance(node.func.value, ast.Name) and node.func.value.id == module)
+
+
+def _by_name(node: ast.AST, names: set[str]) -> bool:
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in names
+
+
+def _stored(target: ast.AST) -> set[str]:
+    """The names that an assignment to `target` changes: also `took` in `took[name] = …`."""
+    return {node.id for node in ast.walk(target) if isinstance(node, ast.Name)}
+
+
+class _Times:
+    """What in a function of a test file is a time taken: what `pace` measured, a clock less a moment it told before, and
+    whatever is made of these."""
+
+    def __init__(self, function: ast.AST, measuring: set[str], clocks: set[str]) -> None:
+        self.measuring, self.clocks = measuring, clocks
+        self.moments: set[str] = set()
+        self.taken: set[str] = set()
+        while True:
+            known = len(self.moments) + len(self.taken)
+            for node in ast.walk(function):
+                if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                    self._assigned(node.targets if isinstance(node, ast.Assign) else [node.target], node.value)
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"append", "extend"}:
+                    if any(self.is_taken(value) for value in node.args):
+                        self.taken |= _stored(node.func.value)
+            if len(self.moments) + len(self.taken) == known:
+                break
+
+    def _assigned(self, targets: list[ast.expr], value: ast.expr) -> None:
+        for target in targets:
+            pairs = zip(target.elts, value.elts) if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple) else [(target, value)]  # noqa: B905
+            for name, given in pairs:
+                if self.is_taken(given):
+                    self.taken |= _stored(name)
+                elif self._is_clock(given):
+                    self.moments |= _stored(name)
+
+    def _is_clock(self, node: ast.AST) -> bool:
+        return _calls(node, "time", CLOCKS) or _by_name(node, self.clocks)
+
+    def _is_moment(self, node: ast.AST) -> bool:
+        return self._is_clock(node) or isinstance(node, ast.Name) and node.id in self.moments
+
+    def is_taken(self, node: ast.AST) -> bool:
+        return any(_calls(part, "pace", PACES) or _by_name(part, self.measuring)
+                   or isinstance(part, ast.Name) and part.id in self.taken
+                   or isinstance(part, ast.BinOp) and isinstance(part.op, ast.Sub) and self._is_moment(part.left) and self._is_moment(part.right)
+                   for part in ast.walk(node))
+
+
+def _has_a_limit(function: ast.AST, times: _Times) -> bool:
+    """In an `assert` the time is on the small side. In a condition it is on the large one: `{… if took > limit} == {}`."""
+    claims = [test for node in ast.walk(function) if isinstance(node, ast.Assert) for test in ast.walk(node.test)]
+    conditions = [test for node in ast.walk(function) if isinstance(node, (ast.If, ast.comprehension))
+                  for one in ([node.test] if isinstance(node, ast.If) else node.ifs) for test in ast.walk(one)]
+    for tests, small, large in ((claims, (ast.Lt, ast.LtE), (ast.Gt, ast.GtE)), (conditions, (ast.Gt, ast.GtE), (ast.Lt, ast.LtE))):
+        for test in tests:
+            if isinstance(test, ast.Compare):
+                sides = [test.left, *test.comparators]
+                for op, left, right in zip(test.ops, sides, sides[1:]):  # noqa: B905
+                    if isinstance(op, small) and times.is_taken(left) or isinstance(op, large) and times.is_taken(right):
+                        return True
+    return False
+
+
+def _marks(function: ast.FunctionDef) -> set[str]:
+    return {node.attr for decorator in function.decorator_list for node in ast.walk(decorator)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute) and node.value.attr == "mark"}
+
+
+def _uses(function: ast.FunctionDef) -> set[str]:
+    """The fixtures it asks for and the functions it calls by name."""
+    return {argument.arg for argument in function.args.args} | {
+        node.func.id for node in ast.walk(function) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+
+
+def _outermost(tree: ast.Module) -> list[ast.FunctionDef]:
+    """A file's functions and methods. What stands inside one is part of it."""
+    return [node for part in tree.body for node in (part.body if isinstance(part, ast.ClassDef) else [part]) if isinstance(node, ast.FunctionDef)]
+
+
+def _words(node: ast.AST) -> set[str]:
+    return {part.id if isinstance(part, ast.Name) else part.attr for part in ast.walk(node) if isinstance(part, (ast.Name, ast.Attribute))}
+
+
+class _File:
+    """A test file: which of its functions give back a time taken, also those it has from another test file."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.outermost = _outermost(tree)
+        self.imports = [(node.module, alias.name, alias.asname or alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                        for alias in node.names]
+        self.functions = [(node, _words(node)) for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+        self.clocks, self.measuring = self._from("time", CLOCKS), self._from("pace", PACES)
+
+    def _from(self, module: str, names: set[str]) -> set[str]:
+        return {here for where, name, here in self.imports if where == module and name in names}
+
+    def times(self, function: ast.FunctionDef, words: set[str]) -> _Times | None:
+        return _Times(function, self.measuring, self.clocks) if words & (self.clocks | self.measuring | {"time", "pace"}) else None
+
+    def look(self, others: dict[str, _File]) -> int:
+        for module in {where for where, _, _ in self.imports} & others.keys():
+            self.measuring |= self._from(module, others[module].measuring)
+        self.measuring |= {function.name for function, words in self.functions if function.name not in self.measuring
+                           and (times := self.times(function, words)) and any(
+                               isinstance(node, ast.Return) and node.value is not None and times.is_taken(node.value) for node in ast.walk(function))}
+        return len(self.measuring)
+
+
+def limits_on_time(files: dict[str, str]) -> dict[str, set[str]]:
+    """Each function of `files` that sets an upper limit on a time taken, with the tests that can fail by it: itself, or
+    those of its file that use it."""
+    read = {name.removesuffix(".py"): _File(ast.parse(text)) for name, text in files.items()}
+    known = -1
+    while known != (known := sum(file.look(read) for file in read.values())):
+        pass
+    return {f"{name}.py::{function.name}": {f"{name}.py::{one.name}" for one in file.outermost if one.name.startswith("test")
+                                            and (one is function or function.name in _uses(one))}
+            for name, file in read.items() for function in file.outermost
+            if (times := file.times(function, _words(function))) and _has_a_limit(function, times)}
+
+
+TIMEOUTS = {
+    "test_access.py::test_an_unreadable_note_costs_no_wait_off_windows": "nothing is waited for",
+    "test_access_at_once.py::test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds": "the wait for a lock without a name",
+    "test_changes.py::test_a_thread_leaves_the_list_when_its_idle_hours_are_over": "a page's document gets old by the clock",
+    "test_changes.py::unnamed": "the test itself, when documents never settle",
+    "test_door.py::test_a_code_is_harder_to_guess_than_a_plain_hash": "nothing: a guess has to take so long at least",
+    "test_door.py::test_who_or_what_stands_in_the_way_is_told_apart": "the visit to another machine",
+    "test_guard_reader.py::test_the_limit_holds_whatever_a_rule_is_doing": "the judgement of a command",
+    "test_guard_tokens.py::test_a_search_that_takes_too_long_lets_the_commit_go_and_says_so": "the search of a commit",
+    "test_guard_windows.py::test_a_share_that_does_not_answer_ends_the_question": "the question to a share",
+    "test_hook_net.py::test_what_the_net_costs": "runs with the wheels; a machine of CI's is held to nothing",
+    "test_lint.py::test_many_held_notes_share_one_wait_and_none_keeps_another_from_its_own": "the wait for notes in use",
+    "test_lint_scope.py::test_the_run_takes_no_longer_for_what_is_hidden": "what an account learns from the time a run takes",
+    "test_page_data.py::test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none": "forty waits at once; one never ends",
+    "test_render_dashboard.py::test_stop_without_changes_does_not_rewrite": "nothing is waited for",
+    "test_render_installed.py::test_a_hanging_version_is_cut_at_the_timeout": "the wait for a program's version",
+    "test_search_index.py::test_a_search_with_nothing_new_waits_for_no_writer": "nothing is waited for",
+    "test_search_index.py::test_what_cant_be_indexed_makes_no_search_wait": "nothing is waited for",
+    "test_sessions.py::test_a_hanging_claude_is_killed_with_its_child": "the wait for `claude`",
+    "test_single_lock.py::test_a_lock_whose_holder_died_is_taken_over_at_once": "nothing is waited for",
+    "test_single_lock.py::test_a_short_wait_ends_though_a_takeover_died_too": "the wait for a lock",
+    "test_stress.py::test_real_processes_lose_nothing": "the test itself, when its processes never end",
+    "test_summarise.py::test_summariser_timeout_kills_the_whole_tree": "the wait for a summarizer",
+    "test_syncing.py::test_a_second_caller_gives_up_after_its_wait_and_keeps_the_last_result": "the wait for a sync",
+    "test_syncing.py::test_a_turn_with_nothing_to_send_never_asks_the_network": "nothing is waited for",
+    "test_tailscale.py::test_one_that_is_not_installed_or_says_nothing": "the wait for `tailscale`",
+    "test_thread_hook.py::test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes": "the wait for the page's server",
+    "test_thread_hook.py::test_a_server_that_never_comes_up_costs_five_seconds_and_no_session": "the wait for the page's server",
+    "test_thread_hook.py::test_a_step_that_hangs_costs_no_more_than_that": "the step that opens the page",
+    "test_threadgroups.py::test_a_slow_list_holds_up_no_answer_and_no_row_becomes_a_card": "nothing is waited for",
+    "test_threads.py::test_a_session_starts_without_t3": "the wait for T3 Code",
+    "test_ui_accounts.py::test_hello_is_no_use_of_the_server": "a server that nobody uses",
+    "test_ui_accounts.py::test_why_another_machines_page_didnt_open": "the visit to another machine",
+    "test_ui_live.py::test_a_question_waits_a_moment_for_t3_code_and_no_longer": "the wait for T3 Code",
+    "test_ui_live.py::test_an_accounts_question_never_waits_for_a_thread_it_may_not_see": "nothing is waited for",
+    "test_ui_server.py::test_a_port_taken_after_a_crash_is_not_waited_for": "nothing is waited for",
+    "test_ui_server.py::test_a_port_that_just_closed_is_bound_at_once": "nothing is waited for",
+    "test_ui_server.py::test_a_server_is_asked_over_the_connection_it_took": "nothing is waited for",
+    "test_ui_server.py::test_a_server_that_does_not_end_is_waited_for_only_so_long": "the wait for a server's end",
+    "test_ui_server.py::test_a_start_after_a_kill_takes_as_long_as_one_where_no_server_was": "nothing is waited for",
+    "test_ui_server.py::test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_number": "nothing is waited for",
+    "test_ui_server.py::test_that_nobody_listens_on_a_port_is_known_at_once": "nothing is waited for",
+    "test_updates.py::test_a_look_that_fails_is_said_in_health_alone": "nothing is waited for",
+    "test_vaultscan.py::test_notes_that_stay_in_use_are_waited_for_together_and_once": "the wait for notes in use",
+    "test_versions.py::test_a_lock_that_cannot_be_one_says_what_it_is_and_what_to_do": "nothing is waited for",
+    "test_versions.py::test_what_the_launcher_adds_to_a_start": "runs with the wheels; a machine of CI's is held to nothing",
+    "test_versions.py::test_without_a_state_nothing_is_waited_for": "nothing is waited for",
+    "test_walks.py::test_a_silent_tailscale_is_waited_for_by_the_walks_clock": "the wait for `tailscale`",
+}
+"""Tests and helpers with a limit on a time that are no speed tests, each with what gives up there: how long something
+waits is what Erudition promises, and one that never ends is a wrong answer. They run with all the others."""
+
+
+def speed_apart(files: dict[str, str], timeouts: Collection[str]) -> list[str]:
+    """A speed test can fail only because something took long, though every answer was right. It runs alone (`-m speed`)."""
+    limits = limits_on_time(files)
+    tests = {f"{name}::{node.name}": node for name, text in files.items() for node in _outermost(ast.parse(text)) if node.name.startswith("test")}
+    marked = {test for test, node in tests.items() if "speed" in _marks(node)}
+    held = {test for test, node in tests.items() if "within" in _uses(node)}
+    limited = set().union(held, *(found for place, found in limits.items() if place not in timeouts))
+    return [
+        *(f"tests/{test}: has a limit on a time taken. Put the time into a test of its own, with the marker `speed` and the fixture `within`; "
+          "or say in TIMEOUTS what gives up there" for test in sorted(limited - marked)),
+        *(f"tests/{test}: a speed test holds its times with the fixture `within`, which says them in seconds" for test in sorted(marked - held)),
+        *(f"TIMEOUTS: {place} has no limit on a time taken, so it goes out of the list" for place in timeouts if place not in limits)]
+
+
+SPEED_RULE = {
+    "by pace": ("import pace\ndef test_x():\n    assert pace.passes(work) < 5\n", True),
+    "by pace, named": ("from pace import passes\ndef test_x():\n    assert passes(work) < 5\n", True),
+    "by a clock": ("import time\ndef test_x():\n    begun = time.monotonic()\n    work()\n    assert time.monotonic() - begun < 2\n", True),
+    "by a clock, kept": ("import time\ndef test_x():\n    begun, a = time.perf_counter(), 1\n    took = time.perf_counter() - begun\n    assert 5 > took\n", True),
+    "the worst of some": ("import time\ndef test_x():\n    took = {}\n    for n in 'ab':\n        begun = time.time()\n        took[n] = time.time() - begun\n"
+                          "    assert max(took.values()) <= 10\n", True),
+    "all that are slow": ("import pace\ndef test_x():\n    assert [n for n in 'ab' if pace.seconds(n) > 1] == []\n", True),
+    "a helper measures": ("import time\ndef takes(work):\n    begun = time.process_time()\n    return time.process_time() - begun\n"
+                          "def test_x():\n    assert takes(work) < 1\n", True),
+    "a helper holds it": ("import time\ndef quick():\n    begun = time.process_time()\n    assert time.process_time() - begun < 1\ndef test_x():\n    quick()\n", True),
+    "by the fixture": ("def test_x(within):\n    within.passes(work, 5)\n", True),
+    "at least so long": ("import time\ndef test_x():\n    begun = time.monotonic()\n    assert time.monotonic() - begun >= 0.3\n", False),
+    "a wait with an end": ("import time\ndef test_x():\n    until = time.monotonic() + 5\n    while time.monotonic() < until:\n        pass\n", False),
+    "how old a file is": ("import time\ndef test_x():\n    assert time.time() - path.stat().st_mtime < 60\n", False),
+}
+
+
+@pytest.mark.parametrize("text, is_limit", SPEED_RULE.values(), ids=SPEED_RULE)
+def test_the_rule_on_speed_sees_a_limit_on_a_time_taken(text, is_limit):
+    def problems(text: str, *timeouts: str) -> list[str]:
+        return speed_apart({"test_a.py": text}, timeouts)
+
+    assert len(problems(text)) == is_limit
+    marked = text.replace("def test_x(", "@pytest.mark.speed\ndef test_x(")
+    assert problems(marked.replace("test_x()", "test_x(within)")) == []
+    assert len(problems(marked)) == ("within" not in text)
+    if is_limit and "within" not in text:
+        place = "quick" if "def quick" in text else "test_x"
+        assert problems(text, f"test_a.py::{place}") == []
+
+
+def test_a_place_without_a_limit_leaves_the_list_of_timeouts():
+    assert len(speed_apart({"test_a.py": "def test_x():\n    pass\n"}, ["test_a.py::test_x"])) == 1
+
+
+def test_speed_tests_stand_apart():
+    files = {path.name: path.read_text(encoding="utf-8") for path in sorted(Path(__file__).parent.glob("*.py")) if path.name not in {"pace.py", "within.py"}}
+    problems = speed_apart(files, TIMEOUTS)
     assert not problems, _report(problems)
 
 

@@ -30,6 +30,7 @@ import pace
 from erudition import dailynote, lint, tailscale
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
+from within import Within
 
 # The model test (test_model_concurrency.py): `ci` by default, `deep` for a
 # long local run (HYPOTHESIS_PROFILE=deep).
@@ -67,6 +68,11 @@ def in_zone() -> Iterator[Callable[[str], None]]:
     of_the_run = os.environ["TZ"]
     yield take_zone
     take_zone(of_the_run)
+
+
+@pytest.fixture
+def within(record_property) -> Within:
+    return Within(record_property)
 
 
 @pytest.hookimpl(hookwrapper=True)
