@@ -86,6 +86,17 @@ def leavings(whole: Map) -> dict[str, tuple[str, dict[str, Any]]]:
     return {f"{way}, as {title(one)}": (way, one) for way in WAYS_OUT for one in troubles}
 
 
+def of_a_code(lot: random.Random) -> list[Step]:
+    """What becomes of a code that a tab shows: a person types it at another
+    machine, right, wrong or wrong too often, a program tries it, or it runs
+    out, and after that somebody types it once more."""
+    def typed(is_right: bool) -> Step:
+        return {"do": "outside", "what": around.TYPED_THERE, "n": 3 * lot.randrange(30_000) + (lot.randrange(2) if is_right else 2)}
+
+    again, tried = ({"do": "outside", "what": what, "n": lot.randrange(100_000)} for what in (around.TYPED_AGAIN, around.TRIED))
+    return lot.choice(([typed(True), again], [typed(True)], [typed(False), typed(True), again], [*(typed(False) for _ in range(5)), again], [tried, again], [{"do": "wait", "then": RUNS_OUT}, again], []))
+
+
 class Chooser:
     """What one walker did how often, which decides what it does next. Of what
     it did as often, its own share comes first: `share` is its number and how
@@ -753,10 +764,10 @@ class Walk:
         after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
         about = step["about"] if step.get("about") in world.THREADS else list(world.THREADS)[step.get("n", 0) % len(world.THREADS)]
         self.due.extend({"do": "outside", "what": what, "n": lot.randrange(100_000), "about": about} for what in after if lot.random() < 0.6)
-        if step.get("k") == "code show" and (what := lot.choice((around.TYPED_THERE,) * 5 + (around.TRIED, "it runs out", ""))):
-            self.due.append({"do": "wait", "then": RUNS_OUT} if what == "it runs out" else {"do": "outside", "what": what, "n": lot.randrange(100_000)})
-        if (step.get("what") in around.AT_THE_DOOR or step.get("then") == RUNS_OUT) and lot.random() < 0.5:
-            self.due.append({"do": "outside", "what": around.TYPED_AGAIN, "n": lot.randrange(100_000)})
+        if step.get("k") == "machine pages" and lot.random() < 0.6:
+            self.due.append({"do": "press", "tab": step["tab"], "k": "code show", "how": "click"})
+        if step.get("k") == "code show":
+            self.due.extend(of_a_code(lot))
         if step["do"] == "back" and lot.random() < 0.5:
             self.due.append({"do": "forward", "tab": step["tab"]})
 
