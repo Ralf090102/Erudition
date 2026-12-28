@@ -347,8 +347,8 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [fold-files](v23/tickets/01-fold-files/prd.md) | ready | – | 1 |
-| 02 | [canary-first-leak](v23/tickets/02-canary-first-leak/prd.md) | ready | 01 | 2 |
+| 01 | [fold-files](v23/tickets/01-fold-files/prd.md) | done: the 59 tests of five files named after sweeps and fixes stand with their area, and a file named after a version, a sweep or a round of fixes is refused. The same 18,801 tests before and after, each moved one the same but for three renamed helpers, and each of the 22 files passes alone. `test_stale_lock_is_taken_over` went to `test_single_lock.py`, since `test_logline.py` has another test of that name | – | 1 |
+| 02 | [canary-first-leak](v23/tickets/02-canary-first-leak/prd.md) | done: 42 of the 43 cases stop at the first leak (the 43rd never walked the page), with the page's filters on none of them finds one, and the files are the same after an early stop. Beside other work on the Mac 80 s where it was 172, 214 s of processor time in the tests where it was 595 | 01 | 2 |
 | 03 | [flaky-tests](v23/tickets/03-flaky-tests/prd.md) | ready | – | 3 |
 | 04 | [midnight](v23/tickets/04-midnight/prd.md) | ready | 01 | 4 |
 | 05 | [speed-run](v23/tickets/05-speed-run/prd.md) | ready | 01, 04 | 5 |
