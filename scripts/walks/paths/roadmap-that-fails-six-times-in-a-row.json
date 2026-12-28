@@ -1,0 +1,11 @@
+{
+  "name": "a project's roadmap fails six times in a row: the page asks ever more seldom, and has it within a minute of the last failure",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "how": "failed", "on": "/api/roadmap", "times": 2, "tab": 0},
+    {"do": "net", "how": "failed", "on": "/api/roadmap", "times": 2, "tab": 0},
+    {"do": "net", "how": "failed", "on": "/api/roadmap", "times": 2, "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Menu/Menu.md"}
+  ]
+}
