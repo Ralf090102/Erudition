@@ -590,18 +590,23 @@ def test_a_worktree_that_became_another_repos_moves_its_thread(vault, tab, clock
 # --- by the clock -------------------------------------------------------------------------------
 
 
-def quiet(vault: Path, thread: str, **since: float) -> None:
-    """The session last wrote `since` ago."""
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def quiet(vault: Path, thread: str, **since: float) -> dt.datetime:
+    """The session last wrote `since` ago; gives that time."""
     bound = threadpage.lookup(vault, thread)
     assert bound is not None
     records = [json.loads(line) for line in bound.transcript.read_text(encoding="utf-8").splitlines()]
-    last = dt.datetime.now(dt.timezone.utc) - dt.timedelta(**since)
+    last = now() - dt.timedelta(**since)
     moved = last - max(dt.datetime.fromisoformat(record["timestamp"]) for record in records if "timestamp" in record)
     for record in records:
         if "timestamp" in record:
             record["timestamp"] = (dt.datetime.fromisoformat(record["timestamp"]) + moved).isoformat()
     bound.transcript.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8", newline="\n")
     os.utime(bound.transcript, (last.timestamp(), last.timestamp()))
+    return last
 
 
 def moved(page: Tab, before: dict[str, str]) -> set[str]:
@@ -610,23 +615,29 @@ def moved(page: Tab, before: dict[str, str]) -> set[str]:
 
 @pytest.mark.parametrize("first", ["the last record", "the file"])
 def test_a_thread_leaves_the_list_when_its_idle_hours_are_over(vault, tab, clock, first):
-    """In real time, with the pace of a page's questions: no file changes.
-    A session's program can write a line without a time after the last
-    record, and a copied file can be dated before it."""
-    page, soon, later = tab(look_every=1), dt.timedelta(hours=2, seconds=-1.5), dt.timedelta(hours=1)
+    """They end in real time, with the pace of a page's questions: no file
+    changes. It is there until then, and whoever asks two seconds later or
+    more hears that it isn't. A session's program can write a line without a
+    time after the last record, and a copied file can be dated before it."""
+    page, soon, later = tab(look_every=1), dt.timedelta(hours=2, minutes=-1), dt.timedelta(hours=1)
     record, file = (soon, later) if first == "the last record" else (later, soon)
-    quiet(vault, "thread-garden", seconds=record.total_seconds())
-    bound = threadpage.lookup(vault, "thread-garden")
-    at = (dt.datetime.now(dt.timezone.utc) - file).timestamp()
-    os.utime(bound.transcript, (at, at))
-    tag, began = page.tags("active")["active"], time.monotonic()
-    assert "thread-garden" in [row["thread"] for row in page.load("active")[2]["threads"]]
-    while page.tags("active")["active"] == tag:
-        assert time.monotonic() - began < 10, "it never left"
+    wrote = quiet(vault, "thread-garden", seconds=record.total_seconds())
+    bound, dated = threadpage.lookup(vault, "thread-garden"), now() - file
+    os.utime(bound.transcript, (dated.timestamp(), dated.timestamp()))
+    over = (wrote if first == "the last record" else dated) + dt.timedelta(hours=2)
+
+    def is_listed() -> bool:
+        return "thread-garden" in [row["thread"] for row in page.load("active")[2]["threads"]]
+
+    tag = settled(page)["active"]
+    assert is_listed()
+    clock.passes(seconds=(over - now()).total_seconds() - 0.2)
+    asked_at = now()
+    while page.tags("active")["active"] == tag or is_listed():
+        assert asked_at < over + dt.timedelta(seconds=2), "it is still there"
         time.sleep(0.05)
-    took = time.monotonic() - began
-    assert "thread-garden" not in [row["thread"] for row in page.load("active")[2]["threads"]]
-    assert took < 1.5 + 2
+        asked_at = now()
+    assert now() >= over, "it left too early"
 
 
 def test_a_thread_that_stopped_writing_turns_idle_on_its_page(vault, tab, clock):
@@ -1039,10 +1050,12 @@ def test_what_is_built_again_and_again_without_a_change_doesnt_make_the_server_l
         binding = threadpage._file(vault, "thread-bakery", ".json")
         os.utime(binding, ns=(binding.stat().st_atime_ns, binding.stat().st_mtime_ns + 1_500_000_000))
         held.paths = {binding: 0}
-    until = time.monotonic() + 0.6
-    while time.monotonic() < until:
-        page.tags("active")
+    until = time.monotonic() + 30
+    page.tags("active")
+    while time.monotonic() - page.server.documents.changed_at <= 0.3:
+        assert time.monotonic() < until, "each time it is built it counts as changed"
         time.sleep(0.02)
+        page.tags("active")
     built = page.server.documents.built
     page.tags("active")
     assert page.server.documents.built == built
@@ -1085,11 +1098,18 @@ def test_what_changed_is_told_to_every_tab_within_a_second_and_a_question(vault,
 
 def test_only_the_thread_that_started_is_looked_up_when_one_does(vault, tab, clock, tmp_path, monkeypatch):
     """Where a thread's transcript really lies takes the disk dozens of
-    questions, and a vault has every thread of the last 60 days."""
+    questions, and a vault has every thread of the last 60 days. The two
+    watches over T3 Code look them up at their own pace, in threads of their own."""
     plant_threads(vault, tmp_path, 6)
     page, real, looked_up = tab(), threadpage._bound, list[str]()
     page.tags("home", "active")
-    monkeypatch.setattr(threadpage, "_bound", lambda record, *rest: looked_up.append(record["thread"]) or real(record, *rest))
+
+    def bound(record, *rest):
+        if not threading.current_thread().name.startswith("t3 "):
+            looked_up.append(record["thread"])
+        return real(record, *rest)
+
+    monkeypatch.setattr(threadpage, "_bound", bound)
     started, = plant_threads(vault, tmp_path, 1, first=6)
     page.tags("home", "active")
     assert set(looked_up) == {started}
@@ -1459,7 +1479,8 @@ def together(ask: Callable[[int], object], times: int) -> list:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, account):
-    page, note = tab(account, look_every=1), vault / BAKERY
+    """A build for each look at the vault, however many ask, and a look serves a second."""
+    page, note = tab(account, look_every=1, look_lively=1), vault / BAKERY
     text, begun, stop = note.read_text(encoding="utf-8"), threading.Event(), threading.Event()
 
     def writes() -> None:
@@ -1474,8 +1495,10 @@ def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, accoun
     try:
         assert begun.wait(60)
         project = f"project:{BAKERY}"
+        began = time.monotonic()
         asked = together(lambda n: page.tags(project)[project], 10)
-        assert page.server.documents.built == 1 and len(set(asked)) == 1
+        looks = 1 + int(time.monotonic() - began)
+        assert 1 <= len(set(asked)) <= page.server.documents.built <= looks
         loaded = together(lambda n: page.load(project), 10)
         assert {status for status, _, _ in loaded} == {200}
         assert all("Round " in json.dumps(document["state"]) for _, _, document in loaded)

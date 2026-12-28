@@ -53,10 +53,12 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-m 'not smoke and not wheels and not speed'"
 markers = [
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "speed: held to a time, one at a time (.github/workflows/speed.yml); pytest -m speed -n 0",
+    "own_clock(reason): held to a time that Erudition promises, or about the length of a pause itself: gets none (tests/stalls.py)",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
     "wheels: three releases built from this repo, each upgraded to the next (tests/test_versions.py), needs the network; pytest -m wheels",
 ]

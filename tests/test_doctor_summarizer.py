@@ -183,7 +183,8 @@ def test_another_option_missing_from_help_only_warns(world, capsys):
 )
 def test_an_unreadable_help_warns(world, capsys, monkeypatch, mode, reason):
     monkeypatch.setenv("FAKE_HELP_MODE", mode)
-    monkeypatch.setattr(doctor, "HELP_TIMEOUT_SECONDS", 1)
+    if mode == "sleep":
+        monkeypatch.setattr(doctor, "HELP_TIMEOUT_SECONDS", 1)
 
     code, out = _doctor(world, capsys)
 

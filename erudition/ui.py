@@ -503,9 +503,15 @@ class T3Watch:
         """A refresh that fails is said on stderr and the watch goes on; the
         rounds after it that fail too say nothing until one works. The line
         names the error's type alone: its text can quote another account's
-        path, and whoever reads this server's output isn't known."""
+        path, and whoever reads this server's output isn't known.
+
+        A round answers every wish from before it began, so those are let go
+        of first. `stop` sets `stopped` before it wakes this one."""
         failing = False
-        while not self.stopped.is_set():
+        while True:
+            self.wake.clear()
+            if self.stopped.is_set():
+                return
             if self.is_wanted():
                 try:
                     self.refresh()
@@ -516,7 +522,6 @@ class T3Watch:
                               "asking again each round.", file=sys.stderr, flush=True)
                     failing = True
             self.wake.wait(self.limits.t3_every)
-            self.wake.clear()
 
     def refresh(self) -> None:
         """Ask about every thread to watch, waiting at most `t3_every`

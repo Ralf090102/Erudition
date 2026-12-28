@@ -527,7 +527,6 @@ def limits_on_time(files: dict[str, str]) -> dict[str, set[str]]:
 TIMEOUTS = {
     "test_access.py::test_an_unreadable_note_costs_no_wait_off_windows": "nothing is waited for",
     "test_access_at_once.py::test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds": "the wait for a lock without a name",
-    "test_changes.py::test_a_thread_leaves_the_list_when_its_idle_hours_are_over": "a page's document gets old by the clock",
     "test_changes.py::unnamed": "the test itself, when documents never settle",
     "test_door.py::test_a_code_is_harder_to_guess_than_a_plain_hash": "nothing: a guess has to take so long at least",
     "test_door.py::test_who_or_what_stands_in_the_way_is_told_apart": "the visit to another machine",
@@ -567,8 +566,6 @@ TIMEOUTS = {
     "test_ui_server.py::test_a_start_after_a_kill_takes_as_long_as_one_where_no_server_was": "nothing is waited for",
     "test_ui_server.py::test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_number": "nothing is waited for",
     "test_ui_server.py::test_that_nobody_listens_on_a_port_is_known_at_once": "nothing is waited for",
-    "test_updates.py::test_a_look_that_fails_is_said_in_health_alone": "nothing is waited for",
-    "test_vaultscan.py::test_notes_that_stay_in_use_are_waited_for_together_and_once": "the wait for notes in use",
     "test_versions.py::test_a_lock_that_cannot_be_one_says_what_it_is_and_what_to_do": "nothing is waited for",
     "test_versions.py::test_what_the_launcher_adds_to_a_start": "runs with the wheels; a machine of CI's is held to nothing",
     "test_versions.py::test_without_a_state_nothing_is_waited_for": "nothing is waited for",

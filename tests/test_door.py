@@ -278,8 +278,9 @@ def test_a_start_waits_for_the_door_of_the_server_before_it(world, is_leaving):
     ({"plays": ["tagged"]}, "no person"), ({"plays": ["denied"]}, "administrator"), ({"plays": ["mute"]}, "didn't answer"), ({"plays": ["silent"]}, "didn't answer"),
     ({"plays": ["after"]}, "didn't answer")])
 def test_when_tailscale_cant_it_says_so_and_leaves_nothing_half_on(world, changed, says):
-    world.host = world.starts(changes_in=1)
-    world.host.tailscale.answers_in = 1
+    if says == "didn't answer":
+        world.host = world.starts(changes_in=1)
+        world.host.tailscale.answers_in = 1
     world.tailscale.becomes(**changed)
     with pytest.raises(door.Cannot, match=says):
         world.host.turn_on()
@@ -921,7 +922,8 @@ def test_turning_it_off_keeps_the_pairings(paired):
     lambda world: world.tailscale.becomes(serve={}),
     lambda world: world.tailscale.plays("mute")], ids=["another program", "a second path", "open to all", "nothing", "no answer"])
 def test_with_anything_else_between_tailscale_and_the_door_it_opens_nothing(request, paired, put_between):
-    paired.host.tailscale.answers_in = 1
+    if "no answer" in request.node.name:
+        paired.host.tailscale.answers_in = 1
     code = paired.host.new_code()
     put_between(paired)
     assert opens(paired) == {"reason": "between"}

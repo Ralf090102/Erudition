@@ -346,14 +346,15 @@ def test_what_another_program_wrote_is_seen_once_it_closed_the_file(vault, lists
 
 def test_a_note_changed_under_its_second_name_is_seen_after_fifteen_seconds(vault, tmp_path, monkeypatch, lists_tell):
     """Windows brings only the entry of the name it was changed by up to
-    date, and says no word of the other one's."""
+    date, and says no word of the other one's. The clock moves by a little
+    more: 1010 s and 15 more, less 1010 s, can be less than 15 in floats."""
     clock, note = Clock(monkeypatch), settled(write(vault, "a.md", "One.\n"))
     os.link(note, tmp_path / "second-name.md")
     kept = vaultscan.Kept(vault)
     kept.scan(), in_folder(vault)
     for n in range(5):
         (tmp_path / "second-name.md").write_bytes(b"Another.\n" * (n + 1))
-        clock.ahead += 15
+        clock.ahead += 15.1
         assert kept.scan().text("a.md") == "Another.\n" * (n + 1) and in_folder(vault) == on_disk(vault)
 
 
@@ -444,6 +445,7 @@ def test_a_look_asks_no_file_the_list_tells_of_but_links_and_every_fifteen_secon
         assert sorted(asked) == sorted(those), ahead
 
 
+@pytest.mark.own_clock("it is about two writes in one tick of the disk's clock, and a run with pauses has no ticks")
 @pytest.mark.parametrize("tick, behind, waits", [(2.0, 0, 2.1), (2.0, 0.0156, 2.1), (0.0156, 0, 0.06)])
 def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, lists_tell, tick, behind, waits):
     """A file system whose times move in steps of 2 s (FAT) or 15.6 ms
@@ -539,13 +541,15 @@ def test_a_note_that_is_just_being_replaced_is_waited_for(vault, monkeypatch, re
 
 
 def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypatch):
+    """The first of them takes the whole wait: each later one is tried once."""
     names = ("a.md", "b.md", "c.md")
     for name in names:
         write(vault, name, "# One\n")
     kept, in_use = vaultscan.Kept(vault), InUse(monkeypatch)
     in_use.left = dict.fromkeys(names, float("inf"))
     began = time.perf_counter()
-    assert kept.scan().notes == {} and 0.25 < time.perf_counter() - began < 0.8
+    assert kept.scan().notes == {} and time.perf_counter() - began > 0.25
+    assert sorted(in_use.tried.values())[:2] == [1, 1], in_use.tried
     for in_use.left["b.md"], found in ((float("inf"), []), (0, ["b.md"])):
         in_use.tried.clear()
         assert list(kept.scan().notes) == found and in_use.tried == dict.fromkeys(names, 1)

@@ -230,6 +230,7 @@ RIGHTS = {
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
                 "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
     "speed": dict.fromkeys(["measure", "speed"], READ),
+    "stalls": {"look": {"contents": "read", "actions": "read"}, "stalled": READ, "stalls": READ},
     "tests": dict.fromkeys(["release-check", "test", "tests-summary", "smoke", "lint", "bootstrap-smoke", "locked", "upgrade", "walks"], READ),
 }
 
@@ -484,10 +485,25 @@ def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_m
 
 
 @pytest.mark.parametrize("covered, goes_on", [("true", False), ("false", True), ("", True)])
-def test_the_macs_are_left_out_only_when_the_look_says_so(covered, goes_on):
+@pytest.mark.parametrize("workflow, job", [("daily-mac", "mac"), ("stalls", "stalled")])
+def test_a_daily_run_is_left_out_only_when_the_look_says_so(workflow, job, covered, goes_on):
     """`""`: the look failed, or its machine was lost."""
-    condition = _yaml(_read("daily-mac"))["jobs"]["mac"]["if"]
+    condition = _yaml(_read(workflow))["jobs"][job]["if"]
     assert bool(_filled(condition, {"needs.look.outputs.covered": covered})) is goes_on and "!cancelled()" in condition
+
+
+def test_the_run_with_stalls_starts_by_the_clock_and_by_hand_and_is_full_once_its_last_job_ran():
+    """That one is skipped with the tests, or the run would count as one that tested the commit. No pull request starts
+    it, so it is no check that `main` could wait for."""
+    stalls = _yaml(_read("stalls"))
+    look, stalled, last = (stalls["jobs"][name] for name in ("look", "stalled", "stalls"))
+    assert (stalls["name"], set(stalls["on"]), len(stalls["on"]["schedule"])) == ("Stalls", {"schedule", "workflow_dispatch"}, 1)
+    [asked] = [step["run"] for step in _steps(look) if "run" in step]
+    assert asked.startswith(f"python3 scripts/already_tested.py --workflow stalls.yml --last-job {last['name']} ")
+    assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}"}
+    assert [bool(_filled(last["if"], {"needs.stalled.result": result})) for result in ("success", "failure", "skipped")] == [True, True, False]
+    assert (stalled["env"]["SEED"], len(stalled["strategy"]["matrix"]["shard"])) == ("${{ github.run_number }}", stalled["env"]["SHARDS"])
+    assert _steps(stalled)[-1]["run"].startswith('pytest -p stalls --stalls="$SEED" ')
 
 
 def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_it():

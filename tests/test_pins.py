@@ -502,7 +502,8 @@ def _a_header_at_a_time(stand_in: StandIn, ended: threading.Event):
                 if stand_in.over.wait(0.02):
                     break
                 handler.wfile.write(b"a")
-        ended.set()
+            else:
+                ended.set()
     return answer
 
 
