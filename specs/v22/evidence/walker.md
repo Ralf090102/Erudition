@@ -171,6 +171,7 @@ A fourth came from CI, once in some thousand played paths: an answer 500, as a f
 | `round-4-hour-a`, the state of PR #213 | 60, 4 | 13,445 (59) | 872 | 177 | 5 | 2: `R1-5`, `R4-39` |
 | `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
 | `codes-b`, `--at machines`, once the seventh reader's faults were told | 5, 2 | 584 (58) | – | 9 | 0 | – |
+| `round-6-hour-a`, the state of PR #214, on an idle Mac | 60, 4 | 21,244 (94) | 1,274 | 231 | 3 | 2: `R1-7`, and the open `R4-13` in another place (`R4-41`) |
 
 Two more came from the reader of that round, both at the machines:
 
@@ -178,6 +179,8 @@ Two more came from the reader of that round, both at the machines:
 - "The page wasn't turned on. Try again." after a reload was taken for something that no other tab says. The walker looked whether the switch was turning only after the reload, when it had come to rest, or when the tab showed another view. It keeps in mind now that a tab turned the switch until that tab shows an end, also over a reload and on the way to another machine's page and back (`machines-switch-reloaded-as-the-server-gives-up`, `machines-switch-turning-as-the-tab-goes-home`, `machines-switch-turning-on-the-way-there-and-back`). A refusal that is told again after a reload is found (`teeth.py`).
 
 The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
+
+The third of `round-6-hour-a` came once and never again: a work account's tab on the other machine's page was said to show that machine's address, which it may, since it stands there. The step before, the browser's Forward, had led nowhere, and the walker had already told the tab what it may not show on the page that it was to come to. The next reload took that over whenever the walk's clock was ahead of the page's, here by a rounding error of 0.00000000004 ms. A reload is told now what the page may not show that it loads, and so is a tab that didn't move. With that step played in its place the old walker finds the leak that isn't one, and the new one doesn't.
 
 A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 291 ways now (171 controls, 14 moves, 106 things around the page).
 

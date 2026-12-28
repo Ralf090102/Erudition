@@ -241,10 +241,11 @@ class Stage(Ground):
             tab.page.wait_for_url("chrome-error://**")
         return self.where(tab) != was
 
-    def reload(self, tab: Tab) -> None:
+    def reload(self, tab: Tab, secrets: str) -> None:
         """Without a server the browser shows a page of its own, and the clock
-        that the tab keeps stands still until it is loaded again."""
-        self._catches_up(tab)
+        that the tab keeps stands still until it is loaded again. `secrets`:
+        what it may not show; it may have been sent elsewhere before, in vain."""
+        self._catches_up(tab, secrets)
         tab.is_away = False
         try:
             tab.page.reload(wait_until="load")
