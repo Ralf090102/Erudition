@@ -312,7 +312,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [teeth, saved]
+        what: [teeth, saved]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -326,7 +327,7 @@ jobs:
         env:
           UV_HTTP_RETRIES: "7"
       - run: python -m playwright install --with-deps --only-shell chromium
-      - run: python scripts/walks/run.py --${{ matrix.part }} --walkers 3
+      - run: python scripts/walks/run.py --${{ matrix.what }} --part ${{ matrix.part }}/2 --walkers 3
 
   lint:
     runs-on: ubuntu-latest

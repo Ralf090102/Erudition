@@ -314,6 +314,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 ## How the walker is held to its rules
 
 - `run.py --teeth` plays 164 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 

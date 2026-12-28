@@ -202,6 +202,19 @@ def test_what_is_open_is_on_the_one_list_of_it(folder: Path) -> None:
     assert "no path has to hold" in run.is_missing(is_server=True)
 
 
+@pytest.mark.parametrize(("parts", "walkers"), [(1, 1), (1, 4), (2, 3), (3, 2)])
+def test_the_parts_together_play_each_path_once(parts: int, walkers: int) -> None:
+    paths = list(range(20))
+    played = [number for part in range(1, parts + 1) for share, of in run.shares(f"{part}/{parts}", walkers) for number in paths[share::of]]
+    assert sorted(played) == paths
+
+
+@pytest.mark.parametrize("part", ["0/2", "3/2", "2"])
+def test_a_part_that_isnt_there_plays_nothing_and_says_so(part: str) -> None:
+    with pytest.raises(ValueError):
+        run.shares(part, 3)
+
+
 def test_what_two_tabs_differ_in_alone_has_a_name() -> None:
     def said(own: list[str], new: list[str]) -> str:
         tabs = [{"app": [["", text, "", "Tree"] for text in texts]} for texts in (own, new)]
