@@ -1,0 +1,59 @@
+name: hooks trial (never merged)
+on:
+  push:
+    branches: ["try/v23-11-**"]
+permissions:
+  contents: read
+concurrency:
+  group: hooks-trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    name: ${{ matrix.os }} ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.15"}
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.15"}
+          - {os: macos-latest, python: "3.15"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v0.25.0
+          path: old
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: Temp files on D (Windows), as in Tests
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      - name: Old and new in turns
+        run: python -m pytest -q -s --numprocesses=0 --timeout=600 tests/test_zz_turns.py
+        env:
+          OLD: ${{ github.workspace }}/old
+      - name: The speed test, three times
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for i in 1 2 3; do python -m pytest -q --numprocesses=0 --timeout=300 -m speed tests/test_hook_loads.py --report-log=speed.jsonl; grep -o "the guard, [^\"]*" speed.jsonl | head -1; done
+      - name: The hooks' and the guard's tests
+        if: ${{ !cancelled() }}
+        run: python -m pytest -q --numprocesses=4 --timeout=300 --durations=15 tests/test_hook_loads.py tests/test_records.py tests/test_hooks.py tests/test_hook_inputs.py tests/test_guard.py tests/test_guard_powershell.py tests/test_guard_tokens.py tests/test_review_policy.py tests/test_launcher.py
+      - name: Damaged installs (v22/02)
+        if: ${{ !cancelled() }}
+        run: python -m pytest -q --numprocesses=0 --timeout=900 --durations=5 -m wheels tests/test_hook_net.py
+        env:
+          UV_HTTP_RETRIES: "7"
