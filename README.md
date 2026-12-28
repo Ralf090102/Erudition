@@ -32,6 +32,8 @@ uv tool install erudition-mcp
 
 This installs the `erudition` command (the PyPI distribution is named `erudition-mcp`; the import path and CLI command stay `erudition`) in the folder that `uv tool dir --bin` prints. If uv says that this folder isn't on your `PATH`, run `uv tool update-shell` and open a new terminal.
 
+On a Mac with an Intel processor, one package that comes with the MCP SDK (`cryptography`) has had no ready-made build since June 2026. It is compiled there, which takes a few minutes and needs Rust and OpenSSL: `brew install rust openssl@3`.
+
 `pip install erudition-mcp` works too, best in a virtual environment. The command is then only in that environment's folder, so in step 3 put the full path that `which erudition` prints there (`where.exe erudition` on Windows) in place of `$(uv tool dir --bin)/erudition`, and [`erudition upgrade`](#upgrading) needs the install by uv.
 
 For local development:
@@ -103,7 +105,7 @@ The new version is installed in a folder of its own beside the one in use, compa
 - An upgrade that was cut short is finished or tidied up by the next `erudition upgrade`, also when there is nothing to install.
 - An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; the last lines of an upgrade name each account that needs it, or say that there is nothing to do. 0.25.0 is such a version for every work account: `erudition bootstrap --scope <name>`.
 
-Upgrading needs [uv](https://docs.astral.sh/uv/) 0.8.4 or newer and an Erudition that was installed with `uv tool install erudition-mcp`. An install from source is replaced by the release first; a second `erudition upgrade` gives it its folder.
+Upgrading needs [uv](https://docs.astral.sh/uv/) 0.8.4 or newer and an Erudition that was installed with `uv tool install erudition-mcp`. An install from source is replaced by the release first; a second `erudition upgrade` gives it its folder. On Windows that first step finishes in the background: start no `erudition` and no Claude session for a minute, then run `erudition upgrade --check` for the result.
 
 ### The version a vault wants
 
@@ -539,7 +541,7 @@ erudition doctor
 Run from another folder, bootstrap takes `--vault <path>`, else the vault this machine is already set up for (`ERUDITION_VAULT_PATH`, then `~/.config/erudition/erudition.toml`), and says so: `vault: <path> (configured)`.
 
 Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define (with another host's value as an example). It can't ask with `--yes`, and has nothing to ask while the file lists no machine and no settings fragment needs a value: then write the section yourself, an empty `[hosts.my-laptop]` with the name that `doctor` gives. On a machine that already has a section, it asks only for the values the settings fragment needs and the section lacks, and writes them in. It points `~/.config/erudition/erudition.toml` at the vault, and adds the [`repo-start` and `repo-stop` hooks](#syncing-from-other-repos) to `~/.claude/settings.json` unless `repo_hooks = false`. When `[bootstrap]` asks for them, it also:
-- registers the MCP server
+- registers the MCP server as plain `erudition`, also in place of an entry with a full path: its folder has to be on the `PATH` that Claude Code starts with
 - writes `~/.claude/CLAUDE.md` as an import of the vault's copy
 - links each vault skill folder into `~/.claude/skills/` (a junction on Windows, a symlink elsewhere)
 - merges the settings fragment into `~/.claude/settings.json` (placeholders: `{vault_path}`, `{home}`, `{vault_rule}`, and any key of the host's section; objects merge, lists union). `{vault_rule}` is the vault in Claude Code's permission-rule form, e.g. `Read({vault_rule}/**)`: `//d/Notes/vault` on Windows, `//Users/me/vault` on macOS, `//home/me/vault` on Linux. A host can still set its own.
