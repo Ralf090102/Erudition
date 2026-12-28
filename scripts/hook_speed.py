@@ -24,6 +24,7 @@ What it can't measure it says, and exits with 2; it never fills in a number.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
 import os
@@ -58,13 +59,14 @@ def config_folder() -> Path:
 # --- what Claude Code wrote down --------------------------------------------------------------------------
 
 
-def _timed(record: dict[str, Any]) -> list[dict[str, Any]]:
-    """The hooks that a transcript's record tells the time of."""
-    attached = record.get("attachment")
+def _timed(record: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The hooks that a transcript's record tells the time of, each with the id of what it ran for: Claude Code writes the
+    hooks of one Stop down twice, one by one and in a summary."""
+    attached, own = record.get("attachment"), record.get("uuid")
     if isinstance(attached, dict) and attached.get("type") == "hook_success":
-        return [attached]
+        return [(str(attached.get("toolUseID") or own), attached)]
     them = record.get("hookInfos") if record.get("subtype") == "stop_hook_summary" else None
-    return [one for one in them if isinstance(one, dict)] if isinstance(them, list) else []
+    return [(str(record.get("toolUseID") or own), one) for one in them if isinstance(one, dict)] if isinstance(them, list) else []
 
 
 def _day(record: dict[str, Any]) -> dt.date | None:
@@ -88,20 +90,32 @@ def _records(transcripts: Sequence[Path]) -> Iterator[dict[str, Any]]:
                         yield record
 
 
+def _written_since(moment: float) -> list[Path]:
+    """The transcripts; one that is deleted meanwhile is none."""
+    found = []
+    for path in (config_folder() / "projects").rglob("*.jsonl"):
+        with contextlib.suppress(FileNotFoundError):
+            if path.stat().st_mtime >= moment:
+                found.append(path)
+    return found
+
+
 def real(days: int, until: dt.date) -> list[str]:
     since = until - dt.timedelta(days=days - 1)
-    written = dt.datetime.combine(since, dt.time()).timestamp()
-    transcripts = [path for path in (config_folder() / "projects").rglob("*.jsonl") if path.stat().st_mtime >= written]
-    if not transcripts:
-        raise CantMeasure("this account has no transcript of these days.")
-    took: dict[str, dict[tuple[str, int], float]] = {}
-    for record in _records(transcripts):
-        if (day := _day(record)) is None or not since <= day <= until:
-            continue
-        for n, one in enumerate(_timed(record)):
-            found, ms = HOOK.search(str(one.get("command"))), one.get("durationMs")
-            if found and isinstance(ms, int | float) and not isinstance(ms, bool):
-                took.setdefault(found[1], {})[str(record.get("uuid")), n] = ms
+    took: dict[str, dict[tuple[str, str], float]] = {}
+    try:
+        transcripts = _written_since(dt.datetime.combine(since, dt.time()).timestamp())
+        if not transcripts:
+            raise CantMeasure("this account has no transcript of these days.")
+        for record in _records(transcripts):
+            if (day := _day(record)) is None or not since <= day <= until:
+                continue
+            for id, one in _timed(record):
+                command, ms = str(one.get("command")), one.get("durationMs")
+                if (found := HOOK.search(command)) and isinstance(ms, int | float) and not isinstance(ms, bool):
+                    took.setdefault(found[1], {})[id, command] = ms
+    except OSError as exc:
+        raise CantMeasure(f"a transcript can't be read ({type(exc).__name__}).") from None
     if not took:
         raise CantMeasure("none of Erudition's hooks has a time in the transcripts of these days.")
     rows = [f"  {hook:<14} {_told(sorted(them.values()))}" for hook, them in sorted(took.items())]
@@ -125,13 +139,13 @@ def program_at(given: str | None) -> str:
 
 
 def python_of(program: str) -> str:
-    """The Python that the installed program runs with: the launcher's version in use has its own, and a script of uv
-    names it in its first line."""
+    """The Python that the installed program runs with: the one of its own environment, or, for the launcher, that of the
+    version in use. What else lies beside the launcher isn't Erudition's."""
+    folder, name = Path(program).resolve().parent, "python.exe" if WINDOWS else "python"
+    if (folder.parent / "pyvenv.cfg").exists() and (folder / name).exists():
+        return str(folder / name)
     home = Path(os.environ.get("ERUDITION_HOME") or (
         Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "erudition" if WINDOWS else Path.home() / ".local/share/erudition"))
-    beside = Path(program).resolve().parent / ("python.exe" if WINDOWS else "python")
-    if beside.exists():
-        return str(beside)
     try:
         version = (home / "current").read_text(encoding="utf-8").strip()
     except OSError:
@@ -145,8 +159,10 @@ def _scope() -> list[str]:
     """What this account's own hooks name, so that the guard judges as it does for it."""
     try:
         settings = (config_folder() / "settings.json").read_text(encoding="utf-8-sig")
-    except OSError:
+    except FileNotFoundError:
         return []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CantMeasure(f"this account's settings can't be read ({type(exc).__name__}).") from None
     scopes = {found[2] for found in HOOK.finditer(settings) if found[1] == "git-guard" and found[2]}
     if len(scopes) > 1:
         raise CantMeasure("this account's settings hold hooks of more than one scope.")
@@ -160,6 +176,8 @@ def _took(argv: Sequence[str], given: str, what: str) -> float:
         done = subprocess.run(argv, input=given, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
     except subprocess.TimeoutExpired:
         raise CantMeasure(f"{what} didn't end within a minute.") from None
+    except OSError as exc:
+        raise CantMeasure(f"{what} can't be started ({type(exc).__name__}).") from None
     took = (time.perf_counter() - began) * 1000
     if done.returncode:
         raise CantMeasure(f"{what} ended with {done.returncode}.")
@@ -193,6 +211,7 @@ def run(program: str) -> list[str]:
 class Look(NamedTuple):
     processor: float
     age: float
+    ids: tuple[int, ...]
 
 
 def seconds_of(told: str) -> float:
@@ -204,7 +223,7 @@ def seconds_of(told: str) -> float:
     return seconds + 86400 * int(days or 0)
 
 
-_PROCESSES = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | ForEach-Object { '{0}|{1}|{2}' -f "
+_PROCESSES = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.ProcessId, "
               "(($_.KernelModeTime + $_.UserModeTime) / 1e7), ((Get-Date) - $_.CreationDate).TotalSeconds, $_.CommandLine }")
 
 
@@ -212,14 +231,16 @@ def server_now(program: str) -> Look | None:
     """The page's server as the system knows it. On Windows the Python of a version starts the real one as its child,
     with the same command line: both are the server."""
     if WINDOWS:
-        rows = [line.split("|", 2) for line in _said(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PROCESSES]).splitlines() if line.count("|") > 1]
-        found = [Look(float(spent.replace(",", ".")), float(age.replace(",", "."))) for spent, age, args in rows if IS_SERVER.search(args.strip())]
+        rows = [line.split("|", 3) for line in _said(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PROCESSES]).splitlines()]
+        found = [Look(float(row[1].replace(",", ".")), float(row[2].replace(",", ".")), (int(row[0]),)) for row in rows if len(row) == 4 and IS_SERVER.search(row[3].strip())]
     else:
-        rows = [line.split(None, 2) for line in _said(["ps", "-axo", "time=,etime=,args="]).splitlines() if len(line.split(None, 2)) == 3]
-        found = [Look(seconds_of(spent), seconds_of(age)) for spent, age, args in rows if IS_SERVER.search(args.strip())]
+        rows = [line.split(None, 3) for line in _said(["ps", "-axo", "pid=,time=,etime=,args="]).splitlines()]
+        found = [Look(seconds_of(row[1]), seconds_of(row[2]), (int(row[0]),)) for row in rows if len(row) == 4 and IS_SERVER.search(row[3].strip())]
     if len(found) > (2 if WINDOWS else 1):
         raise CantMeasure("more than one page server runs here.")
-    return Look(sum(one.processor for one in found), max(one.age for one in found)) if found else None
+    if not found:
+        return None
+    return Look(sum(one.processor for one in found), max(one.age for one in found), tuple(sorted(id for one in found for id in one.ids)))
 
 
 def _said(argv: Sequence[str]) -> str:
@@ -250,7 +271,7 @@ def server(program: str) -> list[str]:
         stats.append(stats_now(program))
     first, last = looks
     over = last.age - first.age
-    if over <= 0 or last.processor < first.processor:
+    if last.ids != first.ids or over <= 0 or last.processor < first.processor:
         raise CantMeasure("another server took over while it was measured.")
     now = {name: (stats[1][name] - stats[0][name]) / over for name in COUNTED}
     ever = {name: stats[1][name] / last.age for name in COUNTED}

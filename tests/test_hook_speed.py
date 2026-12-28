@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,9 +32,12 @@ def attached(uuid: str, at: str, event: str, hook: str, ms: object, **more: obje
         "type": "hook_success", "hookName": event, "hookEvent": event, "command": f"erudition hook {hook} --scope acme", "durationMs": ms, **more}}
 
 
-def stopped(uuid: str, at: str, *them: tuple[str, object]) -> dict:
-    return {"type": "system", "subtype": "stop_hook_summary", "uuid": uuid, "timestamp": at, "hookInfos": [
-        {"command": command, "durationMs": ms} for command, ms in them]}
+def stopped(turn: str, at: str, *them: tuple[str, object]) -> list[dict]:
+    """The records of one Stop: one for each hook, and the summary, each with an id of its own beside the turn's."""
+    return [*({"type": "attachment", "uuid": f"{turn}-{n}", "timestamp": at, "attachment": {
+        "type": "hook_success", "hookName": "Stop", "hookEvent": "Stop", "command": command, "durationMs": ms, "toolUseID": turn}} for n, (command, ms) in enumerate(them)),
+        {"type": "system", "subtype": "stop_hook_summary", "uuid": f"{turn}-all", "timestamp": at, "toolUseID": turn, "hookInfos": [
+            {"command": command, "durationMs": ms} for command, ms in them]}]
 
 
 @pytest.fixture
@@ -64,12 +68,12 @@ def said(capsys, *argv: str) -> tuple[int, str]:
 def test_the_real_times_are_counted_once_in_the_days_that_were_asked_for(account, capsys):
     noon = "2026-03-{:02}T12:00:00.000Z".format
     transcript(account, "one", *(attached(f"u{n}", noon(5), "SessionStart", "session-start", n * 100) for n in range(1, 21)),
-               stopped("s1", noon(6), ("erudition hook stop --scope acme", 400), ("another-tool --at-stop", 9_000)),
+               *stopped("s1", noon(6), ("erudition hook stop --scope acme", 400), ("another-tool --at-stop", 9_000)),
                attached("late", noon(9), "SessionStart", "session-start", 90_000), attached("early", noon(1), "SessionStart", "session-start", 90_000),
                attached("none", noon(5), "SessionStart", "session-start", None),
                {**attached("fork", noon(5), "SessionStart", "session-start", 70_000), "timestamp": None})
     transcript(account, "resumed", *(attached(f"u{n}", noon(5), "SessionStart", "session-start", n * 100) for n in range(1, 21)),
-               stopped("s1", noon(6), ("erudition hook stop --scope acme", 400)), stopped("s2", noon(7), ('"C:\\bin\\erudition.exe" hook stop', 600)))
+               *stopped("s1", noon(6), ("erudition hook stop --scope acme", 400)), *stopped("s2", noon(7), ('"C:\\bin\\erudition.exe" hook stop', 600)))
     code, told = said(capsys, "--real", "--days", "4", "--until", "2026-03-08")
     assert code == 0, told
     rows = dict(re.findall(r"^  (\S+) +(\d.*)$", told, re.M))
@@ -83,6 +87,26 @@ def test_days_without_a_transcript_or_without_a_hook_give_no_number(account, cap
     transcript(account, "one", {"type": "user", "timestamp": "2026-03-05T12:00:00.000Z"})
     code, told = said(capsys, "--real", "--until", "2026-03-06")
     assert code == 2 and "none of Erudition's hooks" in told and " 0 " not in told
+
+
+def test_a_day_is_the_one_it_was_here(account, capsys, in_zone):
+    """Seventeen hours UTC is the next day where it is eight hours later."""
+    in_zone("XXX-08")
+    transcript(account, "one", attached("u", "2026-03-05T17:00:00.000Z", "SessionStart", "session-start", 100))
+    assert said(capsys, "--real", "--days", "1", "--until", "2026-03-06")[0] == 0
+    assert said(capsys, "--real", "--days", "1", "--until", "2026-03-05")[0] == 2
+
+
+@pytest.mark.parametrize("broken", ["_written_since", "_records"])
+def test_a_transcript_that_cant_be_read_is_said_without_its_name(account, capsys, monkeypatch, broken):
+    transcript(account, "one", attached("u", "2026-03-05T12:00:00.000Z", "SessionStart", "session-start", 100))
+
+    def refused(*_):
+        raise PermissionError(13, "refused", str(account / "projects" / "-code-Secret-Bakery" / "one.jsonl"))
+
+    monkeypatch.setattr(hook_speed, broken, refused)
+    code, told = said(capsys, "--real", "--until", "2026-03-06")
+    assert code == 2 and "can't be read (PermissionError)" in told
 
 
 # --- the two hooks that it runs ----------------------------------------------------------------------------
@@ -122,6 +146,55 @@ def test_a_hook_that_takes_longer_is_said_to(account, few, tmp_path, capsys):
     assert re.search(r"git-guard +\d+ ms, \d+\.\d bare starts", told)
 
 
+def test_the_times_are_those_of_every_turn_but_the_first(account, few, monkeypatch, capsys):
+    """By a clock that the made-up programs move on: the first of each reads its files from the disk."""
+    clock, takes = [100.0], {"-c": 0.010, "git-guard": 0.200, "prompt": 0.050}
+    asked: list[str] = []
+
+    def runs(argv, **_):
+        what = next(name for name in takes if name in argv)
+        clock[0] += takes[what] if what in asked else 60.0
+        asked.append(what)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(hook_speed, "TIMES", 1)
+    monkeypatch.setattr(hook_speed.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(hook_speed.subprocess, "run", runs)
+    told = "\n".join(hook_speed.run("erudition"))
+    assert ran(told) == {"a bare start of its Python": 10, "git-guard": 200, "prompt": 50} and "git-guard" in told and "20.0 bare starts" in told
+    assert asked == ["-c", "git-guard", "prompt"] * 2
+
+
+def test_the_python_is_the_one_that_the_program_runs_with(tmp_path, monkeypatch):
+    """The launcher lies in a folder that has another program's `python` too."""
+    name, place = ("python.exe", "Scripts") if os.name == "nt" else ("python", "bin")
+    home, bin = tmp_path / "home", tmp_path / "bin"
+    own = {version: home / "versions" / version / place / name for version in ("1.0.0", "2.0.0")}
+    for file in (*own.values(), bin / name, bin / "erudition"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    for python in own.values():
+        (python.parent.parent / "pyvenv.cfg").touch()
+        (python.parent / "erudition").touch()
+    (home / "current").write_text("2.0.0\n", encoding="utf-8")
+    monkeypatch.setenv("ERUDITION_HOME", str(home))
+    assert Path(hook_speed.python_of(str(bin / "erudition"))) == own["2.0.0"], "the launcher"
+    assert Path(hook_speed.python_of(str(own["1.0.0"].parent / "erudition"))) == own["1.0.0"].resolve(), "a version by its own path"
+    (home / "current").unlink()
+    with pytest.raises(hook_speed.CantMeasure, match="wasn't found"):
+        hook_speed.python_of(str(bin / "erudition"))
+
+
+def test_what_cant_be_started_or_read_is_said_without_its_name(account, tmp_path, monkeypatch, capsys):
+    broken = program(tmp_path / "Secret-Bakery", "")
+    monkeypatch.setattr(hook_speed, "python_of", lambda program: str(tmp_path / "Secret-Bakery" / "gone"))
+    code, told = said(capsys, "--run", "--program", str(broken))
+    assert code == 2 and "a bare start of its Python can't be started" in told
+    (account / "settings.json").write_bytes(b"\xff\xfe\xfa")
+    code, told = said(capsys, "--run", "--program", str(broken))
+    assert code == 2 and "settings can't be read" in told
+
+
 def test_each_hook_is_asked_as_claude_code_asks_it(account, few, tmp_path, capsys):
     """For the account that its settings name, with a command that does nothing, and in turns with the bare start."""
     (account / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [
@@ -150,10 +223,14 @@ def test_no_program_no_number(account, few, monkeypatch, capsys, tmp_path):
     assert code == 2 and "no `erudition`" in told
 
 
-def test_the_real_hooks_leave_the_vault_as_it_was(tmp_path, monkeypatch, capsys):
-    """This checkout's own hooks, on a built vault with declared inputs: every file of it, `.erudition/` too."""
+@pytest.mark.parametrize("said_by_the_prompt", [hook_speed.PROMPT, "now the pricing"], ids=["as it asks", "with a hint's word"])
+def test_the_real_hooks_leave_the_vault_as_it_was(tmp_path, monkeypatch, capsys, said_by_the_prompt):
+    """This checkout's own hooks, in a repo whose note declares an input: every file of the vault, `.erudition/` too. With
+    the hint's word the same run does write, so it is the script's own words that leave it alone."""
     vault = page_world.build(tmp_path, monkeypatch)
     page_world.declare_inputs(vault)
+    monkeypatch.setattr(hook_speed, "PROMPT", said_by_the_prompt)
+    monkeypatch.chdir(tmp_path / "code" / "garden")
     monkeypatch.setattr(hook_speed, "TIMES", 1)
     monkeypatch.setattr(hook_speed, "python_of", lambda program: sys.executable)
     ours = program(tmp_path / "bin", f"sys.path.insert(0, {str(SCRIPT.parents[1])!r})\nfrom erudition.cli import main\nsys.exit(main())")
@@ -163,9 +240,9 @@ def test_the_real_hooks_leave_the_vault_as_it_was(tmp_path, monkeypatch, capsys)
 
     before = files()
     code = hook_speed.main(["--run", "--program", str(ours)])
-    told = capsys.readouterr()
-    assert code == 0, told
-    assert files() == before
+    told = capsys.readouterr().out
+    is_quiet = said_by_the_prompt == hook_speed.PROMPT
+    assert (code, files() == before, "said something" in told) == ((0, True, False) if is_quiet else (2, False, True)), told
 
 
 # --- the page's server ----------------------------------------------------------------------------------------
@@ -178,7 +255,7 @@ STATS = {"vault walks": 100, "documents built": 40, "documents sent": 4, "questi
 def world(monkeypatch, tmp_path):
     """A server whose processor time and questions go on by what a test says of them, and a clock that goes on by itself."""
     class World:
-        looks = [hook_speed.Look(processor=600.0, age=3000.0), hook_speed.Look(processor=606.0, age=3030.0)]
+        looks = [hook_speed.Look(processor=600.0, age=3000.0, ids=(7,)), hook_speed.Look(processor=606.0, age=3030.0, ids=(7,))]
         stats = [STATS, {name: n * 2 for name, n in STATS.items()}]
 
     monkeypatch.setattr(hook_speed.time, "sleep", lambda seconds: None)
@@ -196,13 +273,45 @@ def test_the_server_now_and_since_its_start(world, capsys):
 
 
 def test_a_server_that_ended_in_between_or_never_was_gives_no_number(world, capsys):
-    world.looks[1] = hook_speed.Look(processor=1.0, age=2.0)
-    code, told = said(capsys, "--server")
-    assert code == 2 and "another server" in told and "%" not in told
+    for first, last in (((600.0, 3000.0, (7,)), (1.0, 2.0, (7,))), ((0.4, 5.0, (7,)), (1.0, 28.0, (8,)))):
+        world.looks[:], world.stats[:] = [hook_speed.Look(*first), hook_speed.Look(*last)], [STATS, STATS]
+        code, told = said(capsys, "--server")
+        assert code == 2 and "another server" in told and "%" not in told
 
     world.looks[:], world.stats[:] = [None], [STATS]
     code, told = said(capsys, "--server")
     assert code == 2 and "no page server" in told and "%" not in told
+
+
+PROCESSES = {
+    "posix": """\
+  411     0:01.10    01:00:00 /x/versions/0.25.0/bin/python -P /x/versions/0.25.0/bin/erudition ui --stats
+  412     2:03.50 1-02:00:00 /x/versions/0.25.0/bin/python -P /x/versions/0.25.0/bin/erudition ui --background
+""", "nt": """\
+411|1,1|3600|"C:\\x\\versions\\0.25.0\\Scripts\\python.exe" -P "C:\\x\\versions\\0.25.0\\Scripts\\erudition.exe" ui --stats
+412|3,5|93600,0|"C:\\x\\versions\\0.25.0\\Scripts\\python.exe" -P "C:\\x\\versions\\0.25.0\\Scripts\\erudition.exe" ui --background
+413|120|93599,5|"C:\\python\\python.exe" -P "C:\\x\\versions\\0.25.0\\Scripts\\erudition.exe" ui --background
+"""}
+
+
+@pytest.mark.parametrize("system", PROCESSES)
+def test_the_server_is_found_among_the_processes_with_its_time(monkeypatch, system):
+    """On Windows the version's Python and the one that it starts are both the server."""
+    monkeypatch.setattr(hook_speed, "WINDOWS", system == "nt")
+    monkeypatch.setattr(hook_speed, "_said", lambda argv: PROCESSES[system])
+    assert hook_speed.server_now("erudition") == hook_speed.Look(123.5, 93600.0, (412,) if system == "posix" else (412, 413))
+    monkeypatch.setattr(hook_speed, "_said", lambda argv: PROCESSES[system] * 2)
+    with pytest.raises(hook_speed.CantMeasure, match="more than one"):
+        hook_speed.server_now("erudition")
+    monkeypatch.setattr(hook_speed, "_said", lambda argv: "")
+    assert hook_speed.server_now("erudition") is None
+
+
+def test_what_the_server_did_is_what_it_says_itself(tmp_path):
+    told = program(tmp_path / "bin", f"assert sys.argv[1:] == ['ui', '--stats']\nprint(json.dumps({STATS!r}))")
+    assert hook_speed.stats_now(str(told)) == {"questions": 1000, "vault walks": 100, "documents built": 40, "documents sent": 4}
+    with pytest.raises(hook_speed.CantMeasure, match="no page server"):
+        hook_speed.stats_now(str(program(tmp_path / "none", "print('no server runs')")))
 
 
 @pytest.mark.parametrize(("told", "seconds"), [("21:35.36", 1295.36), ("02:39:58", 9598), ("3-01:00:00", 262_800), ("0:00.22", 0.22), ("17:34", 1054)])

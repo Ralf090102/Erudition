@@ -4,7 +4,7 @@ Erudition 0.25.0, measured by 08's two scripts. Each table names the command tha
 
 ## The Mac
 
-macOS on arm64 with 10 cores, Python 3.15.2, on 2026-12-29 between 04:36 and 04:41, at night and with no other session running. The load was 2.3 to 5.4, and one whole core of it was the system's own `fseventsd`, which had used 17 hours of processor time in the 4.6 days since the last start.
+macOS on arm64 with 10 cores, Python 3.15.2, on 2026-12-29 between 04:36 and 04:41, at night and with no other session running. The load was 2.3 to 5.4, and one whole core of it was the system's own `fseventsd` (`ps -axo %cpu,time,comm -r`), which had used 17 hours of processor time in the 4.6 days since the last start (`uptime`).
 
 ### The two hooks that run most
 
@@ -20,18 +20,18 @@ macOS on arm64 with 10 cores, Python 3.15.2, on 2026-12-29 between 04:36 and 04:
 
 ### The hooks as Claude Code wrote them down
 
-`python scripts/hook_speed.py --real --days 7`, 2026-12-23 to 29, most of it with 0.24.1 and 0.25.0's branch being built beside it:
+`python scripts/hook_speed.py --real --days 7`, 2026-12-23 to 29, most of it with 0.24.1 and 0.25.0's branch being built beside it. The work account's rows are from 07:40 on the 29th, the personal account's from 04:40. Claude Code writes each hook of a Stop down twice, which the first form of the script counted twice; on the work account every one of 2,250 stood there exactly twice, so the personal `repo-stop` and `stop` are given here with half of what was counted:
 
 | Hook | Account | Times | Median | 95th percentile | Together |
 |---|---|---|---|---|---|
-| `session-start` | work | 602 | 2,098 ms | 3,872 ms | 1,399 s |
-| `stop` | work | 1,918 | 663 ms | 3,078 ms | 1,831 s |
+| `session-start` | work | 609 | 2,091 ms | 3,872 ms | 1,412 s |
+| `stop` | work | 961 | 661 ms | 3,077 ms | 916 s |
 | `thread-filter` | work | 290 | 150 ms | 396 ms | 48 s |
 | `git-guard` that said something | work | 4 | 1,378 ms | 1,636 ms | 5 s |
 | `repo-start` | personal | 69 | 1,744 ms | 4,557 ms | 152 s |
-| `repo-stop` | personal | 90 | 218 ms | 4,946 ms | 156 s |
+| `repo-stop` | personal | 45 | 218 ms | 4,946 ms | 78 s |
 | `session-start` | personal | 1 | 2,731 ms | – | 3 s |
-| `stop` | personal | 4 | 1,646 ms | 2,894 ms | 7 s |
+| `stop` | personal | 2 | 1,646 ms | 2,894 ms | 3 s |
 
 Claude Code writes no time for a `git-guard` or a `prompt` that said nothing.
 
@@ -46,7 +46,7 @@ Claude Code writes no time for a `git-guard` or a `prompt` that said nothing.
 | while threads work, three times 30 s at a load of 4 to 5 | 43.1, 46.4, 45.5% | 18.1, 18.0, 18.0 | 9.7, 9.9, 10.4 | 10.9, 11.3, 12.1 | 0.0 |
 | by day, since its start 5.8 h before | 22.3% | 15.6 | 3.2 | 2.8 | 0.2 |
 
-`top` gave 9.5% over the same 30 s in which the script said 9.6%. The plan had about 50% for 0.24.1, with 17.7 questions, 7 walks and 7 documents a second, day and night: at night 0.25.0 builds far fewer. While threads work it is what the plan had: ten walks and eleven documents a second, of which none had changed for anybody. With a second suite of tests running beside it (load 10) the same took 106% of a core.
+`top -l 2 -s 30 -pid <the server>` gave 9.5% over the same 30 s in which the script said 9.6%. The plan had about 50% for 0.24.1, with 17.7 questions, 7 walks and 7 documents a second, day and night: at night 0.25.0 builds far fewer. While threads work it is what the plan had: ten walks and eleven documents a second, of which none had changed for anybody. With a suite of tests running beside it (load 10) the same command gave 106% of a core. Whether somebody used a page during these runs isn't known: the server doesn't tell, and no reading was taken with one page used on purpose. What a used tab costs is played below.
 
 ### Many tabs, played
 
@@ -60,6 +60,8 @@ Claude Code writes no time for a `git-guard` or a `prompt` that said nothing.
 | one tab, used | 3.4, 3.8, 4.0% | 3.8% | 30% |
 
 Each lies within a fifth of its middle one. In the plan's replay the two quiet cases came to 35 and 22%, on a slower Mac and with another build of the server: a document cost more then, and what every tab asks once a second (whether its login stands) is a larger part of less.
+
+**With quiet tabs that only ask less often, as they are played here, 10's targets are missed:** at most 40% with 17 of 18 quiet and 25% with all of them. So 10 also has to make that question once a second cheaper. It is measured again with 10 built; if it still misses them, the numbers go to the user.
 
 ## The PC
 
