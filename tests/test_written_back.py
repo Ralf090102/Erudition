@@ -627,7 +627,9 @@ def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held,
 @pytest.mark.parametrize("account", ["personal", "acme"])
 def test_a_note_that_is_held_for_a_moment_is_shown_or_said_to_be_held(tmp_path, monkeypatch, held, account):
     """The look at the whole vault found it held, and the note itself could be
-    read by then: the answer was a 500 with the error's own text."""
+    read by then: the answer was a 500 with the error's own text. Windows
+    tries again for a second, which is longer than any of these holds."""
+    monkeypatch.setattr(vaultscan, "_REPLACED_WITHIN", 0.0)
     vault = page_world.build(tmp_path, monkeypatch)
     page, note, answers = Page(account), vault / "01-Projects/Bakery/Bakery.md", []
     for reads in range(9):
