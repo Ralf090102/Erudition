@@ -1,7 +1,7 @@
 """Tests for erudition/logline.py and the append_log_line MCP tool."""
 
 import threading
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -172,9 +172,12 @@ def test_crlf_files_stay_crlf(vault, interface):
     )
 
 
-def test_date_defaults_to_today(vault, interface):
+def test_date_defaults_to_today(vault, interface, in_zone):
+    """The day it is here, played where it isn't UTC's."""
+    in_zone("EST12" if datetime.now(timezone.utc).hour < 12 else "EST-12")
+    before = date.today()
     result = append_log_line(vault, interface, "Alpha", "now")
-    assert result.path == interface.daily_path(date.today())
+    assert result.path in {interface.daily_path(day) for day in (before, date.today())}
 
 
 # --- refusals ---------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # 04 midnight
 
-A test run starts at noon wherever and whenever it is started, so none crosses midnight.
+A test run starts far from midnight wherever and whenever it is started, so none crosses it.
 
 ## Why
 
@@ -8,12 +8,14 @@ Tests read the day when they are loaded, and compare it with what Erudition writ
 
 ## Behaviour
 
-1. Before any test file is loaded, `tests/conftest.py` sets the time zone (`TZ`) to the one in which it is noon now, of the same calendar day as in UTC. The offset is a whole number of minutes, since git writes no finer one: the run starts between 12:00:00 and 12:00:59. Whatever a test starts (git, the command line, a server) inherits it.
+Amended on 2026-12-29 (the plan's Amendments): v22 had built most of it by then, with two zones instead of noon everywhere. A zone that is always at noon makes tests fail at some hours, since they hold a fixed time in UTC against a day.
+
+1. Before any test file is loaded, `tests/conftest.py` sets the time zone (`TZ`): UTC, or UTC+8 when the day in UTC ends within four hours. So a run begins at least four hours before midnight. Whatever a test starts (git, the command line, a server) inherits it.
 2. All workers of a run have the same zone: the first process chooses, the workers take it over.
-3. A zone set from outside is overruled. A test that sets a zone of its own still does.
-4. **Windows** has no `time.tzset`. Whether a change of `TZ` in a running Python reaches `datetime.now()`, and what a started program makes of it, is tried first, in CI. If it doesn't, the zone is set before Python starts, by one line that stands in each job that runs tests on Windows (a shared action or a YAML anchor is refused by `tests/test_release_workflow.py`), and `conftest.py` says when it is missing. `speed.yml` of 05 gets the same line then. This choice is written down in the plan's Amendments.
-5. A test that breaks at noon in a made-up zone was resting on the machine's own: it is cured in its own file.
-6. What Erudition does around midnight is tested by tests that play it, not by the hour of the run. Those that exist (`resumed_session_keeps_its_first_day` and what `rg -i midnight` finds in `tests/`) are listed in the pull request. If none of them covers the Log's or the digest's day, one is added.
+3. A zone set from outside is overruled. A test sets one of its own with the fixture `in_zone`, which puts the run's back.
+4. **Windows** has no `time.tzset`. The C library that tells Python the time there has one (`_tzset` in `ucrtbase`), and `conftest.py` calls it, so a run without workers has its zone too. No workflow needs a line for it.
+5. A test that breaks in one of the two zones was resting on the machine's own: it is cured in its own file.
+6. What Erudition does around midnight is tested by tests that play it, not by the hour of the run. They are listed in the pull request, each with the line it stands on. Since most runs are in UTC, where a day here and a day in UTC are the same, a session's, a commit's and a Log line's day are each played in a zone where they aren't.
 7. `CLAUDE.md` says it in one line.
 
 ## Non-goals
@@ -22,7 +24,7 @@ One clock for each test; freezing the time; runs longer than 12 hours; UTC's own
 
 ## Files
 
-**May touch:** `tests/conftest.py`, `tests/test_ci_flakes.py` (the test of check 2), `tests/test_release_workflow.py` (rule 4 only), `tests/test_hooks_scope.py`, `tests/test_server_scope.py`, any test file that rule 5 names, `tests/test_dailynote.py` and `tests/test_digest.py` (rule 6), `.github/workflows/tests.yml` (rule 4 only), `CLAUDE.md`.
+**May touch:** `tests/conftest.py`, `tests/test_ci_flakes.py` (the test of check 2), `tests/test_release_workflow.py` (rule 4 only), `tests/test_hooks_scope.py`, `tests/test_server_scope.py`, any test file that rule 5 names, `tests/test_logline.py` and `tests/test_digest.py` (rule 6), `.github/workflows/tests.yml` (rule 4 only), `CLAUDE.md`.
 **Must not touch:** `erudition/`, `scripts/make_snapshot.py`.
 
 ## Depends on
