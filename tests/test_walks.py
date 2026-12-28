@@ -810,6 +810,7 @@ def test_no_repo_of_the_world_starts_gits_upkeep_which_moves_files_while_they_ar
     assert said == {"maintenance.auto": "false", "gc.auto": "0"}
 
 
+@forks
 def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
     here = built[0].root / "w0"
     assert len(list(hidden_things(here))) > 100
