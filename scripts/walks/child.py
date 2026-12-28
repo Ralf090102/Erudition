@@ -285,6 +285,22 @@ def waits_for_others(ui) -> None:
     ui.Syncer.ask, ui.syncing.sync = asked, once_seen
 
 
+def cuts_off_a_silent_t3(threadpage, programs: Path) -> None:
+    """After a second, where the walk told the stand-in to be silent. Any
+    other answer is waited for as long as the page waits: a machine that
+    stands still for a second made the server hear nothing, and the walker
+    took that for a fault."""
+    from walks import world
+
+    run = threadpage.summarise.run
+
+    def cut_off(argv, prompt, timeout, *more, **named):
+        is_silent = Path(argv[0]).name == "t3" and world.t3_mode(programs) == "silent"
+        return run(argv, prompt, 1.0 if is_silent else timeout, *more, **named)
+
+    threadpage.summarise.run = cut_off
+
+
 def notes_refusals(ui, place: Path) -> None:
     """Each draft that the server didn't settle goes into a file: a page that
     is going sends its last approvals and hears of no answer."""
@@ -980,7 +996,7 @@ def main() -> None:
         WAITS.append(waits := waiting.Waits(clock))
         waits.is_held = lambda: bool(clock.held())
         way = waiting.way(os.environ.pop(TAILNET), waits, door, tailscale, ui, lambda: ui_world.NOW.timestamp() + clock.date())
-    threadpage.SEND_TIMEOUT = 1.0
+    cuts_off_a_silent_t3(threadpage, folder / "bin")
     pins.ask = lambda *_, **__: None
     answers = os.dup(1)
     log = os.open(folder / "server.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

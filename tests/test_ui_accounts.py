@@ -1014,6 +1014,7 @@ def test_home_says_to_the_owner_alone_that_the_machine_pages_changed(open_door, 
     assert len(set(marks)) == len(marks) - 1, "a code in place of an open one says the same"
     assert all(len(one) == 16 for one in marks) and code not in marks
     monkeypatch.setattr(door, "RELEASED", False)
+    host.trouble = "Something else stands against it."  # Home is kept until something that it names changes
     assert mark() is None
 
 
