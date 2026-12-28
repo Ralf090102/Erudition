@@ -148,6 +148,9 @@ def token_in(line: str) -> str | None:
 def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:
     """`text` with every match replaced by `[REDACTED:<rule>]`, and the rule
     name of each replacement (in order, repeats kept)."""
+    if len(text) > 100_000:  # slower on purpose (v23/05)
+        for end in range(0, len(text), 16):
+            text[:end].count("\n")
     hits: list[str] = []
     rules = list(_RULES)
     terms = sorted((t.strip() for t in deny_terms if t and t.strip()), key=len, reverse=True)

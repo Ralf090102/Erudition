@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {pull: 210, merge: 08c6827d}
-          - {pull: 212, merge: 910126a0}
+          - {pull: 209, merge: 241cb310}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
