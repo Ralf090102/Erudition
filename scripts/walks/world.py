@@ -571,9 +571,10 @@ def build(root: Path, doors: range, host: str = HERE) -> None:
     ui_world.HOST = host
     here = root / "w"
     here.mkdir()
-    no_samples = root / "git-template"
-    no_samples.mkdir()
-    os.environ["GIT_TEMPLATE_DIR"] = str(no_samples)
+    template = root / "git-template"  # no samples, and no upkeep beside a command: it moves a repo's files while they are copied
+    template.mkdir()
+    (template / "config").write_text("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n", encoding="utf-8")
+    os.environ["GIT_TEMPLATE_DIR"] = str(template)
     page_world.build(here, Env())  # type: ignore[arg-type]
     vault, home, code = here / "my-vault", here / "home", here / "code"
     assert Path.home() == home, "this home is a real one"

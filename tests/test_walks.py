@@ -800,6 +800,16 @@ def without_a_mark(here: Path) -> list[tuple[str, str]]:
 
 
 @forks
+@pytest.mark.parametrize("repo", ["my-vault", "remote.git"])
+def test_no_repo_of_the_world_starts_gits_upkeep_which_moves_files_while_they_are_copied(built, repo: str) -> None:
+    """Git leaves the settings of a command's environment behind when it
+    pushes, so each repo has its own."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_CONFIG_")}
+    said = {key: subprocess.run(["git", "-C", str(built[0].root / "w0" / repo), "config", "--local", "--get", key], capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+            for key in ("maintenance.auto", "gc.auto")}
+    assert said == {"maintenance.auto": "false", "gc.auto": "0"}
+
+
 def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
     here = built[0].root / "w0"
     assert len(list(hidden_things(here))) > 100
