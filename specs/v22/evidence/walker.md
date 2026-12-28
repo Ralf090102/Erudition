@@ -166,6 +166,7 @@ The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of th
 | Seed | Minutes, walkers | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
 |---|---|---|---|---|---|---|
 | `codes-a`, `--at machines` | 10, 2 | 633 (29) | – | 6 | 1 | 1: `R4-39`, which that hour had found too |
+| `round-4-hour-a`, the state of PR #213 | 60, 4 | 13,445 (59) | 872 | 177 | 5 | 2: `R1-5`, `R4-39` |
 | `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
 
 The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
@@ -340,7 +341,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 ## How the walker is held to its rules
 
 - `run.py --teeth` plays 186 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
-- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 283 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
+- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 285 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
