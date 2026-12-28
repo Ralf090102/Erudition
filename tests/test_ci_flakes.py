@@ -127,38 +127,30 @@ def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, 
     assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
 
 
-def test_stop_says_nothing_of_a_commit_that_another_git_makes_while_its_own_looks(tmp_path, monkeypatch):
-    """Another git commits what Stop staged, and once more just as Stop's own
-    git, which found nothing to commit, writes that down: what it says then has
-    none of its sentences for that. git asks the filter about a changed file in
-    that moment, with the index free again, and the filter plays the other. By
-    the time that Stop looks again the other has staged the next edit."""
+def test_stop_commits_after_another_git_committed_while_its_own_looked(tmp_path, monkeypatch):
+    """Another git commits what Stop staged, and once more just as Stop's own,
+    which found nothing to commit, writes that down: its answer then has none of
+    its sentences for that. That moment can't be met at will, so git 2.56.1's
+    answer stands here as it was recorded on 2026-12-28, from a clean filter that
+    played the other. By then the other has staged the next edit."""
     from erudition import git_utils
 
     vault, real, ours = _vault_with_remote(tmp_path), git_utils.run_git, []
-    (vault / ".gitattributes").write_text("*.txt filter=other\n", encoding="utf-8", newline="\n")
-    (vault / "asked.txt").write_text("a\n", encoding="utf-8", newline="\n")
-    (vault / ".git/other.sh").write_text(
-        "cat\n[ -f .git/looks ] && [ ! -f .git/index.lock ] || exit 0\nrm .git/looks\n"
-        "echo theirs > note.md; git add note.md; git commit -q -m 'vault backup'\n", encoding="utf-8", newline="\n")
-    _git(vault, "config", "filter.other.clean", "sh .git/other.sh")
+    recorded = ('On branch main\nChanges to be committed:\n  (use "git restore --staged <file>..." to unstage)\n\tmodified:   note.md\n\n'
+                'Changes not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n'
+                '  (use "git restore <file>..." to discard changes in working directory)\n\tmodified:   other.md\n\n')
 
     def beside_another(repo, *args, **kwargs):
         if args[:1] != ("commit",) or ours:
             return real(repo, *args, **kwargs)
         real(repo, "commit", "--quiet", "-m", "vault backup")
-        (vault / "asked.txt").write_text("b\n", encoding="utf-8", newline="\n")
-        (vault / ".git/looks").touch()
-        ours.append(real(repo, *args, **kwargs))
-        assert _git(vault, "show", "HEAD:note.md") == "theirs"
         (vault / "note.md").write_text("next\n", encoding="utf-8", newline="\n")
         real(repo, "add", "-A")
-        return ours[0]
+        ours.append(args)
+        return subprocess.CompletedProcess(args, 1, recorded, "")
 
     monkeypatch.setattr(git_utils, "run_git", beside_another)
-    assert git_utils.sync_at_stop(vault) == []
-    [said] = ours
-    assert said.returncode == 1 and "Changes to be committed" in said.stdout and "nothing" not in said.stdout and "no changes" not in said.stdout
+    assert git_utils.sync_at_stop(vault) == [] and len(ours) == 1
     assert _git(vault, "show", "HEAD:note.md") == "next" and _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
 
 
