@@ -1082,18 +1082,24 @@ def _leaves_the_account(words: list[str]) -> bool:
     return False
 
 
+def _this_machine() -> str:
+    """How Windows names this machine in a path to one of its drives, as one more choice of a pattern."""
+    if sys.platform != "win32":
+        return ""
+    import socket
+
+    return rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)"
+
+
 def _from(start: str, path: str) -> str:
     """Where `path` leads from the folder `start`, LIVE when the guard can't
     place it. One that starts with a variable may be a full path already."""
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
     # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x`, `///c/x` and what follows `file:` open what the plain path does
-    named = ""
-    if sys.platform == "win32":
-        import socket
-
-        named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)"
-    path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{named})(?=/)", "", re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path)))
+    path = re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path))
+    if path[:2] == "//":
+        path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{_this_machine()})(?=/)", "", path)
     path = re.sub(r"^(?://+[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
     path = re.sub(r"^/(?!/[^/]).*", lambda whole: posixpath.normpath(whole[0]), path, flags=re.DOTALL)
     if sys.platform == "win32":  # platform: `\x` is on the drive one stands on; Git Bash has its drives at /c and /proc/cygdrive/c

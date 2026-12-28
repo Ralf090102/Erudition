@@ -123,8 +123,15 @@ def loaded_late(package: Path, said: Said) -> Iterator[str]:
 
 
 def _can_be_damaged(name: str) -> bool:
-    """Not one that is built into Python or was only looked for, nor a part of a package of its library."""
-    return name.startswith("erudition.") or ("." not in name and name not in sys.builtin_module_names and not name.startswith("_") and find_spec(name) is not None)
+    """Erudition's own and Python's, but no part of a package of its library: a file that stands before that would have to be all of it."""
+    return name.startswith("erudition.") or ("." not in name and _is_pythons_file(name))
+
+
+def _is_pythons_file(name: str) -> bool:
+    """Not one that is written in C, which one Python has built in and the other in a file, nor one that was only looked for
+    or is a part of another (`_weakrefset`)."""
+    found = None if name in sys.builtin_module_names or name.startswith("_") else find_spec(name)
+    return found is not None and (found.origin or "").endswith(".py")
 
 
 JUDGED = {
@@ -192,10 +199,15 @@ def test_each_pattern_that_is_compiled_when_it_is_needed_can_be(module):
 GUARD = set("access cli config guard hook_account hook_guard hooks manifest programs records review shellread".split())
 PROMPT = set("access cli config dailynote gate git_utils hook_account hook_inputs hooks inputs interface lint logline manifest programs projectnote records"
              " sessionrepo state transcript vault".split())
-LIBRARY = set("abc ast collections contextlib contextvars copyreg enum fnmatch functools glob hashlib heapq importlib io itertools json keyword linecache math operator os pathlib"
-              " posixpath ntpath genericpath stat queue re reprlib runpy shlex string threading token tokenize tomllib traceback types unicodedata warnings weakref textwrap datetime"
-              " codecs encodings locale site time zipimport marshal errno pkgutil random signal typing".split())
-"""Of Python's own library, what one or the other version of Python loads for them."""
+LIBRARY = set("collections contextlib contextvars copyreg datetime enum fnmatch functools glob hashlib heapq ipaddress json keyword ntpath operator pathlib posixpath queue re"
+              " reprlib shlex string threading tomllib typing urllib warnings".split())
+"""Of Python's own library, what one or the other version of Python loads for the guard, on one system or the other."""
+FOR_THE_PROMPT = LIBRARY | set("annotationlib ast base64 bisect copy dataclasses dis encodings hmac inspect linecache locale opcode random secrets selectors signal struct subprocess"
+                               " token tokenize weakref".split())
+
+
+def _of_python(said: Said) -> set[str]:
+    return {top for name in said.loaded if (top := name.partition(".")[0]) != "erudition" and _is_pythons_file(top)}
 
 
 def _own(said: Said) -> set[str]:
@@ -209,14 +221,14 @@ def test_the_guard_before_each_command_loads_these_modules_and_no_other(package,
         for account in ("tundra", "personal"):
             said = guard(package, world, command, account)
             assert (said.code, said.out, said.err) == (0, "", "") and _own(said) == GUARD, (command, account)
-            others = {name.partition(".")[0] for name in said.loaded} - {"erudition"}
-            assert {name for name in others if name[:1] != "_" and name not in sys.builtin_module_names} <= LIBRARY, (command, account)
+            assert _of_python(said) <= LIBRARY, (command, account)
 
 
 def test_the_hook_at_each_message_loads_these_modules_and_none_of_the_page(package, world):
     for account in ("tundra", "personal"):
         said = hook(package, world, "prompt", {"session_id": "s", "prompt": "what no hint names"}, account)
         assert (said.code, json.loads(said.out), said.err) == (0, {}, "") and _own(said) == PROMPT, account
+        assert _of_python(said) <= FOR_THE_PROMPT, account
 
 
 BARE_STARTS = {"darwin": 9.0, "linux": 9.0, "win32": 9.0}

@@ -214,7 +214,11 @@ def test_an_answer_is_hidden_when_there_is_no_erudition(session):
 # These need uv and the network, and take no other preparation:
 #   env -u CLAUDE_CONFIG_DIR uv run pytest -q -s -m wheels tests/test_hook_net.py
 
-FILES = ("hooks.py", "hook_guard.py", "hook_account.py", "access.py", "manifest.py", "config.py", "vault.py", "programs.py", "git_utils.py", "cli.py")
+LOADED_LATE = ("vault.py", "git_utils.py")
+"""What the guard loads for some commands only, neither of `SENT`'s among them: `tests/test_hook_loads.py` damages each such module."""
+BEFORE_THE_GUARD = ("hooks.py", "hook_account.py", "access.py", "records.py", "manifest.py", "config.py", "programs.py", "cli.py")
+"""Without one of these there is nobody who could refuse, but for the net."""
+FILES = (*BEFORE_THE_GUARD, "hook_guard.py", *LOADED_LATE)
 SECRET = "a thread of another account"
 EVERYONE = "*S-1-1-0"
 
@@ -405,11 +409,14 @@ def test_a_damaged_erudition_lets_no_command_through_and_shows_no_thread(install
                 assert ended.code == 0 and SECRET.encode() not in ended.out, case
                 assert json.loads(ended.out) in (NOTE, json.loads(whole[kind][run].out)), case
                 continue
+            if name in LOADED_LATE:
+                assert ended == whole[kind][run], case
+                continue
             assert ended.code == 2, case
             says = REFUSED.encode() in ended.err or b"BLOCKED: " in ended.err
             assert says or (run.shell, kind) == ("powershell", "the launcher's"), case
     before = {(kind, name, how): [said[Run("sh", False, "git-guard", sent)].code for sent in ("harmless", "forbidden")] for (kind, name, how), said in came.items()}
-    let_through = [("uv's", name, "a syntax error") for name in FILES] + [(kind, *what) for kind in left for what in (GONE, NO_PYTHON)
+    let_through = [("uv's", name, "a syntax error") for name in BEFORE_THE_GUARD] + [(kind, *what) for kind in left for what in (GONE, NO_PYTHON)
                                                                          if (kind, what) != ("the launcher's", NO_PYTHON)]
     if WINDOWS:
         let_through.append(("the launcher's", *NO_PYTHON_FOR_THE_LAUNCHER))
