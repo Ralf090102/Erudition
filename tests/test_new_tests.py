@@ -194,8 +194,7 @@ from pathlib import Path
 
 def test_alone():
     place = Path(__file__).with_name("taken")
-    assert not place.exists(), "another copy is at it"
-    place.touch()
+    place.touch(exist_ok=False)
     time.sleep(6)
     place.unlink()
 
@@ -216,10 +215,10 @@ def test_a_test_that_fails_beside_another_copy_is_named_apart_from_one_that_alwa
     assert said.code == 0
     first, rest = said.seen.split("\n", 1)
     assert "3 functions, 3 cases" in first and "run once, then in 2 copies at once" in first
-    assert "Tests +19 lines, Erudition +1." in rest
+    assert "Tests +18 lines, Erudition +1." in rest
     failed, _, under_load = rest.partition("**Slowest**")[0].partition("**Failed under load: 1**")
     assert "**Failed: 1**" in failed and "- test_mine.py::test_wrong: assert 1 == 2" in failed
-    assert "- test_mine.py::test_alone, 1 of 2 copies: AssertionError: another copy is at it" in under_load
+    assert "- test_mine.py::test_alone, 1 of 2 copies: FileExistsError: " in under_load
     assert "test_alone" not in failed and "test_sound" not in failed + under_load
     warnings = [line for line in said.log.splitlines() if line.startswith("::warning ")]
     assert len(warnings) == 2 and "test_wrong" in warnings[0] and "test_alone" in warnings[1]
