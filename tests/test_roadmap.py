@@ -16,6 +16,7 @@ import pytest
 import pace
 import ui_world
 from page_world import git
+from within import in_short
 from erudition import access, project, reader, render, roadmap
 from erudition.access import load_lock
 
@@ -286,18 +287,29 @@ def test_a_number_no_version_has_breaks_nothing(repo):
     assert [t["name"] for wave in by_name(repo)["v1"]["waves"] for t in wave["tickets"]] == ["b", "a"]
 
 
-@pytest.mark.parametrize("text", [
-    "## v1: a\n\n| Ticket | Status |\n|---|---|\n| " + "[" * 300_000 + " | ready |\n",
-    "## v1: a\n\n| Ticket | Status |\n|---|---|\n| " + "[a](" * 80_000 + " | ready |\n",
+LARGE = pytest.mark.parametrize("text", [
+    "## v7: a\n\n| Ticket | Status |\n|---|---|\n| " + "[" * 300_000 + " | ready |\n",
+    "## v7: a\n\n| Ticket | Status |\n|---|---|\n| " + "[a](" * 80_000 + " | ready |\n",
     "".join(f"## v{n}: a\n" for n in range(20_000)),
-    "## v1: a\n\n| Ticket | Status | Wave |\n|---|---|---|\n" + "".join(f"| t{n} | ready | {n} |\n" for n in range(20_000)),
-    "## v1: " + " " * 100_000 + "x\n",
+    "## v7: a\n\n| Ticket | Status | Wave |\n|---|---|---|\n" + "".join(f"| t{n} | ready | {n} |\n" for n in range(20_000)),
+    "## v7: " + " " * 100_000 + "x\n",
 ], ids=["brackets", "links", "versions", "waves", "spaces"])
+
+
+@LARGE
 def test_a_board_of_a_few_hundred_kilobytes_never_holds_the_page_server(repo, text):
+    """And its version is told. The time is the next test's."""
+    write(repo, "board.md", in_short(text, 5_000))
+    assert by_name(repo)["v7"]["title"] == ("x" if text.endswith(" x\n") else "a")
+
+
+@pytest.mark.speed
+@LARGE
+def test_a_large_board_is_read_in_no_time(repo, within, text):
     """An account writes its own repo's board, and one server answers every
     account: each of these took from seconds to minutes."""
     write(repo, "board.md", text)
-    assert pace.passes(lambda: versions(repo)) < pace.SLOW
+    within.passes(lambda: versions(repo), pace.SLOW)
 
 
 def test_a_windows_line_end_is_read_the_same(repo, tmp_path):

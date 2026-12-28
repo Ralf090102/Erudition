@@ -20,6 +20,7 @@ import pytest
 
 import ui_world
 from test_sessions import CLAUDE, SESSION, Log, attached, call, png, read, result, said
+from within import in_short
 
 from erudition import sessions
 from erudition.sessions import story
@@ -211,24 +212,39 @@ def test_what_names_a_file(tmp_path, name, said, is_named):
     assert counts(read(log.data(), tmp_path), tmp_path / "my-notes") == [0 if is_named else 1]
 
 
-@pytest.mark.parametrize("hostile", [
+HOSTILE = pytest.mark.parametrize("hostile", [
     "{a,b}" * 20_000, "{" * 100_000, "{a," * 30_000, "{,}" * 30_000 + "{", "x" * 100_000, "{a,{b,c}}{}" * 10_000, ("{" + "a," * 99 + "b}" + "c" * 300 + " ") * 200, "[" * 100_000,
     "`{a,b}" * 20_000, "{a" + ",a" * 50_000, "xplan.md " * 11_000, "\\_" * 50_000, "](%20" * 20_000, "_" * 100_000, "_plan.md" * 12_000,
     "-a" * 100_000], ids=range(16))
-def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
-    """The limit is well above the part of a second it takes, and far below
-    what trying every spelling, or every place of a name, would."""
+
+
+def summed_up_as(summary: str, reads: int) -> bytes:
     log = Session()
-    for n in range(200):
+    for n in range(reads):
         log.reads(f"{CODE}/{n}/plan{n}.md", 40)
         log.reads(f"{CODE}/{n}/plan.md", 40)
         log.reads(f"{CODE}/{n}/{'a-' * (n % 50)}a.md", 40)
     log.compacts()
-    log.sums_up(hostile + " and plan7.md")
-    began = time.process_time()
-    record = read(log.data(), tmp_path)
-    assert time.process_time() - began < 3
+    log.sums_up(summary + " and plan7.md")
+    return log.data()
+
+
+@HOSTILE
+def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
+    """And what it names at its end is found. The time is the next test's."""
+    record = read(summed_up_as(in_short(hostile), 20), tmp_path)
     assert [f"{CODE}/7/plan7.md" in told for told in map(paths, lists(record, tmp_path / "my-notes"))] == [False]
+
+
+@pytest.mark.speed
+@HOSTILE
+def test_no_long_summary_makes_the_reader_slow(tmp_path, within, hostile):
+    """The limit is well above the part of a second it takes, and far below
+    what trying every spelling, or every place of a name, would."""
+    data = summed_up_as(hostile, 200)
+    began = time.process_time()
+    read(data, tmp_path)
+    within(time.process_time() - began, 3)
 
 
 @pytest.mark.parametrize("said, unnamed", [

@@ -11,6 +11,11 @@ import pace
 NOTE = "took"
 
 
+def in_short(text: str, kept: int = 1_000) -> str:
+    """The beginning and the end of a text whose length only served its time."""
+    return text if len(text) <= 2 * kept else text[:kept] + text[-kept:]
+
+
 class Within:
     def __init__(self, note: Callable[[str, object], None]) -> None:
         self._note = note

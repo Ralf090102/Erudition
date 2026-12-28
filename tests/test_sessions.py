@@ -11,7 +11,6 @@ import base64
 import datetime as dt
 import itertools
 import json
-import operator
 import os
 import subprocess
 import sys
@@ -531,26 +530,39 @@ def test_git_says_how_many_files_it_put_back(tmp_path):
     assert (tmp_path / "src" / "a.txt").read_text(encoding="utf-8") == "kept"
 
 
+def a_brook_of_commands(turns: int) -> bytes:
+    log = Log()
+    for _ in range(turns):
+        log.tool("Bash", {"command": " && ".join(f"cd {n}-meadow && cd .." for n in range(190)) + " && cat a.md"}, "The brook runs on.\n" * 1_500)
+    return log.data()
+
+
 def test_what_only_the_story_asks_of_a_command_is_worked_out_when_it_asks_and_once(tmp_path):
+    """And told the same again. That it is worked out once shows in the time, which is the next test's."""
+    record = read(a_brook_of_commands(3), tmp_path)
+    for _ in range(2):
+        assert [event["kind"] for event in story(record, tmp_path, outside=lambda path: "")] == ["started", *["command", "read"] * 3]
+
+
+@pytest.mark.speed
+def test_a_story_told_again_takes_a_tenth_of_the_first(tmp_path, within):
     """The start page reads the transcript of every session and asks none of
     it, and an open thread's Story is told again at each new line. Each move
     before a read is looked for in the result, which took 2.7 times as long
     as reading did (2026-12-24): the first Story has that still to do, and
     the next one nothing of it. Both are held to what this machine takes for
     the other, since no number of passes fits them all."""
-    log = Log()
-    for _ in range(30):
-        log.tool("Bash", {"command": " && ".join(f"cd {n}-meadow && cd .." for n in range(190)) + " && cat a.md"}, "The brook runs on.\n" * 1_500)
-    data, records = log.data(), []
+    data, records = a_brook_of_commands(30), []
 
     def told() -> list[dict]:
         return story(records[0], tmp_path, outside=lambda path: "")
 
     reading = pace.seconds(lambda: records.append(read(data, tmp_path)))
     begun = time.process_time()
-    assert [event["kind"] for event in told()] == ["started", *["command", "read"] * 30]
+    told()
     asking = time.process_time() - begun
-    assert reading < asking and pace.seconds(told) < asking / 10
+    within(reading, asking, "the reading")
+    within(pace.seconds(told), asking / 10, "the second Story")
 
 
 def test_a_powershell_command_is_never_routine(tmp_path):
@@ -1426,8 +1438,17 @@ print(time.process_time() - begun)
 """
 
 
-@pytest.mark.stress
-def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once(tmp_path, record_property):
+def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once(tmp_path):
+    """And a reader that is asked again says the same, of 2 MB here. The time is the next test's."""
+    path = tmp_path / f"{SESSION}.jsonl"
+    big_transcript(path, 2_000_000)
+    reader = CLAUDE.open(path)
+    first = reader.read()
+    assert len(first.steps) > 280 and reader.read() == first == CLAUDE.open(path).read()
+
+
+@pytest.mark.speed
+def test_a_long_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once(tmp_path, within):
     """Against plain parsing of the same lines, since seconds are the
     machine's: the same code took from 0.7 to 3.2 on CI's. There the read
     took from 2.0 to 3.6 times as long (28 runs, 2026-12-23). Each read is
@@ -1453,12 +1474,12 @@ def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_a
         parsed.append(seconds(parse))
         first.append(seconds(reader.read))
         second.append(seconds(reader.read))
-    record = reader.read()
-    assert len(record.steps) > 7_000 and record == CLAUDE.open(path).read()
+    assert len(reader.read().steps) > 7_000
     alone = subprocess.run([sys.executable, "-c", FIRST_READ, str(path)], capture_output=True, text=True, timeout=120, check=True)
-    cold, times, again = float(alone.stdout) / min(parsed), min(map(operator.truediv, first, parsed)), min(second) / min(first)
-    record_property("read over json", round(times, 2))
-    assert (cold < 10, times < 5, again < 1 / 40) == (True, True, True), (parsed, first, second, alone.stdout)
+    read, json_alone = min(zip(first, parsed, strict=True), key=lambda both: both[0] / both[1])
+    within(float(alone.stdout), 10 * min(parsed), "the first read of a new process")
+    within(read, 5 * json_alone, "a read")
+    within(min(second), min(first) / 40, "a read again")
 
 
 def test_text_not_by_a_person_is_named_by_where_it_came_from(tmp_path):

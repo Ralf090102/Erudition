@@ -722,13 +722,21 @@ def test_a_path_that_is_not_the_accounts_gets_one_line_whatever_the_reason(linke
             0, f"{shown}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", ""), given
 
 
+def longer_than_any_file_has(vault, folders: int) -> list[str]:
+    return ["a/" * folders, "05-Self/" + "a/" * folders, f"{vault}/01-Projects/Acme/{'x' * 5_000}/../Plan.md"]
+
+
 def test_a_path_longer_than_any_file_has_is_answered_at_once(linked, capsys):
+    """And as a path to nothing is. The time is the next test's."""
+    for given in longer_than_any_file_has(linked.vault, 2_500):
+        assert command(capsys, given) == (0, f"{given}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
+
+
+@pytest.mark.speed
+def test_a_very_long_path_is_answered_in_no_time(linked, capsys, within):
     """Each folder on the way is compared with the vault, so the time grew
     with the square of the length: 100 kB took a minute."""
-    for given in ("a/" * 25_000, "05-Self/" + "a/" * 25_000, f"{linked.vault}/01-Projects/Acme/{'x' * 5_000}/../Plan.md"):
-        told: list[object] = []
-        assert pace.seconds(lambda given=given, told=told: told.append(command(capsys, given))) < 1
-        assert told[0] == (0, f"{given}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
+    within.each({given[-20:]: pace.seconds(lambda given=given: command(capsys, given)) for given in longer_than_any_file_has(linked.vault, 25_000)}, 1)
 
 
 def test_the_line_comes_first_in_the_order_given_and_changes_no_exit_code(linked, capsys):

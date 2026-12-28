@@ -17,6 +17,7 @@ from conftest import approve
 from hypothesis import given
 from hypothesis import strategies as st
 
+from within import in_short
 from erudition import access, config, lint, logline, objectives, search_index, vaultscan
 from erudition.interface import load_interface
 from erudition.manifest import load_manifest
@@ -265,13 +266,24 @@ def test_a_move_before_a_line_that_is_not_there_once_goes_last(tmp_path, before)
     assert texts(answer) == {"Now": ["twin", "twin", "b", "f"], "Later": ["e"]}
 
 
-@pytest.mark.parametrize("line", ["### " + "#" * 100_000 + " x", "- [ ] a" + " " * 100_000 + "b", "- [ ] a" + " ^a" * 30_000 + " b"])
+HOSTILE = ["### " + "#" * 100_000 + " x", "- [ ] a" + " " * 100_000 + "b", "- [ ] a" + " ^a" * 30_000 + " b"]
+
+
+@pytest.mark.parametrize("line", HOSTILE)
 def test_a_hostile_line_is_read_in_linear_time(tmp_path, line):
+    """And what stands after it is read. The time is the next test's."""
+    put(tmp_path, f"## Objectives\n{in_short(line)}\n- [ ] last\n")
+    assert items(objectives.read(tmp_path, NOTE))[-1]["text"] == "last"
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("line", HOSTILE)
+def test_a_long_hostile_line_is_read_in_no_time(tmp_path, within, line):
     """The note is read under the vault's lock: every other writer waits."""
     put(tmp_path, f"## Objectives\n{line}\n- [ ] last\n")
     started = time.monotonic()
-    assert items(objectives.read(tmp_path, NOTE))[-1]["text"] == "last"
-    assert time.monotonic() - started < 5
+    objectives.read(tmp_path, NOTE)
+    within(time.monotonic() - started, 5)
 
 
 def test_a_line_that_is_there_twice_is_changed(tmp_path):

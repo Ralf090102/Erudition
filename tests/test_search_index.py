@@ -352,17 +352,27 @@ def test_the_links_of_ordinary_lines(text, targets):
     assert _linked(text) == targets
 
 
-@pytest.mark.parametrize("piece", ["](", "](<", '](a "', "](" + " " * 900, "](a" + " " * 900 + '"', "[[", "[[a|", "`", "![](", "# "])
+UNCLOSED = pytest.mark.parametrize("piece", ["](", "](<", '](a "', "](" + " " * 900, "](a" + " " * 900 + '"', "[[", "[[a|", "`", "![](", "# "])
+
+
+def found_after(tmp_path: Path, piece: str, lines: int) -> list[str]:
+    """What a search finds of a new vault whose one note has these lines, and then the word."""
+    vault = Path(tempfile.mkdtemp(dir=tmp_path))
+    (vault / "a.md").write_text(((piece * 10_000)[:9_990] + "\n") * lines + "widgets\n", encoding="utf-8")
+    return search_index.search(vault, "widgets")[0]
+
+
+@UNCLOSED
 def test_a_megabyte_of_unclosed_links_costs_little(tmp_path, piece):
+    """And what stands after them is found. The time is the next test's."""
+    assert found_after(tmp_path, piece, 2) == ["a.md"]
+
+
+@pytest.mark.speed
+@UNCLOSED
+def test_a_megabyte_of_unclosed_links_takes_no_time(tmp_path, within, piece):
     """The first pattern took from 1 to 44 s on a machine where this takes 0.1."""
-    note = ((piece * 10_000)[:9_990] + "\n") * 105
-
-    def index() -> None:
-        vault = Path(tempfile.mkdtemp(dir=tmp_path))
-        (vault / "a.md").write_text(note, encoding="utf-8")
-        search_index.search(vault, "widgets")
-
-    assert pace.passes(index) < pace.SLOW
+    within.passes(lambda: found_after(tmp_path, piece, 105), pace.SLOW)
 
 
 def _write(vault: Path, rel: str, text: str) -> Path:

@@ -42,7 +42,7 @@ import own_temp
 from erudition import bootstrap, doctor, launch, launcher, pins, upgrade, versions
 from erudition.launcher.windows import rank
 from erudition.versions import State, Versions
-from pace import SLOW, passes
+from pace import SLOW
 from test_access_runs import really_held
 from test_doctor_json import a_claude, what_bootstrap_takes
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
@@ -1663,15 +1663,31 @@ LONG_LINES = {
 }
 
 
+def with_a_command_line_of(tmp_path, monkeypatch, part: str, size: int) -> Versions:
+    (tmp_path / "versions" / "0.9.0").mkdir(parents=True)
+    line = "x" + part * (size // len(part)) + "/bin/python"
+    monkeypatch.setattr(upgrade, "_run", lambda argv, *_, **__: subprocess.CompletedProcess(argv, 0, f"    1 {line}\n", ""))
+    return Versions(tmp_path)
+
+
 @posix_only
-@pytest.mark.timeout(120)
 @pytest.mark.parametrize("part", LONG_LINES.values(), ids=LONG_LINES)
 def test_a_long_command_line_is_looked_through_in_a_moment(tmp_path, monkeypatch, part):
+    """And names no program of the version, seen from where its process stands. More paths before one python than are
+    looked up count as in use. The time is the next test's."""
+    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: dict.fromkeys(pids, str(tmp_path)))
+    too_many = part in (LONG_LINES["a folder of another home"], LONG_LINES["many paths and one python"])
+    assert with_a_command_line_of(tmp_path, monkeypatch, part, 1_000).is_in_use("0.9.0") is too_many
+
+
+@posix_only
+@pytest.mark.speed
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("part", LONG_LINES.values(), ids=LONG_LINES)
+def test_a_command_line_of_a_megabyte_takes_no_time(tmp_path, monkeypatch, within, part):
     """The lock is held meanwhile. A megabyte is the most that macOS takes."""
-    (tmp_path / "versions" / "0.9.0").mkdir(parents=True)
-    line = "x" + part * (1_000_000 // len(part)) + "/bin/python"
-    monkeypatch.setattr(upgrade, "_run", lambda argv, *_, **__: subprocess.CompletedProcess(argv, 0, f"    1 {line}\n", ""))
-    assert passes(lambda: Versions(tmp_path).is_in_use("0.9.0")) < SLOW
+    versions = with_a_command_line_of(tmp_path, monkeypatch, part, 1_000_000)
+    within.passes(lambda: versions.is_in_use("0.9.0"), SLOW)
 
 
 @posix_only
