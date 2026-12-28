@@ -3078,7 +3078,7 @@ def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., S
     page.wait_for_timeout(500)
     assert not page.locator("#gone").is_visible(), "one question that fails is no news"
     bar(page, STOPPED).wait_for(timeout=2_000)
-    assert questions() == 3
+    assert questions() == 3, questions()
     page.wait_for_timeout(2_500)
     assert questions() == 3, "it goes on asking while the server is gone"
     page.unroute("**/api/changes")
